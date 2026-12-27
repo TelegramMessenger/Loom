@@ -1,4 +1,6 @@
 use super::{
+    choice::{ChoiceInput, Steps},
+    segments::Touch,
     Point,
     gesture::{DragGesture, DragReport, FingerDrag, FingerEvent, FingerStep, Reach},
     hit::{Hit, HitTree, HitWalk},
@@ -9,7 +11,7 @@ use super::{
     wheel::{Phase, ScrollOutcome, ScrollRoute},
     widgets::{Control, Kind},
 };
-use crate::model::ActionId;
+use crate::{identity::InstanceId, model::ActionId};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Target {
@@ -57,6 +59,13 @@ pub enum Pinch {
     Rotate,
 }
 
+fn mirrored(scene: &Scene<'_>, instance: u32, control: Control, mut p: Point) -> Point {
+    if control.mirrored {
+        p.x = scene.tree.nodes[instance as usize].frame.width - p.x;
+    }
+    p
+}
+
 impl Pinch {
     fn action(self, t: &Target) -> Option<ActionId> {
         match self {
@@ -74,6 +83,7 @@ struct PinchTarget {
 
 pub struct Scene<'a> {
     pub sliders: &'a mut [SliderInput],
+    pub choices: &'a [ChoiceInput],
     pub scale: f64,
     pub tree: HitTree<'a>,
     pub targets: &'a mut [Target],
@@ -115,6 +125,7 @@ pub enum Input<'a> {
         cancelled: bool,
     },
     CancelPress,
+    ReportSteps,
     DragBegin {
         point: Point,
     },
@@ -212,6 +223,10 @@ pub enum Change {
     Pick {
         instance: u32,
         index: usize,
+    },
+    TouchTitles {
+        instance: u32,
+        touch: Touch,
     },
     ContextMenu {
         instance: u32,
@@ -327,6 +342,8 @@ struct Press {
 pub struct Controls {
     dynamics: super::stretch::Dynamics,
     scrub: super::seek::ScrubState,
+    steps: Steps,
+    pub(crate) reduces_motion: bool,
     walk: HitWalk,
     press: Option<Press>,
     hover: Option<u32>,
@@ -422,6 +439,7 @@ impl Controls {
     ) -> &[Change] {
         self.changes.clear();
         self.pending_field = None;
+        self.follow_steps(scene, events);
         for (position, input) in events.iter().enumerate() {
             if intercept(&mut self.walk, scene, input, &mut self.changes) {
                 continue;
@@ -514,6 +532,34 @@ impl Controls {
                                 };
                                 Tracking::Slider(slide)
                             }
+                            Kind::Segments | Kind::StepSlider
+                                if !t.control.disabled && !t.control.busy =>
+                            {
+                                let choice = ChoiceInput::find(scene.choices, hit.instance);
+                                let p = mirrored(scene, hit.instance, t.control, hit.point);
+                                match choice {
+                                    Some(c) if t.control.kind == Kind::StepSlider => {
+                                        if self.steps.press(t.identity, c, p, self.reduces_motion, input.time) {
+                                            Tracking::Steps
+                                        } else {
+                                            Tracking::None
+                                        }
+                                    }
+                                    Some(c) if state.activates_on_press => {
+                                        if let Some(index) = c.title(p) {
+                                            let instance = hit.instance;
+                                            self.changes.push(Change::Pick { instance, index });
+                                        }
+                                        Tracking::None
+                                    }
+                                    Some(c) => c.press(p).map_or(Tracking::None, |titles| {
+                                        let (instance, touch) = (hit.instance, Touch::Press(p));
+                                        self.changes.push(Change::TouchTitles { instance, touch });
+                                        Tracking::Titles(Box::new(titles))
+                                    }),
+                                    None => Tracking::None,
+                                }
+                            }
                             _ => Tracking::None,
                         };
                         self.press = Some(Press {
@@ -525,7 +571,10 @@ impl Controls {
                         if (t.press_feedback || t.state_content) && !t.control.disabled {
                             self.set_press_look(Some(hit.instance));
                         }
-                        if state.activates_on_press && t.control.can_activate() {
+                        if state.activates_on_press
+                            && t.control.can_activate()
+                            && t.control.kind != Kind::Segments
+                        {
                             self.changes.push(Change::Activate {
                                 instance: hit.instance,
                                 local: Some(hit.point),
@@ -551,7 +600,22 @@ impl Controls {
                                 self.walk.local_point(&scene.tree, scene.root, id, point)
                         {
                             let frame = scene.tree.nodes[id as usize].frame;
-                            if let Tracking::Slider(slide) = &mut press.tracking {
+                            let choice = ChoiceInput::find(scene.choices, id);
+                            if let Tracking::Titles(titles) = &mut press.tracking {
+                                let p = mirrored(scene, id, t.control, p);
+                                if !press.state.held
+                                    && let Some(choice) = choice
+                                {
+                                    choice.drag(titles, p);
+                                    let (instance, touch) = (id, Touch::Drag(p));
+                                    self.changes.push(Change::TouchTitles { instance, touch });
+                                }
+                            } else if let Tracking::Steps = press.tracking {
+                                let p = mirrored(scene, id, t.control, p);
+                                if let Some(choice) = choice {
+                                    self.steps.drag(t.identity, choice, p);
+                                }
+                            } else if let Tracking::Slider(slide) = &mut press.tracking {
                                 if t.control.mirrored {
                                     p.x = frame.width - p.x;
                                 }
@@ -647,6 +711,14 @@ impl Controls {
                         }
                         continue;
                     }
+                    if let Tracking::Steps = press.tracking {
+                        if cancelled || c.busy || c.disabled {
+                            self.steps.cancel();
+                        } else {
+                            self.steps.release(t.identity, self.reduces_motion, input.time);
+                        }
+                        continue;
+                    }
                     if matches!(&press.tracking,Tracking::Switch(d) if d.dragged) {
                         self.changes.push(Change::EndSwitchPreview { instance: id });
                     }
@@ -655,6 +727,22 @@ impl Controls {
                         || press.state.activates_on_press
                         || !c.can_activate()
                     {
+                        continue;
+                    }
+                    if let Tracking::Titles(mut titles) = press.tracking {
+                        if let Some(choice) = ChoiceInput::find(scene.choices, id)
+                            && let Some(p) =
+                                self.walk.local_point(&scene.tree, scene.root, id, point)
+                        {
+                            choice.follow(&mut titles);
+                            let p = mirrored(scene, id, c, p);
+                            let (instance, touch) = (id, Touch::Release(p));
+                            self.changes.push(Change::TouchTitles { instance, touch });
+                            if let Some(pick) = titles.release(p).0 {
+                                let index = pick.index;
+                                self.changes.push(Change::Pick { instance, index });
+                            }
+                        }
                         continue;
                     }
                     if let Some(node) = scene.tree.nodes.get(id as usize)
@@ -698,6 +786,15 @@ impl Controls {
                             local,
                         });
                     }
+                }
+                Input::ReportSteps => {
+                    let Self { steps, changes, .. } = self;
+                    steps.report(input.time, |id, index| {
+                        if let Some(at) = scene.targets.iter().position(|t| t.identity == id) {
+                            let instance = at as u32;
+                            changes.push(Change::Pick { instance, index });
+                        }
+                    });
                 }
                 Input::DragBegin { point } => {
                     self.drag = None;
@@ -955,6 +1052,9 @@ impl Controls {
                                 {
                                     continue;
                                 }
+                                if self.wheel_slider(scene, point, dy) {
+                                    continue;
+                                }
                                 self.wheel_containers(
                                     scene,
                                     point,
@@ -1029,10 +1129,10 @@ impl Controls {
                                 instance,
                                 local: None,
                             }),
-                            KeyResult::Adjust(direction) => self.changes.push(Change::Adjust {
-                                instance,
-                                direction,
-                            }),
+                            KeyResult::Adjust(direction) => {
+                                let change = self.adjust(instance, t.identity, direction);
+                                self.changes.extend(change);
+                            }
                         }
                     }
                 }
@@ -1165,8 +1265,69 @@ impl Controls {
         }
     }
 
+    pub fn adjust(&mut self, instance: u32, id: InstanceId, direction: i32) -> Option<Change> {
+        let Some(next) = self.steps.step(id, direction) else {
+            return Some(Change::Adjust {
+                instance,
+                direction,
+            });
+        };
+        next.map(|index| Change::Pick { instance, index })
+    }
+
+    pub fn holds_steps(&self) -> bool {
+        !self.steps.is_empty()
+    }
+
+    pub fn steps_move(&self, time: f64) -> bool {
+        self.steps.moving(time)
+    }
+
+    pub fn thumbs(&self, time: f64) -> Vec<(InstanceId, f64)> {
+        self.steps.places(time)
+    }
+
+    pub fn held_titles(&self) -> Option<u32> {
+        let press = self.press.as_ref()?;
+        matches!(press.tracking, Tracking::Titles(_)).then_some(press.instance)
+    }
+
+    fn follow_steps(&mut self, scene: &Scene<'_>, events: &[TimedInput<'_>]) {
+        if let Some(event) = events.first() {
+            self.steps.follow(event.time, |id, pressed| {
+                let at = scene.targets.iter().position(|t| t.identity == id)?;
+                let control = scene.targets[at].control;
+                if control.disabled || pressed && control.busy {
+                    return None;
+                }
+                let choice = ChoiceInput::find(scene.choices, at as u32)?;
+                Some((choice.current, choice.steps()))
+            });
+        }
+    }
+
+    fn wheel_slider(&mut self, scene: &mut Scene<'_>, point: Point, dy: f64) -> bool {
+        if !scene.sliders.iter().any(SliderInput::is_vertical) {
+            return false;
+        }
+        let Some(hit) = self.hit(scene, point, |_, t| {
+            t.control.kind == Kind::Slider && t.control.vertical && t.control.interactive()
+        }) else {
+            return false;
+        };
+        if scene.targets[hit.instance as usize].control.busy {
+            return false;
+        }
+        if let Some(slider) = SliderInput::find(scene.sliders, hit.instance) {
+            slider.nudge(dy, &mut self.changes);
+        }
+        self.changes.push(Change::Consumed);
+        true
+    }
+
     fn cancel_tracking(&mut self, scene: &mut Scene<'_>) {
         self.set_press_look(None);
+        self.steps.cancel();
         if let Some(Press {
             instance,
             tracking: Tracking::Switch(d),

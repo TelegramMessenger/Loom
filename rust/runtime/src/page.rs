@@ -217,7 +217,8 @@ impl<'doc> Page<'doc> {
             matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
         });
         let document = session.document();
-        let reads_media = document.functions.iter().any(|&id| document.constants.string(id) == Some("time.media"));
+        let reads_media = document.functions.iter().any(|&id| document.constants.string(id) == Some("time.media"))
+            || document.constants.has_string("since");
         let mut page = Self {
             media: reads_media.then(MediaTime::default),
             interaction: None,
@@ -273,7 +274,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now)) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -302,6 +303,13 @@ impl<'doc> Page<'doc> {
                 self.failed = true;
                 return Err(Error::PageFault);
             }
+        }
+        if self.interaction.as_ref().is_some_and(|i| i.controls.holds_steps()) {
+            let report = TimedInput {
+                time: surface.now,
+                event: crate::controls::batch::Input::ReportSteps,
+            };
+            self.control(&[report], surface, host, |_, _, _| Tap::default())?;
         }
         self.snapshot()
     }
@@ -409,12 +417,25 @@ impl<'doc> Page<'doc> {
             if target.control.disabled || target.control.busy {
                 return Ok(false);
             }
+            let change = match change {
+                Change::Adjust { direction, .. } => {
+                    let id = target.identity;
+                    match state.controls.adjust(instance, id, direction) {
+                        Some(change) => change,
+                        None => return Ok(false),
+                    }
+                }
+                change => change,
+            };
             let captured = state.controls.capture_instances(self.session.instances());
             if !state
                 .actions
                 .dispatch(&mut self.session, scene.targets, &[change], |_, _, _| tap)?
             {
                 return Ok(false);
+            }
+            if self.display.show_thumbs(state.controls.thumbs(self.surface.now)) {
+                self.layout.redraw();
             }
             self.pager_turns.clear();
             self.present(self.surface, host, false)?;
@@ -449,6 +470,23 @@ impl<'doc> Page<'doc> {
             return Err(Error::InvalidReference);
         }
         self.step(events, &[], surface, host)?;
+        self.control(inputs, surface, host, tap)?;
+        let changes = self
+            .interaction
+            .as_ref()
+            .ok_or(Error::PageFault)?
+            .controls
+            .changes();
+        Ok((self.snapshot()?, changes))
+    }
+
+    fn control(
+        &mut self,
+        inputs: &[TimedInput<'_>],
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+    ) -> Result<()> {
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
             let interaction = self.interaction.get_or_insert_with(Box::default);
@@ -456,9 +494,18 @@ impl<'doc> Page<'doc> {
                 interaction.view.sync(&self.session, &mut self.layout)?;
                 interaction.revision = self.revision;
             }
+            for choice in &mut interaction.view.choices {
+                choice.scroll(|instance| {
+                    let element = self.layout.element(instance as usize).unwrap_or_default();
+                    let scene = self.display.drawing();
+                    scene.map_or(0., |s| s.segment_offset(&self.layout, element))
+                });
+            }
             let before = self.session.revision();
             let changed = self.session.project(|session| {
                 interaction.view.reduces_motion = surface.reduces_motion;
+                interaction.controls.reduces_motion = surface.reduces_motion;
+                let time = (!surface.reduces_motion).then_some(surface.now);
                 let changes = interaction.view.step(
                     &mut interaction.controls,
                     &mut interaction.actions,
@@ -473,8 +520,16 @@ impl<'doc> Page<'doc> {
                         changed |= self.layout.point_at(Some([point.x, point.y]));
                     }
                 }
+                let mut redraws = false;
                 for &change in changes {
                     changed |= matches!(change, Change::Focus(_));
+                    if let Change::TouchTitles { instance, touch } = change {
+                        let id = session.instances()[instance as usize].identity;
+                        if let Some(scene) = self.display.drawing_mut() {
+                            scene.touch_titles(id, touch, time);
+                        }
+                        redraws = true;
+                    }
                     if let Change::RowSwipe(gesture) = change {
                         changed |= self.layout.track_row(gesture,session,host,surface.reduces_motion)?;
                     }
@@ -487,7 +542,16 @@ impl<'doc> Page<'doc> {
                         changed = true;
                     }
                 }
-                Ok(changed)
+                let held = interaction.controls.held_titles();
+                let held = held.map(|at| session.instances()[at as usize].identity);
+                if let Some(scene) = self.display.drawing_mut() {
+                    redraws |= scene.let_titles_go(held, time);
+                }
+                redraws |= self.display.show_thumbs(interaction.controls.thumbs(surface.now));
+                if redraws {
+                    self.layout.redraw();
+                }
+                Ok(changed || redraws)
             })?;
             let field = interaction.controls.pending_field.take().and_then(|index| {
                 match inputs[index].event {
@@ -510,14 +574,7 @@ impl<'doc> Page<'doc> {
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
-        result?;
-        let changes = self
-            .interaction
-            .as_ref()
-            .ok_or(Error::PageFault)?
-            .controls
-            .changes();
-        Ok((self.snapshot()?, changes))
+        result
     }
 
     fn advance(

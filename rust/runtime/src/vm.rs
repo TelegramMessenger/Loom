@@ -651,7 +651,7 @@ impl Machine<'_, '_> {
                     }
                 }
                 Host(f, n) => {
-                    self.budget.calls.external += 1;
+                    self.budget.calls.asked += 1;
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let reply =
                         self.hosts

@@ -106,7 +106,8 @@ impl LetterStore {
                 bytes.extend(word.iter().map(|&letter| letter as u8));
                 return;
             }
-            let mut units = Vec::with_capacity((bytes.len() + word.len()).max(16).next_power_of_two());
+            let mut units =
+                Vec::with_capacity((bytes.len() + word.len()).max(16).next_power_of_two());
             units.extend(bytes.iter().map(|&byte| u16::from(byte)));
             units.extend_from_slice(word);
             *self = Self::Units(units);
@@ -212,11 +213,243 @@ impl WordList {
 }
 
 pub(crate) struct Similar {
+    pub(crate) used_letters: u32,
+    pub(crate) groups: Vec<LetterGroup>,
     pub(crate) buckets: Vec<u32>,
     pub(crate) letters_hi: Vec<u32>,
     pub(crate) letters_lo: Vec<u32>,
     pub(crate) bigrams: Vec<u64>,
     pub(crate) words: Vec<u32>,
+}
+
+struct Lookup {
+    table: Vec<u32>,
+    marks: Vec<u8>,
+    bloom: Vec<u64>,
+    max_homonyms: usize,
+}
+
+impl Lookup {
+    #[inline(always)]
+    fn insert<T: Eq>(&mut self, list: &WordList, store: &[T], word: usize, hash: Hash) {
+        let (table, marks, bloom) = (&mut self.table, &mut self.marks, &mut self.bloom);
+        let mask = table.len() - 1;
+        let bloom_mask = bloom.len().saturating_sub(1);
+        let letters = &store[list.range(word)];
+        if !bloom.is_empty() {
+            let block = (hash.0 >> 20) as usize & bloom_mask;
+            bloom[block] |= bloom_bits(hash);
+        }
+        let mark = hash.mark();
+        let (mut slot, mut same) = (hash.slot() & mask, 0);
+        if marks.is_empty() {
+            let mark_bits = u32::from(mark) << 24;
+            loop {
+                let entry = table[slot];
+                if entry == 0 {
+                    table[slot] = mark_bits | word as u32;
+                    self.max_homonyms = self.max_homonyms.max(same + 1);
+                    break;
+                }
+                if entry >> 24 == u32::from(mark)
+                    && store[list.range((entry & PACKED_WORD_MASK) as usize)] == *letters
+                {
+                    same += 1;
+                    if same >= HOMONYMS {
+                        break;
+                    }
+                }
+                slot = (slot + 1) & mask;
+            }
+        } else {
+            while marks[slot] != 0 {
+                if marks[slot] == mark && store[list.range(table[slot] as usize)] == *letters {
+                    same += 1;
+                    if same >= HOMONYMS {
+                        break;
+                    }
+                }
+                slot = (slot + 1) & mask;
+            }
+            if same < HOMONYMS {
+                (table[slot], marks[slot]) = (word as u32, mark);
+                self.max_homonyms = self.max_homonyms.max(same + 1);
+            }
+        }
+    }
+
+    fn fill<T: Copy + Into<u16> + Eq>(&mut self, list: &WordList, store: &[T]) {
+        for word in 0..list.ends.len() - 1 {
+            let mut hash = Hash::default();
+            for &raw in &store[list.range(word)] {
+                hash.add(raw.into());
+            }
+            self.insert(list, store, word, hash);
+        }
+    }
+}
+
+pub(crate) struct LetterGroup([[u64; 4]; 32]);
+
+impl LetterGroup {
+    pub(crate) const WIDTH: usize = 256;
+
+    pub(crate) fn candidates<const STRANGE_FIRST: bool>(&self, mut absent: u32) -> [u64; 4] {
+        let mut one = [0; 4];
+        let mut two = [0; 4];
+        let mut three = [0; 4];
+        while absent != 0 {
+            let row = self.0[absent.trailing_zeros() as usize];
+            absent &= absent - 1;
+            for i in 0..4 {
+                if !STRANGE_FIRST {
+                    three[i] |= row[i] & two[i];
+                }
+                two[i] |= row[i] & one[i];
+                one[i] |= row[i];
+            }
+        }
+        let rejected = if STRANGE_FIRST { two } else { three };
+        rejected.map(|bits| !bits)
+    }
+
+    fn new(masks: &[u32]) -> Self {
+        fn swap_bits<const SHIFT: usize>(rows: &mut [u32; 32], mask: u32) {
+            for block in rows.chunks_exact_mut(SHIFT * 2) {
+                for i in 0..SHIFT {
+                    let changed = ((block[i] >> SHIFT) ^ block[i + SHIFT]) & mask;
+                    block[i] ^= changed << SHIFT;
+                    block[i + SHIFT] ^= changed;
+                }
+            }
+        }
+
+        let mut group = [[0; 4]; 32];
+        for (i, chunk) in masks.chunks(32).enumerate() {
+            let mut rows = [0; 32];
+            rows[..chunk.len()].copy_from_slice(chunk);
+            swap_bits::<16>(&mut rows, 0x0000_ffff);
+            swap_bits::<8>(&mut rows, 0x00ff_00ff);
+            swap_bits::<4>(&mut rows, 0x0f0f_0f0f);
+            swap_bits::<2>(&mut rows, 0x3333_3333);
+            swap_bits::<1>(&mut rows, 0x5555_5555);
+            for (row, bits) in group.iter_mut().zip(rows) {
+                row[i / 2] |= u64::from(bits) << ((i % 2) * 32);
+            }
+        }
+        Self(group)
+    }
+}
+
+impl Similar {
+    fn build<T: Copy + Into<u16> + Eq + Sync>(
+        &mut self,
+        list: &WordList,
+        store: &[T],
+        casing: &Letters,
+        flags: &FlagTable,
+        set_props: &[u8],
+        lookup: &mut Lookup,
+    ) -> WordProfile {
+        let mut profile = if list.ends.len() > 32_768
+            && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
+        {
+            let mut fill = || lookup.fill(list, store);
+            let (started, profile) = std::thread::scope(|scope| {
+                let started = std::thread::Builder::new()
+                    .spawn_scoped(scope, &mut fill)
+                    .is_ok();
+                let profile = self.fill(list, store, casing, flags, set_props, |_, _| {});
+                (started, profile)
+            });
+            if !started {
+                fill();
+            }
+            profile
+        } else {
+            self.fill(list, store, casing, flags, set_props, |word, hash| {
+                lookup.insert(list, store, word, hash)
+            })
+        };
+        profile.max_homonyms = lookup.max_homonyms;
+        profile
+    }
+
+    fn fill<T: Copy + Into<u16>>(
+        &mut self,
+        list: &WordList,
+        store: &[T],
+        casing: &Letters,
+        flags: &FlagTable,
+        set_props: &[u8],
+        mut insert: impl FnMut(usize, Hash),
+    ) -> WordProfile {
+        let mut cursor = self.buckets.clone();
+        let mut profile = WordProfile {
+            max_homonyms: 0,
+            suffix_first_ascii: [0; 2],
+            suffix_first_non_ascii: false,
+            compound_first_ascii: [0; 2],
+            compound_first_non_ascii: false,
+            compound_word_has_prefix: false,
+            compound_word_has_suffix: false,
+        };
+        for word in 0..list.ends.len() - 1 {
+            let letters = &store[list.range(word)];
+            let mut hash = Hash::default();
+            let Some(&first) = letters.first() else {
+                insert(word, hash);
+                continue;
+            };
+            let set = list.flags[word + 1];
+            if let Some(&props) = set_props.get(set as usize) {
+                profile.record(first.into(), props);
+            }
+            if (set as usize) < flags.set_count() && flags.is_hidden(set) {
+                for &raw in letters {
+                    hash.add(raw.into());
+                }
+                insert(word, hash);
+                continue;
+            }
+            hash.add(first.into());
+            let first_low = casing.lower(first.into());
+            let mut lmask = 1u64 << (first_low & 63);
+            let mut bmask = 0u64;
+            let mut before = first_low;
+            for &raw in &letters[1..] {
+                hash.add(raw.into());
+                let low = casing.lower(raw.into());
+                lmask |= 1u64 << (low & 63);
+                bmask |= bigram_bit(before, low);
+                before = low;
+            }
+            let bucket = letters.len() * SUB_BUCKETS + usize::from(first_low & 31);
+            let at = cursor[bucket] as usize;
+            cursor[bucket] = (at + 1) as u32;
+            self.letters_hi[at] = (lmask >> 32) as u32;
+            let lo = lmask as u32;
+            if lo != 0 {
+                if self.letters_lo.is_empty() {
+                    self.letters_lo = vec![0u32; self.words.len()];
+                }
+                self.letters_lo[at] = lo;
+            }
+            self.bigrams[at] = bmask;
+            self.words[at] = word as u32;
+            insert(word, hash);
+        }
+        if self.letters_lo.is_empty() && self.words.len() >= 32_768 {
+            self.used_letters = self.letters_hi.iter().fold(0, |all, mask| all | mask);
+            self.groups = self
+                .letters_hi
+                .chunks(LetterGroup::WIDTH)
+                .map(LetterGroup::new)
+                .collect();
+            self.letters_hi = Vec::new();
+        }
+        profile
+    }
 }
 
 pub(crate) struct Words {
@@ -270,8 +503,8 @@ impl Words {
         let count = list.ends.len() - 1;
         let size = (count * 3 / 2).max(16).next_power_of_two();
         let packed_table = count < PACKED_LIMIT;
-        let mut table = vec![0u32; size];
-        let mut marks = if packed_table {
+        let table = vec![0u32; size];
+        let marks = if packed_table {
             Vec::new()
         } else {
             vec![0u8; size]
@@ -281,216 +514,38 @@ impl Words {
         } else {
             0
         };
-        let mut bloom = vec![0u64; bloom_size];
-        let bloom_mask = bloom_size.saturating_sub(1);
+        let bloom = vec![0u64; bloom_size];
         let longest = list.longest;
         let mut buckets = std::mem::take(&mut list.buckets);
         buckets.truncate((longest + 1) * SUB_BUCKETS + 1);
         buckets.shrink_to_fit();
-        let lower_table = casing.lower_table();
         for i in 1..buckets.len() {
             buckets[i] += buckets[i - 1];
         }
         let shown = buckets[buckets.len() - 1] as usize;
         let mut similar = Similar {
+            used_letters: 0,
+            groups: Vec::new(),
             letters_hi: vec![0u32; shown],
             letters_lo: Vec::new(),
             bigrams: vec![0u64; shown],
             words: vec![0u32; shown],
-            buckets: Vec::new(),
+            buckets,
         };
-        let mut cursor = buckets.clone();
-        let mask = size - 1;
-        let mut profile = WordProfile {
+        let mut lookup = Lookup {
+            table,
+            marks,
+            bloom,
             max_homonyms: 0,
-            suffix_first_ascii: [0; 2],
-            suffix_first_non_ascii: false,
-            compound_first_ascii: [0; 2],
-            compound_first_non_ascii: false,
-            compound_word_has_prefix: false,
-            compound_word_has_suffix: false,
         };
-        match &list.letters {
+        let profile = match &list.letters {
             LetterStore::Bytes(bytes) => {
-                for word in 0..count {
-                    let range = list.range(word);
-                    let letters = &bytes[range];
-                    let set = list.flags[word + 1];
-                    let mut hash = Hash::default();
-                    let hidden = (set as usize) < flags.set_count() && flags.is_hidden(set);
-                    if !letters.is_empty() {
-                        if let Some(&props) = set_props.get(set as usize) {
-                            profile.record(u16::from(letters[0]), props);
-                        }
-                    }
-                    if !hidden && !letters.is_empty() {
-                        let first_raw = letters[0];
-                        hash.add(u16::from(first_raw));
-                        let first_low = lower_table[usize::from(first_raw)];
-                        let mut lmask = 1u64 << (first_low & 63);
-                        let mut bmask = 0u64;
-                        let mut before = first_low;
-                        for &raw in &letters[1..] {
-                            hash.add(u16::from(raw));
-                            let low = lower_table[usize::from(raw)];
-                            lmask |= 1u64 << (low & 63);
-                            bmask |= bigram_bit(before, low);
-                            before = low;
-                        }
-                        let bucket = letters.len() * SUB_BUCKETS + usize::from(first_low & 31);
-                        let at = cursor[bucket] as usize;
-                        cursor[bucket] = (at + 1) as u32;
-                        similar.letters_hi[at] = (lmask >> 32) as u32;
-                        let lo = lmask as u32;
-                        if lo != 0 {
-                            if similar.letters_lo.is_empty() {
-                                similar.letters_lo = vec![0u32; shown];
-                            }
-                            similar.letters_lo[at] = lo;
-                        }
-                        similar.bigrams[at] = bmask;
-                        similar.words[at] = word as u32;
-                    } else {
-                        for &raw in letters {
-                            hash.add(u16::from(raw));
-                        }
-                    }
-                    if bloom_size != 0 {
-                        let block = (hash.0 >> 20) as usize & bloom_mask;
-                        bloom[block] |= bloom_bits(hash);
-                    }
-                    let mark = hash.mark();
-                    let (mut slot, mut same) = (hash.slot() & mask, 0);
-                    if packed_table {
-                        let mark_bits = u32::from(mark) << 24;
-                        loop {
-                            let entry = table[slot];
-                            if entry == 0 {
-                                table[slot] = mark_bits | word as u32;
-                                profile.max_homonyms = profile.max_homonyms.max(same + 1);
-                                break;
-                            }
-                            if entry >> 24 == u32::from(mark)
-                                && bytes[list.range((entry & PACKED_WORD_MASK) as usize)]
-                                    == *letters
-                            {
-                                same += 1;
-                                if same >= HOMONYMS {
-                                    break;
-                                }
-                            }
-                            slot = (slot + 1) & mask;
-                        }
-                    } else {
-                        while marks[slot] != 0 {
-                            if marks[slot] == mark
-                                && bytes[list.range(table[slot] as usize)] == *letters
-                            {
-                                same += 1;
-                                if same >= HOMONYMS {
-                                    break;
-                                }
-                            }
-                            slot = (slot + 1) & mask;
-                        }
-                        if same < HOMONYMS {
-                            (table[slot], marks[slot]) = (word as u32, mark);
-                            profile.max_homonyms = profile.max_homonyms.max(same + 1);
-                        }
-                    }
-                }
+                similar.build(&list, bytes, casing, flags, set_props, &mut lookup)
             }
             LetterStore::Units(units) => {
-                for word in 0..count {
-                    let range = list.range(word);
-                    let letters = &units[range];
-                    let set = list.flags[word + 1];
-                    let mut hash = Hash::default();
-                    let hidden = (set as usize) < flags.set_count() && flags.is_hidden(set);
-                    if !letters.is_empty() {
-                        if let Some(&props) = set_props.get(set as usize) {
-                            profile.record(letters[0], props);
-                        }
-                    }
-                    if !hidden && !letters.is_empty() {
-                        let first_raw = letters[0];
-                        hash.add(first_raw);
-                        let first_low = casing.lower(first_raw);
-                        let mut lmask = 1u64 << (first_low & 63);
-                        let mut bmask = 0u64;
-                        let mut before = first_low;
-                        for &letter in &letters[1..] {
-                            hash.add(letter);
-                            let low = casing.lower(letter);
-                            lmask |= 1u64 << (low & 63);
-                            bmask |= bigram_bit(before, low);
-                            before = low;
-                        }
-                        let bucket = letters.len() * SUB_BUCKETS + usize::from(first_low & 31);
-                        let at = cursor[bucket] as usize;
-                        cursor[bucket] = (at + 1) as u32;
-                        similar.letters_hi[at] = (lmask >> 32) as u32;
-                        let lo = lmask as u32;
-                        if lo != 0 {
-                            if similar.letters_lo.is_empty() {
-                                similar.letters_lo = vec![0u32; shown];
-                            }
-                            similar.letters_lo[at] = lo;
-                        }
-                        similar.bigrams[at] = bmask;
-                        similar.words[at] = word as u32;
-                    } else {
-                        for &letter in letters {
-                            hash.add(letter);
-                        }
-                    }
-                    if bloom_size != 0 {
-                        let block = (hash.0 >> 20) as usize & bloom_mask;
-                        bloom[block] |= bloom_bits(hash);
-                    }
-                    let mark = hash.mark();
-                    let (mut slot, mut same) = (hash.slot() & mask, 0);
-                    if packed_table {
-                        let mark_bits = u32::from(mark) << 24;
-                        loop {
-                            let entry = table[slot];
-                            if entry == 0 {
-                                table[slot] = mark_bits | word as u32;
-                                profile.max_homonyms = profile.max_homonyms.max(same + 1);
-                                break;
-                            }
-                            if entry >> 24 == u32::from(mark)
-                                && units[list.range((entry & PACKED_WORD_MASK) as usize)]
-                                    == *letters
-                            {
-                                same += 1;
-                                if same >= HOMONYMS {
-                                    break;
-                                }
-                            }
-                            slot = (slot + 1) & mask;
-                        }
-                    } else {
-                        while marks[slot] != 0 {
-                            if marks[slot] == mark
-                                && units[list.range(table[slot] as usize)] == *letters
-                            {
-                                same += 1;
-                                if same >= HOMONYMS {
-                                    break;
-                                }
-                            }
-                            slot = (slot + 1) & mask;
-                        }
-                        if same < HOMONYMS {
-                            (table[slot], marks[slot]) = (word as u32, mark);
-                            profile.max_homonyms = profile.max_homonyms.max(same + 1);
-                        }
-                    }
-                }
+                similar.build(&list, units, casing, flags, set_props, &mut lookup)
             }
-        }
-        similar.buckets = buckets;
+        };
         let spare = (list.letters.len() as u32).leading_zeros();
         let bits = u32::BITS - spare;
         let is_packed = bits < u32::BITS && list.largest_set <= u32::MAX >> bits;
@@ -514,9 +569,9 @@ impl Words {
             end_mask: if is_packed { (1 << bits) - 1 } else { u32::MAX },
             flag_shift: if is_packed { bits } else { 0 },
             letters: list.letters,
-            table,
-            marks,
-            bloom,
+            table: lookup.table,
+            marks: lookup.marks,
+            bloom: lookup.bloom,
             similar,
         };
         (built, profile)

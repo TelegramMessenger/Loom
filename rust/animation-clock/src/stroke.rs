@@ -64,6 +64,7 @@ impl StrokeKeyframes {
         (shaped && finite && ends && rising).then_some(Self { key_times, values, segments })
     }
 
+    #[inline]
     pub fn segment_index(&self, progress: f64) -> Option<usize> {
         if !progress.is_finite() {
             return None;
@@ -74,9 +75,14 @@ impl StrokeKeyframes {
         if progress <= 0.0 {
             return Some(0);
         }
+        let guess = (progress * self.segments.len() as f64) as usize;
+        if guess < self.segments.len() && self.key_times[guess] <= progress && progress < self.key_times[guess + 1] {
+            return Some(guess);
+        }
         Some(self.key_times.partition_point(|&time| time <= progress) - 1)
     }
 
+    #[inline]
     pub fn value(&self, progress: f64) -> Option<f64> {
         let index = self.segment_index(progress)?;
         if progress >= 1.0 {

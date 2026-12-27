@@ -637,6 +637,11 @@ fn focused_editor_draws_preedit_without_committing_and_restarts_the_clock() {
         .unwrap();
     assert_eq!(label.text, "文字");
     assert_eq!(view.layout.content(view.session, instance).unwrap().0, "ab");
+    let mut buffer = String::from("previous value");
+    let storage = buffer.as_ptr();
+    view.layout.content_into(view.session, instance, &mut buffer).unwrap();
+    assert_eq!(buffer, "ab");
+    assert_eq!(buffer.as_ptr(), storage);
     let edit = TextEdit::new("ab", 0, false);
     surface.now = 1.1;
     let (view, _) = page

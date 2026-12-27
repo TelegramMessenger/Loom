@@ -79,14 +79,11 @@ final class LoomRowPins: LoomViewPlugin {
                 }
             }
         }
-#if DEBUG
         mirrorAll()
-#endif
         if result.moved { view.pluginMovedLayers() }
         if LoomRowPinHeldState.report(result.changes, to: view.runtime) { view.updateIfPending() }
     }
 
-#if DEBUG
     func mirrorAll() {
         guard let page = view?.rustPage else { return }
         LoomLayerTransaction.still {
@@ -99,7 +96,6 @@ final class LoomRowPins: LoomViewPlugin {
             }
         }
     }
-#endif
 
     func scrolled() {
         place()

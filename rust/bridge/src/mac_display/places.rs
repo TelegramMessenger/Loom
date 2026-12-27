@@ -55,8 +55,8 @@ impl Style {
     }
 }
 
-pub(super) fn follow(old: &Tree, next: &mut Tree) {
-    let index: Map<u64, usize> = next.nodes.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
+pub(super) fn follow(old: &Tree, next: &mut Tree, index: &mut Map<u64, usize>) {
+    index.extend(next.nodes.iter().enumerate().map(|(at, (id, _))| (*id, at)));
     let mut deltas: Vec<(Point, usize)> = Vec::new();
     for at in 0..next.nodes.len() {
         let node = &next.nodes[at].1;
@@ -133,7 +133,7 @@ mod tests {
             let before = old.nodes.iter().position(|known| known.0 == *id);
             new.places.push(((*id, 0, 0), before));
         }
-        follow(old, &mut new);
+        follow(old, &mut new, &mut Map::default());
         let sent = new
             .nodes
             .iter()

@@ -18,6 +18,56 @@ def frame(step, scale, width, height, pixels):
 
 
 class PixelComparison(unittest.TestCase):
+
+    def test_tap_waits_for_a_revealed_tab_without_losing_any_checks(self):
+        from unittest.mock import patch
+        import pixel_content
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bundle = root / "bundles/7"
+            bundle.mkdir(parents=True)
+            steps = [dict(op="fixture", index=i, source="tabs") for i in range(3)]
+            plan = dict(scripts=[dict(steps=[]), dict(steps=steps)])
+            (bundle / "script.json").write_text(json.dumps(plan))
+            (bundle / "steps").write_text("5")
+            (bundle / "page.mock.json").write_text("{}")
+            row = dict(page=str(root / "tabs.loom"), bundle=str(bundle), recorded=True)
+            manifest, previous = root / "manifest", root / "previous"
+            control = dict(row, page=str(root / "other.loom"), bundle=str(root / "bundles/8"))
+            manifest.write_text(json.dumps(row) + "\n" + json.dumps(control))
+            projection = root / "projection/7"
+            projection.mkdir(parents=True)
+            before = (b"2\t@0\tkind\tsaHNjcm9sbA==\n2\t@0\tpaint.text\tsbGFzdA==\n"
+                      b"2\t@0.1\tid\tsbGFzdA==\n")
+            tap = b"\x05\x03\0\0\0tap"
+            with gzip.open(projection / "steps.gz", "wb") as stream:
+                for data in [b""] * 5 + [before, tap]:
+                    stream.write(struct.pack("<I", len(data)) + data)
+            error = "test tabs, step 3 tabs: cannot tap #last: it is outside the 100×40 viewport"
+            failure = dict(status="unavailable", error="pixels: loom-runtime-record capture failed: " + error)
+            direct = dict(status="unavailable", error="incomplete Swift pixel stream at checkpoint 3: " + error)
+            previous.write_text(json.dumps(dict(row, **{"1": failure, "2": direct})) + "\n" +
+                                json.dumps(dict(control, **{"1": failure, "2": {"status": "equal"}})))
+            motion = root / "SlideMotion.swift"
+            for duration, frames in [(0.35, 22), (0.125, 8)]:
+                motion.write_text(f"public static let stripDuration: Double = {duration}")
+                output = root / str(duration)
+                argv = ["pixel_content.py", str(manifest), str(previous), "swift", str(output), "--reveal-taps"]
+                with patch.object(sys, "argv", argv), patch.object(pixel_content, "prepare") as project, \
+                        patch.object(pixel_content, "SLIDE_MOTION", motion, create=True):
+                    pixel_content.main()
+                timed, untouched = map(json.loads, (output / "drawing.jsonl").read_text().splitlines())
+                self.assertEqual(untouched["bundle"], control["bundle"])
+                fresh = Path(timed["bundle"])
+                self.assertEqual(project.call_args.args[1]["bundle"], str(fresh))
+                self.assertEqual(json.loads((bundle / "script.json").read_text()), plan)
+                changed = json.loads((fresh / "script.json").read_text())["scripts"]
+                self.assertEqual(changed[0], plan["scripts"][0])
+                self.assertEqual(changed[1]["steps"], steps[:1] + [{"op": "frame"}] * frames + steps[1:])
+                self.assertEqual((fresh / "steps").read_text(), str(5 + frames))
+                self.assertEqual((fresh / "page.mock.json").read_text(), "{}")
+
     def test_desktop_ink_reuses_the_measured_replies_and_checks_every_pixel(self):
         from contextlib import contextmanager
         from unittest.mock import patch
@@ -162,6 +212,12 @@ class PixelComparison(unittest.TestCase):
         self.check_scene_arguments("p2d.setTile")
 
     def test_unbound_function_retries_with_drawing_hosts_and_checks_every_pixel(self):
+        self.check_drawing_hosts("handle: UnboundFunction(20)")
+
+    def test_missing_text_measurement_retries_with_drawing_hosts(self):
+        self.check_drawing_hosts(r'Error: "open: Unsupported(\"standard library function\")"', b"text.measure")
+
+    def check_drawing_hosts(self, error, code=b""):
         from contextlib import contextmanager
         from unittest.mock import patch
         from pixels import page
@@ -170,6 +226,7 @@ class PixelComparison(unittest.TestCase):
             bundle = Path(folder)
             (bundle / "steps").write_text("2")
             (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            (bundle / "page.loomb").write_bytes(code)
             row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
             recordings = []
 
@@ -182,7 +239,7 @@ class PixelComparison(unittest.TestCase):
                     command[4].write_bytes(bytes([scale]))
                 if command[0] == "rust":
                     if command[2] == bundle / "hosts":
-                        raise ValueError("handle: UnboundFunction(20)")
+                        raise ValueError(error)
                     self.assertEqual(command[2].read_bytes(), bytes([scale]))
                     self.assertEqual(env.get("LOOM_PROOF_DRAWING_HOSTS"), "1")
                 data = bytearray()
@@ -196,7 +253,7 @@ class PixelComparison(unittest.TestCase):
             self.assertEqual(recordings, [1, 2])
             self.assertEqual(result["status"], "equal")
             for scale in ("1", "2"):
-                self.assertIn("UnboundFunction(20)", result[scale]["projectionError"])
+                self.assertIn(error, result[scale]["projectionError"])
                 self.assertEqual(result[scale]["nonuniformFrames"], 2)
 
     def check_scene_arguments(self, action):

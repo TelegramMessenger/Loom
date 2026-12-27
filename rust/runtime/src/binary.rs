@@ -59,6 +59,11 @@ impl<'a> Constants<'a> {
         self.strings.get(id.0 as usize).copied()
     }
 
+    pub(crate) fn has_string(&self, text: &str) -> bool {
+        let count = self.owned_strings.as_ref().map_or(self.strings.len(), |(_, ends)| ends.len().saturating_sub(1));
+        (0..count as u32).any(|index| self.string(StringId(index)) == Some(text))
+    }
+
     pub(crate) fn into_owned(self) -> Constants<'static> {
         let strings = self.owned_strings.unwrap_or_else(|| {
             let mut text = String::with_capacity(self.strings.iter().map(|s| s.len()).sum());

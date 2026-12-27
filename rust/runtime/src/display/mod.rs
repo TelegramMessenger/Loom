@@ -1,4 +1,6 @@
 mod counters;
+mod cube;
+pub(crate) use cube::Cubes;
 pub(crate) use counters::Counters;
 mod image_fade;
 pub(crate) use image_fade::ImageFades;
@@ -99,7 +101,8 @@ pub use scene::{
 };
 pub(crate) use scene::EffectTable;
 pub use shader::{
-    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureWrap, effect_reach,
+    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
+    effect_reach,
 };
 pub use space::GradientSpace;
 pub(crate) use space::GradientSpaces;

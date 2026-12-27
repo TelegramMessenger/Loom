@@ -1,0 +1,54 @@
+state value = 0
+state mode = 0
+state log = []
+state hidden = 0
+state shade = 0
+state high = 0
+state width = 0
+state next = 0
+state open = false
+state far = 0
+state steep = 0
+state rows = [["id": 1, "n": 0], ["id": 2, "n": 0], ["id": 3, "n": 0]]
+VStack {
+    Text(l10n(far > 0 ? "Missing" : "Title")).onChange(of: far) { hidden = 0 }
+    Text("\(shade)").frame(width: 10 + shade)
+    HStack {
+        let tall = high * 2
+        Text("tall \(tall)").frame(height: tall)
+    }
+    HStack {
+        let half = width / 2
+        Text("\(half) \(shade)")
+    }
+    HStack {
+        let double = width * 2
+        Text("\(double)")
+    }
+    if open { Text("open \(shade)").onChange(of: shade) { log = slice(log + ["open \(shade)"], -12) } }
+    if shade > 3 { Text("many \(shade)") }
+    Text(l10n(steep > 90 ? "Missing" : "Title")).frame(width: steep)
+    if steep > 3 { Text("steep \(steep)") }
+    List {
+        for row in rows key row.id {
+            Text("\(row.n) \(shade)").onChange(of: row.n) { log = slice(log + ["row \(row.id)"], -12) }
+        }
+    }
+}
+.onChange(of: value) {
+    log = slice(log + ["value \(value)"], -12)
+    if mode == 1 { hidden = hidden + 1 }
+    if mode == 2 { shade = value % 7 }
+    if mode == 3 { high = value }
+    if mode == 4 { width = value }
+    if mode == 5 { rows = slice(rows + [["id": 10 + value, "n": value]], -5) }
+    if mode == 6 { next = value }
+    if mode == 7 { value = value + 1 }
+    if mode == 8 { open = !open }
+    if mode == 9 { rows[value % 3].n = value }
+    if mode == 10 { shade = value % 5; high = value; hidden = value }
+    if mode == 11 { shade = 1; far = 1 }
+    if mode == 12 { steep = value }
+}
+.onChange(of: next) { log = slice(log + ["next \(next)"], -12); shade = shade + 1 }
+on turns(n, m) { mode = m; value = n }

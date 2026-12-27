@@ -2,19 +2,20 @@ use crate::{
     Frame,
     list::{Error, Revision},
     runtime::Snapshot,
+    turns::OpenTurns,
 };
 use loom_raster_3d::Renderer;
 pub use loom_raster_3d::Texture as PanelTexture;
 pub use loom_runtime::display::ShaderGlyphAtlas;
 use loom_runtime::{
-    display::{Effect, Step},
+    display::{Effect, ShaderTexture, Step, TextureFilter, TextureSource},
     layout::tree::Kind,
     model::Value,
     session::Session,
     values::Values,
 };
-pub use loom_scene_3d::{AtlasCell, GlyphAtlas};
-use loom_scene_3d::{DocumentScene, Driver, NoPhysics, Rest, Trust};
+pub use loom_scene_3d::{AtlasCell, FillPicture, GlyphAtlas};
+use loom_scene_3d::{DocumentScene, Driver, FillPictures, NoPhysics, Rest, Trust};
 use std::sync::{Arc, Mutex};
 mod world;
 mod ascii;
@@ -22,6 +23,18 @@ pub use ascii::GlyphMask;
 use world::{Live, World};
 
 pub type GlyphAtlasBuilder = fn(&ShaderGlyphAtlas, f64) -> Option<GlyphAtlas>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElementTexture<'a> {
+    pub consumer: u32,
+    pub id: &'a str,
+    pub is_reduced: bool,
+}
+
+pub struct ShownTexture {
+    pub picture: FillPicture,
+    pub is_moving: bool,
+}
 
 pub struct SceneImage {
     pub instance: u32,
@@ -234,7 +247,7 @@ impl ScenePictures {
         capture: bool,
         panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
     ) -> Result<bool, Error> {
-        self.prepare_with_sprites(snapshot, scale, capture, panel, |_| None)
+        self.prepare_with_sprites(snapshot, scale, capture, panel, |_| None, |_| Ok(None))
     }
 
     fn atlas(&mut self, spec: &ShaderGlyphAtlas, scale: f64) -> Option<GlyphAtlas> {
@@ -262,6 +275,7 @@ impl ScenePictures {
         capture: bool,
         mut panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
         mut sprite: impl FnMut(&str) -> Option<PanelTexture>,
+        mut element_texture: impl FnMut(ElementTexture<'_>) -> Result<Option<ShownTexture>, Error>,
     ) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
         if self.revision == Some(stamp) && !self.retained.iter().any(|r| r.raster.refining()) {
@@ -276,26 +290,16 @@ impl ScenePictures {
             self.session = Some(snapshot.session_id);
         }
         if let Some(scene) = snapshot.display.drawing() {
-            let mut transforms = Vec::new();
-            let mut magnitude = scale;
+            let mut turns = OpenTurns::default();
             let mut containers = None;
             self.fills.begin(snapshot.session);
             for (index, cmd) in scene.commands.iter().enumerate() {
                 if let Step::Group { effect: Effect::Shader { shader, .. }, .. } = cmd.step {
                     self.keep_effect(snapshot.session, &scene.shaders.get(shader as usize).ok_or(Error::Index)?.name);
                 }
-                while transforms.last().is_some_and(|&(end, _)| end == index) {
-                    if let Some((_, previous)) = transforms.pop() {
-                        magnitude = previous;
-                    }
-                }
-                if let Step::Group { effect, end } = cmd.step
-                    && let Some(t) = scene.flat_turn(effect)
-                {
-                    transforms.push((end as usize, magnitude));
-                    magnitude *= (t.a * t.d - t.b * t.c).abs().sqrt();
-                }
+                turns.enter(scene, index);
                 if let Step::Shader { shell, shader } = cmd.step {
+                    let magnitude = turns.scale(scene, snapshot.layout, scale);
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
                     let size = [shell.frame.width, shell.frame.height];
                     let atlas = program
@@ -303,13 +307,24 @@ impl ScenePictures {
                         .as_ref()
                         .and_then(|spec| self.atlas(spec, scale));
                     let element = snapshot.session.instances().get(cmd.instance as usize).map(|v| v.identity);
-                    if let Some(image) = self.fills.render_with_atlas(
+                    let mut pictures = FillPictures::default();
+                    for (shown, texture) in pictures.shown.iter_mut().zip(&program.textures) {
+                        if let Some(ShaderTexture { source: TextureSource::Element(id), filter, .. }) = texture {
+                            let is_reduced = *filter == TextureFilter::Trilinear;
+                            if let Some(found) = element_texture(ElementTexture { consumer: cmd.element, id, is_reduced })? {
+                                *shown = Some(found.picture);
+                                pictures.is_moving |= found.is_moving;
+                            }
+                        }
+                    }
+                    if let Some(image) = self.fills.render_with_pictures(
                         snapshot.session,
                         element,
                         program,
                         size,
                         magnitude,
                         atlas.as_ref(),
+                        &pictures,
                     ) {
                         self.images.push(SceneImage {
                             instance: cmd.instance,
@@ -327,6 +342,7 @@ impl ScenePictures {
                 else {
                     continue;
                 };
+                let magnitude = turns.scale(scene, snapshot.layout, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
                     continue;
                 };

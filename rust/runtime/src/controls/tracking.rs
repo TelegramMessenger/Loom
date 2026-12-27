@@ -205,6 +205,19 @@ impl SliderInput {
         self.report(Phase::Move, value, out);
     }
 
+    pub(super) fn is_vertical(&self) -> bool {
+        matches!(self.track, Track::Vertical(_))
+    }
+
+    pub(super) fn nudge(&mut self, points: f64, out: &mut Vec<Change>) {
+        if let Track::Vertical(track) = self.track
+            && !self.scrubber.disabled
+            && let Some(value) = track.nudged(self.current, points, self.slider)
+        {
+            self.set(value, out);
+        }
+    }
+
     fn vertical_knob(self, track: VerticalTrack, p: Point, scale: f64) -> bool {
         let span = self.slider.max - self.slider.min;
         let f = if span > 0. {
@@ -299,12 +312,9 @@ impl Slide {
         if e.id != self.id || e.disabled || e.busy || e.detached {
             return;
         }
-        if let Track::Vertical(track) = slider.track {
-            if let Some(last) = self.grab {
-                self.grab = Some(point.y);
-                if let Some(value) = track.nudged(slider.current, last - point.y, slider.slider) {
-                    slider.set(value, out);
-                }
+        if slider.is_vertical() {
+            if let Some(last) = self.grab.as_mut() {
+                slider.nudge(std::mem::replace(last, point.y) - point.y, out);
             }
         } else {
             slider.drag(slider.local(point), scrub, out);
@@ -383,6 +393,8 @@ pub(super) enum Tracking {
     None,
     Switch(ToggleDrag),
     Slider(Slide),
+    Titles(Box<super::segments::Segments>),
+    Steps,
 }
 
 impl Tracking {

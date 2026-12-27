@@ -266,6 +266,13 @@ pub enum Change {
     Selection(f64, bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touch {
+    Press(Point),
+    Drag(Point),
+    Release(Point),
+    Cancel,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Transition {
     Immediate,
     Spring(f64),
@@ -524,6 +531,16 @@ impl Segments {
             moved: false,
         });
         true
+    }
+
+    pub fn touch(&mut self, touch: Touch) -> Change {
+        match touch {
+            Touch::Press(p) if self.press(p) => self.lift(false),
+            Touch::Press(_) => Change::None,
+            Touch::Drag(p) => self.drag(p),
+            Touch::Release(p) => self.release(p).1,
+            Touch::Cancel => self.cancel(),
+        }
     }
 
     pub fn lift(&mut self, permitted: bool) -> Change {

@@ -219,6 +219,7 @@ extension LoomView {
         renderer.presentationRoutesChanged = true
         LoomLayer.geometryGeneration &+= 1
         updateForReorder(animation: 0, curve: nil)
+        rustPage?.showRoutesAgain()
     }
 
     public func unprojectedFrame(of element: Element) -> CGRect? {

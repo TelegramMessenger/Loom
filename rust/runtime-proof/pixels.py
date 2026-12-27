@@ -295,6 +295,8 @@ def page(row, swift, rust, timeout, corpus, store=None):
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]
         drawing = any(word in original["error"] for word in ("host arguments ", "unrecorded host call ", "UnboundFunction("))
+        if measured and "standard library function" in original["error"]:
+            drawing = True
         if not stale_move and not drawing and "MissingReply(" not in original["error"]:
             return original
         del sizes[start:]

@@ -128,6 +128,7 @@ impl Fixture {
         Scene {
             targets: &mut self.targets,
             sliders: &mut [],
+            choices: &[],
             scale: 1.,
             focus_order: &[],
             root: 0,

@@ -32,12 +32,17 @@ impl Edit {
         b: Values<'_>,
         (count, now): (u32, Value),
     ) -> Self {
-        let (old, new) = (items(a, seen), items(b, now));
-        Self::find(before as usize, count as usize, |i, j| match (old, new) {
-            (Some(old), Some(new)) => same(a, old[i], b, new[j], 0) == Some(true),
-            (None, None) => i == j,
-            _ => false,
-        })
+        Self::find(before as usize, count as usize, equal_rows(a, seen, b, now))
+    }
+
+    fn covering(self, count: usize, same: impl Fn(usize, usize) -> bool) -> Self {
+        let compared = self.start.min(count - self.old_end);
+        let mut before = compared..self.start;
+        let mut after = self.old_end..count - compared;
+        let start = before.find(|&i| !same(i, i)).unwrap_or(self.start);
+        let moved = |i: usize| i - self.old_end + self.new_end;
+        let old_end = after.rfind(|&i| !same(i, moved(i))).map_or(self.old_end, |i| i + 1);
+        Self { start, old_end, new_end: moved(old_end) }
     }
 
     fn find(m: usize, n: usize, same: impl Fn(usize, usize) -> bool) -> Self {
@@ -90,6 +95,23 @@ impl Edit {
             }
         }
         edit(start, m - back, n - back)
+    }
+}
+
+fn equal_rows<'a>(
+    a: Values<'a>,
+    seen: Value,
+    b: Values<'a>,
+    now: Value,
+) -> impl Fn(usize, usize) -> bool + 'a {
+    let (old, new) = (items(a, seen), items(b, now));
+    let shared = std::ptr::eq(a.arena, b.arena);
+    move |i, j| match (old, new) {
+        (Some(old), Some(new)) => {
+            shared && old[i] == new[j] || same(a, old[i], b, new[j], 0) == Some(true)
+        }
+        (None, None) => i == j,
+        _ => false,
     }
 }
 
@@ -180,15 +202,20 @@ impl FrameState {
 
 impl Session<'_> {
     pub fn row_edit(&mut self, id: InstanceId) -> Result<Option<Edit>> {
+        Ok(self.row_edits(id)?.map(|(edit, _)| edit))
+    }
+
+    pub(crate) fn row_edits(&mut self, id: InstanceId) -> Result<Option<(Edit, Edit)>> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
         let (seen, now, count) = (list.seen, list.items, list.count);
         let values = self.values();
-        let edit = seen.map(|(seen, before)| {
-            Edit::between(values, (before, seen), values, (count, now))
+        let edits = seen.map(|(seen, before)| {
+            let edit = Edit::between(values, (before, seen), values, (count, now));
+            (edit, edit.covering(before as usize, equal_rows(values, seen, values, now)))
         });
         if let Some(list) = self.frame.lists.get_mut(&id) {
             list.seen = Some((now, count));
         }
-        Ok(edit)
+        Ok(edits)
     }
 }

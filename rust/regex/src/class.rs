@@ -248,6 +248,9 @@ impl Class {
 
     #[inline(never)]
     fn run_far(&self, text: &[u8], mut at: usize) -> usize {
+        if self.bytes == [u64::MAX; 4] {
+            return text.len();
+        }
         if let Some(spans) = self.spans {
             for chunk in text[at..].as_chunks::<32>().0 {
                 let mut is_inside = [false; 32];

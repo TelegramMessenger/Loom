@@ -719,18 +719,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 fade.colors = @[(__bridge id)NSColor.blackColor.CGColor,(__bridge id)NSColor.clearColor.CGColor];
                 backdrop.mask = fade;
             }
-            NSMutableArray *surfaces = [NSMutableArray arrayWithObject:backdrop];
-            const double (*overlays)[4] = (const double (*)[4])bytes;
-            for (size_t i = 0; i < length / sizeof(*overlays); ++i) {
-                const double *v = overlays[i];
-                if (v[3] <= 0) continue;
-                CALayer *surface = CALayer.layer;
-                surface.frame = bounds;
-                surface.backgroundColor = srgb(v);
-                if (i == 1) surface.compositingFilter = @"darkenBlendMode";
-                [surfaces addObject:surface];
-            }
-            layer.sublayers = surfaces;
+            layer.sublayers = @[backdrop];
             break;
         }
         case wallpaperPattern: {
@@ -951,7 +940,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         }
         case 5: layer.opacity = s->args[0]; break;
-        case 6: layer.affineTransform = CGAffineTransformMake(s->args[0],s->args[1],s->args[2],s->args[3],s->args[4],s->args[5]); break;
+        case 6: layer.affineTransform = CGAffineTransformMake(s->args[0],s->args[1],s->args[2],s->args[3],s->args[4],s->args[5]); layer.opacity = s->flags & 64 ? s->color[3] : 1; break;
         case 8: {
             CIFilter *filter = [CIFilter filterWithName:@"CIGaussianBlur"];
             [filter setValue:@(s->args[0]) forKey:kCIInputRadiusKey];
@@ -1043,7 +1032,6 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
 
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale {
     _fallbackReason = nil;
-#if DEBUG
     if (!_enabled) _fallbackReason = @"Rust UI is switched off";
     else if (!NSThread.isMainThread) _fallbackReason = @"Core Animation requires the main thread";
     else if (!loom_ca_open || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
@@ -1054,9 +1042,6 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         if (result < 2) return result;
         if (!_fallbackReason) _fallbackReason = @"Unsupported drawing command or unavailable page handle";
     }
-#else
-    _fallbackReason = @"Rust UI requires a Debug build";
-#endif
     return LoomMacDisplayResultFallback;
 }
 @end

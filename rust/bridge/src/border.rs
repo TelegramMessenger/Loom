@@ -8,8 +8,9 @@ use crate::{
     charts, clock, find, free, glass, gltf,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    physics_2d, pixels, radial, raster, read, regex, shader, signatures, spelling, svg, text_tools,
-    tile_gids, tiled, wire_bytes,
+    physics_2d::{self, LoomPhysicsBody},
+    pixels, radial, raster, read, regex, shader, signatures, spelling, svg, text_tools, tile_gids,
+    tiled, wire_bytes,
 };
 use loom_physics_2d::Kernels;
 use loom_physics_ffi::{
@@ -1141,6 +1142,27 @@ extern "C" fn loom_text_links(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_text_link_batch(
+    text: *const u16,
+    length: usize,
+    start: usize,
+    answer: *mut u32,
+    count: usize,
+) -> usize {
+    guard(0, || {
+        if overlaps(text, length, answer, count) {
+            return 0;
+        }
+        lend(text, length, |text| {
+            lend_mut(answer, count, |answer| match (text, answer) {
+                (Some(text), Some(answer)) => text_tools::link_batch(text, start, answer),
+                _ => 0,
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_text_has_complete_link_tail(
     text: *const u16,
     length: usize,
@@ -1928,6 +1950,25 @@ extern "C" fn loom_physics_2d_run(
     })
 }
 
+numbers!(LoomPhysicsBody);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_physics_2d_bodies(
+    id: u64,
+    commands: *const u32,
+    count: usize,
+    bodies: *mut LoomPhysicsBody,
+    slots: usize,
+) -> u32 {
+    change(
+        (commands, count),
+        (no_input(), 0),
+        (no_input(), 0),
+        (bodies, slots),
+        |commands, _, _, bodies| physics_2d::bodies(id, commands, bodies),
+    )
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_2d_list(id: u64, what: u32) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || physics_2d::list(id, what))
@@ -1974,6 +2015,27 @@ pub extern "C" fn loom_physics_world_exec(
                 protocol::world_exec_decoded(id, protocol::decode_world_batch(input), write)
             },
         )
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_world_update(
+    id: u64,
+    input: *const u8,
+    count: usize,
+    snapshot: *mut u8,
+    capacity: usize,
+) -> usize {
+    guard(0, || {
+        if overlaps(input, count, snapshot, capacity) {
+            return 0;
+        }
+        lend_short(input, count, |input| {
+            let Some(input) = input else { return 0 };
+            lend_written(snapshot, capacity, |output| {
+                output.map_or(0, |out| protocol::world_update(id, input, out))
+            })
+        })
     })
 }
 
@@ -3016,10 +3078,14 @@ type Sample = extern "C" fn(u64, u32, f32, f32, bool, f32) -> ShaderColor;
 fn sampler(
     sample: Option<Sample>,
     context: u64,
-) -> impl FnMut(loom_shader_program::Image, [f32; 2], Option<f32>) -> [f32; 4] {
-    move |image, uv, level| {
+) -> impl FnMut(loom_shader_program::Image, [f32; 2], loom_shader_program::Detail) -> [f32; 4] {
+    move |image, uv, detail| {
         let Some(sample) = sample else {
             return [0.; 4];
+        };
+        let level = match detail {
+            loom_shader_program::Detail::Level(level) => Some(level),
+            loom_shader_program::Detail::Step { .. } => None,
         };
         let ShaderColor(r, g, b, a) = sample(
             context,

@@ -1,0 +1,31 @@
+state progress = 0.0
+state direction = "right"
+state settle = false
+state sides = 2
+
+on turn() { settle = true; progress = progress == 1 ? 0 : 1 }
+on flip() { direction = direction == "right" ? "left" : "right" }
+
+component Side(color, title) {
+    ZStack {
+        Rect().background(color).cornerRadius(12).frame(width: 160, height: 90)
+        VStack(spacing: 6) {
+            Text(title).fontSize(17).color("#ffffff")
+            Svg("<svg viewBox='0 0 24 24'><path d='M2 2H22L12 21Z'/></svg>").color("#ffe082").frame(width: 24, height: 24)
+        }
+    }.frame(width: 160, height: 90)
+}
+
+func turn(box) = ["progress": progress, "direction": direction, "settle": settle, "box": box]
+
+VStack(spacing: 30) {
+    ZStack {
+        Side(color: "#c62828", title: "Front side")
+        Side(color: "#1565c0", title: "Next side")
+    }.cube(turn(nil))
+    ZStack {
+        for i in slice([0, 1, 2], 0, sides) key i {
+            Side(color: ["#2e7d32", "#6a1b9a", "#00000040"][i], title: "Side \(i)").backface(false)
+        }
+    }.frame(width: 160, height: 90).cube(turn([20, 10, 120, 70]))
+}.padding(40).background("#202020")

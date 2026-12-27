@@ -1,4 +1,5 @@
 use crate::color::{DISPLAY, Display, Rgb, UNIT, linear_channel, luma};
+use crate::edges::Edges;
 use crate::{Cell, Config, DEFAULT_NODE, Error, Frame, Glyphs, MAX_FINE_CELLS, MAX_FINE_RECTS, NODE_COUNT, resize};
 
 const WATER: usize = 1;
@@ -9,7 +10,9 @@ const HERO: usize = 5;
 
 #[derive(Default)]
 pub struct Analyzer {
-    edges: crate::edges::Edges,
+    edges: Edges,
+    helper: Edges,
+    parallel: Option<bool>,
     columns: Vec<usize>,
     rows: Vec<usize>,
     fine_columns: Vec<usize>,
@@ -69,9 +72,70 @@ fn sky_band(frame: &Frame<'_>, rows: &[usize]) -> bool {
     false
 }
 
+struct Coarse<'a> {
+    pass: Pass<'a>,
+    columns: &'a [usize],
+    rows: &'a [usize],
+    full: bool,
+    basic: bool,
+}
+
+impl Coarse<'_> {
+    fn band(&self, edges: &mut Edges, start: usize, output: &mut [Cell]) {
+        let mut previous = Light::default();
+        for (i, cells) in output.chunks_exact_mut(self.pass.frame.cols).enumerate() {
+            self.row(edges, start + i, cells, &mut previous);
+        }
+    }
+
+    fn row(&self, edges: &mut Edges, row: usize, cells: &mut [Cell], previous: &mut Light) -> bool {
+        let pass = &self.pass;
+        let frame = pass.frame;
+        let paper = pass.sky_paper(row);
+        let offsets = &self.rows[row * 8..][..8];
+        let sky = !self.full && !edges.codes.is_empty() && sky_band(frame, offsets);
+        if sky && pass.simple && frame.fine_level <= 1 && frame.config.ground_dim == 0. {
+            let pixels = frame.pixels.as_chunks::<4>().0;
+            for (x, (cell, xs)) in cells.iter_mut().zip(self.columns.as_chunks::<6>().0).enumerate() {
+                let mut s = Samples { sky: 48, ..Samples::default() };
+                for &offset in offsets {
+                    for &col in xs {
+                        let [r, g, b, _] = pixels[offset + col];
+                        s.sum = s.sum + Rgb(UNIT[r as usize], UNIT[g as usize], UNIT[b as usize]);
+                    }
+                }
+                *cell = pass.shade(x, row, &s, paper, previous);
+            }
+            return true;
+        }
+        let codes: &[u8] = if self.full || edges.codes.is_empty() {
+            &edges.codes[..]
+        } else if sky {
+            &[]
+        } else {
+            edges.sample(frame, offsets, self.columns);
+            &edges.codes
+        };
+        let traced = if self.full { &[][..] } else { offsets };
+        let ys = &scans(offsets, codes, frame.width, traced);
+        for (x, (cell, xs)) in cells.iter_mut().zip(self.columns.as_chunks::<6>().0).enumerate() {
+            let s = if !self.basic {
+                pass.collect(xs, ys)
+            } else if frame.width < frame.cols * 4 {
+                pass.repeated(xs, ys)
+            } else {
+                pass.basic(xs, ys)
+            };
+            *cell = pass.shade(x, row, &s, paper, previous);
+        }
+        sky
+    }
+}
+
 impl Analyzer {
     pub fn bytes(&self) -> usize {
         self.edges.bytes()
+            + self.helper.bytes()
             + (self.columns.capacity()
                 + self.rows.capacity()
                 + self.fine_columns.capacity()
@@ -134,69 +198,61 @@ impl Analyzer {
             full |= frame.cols * 18 <= frame.width || !rows.all(|(fine, rows)| fine.iter().all(|y| rows.contains(y)));
         }
         self.edges.prepare(frame, full)?;
-        let mut count = 0;
-        let mut fine_pass = None;
-        let mut fine_previous = Light::default();
-        let basic = pass.simple && frame.config.quiet <= 0. && frame.config.fog.is_none() && frame.config.aerial <= 0.;
-        let mut previous = Light::default();
-        for (row, cells) in output.chunks_exact_mut(frame.cols).enumerate() {
-            let paper = pass.sky_paper(row);
-            let offsets = &self.rows[row * 8..][..8];
-            let sky = !full && !self.edges.codes.is_empty() && sky_band(frame, offsets);
-            if sky && pass.simple && frame.fine_level <= 1 && frame.config.ground_dim == 0. {
-                let pixels = frame.pixels.as_chunks::<4>().0;
-                for (x, (cell, xs)) in cells.iter_mut().zip(self.columns.as_chunks::<6>().0).enumerate() {
-                    let mut s = Samples { sky: 48, ..Samples::default() };
-                    for &offset in offsets {
-                        for &col in xs {
-                            let [r, g, b, _] = pixels[offset + col];
-                            s.sum = s.sum + Rgb(UNIT[r as usize], UNIT[g as usize], UNIT[b as usize]);
-                        }
+        let coarse = Coarse {
+            columns: &self.columns,
+            rows: &self.rows,
+            full,
+            basic: pass.simple && frame.config.quiet <= 0. && frame.config.fog.is_none() && frame.config.aerial <= 0.,
+            pass,
+        };
+        if let Some(g) = fine {
+            let mut count = 0;
+            let mut fine_pass = None;
+            let mut fine_previous = Light::default();
+            let mut previous = Light::default();
+            for (row, cells) in output.chunks_exact_mut(frame.cols).enumerate() {
+                let sky = coarse.row(&mut self.edges, row, cells, &mut previous);
+                let marked = cells.iter().filter(|c| c.mode == 1).count();
+                count += marked;
+                if count > MAX_FINE_CELLS {
+                    self.detail.clear();
+                } else if marked > 0 {
+                    let offsets = &self.rows[row * 8..][..8];
+                    let traced = if full { &[][..] } else { offsets };
+                    if sky {
+                        self.edges.sample(frame, offsets, &self.columns);
                     }
-                    *cell = pass.shade(x, row, &s, paper, &mut previous);
+                    let ys = scans(&self.fine_rows[row * lines..][..lines], &self.edges.codes, frame.width, traced);
+                    self.detail.try_reserve(marked * level * level).map_err(|_| Error::Allocation)?;
+                    fine_pass.get_or_insert_with(|| Pass::new(frame, g, level)).divide(
+                        row,
+                        cells,
+                        &self.fine_columns,
+                        &ys[..lines],
+                        &mut fine_previous,
+                        &mut self.detail,
+                    );
                 }
-                continue;
             }
-            let codes: &[u8] = if full || self.edges.codes.is_empty() {
-                &self.edges.codes[..]
-            } else if sky {
-                &[]
-            } else {
-                self.edges.sample(frame, offsets, &self.columns);
-                &self.edges.codes
-            };
-            let traced = if full { &[][..] } else { offsets };
-            let ys = &scans(offsets, codes, frame.width, traced);
-            for (x, (cell, xs)) in cells.iter_mut().zip(self.columns.as_chunks::<6>().0).enumerate() {
-                let s = if !basic {
-                    pass.collect(xs, ys)
-                } else if frame.width < frame.cols * 4 {
-                    pass.repeated(xs, ys)
-                } else {
-                    pass.basic(xs, ys)
-                };
-                *cell = pass.shade(x, row, &s, paper, &mut previous);
+        } else if !full
+            && output.len() >= 1024
+            && frame.rows >= 2
+            && *self.parallel.get_or_insert_with(|| std::thread::available_parallelism().is_ok_and(|n| n.get() > 1))
+            && self.helper.prepare(frame, false).is_ok()
+        {
+            let middle = frame.rows / 2;
+            let (top, bottom) = output.split_at_mut(middle * frame.cols);
+            let mut read_bottom = || coarse.band(&mut self.helper, middle, bottom);
+            let started = std::thread::scope(|scope| {
+                let started = std::thread::Builder::new().spawn_scoped(scope, &mut read_bottom).is_ok();
+                coarse.band(&mut self.edges, 0, top);
+                started
+            });
+            if !started {
+                read_bottom();
             }
-            let Some(g) = fine else { continue };
-            let marked = cells.iter().filter(|c| c.mode == 1).count();
-            count += marked;
-            if count > MAX_FINE_CELLS {
-                self.detail.clear();
-            } else if marked > 0 {
-                if sky {
-                    self.edges.sample(frame, offsets, &self.columns);
-                }
-                let ys = scans(&self.fine_rows[row * lines..][..lines], &self.edges.codes, frame.width, traced);
-                self.detail.try_reserve(marked * level * level).map_err(|_| Error::Allocation)?;
-                fine_pass.get_or_insert_with(|| Pass::new(frame, g, level)).divide(
-                    row,
-                    cells,
-                    &self.fine_columns,
-                    &ys[..lines],
-                    &mut fine_previous,
-                    &mut self.detail,
-                );
-            }
+        } else {
+            coarse.band(&mut self.edges, 0, output);
         }
         Ok(Table { edges: &self.edges.codes, coarse: output, detail: &self.detail })
     }

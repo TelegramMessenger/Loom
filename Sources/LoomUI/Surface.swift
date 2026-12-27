@@ -298,26 +298,22 @@ extension Renderer {
     }
 
     private func applyMediaDust(_ l: LoomLayer, _ surface: LoomSurface, mode: LoomMediaDustLayer.Mode, revealed: Bool) {
-        let dust: LoomMediaDustLayer
-        let created: Bool
-        if let existing = surface.emitter as? LoomMediaDustLayer {
-            dust = existing
-            created = false
-        } else {
-            dust = LoomMediaDustLayer(mode: mode)
+        let existing = surface.emitter as? LoomMediaDustLayer
+        let dust = existing ?? LoomMediaDustLayer(mode: mode)
+        if existing == nil {
             dust.windowFrozen = dustFrozen
             l.addSublayer(dust)
             surface.emitter = dust
-            mediaDust.add(dust)
-            created = true
+            if mediaDust == nil { mediaDust = .weakObjects() }
+            mediaDust?.add(dust)
         }
         dust.layout(in: l.bounds, particles: trust == .untrusted ? limits.particles : nil)
-        dust.setRevealed(revealed, animated: !created)
-        if created { cutMediaDust(dust) }
+        dust.setRevealed(revealed, animated: existing != nil)
+        if existing == nil { cutMediaDust(dust) }
     }
 
     func cutMediaDust() {
-        for d in mediaDust.allObjects { cutMediaDust(d) }
+        for d in mediaDust?.allObjects ?? [] { cutMediaDust(d) }
     }
 
     private func cutMediaDust(_ dust: LoomMediaDustLayer) {

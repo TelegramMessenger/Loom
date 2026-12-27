@@ -42,6 +42,7 @@ pub struct Source {
     parent: Host,
     parent_origin: [f64; 2],
     pub fades: Vec<(Range<usize>, ExitOpacity)>,
+    pub matched: Vec<(Range<usize>, u32)>,
     pub id: u64,
     pub start: usize,
     pub end: usize,
@@ -78,10 +79,12 @@ impl Sample {
 pub struct ExitGroups {
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
+    pub skipped: Vec<(u64, u32)>,
     active: Vec<HostedExit<(u32, Frame, bool, Host, Option<ExitScale>, Host, [f64; 2], Followers)>>,
     places: Vec<Place>,
     trails: Vec<Followers>,
     taken: Vec<(u64, u32)>,
+    taken_parts: Vec<(u64, u32, Option<u32>)>,
     screen: Option<(InstanceId, Size, Grid)>,
     time: f64,
     memory: memory::Memory,
@@ -143,6 +146,19 @@ impl PageLayout {
         }
         let track = self.movers.channel_track(leaf.element, Channel::Opacity)?;
         ExitOpacity::capture(track, time)
+    }
+
+    fn matched_owner(&self, mut e: u32, stop: u32) -> Option<u32> {
+        if !self.matching.watches() {
+            return None;
+        }
+        while e != NIL && e != stop {
+            if self.matching.named(e) {
+                return Some(e);
+            }
+            e = self.layout.tree.n(e).parent;
+        }
+        None
     }
 
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
@@ -284,6 +300,7 @@ impl ExitGroups {
         wake: &mut Option<f64>,
     ) {
         self.samples.clear();
+        self.skipped.clear();
         self.trails.clear();
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
@@ -291,6 +308,8 @@ impl ExitGroups {
             self.sources.clear();
             self.places.clear();
             self.active.clear();
+            self.taken.clear();
+            self.taken_parts.clear();
             self.screen = None;
             return;
         };
@@ -299,6 +318,8 @@ impl ExitGroups {
         if self.screen != screen || now < self.time {
             self.active.clear();
             self.sources.clear();
+            self.taken.clear();
+            self.taken_parts.clear();
         }
         self.time = now;
         self.screen = screen;
@@ -306,6 +327,9 @@ impl ExitGroups {
         let places = std::mem::take(&mut self.places);
         for (id, _) in self.taken.drain(..) {
             self.active.retain(|exit| exit.id() != id);
+        }
+        for (_, _, arrival) in &mut self.taken_parts {
+            *arrival = None;
         }
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             if self.active.len() >= LIMIT
@@ -315,6 +339,14 @@ impl ExitGroups {
             {
                 continue;
             }
+            let mut origin = source.parent_origin;
+            if let Some((parent, key)) = source.parent
+                && page.present(parent, key)
+            {
+                let carried = page.exit_carry(parent);
+                origin[0] -= carried[0];
+                origin[1] -= carried[1];
+            }
             let data = (
                 source.element,
                 source.frame,
@@ -322,12 +354,19 @@ impl ExitGroups {
                 source.host,
                 source.scale.take(),
                 source.parent,
-                source.parent_origin,
+                origin,
                 followers(&places, source),
             );
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(page), data, now) {
                 self.active.push(exit);
                 self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
+                for &(_, matched) in &source.matched {
+                    if let Some(new) = page.matching.taker(matched)
+                        && !self.taken_parts.iter().any(|&(id, m, _)| id == source.id && m == matched)
+                    {
+                        self.taken_parts.push((source.id, matched, Some(new)));
+                    }
+                }
             }
         }
         self.active.retain_mut(|exit| {
@@ -361,11 +400,12 @@ impl ExitGroups {
                 },
             ) && gone
         });
+        self.taken_parts.retain(|&(id, _, _)| self.active.iter().any(|exit| exit.id() == id));
         if !self.active.is_empty() {
             *wake = Some(wake.map_or(FRAME, |t| t.min(FRAME)));
         }
         let tracks = page.has_exit_styles();
-        if !tracks && self.samples.is_empty() && self.taken.is_empty() {
+        if !tracks && self.samples.is_empty() && self.taken.is_empty() && self.taken_parts.is_empty() {
             return;
         }
         let mut pending = Vec::new();
@@ -427,12 +467,18 @@ impl ExitGroups {
                     if let Some(source) = source.and_then(|index| self.sources.get_mut(index)) {
                         source.end = at;
                         source.fades.extend(fade.clone());
+                        if let Some(matched) = page.matched_owner(command.element, source.element) {
+                            record_matched(&mut source.matched, start..at, matched);
+                        }
                     }
                 }
                 for &element in chain.iter().rev().skip(kept) {
                     let index = self.source(page, element, command, (first, host), start..at, now);
                     if let Some(source) = index.and_then(|index| self.sources.get_mut(index)) {
                         source.fades.extend(fade.clone());
+                        if let Some(matched) = page.matched_owner(command.element, source.element) {
+                            record_matched(&mut source.matched, start..at, matched);
+                        }
                     }
                     open.push((element, index));
                 }
@@ -451,6 +497,18 @@ impl ExitGroups {
         for &(id, new) in &self.taken {
             let arrival = commands.iter().position(|command| command.element == new).unwrap_or(commands.len());
             self.samples.retain(|sample| sample.id != id || sample.painted_at(commands) <= arrival);
+        }
+        for &(id, matched, arrival) in &self.taken_parts {
+            let skip = match arrival {
+                None => true,
+                Some(new) => {
+                    let arrival = commands.iter().position(|command| command.element == new).unwrap_or(commands.len());
+                    self.samples.iter().any(|sample| sample.id == id && sample.painted_at(commands) > arrival)
+                }
+            };
+            if skip {
+                self.skipped.push((id, matched));
+            }
         }
     }
 
@@ -480,6 +538,7 @@ impl ExitGroups {
             parent,
             parent_origin,
             fades: Vec::new(),
+            matched: Vec::new(),
             id: departure.element.0,
             start: range.start,
             end: range.end,
@@ -489,6 +548,17 @@ impl ExitGroups {
             departure,
         });
         Some(index)
+    }
+}
+
+fn record_matched(matched: &mut Vec<(Range<usize>, u32)>, range: Range<usize>, element: u32) {
+    if let Some((last, id)) = matched.last_mut()
+        && *id == element
+        && last.end == range.start
+    {
+        last.end = range.end;
+    } else {
+        matched.push((range, element));
     }
 }
 

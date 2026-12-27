@@ -13,6 +13,16 @@ Run `python3 -B rust/runtime-proof/theme_names.py CORPUS/results.jsonl` to list 
 
 Use --picture-catalog DIRECTORY or LOOM_PROOF_PICTURE_CATALOG to supply the same exported app theme bitmaps to both engines. The directory contains day and night variants. Freeze this catalog for the duration of the run and build both recorders with catalog support.
 
+With `--manifest`, `picture_catalog.py` accepts a list of packets in `images.json`. It matches each name against the recorded page's projected images and inline spans. A shared image for the same key and appearance takes precedence. To add a pack to a page-keyed recording, pass `--samples rust/runtime-proof/samples`.
+
+For missing sample pictures, select the recorded rows in a separate manifest beside the original. Inspect the inventory and keep only names that need samples. The following commands make a small landscape per name, appearance and scale. The name determines the colors so a swap is visible. Pass the resulting directory to both recorders through `pixels.py --picture-catalog CATALOG`.
+
+    python3 -B rust/runtime-proof/picture_requests.py CORPUS/selected.jsonl > requests.jsonl
+    python3 -B rust/runtime-proof/sample_pictures.py requests.jsonl PACK
+    python3 -B rust/runtime-proof/picture_catalog.py CATALOG PACK PACK/images.json --manifest CORPUS/selected.jsonl
+
+For a 121-point assistant frost mask, use `rust/runtime-proof/samples` as the pack in the last command. It supplies a duck silhouette with a transparent background at both scales.
+
 The output path must be new. Each row identifies the source and bundle. Each backing scale has a result. A differing frame records its step and the first differing pixel with both RGBA values or the two dimensions. An unavailable capture records the error. Equality requires both independently launched engines to exit successfully after emitting the expected number of complete frames at both scales. Nonuniform frame counts distinguish a visible drawing from a uniform window. Unrecorded inputs are identified separately in the corpus manifest.
 
 The Swift recorder plays each script on LoomRenderer.Screen and paints it into the desktop host. Rust plays the prepared commands through the runtime-proof session, builds its own Display with the requested backing scale, and sends the display to the gpui presenter. Unbound drawing resources can prevent a Rust capture. The comparison measures the desktop capture path on the machine running both executables.
@@ -38,5 +48,7 @@ A visible match requires a nonuniform checkpoint at each backing scale. If a mat
 To replay a group, append `--previous FULL.jsonl --cause 'hosted slot'` to the pixels.py invocation. Use an exact first-causes.tsv label and repeat --cause for a union. The previous results select source paths. Each replay uses the local bundles, projection and renderer binaries.
 
 Run `python3 -B rust/runtime-proof/pixel_content.py CORPUS/results.jsonl FULL.jsonl SWIFT_RECORDER OUTPUT` to exercise empty state inputs on uniform pages. OUTPUT must be a new directory. Use OUTPUT/drawing.jsonl for the next comparison. It keeps every manifest row and every original script. For eligible views without authored mocks it adds a scenario with concrete dimensions, text or visibility and records its projection. OUTPUT/content.json lists the supplied inputs. Logic modules with no top-level drawing still require a visible host.
+
+Add `--reveal-taps` to that command to retry taps blocked by an animated horizontal strip instead of filling empty states. Both scales must report the same offscreen or clipped Swift tap. The preceding projection must place the target in a horizontal scroll view with a reveal target. In a separate bundle the tool inserts 60 Hz frame steps up to the first frame past `LoomSlideMotion.stripDuration` before that tap. The extra frame avoids stopping short when the clock rounds down. The tool records the modified script and lists each original tap checkpoint in OUTPUT/content.json. Compare OUTPUT/drawing.jsonl at both scales. Every original command, assertion and added frame counts. Keep the original result alongside the timed replay.
 
 On the farm, pixels.py shares completed Swift streams in ~/farm/handover/loom-rust-tools/swift-frames. Set --swift-frames DIR or LOOM_SWIFT_FRAMES elsewhere. Use --no-swift-frames to measure independent Swift repeats. Use the same recorder executable and frozen catalog for all lanes. Keep input directories immutable during a run. The key includes the bundle contents, scale, backing, recorder and linked Loom libraries on macOS, profile and selected resources. Only the selected day and night directories contribute catalog bytes. A writer validates every Swift frame and the process exit before atomically publishing a compressed stream. The comparison still checks the current Rust stream against each byte, including the hosted slot audit.
