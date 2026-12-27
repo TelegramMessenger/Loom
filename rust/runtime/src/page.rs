@@ -93,6 +93,15 @@ struct Interaction {
     revision: u64,
 }
 
+impl Drop for Page<'_> {
+    fn drop(&mut self) {
+        if self.session.has_lazy_rows() {
+            self.session.release_row_buffers();
+            self.layout.release_row_buffers();
+        }
+    }
+}
+
 pub struct Page<'doc> {
     interaction: Option<Box<Interaction>>,
     pager_turns: Vec<Turn>,
@@ -357,6 +366,9 @@ impl<'doc> Page<'doc> {
         display.skip_field_labels = facts.skip_field_labels;
         let reads_media = facts.reads_media;
         let mut layout = PageLayout::default();
+        if session.has_lazy_rows() {
+            layout.reuse_row_buffers();
+        }
         if config.native_loops {
             layout.set_native_loops(true);
         }
@@ -463,6 +475,7 @@ impl<'doc> Page<'doc> {
                 .as_ref()
                 .is_some_and(|i| i.controls.steps_move(self.surface.now))
             || self.session.scene_moving()
+            || self.display.drawing().is_some_and(|s| s.host_physics_moving())
             || wake.is_some_and(|delay| delay <= 0.0);
         let due = [
             self.session.next_deadline(),
@@ -820,7 +833,10 @@ impl<'doc> Page<'doc> {
                 let mut redraws = false;
                 let mut chosen = Vec::new();
                 for &change in changes {
-                    changed |= matches!(change, Change::Focus(_));
+                    changed |= matches!(
+                        change,
+                        Change::Focus(_) | Change::PressLook(_) | Change::HoverColor(_) | Change::HoverContent(_)
+                    );
                     if let Change::TouchTitles { instance, touch } = change {
                         let id = session.instances()[instance as usize].identity;
                         if let Some(scene) = self.display.drawing_mut() {
@@ -1043,6 +1059,11 @@ impl<'doc> Page<'doc> {
             ..crate::display::Stage::at(surface.now)
         };
         if let Some(state) = &mut self.interaction {
+            let pointed = match &captured {
+                Some(captured) => captured.pointed(),
+                None => state.controls.pointed(self.session.instances()),
+            };
+            self.layout.point(&self.session, pointed)?;
             self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
         }
         self.layout.outlined_at(surface.now, self.session.revision());

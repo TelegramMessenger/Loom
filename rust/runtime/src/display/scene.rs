@@ -908,6 +908,7 @@ impl PageLayout {
         let theme = &self.theme;
         let shown = |ink: Ink| (ink, ink.shown().map(|ink| theme.rgba(ink)));
         match kind {
+            _ if paint.has_state => shown(paint.background),
             Kind::Circle | Kind::Rect => shown(paint.background.or(paint.foreground)),
             Kind::TextField | Kind::SearchField | Kind::TokenField => {
                 (paint.background, crate::controls::field_display::surface(kind, paint.background, theme))
@@ -958,9 +959,9 @@ impl PageLayout {
                 None => [paint.radius.clamp(0.0, half); 4],
             },
             smooth_corners: corners.is_some_and(|corners| corners.smooth),
-            fill: Tone { ink, color },
+            fill: Tone { ink, color, has_state: paint.has_state },
             border: paint.border,
-            edge: Tone { ink: paint.border_ink, color: edge },
+            edge: Tone { ink: paint.border_ink, color: edge, has_state: false },
             shadow,
             blur: None,
             trim: None,
@@ -2270,6 +2271,7 @@ impl Traversal<'_> {
                         if let Ok(mut sims) = pen.into.simulations.lock() {
                             sims.heard = self.physics_heard;
                             sims.begin(id, content, cfg.clone(), self.physics_trust, stage.time);
+                            sims.name_container(id, self.layout.tree.n(e).name);
                         }
                     }
                     (id,body::Container::new(content,cfg.scale))
@@ -2381,6 +2383,12 @@ impl Traversal<'_> {
                     self.close_ties(e, content, ties, pen.into);
                 }
             }
+            if has_physics && scope.stage.is_some() {
+                let simulations = pen.into.simulations.clone();
+                if let Ok(mut sims) = simulations.lock() {
+                    sims.paint_confetti(self.identity(e), content, &self.theme, &mut pen);
+                }
+            }
             pen.close(above);
             if let Some(index) = group && let Some((range, _)) = pen.into.glass_groups.get_mut(index) {
                 range.count = (pen.into.commands.len() as u32).saturating_sub(range.start);
@@ -2422,8 +2430,8 @@ impl Traversal<'_> {
                     && own.all(|step| matches!(step, Step::Group { effect: Effect::Clip(_), .. })) => Some((frame, true)),
                 _ => None,
             };
-            pen.into.swaps.close(swap, pen.into.commands.len(), snapshot);
-            let is_live = pen.into.guarded || pen.into.is_layered(e, first);
+            pen.into.swaps.close(swap, pen.into.commands.len(), shell, snapshot);
+            let is_live = self.swaps_children(e) && (pen.into.guarded || pen.into.is_layered(e, first));
             pen.into.swaps.table[swap].live = is_live;
             if is_live || pen.into.guarded_before {
                 let Scene { swaps, commands, .. } = &mut *pen.into;
@@ -2589,7 +2597,7 @@ impl Traversal<'_> {
         if self.watched.is_empty() || !matches!(self, Self::Layout(_)) { return None }
         let start = pen.into.commands.len();
         let (index, moves) =
-            pen.into.swaps.open(self, e, scope.stage?, start, self.layer_base(e, scope.origin), [frame.width, frame.height])?;
+            pen.into.swaps.open(self, e, scope.stage?, start, self.layer_base(e, scope.origin), frame)?;
         if moves { pen.again(FRAME); }
         Some(index)
     }

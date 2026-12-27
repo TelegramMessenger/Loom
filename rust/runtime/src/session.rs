@@ -398,6 +398,49 @@ impl Tables {
     }
 }
 
+struct RowBuffers {
+    instances: WindowTable<Instance>,
+    properties: WindowTable<EvaluatedProperty>,
+    locals: WindowTable<Value>,
+    items: Vec<Value>,
+}
+
+thread_local! {
+    static ROW_BUFFERS: std::cell::Cell<Option<RowBuffers>> = const { std::cell::Cell::new(None) };
+}
+
+impl RowBuffers {
+    fn take(frame: &mut FrameState) -> Option<Self> {
+        let bytes = frame.instances.capacity_bytes()
+            + frame.properties.capacity_bytes()
+            + frame.locals.capacity_bytes();
+        if bytes > 256 * 1024 {
+            return None;
+        }
+        frame.instances.clear();
+        frame.properties.clear();
+        frame.locals.clear();
+        Some(Self {
+            instances: std::mem::take(&mut frame.instances),
+            properties: std::mem::take(&mut frame.properties),
+            locals: std::mem::take(&mut frame.locals),
+            items: frame.arena.release_row_items(),
+        })
+    }
+}
+
+impl Session<'_> {
+    pub(crate) fn has_lazy_rows(&self) -> bool {
+        self.frame.arena.has_lazy_rows()
+    }
+
+    pub(crate) fn release_row_buffers(&mut self) {
+        if let Some(buffers) = RowBuffers::take(&mut self.frame) {
+            let _ = ROW_BUFFERS.try_with(|slot| slot.set(Some(buffers)));
+        }
+    }
+}
+
 pub struct Session<'a> {
     published_size: Option<crate::layout::box_model::Size>,
     has_appearance: bool,
@@ -1351,6 +1394,14 @@ impl<'a> Session<'a> {
             slots: document.slots.iter().map(|s| s.initial).collect(),
             ..Default::default()
         };
+        if trust == Trust::App && streamed.is_some()
+            && let Ok(Some(buffers)) = ROW_BUFFERS.try_with(std::cell::Cell::take)
+        {
+            frame.instances = buffers.instances;
+            frame.properties = buffers.properties;
+            frame.locals = buffers.locals;
+            frame.arena = Arena::with_row_items(buffers.items);
+        }
         frame.arena.app = trust == Trust::App;
         frame.arena.forms = hosts
             .environment
@@ -1540,6 +1591,23 @@ impl<'a> Session<'a> {
         self.hosts.scene().ok().flatten().is_some_and(|scene| {
             scene.wants_frame(self.has_handler("tick"), self.has_handler("fixedTick"))
         })
+    }
+
+    pub fn scene_listener(&self) -> Option<([[f32; 3]; 3], bool)> {
+        self.hosts.scene().ok()??.listener()
+    }
+
+    pub fn sound_position(&self, identity: u64) -> Option<[f32; 3]> {
+        self.hosts.scene().ok()??.sound_position(identity)
+    }
+
+    pub fn scene_fixed(&self, now: f64) -> Option<f64> {
+        if !now.is_finite() || self.has_handler("fixedTick") { return None; }
+        self.hosts.scene().ok()??.host_fixed(now)
+    }
+
+    pub fn scene_pointer(&self, point: [f64; 2], phase: u32) -> Option<(String, [f64; 3])> {
+        self.hosts.scene().ok()??.pointer(point, phase)
     }
 
     pub fn scene_clock(&self, take_tick: bool) -> Option<f64> {
@@ -2304,6 +2372,18 @@ mod reclaim_tests {
     use super::*;
     use crate::binary::{Constants, StateSlot};
     use crate::document::{Instruction, Program};
+
+    #[test]
+    fn row_buffers_keep_empty_storage_only_within_the_limit() {
+        let mut frame = FrameState::default();
+        frame.locals.push(Value::Int(123));
+        frame.arena.list(&[Value::Int(456)]).unwrap();
+        let buffers = RowBuffers::take(&mut frame).unwrap();
+        assert!(buffers.locals.is_empty() && buffers.items.is_empty());
+        assert!(buffers.locals.capacity_bytes() > 0 && buffers.items.capacity() > 0);
+        frame.instances.reserve(256 * 1024 / size_of::<Instance>() + 1);
+        assert!(RowBuffers::take(&mut frame).is_none());
+    }
 
     #[test]
     fn temporary_expression_allocations_do_not_accumulate_in_the_arena() {

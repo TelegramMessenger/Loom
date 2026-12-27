@@ -1422,10 +1422,45 @@ pub fn with_page_snapshot<T>(
     Some(work(snapshot))
 }
 
+pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
+    bytes(|| {
+        if phase >= 4 {
+            let (name, label, fields) = with_page_snapshot(id, |s| {
+                s.display.drawing()?.physics_pointer(phase, [x, y], |key| {
+                    let index = s.session.instances().iter().position(|i| i.identity == key)?;
+                    Some(s.layout.element_origin(s.layout.element(index)?))
+                })
+            })??;
+            let mut out = frame::Writer(Vec::new());
+            out.string(name)?;
+            let named = matches!(name, "drag" | "drop");
+            let n = match name { "tap" | "drag" => 2, "drop" => 4, _ => 0 };
+            out.count(n + usize::from(named))?;
+            if named {
+                out.byte(5)?;
+                out.string(&label)?;
+            }
+            for &field in &fields[..n] {
+                out.byte(4)?;
+                out.floats(&[field])?;
+            }
+            return Some(out.0);
+        }
+        let (name, point) = with_page_snapshot(id, |s| s.session.scene_pointer([x, y], phase))??;
+        let mut out = frame::Writer(Vec::new());
+        out.string(&name)?;
+        out.floats(&point)?;
+        Some(out.0)
+    })
+}
+
 pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| packet(data?, |request| {
         let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
         with_page_snapshot(id, |snapshot| {
+            if *action && name.starts_with("audio.") {
+                return audio::command(&snapshot, name, args);
+            }
             snapshot.session.scene_call(name, args, *action, |values, value| {
                 let mut out = frame::Writer(Vec::new());
                 out.value(values, value, 0)?;
