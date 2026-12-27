@@ -11,7 +11,8 @@ repo = crate.parents[1]
 sources = repo / "Sources"
 portable = sources / "Loom3D/Portable"
 tests = repo / "Tests/Loom3DPortableTests"
-swift_base = "894945f208173e6a0c85cd344f1778fae731200d"
+swift_base = "d39f8946b03dd0a544263b80e981093441acbe01"
+jobs = os.environ.get("CARGO_BUILD_JOBS", "4")
 
 
 def reference(out, bridge=False):
@@ -83,14 +84,14 @@ def reference(out, bridge=False):
     flags = []
     if bridge:
         env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
-        subprocess.run(["cargo", "build", "--release", "-p", "loom-bridge", "-j", "4"], cwd=crate, env=env, check=True)
+        subprocess.run(["cargo", "build", "--locked", "--release", "-p", "loom-bridge", "-j", jobs], cwd=crate, env=env, check=True)
         flags = ["-D", "ASCII_BRIDGE", "-I", str(crate.parent / "bridge/include"),
                  "-L", str(out / "target/release"), "-lloom_bridge"]
         if os.name == "nt":
             flags += ["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"]
     if bridge or not binary.exists() or not swift.exists() or swift.stat().st_mtime_ns > binary.stat().st_mtime_ns or swift.read_text(encoding="utf-8") != contents:
         swift.write_text(contents, encoding="utf-8")
-        subprocess.run(["swiftc", "-O", "-wmo", "-num-threads", "4", *flags, str(swift), "-o", str(binary)], check=True)
+        subprocess.run(["swiftc", "-O", "-wmo", "-num-threads", jobs, *flags, str(swift), "-o", str(binary)], check=True)
     return binary
 
 
@@ -103,7 +104,7 @@ def main():
     out.mkdir(exist_ok=True, parents=True)
     swift = reference(out)
     env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
-    subprocess.run(["cargo", "build", "--release", "--example", "compare", "-j", "4"], cwd=crate, env=env, check=True)
+    subprocess.run(["cargo", "build", "--locked", "--release", "--example", "compare", "-j", jobs], cwd=crate, env=env, check=True)
     rust = out / "target/release/examples" / ("compare.exe" if os.name == "nt" else "compare")
     corpus = out / "tables.bin"
     if args.bridge:
