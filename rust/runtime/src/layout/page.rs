@@ -1084,7 +1084,8 @@ impl PageLayout {
                 continue;
             }
             let mut known = self.facts.remove(&id);
-            let edit = session.row_edit(id)?;
+            let edits = session.row_edits(id)?;
+            let (edit, covering) = edits.unzip();
             if let Some(edit) = edit
                 && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty() || session.animation_ms() > 0)
                 && self.entrances.observes()
@@ -1093,7 +1094,7 @@ impl PageLayout {
             }
             if let Some(known) = &mut known {
                 let steady = session.environment_revision() <= known.revision;
-                let changed = session.follow_facts(id, &mut known.facts, edit.filter(|_| steady))?;
+                let changed = session.follow_facts(id, &mut known.facts, covering.filter(|_| steady))?;
                 known.revision = revision;
                 if changed || !edit.is_none_or(Edit::is_nothing) {
                     self.versions += 1;
