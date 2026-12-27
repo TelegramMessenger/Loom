@@ -24,23 +24,21 @@ impl PlacedLayer {
         self.allocated
     }
     pub fn for_each_pixel(&self, mut visit: impl FnMut(usize, Pixel)) {
-        self.for_each_tile(|start, w, data| {
+        for n in 0..self.touched.len() {
+            let Some((start, w, data)) = self.tile(n) else { continue };
             for (k, &p) in data.iter().enumerate() {
                 if p.iter().any(|&x| x > 0.) {
                     visit(start + k / w * self.width + k % w, p)
                 }
             }
-        })
-    }
-    pub fn for_each_tile(&self, mut visit: impl FnMut(usize, usize, &[Pixel])) {
-        let cols = self.width.div_ceil(TILE);
-        for &i in &self.touched {
-            let left = i % cols * TILE;
-            let top = i / cols * TILE;
-            if let Some(tile) = &self.tiles[i] {
-                visit(top * self.width + left, TILE.min(self.width - left), tile)
-            }
         }
+    }
+    pub fn tile(&self, n: usize) -> Option<(usize, usize, &[Pixel])> {
+        let i = *self.touched.get(n)?;
+        let cols = self.width.div_ceil(TILE);
+        let left = i % cols * TILE;
+        let top = i / cols * TILE;
+        Some((top * self.width + left, TILE.min(self.width - left), self.tiles[i].as_deref()?))
     }
     fn pixel(&mut self, x: usize, y: usize, source: Pixel) -> Option<&mut Pixel> {
         let cols = self.width.div_ceil(TILE);

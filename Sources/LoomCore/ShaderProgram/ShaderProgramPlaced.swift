@@ -15,15 +15,26 @@ public final class LoomPlacedSpriteLayer {
         object = layer
     }
 
-    private static let visitors = LoomShaderCallbacks<(Int, SIMD4<Float>) -> Void>()
+    fileprivate let access = NSLock()
 
     public func forEachPixel(_ body: (Int, SIMD4<Float>) -> Void) {
-        withoutActuallyEscaping(body) { visit in
-            Self.visitors.withValue(visit) { id in
-                _ = loom_shader_tiles(object.id, { context, at, color in
-                    LoomPlacedSpriteLayer.visitors[context]?(at, SIMD4(color.r, color.g, color.b, color.a))
-                }, id)
+        guard access.try() else { return }
+        defer { access.unlock() }
+        let capacity = Int(LOOM_SHADER_TILE_PIXELS)
+        var colors = [SIMD4<Float>](repeating: .zero, count: capacity)
+        var index = 0
+        while true {
+            let tile = loom_shader_tiles(object.id, index, &colors, capacity * 4)
+            guard tile.count > 0 else { return }
+            var start = tile.start
+            for row in stride(from: 0, to: tile.count, by: tile.width) {
+                for x in 0..<tile.width {
+                    let color = colors[row + x]
+                    if any(color .> 0) { body(start + x, color) }
+                }
+                start += width
             }
+            index += 1
         }
     }
 }
@@ -129,7 +140,8 @@ public enum LoomPlacedSprites {
     @discardableResult
     public static func draw(fragment: LoomShaderMachine, placer: LoomShaderMachine, count: Int, size: SIMD2<Float>, width: Int, height: Int,
                             time: Float, arguments: [SIMD4<Float>], into layer: LoomPlacedSpriteLayer) -> Bool {
-        guard width == layer.width, height == layer.height else { return false }
+        guard width == layer.width, height == layer.height, layer.access.try() else { return false }
+        defer { layer.access.unlock() }
         return draw(fragment, placer, count, arguments) { args, length, sample, context in
             loom_shader_sprites(fragment.worker.id, placer.worker.id, count, width, height, size.x, size.y, time,
                                 args, length, layer.object.id, nil, 0, sample, context)

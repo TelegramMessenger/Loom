@@ -4,7 +4,7 @@ LoomCore gives a document program or the typed output of LoomCompiler to loom_sh
 
 The bridge compares exact words and the reading mode for up to eight recent records of at most 4,096 words each. The index uses weak references. A program or any of its workers keeps the checked code alive. Larger programs reuse their own handle without a second copy of the input.
 
-A program builds its CPU instructions once, on the first request for a worker. Workers share immutable instructions and have separate registers. A busy worker or layer refuses re-entry. Swift registers a sampler or visitor under a numeric ID for the duration of the synchronous call. Both callbacks pass colors by value. No registry lock is held across execution, visits or sampling.
+A program builds its CPU instructions once, on the first request for a worker. Workers share immutable instructions and have separate registers. A busy worker or layer refuses re-entry. A Swift machine that samples textures owns a numeric slot until it is released. The first 64 live samplers have individual slots in a fixed table. Further samplers use a dictionary. The synchronous callback returns a color by value. No registry lock is held across execution, visits or sampling.
 
 ## Program data
 
@@ -28,6 +28,8 @@ Lengths count elements. Machine info is three u64 words holding binary64 cost bi
 
 A frame writes width times height interleaved RGBA float pixels at pixel centers in one call. The texture callback gets an image index, UV, an optional level and a four-float result. A record draw takes time followed by up to eight RGBA arguments, then a separate array of 20-float instances in LoomShaderInstanceSpec order. Blending uses an initialized destination. The border checks its length, alignment and overlap with both inputs before borrowing it.
 
-A side is at most 16,384 pixels. Dense destinations and actual sparse tile storage are limited to 16,777,216 pixels. Sparse preflight accounts for edge tiles and tiles already owned. The scheduler retains the 512-instance, one-eighth-area test. Drawing allows overlapping sprites to cover up to 512 times the destination area. Coverage::add checks this and the remaining work before Placement::draw. A refused draw cannot populate the picture cache. Visits return nonempty pixels in first-touch tile order, row by row.
+A side is at most 16,384 pixels. Dense destinations and actual sparse tile storage are limited to 16,777,216 pixels. Sparse preflight accounts for edge tiles and tiles already owned. The scheduler retains the 512-instance, one-eighth-area test. Drawing allows overlapping sprites to cover up to 512 times the destination area. Coverage::add checks this and the remaining work before Placement::draw. A refused draw cannot populate the picture cache.
+
+Swift visits nonempty pixels in first-touch tile order, row by row. Each call to loom_shader_tiles copies the next tile into the same Swift array of 1,024 RGBA values and returns its starting pixel index, row width and pixel count. A zero count ends the visit.
 
 Packed records count scanned boxes separately from shading. Like InstanceRaster.pixels, each record charges the smaller of the clipped box and w × h + w + h + 1, where w and h are the scaled side lengths before rotation. Draws reject nonfinite costs. The upper bound remains 600 million work units, including both passes over sprite placements.

@@ -2,24 +2,6 @@ import CLoomBridge
 import Foundation
 import LoomBridge
 
-final class LoomShaderCallbacks<Value> {
-    private let lock = NSLock()
-    private var next: UInt64 = 0
-    private var values: [UInt64: Value] = [:]
-
-    func withValue<Result>(_ value: Value, _ body: (UInt64) -> Result) -> Result {
-        let id = lock.withLock {
-            next += 1
-            values[next] = value
-            return next
-        }
-        defer { lock.withLock { values[id] = nil } }
-        return body(id)
-    }
-
-    subscript(id: UInt64) -> Value? { lock.withLock { values[id] } }
-}
-
 struct LoomShaderLanes {
     var r = [SIMD4<Float>](repeating: .zero, count: 8 + LoomShaderInput.allCases.count * 4 + 5)
     var started: UInt32 = 15
@@ -39,11 +21,51 @@ public final class LoomShaderMachine {
     private let used: UInt64
     private var changes: UInt64 = 0
     private(set) var lanes = LoomShaderLanes()
-    private var sample: Sampler?
-    public var sampler: Sampler {
-        get { sample ?? { _, _, _ in .zero } }
-        set { sample = newValue }
+    private final class SampleSlot {
+        private static let lock = NSLock()
+        private static let slots = (0..<64).map { SampleSlot(UInt64($0)) }
+        private static var free = slots
+        private static var extra: [UInt64: SampleSlot] = [:]
+        private static var next = UInt64(slots.count)
+        let id: UInt64
+        var body: Sampler?
+
+        private init(_ id: UInt64) { self.id = id }
+
+        static func take() -> SampleSlot {
+            lock.withLock {
+                if let slot = free.popLast() { return slot }
+                let slot = SampleSlot(next)
+                extra[next] = slot
+                next += 1
+                return slot
+            }
+        }
+
+        static func lookup(_ id: UInt64) -> Sampler? {
+            if id < slots.count { return slots[Int(id)].body }
+            return lock.withLock { extra[id]?.body }
+        }
+
+        func release() {
+            body = nil
+            Self.lock.withLock {
+                if id < Self.slots.count { Self.free.append(self) }
+                else { Self.extra[id] = nil }
+            }
+        }
     }
+
+    private var slot: SampleSlot?
+    public var sampler: Sampler {
+        get { slot?.body ?? { _, _, _ in .zero } }
+        set {
+            if slot == nil { slot = SampleSlot.take() }
+            slot?.body = newValue
+        }
+    }
+
+    deinit { slot?.release() }
 
     public init(_ program: LoomShaderProgram) throws {
         let info = try program.compiled()
@@ -95,33 +117,33 @@ public final class LoomShaderMachine {
         lanes.r[index] = v
     }
 
-    private static let samplers = LoomShaderCallbacks<LoomShaderMachine>()
     private static let samplePixel: LoomShaderSample = { context, image, x, y, hasLevel, level in
-        guard let texture = LoomShaderImage(rawValue: Int(image)), let sample = samplers[context]?.sample else { return LoomShaderColor() }
+        guard let texture = LoomShaderImage(rawValue: Int(image)), let sample = SampleSlot.lookup(context) else { return LoomShaderColor() }
         let pixel = sample(texture, SIMD2(x, y), hasLevel ? level : nil)
         return LoomShaderColor(r: pixel.x, g: pixel.y, b: pixel.z, a: pixel.w)
     }
 
     func withSampler<Result>(_ body: (LoomShaderSample?, UInt64) -> Result) -> Result {
-        guard sample != nil else { return body(nil, 0) }
-        return Self.samplers.withValue(self) { body(Self.samplePixel, $0) }
+        guard let slot else { return body(nil, 0) }
+        return withExtendedLifetime(self) { body(Self.samplePixel, slot.id) }
     }
 
-    private func evaluate(_ mode: UInt32) -> [Float] {
-        var result = [Float](repeating: 0, count: 16)
+    private func evaluate(_ mode: UInt32) -> SIMD16<Float> {
+        var answers = SIMD16<Float>.zero
         let state = withSampler { sample, context in
-            loom_shader_run(worker.id, changes, lanes.r, lanes.r.count * 4, mode, &result, 16, sample, context)
+            loom_shader_run(worker.id, changes, lanes.r, lanes.r.count * 4, mode, &answers, 16, sample, context)
         }
-        guard state == LOOM_BRIDGE_DONE else { return [Float](repeating: 0, count: 16) }
+        guard state == LOOM_BRIDGE_DONE else { return .zero }
         changes = 0
         lanes.started = mode == 16 ? 1 : mode
         lanes.active = 0
-        return result
+        return answers
     }
 
     public func place() -> [Float] {
         guard kind == .place else { return [] }
-        return evaluate(16)
+        let v = evaluate(16)
+        return (0..<16).map { v[$0] }
     }
 
     public func run() -> SIMD4<Float> {
@@ -132,8 +154,7 @@ public final class LoomShaderMachine {
     public func run(_ points: SIMDMask<SIMD4<Int32>>) -> (x: SIMD4<Float>, y: SIMD4<Float>, z: SIMD4<Float>, w: SIMD4<Float>) {
         let mask = SIMD4<UInt32>.zero.replacing(with: SIMD4(1, 2, 4, 8), where: points).wrappedSum()
         let v = evaluate(mask)
-        func channel(_ i: Int) -> SIMD4<Float> { SIMD4(v[i], v[i + 1], v[i + 2], v[i + 3]) }
-        return (channel(0), channel(4), channel(8), channel(12))
+        return (v.lowHalf.lowHalf, v.lowHalf.highHalf, v.highHalf.lowHalf, v.highHalf.highHalf)
     }
 
     @discardableResult

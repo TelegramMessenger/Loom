@@ -1407,14 +1407,21 @@ extern "C" fn loom_shader_allocated(id: u64) -> usize {
     guard(0, || shader::allocated(id).unwrap_or_default())
 }
 
-type Visit = extern "C" fn(u64, usize, ShaderColor);
+#[derive(Default)]
+#[repr(C)]
+struct ShaderTile {
+    start: usize,
+    width: usize,
+    count: usize,
+}
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_shader_tiles(id: u64, visit: Option<Visit>, context: u64) -> bool {
-    guard(false, || {
-        let Some(visit) = visit else { return false };
-        shader::tiles(id, |at, [r, g, b, a]| {
-            visit(context, at, ShaderColor(r, g, b, a))
+extern "C" fn loom_shader_tiles(id: u64, index: usize, out: *mut f32, floats: usize) -> ShaderTile {
+    guard(ShaderTile::default(), || {
+        lend_written(out, floats, |out| {
+            out.and_then(|out| shader::tile(id, index, out))
+                .map(|(start, width, count)| ShaderTile { start, width, count })
+                .unwrap_or_default()
         })
     })
 }
