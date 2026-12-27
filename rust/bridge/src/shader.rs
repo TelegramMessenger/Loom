@@ -481,15 +481,22 @@ pub(crate) fn records(
     if !(1..=16384).contains(&height) || !scale.iter().all(|x| x.is_finite() && *x > 0.) {
         return false;
     }
-    let mut covered = 0usize;
+    // Match InstanceRaster.pixels: scan the box, shade only the turned quad.
+    let mut boxes = 0usize;
+    let mut covered = 0.;
     for i in 0..count {
-        if let Some([x, y]) = loom_shader_program::Quad::unpack(packed, i)
-            .and_then(|q| q.bounds(width, height, scale))
+        if let Some(q) = loom_shader_program::Quad::unpack(packed, i)
+            && let Some([x, y]) = q.bounds(width, height, scale)
         {
-            covered = covered.saturating_add(x.len() * y.len());
+            let pixels = x.len() * y.len();
+            let w = f64::from((q.size[0] * scale[0]).abs());
+            let h = f64::from((q.size[1] * scale[1]).abs());
+            boxes = boxes.saturating_add(pixels);
+            covered += (pixels as f64).min(w * h + w + h + 1.);
         }
     }
-    if covered > MAX_PIXELS || !allowed(fragment.cost(), covered, MAX_WORK) {
+    let work = fragment.cost() * covered;
+    if boxes > MAX_PIXELS || !work.is_finite() || work > MAX_WORK {
         return false;
     }
     Placement {

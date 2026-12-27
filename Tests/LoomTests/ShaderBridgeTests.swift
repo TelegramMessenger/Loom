@@ -76,4 +76,18 @@ final class ShaderBridgeTests: XCTestCase {
         XCTAssertTrue(m.drawRecords(quad, width: 2, size: SIMD2(2, 1), arguments: [], time: 0, into: &pixels))
         XCTAssertEqual(pixels, [SIMD4(0.5, 0, 0.5, 1), SIMD4(0, 0, 1, 1)])
     }
+
+    func testThinTurnedInstancePaysForItsAreaAndNotTheWholeBox() throws {
+        let source = "LOOM_INSTANCE(s) { float a = 0; for (int i = 0; i < 455; i++) { a += 1; } return half4(a, 0, 0, 1); }"
+        let m = try LoomShaderMachine(LoomShaderLanguage.compile(source, name: "s"))
+        var quad: [Float] = [256, 256, 724, 0.5, 1, .pi / 4, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+        var pixels = [SIMD4<Float>](repeating: .zero, count: 512 * 512)
+        XCTAssertGreaterThan(m.cost * Double(pixels.count), 600_000_000)
+        XCTAssertTrue(m.drawRecords(quad, width: 512, size: SIMD2(512, 512), arguments: [], time: 0, into: &pixels))
+        XCTAssertEqual(pixels.filter { $0 == SIMD4(1, 0, 0, 1) }.count, 512)
+        let before = pixels
+        quad[3] = 724
+        XCTAssertFalse(m.drawRecords(quad, width: 512, size: SIMD2(512, 512), arguments: [], time: 0, into: &pixels))
+        XCTAssertEqual(pixels, before)
+    }
 }
