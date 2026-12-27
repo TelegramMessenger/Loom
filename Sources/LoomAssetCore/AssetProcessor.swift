@@ -91,13 +91,11 @@ public final class LoomAssetProcessor {
             return .files(files)
         case .json, .widgetState, .pluginMetadata, .widgetCallback:
             guard let limits = operation.valueLimits else { throw LoomAssetValuePayload.Failure.malformed }
-            let value = try LoomAssetJSONParser.parse(input, limits: limits, requiresRecord: operation == .widgetState || operation == .widgetCallback,
-                                                        uniqueKeys: operation == .pluginMetadata)
-            return .value(try LoomAssetValuePayload.encode(value, limits: limits))
+            return .value(try LoomAssetJSONParser.payload(input, limits: limits, requiresRecord: operation == .widgetState || operation == .widgetCallback,
+                                                          uniqueKeys: operation == .pluginMetadata))
         case .storeRegistry, .storeBlob:
             guard let limits = operation.valueLimits else { throw LoomAssetValuePayload.Failure.malformed }
-            let value = try LoomAssetLegacyStoreParser.parse(input, blob: operation == .storeBlob, limits: limits)
-            return .value(try LoomAssetValuePayload.encode(value, limits: limits))
+            return .value(try LoomAssetLegacyStoreParser.payload(input, blob: operation == .storeBlob, limits: limits))
         case .localization:
             return .value(try localization(input))
         }

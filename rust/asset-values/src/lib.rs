@@ -25,6 +25,22 @@ impl Limits {
     pub const WIDGET_STATE: Self = Self::new(16 << 10, 4097, 17);
     pub const WIDGET_CALLBACK: Self = Self::new(1 << 20, 16_384, 24);
     pub const WIDGET_RENDER_MESSAGE: Self = Self::new(4 << 20, 65_536, 24);
+    pub const LOCAL_WIDGET_STORAGE: Self = Self::new(512 << 10, (512 << 10) + 2, 1);
+
+    pub const ALL: [Self; 8] = [
+        Self::JSON,
+        Self::PLUGIN_METADATA,
+        Self::STORE_REGISTRY,
+        Self::STORE_BLOB,
+        Self::WIDGET_STATE,
+        Self::WIDGET_CALLBACK,
+        Self::WIDGET_RENDER_MESSAGE,
+        Self::LOCAL_WIDGET_STORAGE,
+    ];
+
+    pub fn known(input_bytes: usize, nodes: usize, depth: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|limits| *limits == Self::new(input_bytes, nodes, depth))
+    }
 
     const fn new(input_bytes: usize, nodes: usize, depth: usize) -> Self {
         Self { input_bytes, nodes, depth }

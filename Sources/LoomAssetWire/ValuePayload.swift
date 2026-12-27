@@ -1,4 +1,6 @@
+import CLoomBridge
 import Foundation
+import LoomBridge
 import LoomWireBytes
 
 public indirect enum LoomAssetValue: Equatable {
@@ -30,6 +32,7 @@ public enum LoomAssetValuePayload {
         public let depth: Int
 
         public var replyBytes: Int { 16 + nodes * 32 + inputBytes }
+        package var bridged: LoomAssetLimits { LoomAssetLimits(input_bytes: inputBytes, nodes: nodes, depth: depth) }
 
         public static let json = Limits(inputBytes: 64 << 10, nodes: 8192, depth: 24)
         public static let pluginMetadata = Limits(inputBytes: 2 << 20, nodes: 65_536, depth: 24)
@@ -71,91 +74,49 @@ public enum LoomAssetValuePayload {
         return out
     }
 
-    public static func decode(_ bytes: Data, limits: Limits) throws -> LoomAssetValue {
-        guard (16...limits.replyBytes).contains(bytes.count) else { throw Failure.malformed }
-        let body = bytes.startIndex + 16
-        let header = LoomWireBytes.words32(bytes, in: bytes.startIndex..<body)
-        let (count, edgeCount, poolCount) = (Int(header[1]), Int(header[2]), Int(header[3]))
-        guard header[0] == magic, (1...limits.nodes).contains(count), edgeCount == count - 1, poolCount <= limits.inputBytes,
-              bytes.count == 16 + (count * nodeWords + edgeCount * edgeWords) * 4 + poolCount else {
-            throw Failure.malformed
-        }
-        let poolStart = bytes.endIndex - poolCount
-        let words = LoomWireBytes.words32(bytes, in: body..<poolStart)
-        let pool = [UInt8](bytes[poolStart...])
-        func string(_ offset: Int, _ length: Int) throws -> String {
-            guard offset <= poolCount, length <= poolCount - offset,
-                  let text = LoomWireBytes.text(pool[offset..<(offset + length)]) else { throw Failure.malformed }
-            return text
-        }
+    public static func decode(_ data: Data, limits: Limits) throws -> LoomAssetValue {
+        guard loom_asset_values_check([UInt8](data), data.count, limits.bridged) else { throw Failure.malformed }
+        let body = data.startIndex + 16
+        let header = LoomWireBytes.words32(data, in: data.startIndex..<body)
+        let count = Int(header[1])
+        let poolStart = data.endIndex - Int(header[3])
+        let words = LoomWireBytes.words32(data, in: body..<poolStart)
+        return try Decoder(words: words, edges: count * nodeWords, pool: [UInt8](data[poolStart...])).value(at: count - 1)
+    }
 
-        var values: [LoomAssetValue] = []
-        var depths: [Int] = []
-        var used = [Bool](repeating: false, count: count)
-        values.reserveCapacity(count)
-        depths.reserveCapacity(count)
-        var nextEdge = 0
-        var nextString = 0
-        for index in 0..<count {
+    private struct Decoder {
+        let words: [UInt32]
+        let edges: Int
+        let pool: [UInt8]
+
+        func value(at index: Int) throws -> LoomAssetValue {
             let node = index * nodeWords
             guard let tag = Tag(rawValue: words[node]) else { throw Failure.malformed }
-            let first = Int(words[node + 1])
-            let size = Int(words[node + 2])
+            let (first, size) = (Int(words[node + 1]), Int(words[node + 2]))
             let bits = UInt64(words[node + 3]) | UInt64(words[node + 4]) << 32
-            var depth = 0
-            let value: LoomAssetValue
             switch tag {
-            case .null, .no, .yes, .int, .double:
-                guard first == 0, size == 0 else { throw Failure.malformed }
-                switch tag {
-                case .int:
-                    guard let integer = Int(exactly: Int64(bitPattern: bits)) else { throw Failure.malformed }
-                    value = .int(integer)
-                case .double:
-                    let number = Double(bitPattern: bits)
-                    guard number.isFinite else { throw Failure.malformed }
-                    value = .double(number)
-                default:
-                    guard bits == 0 else { throw Failure.malformed }
-                    value = tag == .null ? .null : .bool(tag == .yes)
-                }
-            case .string:
-                guard bits == 0, first == nextString else { throw Failure.malformed }
-                value = .string(try string(first, size))
-                nextString += size
-            case .list, .record:
-                guard bits == 0, first == nextEdge, size <= edgeCount - nextEdge, size <= index else { throw Failure.malformed }
-                var record: [String: LoomAssetValue] = [:]
-                var list: [LoomAssetValue] = []
-                if tag == .record { record.reserveCapacity(size) }
-                else { list.reserveCapacity(size) }
+            case .null: return .null
+            case .no, .yes: return .bool(tag == .yes)
+            case .int:
+                guard let integer = Int(exactly: Int64(bitPattern: bits)) else { throw Failure.malformed }
+                return .int(integer)
+            case .double: return .double(Double(bitPattern: bits))
+            case .string: return .string(string(first, size))
+            case .list: return .list(try (first..<(first + size)).map { try value(at: Int(words[edges + $0 * edgeWords])) })
+            case .record:
+                var record = [String: LoomAssetValue](minimumCapacity: size)
                 for entry in first..<(first + size) {
-                    let edge = count * nodeWords + entry * edgeWords
-                    let child = Int(words[edge])
-                    let keyStart = Int(words[edge + 1])
-                    let keyLength = Int(words[edge + 2])
-                    guard child < index, !used[child] else { throw Failure.malformed }
-                    used[child] = true
-                    depth = max(depth, depths[child] + 1)
-                    guard depth <= limits.depth else { throw Failure.malformed }
-                    if tag == .record {
-                        guard keyStart == nextString else { throw Failure.malformed }
-                        let key = try string(keyStart, keyLength)
-                        nextString += keyLength
-                        guard record.updateValue(values[child], forKey: key) == nil else { throw Failure.malformed }
-                    } else {
-                        guard keyStart == 0, keyLength == 0 else { throw Failure.malformed }
-                        list.append(values[child])
-                    }
+                    let edge = edges + entry * edgeWords
+                    let key = string(Int(words[edge + 1]), Int(words[edge + 2]))
+                    guard record.updateValue(try value(at: Int(words[edge])), forKey: key) == nil else { throw Failure.malformed }
                 }
-                nextEdge += size
-                value = tag == .list ? .list(list) : .record(record)
+                return .record(record)
             }
-            values.append(value)
-            depths.append(depth)
         }
-        guard nextEdge == edgeCount, nextString == poolCount, let root = values.last else { throw Failure.malformed }
-        return root
+
+        private func string(_ start: Int, _ size: Int) -> String {
+            String(decoding: pool[start..<(start + size)], as: UTF8.self)
+        }
     }
 
     private struct Encoder {

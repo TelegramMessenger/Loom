@@ -38,6 +38,7 @@ name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
  "loom-ascii-3d",
+ "loom-asset-values",
  "loom-audio-mixer",
  "loom-charts",
  "loom-game",

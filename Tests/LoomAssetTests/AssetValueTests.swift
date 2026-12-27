@@ -186,6 +186,15 @@ final class AssetValueTests: XCTestCase {
                                  LoomAssetServiceInterface.maxPendingBytes)
     }
 
+    func testEveryLimitIsKnownToTheCrate() throws {
+        let all: [LoomAssetValuePayload.Limits] = [.json, .pluginMetadata, .storeRegistry, .storeBlob, .widgetState, .widgetCallback,
+                                                    .widgetRenderMessage, .localWidgetStorage]
+        for limits in all {
+            let full = LoomAssetValue.list(Array(repeating: .null, count: limits.nodes - 1))
+            XCTAssertEqual(try LoomAssetValuePayload.decode(LoomAssetValuePayload.encode(full, limits: limits), limits: limits), full)
+        }
+    }
+
     private func mutate(_ source: Data, seed: UInt64, mode: Int) -> Data {
         var bytes = Data([7, 8, 9]) + source
         let position = 3 + Int(seed % UInt64(source.count))
