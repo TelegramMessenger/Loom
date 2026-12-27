@@ -260,6 +260,7 @@ fn hold_unseen(
         waves: batch.waves.split_off(waves),
         arrivals: batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect(),
         scroll_snap: batch.scroll_snap,
+        drops: batch.exit_drops.split_off(&start).into_iter().map(|(at, drop)| (at - start, drop)).collect(),
         shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
