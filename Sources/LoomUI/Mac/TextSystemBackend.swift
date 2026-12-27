@@ -19,5 +19,5 @@ extension TextSystem {
         }
     }
 
-    static func naturalSymbolSize(_ element: Element) -> CGSize? { LoomSymbolStyle.naturalSize(element) }
+    static func naturalSymbolSize(_ style: borrowing Style, font: FontSpec) -> CGSize? { LoomSymbolStyle.naturalSize(style, font: font) }
 }

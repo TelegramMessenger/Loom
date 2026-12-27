@@ -312,6 +312,7 @@ struct FrameState {
     locals: WindowTable<Value>,
     reads: Vec<SlotId>,
     stack: Vec<Value>,
+    arrange: row_windows::ArrangeScratch,
 }
 
 #[derive(Default)]
@@ -324,6 +325,7 @@ struct Tables {
     slots: Vec<Value>,
     reads: Vec<SlotId>,
     stack: Vec<Value>,
+    arrange: row_windows::ArrangeScratch,
 }
 
 impl Tables {
@@ -339,6 +341,7 @@ impl Tables {
             mut slots,
             mut reads,
             mut stack,
+            mut arrange,
             ..
         } = frame;
         let bytes = dependencies.capacity_bytes()
@@ -356,6 +359,7 @@ impl Tables {
         slots.clear();
         reads.clear();
         stack.clear();
+        arrange.trim();
         Self {
             dependencies,
             instances,
@@ -365,6 +369,7 @@ impl Tables {
             slots,
             reads,
             stack,
+            arrange,
         }
     }
 
@@ -378,6 +383,7 @@ impl Tables {
             slots: self.slots,
             reads: self.reads,
             stack: self.stack,
+            arrange: self.arrange,
             ..Default::default()
         }
     }
@@ -437,7 +443,7 @@ struct Turn<'a, 'd> {
     budget: Budget,
 }
 
-impl Turn<'_, '_> {
+impl<'a> Turn<'a, '_> {
     fn values(&self) -> Values<'_> {
         Values {
             constants: &self.doc.constants,
@@ -474,6 +480,20 @@ impl Turn<'_, '_> {
                 .ok_or(Error::InvalidReference)?,
             None => locals,
         };
+        if let Some(plan) = self.doc.program.expr_plan(expr)
+            && let Some(value) = crate::vm::try_eval::<false>(
+                self.doc,
+                &mut self.state.arena,
+                self.hosts,
+                &self.state.slots,
+                locals,
+                &mut self.budget,
+                &mut self.state.reads,
+                plan,
+            )?
+        {
+            return Ok(value);
+        }
         let mark = self.state.arena.mark();
         let value = Machine {
             hosts: self.hosts,
@@ -485,7 +505,7 @@ impl Turn<'_, '_> {
             reads: &mut self.state.reads,
             stack: &mut self.state.stack,
         }
-        .eval(expr, locals)?;
+        .eval_slow(expr, locals)?;
         self.state
             .arena
             .reclaim_since(&self.doc.constants, mark, value)
@@ -765,7 +785,8 @@ impl Turn<'_, '_> {
 
     fn build_page(&mut self) -> Result<()> {
         self.state.arena.begin_build();
-        let built = self.build(self.doc.root, None, &[], 0);
+        let mut scope = Vec::new();
+        let built = self.build(self.doc.root, None, &mut scope, 0);
         self.state.arena.end_build();
         built
     }
@@ -774,21 +795,49 @@ impl Turn<'_, '_> {
         &mut self,
         index: NodeId,
         parent: Option<u32>,
-        scope: &[Value],
+        scope: &mut Vec<Value>,
         depth: usize,
     ) -> Result<()> {
         if depth > 128 {
             return Err(Error::Limit("element depth"));
         }
         let node = *self.doc.tree.node(index).ok_or(Error::InvalidReference)?;
-        let mut locals = std::borrow::Cow::Borrowed(scope);
-        if node.kind == 28 {
-            locals.to_mut().resize(node.locals as usize, Value::Null);
-        }
         let id = self.add(index, node.kind, parent, scope, None)?;
-        if self.keep_element(id, scope)? {
+        let former = self.former(&node, scope);
+        if let Some(former) = &former
+            && self.keep_element(id, former, scope)?
+        {
             return Ok(());
         }
+        let saved = scope.len();
+        let mut inner_scope;
+        let locals: &mut Vec<Value> = if node.kind == 28 {
+            if (node.locals as usize) >= saved {
+                scope.resize(node.locals as usize, Value::Null);
+                scope
+            } else {
+                inner_scope = scope[..node.locals as usize].to_vec();
+                &mut inner_scope
+            }
+        } else {
+            scope
+        };
+        let built = self.build_body(id, node, locals, saved, former, depth);
+        if node.kind == 28 && (node.locals as usize) >= saved {
+            locals.truncate(saved);
+        }
+        built
+    }
+
+    fn build_body(
+        &mut self,
+        id: u32,
+        node: Node,
+        locals: &mut Vec<Value>,
+        saved_scope_len: usize,
+        mut former: Option<kept_elements::Former<'a>>,
+        depth: usize,
+    ) -> Result<()> {
         let start = self.state.properties.len() as u32;
         let props = node
             .properties
@@ -800,7 +849,7 @@ impl Turn<'_, '_> {
             PropertyValue::Action(a) if p.key == 277 => Some(a),
             _ => None,
         });
-        for prop in props {
+        for (at, prop) in props.iter().enumerate() {
             self.state.reads.clear();
             self.budget.charge(1)?;
             let mut action = None;
@@ -808,7 +857,13 @@ impl Turn<'_, '_> {
             let value = match prop.value {
                 PropertyValue::Expression(_) if node.kind == 16 && prop.key == 40 => Value::Null,
                 PropertyValue::Constant(v) => v,
-                PropertyValue::Expression(expr) => self.eval(expr, &locals)?,
+                PropertyValue::Expression(expr) => {
+                    let kept = former.as_mut().and_then(|old| self.keep_property(old, at, locals));
+                    match kept {
+                        Some(value) => value,
+                        None => self.eval(expr, locals)?,
+                    }
+                }
                 PropertyValue::Binding(slot) => {
                     binding = Some(slot);
                     self.state.reads.push(slot);
@@ -824,7 +879,7 @@ impl Turn<'_, '_> {
                 }
             };
             if node.kind == 28 {
-                locals.to_mut().push(value);
+                locals.push(value);
             }
             if prop.key == 38 {
                 condition = value;
@@ -844,9 +899,9 @@ impl Turn<'_, '_> {
             }
             let single_local = node.kind == 28
                 && props.len() == 1
-                && node.locals as usize == scope.len()
+                && node.locals as usize == saved_scope_len
                 && prop.key == 39;
-            if !single_local && (node.kind == 28 || matches!(prop.key, 39 | 40 | 276 | 290)) {
+            if !single_local && kept_rows::is_strict(node.kind, prop.key) {
                 self.state.dependencies.require_rebuild(&self.state.reads);
             } else {
                 self.state.dependencies.add(
@@ -867,6 +922,7 @@ impl Turn<'_, '_> {
             start,
             count: props.len() as u32,
         };
+        self.enter(former, &locals);
         let children = node
             .children
             .slice(&self.doc.tree.children)
@@ -882,17 +938,17 @@ impl Turn<'_, '_> {
                             .slice(&self.doc.tree.children)
                             .ok_or(Error::InvalidReference)?;
                         for &member in members {
-                            self.build(member, Some(id), &locals, depth + 1)?;
+                            self.build(member, Some(id), locals, depth + 1)?;
                         }
                     } else {
-                        self.build(child, Some(id), &locals, depth + 1)?;
+                        self.build(child, Some(id), locals, depth + 1)?;
                     }
                 }
             }
-            16 => self.build_rows(id, node, items, locals.into_owned(), depth)?,
+            16 => self.build_rows(id, node, items, locals, depth)?,
             _ => {
                 for &child in children {
-                    self.build(child, Some(id), &locals, depth + 1)?;
+                    self.build(child, Some(id), locals, depth + 1)?;
                 }
             }
         }

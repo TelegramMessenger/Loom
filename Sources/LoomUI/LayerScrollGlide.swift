@@ -21,7 +21,7 @@ extension LoomLayerScrollMotion {
     }
 
     func blendPacedStep(_ e: Element, from before: CGFloat, by dy: CGFloat?) {
-        guard let view, let clock = view.frameClock, let layer = e.renderObject as? ScrollLayer,
+        guard let view, !view.rustDeferredLayout, let clock = view.frameClock, let layer = e.renderObject as? ScrollLayer,
               LoomScrollGlideTimingPlan.shouldBlendPacedStep(
                 glideOwned: glide.owned,
                 rateDivisor: clock.rateDivisor,
@@ -97,19 +97,22 @@ extension LoomLayerScrollMotion {
             return true
         }
         let y = plan.offset(at: t)
-        if glide.based { layer.glideLead = y - glide.base }
-        updateLookahead(layer, plan, at: t, model: y)
+        let rustDeferred = view?.rustDeferredLayout == true
+        if !rustDeferred {
+            if glide.based { layer.glideLead = y - glide.base }
+            updateLookahead(layer, plan, at: t, model: y)
+        }
         glide.settingModel = true
         let inner = setGlideModel(e, y, maxY: maxY, prepare: !glide.based)
         glide.settingModel = false
         rebaseGlide(e, layer, by: inner)
         glide.lastModel = e.scrollOffset.y
         guard let current = glide.plan else { return true }
-        if !glide.issued || layer.glideTrack == nil {
-            issueGlide(current, on: e, layer, at: min(t, glide.now?() ?? LoomHostClock.now))
+        if !rustDeferred {
+            if !glide.issued || layer.glideTrack == nil { issueGlide(current, on: e, layer, at: min(t, glide.now?() ?? LoomHostClock.now)) }
+            layer.holdGlidePins(model: e.scrollOffset.y)
+            layer.syncIndicatorGlide()
         }
-        layer.holdGlidePins(model: e.scrollOffset.y)
-        layer.syncIndicatorGlide()
         if LoomGlideTrace.enabled, let view {
             let o = view.glideShown(e)
             let readAt = LoomHostClock.now
@@ -224,7 +227,7 @@ extension LoomLayerScrollMotion {
             place(e, y)
         }
         movedUnderPointer = e
-        (e.renderObject as? ScrollLayer)?.flashIndicator()
+        if view?.rustDeferredLayout != true { (e.renderObject as? ScrollLayer)?.flashIndicator() }
         return inner
     }
 

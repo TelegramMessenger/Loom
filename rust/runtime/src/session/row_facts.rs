@@ -533,6 +533,24 @@ impl Turn<'_, '_> {
                         .list(list_range)?
                         .get((row.index - 1) as usize)
                 {
+                    if let Some((eq, extra)) = self.state.arena.compare_lazy_field_eq(
+                        &self.doc.constants,
+                        cur_rec,
+                        prev_rec,
+                        field,
+                    )? {
+                        let expr_limit = if self.trust == Trust::App {
+                            4_000_000
+                        } else {
+                            100_000
+                        };
+                        let cost = 13usize.saturating_add(extra);
+                        if cost > expr_limit {
+                            return Err(Error::Limit("instruction limit"));
+                        }
+                        self.budget.charge(cost)?;
+                        return Ok(Value::Bool(!eq));
+                    }
                     let cur = self.state.arena.lookup_record_field(
                         &self.doc.constants,
                         cur_rec,
@@ -849,6 +867,268 @@ impl Turn<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn run_fast_lazy_facts(
+        &mut self,
+        base: usize,
+        rows: Range<u32>,
+        key_in_pos: Option<usize>,
+        day_in_pos: Option<usize>,
+        fast_header: FastHeader,
+        node_locals: usize,
+        key_plan: FastExpr,
+        header_plan: &HeaderPlan,
+        scope: &mut Vec<Value>,
+        saved_outer: &mut Vec<Value>,
+        facts: &mut RowFacts,
+        backing: std::sync::Arc<crate::values::lazy::LazyBacking>,
+    ) -> Result<()> {
+        let enforced = self.budget.is_enforced();
+        let expr_limit = if self.trust == Trust::App {
+            4_000_000
+        } else {
+            100_000
+        };
+        let mut charged = 0usize;
+        let mut prev_slice: Option<(&[u8], bool)> = None;
+        if let Some(dpos) = day_in_pos
+            && rows.start > 0
+            && let Value::Record(rec_id) = self.state.arena.item_direct(base + (rows.start - 1) as usize)
+            && let Some((b, prev_row)) = self.state.arena.lazy_row(rec_id)
+            && std::sync::Arc::ptr_eq(b, &backing)
+            && let Some((Some(ds), _)) =
+                crate::values::lazy::peek_two_slices(&backing, prev_row, Some(dpos), None)
+            && let Some(bytes) = crate::values::lazy::slice_str_bytes(ds)
+        {
+            prev_slice = Some((bytes, bytes.is_ascii()));
+        }
+        let mut last_chunk_idx = usize::MAX;
+        let mut last_first_row = 0usize;
+        let mut last_row_count = 0usize;
+        for index in rows {
+            let item = self.state.arena.item_direct(base + index as usize);
+            let row_index = match item {
+                Value::Record(rec_id) if crate::values::is_lazy(rec_id) => {
+                    let (chunk_idx, local) = crate::values::lazy_parts(rec_id);
+                    if chunk_idx == last_chunk_idx {
+                        (local < last_row_count).then_some(last_first_row + local)
+                    } else if let Some((b, row_idx)) = self.state.arena.lazy_row(rec_id)
+                        && std::sync::Arc::ptr_eq(b, &backing)
+                    {
+                        last_chunk_idx = chunk_idx;
+                        last_first_row = row_idx - local;
+                        last_row_count = self.state.arena.lazy_chunk_rows(chunk_idx);
+                        Some(row_idx)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let Some(row_index) = row_index else {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                prev_slice = None;
+                continue;
+            };
+            if day_in_pos.is_some() && index > 0 && prev_slice.is_none() {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                if let Some((Some(ds), _)) =
+                    crate::values::lazy::peek_two_slices(&backing, row_index, day_in_pos, None)
+                    && let Some(bytes) = crate::values::lazy::slice_str_bytes(ds)
+                {
+                    prev_slice = Some((bytes, bytes.is_ascii()));
+                }
+                continue;
+            }
+            let (key_slice, day_slice) =
+                crate::values::lazy::peek_two_slices(&backing, row_index, key_in_pos, day_in_pos)
+                    .ok_or(Error::InvalidReference)?;
+            let fp = match key_slice {
+                None => Some(crate::layout::page::fingerprint(self.values(), Value::Null)?),
+                Some(s) => match s.first().copied() {
+                    Some(0) => Some(crate::layout::page::fingerprint(self.values(), Value::Null)?),
+                    Some(tag @ (1 | 2)) => Some(crate::layout::page::fingerprint(
+                        self.values(),
+                        Value::Bool(tag == 2),
+                    )?),
+                    Some(3) => s.get(1..9).map(|b| {
+                        let bytes: [u8; 8] = b.try_into().unwrap();
+                        crate::layout::page::fingerprint_int(i64::from_le_bytes(bytes))
+                    }),
+                    Some(4) => match s.get(1..9) {
+                        Some(b) => {
+                            let bytes: [u8; 8] = b.try_into().unwrap();
+                            Some(crate::layout::page::fingerprint(
+                                self.values(),
+                                Value::Double(f64::from_le_bytes(bytes)),
+                            )?)
+                        }
+                        None => None,
+                    },
+                    Some(5) => match crate::values::lazy::slice_str_bytes(s) {
+                        Some(b) => {
+                            let text = std::str::from_utf8(b).map_err(|_| Error::InvalidReference)?;
+                            Some(crate::layout::page::fingerprint_str(text))
+                        }
+                        None => None,
+                    },
+                    _ => None,
+                },
+            };
+            let cur_day = if day_in_pos.is_some() {
+                day_slice.and_then(crate::values::lazy::slice_str_bytes)
+            } else {
+                None
+            };
+            if fp.is_none() || (day_in_pos.is_some() && cur_day.is_none()) {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                prev_slice = cur_day.map(|b| (b, b.is_ascii()));
+                continue;
+            }
+            facts.keys.push(fp.unwrap());
+            let row_cost = match fast_header {
+                FastHeader::None => 3,
+                FastHeader::PrevFieldIf {
+                    then_step,
+                    before_skips,
+                    after_skips,
+                    const_sticky,
+                    ..
+                } => {
+                    let cur_b = cur_day.unwrap();
+                    let (branch, cond_cost) = if index == 0 {
+                        prev_slice = Some((cur_b, cur_b.is_ascii()));
+                        (true, 4usize)
+                    } else {
+                        let (prev_b, prev_ascii) = prev_slice.unwrap();
+                        let extra = (cur_b.len() >> 5) + (prev_b.len() >> 5);
+                        let (eq, cur_ascii) = if same_bytes(cur_b, prev_b) {
+                            (true, prev_ascii)
+                        } else {
+                            let cur_ascii = cur_b.is_ascii();
+                            let eq = if cur_ascii && prev_ascii {
+                                false
+                            } else {
+                                let cur_s = std::str::from_utf8(cur_b)
+                                    .map_err(|_| Error::InvalidReference)?;
+                                let prev_s = std::str::from_utf8(prev_b)
+                                    .map_err(|_| Error::InvalidReference)?;
+                                loom_strings::equal(cur_s, prev_s)
+                            };
+                            (eq, cur_ascii)
+                        };
+                        let eq_total = 13usize.saturating_add(extra);
+                        if eq_total > expr_limit {
+                            if charged > 0 {
+                                self.budget.charge(charged)?;
+                            }
+                            return Err(Error::Limit("instruction limit"));
+                        }
+                        prev_slice = Some((cur_b, cur_ascii));
+                        (!eq, eq_total)
+                    };
+                    if branch {
+                        if let Some(fixed) = const_sticky {
+                            facts.fixed |= fixed;
+                            facts.sticky.push(index as usize);
+                            facts.sections.push(index as usize);
+                            1 + 2 + before_skips + 1 + cond_cost + 1
+                        } else {
+                            let pre = charged.saturating_add(1 + 2 + before_skips + 1 + cond_cost);
+                            if pre > 0 {
+                                self.budget.charge(pre)?;
+                                charged = 0;
+                            }
+                            self.state.reads.clear();
+                            let mut row = RowCursor {
+                                node_locals,
+                                index,
+                                item,
+                                scope,
+                                scope_ready: false,
+                                saved_outer,
+                            };
+                            let mut found = Header::default();
+                            self.run_header_step(header_plan, then_step, &mut row, &mut found)?;
+                            if let Some(value) = found.sticky.filter(|_| found.sticks) {
+                                facts.fixed |= matches!(value, Value::String(id) if self.values().string(id)? == "fixed");
+                                facts.sticky.push(index as usize);
+                                facts.sections.push(index as usize);
+                                0
+                            } else {
+                                if let Some(value) = found.section
+                                    && self.values().truth(value)?
+                                {
+                                    facts.sections.push(index as usize);
+                                }
+                                after_skips
+                            }
+                        }
+                    } else {
+                        1 + 2 + before_skips + 1 + cond_cost + after_skips
+                    }
+                }
+            };
+            if enforced {
+                self.budget.charge(row_cost)?;
+            } else {
+                charged = charged.saturating_add(row_cost);
+            }
+        }
+        if charged > 0 {
+            self.budget.charge(charged)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn run_fast_facts(
         &mut self,
         list_range: TableRange,
@@ -880,6 +1160,45 @@ impl Turn<'_, '_> {
             .state
             .arena
             .dynamic_list_base(list_range, rows.end as usize);
+        if let Some(base) = list_base
+            && !rows.is_empty()
+            && let Value::Record(first_rec) = self.state.arena.item_direct(base + rows.start as usize)
+            && let Some((backing, _)) = self.state.arena.lazy_row(first_rec)
+        {
+            let backing = std::sync::Arc::clone(backing);
+            let kpos = self
+                .state
+                .arena
+                .resolve_field_pos(&self.doc.constants, backing.shape, key_field)?;
+            let key_in_pos = backing.input_pos_for_sorted(kpos);
+            let day_in_pos = match fast_header {
+                FastHeader::None => Some(None),
+                FastHeader::PrevFieldIf { field, .. } => {
+                    let dpos = self.state.arena.resolve_field_pos(
+                        &self.doc.constants,
+                        backing.shape,
+                        field,
+                    )?;
+                    backing.input_pos_for_sorted(dpos).map(Some)
+                }
+            };
+            if let Some(day_in_pos) = day_in_pos {
+                return self.run_fast_lazy_facts(
+                    base,
+                    rows,
+                    key_in_pos,
+                    day_in_pos,
+                    fast_header,
+                    node_locals,
+                    key_plan,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                    backing,
+                );
+            }
+        }
         if let FastHeader::PrevFieldIf { field, .. } = fast_header
             && rows.start > 0
         {

@@ -1,4 +1,6 @@
-use super::super::{Contours, Frame as Recorded, PathStyleKey, Step, path_key, replay};
+use super::super::{
+    Contours, Frame as Recorded, LoomPathPlace, Outline, PathStyleKey, Step, loom_path_begin, loom_path_trace, outline, path_key, replay,
+};
 use super::{
     Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, soft, stage,
 };
@@ -50,7 +52,28 @@ impl Lens {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Wave {
+    pub id: u64,
+    pub layer: usize,
+    pub offset: [f64; 2],
+    pub t: loom_render::geometry::Affine,
+    pub key: u64,
+}
+
+impl Wave {
+    fn outline(&self, scene: &drawing::Scene, path: u32) -> Option<Outline> {
+        let trace = super::scene_batch::build_trace(scene.outline(path)?, self.offset)?;
+        let t = self.t;
+        loom_path_begin();
+        let place = LoomPathPlace { a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty };
+        loom_path_trace(trace.verbs.as_slice().into(), trace.points.as_slice().into(), place);
+        stage(|s| outline(s, PathStyleKey::Fill(false)))
+    }
+}
+
 pub(super) struct Source {
+    waves: Vec<(usize, Wave)>,
     scroll_snap: [f64; 2],
     lenses: Vec<(usize, Rc<Lens>)>,
     joined: Vec<Rc<Lens>>,
@@ -59,6 +82,7 @@ pub(super) struct Source {
     skip: Vec<usize>,
     shadow_alphas: std::collections::BTreeMap<usize, f64>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
+    colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
     saved: Option<Rc<Recorded>>,
 }
@@ -110,6 +134,12 @@ pub(super) fn walk(
             }
             cuts.extend([range.start, range.end]);
         }
+        for (range, _) in &source.colors {
+            if range.start < source.start || range.end > source.end || range.is_empty() {
+                return Err(Error::Group);
+            }
+            cuts.extend([range.start, range.end]);
+        }
         for (range, _) in &source.matched {
             if range.start < source.start || range.end > source.end || range.is_empty() {
                 return Err(Error::Group);
@@ -150,17 +180,25 @@ pub(super) fn walk(
         for (range, track) in &source.fades {
             fades.push((items(range)?, track.clone()));
         }
+        let mut colors = Vec::with_capacity(source.colors.len());
+        for (range, track) in &source.colors {
+            colors.push((items(range)?, track.clone()));
+        }
         let mut matched = Vec::with_capacity(source.matched.len());
         for (range, element) in &source.matched {
             matched.push((items(range)?, *element));
         }
         let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
+        let is_drawn = |(at, wave): &&(usize, Wave)| {
+            (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
+        };
+        let waves = batch.waves.iter().filter(is_drawn).copied().collect();
         let skip = batch.exit_skips.iter().copied().filter(|at| (start..end).contains(at)).collect();
         let shadow_alphas = batch.exit_shadows.range(start..end)
             .map(|(&at, &alpha)| (at - start, alpha))
             .collect();
         batch.sources.push(Source {
-            scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end, skip, shadow_alphas, fades, matched, saved: None,
+            waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end, skip, shadow_alphas, fades, colors, matched, saved: None,
         });
     }
     Ok(())
@@ -215,10 +253,16 @@ pub(super) fn preserve(sources: &mut [Source]) {
         for (fade, _) in &mut source.fades {
             *fade = shift(fade.start)..shift(fade.end);
         }
+        for (span, _) in &mut source.colors {
+            *span = shift(span.start)..shift(span.end);
+        }
         for (span, _) in &mut source.matched {
             *span = shift(span.start)..shift(span.end);
         }
         for (at, _) in &mut source.lenses {
+            *at = shift(*at);
+        }
+        for (at, _) in &mut source.waves {
             *at = shift(*at);
         }
         for at in &mut source.skip {
@@ -332,6 +376,7 @@ impl Groups {
                     && source.skip.is_empty()
                     && source.matched.is_empty()
                     && source.fades.is_empty()
+                    && source.colors.is_empty()
                     && source.joined.is_empty()
                     && shadowed_image(batch, items, sample)
                 {
@@ -374,6 +419,11 @@ impl Groups {
                             matches!(i.shape, Shape::Quad(..) | Shape::Text(..) | Shape::Image(_))
                         })
                 });
+                let moved: Vec<_> = source.waves.iter().filter_map(|(at, wave)| {
+                    let now = scene.waves_leaving.iter().find(|now| now.id == wave.id)?;
+                    let path = now.paths.get(wave.layer)?;
+                    Some((*at, path.and_then(|path| wave.outline(scene, path))))
+                }).collect();
                 let replay = |opacity: f64| {
                     let (scale, by) = if scales { (pose.scale, [x, y]) } else { (1., [0.; 2]) };
                     for lens in &source.joined {
@@ -403,6 +453,16 @@ impl Groups {
                                 continue;
                             }
                             let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
+                            match moved.iter().find(|(at, _)| *at == index) {
+                                Some((_, Some(outline))) => redraw(&mut shape, outline),
+                                Some((_, None)) => continue,
+                                None => {}
+                            }
+                            let local = index - source.items.start;
+                            let masks_only = masks.iter().any(|part| part.contains(&local));
+                            if !masks_only && let Some((_, track)) = source.colors.iter().find(|(span, _)| span.contains(&index)) {
+                                recolor(&mut shape, |alpha| track.at(sample.time, alpha));
+                            }
                             if let Some((factor, center)) = zoom {
                                 rescale(&mut shape, factor, center);
                             }
@@ -436,8 +496,6 @@ impl Groups {
                                         .ok_or(Error::Effect)?;
                                 }
                             } else {
-                                let local = index - source.items.start;
-                                let masks_only = masks.iter().any(|part| part.contains(&local));
                                 let factor = fade * opacity;
                                 if factor != 1. && !masks_only {
                                     source.fade(local, &mut shape, &mut s.frame.stops, factor);
@@ -577,6 +635,33 @@ fn rescale(shape: &mut Shape, factor: f64, center: [f64; 2]) {
     stretch(shape, factor, |value, axis| {
         (center[axis] + (f64::from(value) - center[axis]) * factor) as f32
     });
+}
+
+pub(super) fn outline_key(shape: &Shape) -> Option<u64> {
+    match shape {
+        Shape::Path(outline, _) => Some(outline.key),
+        Shape::Masked(inner, _) => outline_key(inner),
+        _ => None,
+    }
+}
+
+fn recolor(shape: &mut Shape, color: impl Fn(f64) -> loom_render::runtime::Rgba) {
+    use super::super::Fill;
+    match shape {
+        Shape::Quad(_, _, Fill::Solid(old), ..) | Shape::Path(_, Fill::Solid(old)) => {
+            *old = gpui::rgba(loom_render::runtime::packed(color(f64::from(old.a)), 1.)).into();
+        }
+        Shape::Masked(inner, _) => recolor(inner, color),
+        _ => {}
+    }
+}
+
+fn redraw(shape: &mut Shape, outline: &Outline) {
+    match shape {
+        Shape::Path(old, _) => *old = outline.clone(),
+        Shape::Masked(inner, _) => redraw(inner, outline),
+        _ => {}
+    }
 }
 
 fn shifts(shape: &Shape) -> bool {
@@ -853,23 +938,45 @@ mod tests {
     }
 
     #[test]
+    fn recolor_changes_solid_fills_only() {
+        use super::super::super::Fill;
+        let blue = |alpha: f64| [0., 0., 1., alpha * 0.5];
+        let shown = gpui::Hsla::from(gpui::rgba(0x0000ff80));
+        let quad = |fill| Shape::Quad(Default::default(), Default::default(), fill, Default::default(), gpui::red());
+        let mut plain = quad(Fill::Solid(gpui::red()));
+        recolor(&mut plain, blue);
+        assert!(matches!(plain, Shape::Quad(_, _, Fill::Solid(color), _, edge) if color == shown && edge == gpui::red()));
+        let mut masked = Shape::Masked(Box::new(quad(Fill::Solid(gpui::red()))), Vec::new().into());
+        recolor(&mut masked, blue);
+        let Shape::Masked(inner, _) = masked else { panic!() };
+        assert!(matches!(*inner, Shape::Quad(_, _, Fill::Solid(color), ..) if color == shown));
+        let mut gradient = quad(Fill::Gradient { angle: 0., start: 0, len: 2 });
+        recolor(&mut gradient, blue);
+        assert!(matches!(gradient, Shape::Quad(_, _, Fill::Gradient { len: 2, .. }, ..)));
+    }
+
+    #[test]
     fn preserve_keeps_exit_items_when_stage_frame_is_mutated() {
         use super::super::super::{STAGE, begin, loom_quad, reset};
         use crate::desktop::media::tests::exclusive;
         let _guard = exclusive();
         reset();
         begin(super::super::rect(0., 0., 100., 100.), 1.);
+        loom_quad(0., 0., 5., 5., 0., 0., 0., 0., 0xff0000ff, 0., 0);
         loom_quad(10., 10., 20., 20., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+        let t = loom_render::geometry::Affine::IDENTITY;
         let mut sources = vec![Source {
+            waves: vec![(1, Wave { id: 5, layer: 0, offset: [0.; 2], t, key: 9 })],
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
             id: 7,
-            items: 0..1,
+            items: 1..2,
             skip: Vec::new(),
             shadow_alphas: Default::default(),
             fades: Vec::new(),
-            matched: vec![(0..1, 42)],
+            colors: Vec::new(),
+            matched: vec![(1..2, 42)],
             saved: None,
         }];
         preserve(&mut sources);
@@ -877,6 +984,7 @@ mod tests {
         let saved = sources[0].saved.as_ref().unwrap();
         assert_eq!(sources[0].items, 0..1);
         assert_eq!(sources[0].matched, vec![(0..1, 42)]);
+        assert_eq!(sources[0].waves[0].0, 0);
         assert_eq!(saved.items.len(), 1);
         reset();
     }
@@ -899,6 +1007,8 @@ mod tests {
         host::stage(|s| s.frame.items.push(Item { clip: bounds, curve: Default::default(), shape: quad }));
         let recorded = host::end().frame.clone().unwrap();
         let source = Source {
+            waves: Vec::new(),
+            colors: Vec::new(),
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             shadow_alphas: Default::default(),
@@ -1005,6 +1115,7 @@ mod tests {
         let groups = Groups {
             previous: vec![(
                 Source {
+                    waves: Vec::new(),
                     scroll_snap: shift(old),
                     lenses: Vec::new(),
                     joined: Vec::new(),
@@ -1013,6 +1124,7 @@ mod tests {
                     skip: vec![1],
                     shadow_alphas: Default::default(),
                     fades: Vec::new(),
+                    colors: Vec::new(),
                     matched: Vec::new(),
                     saved: None,
                 },

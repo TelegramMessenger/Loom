@@ -170,7 +170,7 @@ impl Machine<'_, '_> {
     ) -> Result<Value> {
         let argc = self.stack.len() - start;
         if self.budget.enforced || argc > MAX_ARGS {
-            return self.run_from(f, start, depth, 0, usize::MAX, 0);
+            return self.run_from(f, start, &[], depth, 0, usize::MAX, 0, false);
         }
         let gate_slot = (f.0 as usize) & (GATES - 1);
         if let Some(gate) = self.budget.calls.gates.get_mut(gate_slot)
@@ -178,7 +178,7 @@ impl Machine<'_, '_> {
             && gate.pause > 0
         {
             gate.pause -= 1;
-            return self.run_from(f, start, depth, 0, usize::MAX, 0);
+            return self.run_from(f, start, &[], depth, 0, usize::MAX, 0, false);
         }
         let call_d = depth % DEPTH_UNIT;
         let tail_d = depth / DEPTH_UNIT;
@@ -238,7 +238,7 @@ impl Machine<'_, '_> {
         let outer_tail = self.budget.calls.peak_tail;
         self.budget.calls.peak_depth = call_d;
         self.budget.calls.peak_tail = tail_d;
-        let result = self.run_from(f, start, depth, 0, usize::MAX, 0)?;
+        let result = self.run_from(f, start, &[], depth, 0, usize::MAX, 0, false)?;
         let peak_depth = self.budget.calls.peak_depth;
         let peak_tail = self.budget.calls.peak_tail;
         self.budget.calls.peak_depth = outer_depth.max(peak_depth);

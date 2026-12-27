@@ -143,6 +143,7 @@ final class ParticleFlight3DTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(min(falling, splashing, gone), 5)
+        XCTAssertEqual((0..<200).map { cards(flight, $0).map(\.centre) }, (0..<200).map { cards(self.flight(spec(fields), at: 5, centre: F3(0, 2, 0), heights: heights), $0).map(\.centre) })
         var bouncy = fields
         bouncy["splash"] = nil
         bouncy["bounce"] = .double(0.8)

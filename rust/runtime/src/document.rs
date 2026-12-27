@@ -103,6 +103,24 @@ pub struct Program {
     pub operations: Vec<ActionOp>,
     pub arguments: Vec<ExprId>,
     pub branches: Vec<HostCall>,
+    pub(crate) expr_plans: std::sync::OnceLock<Vec<crate::vm::ExprPlan>>,
+}
+
+impl Program {
+    #[inline]
+    pub(crate) fn expr_plan(&self, expr: ExprId) -> Option<crate::vm::ExprPlan> {
+        let plans = self.expr_plans.get_or_init(|| {
+            self.expressions
+                .iter()
+                .map(|range| {
+                    range
+                        .slice(&self.instructions)
+                        .map_or(crate::vm::ExprPlan::General, crate::vm::ExprPlan::classify)
+                })
+                .collect()
+        });
+        plans.get(expr.0 as usize).copied()
+    }
 }
 
 #[derive(Debug)]

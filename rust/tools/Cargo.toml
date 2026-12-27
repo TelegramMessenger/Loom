@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 loom-compiler = { path = "../compiler" }
+loom-numbers = { path = "../numbers" }
 loom-runtime = { path = "../runtime" }
 loom-strings = { path = "../strings" }
 loom-svg = { path = "../svg" }

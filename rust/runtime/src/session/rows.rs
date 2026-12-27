@@ -266,16 +266,16 @@ impl Turn<'_, '_> {
         id: u32,
         node: Node,
         items: Value,
-        mut scope: Vec<Value>,
+        scope: &mut Vec<Value>,
         depth: usize,
     ) -> Result<()> {
-        let (items, count) = self.ordered_items(id, node, items, &scope)?;
+        let (items, count) = self.ordered_items(id, node, items, scope)?;
         let instance = &self.state.instances[id as usize];
         let window = if self.in_list(id) {
             let key = instance.identity;
             let requested = self.windows.remove(&key).unwrap_or_default();
             let window = match requested.before {
-                Some(before) => self.follow(id, node, items, &scope, requested, before, count)?,
+                Some(before) => self.follow(id, node, items, scope, requested, before, count)?,
                 None => requested.clamp(count),
             };
             let is_edited_in_place = self.state.is_edited_in_place(&self.doc.constants, items)?;
@@ -298,7 +298,15 @@ impl Turn<'_, '_> {
                 ..Window::default()
             }
         };
-        self.add_rows(id, node, items, &mut scope, depth, window.indices())
+        let saved = scope.len();
+        if (node.locals as usize) >= saved {
+            let built = self.add_rows(id, node, items, scope, depth, window.indices());
+            scope.truncate(saved);
+            built
+        } else {
+            let mut inner = scope[..node.locals as usize].to_vec();
+            self.add_rows(id, node, items, &mut inner, depth, window.indices())
+        }
     }
 
     pub(super) fn add_rows(

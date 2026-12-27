@@ -112,6 +112,12 @@ impl Slides {
         }
         let changed = page.display_at(stage, viewport, grid, display);
         if changed {
+            if display.flat_dirty
+                && self.strips.is_empty()
+                && display.drawing().is_none_or(|scene| scene.hscrolls.is_empty())
+            {
+                return true;
+            }
             let prior = std::mem::take(&mut self.strips);
             let mut active: crate::hashing::Map<_, _> = prior
                 .into_iter()

@@ -36,6 +36,10 @@ impl Clone for Reads {
 }
 
 impl Consumer {
+    pub(crate) fn slots(&self) -> &[SlotId] {
+        self.reads.slots()
+    }
+
     pub(crate) fn reads_any(&self, slots: &[SlotId]) -> bool {
         self.reads.slots().iter().any(|slot| slots.contains(slot))
     }
@@ -92,28 +96,59 @@ impl Dependencies {
         }
     }
 
-    pub(crate) fn follow(&mut self, to: impl Fn(u32, usize) -> Option<(u32, usize)>) {
+    pub(crate) fn follow(
+        &mut self,
+        untouched_prop: usize,
+        mut to: impl FnMut(u32, usize) -> Option<(u32, usize)>,
+    ) {
         if self.consumers.is_empty() {
             return;
         }
-        let mut prev = 0;
+        let start = if untouched_prop > 0 {
+            self.consumers.partition_point(|c| c.property < untouched_prop)
+        } else {
+            0
+        };
+        debug_assert!(self.consumers[..start].iter().all(|c| {
+            to(c.instance, c.property) == Some((c.instance, c.property))
+        }));
+        let old_len = self.consumers.len();
+        let mut prev = if start > 0 {
+            self.consumers[start - 1].property
+        } else {
+            0
+        };
         let mut sorted = true;
-        self.consumers.retain_mut(|consumer| {
-            let to = to(consumer.instance, consumer.property);
-            if let Some((instance, property)) = to {
+        let mut write = start;
+        for read in start..old_len {
+            let consumer = &self.consumers[read];
+            if let Some((instance, property)) = to(consumer.instance, consumer.property) {
                 if property < prev {
                     sorted = false;
                 }
                 prev = property;
-                consumer.instance = instance;
-                consumer.property = property;
-                true
-            } else {
-                false
+                if write != read {
+                    self.consumers.swap(write, read);
+                }
+                self.consumers[write].instance = instance;
+                self.consumers[write].property = property;
+                write += 1;
             }
-        });
+        }
+        self.consumers.truncate(write);
+        if write == old_len && sorted {
+            return;
+        }
         if !sorted {
-            self.consumers.sort_by_key(|consumer| consumer.property);
+            self.consumers[start..].sort_by_key(|consumer| consumer.property);
+            if start > 0
+                && self
+                    .consumers
+                    .get(start)
+                    .is_some_and(|c| c.property < self.consumers[start - 1].property)
+            {
+                self.consumers.sort_by_key(|consumer| consumer.property);
+            }
         }
         self.by_slot.iter_mut().for_each(Vec::clear);
         for (index, consumer) in self.consumers.iter().enumerate() {

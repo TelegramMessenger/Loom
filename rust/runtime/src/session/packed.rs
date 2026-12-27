@@ -1,7 +1,10 @@
 use crate::binary::Constants;
-use crate::model::Value;
+use crate::model::{TableRange, Value};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use crate::values::{Arena, COLLECTION_LIMIT, Error, Known, Result, STRING_BYTES, VALUE_DEPTH};
+use crate::values::{
+    Arena, CHUNK_ROWS, COLLECTION_LIMIT, Error, Known, MAX_CHUNKS, MAX_LOCAL, Result,
+    STRING_BYTES, VALUE_DEPTH,
+};
 
 const LIMIT: Error = Error::Limit("input value");
 const MALFORMED: Error = Error::Unsupported("malformed rows");
@@ -15,10 +18,27 @@ pub(crate) struct Amounts {
     pub(crate) bytes: usize,
 }
 
+struct RowShape<'a> {
+    n: usize,
+    names: [&'a str; SMALL],
+    key_wire_lens: [u16; SMALL],
+    input_for_sorted: [u8; SMALL],
+    sorted_for_input: [u8; SMALL],
+    sorted_input: bool,
+}
+
 pub struct Rows<'a> {
     data: &'a [u8],
     count: usize,
     amounts: Amounts,
+    offsets: Vec<u32>,
+    chunks: Vec<(u32, u16)>,
+    shape: Option<RowShape<'a>>,
+    input_bytes: usize,
+    nested_shape_bytes: usize,
+    max_rel_depth: u8,
+    max_collection: u32,
+    lazy_ok: bool,
     broken: AtomicBool,
 }
 
@@ -35,6 +55,157 @@ impl std::fmt::Debug for Rows<'_> {
     }
 }
 
+const NESTED_KEYS: usize = 8;
+const NESTED_SHAPES: usize = 4;
+
+#[derive(Clone, Copy)]
+struct WireKeyMatch {
+    len: u16,
+    span_start: u16,
+    w0: u64,
+    w1: u64,
+}
+
+impl WireKeyMatch {
+    const EMPTY: Self = Self {
+        len: 0,
+        span_start: 0,
+        w0: 0,
+        w1: 0,
+    };
+
+    #[inline]
+    fn from_wire(wire: &[u8], span_start: u16) -> Self {
+        let len = wire.len();
+        let (w0, w1) = if len <= 8 && len >= 4 {
+            (
+                u32::from_ne_bytes(*wire.first_chunk::<4>().unwrap()) as u64,
+                u32::from_ne_bytes(*wire.last_chunk::<4>().unwrap()) as u64,
+            )
+        } else if len > 8 && len <= 16 {
+            (
+                u64::from_ne_bytes(*wire.first_chunk::<8>().unwrap()),
+                u64::from_ne_bytes(*wire.last_chunk::<8>().unwrap()),
+            )
+        } else {
+            (0, 0)
+        };
+        Self {
+            len: len as u16,
+            span_start,
+            w0,
+            w1,
+        }
+    }
+
+    #[inline(always)]
+    fn matches_and_advance<'a>(&self, cur: &mut &'a [u8], wire_keys: &[u8]) -> bool {
+        let len = self.len as usize;
+        let Some((got, after)) = cur.split_at_checked(len) else {
+            return false;
+        };
+        let ok = if len <= 8 {
+            let a0 = u32::from_ne_bytes(*got.first_chunk::<4>().unwrap());
+            let a1 = u32::from_ne_bytes(*got.last_chunk::<4>().unwrap());
+            ((a0 ^ self.w0 as u32) | (a1 ^ self.w1 as u32)) == 0
+        } else if len <= 16 {
+            let a0 = u64::from_ne_bytes(*got.first_chunk::<8>().unwrap());
+            let a1 = u64::from_ne_bytes(*got.last_chunk::<8>().unwrap());
+            ((a0 ^ self.w0) | (a1 ^ self.w1)) == 0
+        } else {
+            let s = self.span_start as usize;
+            got == &wire_keys[s..s + len]
+        };
+        if ok {
+            *cur = after;
+        }
+        ok
+    }
+
+    #[inline(always)]
+    fn matches_short<'a>(&self, cur: &mut &'a [u8]) -> bool {
+        let len = self.len as usize;
+        let Some((got, after)) = cur.split_at_checked(len) else {
+            return false;
+        };
+        let ok = if len <= 8 {
+            let a0 = u32::from_ne_bytes(*got.first_chunk::<4>().unwrap());
+            let a1 = u32::from_ne_bytes(*got.last_chunk::<4>().unwrap());
+            ((a0 ^ self.w0 as u32) | (a1 ^ self.w1 as u32)) == 0
+        } else {
+            let a0 = u64::from_ne_bytes(*got.first_chunk::<8>().unwrap());
+            let a1 = u64::from_ne_bytes(*got.last_chunk::<8>().unwrap());
+            ((a0 ^ self.w0) | (a1 ^ self.w1)) == 0
+        };
+        if ok {
+            *cur = after;
+        }
+        ok
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NestedWireShape {
+    n: u8,
+    keys: [WireKeyMatch; NESTED_KEYS],
+    total_name_bytes: usize,
+}
+
+impl NestedWireShape {
+    const EMPTY: Self = Self {
+        n: 0,
+        keys: [WireKeyMatch::EMPTY; NESTED_KEYS],
+        total_name_bytes: 0,
+    };
+}
+
+struct NestedShapes {
+    shapes: [NestedWireShape; NESTED_SHAPES],
+    len: usize,
+}
+
+impl Default for NestedShapes {
+    fn default() -> Self {
+        Self {
+            shapes: [NestedWireShape::EMPTY; NESTED_SHAPES],
+            len: 0,
+        }
+    }
+}
+
+struct PassStats {
+    amounts: Amounts,
+    input_bytes: usize,
+    nested_keys: usize,
+    nested_shape_bytes: usize,
+    seen_shapes: [u64; 16],
+    seen_next: usize,
+    max_rel_depth: u8,
+    max_collection: u32,
+}
+
+impl Default for PassStats {
+    fn default() -> Self {
+        Self {
+            amounts: Amounts::default(),
+            input_bytes: 0,
+            nested_keys: 0,
+            nested_shape_bytes: 0,
+            seen_shapes: [0; 16],
+            seen_next: 0,
+            max_rel_depth: 0,
+            max_collection: 0,
+        }
+    }
+}
+
+struct WireShape<'a> {
+    shape: RowShape<'a>,
+    wire_keys: Vec<u8>,
+    key_matches: [WireKeyMatch; SMALL],
+    total_name_bytes: usize,
+}
+
 impl<'a> Rows<'a> {
     pub(super) fn read(
         data: &mut &'a [u8],
@@ -42,17 +213,89 @@ impl<'a> Rows<'a> {
         level: usize,
         left: &mut usize,
     ) -> Option<Self> {
-        let mut amounts = Amounts::default();
+        let base_len = data.len();
+        let mut stats = PassStats::default();
+        let mut nested = NestedShapes::default();
         let mut cursor = Cursor(data);
-        for _ in 0..count {
-            cursor.pass(level, left, &mut amounts)?;
+        let mut offsets = Vec::with_capacity(count + 1);
+        let mut chunks = Vec::with_capacity(count.div_ceil(CHUNK_ROWS));
+        let mut chunk_first = 0u32;
+        let mut chunk_rows = 0u16;
+        let mut chunk_values = 0usize;
+        let mut chunk_texts = 0usize;
+        let mut chunk_records = 0usize;
+        let mut lazy_ok = count <= COLLECTION_LIMIT && base_len <= u32::MAX as usize;
+        let mut wire_shape: Option<WireShape<'a>> = None;
+
+        for row_idx in 0..count {
+            let row_start = base_len - cursor.0.len();
+            offsets.push(row_start as u32);
+            let prev_values = stats.amounts.values;
+            let prev_texts = stats.amounts.texts + stats.nested_keys;
+            let prev_records = stats.amounts.records;
+            if row_idx == 0 {
+                wire_shape = cursor.pass_first_row(level, left, &mut stats, &mut nested)?;
+                if wire_shape.is_none() {
+                    lazy_ok = false;
+                }
+            } else if let Some(ref ws) = wire_shape {
+                if !cursor.pass_shaped_row(ws, level, left, &mut stats, &mut nested)? {
+                    wire_shape = None;
+                    lazy_ok = false;
+                    cursor = Cursor(&data[row_start..]);
+                    stats.amounts.values = prev_values;
+                    stats.amounts.records = prev_records;
+                    cursor.pass(level, 1, left, &mut stats, &mut nested)?;
+                }
+            } else {
+                cursor.pass(level, 1, left, &mut stats, &mut nested)?;
+            }
+            if lazy_ok {
+                let dv = stats.amounts.values - prev_values;
+                let dt = (stats.amounts.texts + stats.nested_keys) - prev_texts;
+                let dr = stats.amounts.records - prev_records;
+                if dv > MAX_LOCAL || dt > MAX_LOCAL || dr > MAX_LOCAL {
+                    lazy_ok = false;
+                } else if chunk_rows > 0
+                    && (chunk_rows as usize >= CHUNK_ROWS
+                        || chunk_values + dv > MAX_LOCAL
+                        || chunk_texts + dt > MAX_LOCAL
+                        || chunk_records + dr > MAX_LOCAL)
+                {
+                    chunks.push((chunk_first, chunk_rows));
+                    chunk_first = row_idx as u32;
+                    chunk_rows = 1;
+                    chunk_values = dv;
+                    chunk_texts = dt;
+                    chunk_records = dr;
+                } else {
+                    chunk_rows += 1;
+                    chunk_values += dv;
+                    chunk_texts += dt;
+                    chunk_records += dr;
+                }
+            }
         }
-        let (rows, rest) = data.split_at(data.len() - cursor.0.len());
+        if lazy_ok && chunk_rows > 0 {
+            chunks.push((chunk_first, chunk_rows));
+        }
+        let rows_len = base_len - cursor.0.len();
+        offsets.push(rows_len as u32);
+        let (rows, rest) = data.split_at(rows_len);
         *data = rest;
+        let lazy_ok = lazy_ok && chunks.len() <= MAX_CHUNKS;
         Some(Self {
             data: rows,
             count,
-            amounts,
+            amounts: stats.amounts,
+            offsets,
+            chunks,
+            shape: wire_shape.map(|ws| ws.shape),
+            input_bytes: stats.input_bytes,
+            nested_shape_bytes: stats.nested_shape_bytes,
+            max_rel_depth: stats.max_rel_depth,
+            max_collection: stats.max_collection,
+            lazy_ok,
             broken: AtomicBool::new(false),
         })
     }
@@ -78,6 +321,37 @@ impl<'a> Rows<'a> {
     ) -> Result<Value> {
         if self.count > COLLECTION_LIMIT {
             return Err(LIMIT);
+        }
+        if let Some(shape) = &self.shape
+            && self.lazy_ok
+            && (self.max_collection as usize) <= COLLECTION_LIMIT
+            && depth + self.max_rel_depth as usize <= VALUE_DEPTH
+        {
+            let Some(remaining) = left.checked_sub(self.input_bytes) else {
+                return Err(LIMIT);
+            };
+            let arena_charge = self.count * size_of::<Value>()
+                + self.amounts.values * size_of::<Value>()
+                + self.amounts.records * size_of::<(TableRange, TableRange)>()
+                + self.amounts.texts * size_of::<u32>()
+                + self.amounts.bytes
+                + self.nested_shape_bytes;
+            if let Some(made) = arena.import_lazy_rows(
+                constants,
+                self.data,
+                self.offsets.clone(),
+                &self.chunks,
+                &shape.names[..shape.n],
+                shape.key_wire_lens,
+                shape.input_for_sorted,
+                shape.sorted_for_input,
+                shape.sorted_input,
+                false,
+                arena_charge,
+            )? {
+                *left = remaining;
+                return Ok(made);
+            }
         }
         arena.reserve(&self.amounts, self.count);
         let mut row = Cursor(self.data);
@@ -114,6 +388,166 @@ pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     }
 }
 
+#[inline(always)]
+fn valid_utf8(bytes: &[u8]) -> bool {
+    let n = bytes.len();
+    if n == 0 {
+        return true;
+    }
+    if n < 8 {
+        if n >= 4 {
+            let a = u32::from_ne_bytes(*bytes.first_chunk::<4>().unwrap());
+            let b = u32::from_ne_bytes(*bytes.last_chunk::<4>().unwrap());
+            if (a | b) & 0x8080_8080 == 0 {
+                return true;
+            }
+        } else if (bytes[0] | bytes[n >> 1] | bytes[n - 1]) < 0x80 {
+            return true;
+        }
+        return valid_utf8_slow(bytes);
+    }
+    if n <= 16 {
+        let a = u64::from_ne_bytes(*bytes.first_chunk::<8>().unwrap());
+        let b = u64::from_ne_bytes(*bytes.last_chunk::<8>().unwrap());
+        if (a | b) & 0x8080_8080_8080_8080 == 0 {
+            return true;
+        }
+        return valid_utf8_slow(bytes);
+    }
+    let mut rest = bytes;
+    while let Some((chunk, tail)) = rest.split_first_chunk::<16>() {
+        let a = u64::from_ne_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        let b = u64::from_ne_bytes([
+            chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15],
+        ]);
+        if (a | b) & 0x8080_8080_8080_8080 != 0 {
+            return valid_utf8_slow(rest);
+        }
+        rest = tail;
+    }
+    if rest.len() >= 8 {
+        let a = u64::from_ne_bytes(*rest.first_chunk::<8>().unwrap());
+        let b = u64::from_ne_bytes(*rest.last_chunk::<8>().unwrap());
+        if (a | b) & 0x8080_8080_8080_8080 == 0 {
+            return true;
+        }
+        return valid_utf8_slow(rest);
+    }
+    let mut acc = 0u8;
+    for &b in rest {
+        acc |= b;
+    }
+    if acc < 0x80 {
+        return true;
+    }
+    valid_utf8_slow(rest)
+}
+
+#[inline(never)]
+fn valid_utf8_slow(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    let n = bytes.len();
+    while i < n {
+        let b0 = bytes[i];
+        if b0 < 0x80 {
+            i += 1;
+            if i < n && bytes[i] < 0x80 {
+                i += 1;
+                while i + 8 <= n {
+                    let w = u64::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
+                    if w & 0x8080_8080_8080_8080 != 0 {
+                        break;
+                    }
+                    i += 8;
+                }
+            }
+            continue;
+        }
+        if b0 < 0xE0 {
+            if b0 >= 0xD0 {
+                while i + 8 <= n {
+                    let w = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+                    if (w & 0xC0F0_C0F0_C0F0_C0F0) != 0x80D0_80D0_80D0_80D0 {
+                        break;
+                    }
+                    i += 8;
+                }
+                while i + 4 <= n {
+                    let w = u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+                    if (w & 0xC0F0_C0F0) != 0x80D0_80D0 {
+                        break;
+                    }
+                    i += 4;
+                }
+                if i >= n {
+                    return true;
+                }
+                let b0 = bytes[i];
+                if b0 < 0x80 || b0 >= 0xE0 {
+                    continue;
+                }
+                if b0 < 0xC2 || i + 1 >= n || (bytes[i + 1] as i8) >= -64 {
+                    return false;
+                }
+                i += 2;
+                continue;
+            }
+            if b0 < 0xC2 || i + 1 >= n || (bytes[i + 1] as i8) >= -64 {
+                return false;
+            }
+            i += 2;
+        } else if b0 < 0xF0 {
+            if i + 2 >= n {
+                return false;
+            }
+            let b1 = bytes[i + 1];
+            let b2 = bytes[i + 2];
+            if (b1 as i8) >= -64 || (b2 as i8) >= -64 {
+                return false;
+            }
+            if (b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 >= 0xA0) {
+                return false;
+            }
+            i += 3;
+        } else if b0 <= 0xF4 {
+            if i + 3 >= n {
+                return false;
+            }
+            let b1 = bytes[i + 1];
+            let b2 = bytes[i + 2];
+            let b3 = bytes[i + 3];
+            if (b1 as i8) >= -64 || (b2 as i8) >= -64 || (b3 as i8) >= -64 {
+                return false;
+            }
+            if (b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 >= 0x90) {
+                return false;
+            }
+            i += 4;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline(always)]
+fn key_word_hash(key: &[u8]) -> u64 {
+    let n = key.len();
+    let first = if n >= 4 {
+        u32::from_le_bytes(chunk::<4>(key, 0).unwrap()) as u64
+    } else {
+        key.first().copied().unwrap_or(0) as u64
+    };
+    let last = if n >= 4 {
+        u32::from_le_bytes(chunk::<4>(key, n - 4).unwrap()) as u64
+    } else {
+        key.last().copied().unwrap_or(0) as u64
+    };
+    ((n as u64) << 48) ^ (first << 16) ^ last
+}
+
 #[derive(Clone, Copy)]
 struct Cursor<'a>(&'a [u8]);
 
@@ -147,36 +581,396 @@ impl<'a> Cursor<'a> {
         Some(bytes)
     }
 
-    fn pass(&mut self, level: usize, left: &mut usize, all: &mut Amounts) -> Option<()> {
+    fn pass_first_row(
+        &mut self,
+        level: usize,
+        left: &mut usize,
+        stats: &mut PassStats,
+        nested: &mut NestedShapes,
+    ) -> Option<Option<WireShape<'a>>> {
+        let save = *self;
+        let save_left = *left;
+        if level >= 63 || self.byte()? != 7 {
+            *self = save;
+            *left = save_left;
+            self.pass(level, 1, left, stats, nested)?;
+            return Some(None);
+        }
+        let n = self.items(left, 5)?;
+        if n == 0 || n > SMALL {
+            *self = save;
+            *left = save_left;
+            self.pass(level, 1, left, stats, nested)?;
+            return Some(None);
+        }
+        stats.amounts.values += n;
+        stats.amounts.records += 1;
+        stats.input_bytes = stats.input_bytes.saturating_add(16);
+        stats.max_collection = stats.max_collection.max(n as u32);
+        stats.max_rel_depth = stats.max_rel_depth.max(2);
+        let mut raw_names = [""; SMALL];
+        let mut wire_keys = Vec::with_capacity(n * 12);
+        let mut key_matches = [WireKeyMatch::EMPTY; SMALL];
+        let mut key_wire_lens = [0u16; SMALL];
+        let mut total_name_bytes = 0usize;
+        let mut ascii = true;
+        let mut sorted = true;
+        let mut keys_fit = true;
+        for i in 0..n {
+            let before_key = self.0;
+            let key_bytes = self.bytes()?;
+            if key_bytes.len() > STRING_BYTES {
+                return None;
+            }
+            let name = std::str::from_utf8(key_bytes).ok()?;
+            stats.input_bytes = stats.input_bytes.saturating_add(key_bytes.len());
+            total_name_bytes += key_bytes.len();
+            if !key_bytes.is_ascii() {
+                ascii = false;
+            }
+            if i > 0 && raw_names[i - 1] >= name {
+                sorted = false;
+            }
+            raw_names[i] = name;
+            let wire_len = 4 + key_bytes.len();
+            if wire_keys.len() + wire_len <= u16::MAX as usize {
+                let s = wire_keys.len() as u16;
+                let wire = &before_key[..wire_len];
+                wire_keys.extend_from_slice(wire);
+                key_matches[i] = WireKeyMatch::from_wire(wire, s);
+                key_wire_lens[i] = wire_len as u16;
+            } else {
+                keys_fit = false;
+            }
+            self.pass_inline_value(level + 1, 2, left, stats, nested)?;
+        }
+        if !ascii || !keys_fit {
+            return Some(None);
+        }
+        let mut names = [""; SMALL];
+        let mut input_for_sorted = [0u8; SMALL];
+        let mut sorted_for_input = [0u8; SMALL];
+        if sorted {
+            names[..n].copy_from_slice(&raw_names[..n]);
+            for i in 0..n {
+                input_for_sorted[i] = i as u8;
+                sorted_for_input[i] = i as u8;
+            }
+        } else {
+            let mut order = [0usize; SMALL];
+            for i in 0..n {
+                order[i] = i;
+            }
+            order[..n].sort_by(|&a, &b| raw_names[a].cmp(raw_names[b]));
+            if !order[..n].windows(2).all(|w| raw_names[w[0]] != raw_names[w[1]]) {
+                return Some(None);
+            }
+            for (sorted_pos, &input_pos) in order[..n].iter().enumerate() {
+                names[sorted_pos] = raw_names[input_pos];
+                input_for_sorted[sorted_pos] = input_pos as u8;
+                sorted_for_input[input_pos] = sorted_pos as u8;
+            }
+        }
+        Some(Some(WireShape {
+            shape: RowShape {
+                n,
+                names,
+                key_wire_lens,
+                input_for_sorted,
+                sorted_for_input,
+                sorted_input: sorted,
+            },
+            wire_keys,
+            key_matches,
+            total_name_bytes,
+        }))
+    }
+
+    #[inline(always)]
+    fn pass_shaped_row(
+        &mut self,
+        ws: &WireShape<'a>,
+        level: usize,
+        left: &mut usize,
+        stats: &mut PassStats,
+        nested: &mut NestedShapes,
+    ) -> Option<bool> {
+        let save_left = *left;
+        let save_input = stats.input_bytes;
+        let save_texts = stats.amounts.texts;
+        let save_bytes = stats.amounts.bytes;
+        let save_nested_keys = stats.nested_keys;
+        let save_nested_shape = stats.nested_shape_bytes;
+        let save_depth = stats.max_rel_depth;
+        let save_coll = stats.max_collection;
+        let Some((&header, rest)) = self.0.split_first_chunk::<5>() else {
+            return None;
+        };
+        if header[0] != 7 {
+            return Some(false);
+        }
+        let n = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
+        if n != ws.shape.n {
+            return Some(false);
+        }
+        if n > rest.len() / 5 {
+            return None;
+        }
+        *left = left.checked_sub(n)?;
+        let mut cur = Cursor(rest);
+        stats.amounts.values += n;
+        stats.amounts.records += 1;
+        stats.input_bytes = stats.input_bytes.saturating_add(16 + ws.total_name_bytes);
+        let wire_keys = ws.wire_keys.as_slice();
+        for km in &ws.key_matches[..n] {
+            if !km.matches_and_advance(&mut cur.0, wire_keys) {
+                *left = save_left;
+                stats.input_bytes = save_input;
+                stats.amounts.texts = save_texts;
+                stats.amounts.bytes = save_bytes;
+                stats.nested_keys = save_nested_keys;
+                stats.nested_shape_bytes = save_nested_shape;
+                stats.max_rel_depth = save_depth;
+                stats.max_collection = save_coll;
+                return Some(false);
+            }
+            cur.pass_inline_value(level + 1, 2, left, stats, nested)?;
+        }
+        self.0 = cur.0;
+        Some(true)
+    }
+
+    #[inline(always)]
+    fn pass_inline_value(
+        &mut self,
+        level: usize,
+        rel_depth: u8,
+        left: &mut usize,
+        stats: &mut PassStats,
+        nested: &mut NestedShapes,
+    ) -> Option<()> {
+        match self.0 {
+            [0..=2, rest @ ..] => {
+                self.0 = rest;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                Some(())
+            }
+            [3 | 4, rest @ ..] => {
+                self.0 = rest.get(8..)?;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                Some(())
+            }
+            [5, rest @ ..] => {
+                self.0 = rest;
+                self.pass_text(stats)
+            }
+            [6, 0, 0, 0, 0, rest @ ..] if level < 64 => {
+                self.0 = rest;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                Some(())
+            }
+            _ => self.pass(level, rel_depth, left, stats, nested),
+        }
+    }
+
+    #[inline(always)]
+    fn pass_cached_nested(
+        &mut self,
+        n: usize,
+        level: usize,
+        child_depth: u8,
+        left: &mut usize,
+        stats: &mut PassStats,
+        nested: &mut NestedShapes,
+    ) -> Option<bool> {
+        let len = nested.len;
+        for idx in 0..len {
+            if nested.shapes[idx].n as usize != n {
+                continue;
+            }
+            let mut probe = self.0;
+            if !nested.shapes[idx].keys[0].matches_short(&mut probe) {
+                continue;
+            }
+            let save_cur = *self;
+            let save_left = *left;
+            let save_values = stats.amounts.values;
+            let save_records = stats.amounts.records;
+            let save_texts = stats.amounts.texts;
+            let save_bytes = stats.amounts.bytes;
+            let save_input = stats.input_bytes;
+            let save_nested_keys = stats.nested_keys;
+            let save_nested_shape = stats.nested_shape_bytes;
+            let save_depth = stats.max_rel_depth;
+            let save_coll = stats.max_collection;
+            let mut cur = Cursor(probe);
+            cur.pass_inline_value(level + 1, child_depth, left, stats, nested)?;
+            let mut matched = true;
+            for k in 1..n {
+                if !nested.shapes[idx].keys[k].matches_short(&mut cur.0) {
+                    matched = false;
+                    break;
+                }
+                cur.pass_inline_value(level + 1, child_depth, left, stats, nested)?;
+            }
+            if matched {
+                stats.input_bytes = stats
+                    .input_bytes
+                    .saturating_add(nested.shapes[idx].total_name_bytes);
+                stats.nested_keys += n;
+                self.0 = cur.0;
+                return Some(true);
+            }
+            *self = save_cur;
+            *left = save_left;
+            stats.amounts.values = save_values;
+            stats.amounts.records = save_records;
+            stats.amounts.texts = save_texts;
+            stats.amounts.bytes = save_bytes;
+            stats.input_bytes = save_input;
+            stats.nested_keys = save_nested_keys;
+            stats.nested_shape_bytes = save_nested_shape;
+            stats.max_rel_depth = save_depth;
+            stats.max_collection = save_coll;
+        }
+        Some(false)
+    }
+
+    fn pass(
+        &mut self,
+        level: usize,
+        rel_depth: u8,
+        left: &mut usize,
+        stats: &mut PassStats,
+        nested: &mut NestedShapes,
+    ) -> Option<()> {
         if level >= 64 {
             return None;
         }
+        stats.max_rel_depth = stats.max_rel_depth.max(rel_depth);
         match self.byte()? {
-            0..=2 => {}
+            0..=2 => {
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+            }
             3 | 4 => {
                 self.eight()?;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
             }
-            5 => self.pass_text(all)?,
-            tag @ (6 | 7) => {
-                let record = tag == 7;
-                let n = self.items(left, if record { 5 } else { 1 })?;
-                all.values += n;
-                all.records += usize::from(record);
+            5 => self.pass_text(stats)?,
+            6 => {
+                let n = self.items(left, 1)?;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                stats.amounts.values += n;
+                stats.max_collection = stats.max_collection.max(n as u32);
+                if n == 0 {
+                    return Some(());
+                }
+                if level == 63 {
+                    return None;
+                }
+                let child_depth = rel_depth.saturating_add(1);
+                stats.max_rel_depth = stats.max_rel_depth.max(child_depth);
+                if self.0[0].wrapping_sub(3) <= 1
+                    && let Some(total) = n.checked_mul(9)
+                    && let Some(body) = self.0.get(..total)
+                {
+                    let mut ok = true;
+                    let chunks36 = body.chunks_exact(36);
+                    let rem = chunks36.remainder();
+                    for c in chunks36 {
+                        if (c[0].wrapping_sub(3)
+                            | c[9].wrapping_sub(3)
+                            | c[18].wrapping_sub(3)
+                            | c[27].wrapping_sub(3))
+                            > 1
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        for c in rem.chunks_exact(9) {
+                            if c[0].wrapping_sub(3) > 1 {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok {
+                        self.0 = &self.0[total..];
+                        stats.input_bytes = stats.input_bytes.saturating_add(n * 16);
+                        return Some(());
+                    }
+                }
+                for _ in 0..n {
+                    self.pass_inline_value(level + 1, child_depth, left, stats, nested)?;
+                }
+            }
+            7 => {
+                let n = self.items(left, 5)?;
+                stats.input_bytes = stats.input_bytes.saturating_add(16);
+                stats.amounts.values += n;
+                stats.amounts.records += 1;
+                stats.max_collection = stats.max_collection.max(n as u32);
                 if n > 0 && level == 63 {
                     return None;
                 }
-                for _ in 0..n {
-                    if record && self.bytes()?.len() > STRING_BYTES {
+                let child_depth = rel_depth.saturating_add(1);
+                if n > 0 {
+                    stats.max_rel_depth = stats.max_rel_depth.max(child_depth);
+                }
+                if rel_depth > 1
+                    && n > 0
+                    && n <= NESTED_KEYS
+                    && nested.len > 0
+                    && self.pass_cached_nested(n, level, child_depth, left, stats, nested)?
+                {
+                    return Some(());
+                }
+                let mut hash = n as u64;
+                let mut keys_bytes = 0usize;
+                let mut total_name_bytes = 0usize;
+                let mut can_cache = rel_depth > 1
+                    && n > 0
+                    && n <= NESTED_KEYS
+                    && nested.len < NESTED_SHAPES;
+                let mut cached_keys = [WireKeyMatch::EMPTY; NESTED_KEYS];
+                for i in 0..n {
+                    let before_key = self.0;
+                    let key = self.bytes()?;
+                    if key.len() > STRING_BYTES || !valid_utf8(key) {
                         return None;
                     }
-                    match self.0 {
-                        [0..=2, rest @ ..] => self.0 = rest,
-                        [3 | 4, rest @ ..] => self.0 = rest.get(8..)?,
-                        [5, rest @ ..] => {
-                            self.0 = rest;
-                            self.pass_text(all)?;
+                    stats.input_bytes = stats.input_bytes.saturating_add(key.len());
+                    total_name_bytes += key.len();
+                    if rel_depth > 1 {
+                        keys_bytes += key.len() + size_of::<u32>() + size_of::<u32>();
+                        hash = hash.rotate_left(7) ^ key_word_hash(key);
+                        if can_cache {
+                            let wire_len = 4 + key.len();
+                            if wire_len <= 16 {
+                                cached_keys[i] = WireKeyMatch::from_wire(&before_key[..wire_len], 0);
+                            } else {
+                                can_cache = false;
+                            }
                         }
-                        _ => self.pass(level + 1, left, all)?,
+                    }
+                    self.pass_inline_value(level + 1, child_depth, left, stats, nested)?;
+                }
+                if rel_depth > 1 && n > 0 {
+                    stats.nested_keys += n;
+                    if !stats.seen_shapes.contains(&hash) {
+                        stats.seen_shapes[stats.seen_next] = hash;
+                        stats.seen_next = (stats.seen_next + 1) % stats.seen_shapes.len();
+                        stats.nested_shape_bytes += keys_bytes;
+                    }
+                    if can_cache && nested.len < NESTED_SHAPES {
+                        nested.shapes[nested.len] = NestedWireShape {
+                            n: n as u8,
+                            keys: cached_keys,
+                            total_name_bytes,
+                        };
+                        nested.len += 1;
                     }
                 }
             }
@@ -185,12 +979,17 @@ impl<'a> Cursor<'a> {
         Some(())
     }
 
-    #[inline]
-    fn pass_text(&mut self, all: &mut Amounts) -> Option<()> {
-        let size = self.bytes()?.len();
-        all.texts += 1;
-        all.bytes += size;
-        (size <= STRING_BYTES).then_some(())
+    #[inline(always)]
+    fn pass_text(&mut self, stats: &mut PassStats) -> Option<()> {
+        let bytes = self.bytes()?;
+        let size = bytes.len();
+        if size > STRING_BYTES || !valid_utf8(bytes) {
+            return None;
+        }
+        stats.amounts.texts += 1;
+        stats.amounts.bytes += size;
+        stats.input_bytes = stats.input_bytes.saturating_add(16 + size);
+        Some(())
     }
 
     fn items(&mut self, left: &mut usize, minimum: usize) -> Option<usize> {
@@ -520,5 +1319,143 @@ mod tests {
         w.0.extend((STRING_BYTES as u32 + 1).to_le_bytes());
         w.0.resize(w.0.len() + STRING_BYTES + 1, b'a');
         assert!(packet::page(&w.0, |_| ()).is_none());
+    }
+
+    #[test]
+    fn homogeneous_lazy_rows_match_eager_and_peek_without_materializing() {
+        let mut w = Writer(b"LPI1".to_vec(), 99);
+        for _ in 0..3 {
+            w.head(6, 1);
+        }
+        let count = 320;
+        w.head(6, count);
+        for i in 0..count {
+            w.head(7, 6);
+            w.text("day");
+            w.0.push(5);
+            w.text(if i < 160 { "Monday" } else { "Today" });
+            w.text("id");
+            w.0.push(3);
+            w.0.extend((i as i64 + 1).to_le_bytes());
+            w.text("peaks");
+            w.head(6, 8);
+            for k in 0..8 {
+                w.0.push(4);
+                w.0.extend(((k as f64) * 0.25).to_le_bytes());
+            }
+            w.text("quote");
+            if i % 5 == 0 {
+                w.head(7, 2);
+                w.text("sender");
+                w.0.push(5);
+                w.text("Marta");
+                w.text("text");
+                w.0.push(5);
+                w.text("привет 🎉");
+            } else {
+                w.0.push(0);
+            }
+            w.text("tags");
+            w.head(6, 2);
+            w.0.push(5);
+            w.text("photo:1");
+            w.0.push(5);
+            w.text("photo:2");
+            w.text("text");
+            w.0.push(5);
+            w.text(if i % 3 == 0 { "日本語 テスト" } else { "plain ascii text" });
+        }
+        let (packed, read) = both(&w.0, 8 << 20);
+        let (packed_text, packed_left, _) = packed.unwrap().unwrap();
+        let (read_text, read_left, _) = read.unwrap().unwrap();
+        assert_eq!(packed_text, read_text);
+        assert_eq!(packed_left, read_left);
+        assert_eq!(both(&w.0, 4000).0.unwrap().is_err(), true);
+        assert_eq!(both(&w.0, 4000).1.unwrap().is_err(), true);
+
+        let constants = Constants::from_strings(vec!["day", "id", "text", "missing"]);
+        packet::page(&w.0, |root| {
+            inner(root, |value| {
+                let mut arena = Arena::default();
+                let list = value.value(&constants, &mut arena).unwrap();
+                let Value::List(range) = list else { panic!() };
+                assert!(arena.chunk_count() >= 10);
+                assert_eq!(arena.materialized_chunks(), 0);
+                let items = Values { constants: &constants, arena: &arena }.list(range).unwrap().to_vec();
+                for (i, &item) in items.iter().enumerate() {
+                    let Value::Record(rec) = item else { panic!() };
+                    assert_eq!(
+                        arena.lookup_record_field(&constants, rec, crate::model::StringId(1)).unwrap(),
+                        Value::Int(i as i64 + 1),
+                    );
+                    assert_eq!(
+                        arena.lookup_record_field(&constants, rec, crate::model::StringId(3)).unwrap(),
+                        Value::Null,
+                    );
+                    if i > 0 {
+                        let Value::Record(prev) = items[i - 1] else { panic!() };
+                        let cmp = arena
+                            .compare_lazy_field_eq(&constants, rec, prev, crate::model::StringId(0))
+                            .unwrap();
+                        assert_eq!(cmp, Some((i != 160, 0)));
+                    }
+                }
+                assert_eq!(arena.materialized_chunks(), 0);
+                let Value::Record(first_rec) = items[0] else { panic!() };
+                let patched = arena.with_field(first_rec, 1, Value::Int(999)).unwrap();
+                assert_eq!(arena.materialized_chunks(), 1);
+                let view = Values { constants: &constants, arena: &arena };
+                assert_eq!(view.lookup(patched, "id").unwrap(), Value::Int(999));
+                assert_eq!(view.lookup(patched, "day").unwrap(), view.lookup(items[0], "day").unwrap());
+                let mark = arena.mark();
+                arena.push_text("garbage").unwrap();
+                let mut kept = [list, patched];
+                arena.sweep(mark).values(&mut kept);
+                assert_eq!(arena.materialized_chunks(), 1);
+                let mut copied = Arena::default();
+                let transferred = Values { constants: &constants, arena: &arena }
+                    .transfer(items[0], &mut copied, 0)
+                    .unwrap();
+                assert_eq!(
+                    Values { constants: &constants, arena: &copied }.text(transferred).unwrap(),
+                    Values { constants: &constants, arena: &arena }.text(items[0]).unwrap(),
+                );
+            });
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn valid_utf8_matches_std_on_boundaries() {
+        for b0 in 0u8..=255 {
+            assert_eq!(super::valid_utf8(&[b0]), std::str::from_utf8(&[b0]).is_ok(), "{b0:#x}");
+            for b1 in [0x00u8, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xff] {
+                let s2 = [b0, b1];
+                assert_eq!(super::valid_utf8(&s2), std::str::from_utf8(&s2).is_ok(), "{s2:x?}");
+                for b2 in [0x7fu8, 0x80, 0xbf, 0xc0] {
+                    let s3 = [b0, b1, b2];
+                    assert_eq!(super::valid_utf8(&s3), std::str::from_utf8(&s3).is_ok(), "{s3:x?}");
+                    for b3 in [0x7fu8, 0x80, 0xbf, 0xc0] {
+                        let s4 = [b0, b1, b2, b3];
+                        assert_eq!(super::valid_utf8(&s4), std::str::from_utf8(&s4).is_ok(), "{s4:x?}");
+                    }
+                }
+            }
+        }
+        for prefix in [0usize, 1, 3, 4, 7, 8, 15, 16, 24, 33] {
+            for sample in [
+                "hello",
+                "привет мир",
+                "日本語テスト",
+                "🎉🚀✨",
+                "mix привет 🎉 end ascii run 1234567890",
+            ] {
+                let mut buf = vec![b'a'; prefix];
+                buf.extend_from_slice(sample.as_bytes());
+                assert!(super::valid_utf8(&buf));
+                buf.push(0xff);
+                assert!(!super::valid_utf8(&buf));
+            }
+        }
     }
 }
