@@ -14,7 +14,7 @@ enum Kind {
 impl Kind {
     fn of(token: &TokenKind) -> Self {
         match token {
-            TokenKind::Ident(_) | TokenKind::Number(..) | TokenKind::String(_) => Self::Value,
+            TokenKind::Ident(_) | TokenKind::Number(..) | TokenKind::Pixels(_) | TokenKind::String(_) => Self::Value,
             TokenKind::Symbol("{") => Self::Block,
             TokenKind::Symbol("(" | "[") => Self::Group,
             TokenKind::Symbol("}" | ")" | "]") => Self::Close,
@@ -241,6 +241,15 @@ mod tests {
         assert_eq!(format(source, "  ", 4), (expected.to_owned(), 4));
         let source = "{\n    /* 🌿\n */\n   /* last  \n    ";
         assert_eq!(format(source, "\t", 1).0, "{\n\t/* 🌿\n */\n\t/* last  \n    ");
+    }
+
+    #[test]
+    fn formatting_continues_after_pixels_and_steps_over_invalid_numbers() {
+        assert_eq!(format("12px\n+ 1", "  ", 2).0, "12px\n  + 1");
+        assert_eq!(format("3_4.5px\r\n?.x", "\t", 2).0, "3_4.5px\r\n\t?.x");
+        let source = "VStack {\n² Text(\n\"x\")\n}";
+        assert_eq!(format(source, " ", 3).0, "VStack {\n ² Text(\n  \"x\")\n}");
+        assert!(Lexer::new(source, 0, 1).tokens().is_err());
     }
 
     #[test]

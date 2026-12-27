@@ -892,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_starts_after_the_last_comment_in_utf16_units() {
+    fn formatting_recovery_starts_after_the_last_comment_in_utf16_units() {
         for s in ["🍐x /* 👩‍💻 */", "x // 🍐", "x /*\n π */ /*😀*/"] {
             let source = format!("{s}\r\n # ² \"open");
             let (tokens, end) = Lexer::new(&source, 17, 4).tokens_without_invalid();
