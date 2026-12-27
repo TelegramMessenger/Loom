@@ -90,7 +90,7 @@ final class HostProgramTests: XCTestCase {
         for _ in 0..<16 where timer.isValid {
             XCTAssertEqual(rung.wait(timeout: .now() + 10), .success)
             Thread.sleep(forTimeInterval: 0.01)
-            RunLoopAlarm.attend { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
+            RunLoopAlarm.attend(Desktop.runMainQueue)
         }
         XCTAssertEqual(fired, 1)
         XCTAssertFalse(timer.isValid)

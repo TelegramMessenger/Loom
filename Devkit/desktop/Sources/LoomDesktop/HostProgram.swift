@@ -15,6 +15,8 @@ extension Desktop {
     static func runMainQueue() {
         for _ in 0..<16 where loom_host_main_queue_waits() || RunLoopAlarm.isDue { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
     }
+    #elseif os(Windows)
+    static func runMainQueue() { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
     #endif
 
     #if os(macOS)
