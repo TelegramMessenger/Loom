@@ -145,6 +145,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         didSet {
             guard effectBudget != oldValue else { return }
             renderer.effectBudget = effectBudget
+            if !canPresentSceneEffects, let page = rustPage { page.stop(); rustPage = nil; restRows(false) }
             if committed { redrawAll() }
         }
     }
@@ -1714,7 +1715,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func syncRustPage(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
-        guard LoomRustPage.isOn else { return }
+        guard LoomRustPage.isOn, canPresentSceneEffects else { return }
         let page = rustPage ?? LoomRustPage(self)
         rustPage = page
         page.sync(reason, swift: swift)
@@ -1726,18 +1727,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let kinds = renderer.nativeKinds
         rustDocumentNeedsSwift = runtime.hasHandler("loadMore") || runtime.document.nodes.contains { node in
             switch node.kind {
-            case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry, .particles: return true
-            default: return kinds.contains(node.kind) || node.props.contains { $0.key == .onChangeOf || $0.key == .onAppear || $0.key == .onDisappear || $0.key == .particles }
+            case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry: return true
+            default: return kinds.contains(node.kind) || node.props.contains { $0.key == .onChangeOf || $0.key == .onAppear || $0.key == .onDisappear }
             }
         }
         return rustDocumentNeedsSwift
     }
 
     var rustOwnsLayout: Bool {
-        LoomRustPage.isOn && rustPage?.hasFailed != true && !wakingSwiftLayout && !rustSyncsByRow && !documentNeedsSwiftLayout() && !runtime.hasLazyRowResources
+        presentsPageScenes && !wakingSwiftLayout && !rustSyncsByRow && !documentNeedsSwiftLayout() && !runtime.hasLazyRowResources
             && natives.isEmpty && fields.isEmpty && mediaContainers.isEmpty && spriteViews.isEmpty && renderer.sprites.isEmpty
             && renderer.presentations.isEmpty && presentationRoutes.isEmpty && reorder == nil && revealSession == nil && closingReveals.isEmpty
-            && pendingReveal == nil && minimalRevealAlignment == nil && plugins.isEmpty && interactionProxies.isEmpty
+            && pendingReveal == nil && minimalRevealAlignment == nil && plugins.allSatisfy { ($0 as? LoomPageScene)?.usesPageScene == true } && interactionProxies.isEmpty
             && LoomFlights.pending.isEmpty && LoomFlights.landings.isEmpty && !runtime.hasGeometryBindings
             && scrollObservers.entries.isEmpty && onScroll == nil && !handlesLiveScroll
             && raisedView == nil && belowView == nil && renderer.raised.isEmpty && renderer.lowered.isEmpty && scrollRaisedViews.isEmpty
@@ -4365,6 +4366,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
+    private func rememberListWindow(_ scroll: Element) {
+        guard coalescesListScrollUpdates, listWindowEligible, let offsets = listScrollOffsets(scroll) else { return }
+        listScrollWindow = (ObjectIdentifier(scroll), offsets)
+    }
+
     private func prefetchPass() {
         prefetchScheduled = false
         completeHeldUpdate()
@@ -4381,36 +4387,30 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let compensated = compensateSettle(offsets, removed: &removed, prefetch: true)
         runtime.mergeLazyRowRemovals(into: &removed)
         defer { if compensated { renderer.clearRowShifts() }; renderer.compensateShifts = false }
-        if !compensated, !runtime.hasPendingChanges, prefetchNear || layersPending || removed.contains(where: hasRowProjection),
-           let glide = glideScrollPath(), renderer.detachesInPlace(removed),
-           let layer = glide.scroll.renderObject as? ScrollLayer,
-           onlyScrollTouched(glide.scroll, glide.path), let scoped = renderer.scopedScrollHost(glide.scroll) {
-            listScrollWindow = nil
-            layersPending = false
-            metrics.idleRenders += 1
-            let r0 = CACurrentMediaTime()
-            renderGlideScroll(glide.scroll, layer, host: scoped.host, offset: scoped.offset, path: glide.path, removed: removed, asyncText: true)
-            metrics.idleRender += (CACurrentMediaTime() - r0) * 1000
-            if coalescesListScrollUpdates, listWindowEligible, let offsets = listScrollOffsets(glide.scroll) {
-                listScrollWindow = (ObjectIdentifier(glide.scroll), offsets)
-            }
-        } else if compensated || prefetchNear || runtime.hasPendingChanges || layersPending || removed.contains(where: hasRowProjection) {
+        if compensated || prefetchNear || runtime.hasPendingChanges || layersPending || removed.contains(where: hasRowProjection) {
             listScrollWindow = nil
             layersPending = false
             metrics.idleRenders += 1
             let scroll = firstScroll()
-            scroll?.touchToRoot()
-            let r0 = CACurrentMediaTime()
-            renderer.render(runtime.root, removed: removed, animation: 0, asyncText: true)
-            if !interactionHidden.isEmpty { applyInteractionHidden() }
-            if inactivePaused { syncInactivePause() }
-            metrics.idleRender += (CACurrentMediaTime() - r0) * 1000
-            syncFields(resizeOnly: !updatesNativeContentOnScroll, allowFollowedMediaSkip: true)
-            if coalescesListScrollUpdates, listWindowEligible, let scroll, let offsets = listScrollOffsets(scroll) {
-                listScrollWindow = (ObjectIdentifier(scroll), offsets)
+            if !compensated, !runtime.hasPendingChanges, let scroll, interactionHidden.isEmpty, !inactivePaused, !isLiveResizing,
+               renderer.detachesInPlace(removed), let layer = scroll.renderObject as? ScrollLayer,
+               let path = glidePath(scroll), let scoped = renderer.scopedScrollHost(scroll) {
+                let start = CACurrentMediaTime()
+                renderGlideScroll(scroll, layer, host: scoped.host, offset: scoped.offset, path: path, removed: removed, asyncText: true)
+                metrics.idleRender += (CACurrentMediaTime() - start) * 1000
+            } else {
+                scroll?.touchToRoot()
+                let start = CACurrentMediaTime()
+                renderer.render(runtime.root, removed: removed, animation: 0, asyncText: true)
+                if !interactionHidden.isEmpty { applyInteractionHidden() }
+                if inactivePaused { syncInactivePause() }
+                metrics.idleRender += (CACurrentMediaTime() - start) * 1000
+                syncFields(resizeOnly: !updatesNativeContentOnScroll, allowFollowedMediaSkip: true)
             }
+            if let scroll { rememberListWindow(scroll) }
         }
         guard finishLazyRowRemovals(removed) else { return }
+        if runtime.hasLazyRowResources, rustPage?.isLive == true { rustPage?.sync(.scroll) }
         if compensated { publishSettlingGeometry() }
         if !prefetchPending { prefetchSettled = true }
         schedulePrefetch()
@@ -5172,9 +5172,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard finishLazyRowRemovals(removed) else { return }
         anchoredPopover?.refreshAnchor()
         onUpdate?(metrics)
-        if coalescesListScrollUpdates, e.kind == .scroll, listWindowEligible, let window = listScrollOffsets(e) {
-            listScrollWindow = (ObjectIdentifier(e), window)
-        }
+        if e.kind == .scroll { rememberListWindow(e) }
         if !scrollObservers.entries.isEmpty, !resumingNavigation { notifyScrollObservers(e, runtime: scrollRuntime) }
     }
 
@@ -5225,16 +5223,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return true
     }
 
-    private func glideScrollPath() -> (scroll: Element, path: [(Element, CGRect)])? {
-        guard let scroll = firstScroll(),
-              interactionHidden.isEmpty, !inactivePaused, !isLiveResizing else { return nil }
-        var path: [(Element, CGRect)] = []
-        var node = scroll.parent
-        while let x = node {
-            path.append((x, x.frame))
-            node = x.parent
-        }
-        return (scroll, path)
+    private func glidePath(_ scroll: Element) -> [(Element, CGRect)]? {
+        var path: [(Element, CGRect)] = [], node = scroll.parent
+        while let x = node { path.append((x, x.frame)); node = x.parent }
+        return onlyScrollTouched(scroll, path) ? path : nil
     }
 
     private func renderGlideScroll(_ e: Element, _ layer: ScrollLayer, host: CALayer, offset: CGPoint, path: [(Element, CGRect)], removed: [Element] = [], asyncText: Bool) {
