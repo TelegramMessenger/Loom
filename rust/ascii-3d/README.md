@@ -43,6 +43,8 @@ The grid call takes five u32 words (drawable width and height, scale,
 cell width and height) and the remaining byte budget. It writes three
 pairs of u32 values for the slot, grid and raster. Floats travel as bits.
 
+The Swift raster stages one 16-row band per lane as it fills the three
+contiguous planes. It can reuse those slots for the next bands of the frame.
 The frame call borrows depth as f32 and the other planes as bytes. In order
 these are RGBA, the four info channels, ordinary and fine masks, then
 optional parent and detail cells. A draw needs no input cells. Rust keeps
