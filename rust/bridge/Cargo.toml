@@ -9,6 +9,7 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+loom-charts = { path = "../charts" }
 loom-motion = { path = "../motion" }
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-spelling = { path = "../spelling" }

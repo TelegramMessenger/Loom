@@ -1,8 +1,8 @@
 #![allow(unsafe_code)]
 
 use crate::{
-    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, find, free, radial,
-    read, spelling,
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, charts, find, free,
+    radial, read, spelling,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -233,6 +233,102 @@ extern "C" fn loom_bridge_free(id: u64) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_words(text: *const u16, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(text, length, spelling::words))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_series(values: *const f64, count: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(values, count, charts::series))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_data(
+    x: *const f64,
+    count: usize,
+    series: *const u64,
+    series_count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(x, count, |x| {
+            lend(series, series_count, |series| charts::data(x, series))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_limits(
+    data: u64,
+    kind: u32,
+    first: usize,
+    end: usize,
+    dual_axis: bool,
+    weights: *const f64,
+    count: usize,
+    limits: *mut f64,
+    length: usize,
+) -> u32 {
+    fill(weights, count, limits, length, |weights, limits| {
+        charts::limits(data, kind, first, end, dual_axis, weights, limits)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_layout() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, charts::layout)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_stack(
+    layout: u64,
+    data: u64,
+    normalized: bool,
+    frame: charts::LoomChartFrame,
+    weights: *const f64,
+    count: usize,
+    points: *mut [f64; 2],
+    length: usize,
+) -> u32 {
+    fill(
+        weights,
+        count,
+        points.cast(),
+        length.saturating_mul(2),
+        |weights, points| charts::stack(layout, data, normalized, frame, weights, points),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_bands(
+    data: u64,
+    first: usize,
+    end: usize,
+    buckets: usize,
+    normalized: bool,
+    weights: *const f64,
+    count: usize,
+    bands: *mut f64,
+    length: usize,
+) -> u32 {
+    fill(weights, count, bands, length, |weights, bands| {
+        charts::bands(data, first, end, buckets, normalized, weights, bands)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_spreads(
+    series: u64,
+    first: usize,
+    end: usize,
+    size: usize,
+    spreads: *mut [f64; 2],
+    length: usize,
+) -> u32 {
+    guard(FAILED, || {
+        lend_mut(spreads.cast(), length.saturating_mul(2), |spreads| {
+            let is_done =
+                spreads.is_some_and(|spreads| charts::spreads(series, first, end, size, spreads));
+            if is_done { DONE } else { REFUSED }
+        })
+    })
 }
 
 #[unsafe(no_mangle)]

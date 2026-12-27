@@ -1,4 +1,6 @@
+import CLoomBridge
 import Foundation
+import LoomBridge
 import LoomGeometry
 
 public struct ChartPlotInput {
@@ -79,6 +81,8 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
     private var sampleIndices: [Int] = []
     private var columnRuns: [Range<Int>] = []
     private var barPlot: BarPlot?
+    private var stack: [LoomChartPoint] = []
+    private lazy var kept = try? LoomBridgeObject(loom_charts_layout())
 
     public func makePaths(_ input: ChartPlotInput) -> [ChartPlotPath] {
         let size = input.size
@@ -132,20 +136,7 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
             }
 
         case .stackedArea, .percent:
-            let normalized = input.type == .percent
-            let (xs, bands) = ChartMath.decimateStacked(x: data.x, series: data.series, weights: input.weights, window: window, maxBuckets: columns, normalized: normalized)
-            let range = normalized ? 0.0...100.0 : input.left
-            if xs.count >= 2 {
-                let map = map(range), columns = xs.map(map.x)
-                var base = (index: -1, line: [Double](repeating: map.y(0), count: columns.count))
-                for index in bands.indices where input.weights[index] > 0.005 {
-                    if base.index != index - 1 { base.line = map.line(bands[index - 1]) }
-                    let line = map.line(bands[index])
-                    let path = Builder.polyline(ChartPlotMap.band(columns, from: base.line, to: line), closed: true)
-                    paths.append(ChartPlotPath(seriesIndex: index, path: path))
-                    base = (index, line)
-                }
-            }
+            return makeStackPaths(input, columns: min(window.count, max(16, columns)))
 
         case .bars, .stackedBars:
             return makeBarPaths(input, window: window, columns: columns, map: map(input.left))
@@ -154,6 +145,33 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
             break
         }
         return paths
+    }
+
+    private func makeStackPaths(_ input: ChartPlotInput, columns: Int) -> [ChartPlotPath] {
+        let length = input.data.series.count * (1 + 2 * columns), weights = input.weights
+        if stack.count < length { stack = [LoomChartPoint](repeating: LoomChartPoint(), count: length) }
+        let frame = LoomChartFrame(width: input.size.width, height: input.size.height, scale: input.scale, lower: input.range.lowerBound,
+                                   upper: input.range.upperBound, bottom: input.left.lowerBound, top: input.left.upperBound)
+        guard let kept, input.data.kept.fill(&stack, { loom_charts_stack(kept.id, $0, input.type == .percent, frame, weights, weights.count, &$1, length) }) else { return [] }
+        var paths: [ChartPlotPath] = []
+        var at = 0
+        while at < length, stack[at].y > 0 {
+            let first = at + 1, end = first + Int(stack[at].y)
+            paths.append(ChartPlotPath(seriesIndex: Int(stack[at].x), path: Builder.polyline(Self.points(stack[first..<end]), closed: true)))
+            at = end
+        }
+        return paths
+    }
+
+    @inline(never)
+    private static func points(_ stack: ArraySlice<LoomChartPoint>) -> [CGPoint] {
+        var points = [CGPoint](repeating: .zero, count: stack.count)
+        var place = 0
+        for point in stack {
+            points[place] = CGPoint(x: point.x, y: point.y)
+            place &+= 1
+        }
+        return points
     }
 
     private func makeBarPaths(_ input: ChartPlotInput, window: Range<Int>, columns: Int, map: ChartPlotMap) -> [ChartPlotPath] {
@@ -229,24 +247,6 @@ struct ChartPlotMap {
             points[place &+ 1] = CGPoint(x: x, y: y)
             previous = x
             place &+= 2
-        }
-        return points
-    }
-
-    @inline(never)
-    func line(_ heights: [Double]) -> [Double] {
-        var line = [Double](repeating: 0, count: heights.count)
-        for i in 0..<heights.count { line[i] = y(heights[i]) }
-        return line
-    }
-
-    @inline(never)
-    static func band(_ columns: [Double], from base: [Double], to line: [Double]) -> [CGPoint] {
-        let count = columns.count
-        var points = [CGPoint](repeating: .zero, count: count * 2)
-        for i in 0..<count {
-            points[i] = CGPoint(x: columns[i], y: line[i])
-            points[2 &* count &- 1 &- i] = CGPoint(x: columns[i], y: base[i])
         }
         return points
     }

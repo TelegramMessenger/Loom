@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 
 mod border;
+mod charts;
 mod mac_display;
 mod page;
 pub use page::with_page_snapshot;
