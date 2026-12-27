@@ -82,6 +82,14 @@ def every_character():
         yield text, unicodedata.normalize("NFC", text[:2]) + text[2]
 
 
+def every_place():
+    letters = ["a", "b", "\u00e9", "e\u0301", "\u0439", "\u0438\u0306", "\u1ebf", "e\u0302\u0301", "\uac01", "\u1100\u1161\u11a8", "\uf900", "\u8c48", "\u0915\u094d", ""]
+    for filler, (a, b) in itertools.product(["k", "\u044f", "\u6839"], itertools.product(letters, repeat=2)):
+        for length in range(140 // len(filler.encode())):
+            yield filler * length + a, filler * length + b
+            yield a + filler * length + b, b + filler * length + a
+
+
 def character():
     kind = rng.random()
     if kind < 0.3:
@@ -120,7 +128,7 @@ def random_pairs():
 
 list_of_decomposed = list(decomposed)
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
-    source = itertools.chain(every_character(), random_pairs())
+    source = itertools.chain(every_character(), every_place(), random_pairs())
     while group := [batch for batch in (list(itertools.islice(source, 100_000)) for _ in range(4)) if batch]:
         for counts in pool.map(compare, group):
             for name, count in zip(totals, counts):

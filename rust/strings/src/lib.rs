@@ -8,55 +8,164 @@ const INDEXES: &[[u8; 7]] = include_bytes!("../unicode/indexes.bin").as_chunks()
 const VALUES: &[[u8; 4]] = include_bytes!("../unicode/values.bin").as_chunks().0;
 const PAIRS: &[[u8; 12]] = include_bytes!("../unicode/pairs.bin").as_chunks().0;
 const CHANGING: &[[u8; 4]] = include_bytes!("../unicode/changing.bin").as_chunks().0;
-const FIRST_CHANGING: char = '\u{300}';
+
+static CHANGES: [u64; 1024] = {
+    let mut bits = [0; 1024];
+    let mut edge = 0;
+    while edge < CHANGING.len() {
+        let (mut at, end) = (u32::from_le_bytes(CHANGING[edge]), u32::from_le_bytes(CHANGING[edge + 1]));
+        while at < end && at < 0x10000 {
+            bits[at as usize / 64] |= 1 << (at % 64);
+            at += 1;
+        }
+        edge += 2;
+    }
+    bits
+};
 
 pub fn canonical(text: &str) -> Cow<'_, str> {
-    if text.chars().all(stands_alone) { Cow::Borrowed(text) } else { Cow::Owned(composed(text)) }
+    if text.is_ascii() || text.chars().all(stands_alone) { Cow::Borrowed(text) } else { Cow::Owned(composed(text)) }
 }
 
 pub fn equal(a: &str, b: &str) -> bool {
     match difference(a, b) {
         None => a.len() == b.len(),
-        Some((a, b)) => !diverged(a, b) && composed(a) == composed(b),
+        Some(place) => plain_order(a, b, place).is_none() && composed_order(a, b, place).0.is_eq(),
     }
 }
 
 pub fn less(a: &str, b: &str) -> bool {
-    let shorter = a.len() < b.len();
-    let Some((a, b)) = difference(a, b) else { return shorter };
-    if diverged(a, b) {
-        return a < b;
+    let Some(place) = difference(a, b) else { return a.len() < b.len() };
+    if let Some(order) = plain_order(a, b, place) {
+        return order.is_lt();
     }
-    let (a, b) = (composed(a), composed(b));
-    if a.starts_with(&b) || b.starts_with(&a) { a != b && shorter } else { a < b }
+    let (order, is_start) = composed_order(a, b, place);
+    if is_start { a.len() < b.len() } else { order.is_lt() }
 }
 
 pub fn order(a: &str, b: &str) -> Ordering {
-    canonical(a).cmp(&canonical(b))
+    match difference(a, b) {
+        None if a.len() == b.len() => Ordering::Equal,
+        None => composed_order(a, b, a.len().min(b.len())).0,
+        Some(place) => plain_order(a, b, place).unwrap_or_else(|| composed_order(a, b, place).0),
+    }
 }
 
-fn difference<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
-    if a == b {
-        return None;
+fn difference(a: &str, b: &str) -> Option<usize> {
+    let length = a.len().min(b.len());
+    let (a, b) = (&a.as_bytes()[..length], &b.as_bytes()[..length]);
+    let differs = |(a, b): (&[u8; 64], &[u8; 64])| a.iter().zip(b).fold(0, |bits, (a, b)| bits | (a ^ b)) != 0;
+    let blocks = a.as_chunks().0.iter().zip(b.as_chunks().0);
+    let mut place = { blocks }.position(differs).unwrap_or(length / 64) * 64;
+    let word = |text: &[u8], place: usize| text[place..].first_chunk().map(|bytes| u64::from_le_bytes(*bytes));
+    while place < length {
+        let start = place.min(length.saturating_sub(8));
+        let (Some(x), Some(y)) = (word(a, start), word(b, start)) else {
+            return a.iter().zip(b).position(|(a, b)| a != b);
+        };
+        if x != y {
+            return Some(start + (x ^ y).trailing_zeros() as usize / 8);
+        }
+        place = start + 8;
     }
-    let same = a.as_bytes().chunks(16).zip(b.as_bytes().chunks(16)).take_while(|(a, b)| a == b).count() * 16;
-    let rest = a.as_bytes().get(same..)?.iter().zip(b.as_bytes().get(same..)?);
-    let mut place = same + { rest }.position(|(a, b)| a != b)?;
-    while !a.is_char_boundary(place) {
-        place -= 1;
-    }
-    if !diverged(&a[place..], &b[place..]) {
-        place = a[..place].char_indices().rfind(|&(_, c)| stands_alone(c)).map_or(0, |(place, _)| place);
-    }
-    Some((&a[place..], &b[place..]))
+    None
 }
 
-fn diverged(a: &str, b: &str) -> bool {
-    a.chars().next() != b.chars().next() && [a, b].iter().all(|text| text.chars().take(2).all(stands_alone))
+fn plain_order(a: &str, b: &str, place: usize) -> Option<Ordering> {
+    let (a, b) = (&a.as_bytes()[place..], &b.as_bytes()[place..]);
+    let is_plain = |text: &[u8]| text[0] < 0x80 && text.get(1).is_none_or(|&next| next < 0xcc);
+    (is_plain(a) && is_plain(b)).then(|| a[0].cmp(&b[0]))
+}
+
+fn composed_order<'a>(mut a: &'a str, mut b: &'a str, mut place: usize) -> (Ordering, bool) {
+    let is_apart = |c: Option<char>| c.is_none_or(stands_alone);
+    let mut composers = None;
+    loop {
+        while !a.is_char_boundary(place) {
+            place -= 1;
+        }
+        let (mut x, mut y) = (a[place..].chars(), b[place..].chars());
+        let (c, d) = (x.next(), y.next());
+        if !is_apart(c) || !is_apart(d) {
+            place = a[..place].char_indices().rfind(|&(_, c)| stands_alone(c)).map_or(0, |(place, _)| place);
+        } else if c.is_none() || d.is_none() || is_apart(x.next()) && is_apart(y.next()) {
+            return (c.cmp(&d), c.is_none() || d.is_none());
+        }
+        (a, b) = (&a[place..], &b[place..]);
+        if let Some((x, after_x)) = joined(a)
+            && let Some((y, after_y)) = joined(b)
+        {
+            if x != y {
+                return (x.cmp(&y), false);
+            }
+            (a, b) = (&a[after_x..], &b[after_y..]);
+        } else if let Some(answer) = pieces_order(&mut a, &mut b, composers.get_or_insert_default()) {
+            return answer;
+        }
+        place = match difference(a, b) {
+            None if a.len() == b.len() => return (Ordering::Equal, false),
+            None => a.len().min(b.len()),
+            Some(place) => place,
+        };
+    }
+}
+
+fn pieces_order<'a>(a: &mut &'a str, b: &mut &'a str, [x, y]: &mut [Composer; 2]) -> Option<(Ordering, bool)> {
+    x.text.clear();
+    y.text.clear();
+    x.compose_piece(a);
+    y.compose_piece(b);
+    let mut same = 0;
+    loop {
+        let length = x.text.len().min(y.text.len());
+        let (p, q) = (&x.text.as_bytes()[same..length], &y.text.as_bytes()[same..length]);
+        if p != q {
+            return Some((p.cmp(q), false));
+        }
+        same = length;
+        let order = x.text.len().cmp(&y.text.len());
+        let (composer, rest) = match order {
+            Ordering::Equal => return None,
+            Ordering::Less => (&mut *x, &mut *a),
+            Ordering::Greater => (&mut *y, &mut *b),
+        };
+        if rest.is_empty() {
+            return Some((order, true));
+        }
+        composer.add_piece(rest);
+    }
 }
 
 fn stands_alone(c: char) -> bool {
-    c < FIRST_CHANGING || CHANGING.partition_point(|&edge| u32::from_le_bytes(edge) <= u32::from(c)) % 2 == 0
+    match u32::from(c) {
+        ..0x300 => true,
+        c @ ..0x10000 => CHANGES[c as usize / 64] >> (c % 64) & 1 == 0,
+        c => CHANGING.partition_point(|&edge| u32::from_le_bytes(edge) <= c).is_multiple_of(2),
+    }
+}
+
+fn joined(text: &str) -> Option<(char, usize)> {
+    let mut letters = text.char_indices();
+    let mut whole = letters.next().map(|(_, c)| c).filter(|&c| stands_alone(c))?;
+    for (place, c) in letters {
+        if stands_alone(c) {
+            return Some((whole, place));
+        }
+        let Some(next) = compose(whole.into(), c.into()).and_then(char::from_u32) else { return swapped(text) };
+        whole = next;
+    }
+    Some((whole, text.len()))
+}
+
+fn swapped(text: &str) -> Option<(char, usize)> {
+    let mut letters = text.chars();
+    let (letter, first, second) = (letters.next()?, letters.next()?, letters.next()?);
+    let (class, next) = (combining_class(first), combining_class(second));
+    if class == next || class == 0 || next == 0 || letters.clone().next().is_some_and(|c| !stands_alone(c)) {
+        return None;
+    }
+    let whole = compose(compose(letter.into(), second.into())?, first.into())?;
+    Some((char::from_u32(whole)?, text.len() - letters.as_str().len()))
 }
 
 fn row<const N: usize>(rows: &'static [[u8; N]], scalar: u32) -> Option<&'static [u8; N]> {
@@ -65,22 +174,25 @@ fn row<const N: usize>(rows: &'static [[u8; N]], scalar: u32) -> Option<&'static
         .map(|i| &rows[i])
 }
 
-fn combining_class(scalar: u32) -> u8 {
-    if scalar < u32::from(FIRST_CHANGING) { 0 } else { row(CLASSES, scalar).map_or(0, |row| row[4]) }
+fn combining_class(c: char) -> u8 {
+    if stands_alone(c) { 0 } else { row(CLASSES, c.into()).map_or(0, |row| row[4]) }
 }
 
-fn decompose(scalar: u32, mut append: impl FnMut(u32)) {
+fn decompose(c: char, class: u8, mut append: impl FnMut(u32, u8)) {
+    let scalar = u32::from(c);
     if let Some(syllable) = scalar.checked_sub(0xac00).filter(|&syllable| syllable < 11172) {
-        append(0x1100 + syllable / 588);
-        append(0x1161 + syllable / 28 % 21);
+        append(0x1100 + syllable / 588, 0);
+        append(0x1161 + syllable / 28 % 21, 0);
         if syllable % 28 != 0 {
-            append(0x11a7 + syllable % 28);
+            append(0x11a7 + syllable % 28, 0);
         }
     } else if let Some(row) = row(INDEXES, scalar) {
         let start = usize::from(u16::from_le_bytes([row[4], row[5]]));
-        VALUES[start..][..usize::from(row[6])].iter().for_each(|&value| append(u32::from_le_bytes(value)));
+        for part in VALUES[start..][..usize::from(row[6])].iter().map(|&value| u32::from_le_bytes(value)) {
+            append(part, char::from_u32(part).map_or(0, combining_class));
+        }
     } else {
-        append(scalar);
+        append(scalar, class);
     }
 }
 
@@ -101,6 +213,7 @@ struct Composer {
     text: String,
     starter: Option<u32>,
     marks: Vec<(u32, u8)>,
+    segment: Vec<(u32, u8)>,
 }
 
 impl Composer {
@@ -108,15 +221,39 @@ impl Composer {
         self.text.extend(char::from_u32(scalar));
     }
 
-    fn add_pair(&mut self, letter: &str) -> bool {
-        let mut scalars = letter.chars().map(u32::from);
-        let (Some(first), Some(second), None) = (scalars.next(), scalars.next(), scalars.next()) else { return false };
-        let Some(whole) = compose(first, second) else { return false };
-        let simple = first < 0xc0 || row(INDEXES, first).is_none();
-        if simple {
-            self.push(whole);
+    fn add_piece(&mut self, rest: &mut &str) {
+        if let Some((whole, end)) = joined(rest) {
+            self.text.push(whole);
+            *rest = &rest[end..];
+        } else {
+            self.compose_piece(rest);
         }
-        simple
+    }
+
+    fn compose_piece(&mut self, rest: &mut &str) {
+        let end = rest.char_indices().skip(1).find(|&(_, c)| stands_alone(c)).map_or(rest.len(), |(place, _)| place);
+        if rest[..end].chars().next_back().is_some_and(stands_alone) {
+            self.text.push_str(&rest[..end]);
+            *rest = &rest[end..];
+            return;
+        }
+        for c in rest[..end].chars() {
+            let class = combining_class(c);
+            if class == 0 {
+                self.emit();
+            }
+            decompose(c, class, |part, class| self.segment.push((part, class)));
+        }
+        self.emit();
+        self.flush();
+        *rest = &rest[end..];
+    }
+
+    fn emit(&mut self) {
+        let mut segment = std::mem::take(&mut self.segment);
+        segment.sort_by_key(|&(_, class)| class);
+        segment.drain(..).for_each(|(scalar, class)| self.add(scalar, class));
+        self.segment = segment;
     }
 
     fn flush(&mut self) {
@@ -150,36 +287,14 @@ impl Composer {
     }
 }
 
-fn composed(text: &str) -> String {
+fn composed(mut text: &str) -> String {
     let mut composer = Composer { text: String::with_capacity(text.len()), ..Composer::default() };
-    let mut segment = Vec::new();
-    let (mut copied, mut last) = (0, 0);
-    let mut letters = text.char_indices().peekable();
-    while let Some((place, c)) = letters.next() {
-        if stands_alone(c) {
-            last = place;
-            continue;
-        }
-        while letters.next_if(|&(_, c)| !stands_alone(c)).is_some() {}
-        let end = letters.peek().map_or(text.len(), |&(place, _)| place);
-        composer.text.push_str(&text[copied..last]);
-        if !composer.add_pair(&text[last..end]) {
-            for scalar in text[last..end].chars().map(u32::from) {
-                if combining_class(scalar) == 0 {
-                    emit(&mut segment, &mut composer);
-                }
-                decompose(scalar, |part| segment.push((part, combining_class(part))));
-            }
-            emit(&mut segment, &mut composer);
-            composer.flush();
-        }
-        (copied, last) = (end, end);
+    while let Some(place) = text.char_indices().find(|&(_, c)| !stands_alone(c)).map(|(place, _)| place) {
+        let start = text[..place].char_indices().next_back().map_or(0, |(start, _)| start);
+        composer.text.push_str(&text[..start]);
+        text = &text[start..];
+        composer.add_piece(&mut text);
     }
-    composer.text.push_str(&text[copied..]);
+    composer.text.push_str(text);
     composer.text
-}
-
-fn emit(segment: &mut Vec<(u32, u8)>, composer: &mut Composer) {
-    segment.sort_by_key(|&(_, class)| class);
-    segment.drain(..).for_each(|(scalar, class)| composer.add(scalar, class));
 }

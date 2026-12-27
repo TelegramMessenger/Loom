@@ -150,3 +150,88 @@ fn a_common_letter_before_the_difference_does_not_hide_a_mark() {
     check("xe\u{301}", "x\u{e9}", true, false, false);
     check("xe\u{301}", "xf", false, false, true);
 }
+
+#[test]
+fn a_difference_is_found_at_every_place() {
+    for length in 0..150 {
+        let text = "k".repeat(length);
+        check(&text, &text, true, false, false);
+        check(&text, &format!("{text}k"), false, true, false);
+        for place in 0..length {
+            let with = |letter: &str| format!("{}{letter}{}", &text[..place], &text[place + 1..]);
+            check(&with("a"), &with("b"), false, true, false);
+            check(&with("a\u{301}"), &with("\u{e1}"), true, false, false);
+            check(&with("\u{438}\u{306}"), &with("\u{43a}"), false, true, false);
+        }
+    }
+}
+
+#[test]
+fn a_letter_with_two_marks_is_one_letter_in_every_form() {
+    for (whole, forms) in [
+        ("\u{1ebf}", ["e\u{302}\u{301}", "\u{ea}\u{301}"]),
+        ("\u{1ead}", ["a\u{302}\u{323}", "a\u{323}\u{302}"]),
+        ("\u{1ead}", ["\u{e2}\u{323}", "\u{1ea1}\u{302}"]),
+        ("\u{1fb7}", ["\u{3b1}\u{342}\u{345}", "\u{1fb6}\u{345}"]),
+    ] {
+        for form in forms {
+            check(&format!("x{form}y"), &format!("x{whole}y"), true, false, false);
+            check(&format!("{form}{form}a"), &format!("{whole}{whole}b"), false, true, false);
+            assert_eq!(canonical(form), whole);
+        }
+    }
+}
+
+#[test]
+fn two_marks_change_places_only_when_their_classes_differ() {
+    check("a\u{308}\u{304}", "a\u{304}\u{308}", false, false, true);
+    check("a\u{304}\u{308}", "\u{1df}", false, true, false);
+    check("o\u{301}\u{323}", "\u{1ecd}\u{301}", true, false, false);
+    check("a\u{302}\u{323}\u{301}", "\u{1ead}\u{301}", true, false, false);
+    check("a\u{302}\u{323}\u{334}", "\u{1ead}\u{334}", true, false, false);
+    check("\u{e2}\u{323}b", "\u{1ead}a", false, false, true);
+}
+
+#[test]
+fn letters_that_stand_alone_meet_letters_that_change_into_them() {
+    check("\u{f900}a", "\u{8c48}a", true, false, false);
+    let (changing, alone) = ("\u{f900}\u{2126}".repeat(100_000), "\u{8c48}\u{3a9}".repeat(100_000));
+    check(&changing, &alone, true, false, false);
+    check(&format!("a{changing}a"), &format!("a{alone}b"), false, true, false);
+    check(&format!("a{changing}"), &format!("a{alone}\u{301}"), false, false, true);
+}
+
+#[test]
+fn a_text_that_ends_after_an_equal_letter_is_compared_with_the_mark_there() {
+    check("\u{e9}\u{3cb}", "e\u{301}\u{3cb}\u{301}", false, false, true);
+    check("\u{1100}\u{1161}", "\u{ac00}\u{334}", false, false, true);
+}
+
+#[test]
+fn order_is_the_order_of_the_composed_forms() {
+    let texts = ["", "\u{3b0}", "\u{3cb}", "\u{3cb}\u{301}", "\u{3cb}\u{301}a", "\u{3cb}a", "a\u{301}", "a", "\u{301}"];
+    for (a, b) in texts.iter().flat_map(|a| texts.iter().map(move |b| (a, b))) {
+        assert_eq!(order(a, b), canonical(a).cmp(&canonical(b)), "{a:?} {b:?}");
+    }
+}
+
+#[test]
+fn order_cannot_put_the_beginning_of_a_text_first_as_swift_does() {
+    for (start, whole, same) in
+        [("\u{f72}", "\u{f72}\u{f71}", "\u{f71}\u{f72}"), ("\u{3cb}", "\u{3cb}\u{301}", "\u{3b0}")]
+    {
+        check(start, whole, false, true, false);
+        check(whole, same, true, false, false);
+        check(same, start, false, true, false);
+        assert_eq!((order(whole, start), order(same, start)), (Ordering::Less, Ordering::Less));
+    }
+}
+
+#[test]
+fn the_first_letter_decides_without_the_rest_of_the_text() {
+    let rest = "\u{438}\u{306}".repeat(50_000);
+    let (a, b) = (format!("\u{435}\u{308}{rest}"), format!("\u{438}\u{306}{rest}"));
+    for _ in 0..20_000 {
+        assert!(less(&b, &a) && !less(&a, &b) && !equal(&a, &b) && order(&a, &b) == Ordering::Greater);
+    }
+}
