@@ -150,7 +150,10 @@ public struct LoomStepSliderGeometry: Equatable {
         var x = min(max(center(index) - total / 2, minTitleX), max(minTitleX, maxTitleX - total))
         if let room, x + total > room.max {
             x = room.max - total
-            if x < room.min { return (CGRect(x: room.max, y: y, width: 0, height: title.height), nil) }
+            if x < room.min {
+                let none = CGRect(x: room.max, y: y, width: 0, height: title.height)
+                return (none, image.map { _ in none })
+            }
         }
         guard let image else { return (CGRect(x: x, y: y, width: title.width, height: title.height), nil) }
         let icon = CGRect(x: x, y: y, width: image.width, height: image.height)

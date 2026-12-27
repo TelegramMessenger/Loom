@@ -37,6 +37,17 @@ final class StepSliderGeometryTests: XCTestCase {
         }
     }
 
+    func testATitleLeftOutTakesItsPictureWithIt() {
+        let steps = ["5GB", "16GB", "32GB", "No Limit"].map { Value.record(["title": .string($0), "image": .string("star")]) }
+        let labels = LoomStepSliderLabels(titles: 4, options: LoomStepOption.read(.list(steps)))
+        let sizes = [28, 34, 34, 100].map { CGSize(width: $0, height: 14) }
+        let pictures = [CGSize?](repeating: CGSize(width: 12, height: 10), count: 4)
+        let placed = labels.frames(in: track(4, width: 290, scale: 1), titles: sizes, pictures: pictures)
+        XCTAssertEqual(placed.pictures.count, 4)
+        XCTAssertEqual(placed.titles.map { $0.width == 0 }, placed.pictures.map { $0.width == 0 })
+        XCTAssertEqual(placed.titles.map { $0.width == 0 }, [false, false, true, false])
+    }
+
     func testStepsAreReadFromTextAndRecords() {
         let options = LoomStepOption.read(.list([.string("1h"), .record(["title": .string("1d"), "image": .string("day")]), .record(["label": .string("1 week")])]))
         XCTAssertEqual(options.map(\.title), ["1h", "1d", ""])
