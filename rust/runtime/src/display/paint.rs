@@ -122,6 +122,29 @@ fn cached_ink(
 
 impl Paint {
     #[inline(always)]
+    pub(crate) fn has_color(key: u16) -> bool {
+        matches!(
+            key,
+            key::BACKGROUND | key::FOREGROUND | key::TINT | key::BORDER_COLOR
+        )
+    }
+
+    #[inline(always)]
+    pub(crate) fn has(key: u16) -> bool {
+        matches!(
+            key,
+            key::CORNER_RADIUS
+                | key::BORDER_WIDTH
+                | key::OPACITY
+                | key::Z_INDEX
+                | key::TEXT_ALIGN
+                | key::CLIP
+                | key::CORNERS
+                | key::SVG
+        )
+    }
+
+    #[inline(always)]
     pub(crate) fn apply_color(
         &mut self,
         theme: &mut Theme,

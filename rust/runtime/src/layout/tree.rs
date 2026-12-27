@@ -540,6 +540,11 @@ impl Tree {
         self.styles.intern_derived(style)
     }
 
+    #[inline(always)]
+    pub(super) fn retain_style_id(&mut self, id: u32) -> u32 {
+        self.styles.retain(id)
+    }
+
     pub(super) fn replace_style_id(&mut self, e: u32, id: u32) {
         let old = std::mem::replace(&mut self.m(e).style, id);
         self.styles.release(old);

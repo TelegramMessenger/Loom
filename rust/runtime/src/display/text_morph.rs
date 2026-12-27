@@ -107,9 +107,15 @@ pub(crate) struct TextMorphs {
 
 impl TextMorphs {
     pub(crate) fn forget(&mut self, element: u32) {
-        self.labels.remove(&element);
-        self.pending.remove(&element);
-        self.active.remove(&element);
+        if !self.labels.is_empty() {
+            self.labels.remove(&element);
+        }
+        if !self.pending.is_empty() {
+            self.pending.remove(&element);
+        }
+        if !self.active.is_empty() {
+            self.active.remove(&element);
+        }
     }
 
     pub(crate) fn update(&mut self, element: u32, text: String, curve: Option<Curve>) {

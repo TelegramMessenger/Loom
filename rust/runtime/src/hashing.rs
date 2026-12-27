@@ -3,7 +3,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 pub(crate) type Map<K, V> = HashMap<K, V, BuildHasherDefault<WordHasher>>;
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct WordHasher(u64);
 
 impl Hasher for WordHasher {

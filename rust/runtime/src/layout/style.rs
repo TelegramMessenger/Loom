@@ -428,6 +428,60 @@ impl LayoutStyle {
         ]
     }
 
+    #[inline(always)]
+    pub(crate) fn handles(key: u16) -> bool {
+        matches!(
+            key,
+            key::SPACING
+                | key::ALIGN
+                | key::PADDING
+                | key::PADDING_H
+                | key::PADDING_V
+                | key::PADDING_TOP
+                | key::PADDING_BOTTOM
+                | key::PADDING_LEADING
+                | key::PADDING_TRAILING
+                | key::WIDTH
+                | key::HEIGHT
+                | key::MIN_WIDTH
+                | key::MAX_WIDTH
+                | key::MIN_HEIGHT
+                | key::MAX_HEIGHT
+                | key::GROW
+                | key::COLUMNS
+                | key::ROW_SPACING
+                | key::MIN_CELL_WIDTH
+                | key::CELL_HEIGHT
+                | key::HIDDEN
+                | key::ASPECT
+                | key::PRIORITY
+                | key::JUSTIFY
+                | key::ANCHOR
+                | key::MASK_CONTENT
+                | key::COMPACT
+                | key::PIXEL_CENTER
+                | key::MARGIN
+                | key::MARGIN_H
+                | key::MARGIN_V
+                | key::MARGIN_TOP
+                | key::MARGIN_BOTTOM
+                | key::MARGIN_LEADING
+                | key::MARGIN_TRAILING
+                | key::ALIGN_SELF
+                | key::COUNTER
+                | key::TRUNCATION
+                | key::SCENE3D
+                | key::NODE3D
+                | key::PANEL3D
+                | key::CEIL_SHARES
+                | key::PAGER
+                | key::FIRST_LINE_INDENT
+                | key::PIXEL_SNAP
+                | key::LAYOUT_DIRECTION
+                | key::ALIGNS_OVERFLOW
+        )
+    }
+
     pub fn apply(&mut self, key: u16, v: Input) -> bool {
         match key {
             key::SPACING => self.spacing = v.finite(),

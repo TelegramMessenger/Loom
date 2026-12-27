@@ -6,6 +6,7 @@ use super::legend::Legend;
 use super::shapes;
 use super::rows::NONE_ROW;
 use super::style::{Input, LayoutStyle, flag};
+use super::templates::NodeTemplates;
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
@@ -22,21 +23,21 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const TEXT: u16 = 0;
-const VALUE: u16 = 30;
-const ID: u16 = 48;
-const VERTICAL: u16 = 188;
-const LINE_WIDTH: u16 = 119;
-const LINEAR: u16 = 169;
+pub(super) const TEXT: u16 = 0;
+pub(super) const VALUE: u16 = 30;
+pub(super) const ID: u16 = 48;
+pub(super) const VERTICAL: u16 = 188;
+pub(super) const LINE_WIDTH: u16 = 119;
+pub(super) const LINEAR: u16 = 169;
 const LINE_LIMIT: u16 = 27;
 const IMAGE: u16 = 29;
-const ELASTIC: u16 = 225;
-const BINDING: u16 = 37;
-const STEPS: u16 = 65;
-const CONTENT_INSETS: u16 = 245;
+pub(super) const ELASTIC: u16 = 225;
+pub(super) const BINDING: u16 = 37;
+pub(super) const STEPS: u16 = 65;
+pub(super) const CONTENT_INSETS: u16 = 245;
 const SERIES: u16 = 207;
 const CHART_OPTIONS: u16 = 211;
-const GLASS_WAVE: u16 = 279;
+pub(super) const GLASS_WAVE: u16 = 279;
 const SPANS: u16 = 125;
 const MAX_SPANS: usize = 512;
 const PAINT_ONLY: [u64; 5] = [
@@ -218,6 +219,7 @@ pub struct PageLayout {
     inputs: Map<u32, RowInputs>,
     const_inks: Vec<[Ink; 2]>,
     const_inks_gen: u64,
+    templates: NodeTemplates,
     pub(super) learned: u64,
     versions: u64,
     relearned: bool,
@@ -280,6 +282,7 @@ impl Default for PageLayout {
             inputs: Map::default(),
             const_inks: Vec::new(),
             const_inks_gen: 0,
+            templates: NodeTemplates::default(),
             learned: 0,
             versions: 0,
             relearned: false,
@@ -289,25 +292,25 @@ impl Default for PageLayout {
     }
 }
 
-struct Described {
-    transition: Option<crate::model::StringId>,
-    matched_id: Option<crate::model::StringId>,
-    effects: Option<Effects>,
-    style: LayoutStyle,
-    style_touched: bool,
-    content: u64,
-    font: u64,
-    value: f64,
-    elastic: bool,
-    insets: [f64; 2],
-    paint: Paint,
-    pose: Pose,
-    legend: Option<Legend>,
-    name: u32,
-    target: u32,
+pub(super) struct Described {
+    pub(super) transition: Option<crate::model::StringId>,
+    pub(super) matched_id: Option<crate::model::StringId>,
+    pub(super) effects: Option<Effects>,
+    pub(super) style: LayoutStyle,
+    pub(super) style_touched: bool,
+    pub(super) content: u64,
+    pub(super) font: u64,
+    pub(super) value: f64,
+    pub(super) elastic: bool,
+    pub(super) insets: [f64; 2],
+    pub(super) paint: Paint,
+    pub(super) pose: Pose,
+    pub(super) legend: Option<Legend>,
+    pub(super) name: u32,
+    pub(super) target: u32,
 }
 
-fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
+pub(super) fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
     let mut found = [0.0; 2];
     if let Value::Record(id) = value {
         let (keys, fields) = values.record(id)?;
@@ -324,7 +327,7 @@ fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
     Ok(found)
 }
 
-fn describe(
+pub(super) fn describe(
     index: usize,
     session: &Session<'_>,
     theme: &mut Theme,
@@ -476,7 +479,7 @@ fn describe(
     })
 }
 
-fn label(text: &str) -> Option<u32> {
+pub(super) fn label(text: &str) -> Option<u32> {
     if text.is_empty() {
         return None;
     }
@@ -485,7 +488,7 @@ fn label(text: &str) -> Option<u32> {
     Some((hasher.finish() % EMPTY_REVEAL as u64) as u32)
 }
 
-fn steps(values: Values<'_>, value: Value) -> Result<(usize, bool)> {
+pub(super) fn steps(values: Values<'_>, value: Value) -> Result<(usize, bool)> {
     let Value::List(range) = value else {
         return Ok((0, false));
     };
@@ -506,7 +509,7 @@ fn steps(values: Values<'_>, value: Value) -> Result<(usize, bool)> {
     Ok((items.len(), titled))
 }
 
-fn hash_value(values: Values<'_>, value: Value, into: &mut impl Hasher, depth: usize) -> Result<()> {
+pub(super) fn hash_value(values: Values<'_>, value: Value, into: &mut impl Hasher, depth: usize) -> Result<()> {
     if depth > 128 {
         return Err(Error::Limit("value depth"));
     }
@@ -594,7 +597,7 @@ pub(crate) fn is_field(kind: Kind) -> bool {
     )
 }
 
-fn writes_text(kind: Kind) -> bool {
+pub(super) fn writes_text(kind: Kind) -> bool {
     matches!(kind, Kind::Text | Kind::TextField)
 }
 
@@ -655,6 +658,7 @@ impl PageLayout {
         self.theme = theme;
         self.const_inks.clear();
         self.const_inks_gen = self.theme.generation();
+        self.templates.clear(&mut self.layout.tree);
         self.worn += 1;
         for index in 0..self.elements.len() {
             self.refresh(session, index)?;
@@ -913,12 +917,16 @@ impl PageLayout {
         if self.revision == session.revision() {
             return Ok(());
         }
+        let doc = session.document();
+        let doc_tag = (doc.tree.nodes.len(), doc.tree.properties.len(), doc.vectors().len());
+        self.templates.sync_doc(&mut self.layout.tree, doc_tag);
         if self.revision == 0 || self.const_inks_gen != self.theme.generation() {
             if self.revision != 0 {
                 self.worn += 1;
             }
             self.const_inks.clear();
             self.const_inks_gen = self.theme.generation();
+            self.templates.clear(&mut self.layout.tree);
         }
         if self.revision == 0 {
             self.margins = Margins::read(session)?;
@@ -1088,16 +1096,90 @@ impl PageLayout {
             .properties
             .slice(session.properties())
             .ok_or(Error::InvalidReference)?;
-        let tree = &mut self.layout.tree;
-        let kind = tree.n(e).kind;
+        let kind = self.layout.tree.n(e).kind;
+        if let Some(fast) = self.templates.describe_fast(
+            session,
+            &mut self.theme,
+            &mut self.const_inks,
+            &mut self.layout.tree,
+            instance.node,
+            kind,
+            props,
+            &self.limits,
+        )? {
+            return self.apply_described(session, instance, e, kind, props, fast, false);
+        }
+        self.refresh_slow(index, session, instance, e, kind, props)
+    }
+
+    #[cold]
+    fn refresh_slow(
+        &mut self,
+        index: usize,
+        session: &Session<'_>,
+        instance: &Instance,
+        e: u32,
+        kind: Kind,
+        props: &[EvaluatedProperty],
+    ) -> Result<()> {
         let next = describe(index, session, &mut self.theme, &mut self.const_inks, kind, props, &self.limits)?;
         let document = session.document();
-        self.bound[e as usize].dynamic_layer = document.tree.node(instance.node)
+        let dynamic_layer = document.tree.node(instance.node)
             .and_then(|node| node.properties.slice(&document.tree.properties))
             .is_some_and(|properties| properties.iter().any(|p| {
                 p.key == 199 || (matches!(p.key, 17 | 21..=23 | 44..=47 | 174)
                     && matches!(p.value, crate::model::PropertyValue::Expression(_)))
             }));
+        let still = next.pose.is_still();
+        if let Some(legend) = next.legend {
+            self.layout.legends.insert(e, legend);
+        } else if kind == Kind::Chart && !self.layout.legends.is_empty() {
+            self.layout.legends.remove(&e);
+        }
+        let tree = &mut self.layout.tree;
+        let old_id = tree.style_id(e);
+        let style_id = if !next.style_touched && tree.is_default_style(e) {
+            old_id
+        } else if next.style_touched {
+            tree.intern_derived_style(next.style.derived())
+        } else {
+            tree.intern_default_style()
+        };
+        let owned_style = style_id != old_id || next.style_touched || !tree.is_default_style(e);
+        let fast = super::templates::FastDescribed {
+            transition: next.transition,
+            matched_id: next.matched_id,
+            effects: next.effects.map(std::sync::Arc::new),
+            style_id,
+            content: next.content,
+            font: next.font,
+            value: next.value,
+            elastic: next.elastic,
+            insets: next.insets,
+            paint: next.paint,
+            pose: next.pose,
+            pose_still: still,
+            has_text_morph: kind == Kind::Text,
+            dynamic_layer,
+            name: next.name,
+            target: next.target,
+        };
+        self.apply_described(session, instance, e, kind, props, fast, owned_style)
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn apply_described(
+        &mut self,
+        session: &Session<'_>,
+        instance: &Instance,
+        e: u32,
+        kind: Kind,
+        props: &[EvaluatedProperty],
+        next: super::templates::FastDescribed,
+        owned_style: bool,
+    ) -> Result<()> {
+        self.bound[e as usize].dynamic_layer = next.dynamic_layer;
         let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         self.matching.name(e, id);
@@ -1106,7 +1188,9 @@ impl PageLayout {
             self.image_fades.update(e, session.values(), last(props, &[127]), last(props, &[IMAGE]))?;
         }
         if kind == Kind::Text {
-            if matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph") {
+            if next.has_text_morph
+                && matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph")
+            {
                 let (text, _) = content(session.values(), kind, props)?;
                 let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
                 self.text_morphs.update(e, text, curve);
@@ -1136,43 +1220,32 @@ impl PageLayout {
         let clips = paint.clips != next.paint.clips;
         let lifts = paint.depth != next.paint.depth;
         *paint = next.paint;
-        let still = next.pose.is_still();
-        let old = if still {
+        let old = if next.pose_still {
             if self.poses.is_empty() { None } else { self.poses.remove(&e) }
         } else {
             self.poses.insert(e, next.pose)
         };
-        let mut spreads = old != (!still).then_some(next.pose);
+        let mut spreads = old != (!next.pose_still).then_some(next.pose);
         spreads |= match next.effects {
-            Some(effects) if self.effects.get(&e).is_none_or(|old| **old != effects) => {
-                self.effects.insert(e, effects.into());
+            Some(effects) if self.effects.get(&e).is_none_or(|old| **old != *effects) => {
+                self.effects.insert(e, effects);
                 true
             }
             Some(_) => false,
             None => !self.effects.is_empty() && self.effects.remove(&e).is_some(),
         };
-        if let Some(legend) = next.legend {
-            self.layout.legends.insert(e, legend);
-        } else if kind == Kind::Chart && !self.layout.legends.is_empty() {
-            self.layout.legends.remove(&e);
-        }
         let tree = &mut self.layout.tree;
         tree.m(e).name = next.name;
         let old_id = tree.style_id(e);
-        let (restyled, new_id) = if !next.style_touched && tree.is_default_style(e) {
-            (false, old_id)
-        } else {
-            let id = if next.style_touched {
-                tree.intern_derived_style(next.style.derived())
-            } else {
-                tree.intern_default_style()
-            };
-            if id == old_id {
-                tree.release_style_id(id);
-                (false, old_id)
-            } else {
-                (true, id)
+        let (restyled, new_id) = if next.style_id == old_id {
+            if owned_style {
+                tree.release_style_id(next.style_id);
             }
+            (false, old_id)
+        } else if owned_style {
+            (true, next.style_id)
+        } else {
+            (true, tree.retain_style_id(next.style_id))
         };
         let mut hides = false;
         let rewritten = self.bound[e as usize].content != next.content;
@@ -1184,25 +1257,33 @@ impl PageLayout {
         let mut layout = restyled || rewritten || font_changed;
         let mut change = ParentChange::None;
         if restyled {
-            let vertical = tree.host_kind(e) == Some(Kind::VStack);
-            let (old, new) = (tree.style_by_id(old_id), tree.style_by_id(new_id));
-            let was_hidden = old.has(flag::HIDDEN);
-            hides = was_hidden != new.has(flag::HIDDEN);
-            if hides && self.movers.updates.records {
-                self.movers.updates.hidden.push((e, was_hidden));
-            }
-            change = old.parent_change(new, vertical);
-            let spaced = old.spacing.to_bits() != new.spacing.to_bits();
-            tree.replace_style_id(e, new_id);
-            if spaced && (kind == Kind::HList || kind == Kind::List && !tree.style(e).has(flag::GRID)) {
-                for &list in &self.lists {
-                    if tree.host(list) == Some(e) {
-                        tree.rows_mut(list).request_reflow(0, NONE_ROW, false);
+            if tree.n(e).parent == NIL
+                && !was_reached
+                && !self.movers.updates.records
+                && !matches!(kind, Kind::HList | Kind::List)
+            {
+                tree.replace_style_id(e, new_id);
+            } else {
+                let vertical = tree.host_kind(e) == Some(Kind::VStack);
+                let (old, new) = (tree.style_by_id(old_id), tree.style_by_id(new_id));
+                let was_hidden = old.has(flag::HIDDEN);
+                hides = was_hidden != new.has(flag::HIDDEN);
+                if hides && self.movers.updates.records {
+                    self.movers.updates.hidden.push((e, was_hidden));
+                }
+                change = old.parent_change(new, vertical);
+                let spaced = old.spacing.to_bits() != new.spacing.to_bits();
+                tree.replace_style_id(e, new_id);
+                if spaced && (kind == Kind::HList || kind == Kind::List && !tree.style(e).has(flag::GRID)) {
+                    for &list in &self.lists {
+                        if tree.host(list) == Some(e) {
+                            tree.rows_mut(list).request_reflow(0, NONE_ROW, false);
+                        }
                     }
                 }
             }
         }
-        if hides || spreads || clips {
+        if was_reached && (hides || spreads || clips) {
             tree.forget_reach(e);
         }
         if lifts && tree.n(e).parent != NIL {

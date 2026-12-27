@@ -17,6 +17,7 @@ mod splice;
 mod shapes;
 mod stack;
 pub mod style;
+mod templates;
 pub mod text;
 pub mod tree;
 mod window;

@@ -1,0 +1,890 @@
+use super::box_model::Size;
+use super::page::{
+    BINDING, CONTENT_INSETS, ELASTIC, GLASS_WAVE, ID, LINEAR, LINE_WIDTH, STEPS, TEXT, VALUE,
+    VERTICAL, affects_layout, hash_value, input, insets, label, steps, writes_text,
+};
+use super::style::{Input, LayoutStyle, flag};
+use super::tree::{EMPTY_REVEAL, Kind, NIL, Tree};
+use crate::display::{Effects, Ink, MotionLimits, Paint, Pose, Theme};
+use crate::hashing::WordHasher;
+use crate::model::{NodeId, PropertyValue, StringId, Value};
+use crate::session::{EvaluatedProperty, Session};
+use crate::values::Result;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+const SVG: u16 = 112;
+const TEXT_MORPH: u16 = 149;
+const POINTER_COLOR: u16 = 250;
+const DYN_PAINT: u8 = 1 << 0;
+const DYN_POSE: u8 = 1 << 1;
+const DYN_CONTENT: u8 = 1 << 2;
+const DYN_EFFECTS: u8 = 1 << 3;
+const DYN_OTHER: u8 = 1 << 4;
+const DYN_FONT: u8 = 1 << 5;
+
+const SEEN_TRANSITION: u8 = 1 << 0;
+const SEEN_MATCHED: u8 = 1 << 1;
+const SEEN_VALUE: u8 = 1 << 2;
+const SEEN_ELASTIC: u8 = 1 << 3;
+const SEEN_NAME: u8 = 1 << 4;
+const SEEN_TARGET: u8 = 1 << 5;
+const SEEN_INSETS: u8 = 1 << 6;
+
+const SLOT_EMPTY: u32 = 0;
+const SLOT_FALLBACK: u32 = u32::MAX;
+
+pub(super) struct FastDescribed {
+    pub(super) transition: Option<StringId>,
+    pub(super) matched_id: Option<StringId>,
+    pub(super) effects: Option<Arc<Effects>>,
+    pub(super) style_id: u32,
+    pub(super) content: u64,
+    pub(super) font: u64,
+    pub(super) value: f64,
+    pub(super) elastic: bool,
+    pub(super) insets: [f64; 2],
+    pub(super) paint: Paint,
+    pub(super) pose: Pose,
+    pub(super) pose_still: bool,
+    pub(super) has_text_morph: bool,
+    pub(super) dynamic_layer: bool,
+    pub(super) name: u32,
+    pub(super) target: u32,
+}
+
+struct NodeTemplate {
+    prop_count: u16,
+    kind: Kind,
+    style_id: u32,
+    paint: Paint,
+    pose: Pose,
+    pose_still: bool,
+    has_text_morph: bool,
+    dynamic_layer: bool,
+    content_hasher: WordHasher,
+    content_hash: u64,
+    font_hasher: WordHasher,
+    font_hash: u64,
+    transition: Option<StringId>,
+    matched_id: Option<StringId>,
+    name: u32,
+    target: u32,
+    value: f64,
+    elastic: bool,
+    insets: [f64; 2],
+    const_has_effects: bool,
+    dyn_start: u32,
+    dyn_len: u16,
+    dyn_flags: u8,
+}
+
+#[derive(Default)]
+pub(super) struct NodeTemplates {
+    slots: Vec<u32>,
+    templates: Vec<NodeTemplate>,
+    dyn_indices: Vec<u16>,
+    doc_tag: (usize, usize, usize),
+}
+
+impl NodeTemplates {
+    pub(super) fn sync_doc(&mut self, tree: &mut Tree, tag: (usize, usize, usize)) {
+        if self.doc_tag != tag {
+            self.clear(tree);
+            self.doc_tag = tag;
+        }
+    }
+
+    pub(super) fn clear(&mut self, tree: &mut Tree) {
+        for template in self.templates.drain(..) {
+            tree.release_style_id(template.style_id);
+        }
+        self.slots.clear();
+        self.dyn_indices.clear();
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn describe_fast(
+        &mut self,
+        session: &Session<'_>,
+        theme: &mut Theme,
+        const_inks: &mut Vec<[Ink; 2]>,
+        tree: &mut Tree,
+        node_id: NodeId,
+        kind: Kind,
+        props: &[EvaluatedProperty],
+        limits: &MotionLimits,
+    ) -> Result<Option<FastDescribed>> {
+        let index = node_id.0 as usize;
+        let mut slot = self.slots.get(index).copied().unwrap_or(SLOT_EMPTY);
+        if slot == SLOT_EMPTY {
+            slot = self.ensure(session, theme, const_inks, tree, node_id, kind)?;
+        }
+        if slot == SLOT_EMPTY || slot == SLOT_FALLBACK {
+            return Ok(None);
+        }
+        let template = &self.templates[(slot - 1) as usize];
+        if template.kind != kind || template.prop_count as usize != props.len() {
+            return Ok(None);
+        }
+        eval_template(
+            session,
+            theme,
+            const_inks,
+            template,
+            &self.dyn_indices,
+            props,
+            limits,
+        )
+        .map(Some)
+    }
+
+    #[cold]
+    fn ensure(
+        &mut self,
+        session: &Session<'_>,
+        theme: &mut Theme,
+        const_inks: &mut Vec<[Ink; 2]>,
+        tree: &mut Tree,
+        node_id: NodeId,
+        kind: Kind,
+    ) -> Result<u32> {
+        let index = node_id.0 as usize;
+        if index >= self.slots.len() {
+            let count = session.document().tree.nodes.len();
+            if index >= count {
+                return Ok(SLOT_FALLBACK);
+            }
+            self.slots.resize(count, SLOT_EMPTY);
+        }
+        let slot = match build_template(
+            session,
+            theme,
+            const_inks,
+            tree,
+            node_id,
+            kind,
+            &mut self.dyn_indices,
+        )? {
+            Some(built) => {
+                self.templates.push(built);
+                self.templates.len() as u32
+            }
+            None => SLOT_FALLBACK,
+        };
+        self.slots[index] = slot;
+        Ok(slot)
+    }
+}
+
+fn is_font_key(key: u16) -> bool {
+    matches!(key, 24..=26 | 53 | 107 | 108 | 172 | 256)
+}
+
+fn touches_style(kind: Kind, key: u16) -> bool {
+    LayoutStyle::handles(key)
+        || (key == 227 && matches!(kind, Kind::SearchField | Kind::TokenField))
+        || (key == STEPS && matches!(kind, Kind::Segments | Kind::StepSlider))
+        || (key == SVG && kind == Kind::Svg)
+        || (key == GLASS_WAVE && kind == Kind::GlassWave)
+}
+
+fn paint_bit(key: u16) -> u16 {
+    match key {
+        17 => 1 << 0,
+        18 => 1 << 1,
+        19 => 1 << 2,
+        20 => 1 << 3,
+        21 => 1 << 4,
+        22 => 1 << 5,
+        28 => 1 << 6,
+        42 => 1 << 7,
+        50 => 1 << 8,
+        109 => 1 << 9,
+        112 => 1 << 10,
+        174 => 1 << 11,
+        _ => 0,
+    }
+}
+
+fn pose_bit(key: u16) -> u8 {
+    match key {
+        44 => 1 << 0,
+        45 => 1 << 1,
+        46 => 1 << 2,
+        47 => 1 << 3,
+        146 => 1 << 4,
+        147 => 1 << 5,
+        258 => 1 << 6,
+        _ => 0,
+    }
+}
+
+fn build_template(
+    session: &Session<'_>,
+    theme: &mut Theme,
+    const_inks: &mut Vec<[Ink; 2]>,
+    tree: &mut Tree,
+    node_id: NodeId,
+    kind: Kind,
+    dyn_indices: &mut Vec<u16>,
+) -> Result<Option<NodeTemplate>> {
+    if matches!(kind, Kind::Chart | Kind::ChartLegend | Kind::GlassWave) {
+        return Ok(None);
+    }
+    let doc = session.document();
+    let Some(doc_node) = doc.tree.node(node_id) else {
+        return Ok(None);
+    };
+    let Some(doc_props) = doc_node.properties.slice(&doc.tree.properties) else {
+        return Ok(None);
+    };
+    if doc_props.len() > u16::MAX as usize {
+        return Ok(None);
+    }
+    let values = session.values();
+    let mut paint = Paint::default();
+    let mut pose = Pose::default();
+    let mut style = LayoutStyle::default();
+    let mut style_touched = false;
+    let mut content_hasher = WordHasher::default();
+    let mut font_hasher = WordHasher::default();
+    let mut transition = None;
+    let mut matched_id = None;
+    let mut value = 0.0;
+    let mut elastic = false;
+    let mut edges = [0.0; 2];
+    let (mut name, mut target) = (NIL, EMPTY_REVEAL);
+    let mut const_has_effects = matches!(
+        kind,
+        Kind::PieChart
+            | Kind::Slider
+            | Kind::Progress
+            | Kind::Toggle
+            | Kind::InfiniteProgress
+            | Kind::RadialProgress
+            | Kind::VoiceBlob
+            | Kind::Segments
+    );
+    let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
+    let mut has_text_morph = false;
+    let mut dynamic_layer = false;
+    let mut dyn_flags = 0u8;
+    let mut seen_other = 0u8;
+    let mut seen_paint = 0u16;
+    let mut seen_pose = 0u8;
+    let dyn_start = dyn_indices.len();
+
+    for (idx, prop) in doc_props.iter().enumerate() {
+        dynamic_layer |= prop.key == 199
+            || (matches!(prop.key, 17 | 21..=23 | 44..=47 | 174)
+                && matches!(prop.value, PropertyValue::Expression(_)));
+        match prop.value {
+            PropertyValue::Action(_) => continue,
+            PropertyValue::Constant(raw) => {
+                if prop.key == POINTER_COLOR {
+                    dyn_indices.truncate(dyn_start);
+                    return Ok(None);
+                }
+                if kind == Kind::Text && prop.key == TEXT_MORPH {
+                    has_text_morph = true;
+                }
+                if Paint::has_color(prop.key) {
+                    if seen_paint & paint_bit(prop.key) != 0 {
+                        dyn_indices.truncate(dyn_start);
+                        return Ok(None);
+                    }
+                    paint.apply_color(theme, const_inks, values, prop.key, raw)?;
+                    continue;
+                }
+                if is_font_key(prop.key) {
+                    prop.key.hash(&mut font_hasher);
+                    hash_value(values, raw, &mut font_hasher, 0)?;
+                }
+                let v = input(values, raw)?;
+                const_has_effects |= Effects::triggers(kind, prop.key, raw, v);
+                is_vertical |= prop.key == VERTICAL && v.truthy();
+                has_width |= prop.key == LINE_WIDTH && v.double().is_some();
+                is_line |= prop.key == LINEAR && v != Input::Null;
+                if Pose::has(prop.key) {
+                    if seen_pose & pose_bit(prop.key) != 0 {
+                        dyn_indices.truncate(dyn_start);
+                        return Ok(None);
+                    }
+                    pose.apply(prop.key, v);
+                } else if Paint::has(prop.key) {
+                    if seen_paint & paint_bit(prop.key) != 0 {
+                        dyn_indices.truncate(dyn_start);
+                        return Ok(None);
+                    }
+                    paint.apply(prop.key, v);
+                }
+                match prop.key {
+                    227 if matches!(kind, Kind::SearchField | Kind::TokenField) => {
+                        style.set_flag(flag::BARE_SEARCH, v.truthy());
+                        style_touched = true;
+                    }
+                    51 => {
+                        if seen_other & SEEN_TRANSITION != 0 {
+                            dyn_indices.truncate(dyn_start);
+                            return Ok(None);
+                        }
+                        transition = if let Value::String(id) = raw { Some(id) } else { None };
+                    }
+                    73 => {
+                        if seen_other & SEEN_MATCHED != 0 {
+                            dyn_indices.truncate(dyn_start);
+                            return Ok(None);
+                        }
+                        matched_id = if let Value::String(id) = raw { Some(id) } else { None };
+                    }
+                    VALUE => {
+                        if seen_other & SEEN_VALUE != 0 {
+                            dyn_indices.truncate(dyn_start);
+                            return Ok(None);
+                        }
+                        value = v.double().unwrap_or(0.0);
+                    }
+                    BINDING => {
+                        if seen_other & SEEN_VALUE != 0 {
+                            dyn_indices.truncate(dyn_start);
+                            return Ok(None);
+                        }
+                        value = v.double().unwrap_or(0.0);
+                        if writes_text(kind) {
+                            values.text(raw)?.hash(&mut content_hasher);
+                        }
+                    }
+                    ELASTIC => {
+                        if seen_other & SEEN_ELASTIC != 0 {
+                            dyn_indices.truncate(dyn_start);
+                            return Ok(None);
+                        }
+                        elastic = v.truthy();
+                    }
+                    ID => {
+                        if seen_other & SEEN_NAME != 0 {
+                            dyn_indices.truncate(dyn_start);
+                            return Ok(None);
+                        }
+                        name = label(&values.text(raw)?).unwrap_or(NIL);
+                    }
+                    TEXT if kind == Kind::HScroll => {
+                        if seen_other & SEEN_TARGET != 0 {
+                            dyn_indices.truncate(dyn_start);
+                            return Ok(None);
+                        }
+                        target = label(&values.text(raw)?).unwrap_or(EMPTY_REVEAL);
+                        target.hash(&mut content_hasher);
+                    }
+                    CONTENT_INSETS => {
+                        if seen_other & SEEN_INSETS != 0 {
+                            dyn_indices.truncate(dyn_start);
+                            return Ok(None);
+                        }
+                        edges = insets(values, raw)?;
+                    }
+                    38..=40 | 290 => {}
+                    STEPS if matches!(kind, Kind::Segments | Kind::StepSlider) => {
+                        let (count, titled) = steps(values, raw)?;
+                        style.leaf.width = count as f64;
+                        style.set_flag(flag::TITLED, titled);
+                        style_touched = true;
+                    }
+                    _ if style.apply(prop.key, v) => style_touched = true,
+                    _ if !affects_layout(prop.key) => {}
+                    _ => {
+                        prop.key.hash(&mut content_hasher);
+                        hash_value(values, raw, &mut content_hasher, 0)?;
+                    }
+                }
+            }
+            PropertyValue::Expression(_) | PropertyValue::Binding(_) => {
+                if prop.key == POINTER_COLOR {
+                    dyn_indices.truncate(dyn_start);
+                    return Ok(None);
+                }
+                if kind == Kind::Text && prop.key == TEXT_MORPH {
+                    has_text_morph = true;
+                }
+                if touches_style(kind, prop.key) {
+                    dyn_indices.truncate(dyn_start);
+                    return Ok(None);
+                }
+                if kind == Kind::Slider && matches!(prop.key, VERTICAL | LINE_WIDTH | LINEAR) {
+                    dyn_indices.truncate(dyn_start);
+                    return Ok(None);
+                }
+                let mut prop_flags = 0u8;
+                if Paint::has_color(prop.key) {
+                    prop_flags |= DYN_PAINT;
+                    seen_paint |= paint_bit(prop.key);
+                } else {
+                    if is_font_key(prop.key) {
+                        prop_flags |= DYN_FONT;
+                    }
+                    if Effects::has(prop.key) {
+                        prop_flags |= DYN_EFFECTS;
+                    }
+                    if Pose::has(prop.key) {
+                        prop_flags |= DYN_POSE;
+                        seen_pose |= pose_bit(prop.key);
+                    } else if Paint::has(prop.key) {
+                        prop_flags |= DYN_PAINT;
+                        seen_paint |= paint_bit(prop.key);
+                    }
+                    match prop.key {
+                        51 => {
+                            prop_flags |= DYN_OTHER;
+                            seen_other |= SEEN_TRANSITION;
+                        }
+                        73 => {
+                            prop_flags |= DYN_OTHER;
+                            seen_other |= SEEN_MATCHED;
+                        }
+                        VALUE => {
+                            prop_flags |= DYN_OTHER;
+                            seen_other |= SEEN_VALUE;
+                        }
+                        BINDING => {
+                            prop_flags |= DYN_OTHER;
+                            seen_other |= SEEN_VALUE;
+                            if writes_text(kind) {
+                                prop_flags |= DYN_CONTENT;
+                            }
+                        }
+                        ELASTIC => {
+                            prop_flags |= DYN_OTHER;
+                            seen_other |= SEEN_ELASTIC;
+                        }
+                        ID => {
+                            prop_flags |= DYN_OTHER;
+                            seen_other |= SEEN_NAME;
+                        }
+                        TEXT if kind == Kind::HScroll => {
+                            prop_flags |= DYN_OTHER | DYN_CONTENT;
+                            seen_other |= SEEN_TARGET;
+                        }
+                        CONTENT_INSETS => {
+                            prop_flags |= DYN_OTHER;
+                            seen_other |= SEEN_INSETS;
+                        }
+                        38..=40 | 290 => {}
+                        _ if !affects_layout(prop.key) => {}
+                        _ => {
+                            prop_flags |= DYN_CONTENT;
+                        }
+                    }
+                }
+                if prop_flags != 0 {
+                    dyn_flags |= prop_flags;
+                    dyn_indices.push(idx as u16);
+                }
+            }
+        }
+    }
+
+    pose.flips |=
+        matches!(kind, Kind::Toggle | Kind::StepSlider) || kind == Kind::Slider && !is_vertical;
+    paint.insets = match kind {
+        Kind::Divider
+        | Kind::Image
+        | Kind::Spinner
+        | Kind::Svg
+        | Kind::Media
+        | Kind::Segments
+        | Kind::Toggle
+        | Kind::Progress
+        | Kind::ColorPicker => true,
+        Kind::Slider => !is_vertical && !(has_width && is_line),
+        _ => false,
+    };
+    if kind == Kind::Svg {
+        let picture = doc.vectors().get(paint.vector as usize);
+        style.leaf = picture.map_or_else(Size::default, |p| Size {
+            width: p.width as f64,
+            height: p.height as f64,
+        });
+        style_touched = true;
+    }
+    let style_id = if style_touched {
+        tree.intern_derived_style(style.derived())
+    } else {
+        tree.intern_default_style()
+    };
+    let pose_still = pose.is_still();
+    let content_hash = content_hasher.finish();
+    let font_hash = font_hasher.finish();
+    let dyn_len = (dyn_indices.len() - dyn_start) as u16;
+    Ok(Some(NodeTemplate {
+        prop_count: doc_props.len() as u16,
+        kind,
+        style_id,
+        paint,
+        pose,
+        pose_still,
+        has_text_morph,
+        dynamic_layer,
+        content_hasher,
+        content_hash,
+        font_hasher,
+        font_hash,
+        transition,
+        matched_id,
+        name,
+        target,
+        value,
+        elastic,
+        insets: edges,
+        const_has_effects,
+        dyn_start: dyn_start as u32,
+        dyn_len,
+        dyn_flags,
+    }))
+}
+
+#[inline]
+fn eval_template(
+    session: &Session<'_>,
+    theme: &mut Theme,
+    const_inks: &mut Vec<[Ink; 2]>,
+    t: &NodeTemplate,
+    dyn_indices: &[u16],
+    props: &[EvaluatedProperty],
+    limits: &MotionLimits,
+) -> Result<FastDescribed> {
+    let values = session.values();
+    if t.dyn_len == 0 {
+        let effects = if t.const_has_effects {
+            Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new)
+        } else {
+            None
+        };
+        let mut paint = t.paint;
+        paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
+        return Ok(FastDescribed {
+            transition: t.transition,
+            matched_id: t.matched_id,
+            effects,
+            style_id: t.style_id,
+            content: t.content_hash,
+            font: t.font_hash,
+            value: t.value,
+            elastic: t.elastic,
+            insets: t.insets,
+            paint,
+            pose: t.pose,
+            pose_still: t.pose_still,
+            has_text_morph: t.has_text_morph,
+            dynamic_layer: t.dynamic_layer,
+            name: t.name,
+            target: t.target,
+        });
+    }
+
+    let start = t.dyn_start as usize;
+    let slice = &dyn_indices[start..start + t.dyn_len as usize];
+
+    if t.dyn_flags == DYN_CONTENT {
+        let mut hasher = t.content_hasher;
+        for &idx in slice {
+            let prop = &props[idx as usize];
+            prop.key.hash(&mut hasher);
+            hash_value(values, prop.value, &mut hasher, 0)?;
+        }
+        let effects = if t.const_has_effects {
+            Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new)
+        } else {
+            None
+        };
+        let mut paint = t.paint;
+        paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
+        return Ok(FastDescribed {
+            transition: t.transition,
+            matched_id: t.matched_id,
+            effects,
+            style_id: t.style_id,
+            content: hasher.finish(),
+            font: t.font_hash,
+            value: t.value,
+            elastic: t.elastic,
+            insets: t.insets,
+            paint,
+            pose: t.pose,
+            pose_still: t.pose_still,
+            has_text_morph: t.has_text_morph,
+            dynamic_layer: t.dynamic_layer,
+            name: t.name,
+            target: t.target,
+        });
+    }
+
+    let mut paint = t.paint;
+    let mut pose = t.pose;
+    let mut hasher = t.content_hasher;
+    let mut font_hasher = t.font_hasher;
+    let mut transition = t.transition;
+    let mut matched_id = t.matched_id;
+    let mut value = t.value;
+    let mut elastic = t.elastic;
+    let mut edges = t.insets;
+    let mut name = t.name;
+    let mut target = t.target;
+    let mut has_effects = t.const_has_effects;
+    let check_paint = t.dyn_flags & DYN_PAINT != 0;
+    let check_pose = t.dyn_flags & DYN_POSE != 0;
+    let check_effects = t.dyn_flags & DYN_EFFECTS != 0;
+    let check_other = t.dyn_flags & DYN_OTHER != 0;
+    let check_content = t.dyn_flags & DYN_CONTENT != 0;
+    let check_font = t.dyn_flags & DYN_FONT != 0;
+
+    for &idx in slice {
+        let prop = &props[idx as usize];
+        if check_paint && paint.apply_color(theme, const_inks, values, prop.key, prop.value)? {
+            continue;
+        }
+        if check_font && is_font_key(prop.key) {
+            prop.key.hash(&mut font_hasher);
+            hash_value(values, prop.value, &mut font_hasher, 0)?;
+        }
+        let v = input(values, prop.value)?;
+        if check_effects {
+            has_effects |= Effects::triggers(t.kind, prop.key, prop.value, v);
+        }
+        if check_pose && Pose::has(prop.key) {
+            pose.apply(prop.key, v);
+        } else if check_paint {
+            paint.apply(prop.key, v);
+        }
+        if check_other {
+            match prop.key {
+                51 => {
+                    transition = if let Value::String(id) = prop.value {
+                        Some(id)
+                    } else {
+                        None
+                    };
+                    continue;
+                }
+                73 => {
+                    matched_id = if let Value::String(id) = prop.value {
+                        Some(id)
+                    } else {
+                        None
+                    };
+                    continue;
+                }
+                VALUE => {
+                    value = v.double().unwrap_or(0.0);
+                    continue;
+                }
+                BINDING => {
+                    value = v.double().unwrap_or(0.0);
+                    if writes_text(t.kind) {
+                        values.text(prop.value)?.hash(&mut hasher);
+                    }
+                    continue;
+                }
+                ELASTIC => {
+                    elastic = v.truthy();
+                    continue;
+                }
+                ID => {
+                    name = label(&values.text(prop.value)?).unwrap_or(NIL);
+                    continue;
+                }
+                TEXT if t.kind == Kind::HScroll => {
+                    target = label(&values.text(prop.value)?).unwrap_or(EMPTY_REVEAL);
+                    target.hash(&mut hasher);
+                    continue;
+                }
+                CONTENT_INSETS => {
+                    edges = insets(values, prop.value)?;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if check_content && affects_layout(prop.key) {
+            prop.key.hash(&mut hasher);
+            hash_value(values, prop.value, &mut hasher, 0)?;
+        }
+    }
+
+    let effects = if has_effects {
+        Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new)
+    } else {
+        None
+    };
+    paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
+    let pose_still = if check_pose { pose.is_still() } else { t.pose_still };
+    let content = if check_content { hasher.finish() } else { t.content_hash };
+    let font = if check_font { font_hasher.finish() } else { t.font_hash };
+    Ok(FastDescribed {
+        transition,
+        matched_id,
+        effects,
+        style_id: t.style_id,
+        content,
+        font,
+        value,
+        elastic,
+        insets: edges,
+        paint,
+        pose,
+        pose_still,
+        has_text_morph: t.has_text_morph,
+        dynamic_layer: t.dynamic_layer,
+        name,
+        target,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_style_handles_matches_apply_for_all_keys() {
+        for key in 0..512u16 {
+            let mut style = LayoutStyle::default();
+            assert_eq!(
+                LayoutStyle::handles(key),
+                style.apply(key, Input::Null),
+                "mismatch for key {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn paint_and_pose_bitmasks_cover_every_handled_key_uniquely() {
+        let mut seen_paint = 0u16;
+        let mut seen_pose = 0u8;
+        for key in 0..512u16 {
+            let pb = paint_bit(key);
+            assert_eq!(
+                pb != 0,
+                Paint::has_color(key) || Paint::has(key),
+                "paint mismatch for key {key}"
+            );
+            if pb != 0 {
+                assert_eq!(pb.count_ones(), 1);
+                assert_eq!(seen_paint & pb, 0, "duplicate paint bit for key {key}");
+                seen_paint |= pb;
+            }
+            let ob = pose_bit(key);
+            assert_eq!(ob != 0, Pose::has(key), "pose mismatch for key {key}");
+            if ob != 0 {
+                assert_eq!(ob.count_ones(), 1);
+                assert_eq!(seen_pose & ob, 0, "duplicate pose bit for key {key}");
+                seen_pose |= ob;
+            }
+        }
+    }
+
+    #[test]
+    fn template_fast_path_matches_describe_across_fixtures_and_themes() {
+        use crate::binary::DecodeProfile;
+        use crate::document::decode;
+        use crate::layout::page::describe;
+        use crate::model::Trust;
+
+        let parse_hex = |hex: &str| -> Vec<u8> {
+            hex.as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
+                .collect()
+        };
+        let scroll_pages = include_str!("../../tests/fixtures/scroll-requests.txt");
+        let nested = include_str!("../../tests/fixtures/nested-lists.txt");
+        let fixtures: Vec<Vec<u8>> = scroll_pages
+            .lines()
+            .filter_map(|line| line.strip_prefix("page ").filter(|h| h.starts_with("4c4f")))
+            .chain([nested.trim_end()])
+            .map(parse_hex)
+            .collect();
+
+        let mut fast_hits = 0usize;
+        for (page_index, data) in fixtures.iter().enumerate() {
+            let doc = decode(data, DecodeProfile::Bundled).unwrap();
+            let session = Session::open(doc, Trust::App).unwrap();
+            let mut tree = Tree::default();
+            let mut templates = NodeTemplates::default();
+            let doc_ref = session.document();
+            templates.sync_doc(
+                &mut tree,
+                (
+                    doc_ref.tree.nodes.len(),
+                    doc_ref.tree.properties.len(),
+                    doc_ref.vectors().len(),
+                ),
+            );
+            for dark in [false, true] {
+                let mut theme_fast = Theme::standard(dark);
+                let mut theme_slow = Theme::standard(dark);
+                let mut inks_fast = Vec::new();
+                let mut inks_slow = Vec::new();
+                templates.clear(&mut tree);
+                for (inst_index, inst) in session.instances().iter().enumerate() {
+                    let kind = Kind::from_code(inst.kind).unwrap_or(Kind::Group);
+                    let props = inst.properties.slice(session.properties()).unwrap();
+                    let Some(fast) = templates
+                        .describe_fast(
+                            &session,
+                            &mut theme_fast,
+                            &mut inks_fast,
+                            &mut tree,
+                            inst.node,
+                            kind,
+                            props,
+                            &MotionLimits::TRUSTED,
+                        )
+                        .unwrap()
+                    else {
+                        continue;
+                    };
+                    fast_hits += 1;
+                    let slow = describe(
+                        inst_index,
+                        &session,
+                        &mut theme_slow,
+                        &mut inks_slow,
+                        kind,
+                        props,
+                        &MotionLimits::TRUSTED,
+                    )
+                    .unwrap();
+                    let expected_style = if slow.style_touched {
+                        slow.style.derived()
+                    } else {
+                        LayoutStyle::default().derived()
+                    };
+                    assert_eq!(
+                        *tree.style_by_id(fast.style_id),
+                        expected_style,
+                        "style mismatch page={page_index} dark={dark} inst={inst_index}"
+                    );
+                    assert_eq!(fast.paint, slow.paint);
+                    assert_eq!(fast.pose, slow.pose);
+                    assert_eq!(fast.pose_still, slow.pose.is_still());
+                    assert_eq!(fast.effects.as_deref(), slow.effects.as_ref());
+                    assert_eq!(fast.transition, slow.transition);
+                    assert_eq!(fast.matched_id, slow.matched_id);
+                    assert_eq!(fast.name, slow.name);
+                    assert_eq!(fast.target, slow.target);
+                    assert_eq!(fast.value.to_bits(), slow.value.to_bits());
+                    assert_eq!(fast.elastic, slow.elastic);
+                    assert_eq!(
+                        fast.insets.map(f64::to_bits),
+                        slow.insets.map(f64::to_bits)
+                    );
+                }
+            }
+            templates.clear(&mut tree);
+        }
+        assert!(fast_hits > 0);
+    }
+}
