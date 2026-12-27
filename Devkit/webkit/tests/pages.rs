@@ -348,6 +348,20 @@ fn serve() -> u16 {
 }
 
 #[test]
+fn only_the_first_page_is_told_where_it_stands() {
+    let url = format!("http://127.0.0.1:{}/page", serve());
+    let mut engine = Engine::start(json!({}));
+    for (referrer, seen) in [(json!("https://film.test"), "https://film.test"), (json!(""), ""), (Value::Null, "")] {
+        engine.send(json!({"do": "load", "url": url, "referrer": referrer}));
+        engine.until("finished");
+        assert_eq!(engine.call("return document.referrer", json!({}), false)["value"], seen);
+        engine.send(json!({"do": "run", "script": "location.href = '/next'", "call": 1}));
+        engine.until("finished");
+        assert_eq!(engine.call("return document.referrer", json!({}), false)["value"], url.as_str());
+    }
+}
+
+#[test]
 fn redirects_downloads_and_stops_end_as_on_the_mac() {
     let port = serve();
     let site = |path: &str| format!("http://127.0.0.1:{port}/{path}");

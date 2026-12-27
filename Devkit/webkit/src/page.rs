@@ -603,10 +603,13 @@ impl Page {
         match text(command, "do") {
             "load" => {
                 let request = URIRequest::new(text(command, "url"));
-                if command["cached"] == true
-                    && let Some(headers) = request.http_headers()
-                {
-                    headers.replace("Cache-Control", "max-stale");
+                if let Some(headers) = request.http_headers() {
+                    if command["cached"] == true {
+                        headers.replace("Cache-Control", "max-stale");
+                    }
+                    if let Some(referrer) = command["referrer"].as_str().filter(|referrer| !referrer.is_empty()) {
+                        headers.replace("Referer", referrer);
+                    }
                 }
                 view.load_request(&request);
             }
