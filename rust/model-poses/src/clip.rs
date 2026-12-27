@@ -212,7 +212,7 @@ impl Clip {
         self.duration
     }
 
-    pub(crate) fn joints(&self) -> impl Iterator<Item = usize> {
+    pub fn joints(&self) -> impl Iterator<Item = usize> {
         self.groups
             .iter()
             .flat_map(|group| &group.joints)

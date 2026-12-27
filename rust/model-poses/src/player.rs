@@ -543,10 +543,38 @@ fn mix_from(local: &mut [LocalPose], from: &[LocalPose], share: f32) {
 
 impl Scratch {
     pub fn sample(&mut self, bind: &[LocalPose], clip: Option<&Clip>, time: f32) {
+        self.sample_masked(bind, clip, time, |_| true);
+    }
+
+    pub fn sample_masked(
+        &mut self,
+        bind: &[LocalPose],
+        clip: Option<&Clip>,
+        time: f32,
+        includes: impl Fn(usize) -> bool,
+    ) {
         self.local.clear();
         self.local.extend_from_slice(bind);
         if let Some(clip) = clip {
-            clip.sample(time, &mut self.local);
+            clip.sample_masked(time, &mut self.local, includes);
+        }
+    }
+
+    pub fn fade_clip(
+        &mut self,
+        bind: &[LocalPose],
+        clip: &Clip,
+        time: f32,
+        share: f32,
+        includes: impl Fn(usize) -> bool,
+    ) {
+        self.other.clear();
+        self.other.extend_from_slice(bind);
+        clip.sample_masked(time, &mut self.other, &includes);
+        for (i, (local, from)) in self.local.iter_mut().zip(&self.other).enumerate() {
+            if includes(i) {
+                *local = blend::toward(from, local, share);
+            }
         }
     }
 

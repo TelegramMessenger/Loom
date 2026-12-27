@@ -104,6 +104,7 @@ pub fn set(joints: &[LoomPoseJoint], ids: &[u64]) -> LoomBridgeAnswer {
 
 #[derive(Default)]
 struct Frame {
+    replaced: Vec<u8>,
     scratch: Scratch,
     additive: Option<(u64, i32, u32, u32)>,
 }
@@ -124,13 +125,44 @@ pub fn evaluate(
     if base.mode != 0 || samples.len() > 7 || out.len() != set.bind.len() {
         return false;
     }
-    SCRATCH.with_borrow_mut(|Frame { scratch, additive }| {
+    SCRATCH.with_borrow_mut(|frame| {
+        let Frame {
+            scratch,
+            additive,
+            replaced,
+        } = frame;
         let clip = set.clips.get(base.clip as usize);
         if base.clip != -1 && clip.is_none() {
             return false;
         }
-        scratch.sample(&set.bind, clip.map(Arc::as_ref), base.time);
-        for layer in layers {
+        let mask = |layer: &LoomPoseSample| {
+            set.ranks
+                .get(layer.root as usize)
+                .map(|&(rank, size)| rank..rank.saturating_add(size))
+        };
+        replaced.clear();
+        for (i, layer) in layers.iter().enumerate() {
+            if layer.mode == 3 && layer.weight >= 1.0 {
+                let Some(clip) = set.clips.get(layer.clip as usize) else {
+                    return false;
+                };
+                let range = mask(layer);
+                replaced.resize(out.len(), 0);
+                for j in clip.joints() {
+                    if range.as_ref().is_none_or(|r| r.contains(&set.ranks[j].0)) {
+                        replaced[j] = (i + 1) as u8;
+                    }
+                }
+            }
+        }
+        if replaced.is_empty() {
+            scratch.sample(&set.bind, clip.map(Arc::as_ref), base.time);
+        } else {
+            scratch.sample_masked(&set.bind, clip.map(Arc::as_ref), base.time, |j| {
+                replaced[j] == 0
+            });
+        }
+        for (i, layer) in layers.iter().enumerate() {
             if layer.mode == 1 && layer.clip == -1 {
                 if snapshot.len() != out.len() {
                     return false;
@@ -148,15 +180,17 @@ pub fn evaluate(
                 4 => Mode::Add,
                 _ => return false,
             };
-            let range = set
-                .ranks
-                .get(layer.root as usize)
-                .map(|&(rank, size)| rank..rank.saturating_add(size));
+            let range = mask(layer);
             if layer.root != -1 && range.is_none() {
                 return false;
             }
-            let includes = |i: usize| range.as_ref().is_none_or(|r| r.contains(&set.ranks[i].0));
-            if mode == Mode::Add {
+            let includes = |j: usize| {
+                (replaced.is_empty() || replaced[j] <= (i + 1) as u8)
+                    && range.as_ref().is_none_or(|r| r.contains(&set.ranks[j].0))
+            };
+            if mode == Mode::From && range.is_none() && !replaced.is_empty() {
+                scratch.fade_clip(&set.bind, clip, layer.time, layer.weight, includes);
+            } else if mode == Mode::Add {
                 let key = (id, layer.clip, layer.time.to_bits(), layer.weight.to_bits());
                 if *additive != Some(key) {
                     scratch.prepare_additive(&set.bind, clip, layer.time, layer.weight);
@@ -235,4 +269,59 @@ fn shared_offsets_follow_the_asset_clip_time_and_weight_but_not_the_joint_mask()
     assert_eq!(sample(first.id, 1, 0, 1., 0.5), 4.);
     assert_eq!(sample(second.id, 1, 0, 1., 0.5), 2.);
     assert!(free(first.id) && free(second.id));
+}
+
+#[test]
+fn replacement_only_hides_earlier_tracks_in_its_subtree() {
+    use crate::free;
+    let bind = LoomRigPose::from(LocalPose::default());
+    let joints = [0, 1, 2].map(|rank| LoomPoseJoint {
+        pose: bind,
+        rank,
+        size: 3 - rank,
+    });
+    let tracks = [0, 1, 2].map(|joint| LoomJointTrack {
+        joint,
+        keys: 1,
+        channels: 1,
+    });
+    let values = [0., 4., 0., 0.].map(f32::to_le_bytes);
+    let all = clip(&tracks, &values.repeat(3)).id;
+    let pair = clip(
+        &tracks[..2],
+        &[0., 8., 0., 0.].map(f32::to_le_bytes).repeat(2),
+    )
+    .id;
+    let id = set(&joints, &[all, pair]).id;
+    assert!(free(all) && free(pair));
+    let base = LoomPoseSample {
+        clip: 0,
+        root: -1,
+        time: 0.,
+        weight: 1.,
+        mode: 0,
+    };
+    let from = LoomPoseSample {
+        clip: 1,
+        mode: 1,
+        weight: 0.5,
+        ..base
+    };
+    let replace = LoomPoseSample {
+        clip: 1,
+        root: 1,
+        mode: 3,
+        ..base
+    };
+    let mix = LoomPoseSample {
+        mode: 2,
+        weight: 0.5,
+        ..base
+    };
+    let mut out = [bind; 3];
+    assert!(evaluate(id, &[base, from, replace, mix], &[], &mut out));
+    assert_eq!(out.map(|p| p.translation.x), [5., 6., 3.]);
+    assert!(evaluate(id, &[base, from], &[], &mut out));
+    assert_eq!(out.map(|p| p.translation.x), [6., 6., 2.]);
+    assert!(free(id));
 }

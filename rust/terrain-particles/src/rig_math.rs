@@ -42,30 +42,40 @@ pub fn fused(a: f32, b: f32, c: f32) -> f32 {
 
 const ESTIMATED: std::ops::Range<f32> = f32::MIN_POSITIVE..8.507_059e37;
 
+const ESTIMATES: ([u8; 256], [u8; 256]) = {
+    let mut inv = [0; 256];
+    let mut root = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        let n = 2 * i as u32 + 513;
+        inv[i] = ((1u32 << 19) / n).div_ceil(2) as u8;
+        let scaled = if i < 128 { n * 2 - 512 } else { n - 512 };
+        root[i] = ((1u32 << 28) / scaled).isqrt().div_ceil(2) as u8;
+        i += 1;
+    }
+    (inv, root)
+};
+
+#[inline]
 fn reciprocal(x: f32) -> f32 {
     if !APPLE_SIMD || !ESTIMATED.contains(&x.abs()) {
         return 1.0 / x;
     }
     let (bits, sign) = (x.abs().to_bits(), x.signum());
-    let scaled = (bits >> 14 & 0x1fe) + 0x201;
-    let estimate = ((1 << 19) / scaled).div_ceil(2);
-    let r = f32::from_bits((253 - (bits >> 23)) << 23 | (estimate & 0xff) << 15) * sign;
+    let estimate = u32::from(ESTIMATES.0[(bits >> 15) as u8 as usize]);
+    let r = f32::from_bits((253 - (bits >> 23)) << 23 | estimate << 15) * sign;
     let r = r * (-x).mul_add(r, 2.0);
     r * (-x).mul_add(r, 2.0)
 }
 
+#[inline]
 fn reciprocal_root(x: f32) -> f32 {
     if !APPLE_SIMD || !ESTIMATED.contains(&x) {
         return 1.0 / x.sqrt();
     }
     let bits = x.to_bits();
-    let scaled = if bits & 0x80_0000 == 0 {
-        (bits >> 14 & 0x1fc) + 0x202
-    } else {
-        (bits >> 15 & 0xfe) + 0x101
-    };
-    let estimate = (f64::from(1 << 28) / f64::from(scaled)).sqrt().ceil() as u32 / 2;
-    let r = f32::from_bits(((380 - (bits >> 23)) / 2) << 23 | (estimate & 0xff) << 15);
+    let estimate = u32::from(ESTIMATES.1[(bits >> 16) as u8 as usize]);
+    let r = f32::from_bits(((380 - (bits >> 23)) / 2) << 23 | estimate << 15);
     let r = r * ((-x).mul_add(r * r, 3.0) / 2.0);
     r * ((-x).mul_add(r * r, 3.0) / 2.0)
 }
@@ -414,6 +424,22 @@ pub fn inverse([a, b, c, d]: Mat4) -> Option<Mat4> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimated_mantissas_match_the_rounded_quotients() {
+        for i in 0..256 {
+            let bits = (i as u32) << 16;
+            let scaled = if bits & 0x80_0000 == 0 {
+                (bits >> 14 & 0x1fc) + 0x202
+            } else {
+                (bits >> 15 & 0xfe) + 0x101
+            };
+            let root = (f64::from(1 << 28) / f64::from(scaled)).sqrt().ceil() as u32 / 2;
+            assert_eq!(ESTIMATES.1[i], root as u8);
+            let scaled = (i as u32 * 2) + 0x201;
+            assert_eq!(ESTIMATES.0[i], ((1u32 << 19) / scaled).div_ceil(2) as u8);
+        }
+    }
 
     #[test]
     fn opposite_parallel_and_zero_directions() {
