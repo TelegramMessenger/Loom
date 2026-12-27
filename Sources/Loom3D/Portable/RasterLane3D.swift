@@ -124,6 +124,8 @@ struct RasterMaterialFrame3D {
     var height = 0
     var vertices: [RasterVertex3D] = []
     var triangles: [RasterTriangle3D] = []
+    var triangleIDs: [UInt32] = []
+    var sourceCount: UInt32 = 0
     var surfaces: [RasterSurface3D] = []
     var materials: [RasterMaterial3D] = []
     var locals: [RasterLocal3D] = []

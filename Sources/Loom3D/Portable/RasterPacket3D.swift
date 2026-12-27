@@ -17,6 +17,7 @@ extension GlyphGPU {
 final class RasterPacket3D {
     private static let maxWords = 64 << 20
     private static let detailWords = 4 << 20
+    private var idWords = 0
     private var overflow = false
     var words: [UInt32] = []
     var assets: [LoomBridgeObject] = []
@@ -50,7 +51,7 @@ final class RasterPacket3D {
     }
 
     func fits(_ joints: Int = 0) -> Bool {
-        instances < 20_000 && joints <= 256 && words.count + 64 + joints * 16 <= Self.maxWords - Self.detailWords
+        instances < 20_000 && joints <= 256 && words.count + 64 + joints * 16 <= Self.maxWords - Self.detailWords - idWords
     }
     func count(_ n: Int) { word(UInt32(clamping: n)) }
     func float(_ x: Float) { word(x.bitPattern) }
@@ -77,6 +78,7 @@ final class RasterPacket3D {
         sets = v.ascii ? AsciiNodeSets() : nil
         instances = 0
         overflow = false
+        idWords = 0
         custom.removeAll(keepingCapacity: true)
         budget = min(4_000_000, max(0, v.triangles))
         if model !== scene { resetMasks(); model = scene; particles = nil }
@@ -175,15 +177,18 @@ final class RasterPacket3D {
                     guard available(look, sprites) else { return }
                     surface.kind = look.lit || !look.texture.isEmpty || !look.emissive.isEmpty ? 2 : 0
                 }
-                budget -= mesh.triangles
                 if !view.ascii, !view.linear, n.material == SceneMaterialShader.kind, let shader = n.materialShader,
                    let data = mesh.rasterData, let index = materials.slot(shader.name, in: scene) {
+                    let space = min(8_000_000, idWords + 6 * mesh.triangles)
+                    guard words.count + 64 <= Self.maxWords - Self.detailWords - space else { return }
+                    idWords = space
                     let at = instance(made, n.instance, n.color, surface)
                     custom.append((n, data, shader, index, at))
                     count(0); count(0)
                 } else {
                     _ = instance(made, n.instance, n.color, surface)
                 }
+                budget -= mesh.triangles
                 if let look { try gloss(look, sprites, scene.time, nil) }
             }
         }

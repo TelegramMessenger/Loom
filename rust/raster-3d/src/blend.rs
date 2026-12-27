@@ -186,7 +186,13 @@ impl Frame {
     fn opaque(&mut self, detail: &Details, indices: &[u32], base: u32, surface: &Surface) -> Result<(), Error> {
         let index = self.surfaces.len() as u32;
         self.surfaces.push(surface.clone());
-        for &group in indices.as_chunks::<3>().0 {
+        let groups = indices.as_chunks::<3>().0;
+        if let Some(range) = &surface.shader_range
+            && (range.len() != groups.len() || range.end > crate::MAX_TRIANGLES as u32)
+        {
+            return Err(Error::InvalidMesh);
+        }
+        for (source, &group) in groups.iter().enumerate() {
             let ids = group.map(|id| base + id);
             if surface.casts && self.light.projection.is_some() {
                 let v = ids.map(|i| &self.vertices[i as usize]);
@@ -200,7 +206,8 @@ impl Frame {
                     self.shadow.cast(world, surface.culls, None);
                 }
             }
-            self.submit(ids, index, surface)?;
+            let key = surface.shader_range.as_ref().map_or(0, |range| (range.start + source as u32) * 8 + 1);
+            self.submit_source(ids, index, surface, key)?;
         }
         Ok(())
     }

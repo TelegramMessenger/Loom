@@ -1069,9 +1069,20 @@ extern "C" fn loom_raster_draw(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_raster_materials(id: u64, words: *const u32, count: usize) -> LoomBridgeAnswer {
+extern "C" fn loom_raster_materials(
+    id: u64,
+    words: *const u32,
+    count: usize,
+    ids: *const u32,
+    length: usize,
+) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(words, count, |src| raster::materials(id, src))
+        if length > 8_000_000 || count > (64 << 20) - length {
+            return REFUSED_ANSWER;
+        }
+        lend(words, count, |src| {
+            lend(ids, length, |keys| raster::materials(id, src, keys))
+        })
     })
 }
 

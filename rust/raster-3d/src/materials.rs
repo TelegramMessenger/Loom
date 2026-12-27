@@ -16,6 +16,16 @@ pub struct MaterialFrame {
 
 impl Renderer {
     pub fn materials(&mut self, scene: Scene, width: usize, height: usize) -> Result<MaterialFrame, Error> {
+        self.materials_with_ids(scene, width, height, None)
+    }
+
+    pub fn materials_with_ids(
+        &mut self,
+        scene: Scene,
+        width: usize,
+        height: usize,
+        ids: Option<&[u32]>,
+    ) -> Result<MaterialFrame, Error> {
         self.refinement = None;
         Self::area(&scene, width, height)?;
         if scene.view.ascii
@@ -34,15 +44,23 @@ impl Renderer {
             return Err(Error::InvalidMesh);
         }
         frame.animates_clouds = scene.view.clouds_moving && frame.light.clouds.is_some() && frame.receives_sun(&scene);
-        let mut shaders = vec![0; frame.first_panel.min(frame.first_blend)];
-        let mut ranges: Vec<_> = frame.surfaces.iter().map(|s| s.shader_range.clone()).collect();
-        for (t, slot) in frame.triangles.iter().zip(&mut shaders) {
-            if let Some(range) = &mut ranges[t.surface as usize] {
-                *slot = range.next().and_then(|id| id.checked_add(1)).ok_or(Error::InvalidMesh)?;
+        let mut shaders = std::mem::take(&mut frame.shader_ids);
+        shaders.resize(frame.first_panel.min(frame.first_blend), 0);
+        if let Some(ids) = ids {
+            if ids.len() > crate::MAX_TRIANGLES * 2 || !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+                return Err(Error::InvalidMesh);
             }
-        }
-        if ranges.iter().flatten().any(|r| !r.is_empty()) {
-            return Err(Error::InvalidMesh);
+            let mut slot = 0;
+            for key in shaders.iter_mut().filter(|key| **key != 0) {
+                while slot < ids.len() && ids[slot] < *key {
+                    slot += 1;
+                }
+                *key = if ids.get(slot) == Some(key) { slot as u32 + 1 } else { 0 };
+            }
+        } else {
+            for key in shaders.iter_mut().filter(|key| **key != 0) {
+                *key = (*key - 1) / 8 + 1;
+            }
         }
         Ok(MaterialFrame { frame: Arc::clone(&self.frame), scene, shaders, batches: Default::default() })
     }

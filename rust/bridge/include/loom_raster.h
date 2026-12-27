@@ -10,7 +10,7 @@ uint64_t loom_raster_draw(uint64_t renderer, const uint32_t *_Nonnull frame, siz
                           float *_Nullable depth, void *_Nullable info, size_t samples);
 size_t loom_raster_bytes(uint64_t renderer);
 
-LoomBridgeAnswer loom_raster_materials(uint64_t renderer, const uint32_t *_Nonnull frame, size_t words);
+LoomBridgeAnswer loom_raster_materials(uint64_t renderer, const uint32_t *_Nonnull frame, size_t words, const uint32_t *_Nonnull ids, size_t count);
 uint32_t loom_raster_owners(uint64_t frame, size_t lane, size_t band, void *_Nonnull owners, size_t length);
 uint32_t loom_raster_resolve(uint64_t frame, size_t lane, size_t band, const void *_Nonnull colors, size_t count, uint8_t *_Nonnull pixels, size_t length);
 

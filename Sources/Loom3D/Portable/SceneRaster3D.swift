@@ -79,7 +79,8 @@ final class SceneRaster3D {
         let rust = (renderer.map { loom_raster_bytes($0.id) } ?? 0) + packet.bytes
         return rust + ascii + vignette.bytes + pixels.capacity + untouched.capacity + lanes.reduce(0) { $0 + $1.bytes } + materials.bytes
             + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride + frame.locals.capacity * MemoryLayout<RasterLocal3D>.stride
-            + frame.triangles.capacity * MemoryLayout<RasterTriangle3D>.stride + frame.bands.reduce(0) { $0 + $1.capacity * 4 }
+            + frame.triangles.capacity * MemoryLayout<RasterTriangle3D>.stride + frame.triangleIDs.capacity * 4
+            + frame.bands.reduce(0) { $0 + $1.capacity * 4 }
     }
 
     func release() {
@@ -269,11 +270,13 @@ final class SceneRaster3D {
         let still = sharpens ? rest : nil
         frame.begin(width: width, height: height)
         frame.time = still?.time ?? scene.time
-        for (node, data, shader, index, _) in packet.custom {
+        for (node, data, shader, index, at) in packet.custom {
+            packet.words[at + 1] = frame.sourceCount
             frame.addShaded(data, node, shader, index, materials.machines[index], view, scene)
+            packet.words[at + 2] = frame.sourceCount
         }
         frame.settle(materials, still?.detail)
-        for (index, material) in frame.materials.enumerated() {
+        for index in frame.materials.indices {
             let at = packet.custom[index].4
             let surface = frame.surfaces[index]
             if surface.shader == -1 {
@@ -282,14 +285,14 @@ final class SceneRaster3D {
                 packet.words[at - 1] &= 0xF7FF_FF00
                 packet.words[at] |= 1 << 24
             }
-            packet.words[at + 1] = UInt32(material.triangles.lowerBound)
-            packet.words[at + 2] = UInt32(material.triangles.upperBound)
         }
         releaseAscii()
         if renderer == nil { renderer = try LoomBridgeObject(loom_raster_renderer()) }
         guard let renderer else { throw LoomBridgeError.failed }
         try packet.seal()
-        let answer = withExtendedLifetime(renderer) { loom_raster_materials(renderer.id, packet.words, packet.words.count) }
+        let answer = withExtendedLifetime(renderer) {
+            loom_raster_materials(renderer.id, packet.words, packet.words.count, frame.triangleIDs, frame.triangleIDs.count)
+        }
         let prepared = try LoomBridgeObject(answer)
         movingGrass = answer.length & 1 != 0
         animatesClouds = answer.length & 2 != 0
@@ -336,6 +339,8 @@ extension RasterMaterialFrame3D {
         half = SIMD2(Float(width), Float(height)) / 2
         vertices.removeAll(keepingCapacity: true)
         triangles.removeAll(keepingCapacity: true)
+        triangleIDs.removeAll(keepingCapacity: true)
+        sourceCount = 0
         surfaces.removeAll(keepingCapacity: true)
         materials.removeAll(keepingCapacity: true)
         locals.removeAll(keepingCapacity: true)
@@ -460,19 +465,21 @@ extension RasterMaterialFrame3D {
         while i + 2 < indices.endIndex {
             let a = base + Int(indices[i]), b = base + Int(indices[i + 1]), c = base + Int(indices[i + 2])
             i += 3
+            let key = sourceCount * 8 + 1
+            sourceCount += 1
             guard a < count, b < count, c < count else { continue }
-            submit(a, b, c, surface, index)
+            submit(a, b, c, surface, index, key)
         }
     }
 
-    private mutating func submit(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D, _ index: Int) {
+    private mutating func submit(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D, _ index: Int, _ key: UInt32) {
         let codes = (vertices[a].code, vertices[b].code, vertices[c].code)
         let any = codes.0 | codes.1 | codes.2
         if any & RasterVertex3D.invalid != 0 || codes.0 & codes.1 & codes.2 & RasterVertex3D.outside != 0 { return }
         if any & (RasterVertex3D.near | RasterVertex3D.wide) == 0 {
-            add(a, b, c, surface, index)
+            add(a, b, c, surface, index, key)
         } else {
-            clip(a, b, c, surface, index)
+            clip(a, b, c, surface, index, key)
         }
     }
 
@@ -495,7 +502,7 @@ extension RasterMaterialFrame3D {
         return v
     }
 
-    private mutating func clip(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D, _ index: Int) {
+    private mutating func clip(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D, _ index: Int, _ key: UInt32) {
         polygon.removeAll(keepingCapacity: true)
         for i in [a, b, c] { polygon.append(vertices[i]) }
         for plane in 0..<5 {
@@ -520,10 +527,10 @@ extension RasterMaterialFrame3D {
             }
             vertices.append(v)
         }
-        for i in 1..<polygon.count - 1 { add(first, first + i, first + i + 1, surface, index) }
+        for i in 1..<polygon.count - 1 { add(first, first + i, first + i + 1, surface, index, key + UInt32(i - 1)) }
     }
 
-    private mutating func add(_ first: Int, _ second: Int, _ third: Int, _ surface: RasterSurface3D, _ index: Int) {
+    private mutating func add(_ first: Int, _ second: Int, _ third: Int, _ surface: RasterSurface3D, _ index: Int, _ key: UInt32) {
         let a = vertices[first].screen, p = SIMD2(Double(a.x), Double(a.y))
         var (last, other) = (second, third)
         func corner(_ i: Int) -> SIMD2<Double> { SIMD2(Double(vertices[i].screen.x), Double(vertices[i].screen.y)) }
@@ -551,6 +558,7 @@ extension RasterMaterialFrame3D {
         let z = SIMD3(Double(a.z), Double(b.z), Double(c.z)), inverse = SIMD3(Double(a.w), Double(b.w), Double(c.w))
         let turned = surface.flipsBack && !front
         let id = UInt32(triangles.count)
+        triangleIDs.append(key)
         triangles.append(RasterTriangle3D(
             a: Int32(first), b: Int32(last), c: Int32(other), surface: Int32(index), turned: turned, isEven: false, even: .zero,
             minX: Int32(left), maxX: Int32(right), minY: Int32(top), maxY: Int32(bottom),

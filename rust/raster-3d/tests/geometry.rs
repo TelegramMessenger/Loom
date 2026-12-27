@@ -308,6 +308,54 @@ fn material_colors_follow_coverage_and_can_only_resolve_the_requested_band() {
 }
 
 #[test]
+fn material_owners_match_source_ids_when_a_neighbour_is_not_projected_on_both_sides() {
+    let mut renderer = Renderer::default();
+    let mut mesh = square(0.25, 0xff00_ff00);
+    mesh.surface.shader_range = Some(7..9);
+    let scene = Scene { instances: vec![mesh], ..Default::default() };
+    let render = |renderer: &mut Renderer, ids: &[u32]| {
+        let prepared = renderer.materials_with_ids(scene.clone(), 17, 19, Some(ids)).unwrap();
+        let mut owners = vec![0; 17 * 16 * 4];
+        let mut pixels = vec![0; owners.len()];
+        prepared.owners(0, 0, &mut owners).unwrap();
+        prepared.resolve(0, 0, &vec![0xffaa_bbcc; owners.len()], &mut pixels).unwrap();
+        (owners, pixels)
+    };
+    let (both, colored) = render(&mut renderer, &[57, 65]);
+    assert!(both.contains(&1) && both.contains(&2));
+    let (extra, same) = render(&mut renderer, &[1, 57, 58, 65]);
+    assert_eq!(same, colored);
+    let (second, mixed) = render(&mut renderer, &[65]);
+    assert_ne!(mixed, colored);
+    for i in 0..both.len() {
+        assert_eq!(extra[i], if both[i] == 1 { 2 } else { 4 });
+        assert_eq!(second[i], u32::from(both[i] == 2));
+    }
+    assert!(render(&mut renderer, &[]).0.iter().all(|&id| id == 0));
+}
+
+#[test]
+fn clipped_material_pieces_keep_their_number_within_the_source_triangle() {
+    let mut mesh = square(0.25, 0xff00_ff00);
+    let mut vertices = mesh.mesh.vertices().to_vec();
+    vertices[1].position[2] = -0.25;
+    mesh.mesh = Mesh::new(vertices, mesh.mesh.indices().to_vec()).unwrap();
+    mesh.surface.shader_range = Some(0..2);
+    let scene = Scene { instances: vec![mesh], ..Default::default() };
+    let mut renderer = Renderer::default();
+    let mut owners = |ids: &[u32]| {
+        let prepared = renderer.materials_with_ids(scene.clone(), 32, 16, Some(ids)).unwrap();
+        let mut out = vec![0; 32 * 16 * 4];
+        prepared.owners(0, 0, &mut out).unwrap();
+        out
+    };
+    let all = owners(&[1, 2, 9]);
+    assert!((0..=3).all(|id| all.contains(&id)));
+    let remaining = owners(&[2, 9]);
+    assert!(all.iter().zip(remaining).all(|(id, kept)| kept == id.saturating_sub(1)));
+}
+
+#[test]
 fn diffuse_quads_and_the_general_shader_give_the_same_color_at_every_edge() {
     let mut renderer = Renderer::default();
     let mut scene = Scene::default();
