@@ -290,8 +290,10 @@ final class SceneRaster3D {
         if renderer == nil { renderer = try LoomBridgeObject(loom_raster_renderer()) }
         guard let renderer else { throw LoomBridgeError.failed }
         try packet.seal()
+        let painted = !frame.triangles.isEmpty && frame.triangles.allSatisfy(\.isEven) && packet.words.count + frame.triangles.count * 2 <= 64 << 20
+        let flat = painted ? frame.triangles.map(RasterShaderBand3D.constant) : []
         let answer = withExtendedLifetime(renderer) {
-            loom_raster_materials(renderer.id, packet.words, packet.words.count, frame.triangleIDs, frame.triangleIDs.count)
+            loom_raster_materials(renderer.id, packet.words, packet.words.count, frame.triangleIDs, frame.triangleIDs.count, flat, flat.count)
         }
         let prepared = try LoomBridgeObject(answer)
         movingGrass = answer.length & 1 != 0
@@ -315,7 +317,7 @@ final class SceneRaster3D {
         for first in stride(from: drawn.lowerBound, to: drawn.upperBound, by: count) {
             let active = min(count, drawn.upperBound - first)
             DispatchQueue.concurrentPerform(iterations: active) { lane in
-                lanes[lane].draw(frames[lane], prepared, lane, first + lane)
+                lanes[lane].draw(frames[lane], prepared, lane, first + lane, painted)
             }
             for lane in 0..<active {
                 guard lanes[lane].done else { throw LoomBridgeError.failed }

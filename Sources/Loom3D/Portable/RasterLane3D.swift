@@ -147,32 +147,51 @@ final class RasterShaderBand3D {
     private(set) var done = false
     var bytes: Int { (owner.capacity + colors.capacity) * 16 + pixels.capacity }
 
-    func draw(_ frame: RasterMaterialFrame3D, _ prepared: LoomBridgeObject, _ lane: Int, _ band: Int) {
+    func draw(_ frame: RasterMaterialFrame3D, _ prepared: LoomBridgeObject, _ lane: Int, _ band: Int, _ painted: Bool) {
         done = false
         let block = frame.width * Self.bandHeight
+        if pixels.count != block * 4 { pixels = Array(repeating: 0, count: block * 4) }
+        let top = band * Self.bandHeight, count = frame.width * min(Self.bandHeight, frame.height - top)
+        if painted {
+            done = loom_raster_resolve(prepared.id, lane, band, colors, 0, &pixels, count * 4) == LOOM_BRIDGE_DONE
+            return
+        }
         if owner.count != block {
             owner = Array(repeating: .zero, count: block)
             colors = owner
-            pixels = Array(repeating: 0, count: block * 4)
         }
-        let top = band * Self.bandHeight, count = frame.width * min(Self.bandHeight, frame.height - top)
         guard loom_raster_owners(prepared.id, lane, band, &owner, count * 4) == LOOM_BRIDGE_DONE else { return }
+        Self.paint(frame, top, count, owner, &colors)
+        done = loom_raster_resolve(prepared.id, lane, band, colors, count * 4, &pixels, count * 4) == LOOM_BRIDGE_DONE
+    }
+
+    private static func paint(_ frame: RasterMaterialFrame3D, _ top: Int, _ count: Int, _ owner: [SIMD4<UInt32>], _ colors: inout [SIMD4<UInt32>]) {
         frame.shading?.hold(owner, top: top)
         var brushes = Array(repeating: Brush(), count: 8)
-        for i in 0..<count {
-            let ids = owner[i]
-            guard ids != .zero else { continue }
-            let x = i % frame.width, y = top + i / frame.width
-            var sample = SIMD4<UInt32>.zero
-            for j in 0..<4 where ids[j] > 0 {
-                let id = ids[j]
-                if j > 0 && ids[j - 1] == id { sample[j] = sample[j - 1] }
-                else { sample[j] = brushes[Int(id & 7)].color(frame, id, x: x, y: y, owner, i - x) }
+        for row in 0..<(count / frame.width) {
+            let start = row * frame.width, y = top + row
+            for x in 0..<frame.width {
+                let i = start + x, ids = owner[i]
+                guard ids != .zero else { continue }
+                if ids == SIMD4(repeating: ids.x) {
+                    let value = brushes[Int(ids.x & 7)].color(frame, ids.x, x: x, y: y, owner, start)
+                    colors[i] = SIMD4(repeating: value)
+                    continue
+                }
+                var sample = SIMD4<UInt32>.zero
+                for j in 0..<4 where ids[j] > 0 {
+                    let id = ids[j]
+                    if j > 0 && ids[j - 1] == id { sample[j] = sample[j - 1] }
+                    else { sample[j] = brushes[Int(id & 7)].color(frame, id, x: x, y: y, owner, start) }
+                }
+                colors[i] = sample
             }
-            colors[i] = sample
         }
         frame.shading?.hold([], top: 0)
-        done = loom_raster_resolve(prepared.id, lane, band, colors, count * 4, &pixels, count * 4) == LOOM_BRIDGE_DONE
+    }
+
+    static func constant(_ t: RasterTriangle3D) -> UInt32 {
+        Brush.bytes(RasterQuad3D(t.even)).x
     }
 
     private struct Brush {
@@ -208,7 +227,7 @@ final class RasterShaderBand3D {
         }
 
         @inline(__always)
-        private static func bytes(_ color: RasterQuad3D) -> SIMD4<UInt32> {
+        static func bytes(_ color: RasterQuad3D) -> SIMD4<UInt32> {
             @inline(__always)
             func byte(_ part: F4) -> SIMD4<UInt32> {
                 let level = F4.zero.replacing(with: part.replacing(with: 1, where: part .> 1), where: part .> 0) * 255 + 0.5

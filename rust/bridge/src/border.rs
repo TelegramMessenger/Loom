@@ -7,7 +7,8 @@ use crate::{
     charts, clock, find, free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    physics_2d, pixels, radial, raster, read, regex, spelling, svg, text_tools, tile_gids, wire_bytes,
+    physics_2d, pixels, radial, raster, read, regex, spelling, svg, text_tools, tile_gids,
+    wire_bytes,
 };
 use loom_physics_2d::Kernels;
 use loom_physics_ffi::{
@@ -1119,13 +1120,22 @@ extern "C" fn loom_raster_materials(
     count: usize,
     ids: *const u32,
     length: usize,
+    colors: *const u32,
+    paints: usize,
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        if length > 8_000_000 || count > (64 << 20) - length {
+        if length > 8_000_000
+            || (paints != 0 && paints != length)
+            || count > (64 << 20) - length - paints
+        {
             return REFUSED_ANSWER;
         }
         lend(words, count, |src| {
-            lend(ids, length, |keys| raster::materials(id, src, keys))
+            lend(ids, length, |keys| {
+                lend(colors, paints, |flat| {
+                    raster::materials(id, src, keys, flat)
+                })
+            })
         })
     })
 }
@@ -1163,7 +1173,7 @@ extern "C" fn loom_raster_resolve(
     length: usize,
 ) -> u32 {
     guard(FAILED, || {
-        if count != length || length > 4 * 16 * loom_raster_3d::MAX_SIDE {
+        if (count != 0 && count != length) || length > 4 * 16 * loom_raster_3d::MAX_SIDE {
             return REFUSED;
         }
         fill(colors, count, output, length, |colors, output| {

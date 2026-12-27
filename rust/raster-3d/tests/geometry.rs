@@ -356,6 +356,38 @@ fn clipped_material_pieces_keep_their_number_within_the_source_triangle() {
 }
 
 #[test]
+fn constant_materials_match_the_sample_path_across_empty_and_partial_bands() {
+    let mut mesh = square(0.25, 0xff00_ff00);
+    mesh.transform[0][0] = 0.6;
+    mesh.transform[1][1] = 0.4;
+    mesh.surface.shader_range = Some(0..2);
+    let scene = Scene { instances: vec![mesh], ..Default::default() };
+    let mut renderer = Renderer::default();
+    let palette = [0xff00_00bb, 0xffcc_ee00];
+    let mut render = |painted: bool| {
+        let flat = if painted { &palette[..] } else { &[] };
+        let frame = renderer.painted_materials(scene.clone(), 35, 65, Some(&[1, 9]), flat).unwrap();
+        let mut picture = vec![0; 35 * 65 * 4];
+        for (band, pixels) in picture.chunks_mut(35 * 16 * 4).enumerate() {
+            let mut colors = Vec::new();
+            if !painted {
+                colors.resize(pixels.len(), 0);
+                frame.owners(0, band, &mut colors).unwrap();
+                for id in colors.iter_mut().filter(|id| **id != 0) {
+                    *id = palette[*id as usize - 1];
+                }
+            }
+            frame.resolve(0, band, &colors, pixels).unwrap();
+        }
+        picture
+    };
+    let samples = render(false);
+    assert!(palette.iter().all(|c| samples.chunks_exact(4).any(|px| px == c.to_le_bytes())));
+    assert_eq!(render(true), samples);
+    assert_eq!(render(false), samples);
+}
+
+#[test]
 fn diffuse_quads_and_the_general_shader_give_the_same_color_at_every_edge() {
     let mut renderer = Renderer::default();
     let mut scene = Scene::default();

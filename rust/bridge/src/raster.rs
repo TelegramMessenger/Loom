@@ -602,7 +602,12 @@ impl Drop for Shading {
     }
 }
 
-pub fn materials(id: u64, words: Option<&[u32]>, ids: Option<&[u32]>) -> LoomBridgeAnswer {
+pub fn materials(
+    id: u64,
+    words: Option<&[u32]>,
+    ids: Option<&[u32]>,
+    colors: Option<&[u32]>,
+) -> LoomBridgeAnswer {
     let mut flags = 0;
     let mut answer = keep(
         |_| 0,
@@ -614,7 +619,7 @@ pub fn materials(id: u64, words: Option<&[u32]>, ids: Option<&[u32]>) -> LoomBri
             let held = find::<Mutex<Window>>(id)?;
             let mut window = held.lock().ok()?;
             let renderer = &mut window.renderer;
-            let made = renderer.materials_with_ids(scene, width, height, Some(ids?));
+            let made = renderer.painted_materials(scene, width, height, Some(ids?), colors?);
             if made.is_err() {
                 renderer.drop_sources();
                 return None;
