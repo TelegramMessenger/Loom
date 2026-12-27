@@ -664,9 +664,9 @@ impl Groups {
                         _ => false,
                     }))
                 };
-                let placement = |delta: Affine| {
+                let placement = |delta: drawing::Affine| {
                     let shift = |by: f64, factor: f64, start: f64| by * from.a + (1. - factor) * start;
-                    Affine { tx: shift(delta.tx, delta.a, from.tx), ty: shift(delta.ty, delta.d, from.ty), ..delta }
+                    drawing::Affine { tx: shift(delta.tx, delta.a, from.tx), ty: shift(delta.ty, delta.d, from.ty), ..delta }
                 };
                 let reaches_corner = geometry.map_or(reaches_corner, |geometry| {
                     if batch.depth == 0 || !is_even { return false; }
