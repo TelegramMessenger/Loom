@@ -9,10 +9,14 @@ fn parts_of_an_address_are_encoded_as_foundation_does() {
         ("a/b?c#d", "fragment", "a/b?c%23d"),
         ("пример.рф:80", "host", "%D0%BF%D1%80%D0%B8%D0%BC%D0%B5%D1%80.%D1%80%D1%84%3A80"),
         ("[::1]", "host", "[::1]"),
+        ("[[::1]]", "host", "[%5B::1%5D]"),
+        ("[a]b]", "host", "[a%5Db]"),
         ("[::1", "host", "%5B%3A%3A1"),
         ("a-b_c.d~e!", "unreserved", "a-b_c.d~e%21"),
     ] {
         assert_eq!(percent_encoded(text, part).as_deref(), Some(expected), "{text} {part}");
     }
-    assert_eq!(percent_encoded("a", "user"), None);
+    for part in ["user", "[host]", ""] {
+        assert_eq!(percent_encoded("a", part), None);
+    }
 }
