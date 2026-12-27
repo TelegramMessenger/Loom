@@ -1141,6 +1141,27 @@ extern "C" fn loom_text_links(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_text_link_batch(
+    text: *const u16,
+    length: usize,
+    start: usize,
+    answer: *mut u32,
+    count: usize,
+) -> usize {
+    guard(0, || {
+        if overlaps(text, length, answer, count) {
+            return 0;
+        }
+        lend(text, length, |text| {
+            lend_mut(answer, count, |answer| match (text, answer) {
+                (Some(text), Some(answer)) => text_tools::link_batch(text, start, answer),
+                _ => 0,
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_text_has_complete_link_tail(
     text: *const u16,
     length: usize,

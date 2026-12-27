@@ -7,12 +7,36 @@ pub(crate) fn links(text: &[u16], answer: &mut [u32]) -> bool {
     if u32::try_from(text.len()).is_err() {
         return false;
     }
-    let links = loom_text_tools::links(text);
-    *count = links.len() as u32;
-    for (place, link) in ends.as_chunks_mut().0.iter_mut().zip(links) {
-        *place = [link.start as u32, link.end as u32];
-    }
+    write_links(text, 0, count, ends, usize::MAX);
     true
+}
+
+fn write_links(
+    text: &[u16],
+    start: usize,
+    count: &mut u32,
+    ends: &mut [u32],
+    limit: usize,
+) -> usize {
+    let mut places = ends.as_chunks_mut::<2>().0.iter_mut();
+    *count = 0;
+    start
+        + loom_text_tools::link_batch(&text[start..], limit, |link| {
+            if let Some(place) = places.next() {
+                *place = [(start + link.start) as u32, (start + link.end) as u32];
+            }
+            *count += 1;
+        })
+}
+
+pub(crate) fn link_batch(text: &[u16], start: usize, answer: &mut [u32]) -> usize {
+    let Some((count, ends)) = answer.split_first_mut() else {
+        return 0;
+    };
+    if u32::try_from(text.len()).is_err() || start >= text.len() || ends.len() < 2 {
+        return 0;
+    }
+    write_links(text, start, count, ends, ends.len() / 2)
 }
 
 #[repr(C)]
@@ -92,6 +116,19 @@ mod tests {
         assert!(!pairs(&old, &new, part, false, &mut matches[..2]));
         assert!(pairs(&old, &new, part, false, &mut matches));
         assert_eq!(matches, [1, 0, 3]);
+    }
+
+    #[test]
+    fn a_batch_finishes_the_word_and_keeps_absolute_offsets() {
+        let text: Vec<_> = "(a.de)(b.de) c.de".encode_utf16().collect();
+        let mut one = [0; 3];
+        let end = link_batch(&text, 0, &mut one);
+        assert_eq!((end, one), (12, [2, 1, 5]));
+        let mut both = [0; 5];
+        assert_eq!(link_batch(&text[..end], 0, &mut both), end);
+        assert_eq!(both, [2, 1, 5, 7, 11]);
+        assert_eq!(link_batch(&text, end, &mut one), text.len());
+        assert_eq!(one, [1, 13, 17]);
     }
 
     #[test]
