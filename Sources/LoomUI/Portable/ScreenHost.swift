@@ -374,6 +374,8 @@ open class LoomScreenHost: LoomController {
     var trailingInset: CGFloat?
     public internal(set) weak var navigationBarSurface: LoomView?
     var mountedSlots = NavigationBarSlots()
+    var pageMotion: LoomFrameMotion? { didSet { oldValue.map(LoomHostMotion.stop); pageMotion.map(LoomHostMotion.play) } }
+    var pageOffset: CGFloat = 0
     var splitSlot: LoomSplitSlot?
     var slotInsets: (leading: CGFloat, trailing: CGFloat) = (0, 0)
     weak var tied: LoomScreenHost?

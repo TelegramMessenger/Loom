@@ -129,8 +129,23 @@ open class LoomNavigationHost: LoomScreenHost {
         let rect = plan.placed(over: existing?.view.frame) {
             LoomNavigationStage.pageX($0.minX, width: $0.width, in: containerView.frame.width)
         }
-        containerView.setPageFrame(rect, for: page.view, animated: curve != nil)
-        let layout = NavigationPageLayout(page: rect, offset: plan.offset, traits: screen.pageTraits, columns: columns(for: screen, body: true))
+        if screen.pageMotion.map({ $0.target.minY != rect.minY || $0.target.size != rect.size }) ?? true {
+            screen.pageMotion = nil
+            if let curve, curve.duration > 0, existing != nil, rect.height != page.view.frame.height {
+                screen.pageMotion = LoomFrameMotion(page.view, from: page.view.frame, to: rect, curve: curve) { [weak self, weak screen, offset = screen.pageOffset] shown, along, ended in
+                    guard let self, let screen, let page = screen.page else { return }
+                    page.view.frame = CGRect(x: page.view.frame.minX, y: shown.minY.rounded(), width: page.view.frame.width, height: shown.maxY.rounded() - shown.minY.rounded())
+                    screen.pageOffset = offset + (plan.offset - offset) * along
+                    if ended { screen.pageMotion = nil }
+                    self.place(screen, plan, updating: page)
+                }
+            } else {
+                containerView.setPageFrame(rect, for: page.view, animated: curve != nil)
+            }
+        }
+        let curve = screen.pageMotion == nil ? curve : nil
+        if screen.pageMotion == nil { screen.pageOffset = plan.offset }
+        let layout = NavigationPageLayout(page: page.view.frame, offset: screen.pageOffset, traits: screen.pageTraits, columns: columns(for: screen, body: true))
         LoomViewSlot(page.backdrop).move(to: layout.backdrop, curve: curve)
         (page.backdrop as? any NavigationBackdropSurface)?.updateLayout(size: layout.backdrop.size, curve: curve)
         if let custom = screen.hostedNavigationBackdrop { LoomViewSlot(custom.view).move(to: CGRect(origin: .zero, size: layout.backdrop.size), curve: curve) }
@@ -152,8 +167,8 @@ open class LoomNavigationHost: LoomScreenHost {
             }
         }
         if existing == nil { screen.view.frame = layout.owner }
-        else { screen.updateFrame(layout.owner, inset: rect.minY, curve: curve) }
-        screen.hostedHeaderOffset?(plan.offset, curve)
+        else { screen.updateFrame(layout.owner, inset: page.view.frame.minY, curve: curve) }
+        screen.hostedHeaderOffset?(screen.pageOffset, curve)
         return page
     }
 
@@ -207,15 +222,17 @@ open class LoomNavigationHost: LoomScreenHost {
         case .unchanged: return
         case .resized: updateActiveControllerLayout(curve: nil)
         case let .entered(replacing: previous):
-            if let previous { LoomNavigationStage.dismissHeader(previous.surface, height: previous.realHeight, animated: true) }
+            let animated = !LoomView.input.reducesMotion
+            if let previous { LoomNavigationStage.dismissHeader(previous.surface, height: previous.realHeight, animated: animated) }
             view.frame = columns(for: controller).enteringHeader(height: actual)
-            navigationHeadersDidChange(animated: true, raise: true)
+            navigationHeadersDidChange(animated: animated, raise: true)
         }
     }
 
     public func hideHeader(_ slot: HeaderSlot, animated: Bool = true) {
         headerOwners[slot] = nil
         guard let previous = headers.hide(slot) else { return }
+        let animated = animated && !LoomView.input.reducesMotion
         LoomNavigationStage.dismissHeader(previous.surface, height: previous.realHeight, animated: animated)
         navigationHeadersDidChange(animated: animated, raise: false)
     }
@@ -231,7 +248,7 @@ open class LoomNavigationHost: LoomScreenHost {
         let slot = columns(for: controller)
         headerOverflow = navigation.stage.layoutHeaders(
             loomHeaders, x: slot.headerX, width: slot.headerWidth,
-            place: { LoomViewSlot($0).move(to: $1, curve: curve) }
+            place: { if $0.frame != $1 { LoomViewSlot($0).move(to: $1, curve: curve) } }
         )
     }
 

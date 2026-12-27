@@ -51,7 +51,7 @@ public final class LoomNavigationStage: LoomStageView {
         departures += 1
         let turn = departures, id = ObjectIdentifier(header)
         leaving[id] = turn
-        header.slide(from: CGPoint(x: 0, y: travel), LoomAnimationTiming(kind: motion.timing.kind, duration: motion.duration, delay: 0)) { [weak header] _ in
+        header.slide(from: CGPoint(x: 0, y: travel + (header.slid?.y ?? 0)), LoomAnimationTiming(kind: motion.timing.kind, duration: motion.duration, delay: 0)) { [weak header] _ in
             guard leaving[id] == turn else { return }
             leaving[id] = nil
             header?.removeFromSuperview()
@@ -60,15 +60,9 @@ public final class LoomNavigationStage: LoomStageView {
 
     public func setPageFrame(_ frame: CGRect, for page: LoomHost, animated: Bool) {
         guard let view = page.stageView else { return }
-        switch LoomPageFrameChange.step(from: view.frame, to: frame, animated: animated, hasLayer: view.hasStageLayer) {
-        case .keep:
-            return
-        case .place:
-            view.place(in: frame, nil)
-        case .animate:
-            let motion = Self.headerMotion
-            view.place(in: frame, LoomAnimationTiming(kind: motion.timing.kind, duration: motion.duration, delay: 0))
-        }
+        let step = LoomPageFrameChange.step(from: view.frame, to: frame, animated: animated, hasLayer: view.hasStageLayer), motion = Self.headerMotion
+        guard step != .keep else { return }
+        view.place(in: frame, step == .animate ? LoomAnimationTiming(kind: motion.timing.kind, duration: motion.duration, delay: 0) : nil)
     }
 
     public static func move(_ host: LoomHost, to x: CGFloat, duration: TimeInterval, animated: Bool = true, curve: LoomStageCurve? = nil, timing: LoomStageTiming? = nil, completion: ((Bool) -> Void)? = nil) {
