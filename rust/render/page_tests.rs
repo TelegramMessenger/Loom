@@ -741,10 +741,10 @@ fn a_view_that_shrinks_beside_a_rounded_corner_keeps_its_edges() {
         let picture = capture.expose().unwrap();
         (0..40).map(|x| picture.get_pixel(x, 17).0[0]).collect::<Vec<_>>()
     };
-    let covered = |from: usize, to: usize| (0..40).map(|x| if (from..to).contains(&x) { 255 } else { 0 }).collect::<Vec<_>>();
-    assert_eq!(row(true, 1.), covered(5, 29));
+    let covered = |span: std::ops::Range<usize>, red: u8| (0..40).map(|x| if span.contains(&x) { red } else { 0 }).collect::<Vec<_>>();
+    assert_eq!(row(true, 1.), covered(5..29, 255));
     row(false, 2.);
-    assert_eq!(row(false, 2.5), covered(10, 24));
+    assert_eq!(row(false, 2.5), covered(10..24, 128));
 }
 
 fn clicked_link(page: &mut Page<'_>, surface: PageSurface, measure: &mut DesktopMeasurer, x: f64, y: f64) -> Option<String> {
