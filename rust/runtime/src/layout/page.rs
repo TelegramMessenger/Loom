@@ -171,6 +171,9 @@ pub trait TextHost {
     fn page_control(&mut self, _instance: u32, _width: f64, _: &Session<'_>) -> Option<Size> {
         None
     }
+    fn text_size_only(&self) -> bool {
+        false
+    }
     fn text_broke(&mut self, _: InstanceId) -> Option<bool> {
         None
     }
@@ -1990,6 +1993,10 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
                 reusable: false,
             }
         })
+    }
+
+    fn text_size_only(&self) -> bool {
+        self.host.text_size_only()
     }
 
     fn text_broke(&mut self, _: &Tree, e: u32) -> Option<bool> {
