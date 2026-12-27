@@ -172,7 +172,9 @@ public final class LoomAnimationTimeline {
         }
         running = Int(reply[3])
         let updates = Int(reply[0]), models = Int(reply[1])
-        shown.removeAll(keepingCapacity: true)
+        var batch: [LoomAnimationUpdate] = []
+        swap(&batch, &shown)
+        batch.removeAll(keepingCapacity: true)
         for entry in 0 ..< updates + models {
             let at = 5 + 2 * entry
             let layer = held[Int(reply[at] >> 8)]!
@@ -185,11 +187,12 @@ public final class LoomAnimationTimeline {
             let value = Double(bitPattern: reply[at + 1])
             if entry < updates {
                 layer.presentation[property] = value
-                shown.append(LoomAnimationUpdate(layer: layer, property: property, value: value))
+                batch.append(LoomAnimationUpdate(layer: layer, property: property, value: value))
             } else {
                 layer.model[property] = value
             }
         }
+        swap(&batch, &shown)
         var done: [(token: UInt64, finished: Bool)] = []
         for entry in 0 ..< Int(reply[2]) {
             let at = 5 + 2 * (updates + models + entry)
