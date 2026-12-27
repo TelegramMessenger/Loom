@@ -44,10 +44,9 @@ final class PortableTextEditorTests: XCTestCase {
 
     @discardableResult
     private func pointer(_ kind: LoomEventKind, at index: Int, clicks: Int = 1, moved: CGFloat = 0, modifiers: LoomModifierFlags = [], expecting result: EditorExpectation? = nil, file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        let caret = editor.caretRect(at: index), event = InputEventStub()
-        (event.eventKind, event.clickCount, event.eventWindow) = (kind, clicks, window)
-        event.eventModifiers = modifiers
-        event.locationInWindow = view.convert(CGPoint(x: caret.minX + moved, y: caret.midY), to: nil)
+        let caret = editor.caretRect(at: index)
+        let event = InputEventStub(kind, in: window, at: view.convert(CGPoint(x: caret.minX + moved, y: caret.midY), to: nil), modifiers: modifiers)
+        event.clickCount = clicks
         defer { result?.check(editor, file: file, line: line) }
         return window.send(event)
     }
