@@ -115,6 +115,25 @@ final class HostedLayerPlaybackTests: XCTestCase {
         XCTAssertEqual(player.changes, [false, true])
     }
 
+    func testCachedMountCandidatesRecheckElementVisibility() throws {
+        let player = Player()
+        let view = try view("""
+        state hidden = false
+        Media("one").frame(width: 40, height: 30).hidden(hidden)
+        """) { _ in player }
+        window.root.addSubview(view)
+        view.updateNow()
+        XCTAssertTrue(player.isPlayable)
+        player.changes.removeAll()
+
+        view.runtime.set("hidden", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(player.changes, [false])
+        view.runtime.set("hidden", .bool(false))
+        view.updateNow()
+        XCTAssertEqual(player.changes, [false, true])
+    }
+
     func testBackgroundOptInDoesNotBypassTheScrollClipOrThePlaybackSwitch() throws {
         let player = Player()
         player.playsInBackgroundWindow = true

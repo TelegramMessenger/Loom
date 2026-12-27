@@ -444,6 +444,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     weak var documentLayer: SimpleLayer?
     private(set) var slots: LoomNativeSlotRegistry?
     private var mountedHierarchy = (0, 0)
+    private var mountCandidatesHierarchy = (-1, -1)
+    private var mountCandidates: [Element] = []
     private(set) var mounted: [Element] = []
     var presentationRoutes: [ObjectIdentifier: LoomPresentationRoute] = [:]
     var housed: Set<ObjectIdentifier> = []
@@ -1242,7 +1244,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private func mountMedia() {
         guard committed, surface.session.lastUpdate > 0, slots != nil || hostedLayers != nil else { return }
-        mountedHierarchy = hierarchy
+        let currentHierarchy = hierarchy
+        mountedHierarchy = currentHierarchy
         let hasLayers = hostedLayers != nil, filter = hostedLayerFilter, hasSlots = slots != nil
         let hasKeyframes = hasSlots && runtime.document.uses(.keyframes)
         var live = mounted
@@ -1257,6 +1260,17 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             else if live[count] !== element { live[count] = element }
             count += 1
         }
+        if mountCandidatesHierarchy != currentHierarchy {
+            mountCandidates.removeAll(keepingCapacity: true)
+            func collect(_ element: Element) {
+                if element.kind == .media || kinds.contains(element.kind) || element.style.hasKeyframes {
+                    mountCandidates.append(element)
+                }
+                for child in element.children where element.hostsChosenAlternative(child) { collect(child) }
+            }
+            collect(runtime.root)
+            mountCandidatesHierarchy = currentHierarchy
+        }
         func visit(_ element: Element) {
             guard !element.style.hidden else { return }
             if hasKeyframes, element.style.hasKeyframes { keyframed.append(element) }
@@ -1265,15 +1279,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             } else if kinds.contains(element.kind) {
                 take(element)
             }
-            for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
         }
-        visit(runtime.root)
+        for element in mountCandidates { visit(element) }
         if let hostedLayers {
             mountHostedLayers(layers, factory: hostedLayers)
             if hasSlots, mountedLayers.count != layers.count {
                 layered = Set(mountedLayers.lazy.map { ObjectIdentifier($0.element) })
                 count = 0
-                visit(runtime.root)
+                layers.removeAll(keepingCapacity: true)
+                for element in mountCandidates { visit(element) }
             }
         }
         if count < live.count { live.removeLast(live.count - count) }
