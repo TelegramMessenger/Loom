@@ -24,6 +24,7 @@ use crate::layout::box_model::Size;
 use crate::layout::page::PageLayout;
 use crate::layout::style::{Align, flag};
 use crate::layout::tree::{Kind, NIL, bit};
+use loom_motion::transforms::Matrix;
 use crate::model::{Frame, TableRange};
 use std::sync::Arc;
 
@@ -316,6 +317,7 @@ struct Scope<'a> {
     clip: Frame,
     ink: Ink,
     chosen: Option<u32>,
+    cube: Option<u32>,
     origin: [f64; 2],
     shift: Option<&'a Shift>,
     stage: Option<Stage>,
@@ -687,6 +689,7 @@ impl PageLayout {
         }
         self.begin_naps(stage);
         self.tilts.begin();
+        self.cubes.begin();
         into.shown = shown;
         into.begin_wallpapers();
         into.swaps.begin();
@@ -715,7 +718,7 @@ impl PageLayout {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let transforms = !self.poses.is_empty() || !self.watched.is_empty()
                 || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty();
-            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], shift: None, stage, presenting: stage.is_some(), transforms };
+            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.0; 2], shift: None, stage, presenting: stage.is_some(), transforms };
             let root = self.root();
             Traversal::Layout(self).compose(root, &scope, grid, into);
             self.draw_outline(into);
@@ -938,7 +941,7 @@ impl PageLayout {
         self.dynamic_layer(e) || paint.background != Ink::NONE || paint.clips || paint.opacity < 1. || paint.border > 0.
             || paint.depth != 0. || self.posed(e, frame).is_some()
             || self.effects.get(&e).is_some_and(|fx| {
-                fx.shadow.is_some() || fx.gradient.is_some() || fx.glass.is_some() ||
+                fx.shadow.is_some() || fx.gradient.is_some() || fx.glass.is_some() || fx.cube.is_some() ||
                 fx.mask.is_some() || fx.mixing.is_some() || fx.blur > 0. ||
                 fx.motions.as_ref().is_some_and(|m| m.duration > 0. || m.color.is_some() || m.keyframes.is_some())
             })
@@ -1079,6 +1082,7 @@ impl PageLayout {
             clip: Frame { x: 0., y: 0., ..frame },
             ink: Ink::NONE,
             chosen: None,
+            cube: None,
             origin: [-frame.x, -frame.y],
             shift: None,
             stage: None,
@@ -1136,6 +1140,7 @@ impl PageLayout {
             clip: Frame { x: 0., y: 0., ..frame },
             ink: self.inherited_ink(source, NIL, Ink::NONE),
             chosen: None,
+            cube: None,
             origin: [-frame.x, -frame.y],
             shift: None,
             stage: None,
@@ -1153,7 +1158,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], shift: None, stage: None, presenting: display.presenting, transforms: true };
+            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.; 2], shift: None, stage: None, presenting: display.presenting, transforms: true };
             Traversal::Displayed(self).compose(self.root(), &scope, grid, into);
         }
         into.is_complete() && display.is_complete()
@@ -1230,7 +1235,7 @@ impl Traversal<'_> {
 
     #[inline(always)]
     fn follow(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
-        if self.may_nap(e) {
+        if scope.cube.is_none() && self.may_nap(e) {
             self.follow_mover(e, scope, grid, into);
         } else {
             self.compose(e, scope, grid, into);
@@ -1264,7 +1269,7 @@ impl Traversal<'_> {
             return;
         }
         let reach_clip = scope.reach(grid);
-        if (!scope.transforms || !self.entrances.affects_reach(e)) && !self.reaches_into(e, reach_clip, scope.origin)
+        if scope.cube.is_none() && (!scope.transforms || !self.entrances.affects_reach(e)) && !self.reaches_into(e, reach_clip, scope.origin)
             && !(empty(own) && !self.watched.is_empty() && self.watched.contains_key(&e))
         {
             if scope.stage.is_some() && self.may_stir(e) {
@@ -1279,6 +1284,7 @@ impl Traversal<'_> {
         let paint = &self.paints[e as usize];
         if matches!(self, Self::Layout(_))
             && !scope.is_shifted()
+            && (scope.cube.is_none() || kind.transparent())
             && !self.is_fractional(e)
             && (kind.transparent() || matches!(kind, Kind::HStack | Kind::VStack | Kind::ZStack | Kind::Spacer)
                 || leaf && matches!(kind, Kind::Text | Kind::Image))
@@ -1304,7 +1310,7 @@ impl Traversal<'_> {
                 let mut inner = Scope { ink, ..*scope };
                 if !kind.transparent() {
                     inner.origin = [frame.x, frame.y];
-                    inner.chosen = None;
+                    (inner.chosen, inner.cube) = (None, None);
                 }
                 into.depth += 1;
                 self.show_children(e, &inner, grid, into);
@@ -1416,6 +1422,7 @@ impl Traversal<'_> {
                 Kind::Fits => Some(self.layout.tree.chosen(e)),
                 _ => None,
             },
+            cube: None,
             origin: [content.x - offset.x - slide[0], content.y - offset.y - slide[1]],
             ..*scope
         };
@@ -1467,7 +1474,18 @@ impl Traversal<'_> {
                 Arc::make_mut(owned_effects.get_or_insert_with(|| Arc::clone(base))).stand_alone();
             }
         }
-        let unseen = paint.opacity <= UNSEEN;
+        let mut side = None;
+        if let Some(container) = scope.cube
+            && !transparent
+            && let Some(index) = self.cube_side(container, e)
+        {
+            let frame = shown.map_or(layer, |shown| shown.frame);
+            side = Some(self.cube_face(container, index, e, frame));
+            if let Some(Some(face)) = side {
+                paint.opacity = face.opacity;
+            }
+        }
+        let unseen = paint.opacity <= UNSEEN || side == Some(None);
         let transforms = scope.transforms && !is_alone;
         let entrance = if transforms { self.entrances.pose(e) } else { None };
         if let Some(p) = entrance {
@@ -1507,6 +1525,13 @@ impl Traversal<'_> {
                 height: (content.height + dh).max(0.),
             };
         }
+        if let Self::Layout(page) = self
+            && let Some(stage) = scope.stage
+            && let Some(cube) = page.effects.get(&e).and_then(|fx| fx.cube.as_deref())
+            && page.cubes.follow(e, cube, stage.time)
+        {
+            into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+        }
         let mut leaning = None;
         let tilt = if !transparent {
             owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
@@ -1538,9 +1563,9 @@ impl Traversal<'_> {
         }
         let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
         let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
-        if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
+        if !transparent && (paint.opacity <= UNSEEN || side == Some(None) || effects.is_some_and(|fx| fx.one_sided)) {
             if !unseen && entrance.is_some() && self.movers.lending {
-                let inner = Scope { origin: [frame.x, frame.y], ..*scope };
+                let inner = Scope { cube: None, origin: [frame.x, frame.y], ..*scope };
                 self.move_inside(e, &inner, &mut into.wake);
             }
             return;
@@ -1621,6 +1646,8 @@ impl Traversal<'_> {
         } else {
             pose
         };
+        let face = side.flatten();
+        let pose = if face.is_some() { None } else { pose };
         let pose = match entrance {
             Some(p) if p.scale != 1. || p.offset.x != 0. || p.offset.y != 0. => {
                 let scale = self.turned(e, Turn { scale: [p.scale; 2], ..Turn::STILL }, frame);
@@ -1633,7 +1660,10 @@ impl Traversal<'_> {
         let mirrored = self.layout.tree.n(e).has(bit::RTL);
         let unit = effects.and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(mirrored));
         let anchor = [frame.x + unit[0] * frame.width, frame.y + unit[1] * frame.height];
-        let own_matrix = effects.and_then(|fx| fx.matrix.as_deref());
+        let own_matrix = match &face {
+            Some(face) => face.matrix.as_ref(),
+            None => effects.and_then(|fx| fx.matrix.as_deref()),
+        };
         let pose = leaning.iter().filter(|m| is_flat_matrix(m)).fold(pose, |pose, matrix| {
             let flat = flat_around(matrix, anchor);
             Some(pose.map_or(flat, |pose| flat.then(pose)))
@@ -1649,7 +1679,9 @@ impl Traversal<'_> {
         }
         let is_moved = pose.is_some() || scope.is_shifted() || !transparent && self.is_fractional(e);
         let mut own_shift = is_moved.then(|| self.shift_within(e, kind, own, frame, pose, scope.shift, grid.backing.max(1.)));
-        for matrix in own_matrix.into_iter().chain(leaning.iter().filter(|m| !is_flat_matrix(m))) {
+        let own_anchor = if face.is_some() { [frame.x + frame.width / 2., frame.y + frame.height / 2.] } else { anchor };
+        let own_matrix = own_matrix.map(|matrix| (matrix, own_anchor));
+        for (matrix, anchor) in own_matrix.into_iter().chain(leaning.iter().filter(|m| !is_flat_matrix(m)).map(|m| (m, anchor))) {
             let index = pen.into.matrices.len() as u32;
             pen.into.matrices.push(*matrix);
             pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y]));
@@ -1815,6 +1847,7 @@ impl Traversal<'_> {
                     _ if transparent => scope.chosen,
                     _ => None,
                 },
+                cube: if transparent { scope.cube } else { None },
                 origin: if transparent { scope.origin } else { [content.x - offset.x - slide[0], content.y - offset.y - slide[1]] },
                 ..*scope
             };
@@ -1848,6 +1881,7 @@ impl Traversal<'_> {
             }
             let physics_cfg = effects.and_then(|fx| fx.physics.as_deref()).cloned();
             let glass_group = effects.and_then(|fx| fx.glass_group);
+            let turns_cube = effects.is_some_and(|fx| fx.cube.is_some());
             let has_physics = physics_cfg.is_some();
             let camera = effects.and_then(|fx| fx.camera.as_deref()).cloned();
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
@@ -1863,6 +1897,7 @@ impl Traversal<'_> {
                     _ if transparent => scope.chosen,
                     _ => None,
                 },
+                cube: if transparent { scope.cube } else { turns_cube.then_some(e) },
                 origin: if transparent { scope.origin } else { [content.x - offset.x - slide[0], content.y - offset.y - slide[1]] },
                 shift,
                 physics: physics_cfg.as_ref().map(|cfg| {
@@ -2208,6 +2243,52 @@ impl Traversal<'_> {
 }
 
 impl PageLayout {
+    fn cube_side(&self, container: u32, e: u32) -> Option<usize> {
+        fn find(page: &PageLayout, parent: u32, e: u32, before: &mut usize) -> bool {
+            for &child in page.layout.tree.children(parent) {
+                if *before > 1 {
+                    return false;
+                }
+                if page.layout.tree.n(child).kind.transparent() {
+                    if find(page, child, e, before) {
+                        return true;
+                    }
+                } else if child == e {
+                    return true;
+                } else {
+                    *before += 1;
+                }
+            }
+            false
+        }
+        let mut before = 0;
+        (find(self, container, e, &mut before) && before < 2).then_some(before)
+    }
+
+    pub(crate) fn resting_cube_side(&self, e: u32) -> Option<Option<Matrix>> {
+        let tree = &self.layout.tree;
+        if !self.effects.has_cubes() || tree.n(e).kind.transparent() {
+            return None;
+        }
+        let mut container = tree.n(e).parent;
+        while container != NIL && tree.n(container).kind.transparent() {
+            container = tree.n(container).parent;
+        }
+        let cube = self.effects.get(&container)?.cube.as_deref()?;
+        let index = self.cube_side(container, e)?;
+        let (own, size) = (tree.n(e).frame, tree.n(container).frame);
+        let offset = self.poses.get(&e).map_or([0.; 2], |pose| pose.offset);
+        let face = cube.rest(index, self.layer(e, own), offset, [size.width, size.height]);
+        Some(face.map(|face| face.matrix.unwrap_or(Matrix::IDENTITY)))
+    }
+
+    fn cube_face(&self, container: u32, index: usize, e: u32, frame: Frame) -> Option<super::cube::Face> {
+        let cube = self.effects.get(&container)?.cube.as_deref()?;
+        let size = self.layout.tree.n(container).frame;
+        let offset = self.poses.get(&e).map_or([0.; 2], |pose| pose.offset);
+        self.cubes.face(container, cube, index, frame, offset, [size.width, size.height])
+    }
+
     pub(crate) fn clips_children(&self, e: u32, kind: Kind) -> bool {
         self.clips_children_with(e, kind, self.effects.get(&e).map(Arc::as_ref))
     }

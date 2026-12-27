@@ -230,6 +230,7 @@ pub struct PageLayout {
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
     pub(crate) tilts: crate::display::pointer_tilt::Tilts,
+    pub(crate) cubes: crate::display::Cubes,
     pub(crate) step_scales: crate::display::StepScales,
     pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
@@ -314,6 +315,7 @@ impl Default for PageLayout {
             row_flights: Vec::new(),
             matching: Default::default(),
             tilts: Default::default(),
+            cubes: Default::default(),
             step_scales: Default::default(),
             counters: Default::default(),
             image_fades: Default::default(),
@@ -1364,6 +1366,7 @@ impl PageLayout {
             }
             self.movers.forget(e);
             self.tilts.forget(e);
+            self.cubes.forget(e);
             if has_row_flights {
                 self.row_flights.retain(|row| row.element() != e);
             }

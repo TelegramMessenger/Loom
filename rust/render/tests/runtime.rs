@@ -2712,6 +2712,41 @@ LOOM_FILL(copied) { return half4(1); }
 }
 
 #[test]
+fn a_cube_drawn_alone_keeps_its_turned_sides_and_a_side_drawn_alone_lies_flat() {
+    use loom_render::drawing::{Effect, Step};
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+ZStack(alignment: .topLeading) {
+    ZStack {
+        Rect().fill("#ff0000").frame(width: 20, height: 10).id("front")
+        Rect().fill("#0000ff").frame(width: 20, height: 10).id("next")
+    }.cube(["progress": 0.5, "direction": "right"]).id("cube").opacity(0.5).rotation(30)
+    MetalView("copied").frame(width: 8, height: 8)
+}.frame(width: 40, height: 60)
+
+shader copied """
+LOOM_FILL(copied) { return half4(1); }
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 40., height: 60. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let nodes = &snap.layout.layout.tree.nodes;
+    let consumer = nodes.iter().position(|node| node.frame.width == 8. && node.kids.count == 0).unwrap() as u32;
+    for (id, turned, filled) in [("cube", 2, 2), ("front", 0, 1), ("next", 0, 1)] {
+        let element = snap.layout.texture_source(consumer, id).unwrap();
+        let mut display = Display::default();
+        display.show_texture(snap.layout, element, Grid::default()).unwrap();
+        let steps = &display.drawing().unwrap().commands;
+        let count = |matches: fn(&Step) -> bool| steps.iter().filter(|command| matches(&command.step)).count();
+        let projected = count(|step| matches!(step, Step::Group { effect: Effect::Project { .. }, .. }));
+        assert_eq!((projected, count(|step| matches!(step, Step::Fill { .. }))), (turned, filled), "{id}");
+        assert_eq!(count(|step| matches!(step, Step::Group { effect: Effect::Opacity(_), .. })), turned, "{id}");
+    }
+}
+
+#[test]
 fn step_slider_draws_markers_and_off_tint() {
     use loom_render::step_fills::{Label, StepFills};
     use loom_runtime::page::{Page, Surface};

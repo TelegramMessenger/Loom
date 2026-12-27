@@ -1,0 +1,13 @@
+state progress = 0.0
+state settle = false
+state on = true
+state tapped = ""
+state sides = 3
+
+on turn(to) { settle = true; progress = to }
+
+ZStack {
+    for name in slice(["first", "second", "third"], 0, sides) key name {
+        Media(name).frame(width: name == "third" ? 20 : 200, height: 80).backface(false).onTap { tapped = name }
+    }
+}.frame(width: 200, height: 80).cube(on ? ["progress": progress, "direction": "right", "settle": settle] : nil)
