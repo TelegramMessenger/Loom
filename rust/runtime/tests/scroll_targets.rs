@@ -259,6 +259,19 @@ fn an_id_that_loses_or_changes_its_start_is_found() {
 }
 
 #[test]
+fn the_first_unrealized_row_with_a_canonically_equivalent_id_wins() {
+    let rows: &[(&str, &[&str])] = &[
+        ("other", &["1", "2"]),
+        ("e", &["1", "\u{301}2"]),
+        ("\u{e9}", &["2"]),
+    ];
+    for id in ["\u{e9}2", "e\u{301}2"] {
+        assert_eq!(far_row("id1", id, rows), Some(1));
+        assert_eq!(far_row("id1", id, &rows[2..]), Some(0));
+    }
+}
+
+#[test]
 fn rows_follow_a_spacing_that_changes_while_the_list_is_open() {
     let bytes = page("spacing");
     let viewport = Size { width: 300.0, height: 400.0 };

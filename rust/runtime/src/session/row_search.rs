@@ -1,6 +1,6 @@
 use super::*;
-use crate::document::Instruction;
-use std::collections::HashSet;
+use crate::{document::Instruction, hashing::WordHasher};
+use std::{collections::HashSet, hash::BuildHasherDefault};
 
 const ID: u16 = 48;
 const CONDITION: u16 = 38;
@@ -9,7 +9,7 @@ const TEMPLATE_DEPTH: usize = 128;
 
 struct Search<'t> {
     id: &'t str,
-    carriers: HashSet<u32>,
+    carriers: HashSet<u32, BuildHasherDefault<WordHasher>>,
     lets: HashMap<usize, Vec<PropertyValue>>,
     needed: HashSet<usize>,
     expressions: Vec<ExprId>,
@@ -214,7 +214,7 @@ impl Session<'_> {
         let result = self.with_turn(|turn| {
             let mut search = Search {
                 id: &id,
-                carriers: HashSet::new(),
+                carriers: HashSet::default(),
                 lets: HashMap::new(),
                 needed: HashSet::new(),
                 expressions: Vec::new(),
