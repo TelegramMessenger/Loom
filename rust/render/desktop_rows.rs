@@ -938,7 +938,7 @@ pub(super) fn shape<'a>(
             rows,
             &metrics,
             &bands,
-            *fixed,
+            fixed.unwrap_or(*height),
             measured.origin(request)[0],
             output,
         )?;
