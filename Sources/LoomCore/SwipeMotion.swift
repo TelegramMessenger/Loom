@@ -15,14 +15,14 @@ public struct LoomSwipeSpring {
     public var isAtRest: Bool { abs(value - target) < 0.001 && abs(velocity) < 0.01 }
 
     public mutating func snap(to value: Double) {
-        self.value = value
-        target = value
+        self.value = value.isFinite ? value : 0
+        target = self.value
         velocity = 0
     }
 
     public mutating func advance(by dt: Double) {
         guard dt > 0, dt.isFinite else { return }
-        if isAtRest { snap(to: target); return }
+        if isAtRest || !(abs(value - target) + abs(velocity) < .infinity) { snap(to: target); return }
         let motion = MetalGlassSpring(response: max(0.01, response), dampingFraction: max(0.01, damping)).evaluate(d0: value - target, v0: velocity, tau: dt)
         (value, velocity) = (target + motion.d, motion.v)
     }

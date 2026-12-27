@@ -80,15 +80,17 @@ impl Capture {
                 |window, app| {
                     text::install(window.text_system().clone());
                     effects = window.supports_backdrop_effects() && super::glass::is_allowed();
-                    let initial = Surface {
-                        effects,
-                        scale: window.scale_factor(),
-                        ..surface
-                    };
-                    result = presenter
-                        .borrow_mut()
-                        .update(initial, revision, input)
-                        .map(|_| ());
+                    if !cfg!(target_os = "macos") {
+                        let initial = Surface {
+                            effects,
+                            scale: window.scale_factor(),
+                            ..surface
+                        };
+                        result = presenter
+                            .borrow_mut()
+                            .update(initial, revision, input)
+                            .map(|_| ());
+                    }
                     app.new(|_| Page(presenter, background))
                 },
             )
@@ -136,6 +138,10 @@ impl Capture {
             return Ok(None);
         }
         self.expose().map(Some)
+    }
+
+    pub fn retried_media(&self) -> Vec<loom_render::runtime::DisplayLayer> {
+        self.presenter.borrow().retried_media.clone()
     }
 
     pub fn expose(&mut self) -> Result<image::RgbaImage, Error> {

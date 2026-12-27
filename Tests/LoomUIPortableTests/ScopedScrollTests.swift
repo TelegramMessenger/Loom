@@ -16,11 +16,7 @@ final class ScopedScrollTests: XCTestCase {
         return try element("list")
     }
 
-    private func element(_ id: String) throws -> Element {
-        var found = root.style.id == id ? root : nil
-        root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
-    }
+    private func element(_ id: String) throws -> Element { try XCTUnwrap(root.style.id == id ? root : root.descendant(id: id)) }
 
     private func scoped(_ scroll: Element, elsewhere: Element? = nil) -> LoomScopedScroll? {
         LoomScopedScroll(of: scroll, hasLayer: { $0.renderObject is Layer }, isScroll: { $0.renderObject is Scroll }, isHostedElsewhere: { $0 === elsewhere })

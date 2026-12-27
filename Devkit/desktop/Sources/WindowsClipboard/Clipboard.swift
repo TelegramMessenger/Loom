@@ -15,10 +15,11 @@ enum Format: Hashable {
     static let png = named("PNG")
     static let telegramText = named("TelegramTextPboardType")
     static let concealed = named("ExcludeClipboardContentFromMonitorProcessing")
-    private static let pictures: Set<Format> = [.bitmap, .bitmapV5, .png, named("JFIF"), named("image/jpeg"), named("image/tiff"), named("Portable Document Format")]
+    private static let pictures: Set<Format> = [.png, named("JFIF"), named("image/jpeg"), named("image/tiff"), named("Portable Document Format")]
 
     var limit: Int {
         if self == .url { return 128 << 10 }
+        if self == .bitmap || self == .bitmapV5 { return 128 << 20 }
         return Self.pictures.contains(self) ? 64 << 20 : 4 << 20
     }
 }

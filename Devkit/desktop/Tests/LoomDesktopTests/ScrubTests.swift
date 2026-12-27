@@ -29,11 +29,6 @@ final class ScrubTests: ScreenTestCase {
 
     private func bar(_ percent: Double, _ y: Double = 20) -> CGPoint { CGPoint(x: size.width * percent / 100, y: y) }
 
-    private func take() -> [String] {
-        defer { events = [] }
-        return events
-    }
-
     func testABarThatIsNotLiveChangesTheValueOnRelease() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": false])")
         screen.down(bar(25), button: 0, clicks: 1, modifiers: 0)

@@ -604,346 +604,103 @@ final class SignatureHelpPopover {
     }
 }
 
-final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    private typealias Row = LibraryBrowserState.Row
-
+final class LibraryBrowserView: NSView {
     var onInsert: ((LoomDocEntry, String?) -> Void)?
     var onClose: (() -> Void)?
 
-    private let titleLabel = NSTextField(labelWithString: "Library Browser")
-    private let countLabel = NSTextField(labelWithString: "")
-    private let closeButton = NSButton(title: "×", target: nil, action: nil)
-    private let searchField = NSSearchField()
-    private let filterControl = NSSegmentedControl()
-    private let table = NSTableView()
-    private let tableScroll = NSScrollView()
-    private let detailView = DocDetailView()
-    private let insertButton = NSButton(title: "Insert", target: nil, action: nil)
-    private let detailPane = NSView()
-    private let split = NSSplitView()
-
+    let host = LoomChromeHostView(source: EditorChromeDocuments.libraryBrowser)
     private var model = LibraryBrowserState()
-    private var rows: [Row] { model.rows }
-    private var didPlaceSplit = false
+    private var listed = (revision: -1, dark: false)
+    private var pendingSourceReload: DispatchWorkItem?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        build()
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        host.loomView.routesKeys = true
+        host.onEmit = { [weak self] name, args in self?.receive(name, args) }
+        addSubview(host)
+        show()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var isDark: Bool { effectiveAppearance.loomIsDark }
-
     @available(macOS 10.14, *)
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
+        show()
     }
 
-    private func applyAppearance() {
-        layer?.backgroundColor = EditorDesignPalette.sidebarBackground(dark: isDark).color.cgColor
+    private func show() {
+        let list = (revision: model.revision, dark: effectiveAppearance.loomIsDark)
+        for (name, value) in (list == listed ? [] : model.listValues(dark: list.dark)) + model.documentValues(dark: list.dark) { host.set(name, value) }
+        listed = list
+        host.flush()
     }
 
-    private func build() {
-        wantsLayer = true
-        applyAppearance()
-
-        titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-        countLabel.textColor = .secondaryLabelColor
-        closeButton.bezelStyle = .inline
-        closeButton.isBordered = false
-        closeButton.font = NSFont.systemFont(ofSize: 14, weight: .medium)
-        closeButton.target = self
-        closeButton.action = #selector(closePressed)
-        closeButton.toolTip = "Hide Library Browser"
-
-        let headerBar = NSStackView(views: [titleLabel, countLabel, NSView(), closeButton])
-        headerBar.orientation = .horizontal
-        headerBar.alignment = .centerY
-        headerBar.spacing = 6
-        headerBar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 4, right: 8)
-
-        searchField.placeholderString = "Search functions, prelude, stdlib, views, modifiers…"
-        searchField.controlSize = .small
-        searchField.delegate = self
-
-        filterControl.segmentCount = LibraryBrowserState.filterTabs.count
-        for (i, tab) in LibraryBrowserState.filterTabs.enumerated() {
-            filterControl.setLabel(tab.0, forSegment: i)
-        }
-        filterControl.selectedSegment = 0
-        filterControl.controlSize = .small
-        filterControl.segmentDistribution = .fillProportionally
-        filterControl.target = self
-        filterControl.action = #selector(filterChanged)
-
-        let col = NSTableColumn(identifier: .init("entry"))
-        col.width = 330
-        table.addTableColumn(col)
-        table.headerView = nil
-        table.intercellSpacing = .zero
-        table.backgroundColor = .clear
-        if #available(macOS 11.0, *) { table.style = .plain }
-        table.dataSource = self
-        table.delegate = self
-        table.target = self
-        table.doubleAction = #selector(insertPressed)
-
-        tableScroll.documentView = table
-        tableScroll.hasVerticalScroller = true
-        tableScroll.autohidesScrollers = true
-        tableScroll.drawsBackground = false
-        tableScroll.borderType = .noBorder
-
-        insertButton.bezelStyle = .rounded
-        insertButton.controlSize = .small
-        insertButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        insertButton.target = self
-        insertButton.action = #selector(insertPressed)
-        insertButton.isEnabled = false
-
-        let detailFooter = NSStackView(views: [NSView(), insertButton])
-        detailFooter.orientation = .horizontal
-        detailFooter.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
-        let detailSep = NSBox()
-        detailSep.boxType = .separator
-
-        for v in [detailView, detailSep, detailFooter] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            detailPane.addSubview(v)
-        }
-        pin(detailView, to: detailPane, .top, .leading, .trailing)
-        pin(detailSep, to: detailPane, .leading, .trailing)
-        pin(detailFooter, to: detailPane, .leading, .trailing, .bottom)
-        NSLayoutConstraint.activate([
-            detailView.bottomAnchor.constraint(equalTo: detailSep.topAnchor),
-            detailSep.bottomAnchor.constraint(equalTo: detailFooter.topAnchor),
-            detailFooter.heightAnchor.constraint(equalToConstant: 34),
-        ])
-
-        split.isVertical = false
-        split.dividerStyle = .thin
-        split.addArrangedSubview(tableScroll)
-        split.addArrangedSubview(detailPane)
-
-        let topSep = NSBox()
-        topSep.boxType = .separator
-
-        for v in [headerBar, searchField, filterControl, topSep, split] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
-        }
-        pin(headerBar, to: self, .top, .leading, .trailing)
-        pin(topSep, to: self, .leading, .trailing)
-        pin(split, to: self, .leading, .trailing, .bottom)
-        NSLayoutConstraint.activate([
-            headerBar.heightAnchor.constraint(equalToConstant: 30),
-            searchField.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 2),
-            searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            searchField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            searchField.heightAnchor.constraint(equalToConstant: 22),
-            filterControl.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
-            filterControl.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            filterControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            filterControl.heightAnchor.constraint(equalToConstant: 22),
-            topSep.topAnchor.constraint(equalTo: filterControl.bottomAnchor, constant: 6),
-            split.topAnchor.constraint(equalTo: topSep.bottomAnchor),
-            tableScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
-            detailPane.heightAnchor.constraint(greaterThanOrEqualToConstant: 180),
-        ])
-        split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
-        split.setHoldingPriority(.defaultLow + 1, forSubviewAt: 1)
-    }
-
-    override func layout() {
-        super.layout()
-        if !didPlaceSplit && split.bounds.height > 320 {
-            didPlaceSplit = true
-            split.setPosition((split.bounds.height * 0.50).rounded(), ofDividerAt: 0)
+    func receive(_ name: String, _ args: [Value]) {
+        let pending = pendingSourceReload != nil
+        if name == "query" || name == "filter" { cancelSourceReload() }
+        switch name {
+        case "insert": insertSelected()
+        case "close": onClose?()
+        default: if model.handle(name, args, sourcePending: pending) == .changed { show() }
         }
     }
 
     func update(source: String, data: LoomCompletionData, deferred: Bool = false) {
-        model.source = source
-        model.data = data
+        (model.source, model.data) = (source, data)
         cancelSourceReload()
-        if deferred {
-            let work = DispatchWorkItem { [weak self] in self?.reload() }
-            pendingSourceReload = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
-        } else {
-            reload()
-        }
+        guard deferred else { return reload() }
+        let work = DispatchWorkItem { [weak self] in self?.reload() }
+        pendingSourceReload = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
-
-    private var pendingSourceReload: DispatchWorkItem?
 
     func cancelSourceReload() {
         pendingSourceReload?.cancel()
         pendingSourceReload = nil
     }
 
-    private func refreshPendingSource() {
-        if pendingSourceReload != nil { reload() }
-    }
-
-    func setQuery(_ value: String) {
-        model.query = value
-        searchField.stringValue = value
-        reload()
-    }
-
-    func setFilter(_ value: LoomBrowserFilter) {
-        model.filter = value
-        if let tab = model.filterTab { filterControl.selectedSegment = tab }
-        reload()
+    private func reload() {
+        let pending = pendingSourceReload != nil
+        cancelSourceReload()
+        model.reload(searchChanged: false, sourcePending: pending, previousEntry: model.selected?.entry)
+        show()
     }
 
     @discardableResult
     func selectEntry(named name: String, kind: LoomDocEntry.Kind? = nil) -> Bool {
-        refreshPendingSource()
-        if select(model.findRow(named: name, kind: kind)) { return true }
-        guard model.clearSearch() else { return false }
-        searchField.stringValue = model.query
-        filterControl.selectedSegment = 0
-        reload()
-        return select(model.findRow(named: name, kind: kind))
-    }
-
-    private func select(_ row: Int?) -> Bool {
-        guard let row else { return false }
-        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        table.scrollRowToVisible(row)
-        refreshSelection()
+        if pendingSourceReload != nil { reload() }
+        func pick() -> Bool { model.select(row: model.findRow(named: name, kind: kind) ?? -1) }
+        if !pick() {
+            guard model.clearSearch() else { return false }
+            reload()
+            guard pick() else { return false }
+        }
+        show()
+        host.loomView.runtime.handle("showSelected")
+        host.flush()
         return true
     }
 
     var visibleEntryNames: [String] {
-        refreshPendingSource()
+        if pendingSourceReload != nil { reload() }
         return model.visibleEntryNames
     }
 
     var selectedEntry: LoomDocEntry? {
-        refreshPendingSource()
-        return activeEntry
-    }
-
-    private var activeEntry: LoomDocEntry? {
-        model.selection(at: table.selectedRow)?.entry
+        if pendingSourceReload != nil { reload() }
+        return model.selected?.entry
     }
 
     @discardableResult
     func insertSelected() -> Bool {
-        guard let requested = activeEntry else { return false }
-        refreshPendingSource()
-        guard let selected = model.insertion(requested: requested, selectedRow: table.selectedRow) else { return false }
+        guard let requested = model.selected?.entry else { return false }
+        if pendingSourceReload != nil { reload() }
+        guard let selected = model.insertion(requested: requested, selectedRow: model.selectedRow) else { return false }
         onInsert?(selected.entry, selected.missingImport)
         return true
-    }
-
-    private func reload(searchChanged: Bool = false) {
-        let sourcePending = pendingSourceReload != nil
-        cancelSourceReload()
-        let previousEntry = activeEntry
-        let result = model.reload(searchChanged: searchChanged, sourcePending: sourcePending, previousEntry: previousEntry)
-        if result.rowsChanged {
-            countLabel.stringValue = "\(result.total) items"
-            table.reloadData()
-        }
-        if let idx = result.selectedRow {
-            table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
-        }
-        refreshSelection()
-    }
-
-    private func refreshSelection() {
-        let selected = model.selection(at: table.selectedRow)
-        detailView.display(selected?.entry)
-        insertButton.isEnabled = selected != nil
-        insertButton.title = LibraryBrowserState.insertTitle(missingImport: selected?.missingImport)
-    }
-
-    @objc private func filterChanged() {
-        if model.selectFilter(tab: filterControl.selectedSegment) { reload() }
-    }
-
-    @objc private func insertPressed() {
-        _ = insertSelected()
-    }
-
-    @objc private func closePressed() {
-        onClose?()
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        model.query = searchField.stringValue
-        reload(searchChanged: true)
-    }
-
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-
-    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { rows[row].isHeader }
-
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { !rows[row].isHeader }
-
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        switch rows[row] {
-        case let .header(title, count, _, _):
-            let id = NSUserInterfaceItemIdentifier("browser.header")
-            let view = (tableView.makeView(withIdentifier: id, owner: nil) as? BrowserHeaderCell) ?? BrowserHeaderCell(identifier: id)
-            view.configure(title: title, count: count, badge: rows[row].badge)
-            return view
-        case let .entry(entry, _, _):
-            let id = NSUserInterfaceItemIdentifier("browser.entry")
-            let view = (tableView.makeView(withIdentifier: id, owner: nil) as? DocEntryCell) ?? DocEntryCell(identifier: id)
-            view.configure(EditorEntryRow(entry))
-            return view
-        }
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        refreshSelection()
-    }
-}
-
-private final class BrowserHeaderCell: NSTableCellView {
-    private let title = NSTextField(labelWithString: "")
-    private let badge = PillBadgeView()
-    private let count = NSTextField(labelWithString: "")
-
-    init(identifier: NSUserInterfaceItemIdentifier) {
-        super.init(frame: .zero)
-        self.identifier = identifier
-        title.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        title.textColor = .secondaryLabelColor
-        count.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        count.textColor = .tertiaryLabelColor
-        for v in [title, badge, count] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
-        }
-        NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            title.centerYAnchor.constraint(equalTo: centerYAnchor),
-            badge.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 6),
-            badge.centerYAnchor.constraint(equalTo: centerYAnchor),
-            badge.heightAnchor.constraint(equalToConstant: 14),
-            count.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            count.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    func configure(title text: String, count n: Int, badge library: DocDetail.Badge?) {
-        title.stringValue = text.uppercased()
-        count.stringValue = "\(n)"
-        if let library { badge.configure(library, style: .subtle) }
-        badge.isHidden = library == nil
     }
 }
 

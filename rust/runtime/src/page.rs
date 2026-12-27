@@ -213,6 +213,10 @@ impl<'doc> Page<'doc> {
         Ok(page)
     }
 
+    pub fn set_wallpaper(&mut self, wallpaper: crate::display::HostWallpaper, phase: i64) {
+        self.layout.set_wallpaper(wallpaper, phase);
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {
         if self.failed {
             return Err(Error::PageFault);
@@ -220,7 +224,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.slides.moving() || self.layout.is_moving() || self.layout.has_entrances() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.text_morphing() || self.slides.moving() || self.layout.is_moving() || self.layout.has_entrances() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -405,6 +409,7 @@ impl<'doc> Page<'doc> {
             }
             let before = self.session.revision();
             let changed = self.session.project(|session| {
+                interaction.view.reduces_motion = surface.reduces_motion;
                 let changes = interaction.view.step(
                     &mut interaction.controls,
                     &mut interaction.actions,
@@ -413,8 +418,9 @@ impl<'doc> Page<'doc> {
                     inputs,
                     tap,
                 )?;
-                let mut changed = before != session.revision();
+                let mut changed = interaction.view.row_dirty || before != session.revision();
                 for &change in changes {
+                    changed |= matches!(change, Change::Focus(_));
                     if let Change::RowSwipe(gesture) = change {
                         changed |= self.layout.track_row(gesture,session,host,surface.reduces_motion)?;
                     }
@@ -429,11 +435,17 @@ impl<'doc> Page<'doc> {
                 }
                 Ok(changed)
             })?;
-            if changed {
+            let field = interaction.controls.pending_field.take().and_then(|index| {
+                match inputs[index].event {
+                    crate::controls::batch::Input::Field(update) => Some(update),
+                    _ => None,
+                }
+            });
+            if changed || field.is_some() {
                 let captured = interaction
                     .controls
                     .capture_instances(self.session.instances());
-                self.present(surface, host, false)?;
+                self.present_with_field(surface, host, false, field)?;
                 if let Some(state) = self.interaction.as_mut() {
                     state
                         .controls
@@ -475,12 +487,15 @@ impl<'doc> Page<'doc> {
             .map(|state| state.controls.capture_instances(self.session.instances()));
         let prior = self.session.revision();
         self.session.step(events)?;
+        if surface.now > self.surface.now {
+            self.session.advance_scene(surface.now)?;
+        }
         self.pager_turns.clear();
         let mut changed = prior != self.session.revision()
             || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
             || self.slides.moving() && self.surface.now != surface.now
             || self.layout.is_moving()
-            || self.layout.has_entrances() && self.surface.now != surface.now
+            || (self.layout.has_entrances() || self.layout.text_morphing()) && self.surface.now != surface.now
             || Surface {
                 now: surface.now,
                 ..self.surface
@@ -509,6 +524,16 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
         environment_changed: bool,
+    ) -> Result<()> {
+        self.present_with_field(surface, host, environment_changed, None)
+    }
+
+    fn present_with_field(
+        &mut self,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        environment_changed: bool,
+        field: Option<crate::controls::field_display::FieldUpdate<'_>>,
     ) -> Result<()> {
         self.failed = true;
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
@@ -555,6 +580,9 @@ impl<'doc> Page<'doc> {
             reduces_motion: surface.reduces_motion,
             ..crate::display::Stage::at(surface.now)
         };
+        if let Some(state) = &mut self.interaction {
+            self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
+        }
         if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display) {
             self.display.append_field_labels(&self.layout, &self.session)?;
         }

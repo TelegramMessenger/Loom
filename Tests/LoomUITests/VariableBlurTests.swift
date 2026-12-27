@@ -12,11 +12,7 @@ final class VariableBlurTests: XCTestCase {
         return (view, window)
     }
 
-    private func layer(_ view: LoomView, id: String) throws -> LoomLayer {
-        var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found?.renderObject as? LoomLayer)
-    }
+    private func layer(_ view: LoomView, id: String) throws -> LoomLayer { try XCTUnwrap(view.runtime.root.descendant(id: id)?.renderObject as? LoomLayer) }
 
     private func alpha(_ image: CGImage, row: Int) -> CGFloat {
         var pixel = [UInt8](repeating: 0, count: 4)
@@ -105,11 +101,7 @@ final class GlassAncestorPressTests: XCTestCase {
         return runtime.root
     }
 
-    private func find(_ root: Element, _ id: String) -> Element? {
-        var found: Element?
-        root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found
-    }
+    private func find(_ root: Element, _ id: String) -> Element? { root.descendant(id: id) }
 
     func testFlaggedChildGlassTakesTheHitAreaPress() throws {
         let root = try root("""

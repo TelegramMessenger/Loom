@@ -55,13 +55,26 @@ pub(in crate::desktop) fn shape(
     shaped
 }
 
-pub(in crate::desktop) fn has_line(handle: u32, line: u32) -> bool {
+pub(in crate::desktop) fn line_clip(
+    handle: u32,
+    line: u32,
+) -> Result<Option<std::ops::Range<f32>>, crate::desktop::runtime_render::Error> {
+    use crate::desktop::runtime_render::Error;
     super::STATE.with_borrow(|state| {
-        state
-            .blocks
-            .get(&handle)
-            .is_some_and(|block| (line as usize) < block.lines.len())
+        let block = state.blocks.get(&handle).ok_or(Error::Resource)?;
+        match &block.source {
+            super::Storage::Piece(_, passes) => passes
+                .get(line as usize)
+                .map(|pass| pass.clip.clone())
+                .ok_or(Error::Resource),
+            _ if (line as usize) < block.lines.len() => Ok(None),
+            _ => Err(Error::Resource),
+        }
     })
+}
+
+pub(in crate::desktop) fn has_line(handle: u32, line: u32) -> bool {
+    line_clip(handle, line).is_ok()
 }
 
 #[derive(Default)]

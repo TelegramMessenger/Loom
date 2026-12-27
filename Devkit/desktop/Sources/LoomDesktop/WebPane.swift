@@ -117,7 +117,7 @@ extension WebPane: PaintedPane {
     func edit(_ change: PaneEdit) {
         switch change {
         case let .insert(text): page?.commit(text)
-        case let .paste(text): page?.insert(text)
+        case let .paste(text): page?.commit(text, as: "insert")
         case let .compose(text): page?.compose(text)
         }
     }

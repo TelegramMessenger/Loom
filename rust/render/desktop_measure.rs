@@ -40,6 +40,12 @@ impl DesktopMeasurer {
         }
     }
 
+    pub fn proof_image_size(name: &str, dark: bool) -> Option<Size> {
+        let mut pictures = resources::NamedPictures::default();
+        pictures.proof_appearance = Some(dark);
+        pictures.natural(name, None)
+    }
+
     pub fn proof(&mut self, dark: bool) {
         self.pictures.proof_appearance = Some(dark);
     }
@@ -170,6 +176,22 @@ impl TextHost for DesktopMeasurer {
             width: PLAIN + 4.,
             height: PLAIN + 4.,
         })
+    }
+
+    fn field_prompt(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        session: &Session<'_>,
+        props: &[EvaluatedProperty],
+    ) -> Option<TextAnswer> {
+        if session.instances().get(item.instance as usize)?.kind == loom_render::Kind::TokenField as u8 {
+            let face = resources::Face { family: ".SystemUIFont", size: 14., weight: 400., flags: 0, color: 255 };
+            let clusters = self.paragraphs.clusters(item.text, face, 0., true).ok()?;
+            let width = clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil();
+            return Some(TextAnswer { size: Size { width, height: 22. }, reusable: false });
+        }
+        Some(self.page_text(item, width, session, props, Value::Null))
     }
 
     fn page_text(

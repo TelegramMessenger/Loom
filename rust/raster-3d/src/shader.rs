@@ -30,6 +30,10 @@ pub(crate) struct Samples {
 }
 
 impl Samples {
+    fn index(&self, x: usize, y: usize) -> usize {
+        ((y >> self.shift) - self.top) * self.columns + ((x >> self.shift) - self.left)
+    }
+
     fn new(bounds: [usize; 4], costs: [f64; 5], shared_from: usize, shift: usize) -> Self {
         let [left, top, right, bottom] = bounds.map(|v| v >> shift);
         let columns = right - left + 1;
@@ -51,6 +55,25 @@ impl Samples {
 
 fn mix<const N: usize>([a, b, c]: [[f32; N]; 3], w: [f32; 3]) -> [f32; N] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * w[1] + (c[i] - a[i]) * w[2])
+}
+
+fn visit_quads(line: &[[u32; 4]], mut load: impl FnMut(usize, usize)) {
+    let mut brushes = [(0, 0); 8];
+    for (x, ids) in line.iter().enumerate() {
+        if *ids == [0; 4] {
+            continue;
+        }
+        for &id in ids {
+            let brush = &mut brushes[id as usize & 7];
+            if brush.0 == id && x < brush.1 {
+                continue;
+            }
+            *brush = (id, x + 4);
+            if id != 0 {
+                load(x, id as usize - 1);
+            }
+        }
+    }
 }
 
 impl Frame {
@@ -162,29 +185,45 @@ impl Frame {
     }
 
     pub(crate) fn prime_shaders(&self, owners: &[[u32; 4]], top: usize) {
-        if self.samples.is_empty() {
+        if !self.samples.iter().flatten().any(|s| s.shift > 0) {
             return;
         }
         for (row, line) in owners.chunks_exact(self.width).enumerate() {
             let y = top + row;
-            for (x, ids) in line.iter().enumerate() {
-                for (i, &id) in ids.iter().enumerate() {
-                    if id == 0 || i != 0 && ids[i - 1] == id {
+            visit_quads(line, |x, index| {
+                let t = &self.triangles[index];
+                let Some(samples) = &self.samples[t.surface as usize] else { return };
+                let k = samples.shift;
+                if k == 0 {
+                    return;
+                }
+                let center = |v: usize, limit: usize| (((v >> k) << k) + (1 << (k - 1))).min(limit - 1);
+                let cy = center(y, self.height);
+                for xx in x..(x + 4).min(self.width) {
+                    if xx != x && !line[xx].contains(&(index as u32 + 1)) {
                         continue;
                     }
-                    let index = id as usize - 1;
-                    let t = &self.triangles[index];
-                    let Some(samples) = &self.samples[t.surface as usize] else { continue };
-                    if samples.shift == 0 {
+                    let cx = center(xx, self.width);
+                    if !samples.shared {
+                        if cx == xx && cy == y {
+                            self.shader_color(index, t, xx, y);
+                        }
                         continue;
                     }
-                    let step = 1 << samples.shift;
-                    let center = |i: usize, limit: usize| (i / step * step + step / 2).min(limit - 1) == i;
-                    if center(x, self.width) && center(y, self.height) {
-                        self.shader_color(index, t, x, y);
+                    if samples.pixels[samples.index(xx, y)].get().is_some() {
+                        continue;
+                    }
+                    let middle = owners[(cy - top) * self.width + cx].iter().find_map(|&id| {
+                        let j = id.checked_sub(1)? as usize;
+                        (self.triangles[j].surface == t.surface).then_some(j)
+                    });
+                    if let Some(j) = middle {
+                        self.shader_color(j, &self.triangles[j], cx, cy);
+                    } else {
+                        self.shader_color(index, t, xx, y);
                     }
                 }
-            }
+            });
         }
     }
 
@@ -210,7 +249,7 @@ impl Frame {
             return Some(shade());
         }
         let owner = if samples.shared { 0 } else { self.shader_owner(index, t) };
-        let at = ((y >> k) - samples.top) * samples.columns + ((x >> k) - samples.left);
+        let at = samples.index(x, y);
         let &(saved, color) = samples.pixels[at].get_or_init(|| (owner, shade()));
         if owner == saved {
             return Some(color);
@@ -218,4 +257,18 @@ impl Frame {
         let mut edges = samples.edges.lock().unwrap_or_else(|e| e.into_inner());
         Some(*edges.entry((at, owner)).or_insert_with(shade))
     }
+}
+
+#[test]
+fn overlapping_quads_keep_the_first_visible_triangle_across_a_block_boundary() {
+    let line = [[0; 4], [2; 4], [2; 4], [2; 4], [1, 2, 3, 0], [2; 4]];
+    let mut seen = Vec::new();
+    visit_quads(&line, |x, index| {
+        for i in x..(x + 4).min(line.len()) {
+            if i == 4 && line[i].contains(&(index as u32 + 1)) {
+                seen.push(index);
+            }
+        }
+    });
+    assert_eq!(seen, [1, 0, 2]);
 }

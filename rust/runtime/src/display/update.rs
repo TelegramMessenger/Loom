@@ -78,9 +78,15 @@ impl Updates {
     }
 
     pub fn forget(&mut self, e: u32) {
-        self.left.remove(&e);
-        self.shifts.remove(&e);
-        self.slides.remove(&e);
+        if !self.left.is_empty() {
+            self.left.remove(&e);
+        }
+        if !self.shifts.is_empty() {
+            self.shifts.remove(&e);
+        }
+        if !self.slides.is_empty() {
+            self.slides.remove(&e);
+        }
     }
 
     pub fn slide(&self, e: u32) -> [f64; 2] {
@@ -247,6 +253,7 @@ impl PageLayout {
         let structural = (self.structural_animation > 0.0 && (is_structural || places.iter().any(grows)))
             .then(|| Update { curve: Curve::named("easeOut", self.structural_animation, 0.0), only_moves: true });
         let Some(update) = asked.or(structural) else { return };
+        self.entrances.update_duration = self.entrances.update_duration.max(update.curve.duration);
         for (e, old) in places {
             let node = self.layout.tree.n(e);
             if !self.layout.tree.is_live(e) || node.kind.transparent() || !self.was_shown(e) {

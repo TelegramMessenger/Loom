@@ -10,6 +10,15 @@ private final class SlowOutput: LoomAudioDevice {
     func pause() {}
 }
 
+struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state ^ (state >> 32)
+    }
+}
+
 final class AudioMixerTests: XCTestCase {
     private let mixer = LoomAudioMixer(offline: true)
     private lazy var engine = LoomAudioEngine(offline: true, driver: mixer)

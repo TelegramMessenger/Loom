@@ -40,6 +40,7 @@ pub mod popover;
 pub mod reorder;
 mod pose;
 pub mod reveal;
+mod row_press;
 pub mod scroll;
 pub mod search;
 pub mod secret;

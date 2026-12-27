@@ -4,7 +4,7 @@ This crate builds terrain and primitive meshes, simulates particles and updates 
 
 ## Comparing with Swift
 
-Run `cargo test --manifest-path rust/Cargo.toml --locked -p loom-terrain-particles --all-targets` from the Loom root. For a full comparison, build the Swift tests in Release and run `python3 rust/terrain-particles/compare.py --swift-products <products> --save <new-file>`. Use the directory containing the built modules and object files. Pass `--swift-module-map` if the build uses a different path for `Loom2DAtomics.modulemap`. The script can also use an existing Swift driver via `--swift`. Saving a verified reference requires a local file system that supports hard links. Cargo needs the workspace dependencies cached for offline builds.
+Run `cargo test --manifest-path rust/Cargo.toml --locked -p loom-terrain-particles --all-targets` from the Loom root. For a full comparison, build the Swift tests in Release and run `python3 rust/terrain-particles/compare.py --swift-products <products> --save <new-file>`. Use the directory containing the built modules and object files. The script can also use an existing Swift driver via `--swift`. Saving a verified reference requires a local file system that supports hard links. Cargo needs the workspace dependencies cached for offline builds.
 
 Run `python3 rust/terrain-particles/compare.py --replay <file>` to repeat the comparison without compiling Swift. Regenerate the reference when the Swift code, test cases, platform or math library changes. Both drivers must use the same domain selection. The comparison checks the order, lengths and bits of the fields. It has no floating-point tolerance.
 

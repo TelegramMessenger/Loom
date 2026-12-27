@@ -1,3 +1,5 @@
+mod exit_groups;
+pub use exit_groups::ExitGroups;
 use super::{Grid, Stage, motion::FRAME};
 use crate::{
     hashing::Map,
@@ -22,6 +24,7 @@ pub(crate) struct Entrances {
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
     time: f64,
+    pub(crate) update_duration: f64,
     active: Map<u32, Moving>,
 }
 
@@ -31,8 +34,16 @@ impl Entrances {
     }
 
     pub(crate) fn style(&mut self, e: u32, text: &str) {
+        if text.is_empty() {
+            if !self.styles.is_empty() {
+                self.styles.remove(&e);
+            }
+            return;
+        }
         if !matches!(text, "fade" | "opacity") && sides(text).1.is_none() {
-            self.styles.remove(&e);
+            if !self.styles.is_empty() {
+                self.styles.remove(&e);
+            }
         } else if self.styles.get(&e).is_none_or(|old| old.as_ref() != text) {
             self.styles.insert(e, text.into());
         }
@@ -48,18 +59,26 @@ impl Entrances {
         }
     }
 
-    pub(crate) fn inserted(&mut self, e: u32, text: &str) {
+    pub(crate) fn inserted(&mut self, e: u32, text: &str, animated_media: bool) {
         let side = sides(text).0;
-        if !side.is_empty() && side != "none" {
+        if (animated_media || !side.is_empty()) && side != "none" {
             self.pending.insert(e, side.into());
         }
     }
 
     pub(crate) fn forget(&mut self, e: u32) {
-        self.styles.remove(&e);
-        self.realized.remove(&e);
-        self.active.remove(&e);
-        self.pending.remove(&e);
+        if !self.styles.is_empty() {
+            self.styles.remove(&e);
+        }
+        if !self.realized.is_empty() {
+            self.realized.remove(&e);
+        }
+        if !self.active.is_empty() {
+            self.active.remove(&e);
+        }
+        if !self.pending.is_empty() {
+            self.pending.remove(&e);
+        }
     }
 
     pub(crate) fn pose(&self, e: u32) -> Option<Pose> {
@@ -79,6 +98,7 @@ impl PageLayout {
     pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
 
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
+        let duration = std::mem::take(&mut self.entrances.update_duration);
         self.entrances.edits.clear();
         self.entrances.paths.clear();
         let root = self.root();
@@ -96,7 +116,7 @@ impl PageLayout {
         for (e, text) in self.entrances.pending.drain() {
             let tree = &self.layout.tree;
             let node = tree.n(e);
-            if node.kind.transparent() {
+            if node.kind.transparent() || text.is_empty() && duration <= 0. {
                 continue;
             }
             let mut id = e;
@@ -124,7 +144,7 @@ impl PageLayout {
                 mirrored: node.has(bit::MIRRORED),
                 own: motions.and_then(|m| m.curve),
                 animation: motions.map_or(0., |m| m.duration),
-                update_duration: 0.,
+                update_duration: duration,
                 blur_limit: self.limits.blur,
             };
             let moving = Moving::entering(Side::read(&text, crate::number::parse_double), context, stage.time);

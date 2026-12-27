@@ -142,11 +142,7 @@ final class PatchedReadsTests: XCTestCase {
             }
         }
         """, state: ["rows": .list([.record(["id": .int(1), "size": .int(0), "title": .string("a")])])], trust: .app)
-        func shown() -> [String] {
-            var out: [String] = []
-            runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
-            return out
-        }
+        func shown() -> [String] { texts(runtime.root) }
         XCTAssertEqual(shown(), ["3", "70", "89 a"])
         _ = runtime.applyListOps("rows", [.patch(key: .int(1), fields: ["size": .int(10)], at: 0)])
         _ = runtime.flush()

@@ -183,7 +183,17 @@ impl<'a> PagePaint<'a> {
         } else {
             0
         });
-        shown.chain(flat.filter(|l| l.opacity > 0.).filter_map(move |layer| {
+        let mut flights = display.flight_groups().iter().peekable();
+        let mut hidden_until = 0;
+        shown.chain(flat.enumerate().filter_map(move |(index, layer)| {
+            while let Some(group) = flights.next_if(|group| group.start as usize <= index) {
+                if group.opacity <= 0.001 {
+                    hidden_until = hidden_until.max(group.start.saturating_add(group.count) as usize);
+                }
+            }
+            if index < hidden_until || layer.opacity <= 0. {
+                return None;
+            }
             self.visible_media_slot(layout, layer)
                 .transpose()
                 .map(|s| s.map(|slot| (*layer, slot)))

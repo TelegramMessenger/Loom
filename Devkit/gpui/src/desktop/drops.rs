@@ -29,6 +29,7 @@ thread_local! {
     static CARRY: Cell<Option<Carry>> = const { Cell::new(None) };
     static PICTURE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static INSIDE: Cell<bool> = const { Cell::new(false) };
+    static LANDS: Cell<bool> = const { Cell::new(false) };
 }
 
 #[derive(Default)]
@@ -89,9 +90,15 @@ pub fn reset() {
     INSIDE.set(false);
 }
 
+pub fn lands() -> bool {
+    LANDS.get()
+}
+
 fn change(kind: u32, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     if let Some(hooks) = HOOKS.get() {
+        LANDS.set(kind == DROPPED);
         (hooks.change)(kind, at.x.into(), at.y.into());
+        LANDS.set(false);
         settle(window, cx);
     }
 }

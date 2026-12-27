@@ -62,6 +62,52 @@ fn box_blur_is_the_rounded_mean_of_its_box() {
 }
 
 #[test]
+fn shapes_cover_the_share_of_64_points() {
+    let mut dice = Dice(11);
+    for turn in 0..400 {
+        let (width, height, even_odd) = (1 + dice.next(40), 1 + dice.next(30), turn % 2 == 1);
+        let (mut program, mut shapes) = (Vec::new(), Vec::new());
+        for _ in 0..1 + dice.next(3) {
+            let mut size = |most: usize| 0.3 + dice.next(most * 10) as f64 / 10.0;
+            let (x, y, across, down, corner) = (size(40), size(30), size(25), size(20), size(10));
+            let kind = dice.next(3);
+            let (cos, sin) = [(0.8, 0.6), (0.6, -0.8), (1.0, 0.0)][dice.next(if kind == 0 { 2 } else { 3 })];
+            let inverse = [cos, -sin, sin, cos, -(cos * x + sin * y), sin * x - cos * y];
+            let far: [f64; 2] = [cos * across + f64::abs(sin) * down, f64::abs(sin) * across + cos * down];
+            program.extend([cos, sin, -sin, cos, x, y]);
+            program.extend(inverse);
+            program.push(kind as f64);
+            program.extend((kind == 2).then_some(corner));
+            program.extend([-across, -down, across, down, 0.0, 0.0, across * 2.0, down * 2.0]);
+            program.extend([x - far[0], y - far[1], x + far[0], y + far[1]]);
+            shapes.push((kind, inverse, [across, down], corner.min(across).min(down)));
+        }
+        let holds = |x: f64, y: f64| {
+            let count = shapes.iter().filter(|(kind, [a, b, c, d, tx, ty], half, corner)| {
+                let point = [a * x + c * y + tx, b * x + d * y + ty];
+                let sum = |of: &dyn Fn(f64, f64) -> f64| of(point[0], half[0]) + of(point[1], half[1]);
+                match kind {
+                    0 => (0..2).all(|axis| (-half[axis]..half[axis]).contains(&point[axis])),
+                    1 => sum(&|at, half| (at / half) * (at / half)) <= 1.0,
+                    _ => {
+                        let is_in_box = (0..2).all(|axis| point[axis].abs() <= half[axis]);
+                        is_in_box && sum(&|at, half| (at.abs() - half + corner).max(0.0).powi(2)) <= corner * corner
+                    }
+                }
+            });
+            if even_odd { count.count() % 2 == 1 } else { count.count() > 0 }
+        };
+        let mut covered = vec![0.0; width * height];
+        coverage(&program, width, height, even_odd, &mut covered).unwrap();
+        for (index, part) in covered.into_iter().enumerate() {
+            let place = |at: usize, step: usize| at as f64 + (step as f64 + 0.5) / 8.0;
+            let hits = (0..64).filter(|step| holds(place(index % width, step % 8), place(index / width, step / 8)));
+            assert_eq!(part, hits.count() as f32 / 64.0, "turn {turn}, pixel {index} of {width}x{height}");
+        }
+    }
+}
+
+#[test]
 fn box_blur_leaves_the_space_between_rows() {
     let source = Dice(3).bytes(20 * 5);
     let mut pixels = source.clone();

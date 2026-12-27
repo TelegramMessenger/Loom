@@ -5,6 +5,13 @@ use crate::{
     stroke::{Stroke, StrokeOutlines, Trim},
 };
 
+impl BoxShape {
+    pub fn needs_contour(self) -> bool {
+        let limit = self.frame.width.min(self.frame.height) / 2. + 0.001;
+        self.radii.iter().any(|&r| f64::from(r) > limit)
+    }
+}
+
 pub fn fitted_corners(frame: Frame, values: [f64; 4], inset: f64, proportional: bool) -> [f64; 4] {
     let limit = frame.width.min(frame.height) / 2.;
     let mut corners = values.map(|r| (r - inset).max(0.));
@@ -89,42 +96,12 @@ fn normalize(pattern: &[f64], result: &mut Vec<f64>) -> bool {
 }
 
 pub fn contour(out: &mut Stroke, frame: Frame, radii: [f64; 4], arc: f64) {
-    let mut emit = |verb, values: &[f64]| {
+    let Frame { x, y, width, height } = frame;
+    let bounds = loom_vectors::geometry::Rect { x, y, width, height };
+    loom_vectors::geometry::contour(bounds, radii, arc, |verb, values| {
         out.verbs.push(verb);
         out.points.extend(values.iter().map(|v| *v as f32))
-    };
-    let (x, y) = (frame.x, frame.y);
-    let (right, bottom) = (x + frame.width, y + frame.height);
-    let [tl, tr, br, bl] = radii;
-    let k = 1. - arc;
-    emit(0, &[x + tl, y]);
-    emit(1, &[right - tr, y]);
-    if tr > 0. {
-        emit(3, &[right - tr * k, y, right, y + tr * k, right, y + tr]);
-    }
-    emit(1, &[right, bottom - br]);
-    if br > 0. {
-        emit(
-            3,
-            &[
-                right,
-                bottom - br * k,
-                right - br * k,
-                bottom,
-                right - br,
-                bottom,
-            ],
-        );
-    }
-    emit(1, &[x + bl, bottom]);
-    if bl > 0. {
-        emit(3, &[x + bl * k, bottom, x, bottom - bl * k, x, bottom - bl]);
-    }
-    emit(1, &[x, y + tl]);
-    if tl > 0. {
-        emit(3, &[x, y + tl * k, x + tl * k, y, x + tl, y]);
-    }
-    emit(4, &[]);
+    });
 }
 
 impl BorderDrawing {
@@ -364,4 +341,18 @@ impl BorderDrawing {
             ..Default::default()
         }
     }
+}
+
+#[test]
+fn asymmetric_corners_keep_the_short_edge_in_a_clip() {
+    let frame = Frame { x: 20., y: -1., width: 3., height: 38. };
+    let strip = |radius, proportional| BoxShape {
+        frame,
+        radii: fitted_corners(frame, [radius, 0., 0., radius], 0., proportional).map(|v| v as f32),
+        smooth: false,
+    };
+    assert!(strip(3., true).needs_contour());
+    assert!(!strip(3., false).needs_contour());
+    assert!(!strip(1.5009, true).needs_contour());
+    assert!(strip(1.5011, true).needs_contour());
 }

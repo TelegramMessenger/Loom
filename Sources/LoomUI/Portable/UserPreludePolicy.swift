@@ -16,6 +16,8 @@ extension LoomUserPrelude {
             self.modules = modules
             self.source = source
         }
+
+        var folder: String { sourceID.map { ($0 as NSString).deletingLastPathComponent + "/" } ?? "" }
     }
 
     public enum Status: Equatable {

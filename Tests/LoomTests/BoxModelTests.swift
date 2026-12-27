@@ -24,11 +24,7 @@ final class BoxModelTests: XCTestCase {
         return rt.root
     }
 
-    private func find(_ root: Element, _ id: String) -> Element {
-        var found: Element? = root.style.id == id ? root : nil
-        root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found!
-    }
+    private func find(_ root: Element, _ id: String) -> Element { (root.style.id == id ? root : root.descendant(id: id))! }
 
     func testCircleUsesItsHeightInAHorizontalScrollView() throws {
         let root = try layout("""

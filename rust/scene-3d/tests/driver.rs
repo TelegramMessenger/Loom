@@ -261,6 +261,8 @@ fn retained_mesh_draws_and_disappears() {
         Command::Surface(
             HERO,
             Some(Surface {
+                casts: true,
+                receives: true,
                 mesh: 3,
                 material: Material::Unlit,
                 shader: None,

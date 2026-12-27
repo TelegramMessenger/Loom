@@ -17,8 +17,9 @@ enum Form {
     Knob { diameter: f64, origin: Option<f64> },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Slider {
+    bar: Option<Box<super::linear_bar::Bar>>,
     form: Form,
     fraction: f64,
 }
@@ -33,7 +34,7 @@ impl Slider {
         let (mut value, mut low, mut high) = (0., 0., 1.);
         let (mut line, mut diameter, mut origin) = (None, None, None);
         let mut off = Input::Null;
-        let (mut vertical, mut linear) = (false, false);
+        let (mut vertical, mut linear) = (false, None);
         for p in props.iter().filter(|p| p.action.is_none()) {
             let v = input(values, p.value)?;
             let number = v.double().filter(|n| !n.is_nan());
@@ -44,7 +45,7 @@ impl Slider {
                 32 => high = number.unwrap_or(1.),
                 119 => line = finite(),
                 154 => off = v,
-                169 => linear = v != Input::Null,
+                169 => linear = (v != Input::Null).then_some(p.value),
                 188 => vertical = v.truthy(),
                 202 => diameter = finite().filter(|d| *d > 0.),
                 203 => origin = finite(),
@@ -65,8 +66,6 @@ impl Slider {
                 width: line.unwrap_or(4.).max(0.),
                 off: off.text().map_or(Ink::NONE, |s| theme.ink(s, false)),
             }
-        } else if linear && line.is_some() {
-            return Ok(None);
         } else if let Some(height) = line {
             Form::Line(height.max(0.))
         } else if let Some(diameter) = diameter {
@@ -77,20 +76,42 @@ impl Slider {
         } else {
             Form::Plain
         };
+        let bar = if let (Form::Line(_), Some(record)) = (form, linear) {
+            Some(Box::new(super::linear_bar::Bar::read(
+                values, record, theme,
+            )?))
+        } else {
+            None
+        };
         Ok(Some(Self {
+            bar,
             form,
             fraction: fraction(value),
         }))
     }
 
     pub(super) fn draw(
-        self,
-        bounds: Frame,
+        &self,
+        frame: Frame,
+        padding: crate::layout::box_model::Insets,
         grid: Grid,
         paint: &Paint,
         theme: &Theme,
         pen: &mut Pen<'_>,
     ) {
+        if let (Some(bar), Form::Line(height)) = (&self.bar, self.form) {
+            return bar.draw(
+                frame,
+                padding,
+                height,
+                self.fraction,
+                grid,
+                paint,
+                theme,
+                pen,
+            );
+        }
+        let bounds = super::list::inset(frame, padding);
         if let Form::Vertical { width, off } = self.form {
             let [track, fill, knob] = vertical(bounds, width, self.fraction, grid.backing);
             put(pen, track, theme.color(paint.background, "track"));
@@ -223,7 +244,7 @@ impl Slider {
     }
 }
 
-fn put(pen: &mut Pen<'_>, shell: Shell, color: Rgba) {
+pub(super) fn put(pen: &mut Pen<'_>, shell: Shell, color: Rgba) {
     if shell.frame.width > 0. && shell.frame.height > 0. {
         pen.put(Step::Fill { shell, color });
     }

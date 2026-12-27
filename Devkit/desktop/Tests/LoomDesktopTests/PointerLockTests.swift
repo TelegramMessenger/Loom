@@ -87,11 +87,6 @@ final class PointerLockTests: ScreenTestCase {
         XCTAssertNil(PointerLock.current)
     }
 
-    private func take() -> [String] {
-        defer { events = [] }
-        return events
-    }
-
     private func lock(_ source: String? = nil) throws -> Screen {
         let screen = try open(source ?? game)
         click(50, 50)

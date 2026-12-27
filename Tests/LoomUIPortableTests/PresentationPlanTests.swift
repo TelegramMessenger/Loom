@@ -23,11 +23,7 @@ final class PresentationPlanTests: XCTestCase {
         return runtime
     }
 
-    private func find(_ id: String, in runtime: LoomRuntime) throws -> Element {
-        var found = runtime.root.style.id == id ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
-    }
+    private func find(_ id: String, in runtime: LoomRuntime) throws -> Element { try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id)) }
 
     private func routes(_ hosts: [(element: Element, host: Host)], _ previous: [ObjectIdentifier: Route]) -> (routes: [ObjectIdentifier: Route], changed: [Route]) {
         LoomPresentationPlan.routes(hosts, previous: previous, shown: { ($0.element, $0.host) }, make: Route.init)

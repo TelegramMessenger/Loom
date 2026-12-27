@@ -31,10 +31,23 @@ struct BitmapInfo {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ca_bitmap_info(handle: u64, page: u64, element: u32) -> BitmapInfo {
+extern "C" fn loom_ca_bitmap_info(
+    handle: u64,
+    page: u64,
+    element: u32,
+    width: usize,
+    height: usize,
+) -> BitmapInfo {
     catch_unwind(|| {
-        let bitmap = crate::find::<loom_render::picture::PictureBitmap>(handle)?;
-        let [width, height] = bitmap.size();
+        let [width, height] = if handle == 0 {
+            if page == 0 || width == 0 || height == 0 {
+                return None;
+            }
+            loom_render::picture::PictureBitmap::byte_count([width, height]).ok()?;
+            [width, height]
+        } else {
+            crate::find::<loom_render::picture::PictureBitmap>(handle)?.size()
+        };
         let center = (page != 0)
             .then(|| {
                 crate::with_page_snapshot(page, |s| {
@@ -67,4 +80,12 @@ extern "C" fn loom_ca_path_fit(x: f64, y: f64, width: f64, height: f64, w: f64, 
     use loom_vectors::geometry::{Rect, Transform};
     let transform = Transform::fit(Rect { x, y, width, height }, w, h);
     Placement { scale: transform.a, x: transform.tx, y: transform.ty }
+}
+
+#[test]
+fn native_mask_requires_a_page_and_bounded_image() {
+    for (page, w, h) in [(0, 20, 20), (1, 0, 1), (1, 1, 0), (1, 8193, 1), (1, 1, usize::MAX)] {
+        let info = loom_ca_bitmap_info(0, page, 0, w, h);
+        assert_eq!((info.width, info.height), (0, 0));
+    }
 }

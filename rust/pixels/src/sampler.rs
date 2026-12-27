@@ -1,4 +1,5 @@
-use crate::grid::{Color, Image, Level, Quality, Spot, Taps, mixed, times, whole_pixel};
+use crate::blocks::{Colors, HALVES, LANES, Levels, colors, each, padded, spread};
+use crate::grid::{Image, Level, Quality, Spot, Spots, Taps, whole_pixel};
 use crate::number::{least, most};
 use crate::resample::{Band, Resampler};
 use crate::shape::{Bounds, Place};
@@ -17,7 +18,7 @@ enum Look<'a> {
     Points(Points<'a>),
 }
 
-struct Points<'a> {
+pub(crate) struct Points<'a> {
     pixels: Cow<'a, [u8]>,
     width: usize,
     height: usize,
@@ -87,8 +88,10 @@ impl<'a> Sampler<'a> {
             let rows = span((rect.max_y - shown[3]) / rect.height, (rect.max_y - shown[1]) / rect.height, height);
             points.origin = [columns.start as f64, rows.start as f64];
             let reduced = |columns: &[usize], rows: &[usize]| {
-                let columns = taps(columns, width, image.width, quality);
-                Resampler::new(image, columns, taps(rows, height, image.height, quality))
+                let across = taps(columns, width, image.width, quality);
+                let is_even = (columns, width, image.width) == (rows, height, image.height);
+                let down = if is_even { across.clone() } else { taps(rows, height, image.height, quality) };
+                Resampler::new(image, across, down)
             };
             if is_upright
                 && let Some(columns) = moved(&visible.0, &columns, |x| points.place(x, visible.1.start)[0])
@@ -108,48 +111,60 @@ impl<'a> Sampler<'a> {
         made(Look::Points(points))
     }
 
-    pub fn has_rows(&self) -> bool {
-        matches!(self.look, Look::Rows(_))
-    }
-
-    pub fn row<'b>(&self, band: &'b mut Band, columns: &Range<usize>, y: usize) -> Option<&'b [Level]> {
-        let Look::Rows(resampler) = &self.look else { return None };
-        Some(resampler.row(
-            band,
-            columns.start - self.columns.start..columns.end - self.columns.start,
-            y - self.rows.start,
-        ))
-    }
-
-    pub fn fill(&self, colors: &mut [Color], columns: &Range<usize>, y: usize, opacity: f32, coverage: &[f32]) {
+    pub fn effort(&self) -> usize {
         match &self.look {
-            Look::Rows(_) => {}
-            Look::Columns(points, spots) => {
-                let image = points.image();
-                let Some(row) = points.spot(points.place(columns.start, y)[1], image.height) else {
-                    return colors.fill([0.0; 4]);
-                };
-                let (upper, lower) = (image.row(row.first), image.row(row.second));
-                for (out, spot) in colors.iter_mut().zip(&spots[columns.start - self.columns.start..]) {
-                    *out = times(mixed(upper, lower, spot, row.blend), opacity);
-                }
-            }
-            Look::Points(points) => {
-                let image = points.image();
-                for ((out, x), &part) in colors.iter_mut().zip(columns.clone()).zip(coverage) {
-                    if part > 0.0 {
-                        let [x, y] = points.place(x, y);
-                        *out = match (points.spot(x, image.width), points.spot(y, image.height)) {
-                            (Some(x), Some(y)) => {
-                                times(mixed(image.row(y.first), image.row(y.second), &x, y.blend), opacity)
-                            }
-                            _ => [0.0; 4],
-                        };
-                    }
-                }
-            }
+            Look::Rows(resampler) if !resampler.is_summed() => 1,
+            _ => 8,
         }
     }
+
+    pub fn line<'b>(&'b self, band: &'b mut Band, y: usize) -> Line<'b> {
+        match &self.look {
+            Look::Rows(resampler) => Line::Levels(resampler.row(band, 0..self.columns.len(), y - self.rows.start)),
+            Look::Columns(points, spots) => {
+                let image = points.image();
+                match points.spot(points.place(self.columns.start, y)[1], image.height) {
+                    Some(row) => Line::Spots(image.row(row.first), image.row(row.second), spots, row.blend),
+                    None => Line::Clear,
+                }
+            }
+            Look::Points(points) => Line::Points(points, self.columns.start, y),
+        }
+    }
+}
+
+pub(crate) enum Line<'a> {
+    Clear,
+    Levels(&'a [Level]),
+    Spots(&'a [Level], &'a [Level], &'a [Spot], f32),
+    Points(&'a Points<'a>, usize, usize),
+}
+
+impl Line<'_> {
+    pub fn colors(&self, first: usize) -> Colors {
+        match *self {
+            Self::Clear => [0.0; LANES * 4],
+            Self::Levels(levels) => colors(&padded(&levels[first..])),
+            Self::Spots(upper, lower, spots, down) => {
+                let spots: [Spot; LANES] = padded(&spots[first..]);
+                let left = |row: &[Level]| spots.each_ref().map(|spot| row[spot.first]);
+                let right = |row: &[Level]| spots.each_ref().map(|spot| row[spot.second]);
+                let corners = [left(upper), right(upper), left(lower), right(lower)];
+                between(&corners, &spots.map(|spot| spot.blend), &[down; LANES])
+            }
+            Self::Points(points, left, y) => points.colors(left + first, y),
+        }
+    }
+}
+
+fn between(corners: &[Levels; 4], across: &[f32; LANES], down: &[f32; LANES]) -> Colors {
+    let [a, b, c, d] = corners.each_ref().map(colors);
+    let (across, down) = (spread(across), spread(down));
+    each(|index| {
+        let (right, lower) = (across[index], down[index]);
+        let upper = a[index] * (1.0 - right) + b[index] * right;
+        upper * (1.0 - lower) + (c[index] * (1.0 - right) + d[index] * right) * lower
+    })
 }
 
 impl Points<'_> {
@@ -167,6 +182,54 @@ impl Points<'_> {
         std::array::from_fn(|axis| {
             (point[axis] - self.base[axis]) / self.extent[axis] * self.size[axis] - self.origin[axis]
         })
+    }
+
+    fn colors(&self, first: usize, y: usize) -> Colors {
+        let (left, row) = (first as f64, y as f64 + 0.5);
+        let places: [[f64; LANES]; 2] = std::array::from_fn(|axis| {
+            let (across, down, origin) = match axis {
+                0 => (self.place.a, self.place.c * row, self.place.tx),
+                _ => (self.place.b, self.place.d * row, self.place.ty),
+            };
+            HALVES.map(|half| {
+                let point = across * (left + half) + down + origin;
+                (point - self.base[axis]) / self.extent[axis] * self.size[axis] - self.origin[axis]
+            })
+        });
+        if !places.as_flattened().iter().all(|place| place.abs() < 1e9) {
+            return self.colors_one_by_one(first, y);
+        }
+        let [x, y] =
+            [Spots::new(&places[0], self.width, self.is_nearest), Spots::new(&places[1], self.height, self.is_nearest)];
+        let pick = |x: &[i32; LANES], y: &[i32; LANES]| -> Levels {
+            std::array::from_fn(|index| {
+                let start = y[index] as usize * self.bytes_per_row + x[index] as usize * 4;
+                self.pixels[start..].first_chunk().copied().unwrap_or_default()
+            })
+        };
+        let corners = [
+            pick(&x.first, &y.first),
+            pick(&x.second, &y.first),
+            pick(&x.first, &y.second),
+            pick(&x.second, &y.second),
+        ];
+        between(&corners, &x.blend, &y.blend)
+    }
+
+    fn colors_one_by_one(&self, first: usize, y: usize) -> Colors {
+        let image = self.image();
+        let mut corners = [[[0; 4]; LANES]; 4];
+        let (mut across, mut down) = ([0.0; LANES], [0.0; LANES]);
+        for index in 0..LANES {
+            let [x, y] = self.place(first + index, y);
+            if let (Some(x), Some(y)) = (self.spot(x, image.width), self.spot(y, image.height)) {
+                let (upper, lower) = (image.row(y.first), image.row(y.second));
+                let levels = [upper[x.first], upper[x.second], lower[x.first], lower[x.second]];
+                corners.iter_mut().zip(levels).for_each(|(corner, level)| corner[index] = level);
+                (across[index], down[index]) = (x.blend, y.blend);
+            }
+        }
+        between(&corners, &across, &down)
     }
 
     fn spot(&self, at: f64, count: usize) -> Option<Spot> {

@@ -43,7 +43,7 @@ package struct LoomGlidePlan {
         let geometry = LoomScrollStretch.Track(furthest: maxY, length: clipHeight, start: bounceTop, end: bounceBottom).geometry
         let momentum = LoomScrollMomentum(
             initialOrigin: Double(anchor),
-            velocity: Double(v),
+            velocity: v.isFinite ? Double(v) : 0,
             documentHeight: geometry.documentHeight,
             clipHeight: geometry.clipHeight,
             constrainedMinOrigin: geometry.constrainedClipOriginY,
@@ -69,7 +69,7 @@ package struct LoomGlidePlan {
         upper = bounceBottom ? nil : high
         var duration = momentum.durationUntilStop
         if let hit = Self.stiffEdgeHit(momentum, lower: lower, upper: upper) { duration = min(duration, hit) }
-        finish = time + duration
+        finish = time + (duration.isFinite ? duration : 0)
         let edge = min(max(momentum.destinationOrigin, lower ?? -.infinity), upper ?? .infinity)
         rest = min(max(CGFloat(edge), 0), CGFloat(high))
         bounceTime = momentum.durationUntilRubberBand >= 0 ? time + momentum.durationUntilRubberBand : nil
@@ -147,7 +147,7 @@ package struct LoomGlidePlan {
     }
 
     package func samples(from start: TimeInterval, until limit: TimeInterval? = nil) -> (times: [TimeInterval], offsets: [CGFloat]) {
-        let done = max(min(finish, limit ?? finish), start)
+        let done = max(min(finish, limit ?? finish), start), last = done == .infinity ? start : done
         let half = frames.period / 2
         var index = frames.nearestIndex(to: start)
         var value = offset(at: frames.frame(index))
@@ -157,7 +157,7 @@ package struct LoomGlidePlan {
             index += 1
             let frame = frames.frame(index)
             let key = frame - half
-            guard key < done else { break }
+            guard key < last else { break }
             let y = offset(at: frame)
             guard y != value else { continue }
             value = y

@@ -31,6 +31,7 @@ pub struct LoomWindowPlace {
 #[derive(Clone, Copy, Default)]
 struct Start {
     place: Option<LoomWindowPlace>,
+    in_content: bool,
     buttons: Option<Point<Pixels>>,
     floats: bool,
 }
@@ -41,6 +42,12 @@ pub struct Screen {
     pub frame: Bounds<Pixels>,
     pub work: Bounds<Pixels>,
     pub offset: Point<Pixels>,
+}
+
+#[derive(Clone, Copy)]
+struct Area {
+    work: Bounds<Pixels>,
+    is_lent: bool,
 }
 
 #[derive(Default)]
@@ -56,10 +63,11 @@ thread_local! {
     static DISPLAY: Cell<Option<DisplayId>> = const { Cell::new(None) };
     static CHANGED: Cell<Option<extern "C" fn(LoomWindowPlace)>> = const { Cell::new(None) };
     static MOVED: Cell<Option<extern "C" fn(f32, f32)>> = const { Cell::new(None) };
-    static WORK_AREA: Cell<Option<extern "C" fn(u32, f32, f32)>> = const { Cell::new(None) };
+    static WORK_AREA: Cell<Option<extern "C" fn(u32, LoomWindowPlace)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
     static MOVES: RefCell<HashMap<u32, LoomWindowPlace>> = RefCell::default();
     static SCALES: RefCell<HashMap<u32, f32>> = RefCell::default();
+    static AREAS: RefCell<HashMap<u32, Area>> = RefCell::default();
     static LAST: Cell<Option<LoomWindowPlace>> = const { Cell::new(None) };
     static CORNER: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     static TURNING: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
@@ -125,11 +133,11 @@ fn covered(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> bool {
 
 fn settled(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Bounds<Pixels> {
     let Some(main) = screens.first() else { return frame };
-    if !reachable(frame, screens) {
-        return Bounds::centered_at(main.center(), frame.size.min(&main.size));
-    }
     let screen = most(frame, screens.iter().map(|screen| (screen, *screen))).unwrap_or(main);
     let size = frame.size.min(&screen.size);
+    if !reachable(frame, screens) {
+        return Bounds::centered_at(screen.center(), size);
+    }
     if size == frame.size || covered(frame, screens) {
         return frame;
     }
@@ -164,6 +172,26 @@ fn listed(cx: &App) -> Vec<Screen> {
         .map(|screen| Screen { id: screen.id(), frame: screen.bounds(), work: screen.visible_bounds(), offset: Point::default() }).collect()
 }
 
+fn work_area(id: u32) -> Option<Bounds<Pixels>> {
+    AREAS.with_borrow(|areas| areas.get(&id).map(|area| area.work))
+}
+
+fn asked_scale(id: u32) -> f32 {
+    SCALES.with_borrow(|scales| scales.get(&id).copied()).unwrap_or(1.)
+}
+
+fn scaled(frame: Bounds<Pixels>, scale: f32, work: Option<Bounds<Pixels>>) -> Bounds<Pixels> {
+    if scale == 1. {
+        return frame;
+    }
+    let middle = work.map(|work| work.center()).unwrap_or_default();
+    Bounds::new(middle + (frame.origin - middle) * scale, frame.size.map(|side| side * scale))
+}
+
+pub fn asked_extent(id: u32, width: f32, height: f32) -> Size<Pixels> {
+    extent(width, height).map(|side| side * asked_scale(id))
+}
+
 fn offset(window: &Window, cx: &App) -> Point<Pixels> {
     SCREENS.with_borrow(|screens| {
         if screens.is_empty() {
@@ -180,10 +208,10 @@ pub fn title_bar(id: u32, title: String) -> TitlebarOptions {
     TitlebarOptions { title: Some(title.into()), appears_transparent: buttons.is_some(), traffic_light_position: buttons }
 }
 
-fn anchored(frame: Bounds<Pixels>, parent: AnyWindowHandle, origin: Point<Pixels>) -> WindowKind {
+fn anchored(frame: Bounds<Pixels>, parent: AnyWindowHandle, origin: Point<Pixels>, scale: f32) -> WindowKind {
     WindowKind::AnchoredPopup(PopupOptions {
         parent,
-        anchor_rect: Bounds::new(frame.origin - origin, size(px(1.), px(1.))),
+        anchor_rect: Bounds::new((frame.origin - origin) / scale, size(px(1.), px(1.))),
         anchor: PopupAnchor::TopLeft,
         gravity: PopupGravity::BottomRight,
         constraint_adjustment: PopupConstraintAdjustment::empty(),
@@ -210,9 +238,14 @@ pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
     if wm::is_bare(id) {
         return Some((frame, WindowKind::Normal));
     }
-    let parent = panes::front(cx, |window| (window.window_handle(), corner(window), is_wayland(window)));
+    let work = work_area(panes::front_id());
+    if let Some(work) = work {
+        AREAS.with_borrow_mut(|areas| areas.insert(id, Area { work, is_lent: true }));
+    }
+    let frame = scaled(frame, asked_scale(id), work);
+    let parent = panes::front(cx, |window| (window.window_handle(), corner(window), window.content_scale(), is_wayland(window)));
     Some(match parent {
-        Some((parent, origin, true)) => (frame, anchored(frame, parent, origin)),
+        Some((parent, origin, scale, true)) => (frame, anchored(frame, parent, origin, scale)),
         _ => (frame, WindowKind::PopUp),
     })
 }
@@ -225,27 +258,51 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     let Some(mut frame) = place.frame() else {
         return (place.at(Bounds::centered(near, extent.max(&least), cx)), minimum, near);
     };
-    frame.size = frame.size.max(&least).max(&size(px(LEAST), px(LEAST)));
     let screens = listed(cx);
-    let mut frame = settled(frame, &screens.iter().map(|screen| screen.work).collect::<Vec<_>>());
+    let works: Vec<_> = screens.iter().map(|screen| screen.work).collect();
+    if start.in_content {
+        let work = most(frame, works.iter().map(|work| (*work, *work))).or_else(|| work_area(panes::front_id()));
+        if let Some(work) = work {
+            tell(id, work);
+        }
+        frame = scaled(frame, asked_scale(id), work);
+    }
+    frame.size = frame.size.max(&least).max(&size(px(LEAST), px(LEAST)));
+    let mut frame = settled(frame, &works);
     frame.size = frame.size.max(&least);
     let (frame, display) = located(frame, &screens);
     let display = display.filter(|_| cfg!(target_os = "windows"));
     (place.at(frame), minimum, display)
 }
 
-pub fn tell_work_area(id: u32, window: &Window, cx: &App) {
-    if let Some(told) = WORK_AREA.get()
-        && let Some(display) = window.display(cx)
-    {
-        let work = display.visible_bounds().size;
-        told(id, work.width.into(), work.height.into());
+fn tell(id: u32, work: Bounds<Pixels>) {
+    AREAS.with_borrow_mut(|areas| areas.insert(id, Area { work, is_lent: false }));
+    if let Some(told) = WORK_AREA.get() {
+        told(id, LoomWindowPlace::of(WindowBounds::Windowed(work)));
     }
 }
 
+pub fn tell_work_area(id: u32, window: &Window, cx: &App) {
+    if AREAS.with_borrow(|areas| areas.get(&id).is_some_and(|area| area.is_lent)) {
+        return;
+    }
+    let Some(display) = window.display(cx) else { return };
+    let listed = SCREENS.with_borrow(|screens| screens.iter().find(|screen| screen.id == display.id()).map(|screen| screen.work));
+    let mut work = listed.unwrap_or_else(|| display.visible_bounds());
+    if is_wayland(window) {
+        work.origin = corner(window);
+    }
+    tell(id, work);
+}
+
 pub fn scale(id: u32, window: &mut Window, cx: &mut App) {
-    let wanted = SCALES.with_borrow(|scales| scales.get(&id).copied()).unwrap_or(1.);
-    window.set_content_scale(wanted, cx);
+    window.set_content_scale(asked_scale(id), cx);
+}
+
+pub fn closed(id: u32) {
+    AREAS.with_borrow_mut(|areas| areas.remove(&id));
+    SCALES.with_borrow_mut(|scales| scales.remove(&id));
+    STARTS.with_borrow_mut(|starts| starts.remove(&id));
 }
 
 #[cfg(target_os = "linux")]
@@ -259,9 +316,13 @@ fn decoration(frame: Size<Pixels>, content: Size<Pixels>) -> Point<Pixels> {
     point(side, frame.height - content.height - side)
 }
 
+fn content(window: &Window) -> Size<Pixels> {
+    window.visual_viewport_bounds().size.map(|side| side * window.content_scale())
+}
+
 fn corner(window: &Window) -> Point<Pixels> {
     let frame = window.bounds();
-    frame.origin + decoration(frame.size, window.visual_viewport_bounds().size)
+    frame.origin + decoration(frame.size, content(window))
 }
 
 pub fn move_asked(cx: &mut App) {
@@ -271,8 +332,9 @@ pub fn move_asked(cx: &mut App) {
     }
     panes::each_open(cx, |id, window| {
         let Some(place) = moves.get(&id) else { return };
-        let Some(mut frame) = place.frame() else { return };
-        let (whole, content) = (window.bounds().size, window.visual_viewport_bounds().size);
+        let Some(frame) = place.frame() else { return };
+        let mut frame = scaled(frame, window.content_scale(), work_area(id));
+        let (whole, content) = (window.bounds().size, content(window));
         frame.origin = frame.origin - decoration(whole, content);
         frame.size = frame.size + whole - content;
         let (frame, display) = destination(frame);
@@ -293,7 +355,8 @@ pub fn report(window: &Window, cx: &App) {
         return;
     }
     let offset = offset(window, cx);
-    let corner = corner(window) - offset;
+    let corner = Bounds::new(corner(window) - offset, Size::default());
+    let corner = scaled(corner, 1. / window.content_scale(), work_area(panes::current())).origin;
     if let Some(moved) = MOVED.get()
         && CORNER.replace(Some(corner)) != Some(corner)
     {
@@ -311,6 +374,7 @@ pub fn report(window: &Window, cx: &App) {
 #[cfg(all(test, feature = "capture"))]
 pub fn forget() {
     SCREENS.take();
+    AREAS.take();
     DISPLAY.set(None);
     CHANGED.set(None);
     LAST.set(None);
@@ -346,7 +410,7 @@ pub fn loom_host_on_corner(moved: extern "C" fn(f32, f32)) {
 }
 
 #[ffi_export]
-pub fn loom_host_on_work_area(told: extern "C" fn(u32, f32, f32)) {
+pub fn loom_host_on_work_area(told: extern "C" fn(u32, LoomWindowPlace)) {
     WORK_AREA.set(Some(told));
 }
 
@@ -372,6 +436,7 @@ pub fn loom_host_reframe_window(id: u32, place: LoomWindowPlace) {
     } else {
         let state = STARTS.with_borrow(|starts| starts.get(&id)?.place).map_or(place.state, |start| start.state);
         loom_host_place_window(id, LoomWindowPlace { state, ..place });
+        STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().in_content = true);
     }
 }
 
@@ -438,6 +503,7 @@ mod tests {
             assert_eq!(settled(frame, &screens), bounds(300., 250., 400., 300.));
         }
         assert_eq!(settled(bounds(5000., 0., 3000., 300.), &screens), bounds(0., 250., 1000., 300.));
+        assert_eq!(settled(bounds(1100., -50., 900., 900.), &screens), bounds(1050., 0., 900., 800.));
         assert_eq!(settled(bounds(5000., 0., 300., 300.), &[]), bounds(5000., 0., 300., 300.));
     }
 
@@ -526,6 +592,9 @@ mod tests {
 
     #[test]
     fn a_window_opens_and_moves_to_the_middle_of_a_screen_of_another_scale() {
+        extern "C" fn told(id: u32, area: LoomWindowPlace) {
+            loom_host_scale_window(id, if area.x > 0. { 1.5 } else { 1. });
+        }
         TestAppContext::single().update(|cx| {
             let [main, side] = [DisplayId::new(1), DisplayId::new(2)];
             for shift in [1920., -960.] {
@@ -541,8 +610,16 @@ mod tests {
                 loom_host_place_window(90, LoomWindowPlace { x: 1960., y: 20., width: 2300., height: 1300., ..call });
                 let (window, _, _) = opening(90, extent(500., 400.), None, cx);
                 assert_eq!(window.get_bounds(), bounds(1920. + shift, 0., 1920., 1040.));
+                loom_host_on_work_area(told);
+                loom_host_scale_window(90, 1.1);
+                loom_host_place_window(90, call);
+                assert_eq!(opening(90, extent(500., 400.), None, cx).0.get_bounds(), there);
+                loom_host_reframe_window(90, call);
+                assert_eq!(opening(90, extent(500., 400.), None, cx).0.get_bounds(), bounds(2340. + shift, 175., 1080., 750.));
+                closed(90);
             }
             SCREENS.take();
+            WORK_AREA.set(None);
         });
     }
 
@@ -635,7 +712,7 @@ mod tests {
     fn a_floating_window_is_anchored_to_its_parent() {
         let mut cx = TestAppContext::single();
         let window = cx.add_window(|_, _| gpui::Empty);
-        let WindowKind::AnchoredPopup(options) = anchored(bounds(130., 70., 60., 24.), window.into(), point(px(100.), px(50.))) else { panic!("not anchored") };
+        let WindowKind::AnchoredPopup(options) = anchored(bounds(145., 80., 90., 36.), window.into(), point(px(100.), px(50.)), 1.5) else { panic!("not anchored") };
         assert_eq!(options.anchor_rect.origin, point(px(30.), px(20.)));
         assert!(!options.grab);
     }
@@ -665,9 +742,10 @@ mod tests {
                         window_bounds: Some(WindowBounds::Windowed(bounds(60., 60., 500., 400.))), titlebar, show: false, focus: false, ..Default::default()
                     };
                     let Ok(window) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, |_| gpui::Empty)).await else { continue };
-                    let _ = window.update(cx, |_, window, _| {
+                    let _ = window.update(cx, |_, window, cx| {
                         let Ok(RawWindowHandle::Win32(handle)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) else { return };
                         let (mut real, scale) = (None, window.scale_factor());
+                        window.set_content_scale(1.5, cx);
                         let _ = EnumThreadWindows(GetCurrentThreadId(), |found| {
                             if found.ptr() as isize == handle.hwnd.get() {
                                 real = found.ClientToScreen(POINT::with(0, 0)).ok().map(|real| point(px(real.x as f32 / scale), px(real.y as f32 / scale)));

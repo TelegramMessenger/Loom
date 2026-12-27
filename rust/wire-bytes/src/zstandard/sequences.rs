@@ -1,7 +1,9 @@
 use super::states::{LENGTHS, MATCHES, OFFSETS, States};
 use super::{bits_at, bits_before_marker, low, take_bits};
-use crate::copy::{OVERRUN, repeat};
+use crate::copy::repeat;
 use std::borrow::Cow;
+
+const SHORT: usize = 16;
 
 #[derive(Default)]
 pub struct Tables {
@@ -32,6 +34,12 @@ impl Recent {
         };
         self.0[0]
     }
+}
+
+#[cold]
+#[inline(never)]
+fn copy_long(output: &mut [u8], literals: &[u8]) {
+    output.copy_from_slice(literals);
 }
 
 impl Tables {
@@ -87,37 +95,44 @@ impl Tables {
         let lengths = self.lengths.as_deref()?;
         let offsets = self.offsets.as_deref()?;
         let matches = self.matches.as_deref()?;
+        let (length_steps, offset_steps, match_steps) = (
+            lengths.steps.as_slice(),
+            offsets.steps.as_slice(),
+            matches.steps.as_slice(),
+        );
         let mut left = bits_before_marker(stream)?;
-        let mut length_step = lengths.steps[take_bits(stream, &mut left, lengths.log)?];
-        let mut offset_step = offsets.steps[take_bits(stream, &mut left, offsets.log)?];
-        let mut match_step = matches.steps[take_bits(stream, &mut left, matches.log)?];
+        let mut length_step = length_steps[take_bits(stream, &mut left, lengths.log)?];
+        let mut offset_step = offset_steps[take_bits(stream, &mut left, offsets.log)?];
+        let mut match_step = match_steps[take_bits(stream, &mut left, matches.log)?];
         for remaining in (0..count).rev() {
-            left = left.checked_sub(usize::from(offset_step.extra_bits + match_step.extra_bits))?;
+            left = left.checked_sub(usize::from(
+                offset_step.extra_bits() + match_step.extra_bits(),
+            ))?;
             let word = bits_at(stream, left);
-            let matched = match_step.base as usize + low(word, match_step.extra_bits);
-            let code = offset_step.base as usize
-                + low(word >> match_step.extra_bits, offset_step.extra_bits);
-            let mut length = length_step.base as usize;
+            let matched = match_step.base() + low(word, match_step.extra_bits());
+            let code =
+                offset_step.base() + low(word >> match_step.extra_bits(), offset_step.extra_bits());
+            let mut length = length_step.base();
             if remaining > 0 {
                 left = left.checked_sub(usize::from(
-                    length_step.extra_bits
-                        + length_step.next_bits
-                        + match_step.next_bits
-                        + offset_step.next_bits,
+                    length_step.extra_bits()
+                        + length_step.next_bits()
+                        + match_step.next_bits()
+                        + offset_step.next_bits(),
                 ))?;
                 let mut word = bits_at(stream, left);
-                let next_offset = usize::from(offset_step.next) + low(word, offset_step.next_bits);
-                word >>= offset_step.next_bits;
-                let next_match = usize::from(match_step.next) + low(word, match_step.next_bits);
-                word >>= match_step.next_bits;
-                let next_length = usize::from(length_step.next) + low(word, length_step.next_bits);
-                word >>= length_step.next_bits;
-                length += low(word, length_step.extra_bits);
-                offset_step = offsets.steps[next_offset];
-                match_step = matches.steps[next_match];
-                length_step = lengths.steps[next_length];
+                let next_offset = offset_step.next() + low(word, offset_step.next_bits());
+                word >>= offset_step.next_bits();
+                let next_match = match_step.next() + low(word, match_step.next_bits());
+                word >>= match_step.next_bits();
+                let next_length = length_step.next() + low(word, length_step.next_bits());
+                word >>= length_step.next_bits();
+                length += low(word, length_step.extra_bits());
+                offset_step = offset_steps[next_offset];
+                match_step = match_steps[next_match];
+                length_step = length_steps[next_length];
             } else {
-                length += take_bits(stream, &mut left, length_step.extra_bits)?;
+                length += take_bits(stream, &mut left, length_step.extra_bits())?;
             }
             let offset = self.recent.offset(code, length > 0);
             if length > literals.len()
@@ -127,11 +142,11 @@ impl Tables {
             {
                 return None;
             }
-            match literals.first_chunk::<OVERRUN>() {
-                Some(chunk) if length <= OVERRUN => {
-                    output[target..target + OVERRUN].copy_from_slice(chunk);
+            match literals.first_chunk::<SHORT>() {
+                Some(chunk) if length <= SHORT => {
+                    output[target..target + SHORT].copy_from_slice(chunk);
                 }
-                _ => output[target..target + length].copy_from_slice(&literals[..length]),
+                _ => copy_long(&mut output[target..target + length], &literals[..length]),
             }
             *literals = &literals[length..];
             target += length;

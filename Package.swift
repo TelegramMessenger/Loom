@@ -63,7 +63,7 @@ let package = Package(
         .target(name: "LoomPortableSIMD"),
         .target(name: "LoomSIMD", dependencies: ["LoomPortableSIMD"]),
         .target(name: "LoomGeometry"),
-        .target(name: "LoomCoreAnimation", dependencies: ["LoomGeometry"]),
+        .target(name: "LoomCoreAnimation", dependencies: ["LoomGeometry", "CLoomBridge", "LoomBridge"]),
         .target(name: "LoomCoreAnimationCA", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry"]),
         .target(name: "LoomAtomic"),
         .target(name: "LoomGame", dependencies: ["CLoomBridge", "LoomBridge", "LoomSIMD"]),
@@ -76,24 +76,22 @@ let package = Package(
         .plugin(name: "LoomPlans", capability: .buildTool(), dependencies: ["loom-plans"]),
         .target(name: "LoomLayoutPlans", dependencies: ["LoomCore"], exclude: ["Plans"], plugins: [.plugin(name: "LoomPlans")]),
         .target(name: "LoomGlassHosting", dependencies: ["LoomGeometry"]),
-        .target(name: "CLoomMacDisplay", cSettings: [.define("DEBUG", .when(configuration: .debug))], linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreImage"), .unsafeFlags(["_loom_ca_open", "_loom_ca_present", "_loom_bridge_free"].flatMap { ["-Xlinker", "-U", "-Xlinker", $0] })]),
+        .target(name: "CLoomMacDisplay", cSettings: [.define("DEBUG", .when(configuration: .debug))], linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreImage"), .unsafeFlags(["_loom_ca_open", "_loom_ca_present", "_loom_ca_bitmap_info", "_loom_ca_path_fit", "_loom_picture_read", "_loom_bridge_free", "_loom_bridge_read", "_loom_page_open_hosted", "_loom_page_answer", "_loom_page_element", "_loom_page_motion", "_loom_page_advance"].flatMap { ["-Xlinker", "-U", "-Xlinker", $0] })]),
         .target(name: "LoomUI", dependencies: [.target(name: "CLoomMacDisplay", condition: .when(platforms: [.macOS])), "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomGlassHosting", "LoomSIMD", "LoomCore", "LoomAtomic", "LoomNavigation", "LoomGeometry", "LoomLayoutPlans", "LoomWireBytes", "CLoomBridge", "LoomBridge"], exclude: ["Renderer"], resources: [.process("Shaders")], swiftSettings: benchSettings),
         .target(name: "CLoomHost", path: "Devkit/desktop/Sources/CLoomHost", cSettings: demoOnAndroid ? [.define("LOOM_ANDROID_DEMO")] : []),
         .target(name: "LoomRenderer", dependencies: rendererDependencies, path: "Sources/LoomUI/Renderer", swiftSettings: rendererSettings),
         .target(name: "LoomNavigation", dependencies: ["LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomGeometry", "LoomLayoutPlans"]),
-        .target(name: "Loom2DAtomics"),
-        .target(name: "LoomWorkers", dependencies: ["Loom2DAtomics"]),
         .target(name: "LoomDeformables", dependencies: ["CLoomBridge", "LoomBridge", "LoomSIMD"]),
-        .target(name: "Loom2D", dependencies: ["LoomSIMD", "LoomCore", "LoomUI", "LoomWorkers", "LoomDeformables", "LoomGame"]),
+        .target(name: "Loom2D", dependencies: ["CLoomBridge", "LoomBridge", "LoomSIMD", "LoomCore", "LoomUI", "LoomDeformables", "LoomGame"]),
         .target(name: "LoomWireBytes", dependencies: ["CLoomBridge", "LoomBridge"]),
         .target(name: "LoomSpelling"),
-        .systemLibrary(name: "CLoomBridge", path: "rust/bridge/include"),
+        .target(name: "CLoomBridge", path: "rust/bridge/include", sources: ["headers.c"], publicHeadersPath: "."),
         .plugin(name: "LoomRustLibrary", capability: .buildTool()),
         .target(name: "LoomBridge", dependencies: ["CLoomBridge"], linkerSettings: programLink, plugins: portableOnly ? [] : ["LoomRustLibrary"]),
-        .target(name: "LoomAssetWire", dependencies: ["LoomWireBytes"]),
+        .target(name: "LoomAssetWire", dependencies: ["CLoomBridge", "LoomBridge", "LoomWireBytes"]),
         .target(name: "LoomAssetClient", dependencies: ["LoomAssetWire", "LoomCore"]),
         .target(name: "LoomServiceSandbox", linkerSettings: [.linkedFramework("Security")]),
-        .target(name: "LoomAssetCore", dependencies: ["LoomAssetWire", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),
+        .target(name: "LoomAssetCore", dependencies: ["CLoomBridge", "LoomAssetWire", "LoomBridge", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),
         .target(name: "LoomAssetServer", dependencies: ["LoomAssetCore", "LoomAssetWire", "LoomServiceSandbox"]),
         .target(name: "LoomCMSVerifierServer", dependencies: ["LoomAssetWire", "LoomServiceSandbox", "LoomWireBytes"]),
         .target(name: "LoomModelPayload", dependencies: ["LoomSIMD", "LoomWireBytes"]),
@@ -143,9 +141,9 @@ let package = Package(
 
 if portableOnly {
     #if os(Linux) || os(Windows)
-    let platformTargets: Set<String> = ["LoomAssetWire", "LoomAssetCore", "LoomAssetClient", "Loom2DAtomics", "LoomWorkers", "Loom3DPhysics", "Loom3DPhysicsTests", "LoomDeformables", "Loom2DPortableTests"]
+    let platformTargets: Set<String> = ["LoomAssetWire", "LoomAssetCore", "LoomAssetClient", "Loom3DPhysics", "Loom3DPhysicsTests", "LoomDeformables", "Loom2DPortableTests"]
     #else
-    let platformTargets = Set(["LoomAssetWire", "LoomAssetCore", "LoomAssetClient", "Loom2DAtomics", "LoomWorkers", "Loom3DPhysics"]).union(onAndroid ? [] : ["LoomBenchSupport"])
+    let platformTargets = Set(["LoomAssetWire", "LoomAssetCore", "LoomAssetClient", "Loom3DPhysics"]).union(onAndroid ? [] : ["LoomBenchSupport"])
     #endif
     let toolCounters: [Target.Dependency] = platformTargets.contains("LoomBenchSupport") ? ["LoomBenchSupport"] : []
     let portableTargets = platformTargets.union(["LoomDeformables", "LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomGameTests", "LoomWireBytes", "LoomSpelling", "LoomSpellingTests", "CLoomBridge", "LoomRustLibrary", "LoomBridge", "LoomBridgeTests", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomGLTFTests", "LoomTiledImport", "LoomAsepriteImport", "LoomAsepriteImportTests", "LoomCore", "LoomCompiler", "LoomBenchScenes", "loom-plans", "LoomPlans", "LoomLayoutPlans"])
@@ -166,7 +164,7 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.targets.append(.testTarget(name: "LoomFuzzTests", dependencies: ["LoomFuzz", "LoomCompiler", "LoomCore"]))
     package.targets.append(.target(name: "LoomNavigation", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry", "LoomLayoutPlans"], path: "Sources/LoomNavigation/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
     package.products.append(.library(name: "LoomNavigation", targets: ["LoomNavigation"]))
-    package.targets.append(.target(name: "Loom2D", dependencies: ["LoomSIMD", "LoomWorkers", "LoomDeformables", "LoomGame", "LoomCore", "LoomUI"], path: "Sources/Loom2D/Portable"))
+    package.targets.append(.target(name: "Loom2D", dependencies: ["CLoomBridge", "LoomBridge", "LoomSIMD", "LoomDeformables", "LoomGame", "LoomCore", "LoomUI"], path: "Sources/Loom2D/Portable"))
     package.products.append(.library(name: "Loom2D", targets: ["Loom2D"]))
     package.targets.append(.target(name: "CLoomHost", path: "Devkit/desktop/Sources/CLoomHost", cSettings: demoOnAndroid ? [.define("LOOM_ANDROID_DEMO")] : []))
     package.targets.append(.target(name: "LoomRenderer", dependencies: rendererDependencies + [.target(name: "LoomAudio", condition: hosts), .target(name: "LoomSpelling", condition: hosts)], path: "Sources/LoomUI/Renderer", swiftSettings: rendererSettings + androidSettings + [.define("LOOM_PORTABLE", .when(platforms: demoOnAndroid ? [.macOS, .linux, .windows] : [.macOS, .linux, .windows, .android]))]))

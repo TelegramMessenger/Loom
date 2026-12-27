@@ -1,3 +1,5 @@
+pub use loom_runtime::layout::tree::bit::RTL;
+pub use loom_runtime::controls::{field_display, field_geometry, tokens};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
@@ -26,6 +28,7 @@ pub struct TextRequest<'a> {
     pub spans: Value,
     pub properties: &'a [EvaluatedProperty],
     pub font: crate::page_font::PageFont<'a>,
+    pub smooth_fonts: bool,
     pub span_values: Values<'a>,
     pub values: Values<'a>,
     pub inner: Frame,
@@ -58,6 +61,10 @@ pub fn requested<T>(
         .find(|p| p.key == 67 && p.action.is_none())
         .map_or(Value::Null, |p| p.value);
     let font = crate::page_font::PageFont::read(session, instance)?;
+    let smooth_fonts = properties.iter().rev()
+        .find(|p| p.key == 145 && p.action.is_none())
+        .map(|p| session.values().truth(p.value))
+        .transpose().map_err(|_| Error::Index)?.unwrap_or(false);
     session
         .values()
         .with_markdown_runs(style, text, spans, |text, spans, span_values| {
@@ -68,6 +75,7 @@ pub fn requested<T>(
                 spans,
                 properties,
                 font,
+                smooth_fonts,
                 span_values,
                 values: session.values(),
                 inner: place.inner,
@@ -79,7 +87,23 @@ pub fn requested<T>(
         .map_err(|_| Error::Resource)
 }
 
+fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
+    match alignment {
+        Align::Center if smooth => free / 2.,
+        Align::Center => (free / 2.).round(),
+        Align::End => free,
+        _ => 0.,
+    }
+}
+
 impl TextRequest<'_> {
+    pub fn block_origin(&self, size: crate::runtime::Size) -> [f64; 2] {
+        let mut origin = self.origin(size.height);
+        let free = (self.inner.width - size.width).max(0.);
+        origin[0] += block_shift(free, self.alignment, self.smooth_fonts);
+        origin
+    }
+
     pub fn origin(&self, text_height: f64) -> [f64; 2] {
         [
             self.inner.x,
@@ -110,6 +134,7 @@ pub struct QuoteBox {
 }
 
 pub struct TextOutput<'a> {
+    first_line: usize,
     view: Frame,
     clip: &'a mut Option<Frame>,
     first_background: usize,
@@ -143,6 +168,10 @@ fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>
 }
 
 impl TextOutput<'_> {
+    pub fn take_lines(&mut self) -> Vec<TextLine> {
+        self.lines.split_off(self.first_line)
+    }
+
     pub fn fit(&mut self, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>) {
         *self.clip = text_clip(self.view, bounds, lines, &self.backgrounds[self.first_background..]);
     }
@@ -325,6 +354,7 @@ impl PageText {
                 shape(
                     layer, field_lines, request,
                     &mut TextOutput {
+                        first_line: lines,
                         view: frame,
                         first_background: backgrounds,
                         clip: &mut clip,
@@ -392,6 +422,14 @@ mod text_clipping_tests {
     use super::*;
 
     #[test]
+    fn smooth_centering_preserves_the_fractional_block_offset() {
+        assert_eq!(block_shift(5., Align::Center, true), 2.5);
+        assert_eq!(block_shift(5., Align::Center, false), 3.);
+        assert_eq!(block_shift(5., Align::Start, true), 0.);
+        assert_eq!(block_shift(5., Align::End, true), 5.);
+    }
+
+    #[test]
     fn clip_only_overflow_and_preserve_ink_beyond_the_line_box() {
         let view = Frame { x: 10., y: 20., width: 80., height: 16. };
         let near = Frame { x: 8., y: 17., width: 84., height: 22. };
@@ -412,21 +450,14 @@ mod text_clipping_tests {
 
 
 pub fn between_pixels(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, bounds: Frame, scale: f64) -> bool {
-    use loom_runtime::layout::{style::flag, tree::Kind};
+    use loom_runtime::layout::tree::Kind;
     let tree = &layout.layout.tree;
     tree.nodes.get(layer.element as usize).is_some_and(|n| n.kind == Kind::Text)
-        && tree.style(layer.element).has(flag::FRACTIONAL)
-        && off_grid(bounds, scale)
+        && crate::clip::fractional_layer(layout, layer.element, bounds, scale)
 }
 
-fn off_grid(bounds: Frame, scale: f64) -> bool {
-    [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height]
-        .into_iter()
-        .any(|edge| {
-            let at = edge * scale;
-            (at - at.round()).abs() >= 0.01
-        })
-}
+#[cfg(test)]
+use crate::clip::off_grid;
 
 #[test]
 fn fractional_text_checks_all_four_device_edges() {

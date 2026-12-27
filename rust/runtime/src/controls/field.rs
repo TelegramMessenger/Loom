@@ -8,8 +8,7 @@ pub enum EditKind {
     Other,
 }
 
-#[derive(Clone, Debug)]
-#[cfg_attr(test, derive(PartialEq, Eq))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Snapshot {
     text: Arc<str>,
     anchor: usize,
@@ -79,8 +78,8 @@ pub fn clean(raw: &str, multiline: bool) -> Cow<'_, str> {
     Cow::Owned(result)
 }
 
-#[derive(Clone)]
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct TextEdit {
     state: Snapshot,
     pub multiline: bool,
@@ -116,6 +115,15 @@ impl TextEdit {
             run: None,
             undo: VecDeque::new(),
             future: Vec::new(),
+        }
+    }
+
+    pub(crate) fn for_display(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+            marked: self.marked.clone(),
+            origin: self.origin.clone(),
+            ..Self::new("", 0, self.multiline)
         }
     }
 

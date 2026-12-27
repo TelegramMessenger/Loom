@@ -49,9 +49,10 @@ fn keyframes_are_repaired_and_every_other_byte_stays() {
                 .contains("--fix can repair 1, 0 need a person")
         );
         let dry = env.run(&file, true, true).unwrap();
+        let dry_text = dry.text(true, true);
         assert!(
-            dry.text(true, true)
-                .contains("+        .opacity(0).keyframes")
+            dry_text.contains("--fix would repair 1 findings in 1 files")
+                && dry_text.contains("+        .opacity(0).keyframes")
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), source);
         let report = env.run(&file, true, false).unwrap();
@@ -102,10 +103,9 @@ fn json_names_what_was_repaired() {
         .unwrap()
         .json();
     let v = json::read(out.as_bytes(), 4096, 24, true).unwrap();
-    assert_eq!(
-        v.field("repaired").as_list().unwrap()[0].integer("line"),
-        Some(4)
-    );
+    let repaired = v.field("repaired").as_list().unwrap();
+    assert_eq!(repaired.len(), 1);
+    assert_eq!(repaired[0].integer("line"), Some(4));
     assert!(v.string("diff").unwrap().contains(".opacity(0)"));
     assert_eq!(v.field("ok"), &Value::Bool(true));
 }

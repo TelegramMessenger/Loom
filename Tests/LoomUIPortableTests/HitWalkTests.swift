@@ -36,11 +36,7 @@ final class HitWalkTests: XCTestCase {
         func pluginContentPose(_ e: Element) -> CGAffineTransform? { content(e) }
         func hitChildren(_ e: Element) -> [Element] { backToFront ? e.children.reversed() : Self.shownChildren(e) }
 
-        func element(_ id: String) throws -> Element {
-            var match = runtime.root.style.id == id ? runtime.root : nil
-            runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-            return try XCTUnwrap(match, id)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id), id) }
 
         func hit(_ x: CGFloat, _ y: CGFloat, posing: Bool = false, _ match: (Element) -> Bool = { !$0.style.id.isEmpty }) -> String? {
             let p = CGPoint(x: x, y: y)

@@ -32,6 +32,7 @@ public class LoomHostActivity extends LoomActivity {
     private volatile int[] state = new int[6];
 
     private static native void nativeHostChanged(int[] state);
+    private static native void nativeMemoryAsked();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,6 +67,14 @@ public class LoomHostActivity extends LoomActivity {
         showAppearance();
     }
 
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (attached && level != TRIM_MEMORY_UI_HIDDEN) {
+            nativeMemoryAsked();
+        }
+    }
+
     private void place(WindowInsets insets) {
         int left;
         int top;
@@ -83,7 +92,7 @@ public class LoomHostActivity extends LoomActivity {
             right = insets.getSystemWindowInsetRight();
             bottom = insets.getSystemWindowInsetBottom();
         }
-        frame.setPadding(left, top, right, bottom);
+        frame.setPadding(left, top, right, 0);
         publish(left, top, right, bottom, state[4]);
     }
 
@@ -161,6 +170,14 @@ public class LoomHostActivity extends LoomActivity {
 
     public void leave() {
         runOnUiThread(() -> moveTaskToBack(true));
+    }
+
+    public void end() {
+        finishAndRemoveTask();
+    }
+
+    public void restart() {
+        startActivity(Intent.makeRestartActivityTask(getComponentName()));
     }
 
     public void showKeyboard(boolean visible) {

@@ -13,6 +13,9 @@ import sys
 here = Path(__file__).resolve().parent
 crate = here.parents[1]
 loom = crate.parents[1]
+sys.path.insert(0, str(crate.parent / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Compare the moving-mask fields and alpha samples with LoomCore")
 parser.add_argument("out", type=Path)
 parser.add_argument("--reuse-modules", action="store_true")
@@ -22,6 +25,7 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 scratch = out / "ink-swift"
+target = out / "target"
 
 
 def swift(command, name):
@@ -46,8 +50,8 @@ if not args.reuse_reference:
     if (products / "LoomCore.swiftmodule").exists():
         modules = products
         objects = sorted(products.glob("*.o"))
-    swift(["swiftc", "-O", "-I", modules, main, *objects, "-lz", "-o", out / "mask-reference"], "ink-link")
-target = out / "target"
+    swift(["swiftc", "-O", "-I", modules, *swift_bridge.include(target), main, *objects,
+           *swift_bridge.library(target), "-lz", "-o", out / "mask-reference"], "ink-link")
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "5", "--manifest-path", crate / "Cargo.toml",
                 "--example", "mask-compare"], check=True, env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
 

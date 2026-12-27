@@ -2,7 +2,7 @@ use crate::{activity, display::AndroidDisplay, pacing::Pacing, platform::stroke}
 use gpui::{
     BackdropEffect, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, FrameRequestSource, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformWindow, Point, RequestFrameOptions, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowCallbacks,
-    WindowVisibility, px, size,
+    WindowInsets, WindowVisibility, px, size,
 };
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use ndk::native_window::NativeWindow;
@@ -50,9 +50,11 @@ pub fn appearance() -> WindowAppearance {
 struct State {
     renderer: WgpuRenderer,
     surface: Option<Surface>,
+    is_given_back: bool,
     size: Size<DevicePixels>,
     scale: f32,
     appearance: WindowAppearance,
+    insets: WindowInsets,
 }
 
 pub struct WindowInner {
@@ -65,7 +67,6 @@ pub struct WindowInner {
     needs_frame: Cell<bool>,
     needs_redraw: Cell<bool>,
     pacing: Pacing,
-    frames: Cell<u64>,
     is_active: Cell<bool>,
     is_visible: Cell<bool>,
     is_closed: Cell<bool>,
@@ -80,16 +81,17 @@ impl WindowInner {
         self.is_active.get()
     }
 
-    pub fn frames(&self) -> u64 {
-        self.frames.get()
-    }
-
     pub fn attach(&self, surface: &Surface) {
-        let gpu = self.gpu.borrow();
-        let Some(context) = gpu.as_ref() else { return };
         let mut state = self.state.borrow_mut();
-        match state.renderer.replace_surface(surface, surface.config(), &context.instance) {
-            Ok(()) => state.surface = Some(surface.clone()),
+        let attached = if state.is_given_back {
+            state.renderer.recover(surface)
+        } else {
+            let gpu = self.gpu.borrow();
+            let Some(context) = gpu.as_ref() else { return };
+            state.renderer.replace_surface(surface, surface.config(), &context.instance)
+        };
+        match attached {
+            Ok(()) => (state.surface, state.is_given_back) = (Some(surface.clone()), false),
             Err(error) => log::error!("surface: {error:#}"),
         }
         self.require_redraw();
@@ -101,13 +103,24 @@ impl WindowInner {
         state.surface = None;
     }
 
+    pub fn give_back(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.surface.is_some() || state.is_given_back {
+            return;
+        }
+        state.renderer.forget_uploads();
+        state.renderer.destroy();
+        state.renderer.sprite_atlas().schedule_reclaim_poll();
+        state.is_given_back = true;
+    }
+
     fn require_redraw(&self) {
         self.needs_redraw.set(true);
         self.needs_frame.set(true);
     }
 
     pub fn update(&self, is_active: bool) {
-        let (is_resized, is_recolored, is_visible, content, scale) = {
+        let (is_resized, is_recolored, is_visible, content, scale, moved) = {
             let mut state = self.state.borrow_mut();
             let size = state.surface.as_ref().map_or(state.size, Surface::size);
             let scale = activity::scale();
@@ -118,11 +131,17 @@ impl WindowInner {
             }
             let appearance = appearance();
             let is_recolored = std::mem::replace(&mut state.appearance, appearance) != appearance;
-            (is_resized, is_recolored, state.surface.is_some(), content_size(&state), scale)
+            let insets = activity::surroundings().window_insets(scale);
+            let moved = (state.insets != insets).then(|| insets.clone());
+            state.insets = insets;
+            (is_resized, is_recolored, state.surface.is_some(), content_size(&state), scale, moved)
         };
         if is_resized {
             self.callbacks.resize.with(|callback| callback(content, scale));
             self.require_redraw();
+        }
+        if let Some(insets) = moved {
+            self.callbacks.insets_changed.with(|callback| callback(insets));
         }
         if is_recolored {
             self.callbacks.appearance_changed.with(|callback| callback());
@@ -217,7 +236,6 @@ impl WindowInner {
             self.require_redraw();
         }
         if is_presented {
-            self.frames.set(self.frames.get() + 1);
             return DrawOutcome::Presented;
         }
         self.needs_frame.set(true);
@@ -240,7 +258,9 @@ impl AndroidWindow {
         if let Some(specs) = renderer.gpu_specs() {
             log::info!("{specs:?}");
         }
-        let state = State { renderer, size: surface.size(), surface: Some(surface), scale: activity::scale(), appearance: appearance() };
+        let scale = activity::scale();
+        let insets = activity::surroundings().window_insets(scale);
+        let state = State { renderer, size: surface.size(), surface: Some(surface), is_given_back: false, scale, appearance: appearance(), insets };
         let inner = WindowInner {
             callbacks: Rc::default(),
             gpu,
@@ -251,7 +271,6 @@ impl AndroidWindow {
             needs_frame: Cell::new(true),
             needs_redraw: Cell::new(true),
             pacing: Pacing::default(),
-            frames: Cell::default(),
             is_active: Cell::new(true),
             is_visible: Cell::new(true),
             is_closed: Cell::new(false),
@@ -298,6 +317,10 @@ impl PlatformWindow for AndroidWindow {
 
     fn content_size(&self) -> Size<Pixels> {
         content_size(&self.inner.state.borrow())
+    }
+
+    fn insets(&self) -> WindowInsets {
+        self.inner.state.borrow().insets.clone()
     }
 
     fn resize(&mut self, _size: Size<Pixels>) {}
@@ -351,7 +374,7 @@ impl PlatformWindow for AndroidWindow {
     fn set_title(&mut self, _title: &str) {}
 
     fn minimize(&self) {
-        activity::leave();
+        activity::loom_android_leave();
     }
 
     fn zoom(&self) {}

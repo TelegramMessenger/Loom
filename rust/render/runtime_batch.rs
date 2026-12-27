@@ -5,6 +5,12 @@ use super::{
 use loom_render::geometry::Affine;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 
+#[path = "desktop_field.rs"]
+mod desktop_field;
+
+#[path = "vector_clip.rs"]
+mod vector_clip;
+
 struct TextClip;
 
 impl Drop for TextClip {
@@ -146,7 +152,7 @@ fn plain_layers(
                 return draw(batch, frame, layer, ops, opacity, None);
             }
             let t = transform(layer.frame, pose)?;
-            if t.straight() && t.a == 1. && t.d == 1. {
+            if direct_transform(t, ops) {
                 return draw(batch, frame, layer, ops, opacity, Some(t));
             }
             if !host::soft::loom_turn_begin() {
@@ -179,6 +185,37 @@ fn plain_layers(
         cursor += 1;
     }
     Ok(())
+}
+
+fn direct_transform(t: Affine, ops: &[Op]) -> bool {
+    t.straight() && t.a == t.d && (t.a == 1. || matches!(ops, [Op::Text { .. }]))
+}
+
+#[test]
+fn scaled_labels_use_the_font_rasterizer_only_for_uniform_zoom() {
+    let frame = super::Frame {
+        x: 8.,
+        y: 4.,
+        width: 54.,
+        height: 18.,
+    };
+    let label = Op::Text {
+        frame,
+        color: [1.; 4],
+        align: loom_render::runtime::Align::Start,
+    };
+    let image = Op::Picture { frame, radius: 0. };
+    let zoom = Affine {
+        a: 0.7,
+        d: 0.7,
+        ..Affine::IDENTITY
+    };
+    assert!(direct_transform(zoom, &[label]));
+    assert!(!direct_transform(Affine { d: 1., ..zoom }, &[label]));
+    assert!(!direct_transform(Affine { b: 0.2, ..zoom }, &[label]));
+    assert!(!direct_transform(zoom, &[image]));
+    assert!(!direct_transform(zoom, &[label, image]));
+    assert!(direct_transform(Affine::IDENTITY, &[label, image]));
 }
 
 pub(super) fn draw(
@@ -296,24 +333,37 @@ pub(super) fn draw(
                 let clip = resources.layout().and_then(|layout| {
                     loom_render::page_text::field_clip(layout, layer, frame, images)
                 });
+                let field = resources.layout().and_then(|layout| {
+                    desktop_field::paint(layout, layer, clip?, op, lines)
+                });
+                let (under, over) = field.as_deref().and_then(|ops| {
+                    let index = ops.iter().position(|item| matches!(item, Op::Text { .. }))?;
+                    Some((&ops[..index], &ops[index + 1..]))
+                }).unwrap_or_default();
+                batch.spend(under.len() + over.len())?;
+                let fills = |batch: &mut Batch<'_>, ops: &[Op]| {
+                    ops.iter().try_for_each(|&op| {
+                        quad(batch, rectangle(op, opacity).ok_or(Error::Geometry)?)
+                    })
+                };
                 if let Some(clip) = clip {
                     let [x, y, width, height] = placement(exact.map_or(clip, |t| t.bounds(clip)));
                     host::loom_clip_push(x, y, width, height);
                 }
-                let painted = backgrounds.iter().try_for_each(|background| {
+                let painted = fills(batch, under).and_then(|_| backgrounds.iter().try_for_each(|background| {
                     if !background.valid() { return Err(Error::Geometry); }
                     quad(batch, Quad {
                         shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
                         color: super::faded(background.color, opacity), ..Default::default()
                     })
-                }).and_then(|_| lines.iter().copied().try_for_each(|mut line| {
+                })).and_then(|_| lines.iter().copied().try_for_each(|mut line| {
                     if let Some(t) = exact {
                         line = line.transformed(t)?;
                     } else if !line.valid() {
                         return Err(Error::Geometry);
                     }
                     batch.text(line, opacity)
-                }));
+                })).and_then(|_| fills(batch, over));
                 if clip.is_some() {
                     host::loom_clip_pop();
                 }
@@ -346,6 +396,7 @@ pub(super) fn draw(
                 color,
                 tint,
             } => {
+                let _clip = vector_clip::push(frame, exact);
                 if let Some((sources, trust)) = resources.vector_source(layer) {
                     let mut plan = loom_render::vector::VectorDrawing::from_op(sources, op, trust)?;
                     if let Some(trim) = resources.layout().and_then(|layout| layout.vector_trim(layer.element)) {

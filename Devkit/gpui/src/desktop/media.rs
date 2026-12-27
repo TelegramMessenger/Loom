@@ -28,7 +28,7 @@ mod symbol;
 #[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/named_pictures.rs"]
 pub mod named_pictures;
-pub use hosted::{MAX_SIDE, loom_image_push};
+pub use hosted::{MAX_SIDE, loom_image_push, show_snapshot};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
 #[cfg(test)]
@@ -522,6 +522,7 @@ impl Media {
 
 #[derive(Default)]
 struct Store {
+    snapshots: HashMap<u32, stage::soft::Snapshot>,
     generation: u64,
     last_ticket: u64,
     vacant: Vec<u32>,
@@ -548,6 +549,7 @@ impl Store {
     }
 
     fn release(&mut self, index: u32) {
+        self.snapshots.remove(&(index + 1));
         if let Some(pending) = self.pending_lottie.remove(&index)
             && let Ok(mut json) = pending.lock()
         {
@@ -573,12 +575,16 @@ impl Store {
         }
         media.retire(&mut self.retired);
         self.closed.push_back(index);
+        self.shrink_closed(CLOSED_PICTURES_BUDGET);
+        true
+    }
+
+    fn shrink_closed(&mut self, budget: usize) {
         let mut bytes: usize = self.closed.iter().map(|&index| self.items[index as usize].bytes()).sum();
-        while bytes > CLOSED_PICTURES_BUDGET && let Some(oldest) = self.closed.pop_front() {
+        while bytes > budget && let Some(oldest) = self.closed.pop_front() {
             bytes -= self.items[oldest as usize].bytes();
             self.release(oldest);
         }
-        true
     }
 }
 
@@ -862,6 +868,18 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
     }
 }
 
+pub fn release_closed(cx: &mut App) {
+    let retired = STORE.with_borrow_mut(|s| {
+        s.shrink_closed(0);
+        let mut retired = std::mem::take(&mut s.retired);
+        remove_live_retirements(s, &mut retired);
+        retired
+    });
+    for image in retired {
+        cx.drop_image(image, None);
+    }
+}
+
 pub fn read_asked() {
     STORE.with_borrow_mut(|s| {
         for index in std::mem::take(&mut s.asked) {
@@ -1018,6 +1036,21 @@ fn playback_tick(time: f64, duration: f64) -> i64 {
     let nearest = (position / TICK).round();
     let boundary = nearest * TICK;
     nearest as i64 - i64::from(boundary >= duration || time < loop_start + boundary)
+}
+
+pub fn keep_snapshot(id: u32, snapshot: stage::soft::Snapshot) {
+    STORE.with_borrow_mut(|s| s.snapshots.insert(id, snapshot));
+}
+
+#[ffi_export]
+pub fn loom_snapshot_paint(id: u32, x: f32, y: f32, w: f32, h: f32, opacity: f32) {
+    let painted = STORE.with_borrow(|s| s.snapshots.get(&id).is_some_and(|snapshot| {
+        snapshot.paint(rect(x, y, w, h), opacity);
+        true
+    }));
+    if !painted {
+        loom_image_paint(id, 0., x, y, w, h, x, y, w, h, 0., 0., 0., 0., 0, opacity, 1.);
+    }
 }
 
 #[ffi_export]
@@ -1541,6 +1574,29 @@ pub mod tests {
         reset();
         stage::reset();
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn low_memory_gives_back_closed_pictures_and_keeps_open_ones() {
+        thread_local! { static ASKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+        extern "C" fn low() {
+            ASKS.set(ASKS.get() + 1);
+        }
+        let _guard = exclusive();
+        reset();
+        let cx = gpui::TestAppContext::single();
+        cx.update(|cx| super::super::window::follow_memory(cx));
+        super::super::window::loom_host_low_memory(low);
+        let ids = [fixture("sample.png"), fixture("sample.jpg")].map(|path| open_path(&path));
+        wait_until(|| ids.iter().all(|&id| paint_at(id, 0.)));
+        let kept = read(ids[1], Media::bytes);
+        hosted::loom_image_close(ids[0]);
+        assert!(cpu_bytes() > kept);
+        gpui::Platform::callbacks(cx.platform()).memory_warning.with(|callback| callback());
+        assert_eq!((ASKS.get(), cpu_bytes(), loom_image_state(ids[0])), (1, kept, 0));
+        assert!(paint_at(ids[1], 0.));
+        reset();
+        stage::reset();
     }
 
     #[test]

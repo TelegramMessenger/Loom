@@ -49,10 +49,7 @@ final class RightToLeftOverlayTests: DesktopTextTestCase {
     }
 
     private func shot(_ source: String, _ options: [String], rightToLeft: Bool) throws -> TestPNG.Picture {
-        let file = temporaryFile(".png")
-        let screen = try make(source, rightToLeft: rightToLeft)
-        XCTAssertTrue(try Desktop.run(screen, Options(["overlay.loom", "--scale", "1"] + options + ["--shot", file.path])))
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        try XCTUnwrap(TestPNG.decode(pictureData(make(source, rightToLeft: rightToLeft), ["--scale", "1"] + options)))
     }
 
     private func room(_ picture: TestPNG.Picture, _ area: CGRect) throws -> (left: Int, right: Int) {

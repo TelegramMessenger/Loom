@@ -44,20 +44,10 @@ extension Desktop {
     }
 }
 
-extension Desktop {
-    /// The main window shows its content at the percent of `LoomWindowScale` while `body` runs.
-    static func followingTheAppScale<T>(_ body: () throws -> T) rethrows -> T {
-        LoomWindowScale.shared.show = { Desktop.main.percent = $0 }
-        defer { LoomWindowScale.shared.show = nil }
-        return try body()
-    }
-}
-
 extension DesktopStage {
     func show() {
         Desktop.stage = self
         Desktop.screen = screen
-        Desktop.back = { [weak self] in self?.takesKey("escape", modifiers: 0) ?? false }
     }
 }
 
@@ -105,7 +95,7 @@ public final class LoomHostProgram {
         if let buttons { Desktop.main.coverTitleBar(buttons: buttons) }
         PresentedWindows.shared.start(with: stage)
         defer { PresentedWindows.shared.end() }
-        return try Desktop.followingTheAppScale { try Desktop.run(stage.screen, options.limited(by: window)) }
+        return try Desktop.run(stage.screen, options)
     }
 }
 
@@ -191,7 +181,7 @@ public final class LoomHostPictures {
 
     private static func restore(_ before: Before) {
         Desktop.main.documents?.end()
-        (Desktop.main.documents, Desktop.screen, Desktop.back, Desktop.stage) = (nil, nil, nil, nil)
+        (Desktop.main.documents, Desktop.screen, Desktop.stage) = (nil, nil, nil)
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
         RenderWindows.current = before.renderWindow
@@ -257,15 +247,6 @@ public final class LoomHostPictures {
                 Desktop.screen?.edit(0, session: session, range: nil, text: typed, selected: nil)
             }
         }
-    }
-}
-
-extension Options {
-    func limited(by window: LoomViewWindow) -> Self {
-        guard minimumSize == nil, let least = (window as? LoomPresentedWindow)?.minSize, least != .zero else { return self }
-        var options = self
-        options.minimumSize = least
-        return options
     }
 }
 #endif

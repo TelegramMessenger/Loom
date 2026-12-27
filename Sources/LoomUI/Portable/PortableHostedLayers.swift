@@ -275,12 +275,13 @@ extension LoomView {
         for mounted in mountedLayers where mounted.isCurrent && mounted.view.hosted.contentsScale != scale { place(mounted, theme: documentTheme) }
     }
 
-    func drawingHostedLayers(over document: LoomPixelImage, scale: CGFloat) -> LoomPixelImage {
+    func drawingHostedLayers(over document: LoomPixelImage, scale: CGFloat, origin: CGPoint = .zero) -> LoomPixelImage {
+        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, scale: CGSize(width: 1, height: 1), opacity: Float(1)) }
         let hosted = mountedLayers.filter { $0.isCurrent && !$0.view.isHidden && $0.view.superview === self }.map { mounted in
             (layer: mounted.view.hosted, frame: mounted.view.frame, scale: mounted.view.contentScale, opacity: Float(mounted.view.alphaValue))
         }
-        guard !hosted.isEmpty else { return document }
-        return LoomLayerRaster.composed(hosted, over: document, scale: scale) ?? document
+        guard !painted.isEmpty || !hosted.isEmpty else { return document }
+        return LoomLayerRaster.composed(painted + hosted, over: document, scale: scale, origin: origin) ?? document
     }
 
     private func canPlay(_ mounted: LoomMountedLayer, in viewport: CGRect, isCovered: Bool, dwell: Double) -> Bool {

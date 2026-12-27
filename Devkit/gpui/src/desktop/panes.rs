@@ -89,6 +89,10 @@ pub fn is_front(id: u32) -> bool {
     FRONT.get() == id
 }
 
+pub fn front_id() -> u32 {
+    FRONT.get()
+}
+
 pub fn is_opening() -> bool {
     !(OPENING.with_borrow(Vec::is_empty) && ASKED.with_borrow(Vec::is_empty))
 }
@@ -169,6 +173,7 @@ pub fn failed(id: u32) {
 }
 
 fn gone(id: u32) {
+    place::closed(id);
     if let Some(hooks) = HOOKS.get() {
         (hooks.closed)(id);
     }
@@ -358,6 +363,17 @@ pub fn loom_host_redraw_window(id: u32) {
     }
 }
 
+#[ffi_export]
+pub fn loom_show_damage(on: bool) {
+    if stage::SHOWS_DAMAGE.replace(on) != on {
+        let open: Vec<_> = OPEN.with_borrow(|open| open.iter().map(|pane| pane.id).collect());
+        for id in open {
+            loom_host_redraw_window(id);
+        }
+        window::loom_host_signal();
+    }
+}
+
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::{super::text, *};
@@ -490,8 +506,8 @@ mod tests {
     fn a_window_is_scaled_once_for_each_screen_and_keeps_its_size() {
         use super::super::place as screens;
         thread_local! { static TOLD: RefCell<Vec<(u32, f32, f32)>> = RefCell::default(); }
-        extern "C" fn told(id: u32, width: f32, height: f32) {
-            TOLD.with_borrow_mut(|told| told.push((id, width, height)));
+        extern "C" fn told(id: u32, area: screens::LoomWindowPlace) {
+            TOLD.with_borrow_mut(|told| told.push((id, area.width, area.height)));
             screens::loom_host_scale_window(id, 1.5);
         }
         let (left, right) = (DisplayId::new(1), DisplayId::new(2));
@@ -517,6 +533,50 @@ mod tests {
         });
         screens::forget();
         [0, 1].into_iter().for_each(|id| screens::loom_host_scale_window(id, 1.));
+    }
+
+    #[test]
+    fn scaled_windows_stand_where_the_app_puts_them() {
+        use super::super::place as screens;
+        thread_local! { static CORNERS: RefCell<HashMap<u32, [f32; 2]>> = RefCell::default(); }
+        extern "C" fn moved(x: f32, y: f32) {
+            CORNERS.with_borrow_mut(|corners| corners.insert(current(), [x, y]));
+        }
+        let at = |x: f32, y: f32, width: f32, height: f32| Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+        let screen = |id: u64, x: f32| screens::Screen { id: DisplayId::new(id), frame: at(x, 0., 1920., 1080.), work: at(x, 40., 1920., 1040.), offset: point(px(-x), px(0.)) };
+        let asked = |x: f32, y: f32| screens::LoomWindowPlace { state: 0, x, y, width: 200., height: 100. };
+        screens::loom_host_on_corner(moved);
+        screens::SCREENS.set(vec![screen(1, 0.), screen(2, 1920.)]);
+        two(|cx, first, _| {
+            cx.platform().simulate_display_added(DisplayId::new(2), None);
+            [0, 7, 8].into_iter().for_each(|id| screens::loom_host_scale_window(id, 1.5));
+            cx.update_window(first, |_, window, cx| screens::scale(0, window, cx)).unwrap();
+            screens::loom_host_float_window(7);
+            for (id, place) in [(0, asked(560., 360.)), (7, asked(1520., 500.))] {
+                screens::loom_host_reframe_window(id, place);
+            }
+            for id in [7, 8] {
+                loom_host_open_window(id, c"Chat".into(), 400., 900.);
+            }
+            cx.update(|cx| {
+                screens::move_asked(cx);
+                window::open_asked(cx);
+            });
+            cx.run_until_parked();
+            for (id, frame) in [(0, at(360., 260., 300., 150.)), (7, at(-120., 470., 300., 150.)), (8, at(660., 0., 600., 1080.))] {
+                let window = handle(id).unwrap();
+                draw(cx, window);
+                assert_eq!(cx.update_window(window, |_, window, _| window.bounds()).unwrap(), frame);
+            }
+            let corners = CORNERS.take();
+            assert_eq!((corners[&0], corners[&7]), ([560., 360.], [1520., 500.]));
+            cx.update_window(first, |_, window, _| window.set_bounds(at(180., 260., 300., 150.), None)).unwrap();
+            cx.run_until_parked();
+            cx.platform().window(first).unwrap().simulate_move_to_display(DisplayId::new(2));
+            cx.run_until_parked();
+            assert_eq!(CORNERS.take()[&0], [2360., 360.]);
+        });
+        screens::forget();
     }
 
     #[test]

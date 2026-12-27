@@ -1,4 +1,5 @@
 #import <QuartzCore/QuartzCore.h>
+#import "LoomRustCalls.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -8,7 +9,7 @@ typedef NS_ENUM(uint32_t, LoomMacDisplayResult) {
 
 typedef NS_ENUM(uint32_t, LoomMacResource) {
     LoomMacResourceText = 9, LoomMacResourcePicture, LoomMacResourceMedia,
-    LoomMacResourceVector, LoomMacResourceControl, LoomMacResourceShader = 29
+    LoomMacResourceVector, LoomMacResourceControl, LoomMacResourceShader = 29, LoomMacResourceGlass = 40
 };
 
 @interface LoomMacDisplay : NSObject
@@ -16,6 +17,8 @@ typedef NS_ENUM(uint32_t, LoomMacResource) {
 - (instancetype)initWithRoot:(CALayer *)root NS_SWIFT_NAME(init(root:));
 - (instancetype)init NS_UNAVAILABLE;
 @property (nonatomic, copy, nullable) uint64_t (^decodedPicture)(NSString *name);
+@property (nonatomic, copy, nullable) void (^maskImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
+@property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderSource)(CALayer *resource);
 @property (nonatomic, readonly, nullable) NSString *fallbackReason;
 @property (nonatomic) BOOL requiresResolvedPictures;
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);

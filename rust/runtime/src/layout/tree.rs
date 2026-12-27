@@ -517,6 +517,38 @@ impl Tree {
         self.styles.release(old);
     }
 
+    #[inline(always)]
+    pub(super) fn style_id(&self, e: u32) -> u32 {
+        self.nodes[e as usize].style
+    }
+
+    #[inline(always)]
+    pub(super) fn style_by_id(&self, id: u32) -> &LayoutStyle {
+        self.styles.get(id)
+    }
+
+    #[inline(always)]
+    pub(super) fn is_default_style(&self, e: u32) -> bool {
+        self.styles.is_default(self.nodes[e as usize].style)
+    }
+
+    pub(super) fn intern_default_style(&mut self) -> u32 {
+        self.styles.intern_default()
+    }
+
+    pub(super) fn intern_derived_style(&mut self, style: LayoutStyle) -> u32 {
+        self.styles.intern_derived(style)
+    }
+
+    pub(super) fn replace_style_id(&mut self, e: u32, id: u32) {
+        let old = std::mem::replace(&mut self.m(e).style, id);
+        self.styles.release(old);
+    }
+
+    pub(super) fn release_style_id(&mut self, id: u32) {
+        self.styles.release(id);
+    }
+
     pub fn set_children(&mut self, e: u32, children: &[u32]) {
         let mut span = self.n(e).kids;
         self.lists.store(&mut span, children);

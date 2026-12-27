@@ -26,23 +26,21 @@ final class EditorMinimapPortableTests: XCTestCase {
         XCTAssertEqual(base.pixelHeight, 4800)
         XCTAssertEqual(base.scaleX, 2, accuracy: 0.0001)
         XCTAssertEqual(base.scaleY, 4800.0 / 7212.0, accuracy: 0.0001)
-        var first: [CGRect] = []
-        var second: [CGRect] = []
-        base.forEachRow { rect, _ in first.append(rect) }
-        extra.forEachRow { rect, _ in second.append(rect) }
+        let (first, second) = (rows(of: base).0, rows(of: extra).0)
         XCTAssertEqual(first, second)
         XCTAssertEqual(first.count, 2400)
+    }
+
+    private func rows(of raster: EditorMinimap.Raster) -> ([CGRect], [EditorMinimap.Role]) {
+        var rows: ([CGRect], [EditorMinimap.Role]) = ([], [])
+        raster.forEachRow { rows.0.append($0); rows.1.append($1) }
+        return rows
     }
 
     func testRowsPreserveBlankLinesGraphemesAndRolePrecedence() throws {
         let source = "\r\n\t Text(\"👩🏽‍💻e\u{301}画\")\r\n\n  state x = \"a\"\n// \"comment\"\r\nword \"x\"\nplain"
         let raster = EditorMinimap.Raster(text: source, boundsWidth: 68)
-        var rects: [CGRect] = []
-        var roles: [EditorMinimap.Role] = []
-        raster.forEachRow { rect, role in
-            rects.append(rect)
-            roles.append(role)
-        }
+        let (rects, roles) = rows(of: raster)
         XCTAssertEqual(raster.lineCount, 7)
         XCTAssertEqual(rects.map(\.minY), [9, 15, 18, 21, 24])
         XCTAssertEqual(roles, [.view, .keyword, .comment, .string, .normal])
@@ -53,12 +51,7 @@ final class EditorMinimapPortableTests: XCTestCase {
 
     func testLongLineStillDetectsQuoteAndWidthClamp() {
         let raster = EditorMinimap.Raster(text: String(repeating: "a", count: 5000) + "\"x\"\r\n", boundsWidth: 20)
-        var rects: [CGRect] = []
-        var roles: [EditorMinimap.Role] = []
-        raster.forEachRow { rect, role in
-            rects.append(rect)
-            roles.append(role)
-        }
+        let (rects, roles) = rows(of: raster)
         XCTAssertEqual(raster.pixelWidth, 96)
         XCTAssertEqual(raster.lineCount, 2)
         XCTAssertEqual(roles, [.string])

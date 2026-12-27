@@ -11,11 +11,10 @@ final class SpanBackgroundTests: XCTestCase {
 
     private func shot(_ body: String) throws -> (picture: Data, texts: [Typesetter.Placed]) {
         let screen = try open(body)
-        let file = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(screen, Options(["spans.loom", "--scale", "2", "--shot", file.path])))
+        let picture = try pictureData(screen, ["--scale", "2"])
         var texts: [Typesetter.Placed] = []
         screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { texts.append(screen.type.placed($0)) } } }
-        return (try Data(contentsOf: file), texts)
+        return (picture, texts)
     }
 
     private func assertPicture(_ spans: String, _ plain: String, _ modifiers: String = "", _ line: UInt = #line, boxes: (TextBlock) -> [(CGRect, radius: Double)]) throws {

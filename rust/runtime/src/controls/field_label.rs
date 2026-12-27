@@ -39,7 +39,7 @@ fn mask(text: &str) -> Result<String> {
     Ok("•".repeat(count))
 }
 
-fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
+pub(crate) fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
     if !multiple_lines && text.contains('\n') {
         text.replace("\r\n", " ").replace('\n', " ").into()
     } else {
@@ -120,7 +120,7 @@ pub(crate) fn measure_field(
         line_limit: limit,
         instance,
     };
-    let block = host.page_text(item, inner.max(1.), session, props, Value::Null);
+    let block = host.field_prompt(item, inner.max(1.), session, props)?;
     Some(Size {
         width,
         height: field_height(block.size.height),
@@ -277,9 +277,7 @@ impl FieldLabel {
                 .find(|p| p.key == key && p.action.is_none())
                 .map_or(Value::Null, |p| p.value)
         };
-        if token && super::tokens::read(values, get(STEPS))?.len() != 0 {
-            return Ok(None);
-        }
+        let populated = token && super::tokens::read(values, get(STEPS))?.len() != 0;
         let host_field = match get(SECRET_FIELD) {
             Value::String(id) => !values.string(id)?.is_empty(),
             Value::Null | Value::Bool(false) => false,
@@ -293,6 +291,7 @@ impl FieldLabel {
             Value::String(id) => values.string(id),
             _ => Ok(""),
         };
+        let active = layout.active_field(layer.instance);
         let bound = if host_field {
             String::new()
         } else if secure {
@@ -307,12 +306,16 @@ impl FieldLabel {
                 _ => return Ok(None),
             }
         } else {
-            layout.content(session, layer.instance)?.0
+            if let Some(active) = active {
+                active.edit.text().to_owned()
+            } else {
+                layout.content(session, layer.instance)?.0
+            }
         };
         let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
         let affixes = plain && !host_field && !secure;
         let prefix = affix(if affixes { text(PREFIX)? } else { "" }, limit > 1);
-        let hint = prefix.is_empty() && bound.is_empty();
+        let hint = !populated && prefix.is_empty() && bound.is_empty();
         let mut label = if hint {
             text(PLACEHOLDER)?.to_owned()
         } else {
@@ -324,7 +327,7 @@ impl FieldLabel {
             label
         };
         if label.is_empty() {
-            if !search {
+            if !search && !populated && active.is_none() {
                 return Ok(None);
             }
             label.push('\u{200b}');
@@ -357,7 +360,13 @@ impl FieldLabel {
         } else {
             Align::Start
         };
-        if token {
+        if populated {
+            area = Frame {
+                width: layer.frame.width,
+                height: layer.frame.height,
+                ..Default::default()
+            };
+        } else if token {
             area = super::tokens::empty_input(
                 layer.frame.width,
                 padding.leading,

@@ -42,27 +42,20 @@ private struct LiveProbeStep {
 
 private struct LiveProbeCase {
     let name: String
-    let geometry: ScrollRubberBandModel.Geometry
-    let coefficient: Double
+    var geometry = ScrollRubberBandModel.Geometry(documentHeight: 2000, clipHeight: 400)
+    var coefficient = 0.075
     let start: Double
     let steps: [LiveProbeStep]
 }
 
 final class ScrollRubberBandModelTests: XCTestCase {
     private func loadFixture() throws -> RubberBandFixtureFile {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/appkit-rubberband.json")
-        return try JSONDecoder().decode(RubberBandFixtureFile.self, from: Data(contentsOf: url))
+        try JSONDecoder().decode(RubberBandFixtureFile.self, from: appKitRecording("appkit-rubberband"))
     }
 
     func testOracleStepsMatchExactly() throws {
         let fixture = try loadFixture()
-        XCTAssertFalse(fixture.cases.isEmpty)
-        var failures: [String] = []
-        var stepCount = 0
-        var stretchedSteps = 0
+        var ledger = RecordingComparison()
         for fixtureCase in fixture.cases {
             let setup = fixtureCase.setup
             let geometry = ScrollRubberBandModel.Geometry(
@@ -80,34 +73,19 @@ final class ScrollRubberBandModelTests: XCTestCase {
             model.setScrollPosition(setup.scrollPositionSetTo[1])
             for (index, step) in fixtureCase.steps.enumerated() {
                 model.addDelta(step.delta[1], velocity: step.velocity[1])
-                stepCount += 1
-                if step.isStretched {
-                    stretchedSteps += 1
-                }
                 let label = "\(fixtureCase.id) step \(index)"
-                if model.scrollPosition.bitPattern != step.scrollPosition[1].bitPattern {
-                    failures.append("\(label) position \(model.scrollPosition) expected \(step.scrollPosition[1])")
-                }
-                if model.filteredDelta.bitPattern != step.filteredDelta[1].bitPattern {
-                    failures.append("\(label) filteredDelta \(model.filteredDelta) expected \(step.filteredDelta[1])")
-                }
-                if model.filteredVelocity.bitPattern != step.filteredVelocity[1].bitPattern {
-                    failures.append("\(label) filteredVelocity \(model.filteredVelocity) expected \(step.filteredVelocity[1])")
-                }
-                if model.isStretched != step.isStretched {
-                    failures.append("\(label) isStretched \(model.isStretched) expected \(step.isStretched)")
-                }
+                ledger.exact("\(label) position", model.scrollPosition, step.scrollPosition[1])
+                ledger.exact("\(label) filteredDelta", model.filteredDelta, step.filteredDelta[1])
+                ledger.exact("\(label) filteredVelocity", model.filteredVelocity, step.filteredVelocity[1])
+                ledger.flag("\(label) isStretched", model.isStretched, step.isStretched)
             }
         }
-        print("ScrollRubberBandModelTests: \(fixture.cases.count) cases, \(stepCount) steps, \(stretchedSteps) stretched")
-        XCTAssertTrue(failures.isEmpty, "\(failures.count) mismatches, first: \(failures.prefix(10).joined(separator: "\n"))")
+        ledger.report()
     }
 
     private static let liveProbeCases: [LiveProbeCase] = [
         LiveProbeCase(
             name: "crossingBoundary",
-            geometry: ScrollRubberBandModel.Geometry(documentOriginY: 0, documentHeight: 2000, clipHeight: 400, constrainedClipOriginY: 0),
-            coefficient: 0.075,
             start: 0.5,
             steps: [
                 LiveProbeStep(delta: 5, velocity: 600, position: 0x0p+0, filteredDelta: -0x1p-1, filteredVelocity: -0x1.2cp+9, overflow: 0x1.2p+2, isStretched: false),
@@ -116,8 +94,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         ),
         LiveProbeCase(
             name: "zeroDeltaKeepsVelocity",
-            geometry: ScrollRubberBandModel.Geometry(documentOriginY: 0, documentHeight: 2000, clipHeight: 400, constrainedClipOriginY: 0),
-            coefficient: 0.075,
             start: 800,
             steps: [
                 LiveProbeStep(delta: 0, velocity: 600, position: 0x1.9p+9, filteredDelta: 0x0p+0, filteredVelocity: -0x1.2cp+9, overflow: 0x0p+0, isStretched: false),
@@ -127,8 +103,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         ),
         LiveProbeCase(
             name: "zeroDeltaWhileStretched",
-            geometry: ScrollRubberBandModel.Geometry(documentOriginY: 0, documentHeight: 2000, clipHeight: 400, constrainedClipOriginY: 0),
-            coefficient: 0.075,
             start: -20,
             steps: [
                 LiveProbeStep(delta: 0, velocity: 600, position: -0x1.4p+4, filteredDelta: 0x0p+0, filteredVelocity: -0x1.2cp+9, overflow: 0x0p+0, isStretched: true),
@@ -137,8 +111,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         ),
         LiveProbeCase(
             name: "beyondClipHeight",
-            geometry: ScrollRubberBandModel.Geometry(documentOriginY: 0, documentHeight: 2000, clipHeight: 400, constrainedClipOriginY: 0),
-            coefficient: 0.075,
             start: -500,
             steps: [
                 LiveProbeStep(delta: 5, velocity: 600, position: -0x1.8fp+8, filteredDelta: 0x1.94p+6, filteredVelocity: -0x1.2cp+9, overflow: 0x1.86a027fffff94p+21, isStretched: true),
@@ -149,7 +121,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         LiveProbeCase(
             name: "documentWithinTolerance",
             geometry: ScrollRubberBandModel.Geometry(documentOriginY: 0, documentHeight: 400.00005, clipHeight: 400, constrainedClipOriginY: 7),
-            coefficient: 0.075,
             start: 7,
             steps: [
                 LiveProbeStep(delta: 5, velocity: 600, position: 0x1.cp+2, filteredDelta: 0x0p+0, filteredVelocity: -0x0p+0, overflow: 0x1.4p+2, isStretched: false),
@@ -161,7 +132,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         LiveProbeCase(
             name: "documentPastTolerance",
             geometry: ScrollRubberBandModel.Geometry(documentOriginY: 0, documentHeight: 400.0002, clipHeight: 400, constrainedClipOriginY: 7),
-            coefficient: 0.075,
             start: 0,
             steps: [
                 LiveProbeStep(delta: 5, velocity: 600, position: 0x0p+0, filteredDelta: 0x0p+0, filteredVelocity: -0x0p+0, overflow: 0x1.4p+2, isStretched: false),
@@ -172,7 +142,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         ),
         LiveProbeCase(
             name: "zeroCoefficient",
-            geometry: ScrollRubberBandModel.Geometry(documentOriginY: 0, documentHeight: 2000, clipHeight: 400, constrainedClipOriginY: 0),
             coefficient: 0,
             start: 0,
             steps: [
@@ -186,7 +155,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         LiveProbeCase(
             name: "shortDocumentDistinctOrigins",
             geometry: ScrollRubberBandModel.Geometry(documentOriginY: 17.25, documentHeight: 300, clipHeight: 400, constrainedClipOriginY: 12.5),
-            coefficient: 0.075,
             start: 12.5,
             steps: [
                 LiveProbeStep(delta: 5, velocity: 600, position: 0x1.9p+3, filteredDelta: 0x0p+0, filteredVelocity: -0x0p+0, overflow: 0x1.4p+2, isStretched: false),
@@ -203,7 +171,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         LiveProbeCase(
             name: "fractionalClipAndOrigin",
             geometry: ScrollRubberBandModel.Geometry(documentOriginY: 3.5, documentHeight: 1234.5, clipHeight: 333.25, constrainedClipOriginY: 0),
-            coefficient: 0.075,
             start: -2.75,
             steps: [
                 LiveProbeStep(delta: 0.6, velocity: 72, position: -0x1.4p+1, filteredDelta: 0x1p-2, filteredVelocity: -0x1.2p+6, overflow: 0x1.03cc04b5f1f7p+2, isStretched: true),
@@ -215,7 +182,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
         ),
         LiveProbeCase(
             name: "zeroCoefficientPreStretched",
-            geometry: ScrollRubberBandModel.Geometry(documentOriginY: 0, documentHeight: 2000, clipHeight: 400, constrainedClipOriginY: 0),
             coefficient: 0,
             start: -20,
             steps: [
@@ -226,24 +192,21 @@ final class ScrollRubberBandModelTests: XCTestCase {
     ]
 
     func testLiveProbeVectorsMatchBitForBit() {
-        var failures: [String] = []
+        var ledger = RecordingComparison()
         for probe in ScrollRubberBandModelTests.liveProbeCases {
             var model = ScrollRubberBandModel(geometry: probe.geometry, hyperbolicCoefficient: probe.coefficient, pointsPerPixel: 0.5)
             model.setScrollPosition(probe.start)
             for (index, step) in probe.steps.enumerated() {
                 model.addDelta(step.delta, velocity: step.velocity)
                 let label = "\(probe.name) step \(index)"
-                let actual = [model.scrollPosition, model.filteredDelta, model.filteredVelocity, model.overflow]
-                let expected = [step.position, step.filteredDelta, step.filteredVelocity, step.overflow]
-                if actual.map(\.bitPattern) != expected.map(\.bitPattern) {
-                    failures.append("\(label) \(actual) expected \(expected)")
-                }
-                if model.isStretched != step.isStretched {
-                    failures.append("\(label) isStretched \(model.isStretched) expected \(step.isStretched)")
-                }
+                ledger.exact("\(label) position", model.scrollPosition, step.position)
+                ledger.exact("\(label) filteredDelta", model.filteredDelta, step.filteredDelta)
+                ledger.exact("\(label) filteredVelocity", model.filteredVelocity, step.filteredVelocity)
+                ledger.exact("\(label) overflow", model.overflow, step.overflow)
+                ledger.flag("\(label) isStretched", model.isStretched, step.isStretched)
             }
         }
-        XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
+        ledger.report()
     }
 
     private func makeModel(position: Double, documentHeight: Double = 2000, clipHeight: Double = 400) -> ScrollRubberBandModel {
@@ -283,33 +246,21 @@ final class ScrollRubberBandModelTests: XCTestCase {
 
     func testFirstWholePointAtTopAppearsAfterAbout13Points() {
         var model = makeModel(position: 0)
-        var firstVisibleTick = -1
-        for tick in 0..<10 {
+        let positions = (0..<10).map { _ in
             model.addDelta(4, velocity: 480)
-            if model.scrollPosition != 0 && firstVisibleTick < 0 {
-                firstVisibleTick = tick
-            }
+            return model.scrollPosition
         }
-        XCTAssertEqual(firstVisibleTick, 3)
+        XCTAssertEqual(positions.firstIndex { $0 != 0 }, 3)
     }
 
     func testZeroDeltaFilterVelocityIsZeroWhenNoWholePointMoved() {
         var model = makeModel(position: 0)
-        var sawZeroVelocityWhileStretched = false
-        var sawFullVelocityWhileStretched = false
+        var velocities: Set<Double> = []
         for _ in 0..<40 {
             model.addDelta(4, velocity: 480)
-            if model.isStretched {
-                if model.filteredVelocity == 0 {
-                    sawZeroVelocityWhileStretched = true
-                } else {
-                    XCTAssertEqual(model.filteredVelocity, -480)
-                    sawFullVelocityWhileStretched = true
-                }
-            }
+            if model.isStretched { velocities.insert(model.filteredVelocity) }
         }
-        XCTAssertTrue(sawZeroVelocityWhileStretched)
-        XCTAssertTrue(sawFullVelocityWhileStretched)
+        XCTAssertEqual(velocities, [0, -480])
     }
 
     func testReversalIntoContentStopsAtBoundAndCarriesTheRemainder() {
@@ -331,26 +282,15 @@ final class ScrollRubberBandModelTests: XCTestCase {
         var model = makeModel(position: 1590)
         model.addDelta(-30, velocity: -3600)
         XCTAssertEqual(model.overflow, -20)
-        let applied = model.synchronize(
-            canonicalOrigin: 500,
-            geometry: model.geometry,
-            consumedDeltaX: 0,
-            consumedDeltaY: 0,
-            velocityY: 0
-        )
-        XCTAssertFalse(applied)
+        func synchronize(_ delta: Double, velocity: Double) -> Bool {
+            model.synchronize(canonicalOrigin: 500, geometry: model.geometry, consumedDeltaX: 0, consumedDeltaY: delta, velocityY: velocity)
+        }
+        XCTAssertFalse(synchronize(0, velocity: 0))
         XCTAssertEqual(model.scrollPosition, 500)
         XCTAssertEqual(model.filteredDelta, 0)
         XCTAssertEqual(model.filteredVelocity, 0)
         XCTAssertEqual(model.overflow, -20)
-        let appliedWithDelta = model.synchronize(
-            canonicalOrigin: 500,
-            geometry: model.geometry,
-            consumedDeltaX: 0,
-            consumedDeltaY: 10,
-            velocityY: 1200
-        )
-        XCTAssertTrue(appliedWithDelta)
+        XCTAssertTrue(synchronize(10, velocity: 1200))
         XCTAssertEqual(model.scrollPosition, 510)
         XCTAssertEqual(model.filteredDelta, 10)
         XCTAssertEqual(model.filteredVelocity, -1200)
@@ -370,9 +310,6 @@ final class ScrollRubberBandModelTests: XCTestCase {
 
     func testGeometryStretchSign() {
         let geometry = ScrollRubberBandModel.Geometry(documentHeight: 2000, clipHeight: 400)
-        XCTAssertEqual(geometry.stretch(atScrollPosition: 800), 0)
-        XCTAssertEqual(geometry.stretch(atScrollPosition: -7), -7)
-        XCTAssertEqual(geometry.stretch(atScrollPosition: 1612), 12)
-        XCTAssertEqual(geometry.stretch(atScrollPosition: 1600), 0)
+        XCTAssertEqual([800, -7, 1612, 1600].map(geometry.stretch(atScrollPosition:)), [0, -7, 12, 0])
     }
 }

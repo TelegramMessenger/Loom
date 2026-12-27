@@ -1,6 +1,7 @@
 import argparse
 import concurrent.futures
 import functools
+import io
 import itertools
 import json
 import os
@@ -9,19 +10,17 @@ import re
 import shutil
 import struct
 import subprocess
-import sys
+import tarfile
 import unicodedata
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-import swift_bridge
-
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+LAST_SWIFT = "83b4eb2e4452aebb6d22d0c10c5a703e28bef7ca"
 suffix = ".exe" if os.name == "nt" else ""
-NAMES = ["JSON", "PLUGIN_METADATA", "STORE_REGISTRY", "STORE_BLOB", "WIDGET_STATE", "WIDGET_CALLBACK", "WIDGET_RENDER_MESSAGE"]
+NAMES = ["JSON", "PLUGIN_METADATA", "STORE_REGISTRY", "STORE_BLOB", "WIDGET_STATE", "WIDGET_CALLBACK", "WIDGET_RENDER_MESSAGE",
+         "LOCAL_WIDGET_STORAGE"]
 LIMITS = [(64 << 10, 8192, 24), (2 << 20, 65_536, 24), (4 << 20, 100_000, 16), ((4 << 20) + (64 << 10), 500_001, 17),
-          (16 << 10, 4097, 17), (1 << 20, 16_384, 24), (4 << 20, 65_536, 24)]
+          (16 << 10, 4097, 17), (1 << 20, 16_384, 24), (4 << 20, 65_536, 24), (512 << 10, (512 << 10) + 2, 1)]
 JSON, STORE, BLOB, VALUES, SAME = range(4), 4, 5, 6, 7
 REGISTRY_CASE, BLOB_CASE = STORE << 3 | 2, BLOB << 3 | 3
 SHARES = len(LIMITS)
@@ -32,8 +31,12 @@ OPERATIONS = [0, 1 << 3 | 4, 2 << 3 | 1, 1 << 3 | 5]
 
 def build(out):
     out.mkdir(parents=True, exist_ok=True)
-    swift = [os.environ.get("SWIFTC", "swiftc"), "-O", "-suppress-warnings", "-package-name", "Loom", "-module-cache-path", out / "modules", "-I", out, *swift_bridge.include(out / "target")]
-    objects = swift_bridge.build(out / "target", swift)
+    folders = [f"Sources/{name}" for name in ("LoomWireBytes", "LoomAssetWire", "LoomAssetCore")]
+    archive = subprocess.run(["git", "archive", "--format=tar", LAST_SWIFT, *folders], check=True, cwd=crate.parents[1], stdout=subprocess.PIPE).stdout
+    tarfile.open(fileobj=io.BytesIO(archive)).extractall(out / "last-swift", filter="data")
+    sources = out / "last-swift/Sources"
+    swift = [os.environ.get("SWIFTC", "swiftc"), "-O", "-suppress-warnings", "-package-name", "Loom", "-module-cache-path", out / "modules", "-I", out]
+    objects = []
     for name, files in [("LoomWireBytes", sorted((sources / "LoomWireBytes").glob("*.swift"))),
                         ("LoomAssetWire", [sources / "LoomAssetWire/ValuePayload.swift"]),
                         ("LoomAssetCore", [sources / "LoomAssetCore" / f"{name}.swift" for name in ("JSONParser", "LegacyStoreParser")])]:
@@ -256,7 +259,7 @@ def edges_of_limits(rng, share):
             stores.append(stored([b"x" * (size // 5 - 5)] * 4 + [b"x" * (size - 4 * (size // 5) + 14 + near)]))
             full = stored([b"x" * (1 << 20)] * 3 + [b""])
             stores += [full[:-1] + stored_text(b"x" * (size - len(full) + extra + near)) for extra in range(-4, 0) if size > len(full)]
-            for levels in (depth + near, depth + near + 1):
+            for levels in filter(None, (depth + near, depth + near + 1)):
                 for inside in ([], Record(), None, 7):
                     lists, records = inside, inside
                     for _ in range(levels):

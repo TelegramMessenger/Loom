@@ -55,6 +55,16 @@ VStack {
             interrupted = run("--interrupt", '{"press":"move"}', "--interrupt-at", "150")
             self.assertEqual(interrupted["start"], interrupted["end"])
 
+    def test_strip_shows_the_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def frames(text):
+                page, strip = Path(folder) / "text.loom", Path(folder) / f"{len(text)}.svg"
+                page.write_text(f'Text("{text}").fontSize(40)', encoding="utf-8")
+                subprocess.run([sys.executable, "-B", drive.__file__, str(page), "--motion", "--duration", "100", "--strip", str(strip)],
+                               capture_output=True, timeout=100, check=True)
+                return [image.attrib["href"] for image in ET.parse(strip).iter("{http://www.w3.org/2000/svg}image")]
+            self.assertNotEqual(frames("MMMM"), frames(""))
+
 
 if __name__ == "__main__":
     unittest.main()

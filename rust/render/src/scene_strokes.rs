@@ -354,6 +354,40 @@ impl AnchoredPaths {
     }
 }
 
+pub fn path_offset(kind: Option<crate::Kind>, fits: bool, frame: &mut Frame) -> [f64; 2] {
+    use crate::Kind;
+    if !fits && matches!(kind, Some(Kind::Spinner | Kind::InfiniteProgress | Kind::RadialProgress)) {
+        [std::mem::take(&mut frame.x), std::mem::take(&mut frame.y)]
+    } else {
+        [0.; 2]
+    }
+}
+
+#[test]
+fn authored_contours_are_trimmed_before_their_layer_translation() {
+    let mut frame = Frame { x: 18., y: 18., width: 264., height: 264. };
+    assert_eq!(path_offset(Some(crate::Kind::Rect), false, &mut frame), [0.; 2]);
+    assert_eq!([frame.x, frame.y], [18.; 2]);
+    assert_eq!(path_offset(Some(crate::Kind::InfiniteProgress), false, &mut frame), [18.; 2]);
+    assert_eq!([frame.x, frame.y], [0.; 2]);
+}
+
+pub fn placed_points(points: &[[f64; 2]], [dx, dy]: [f64; 2]) -> Vec<f32> {
+    points
+        .iter()
+        .flat_map(|&[x, y]| [(x + dx) as f32, (y + dy) as f32])
+        .collect()
+}
+
+#[test]
+fn place_progress_controls_before_rounding_their_paths() {
+    let local = [[3.0168, 12.5]];
+    let placed = placed_points(&local, [350., 32.]);
+    assert_eq!(placed, [353.0168_f32, 44.5]);
+    assert_ne!(placed[0], local[0][0] as f32 + 350.);
+    assert_eq!(placed_points(&local, [0.; 2]), [3.0168_f32, 12.5]);
+}
+
 pub fn path_prefix(data: &str) -> Option<loom_vectors::path::Path> {
     if data.len() > loom_vectors::path::MAX_BYTES {
         return None;

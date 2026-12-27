@@ -1,8 +1,11 @@
+use crate::blocks::{LANES, padded};
 use crate::grid::{Image, Level, Taps};
 use crate::strips::{share, workers};
 use std::ops::Range;
 
-const TAPS_PER_SUM: usize = 8;
+const TAPS: usize = 4;
+const COLORS: usize = 8;
+const WHOLE: f32 = 12_582_912.0;
 
 type Sum = [f32; 4];
 
@@ -16,7 +19,18 @@ pub(crate) struct Resampler<'a> {
 enum Way {
     Copied,
     Mixed { across: Vec<u16>, down: Vec<u16> },
-    Summed { across: Vec<f32>, down: Vec<f32>, slots: usize, unsure: f32 },
+    Summed { across: Shares, down: Shares, unsure: f32 },
+}
+
+struct Shares {
+    groups: usize,
+    values: Vec<[f32; TAPS]>,
+}
+
+impl Shares {
+    fn of(&self, index: usize) -> &[[f32; TAPS]] {
+        &self.values[index * self.groups..][..self.groups]
+    }
 }
 
 #[derive(Default)]
@@ -25,6 +39,7 @@ pub(crate) struct Band {
     held: Vec<Option<usize>>,
     source: Vec<Sum>,
     sums: Vec<Sum>,
+    total: Vec<f32>,
     mixes: Vec<[u16; 4]>,
 }
 
@@ -35,11 +50,15 @@ impl<'a> Resampler<'a> {
         } else if let (Some(across), Some(down)) = (columns.sixteenths(), rows.sixteenths()) {
             Way::Mixed { across, down }
         } else {
-            let losses = columns.loss() * rows.gain() + rows.loss() * columns.gain();
-            let unsure = (losses * 255.0) as f32 + 1e-5;
-            Way::Summed { across: columns.floats(), down: rows.floats(), slots: rows.longest(), unsure }
+            let (across, down) = (columns.shares(), rows.shares());
+            let losses = columns.loss(&across) * rows.gain() + rows.loss(&down) * columns.gain();
+            Way::Summed { across, down, unsure: (losses * 255.0) as f32 + 1e-5 }
         };
         Self { image, columns, rows, way }
+    }
+
+    pub fn is_summed(&self) -> bool {
+        matches!(self.way, Way::Summed { .. })
     }
 
     pub fn width(&self) -> usize {
@@ -59,7 +78,7 @@ impl<'a> Resampler<'a> {
             share(result.chunks_mut(count * row).enumerate(), workers, |(index, part)| {
                 let mut band = Band::default();
                 for (y, line) in part.chunks_exact_mut(row).enumerate() {
-                    self.fill(&mut band, line.as_chunks_mut().0, index * count + y, 0);
+                    line.copy_from_slice(self.row(&mut band, 0..self.width(), index * count + y).as_flattened());
                 }
             });
         }
@@ -67,61 +86,103 @@ impl<'a> Resampler<'a> {
     }
 
     pub fn row<'b>(&self, band: &'b mut Band, columns: Range<usize>, y: usize) -> &'b [Level] {
-        let mut line = std::mem::take(&mut band.line);
-        line.resize(columns.len(), [0; 4]);
-        self.fill(band, &mut line, y, columns.start);
-        band.line = line;
-        &band.line
+        band.line.resize(self.width().next_multiple_of(LANES), [0; 4]);
+        match &self.way {
+            Way::Copied => self.copy(band, y),
+            Way::Mixed { across, down } => self.mix(band, y, across, down[y]),
+            Way::Summed { across, down, unsure } => self.sum(band, y, across, down.of(y), *unsure),
+        }
+        &band.line[columns]
     }
 
-    fn fill(&self, band: &mut Band, out: &mut [Level], y: usize, left: usize) {
+    fn copy(&self, band: &mut Band, y: usize) {
+        let (source, columns) = (self.image.row(self.rows.first[y]), &self.columns.first);
+        if columns.windows(2).all(|pair| pair[1] == pair[0] + 1) {
+            let source = &source[columns[0]..][..columns.len()];
+            band.line[..source.len()].copy_from_slice(source);
+        } else {
+            band.line.iter_mut().zip(columns).for_each(|(out, &column)| *out = source[column]);
+        }
+        under_alphas(&mut band.line);
+    }
+
+    fn mix(&self, band: &mut Band, y: usize, across: &[u16], part: u16) {
+        let width = band.line.len();
         let first = self.rows.first[y];
-        match &self.way {
-            Way::Copied => {
-                let source = self.image.row(first);
-                let columns = &self.columns.first[left..];
-                let start = columns[0];
-                if columns.iter().zip(start..).take(out.len()).all(|(&column, place)| column == place) {
-                    out.iter_mut().zip(&source[start..]).for_each(|(out, &level)| *out = under_alpha(level));
-                } else {
-                    out.iter_mut().zip(columns).for_each(|(out, &column)| *out = under_alpha(source[column]));
+        let last = first + usize::from(part > 0);
+        self.hold(band, &(first..last + 1), 2, |source, band, slot| {
+            band.mixes.resize(width * 2, [0; 4]);
+            let mixes = band.mixes[slot * width..].as_chunks_mut::<LANES>().0.iter_mut();
+            for ((mix, columns), parts) in mixes.zip(self.columns.first.chunks(LANES)).zip(across.chunks(LANES)) {
+                let (columns, parts) = (padded(columns), padded(parts));
+                let left = columns.map(|column| source[column]);
+                let right: [Level; LANES] =
+                    std::array::from_fn(|index| source[columns[index] + usize::from(parts[index] > 0)]);
+                let (rests, parts) = (parts.map(|part| [16 - part; 4]), parts.map(|part| [part; 4]));
+                let left = left.as_flattened().iter().zip(rests.as_flattened());
+                let right = right.as_flattened().iter().zip(parts.as_flattened());
+                for ((mix, (&left, rest)), (&right, part)) in mix.as_flattened_mut().iter_mut().zip(left).zip(right) {
+                    *mix = u16::from(left) * rest + u16::from(right) * part;
                 }
             }
-            Way::Mixed { across, down } => {
-                let part = down[y];
-                let last = first + usize::from(part > 0);
-                self.hold(band, &(first..last + 1), 2, |source, band, slot| {
-                    let width = across.len();
-                    band.mixes.resize(width * 2, [0; 4]);
-                    let columns = self.columns.first.iter().zip(across);
-                    for (mix, (&column, &part)) in band.mixes[slot * width..][..width].iter_mut().zip(columns) {
-                        let (a, b) = (source[column], source[column + usize::from(part > 0)]);
-                        *mix = std::array::from_fn(|channel| {
-                            u16::from(a[channel]) * (16 - part) + u16::from(b[channel]) * part
-                        });
+        });
+        let Band { line, mixes, .. } = band;
+        let row = |row: usize| mixes[row % 2 * width..][..width].as_flattened();
+        for ((out, a), b) in line.as_flattened_mut().iter_mut().zip(row(first)).zip(row(last)) {
+            *out = ((a * (16 - part) + b * part + 128) >> 8) as u8;
+        }
+        under_alphas(line);
+    }
+
+    fn sum(&self, band: &mut Band, y: usize, across: &Shares, down: &[[f32; TAPS]], unsure: f32) {
+        let (width, slots) = (band.line.len(), down.len() * TAPS);
+        let (first, count) = (self.rows.first[y], self.rows.range(y).len());
+        self.hold(band, &(first..first + count), slots, |source, band, slot| {
+            band.sums.resize(width * (slots + 1), [0.0; 4]);
+            band.source.resize(source.len() + across.groups * TAPS, [0.0; 4]);
+            let colors = band.source.as_flattened_mut().iter_mut();
+            colors.zip(source.as_flattened()).for_each(|(color, &level)| *color = f32::from(level));
+            let (sums, columns) = (&mut band.sums[slot * width..], &self.columns.first);
+            match across.groups {
+                1 => gather::<1>(sums, &band.source, columns, &across.values),
+                2 => gather::<2>(sums, &band.source, columns, &across.values),
+                3 => gather::<3>(sums, &band.source, columns, &across.values),
+                4 => gather::<4>(sums, &band.source, columns, &across.values),
+                groups => {
+                    for ((sum, &first), shares) in sums.iter_mut().zip(columns).zip(across.values.chunks_exact(groups))
+                    {
+                        *sum = [0.0; 4];
+                        for (colors, shares) in band.source[first..].as_chunks().0.iter().zip(shares) {
+                            add(sum, colors, shares);
+                        }
                     }
-                });
-                let line = |row: usize| &band.mixes[row % 2 * across.len() + left..];
-                for ((out, a), b) in out.iter_mut().zip(line(first)).zip(line(last)) {
-                    let level = std::array::from_fn(|channel| {
-                        ((a[channel] * (16 - part) + b[channel] * part + 128) >> 8) as u8
-                    });
-                    *out = under_alpha(level);
                 }
             }
-            &Way::Summed { ref across, ref down, slots, unsure } => {
-                let width = self.columns.len();
-                let down = &down[self.rows.range(y)];
-                self.hold(band, &(first..first + down.len()), slots, |source, band, slot| {
-                    band.sums.resize(width * slots, [0.0; 4]);
-                    band.source.clear();
-                    band.source.extend(source.iter().map(|level| level.map(f32::from)));
-                    for (x, sum) in band.sums[slot * width..][..width].iter_mut().enumerate() {
-                        let weights = &across[self.columns.range(x)];
-                        *sum = weighted(&band.source[self.columns.first[x]..][..weights.len()], weights);
+        });
+        let Band { line, sums, total, .. } = band;
+        total.clear();
+        total.resize(width * 4, 0.0);
+        let row = |tap: usize| {
+            let slot = if tap < count { (first + tap) % slots } else { slots };
+            sums[slot * width..][..width].as_flattened()
+        };
+        for (group, shares) in down.iter().enumerate() {
+            let [a, b, c, d] = std::array::from_fn(|tap| row(group * TAPS + tap));
+            for ((((total, a), b), c), d) in total.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+                *total += four([*a, *b, *c, *d], shares);
+            }
+        }
+        let is_sure = |sum: f32| (sum - (sum + WHOLE - WHOLE)).abs() < 0.5 - unsure;
+        let blocks = line.as_chunks_mut::<COLORS>().0.iter_mut().zip(total.as_chunks().0);
+        for (block, (out, total)) in blocks.enumerate() {
+            *out = rounded(total);
+            if total.iter().fold(false, |found, &sum| found | !is_sure(sum)) {
+                for (x, (out, sum)) in (block * COLORS..self.width()).zip(out.iter_mut().zip(total.as_chunks::<4>().0))
+                {
+                    if !sum.iter().all(|&sum| is_sure(sum)) {
+                        *out = self.exact(x, y);
                     }
-                });
-                self.sum_rows(band, slots, out, (y, left), down, unsure);
+                }
             }
         }
     }
@@ -132,44 +193,6 @@ impl<'a> Resampler<'a> {
             if band.held[row % slots] != Some(row) {
                 band.held[row % slots] = Some(row);
                 fill(self.image.row(row), band, row % slots);
-            }
-        }
-    }
-
-    fn sum_rows(
-        &self,
-        band: &Band,
-        slots: usize,
-        out: &mut [Level],
-        (y, left): (usize, usize),
-        weights: &[f32],
-        unsure: f32,
-    ) {
-        const COLORS: usize = 4;
-        let (first, width) = (self.rows.first[y], self.columns.len());
-        for (index, out) in out.chunks_mut(COLORS).enumerate() {
-            let at = left + index * COLORS;
-            let mut total = [[0.0f32; 4]; COLORS];
-            for (group, weights) in weights.chunks(TAPS_PER_SUM).enumerate() {
-                let mut sums = [[0.0f32; 4]; COLORS];
-                for (row, &weight) in (first + group * TAPS_PER_SUM..).zip(weights) {
-                    let line = &band.sums[row % slots * width + at..][..out.len()];
-                    if let Some(line) = line.first_chunk::<COLORS>() {
-                        add(sums.as_flattened_mut(), line.as_flattened(), weight);
-                    } else {
-                        add(sums.as_flattened_mut(), line.as_flattened(), weight);
-                    }
-                }
-                add(total.as_flattened_mut(), sums.as_flattened(), 1.0);
-            }
-            let (levels, is_sure) = rounded(&total, unsure);
-            out.copy_from_slice(&levels[..out.len()]);
-            if !is_sure {
-                for (x, (out, sum)) in out.iter_mut().zip(total).enumerate() {
-                    if !rounded(&[sum], unsure).1 {
-                        *out = self.exact(at + x, y);
-                    }
-                }
             }
         }
     }
@@ -198,41 +221,59 @@ fn level(sum: [f64; 4]) -> Level {
     color.map(|value| value.min(alpha).max(0) as u8)
 }
 
-fn under_alpha(level: Level) -> Level {
-    level.map(|value| value.min(level[3]))
-}
-
-#[inline(always)]
-fn add(sums: &mut [f32], values: &[f32], weight: f32) {
-    sums.iter_mut().zip(values).for_each(|(sum, value)| *sum += value * weight);
-}
-
-#[inline(always)]
-fn weighted(colors: &[Sum], weights: &[f32]) -> Sum {
-    let mut total = [0.0; 4];
-    for (colors, weights) in colors.chunks(TAPS_PER_SUM).zip(weights.chunks(TAPS_PER_SUM)) {
-        let mut sum = [0.0; 4];
-        colors.iter().zip(weights).for_each(|(color, &weight)| add(&mut sum, color, weight));
-        add(&mut total, &sum, 1.0);
+fn under_alphas(line: &mut [Level]) {
+    for block in line.as_chunks_mut::<LANES>().0 {
+        let alphas = block.map(|level| {
+            let alpha = u32::from_le_bytes(level) >> 24;
+            (alpha | alpha << 8 | alpha << 16 | alpha << 24).to_le_bytes()
+        });
+        let pairs = block.as_flattened_mut().iter_mut().zip(alphas.as_flattened());
+        pairs.for_each(|(level, &alpha)| *level = alpha.min(*level));
     }
-    total
 }
 
-#[inline(always)]
-fn rounded<const COLORS: usize>(sums: &[Sum; COLORS], unsure: f32) -> ([Level; COLORS], bool) {
-    const WHOLE: f32 = 12_582_912.0;
-    let mut result = [[0; 4]; COLORS];
-    let mut is_sure = true;
-    for (out, sum) in result.iter_mut().zip(sums) {
-        let near = sum.map(|value| value + WHOLE);
-        for channel in 0..4 {
-            is_sure &= (sum[channel] - (near[channel] - WHOLE)).abs() < 0.5 - unsure;
+fn gather<const GROUPS: usize>(sums: &mut [Sum], source: &[Sum], columns: &[usize], shares: &[[f32; TAPS]]) {
+    for ((sum, &first), shares) in sums.iter_mut().zip(columns).zip(shares.as_chunks::<GROUPS>().0) {
+        let mut total = [0.0; 4];
+        if let Some(colors) = source[first..].as_chunks::<TAPS>().0.first_chunk::<GROUPS>() {
+            for group in 0..GROUPS {
+                add(&mut total, &colors[group], &shares[group]);
+            }
         }
-        let whole = near.map(|near| near.to_bits() as i32 - WHOLE.to_bits() as i32);
-        let alpha = whole[3].clamp(0, 255);
-        *out = whole.map(|value| value.min(alpha).max(0) as u8);
+        *sum = total;
     }
-    (result, is_sure)
+}
+
+#[inline(always)]
+fn add(total: &mut Sum, [a, b, c, d]: &[Sum; TAPS], shares: &[f32; TAPS]) {
+    for channel in 0..4 {
+        total[channel] += four([a[channel], b[channel], c[channel], d[channel]], shares);
+    }
+}
+
+#[inline(always)]
+fn four(colors: [f32; TAPS], shares: &[f32; TAPS]) -> f32 {
+    let pair = |tap: usize| {
+        let (first, second, share) = (colors[tap] * shares[tap], colors[tap + 1], shares[tap + 1]);
+        if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+            second.mul_add(share, first)
+        } else {
+            first + second * share
+        }
+    };
+    pair(0) + pair(2)
+}
+
+#[inline(always)]
+fn rounded(sums: &[f32; COLORS * 4]) -> [Level; COLORS] {
+    let wholes = sums.map(|sum| (sum + WHOLE).to_bits() as i16);
+    let (mut limits, mut levels) = ([[0; 4]; COLORS], [[0; 4]; COLORS]);
+    limits.iter_mut().zip(wholes.as_chunks::<4>().0).for_each(|(limit, whole)| *limit = [whole[3].min(255); 4]);
+    let pairs = wholes.iter().zip(limits.as_flattened());
+    for (level, (&whole, &limit)) in levels.as_flattened_mut().iter_mut().zip(pairs) {
+        *level = whole.min(limit).max(0) as u8;
+    }
+    levels
 }
 
 impl Taps {
@@ -256,10 +297,6 @@ impl Taps {
         self.all().all(|weights| weights == [1.0])
     }
 
-    fn longest(&self) -> usize {
-        self.all().map(<[f64]>::len).max().unwrap_or(0)
-    }
-
     fn sixteenths(&self) -> Option<Vec<u16>> {
         let part = |weight: f64| {
             ((0.0..=16.0).contains(&(weight * 16.0)) && (weight * 16.0).fract() == 0.0)
@@ -274,17 +311,21 @@ impl Taps {
             .collect()
     }
 
-    fn floats(&self) -> Vec<f32> {
-        self.weights.iter().map(|&weight| weight as f32).collect()
+    fn shares(&self) -> Shares {
+        let groups = self.all().map(|weights| weights.len().div_ceil(TAPS)).max().unwrap_or(0);
+        let mut values = vec![[0.0; TAPS]; groups * self.len()];
+        for (shares, weights) in values.chunks_exact_mut(groups.max(1)).zip(self.all()) {
+            shares.as_flattened_mut().iter_mut().zip(weights).for_each(|(share, &weight)| *share = weight as f32);
+        }
+        Shares { groups, values }
     }
 
     fn gain(&self) -> f64 {
         self.all().map(|weights| weights.iter().map(|weight| weight.abs()).sum()).fold(0.0, f64::max) * 1.001
     }
 
-    fn loss(&self) -> f64 {
-        let steps = self.longest().min(TAPS_PER_SUM) + self.longest().div_ceil(TAPS_PER_SUM) + 3;
-        self.gain() * steps as f64 * f64::from(f32::EPSILON) / 2.0
+    fn loss(&self, shares: &Shares) -> f64 {
+        self.gain() * (shares.groups + 5) as f64 * f64::from(f32::EPSILON) / 2.0
     }
 }
 

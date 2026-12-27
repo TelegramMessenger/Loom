@@ -182,7 +182,7 @@ public struct LoomLinearGlide {
     private let start: Double
 
     public init?(from shown: LoomLinearParts?, to parts: LoomLinearParts, curve: LoomCurve?, at time: Double) {
-        guard let shown, let curve, (shown.container, shown.progress, shown.scrubber) != (parts.container, parts.progress, parts.scrubber) else { return nil }
+        guard let shown, let curve, (curve.delay + curve.duration).isFinite, (shown.container, shown.progress, shown.scrubber) != (parts.container, parts.progress, parts.scrubber) else { return nil }
         (from, to, self.curve, start) = (shown, parts, curve, time)
     }
 

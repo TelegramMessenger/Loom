@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ListMembersTests: DesktopStageTestCase {
+final class ListMembersTests: OpenStageTestCase {
     private static let size = CGSize(width: 100, height: 100)
     private static let plain = """
     state rows = range(0, 40)
@@ -24,11 +24,6 @@ final class ListMembersTests: DesktopStageTestCase {
     override func setUp() {
         super.setUp()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-    }
-
-    override func tearDown() {
-        Desktop.leaveStage()
-        super.tearDown()
     }
 
     private func view(_ source: String) throws -> LoomView {

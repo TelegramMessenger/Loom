@@ -420,6 +420,26 @@ pub fn platform() -> Option<Arc<dyn PlatformTextSystem>> {
     STATE.with_borrow(|s| s.platform.clone())
 }
 
+pub struct FrozenLine(pub u32);
+
+impl FrozenLine {
+    pub fn new(id: u32) -> Option<Self> {
+        STATE.with_borrow_mut(|s| {
+            let block = s.blocks.get(&id)?.clone();
+            let key = s.next.checked_add(1)?;
+            s.next = key;
+            s.blocks.insert(key, block);
+            Some(Self(key))
+        })
+    }
+}
+
+impl Drop for FrozenLine {
+    fn drop(&mut self) {
+        let _ = STATE.try_with(|state| state.borrow_mut().blocks.remove(&self.0));
+    }
+}
+
 pub fn block(id: u32) -> Option<Rc<Block>> {
     STATE.with_borrow(|s| s.blocks.get(&id).cloned())
 }

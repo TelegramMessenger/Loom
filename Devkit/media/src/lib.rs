@@ -428,6 +428,19 @@ pub fn loom_media_open_bytes(data: slice::Ref<'_, u8>) -> u64 {
     register(|| Media::open(&data))
 }
 
+pub fn loom_media_open_sticker_path(path: &std::path::Path, change: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> u64 {
+    register(|| {
+        let file = File::open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > MAX_INPUT as u64 {
+            return None;
+        }
+        let data = read_bounded_with_hint(file, MAX_INPUT, meta.len() as usize)?;
+        let json = read_bounded(GzDecoder::new(data.as_slice()), MAX_LOTTIE_JSON_BYTES)?;
+        refusing(Media::lottie(&change(&json)?))
+    })
+}
+
 pub fn loom_media_open_lottie_json(json: &[u8]) -> u64 {
     register(|| refusing(Media::lottie(json)))
 }

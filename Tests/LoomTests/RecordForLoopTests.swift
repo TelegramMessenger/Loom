@@ -3,10 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class RecordForLoopTests: XCTestCase {
-    private func texts(_ element: Element) -> [String] {
-        (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
-    }
-
     private func first(_ element: Element, _ matches: (Element) -> Bool) -> Element? {
         matches(element) ? element : element.children.compactMap { first($0, matches) }.first
     }

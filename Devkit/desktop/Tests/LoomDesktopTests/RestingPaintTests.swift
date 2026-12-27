@@ -1,5 +1,5 @@
 @testable import LoomRenderer
-import LoomCore
+@testable import LoomCore
 import LoomGeometry
 import XCTest
 
@@ -29,11 +29,7 @@ final class RestingPaintTests: XCTestCase {
         super.tearDown()
     }
 
-    private func element(_ id: String, in stage: PaintStage) throws -> Element {
-        var found: Element?
-        stage.session.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
-    }
+    private func element(_ id: String, in stage: PaintStage) throws -> Element { try XCTUnwrap(stage.session.runtime.root.descendant(id: id)) }
 
     private func attempt(_ change: Change, _ stage: PaintStage) {
         do { try change(stage) } catch { XCTFail("\(error)") }

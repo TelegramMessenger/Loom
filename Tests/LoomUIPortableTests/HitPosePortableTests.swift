@@ -22,11 +22,7 @@ final class HitPosePortableTests: XCTestCase {
             _ = session.layout(in: CGSize(width: 200, height: 200))
         }
 
-        func element(_ id: String) throws -> Element {
-            var match = session.runtime.root.style.id == id ? session.runtime.root : nil
-            session.runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-            return try XCTUnwrap(match)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(session.runtime.root.style.id == id ? session.runtime.root : session.runtime.root.descendant(id: id)) }
     }
 
     override func tearDown() {

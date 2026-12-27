@@ -3,13 +3,10 @@ import LoomCompiler
 import LoomCore
 
 final class SlotSetOverflowTests: XCTestCase {
+    private func slotSet(_ values: [Int]) -> SlotSet { values.reduce(into: SlotSet()) { $0.insert($1) } }
+
     func testSparseUnionsAndIntersectionsAcrossStateWords() {
         let groups: [[Int]] = [[], [0], [63, 64], [127], [64, 190, 4095], [2047, 3002], [2048, 4094], [63, 127, 4095]]
-        func slotSet(_ values: [Int]) -> SlotSet {
-            var result = SlotSet()
-            for value in values { result.insert(value) }
-            return result
-        }
         for left in groups {
             for right in groups {
                 let a = slotSet(left)
@@ -41,11 +38,7 @@ final class SlotSetOverflowTests: XCTestCase {
         """#
         let document = try Document(data: LoomCompiler.compile(source, trust: .untrusted).encoded())
         let runtime = LoomRuntime(document: document)
-        func lines() -> [String] {
-            var result: [String] = []
-            runtime.root.forEachDescendant { if $0.kind == .text { result.append($0.style.text) } }
-            return result
-        }
+        func lines() -> [String] { texts(runtime.root) }
         XCTAssertEqual(lines(), Array(repeating: ["C0", "A0"], count: 4).flatMap { $0 })
         _ = runtime.flush()
         runtime.set("current", .int(3))
@@ -102,11 +95,6 @@ final class SlotSetOverflowTests: XCTestCase {
     }
 
     func testOverflowRangesThatTouchOrNest() {
-        func slotSet(_ values: [Int]) -> SlotSet {
-            var result = SlotSet()
-            for value in values { result.insert(value) }
-            return result
-        }
         XCTAssertFalse(slotSet([64, 127]).intersects(slotSet([128, 191])))
         XCTAssertFalse(slotSet([128]).intersects(slotSet([64, 192])))
         XCTAssertTrue(slotSet([64, 192]).intersects(slotSet([192])))

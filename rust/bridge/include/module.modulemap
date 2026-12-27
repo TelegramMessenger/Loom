@@ -1,5 +1,6 @@
 module CLoomBridge {
     header "loom_bridge.h"
+    header "loom_asset_values.h"
     header "loom_charts.h"
     header "loom_grid_path.h"
     header "loom_nav_grid.h"
@@ -8,6 +9,7 @@ module CLoomBridge {
     header "loom_mixer.h"
     header "loom_tile_gids.h"
     header "loom_physics.h"
+    header "loom_physics_2d.h"
     header "loom_picture.h"
     header "loom_pixels.h"
     header "loom_radial.h"
@@ -19,5 +21,6 @@ module CLoomBridge {
     header "loom_text_tools.h"
     header "loom_wire_bytes.h"
     header "loom_svg.h"
+    header "loom_clock.h"
     export *
 }

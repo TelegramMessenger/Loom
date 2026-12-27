@@ -216,6 +216,27 @@ def fixtures():
             case["nodes"][1]["scale"]=[i/14,-i/19,1]
             case["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"]=[i/100,0.3,0.8,1]
             yield base64.b64encode(json.dumps(case).encode())
+        for kind,component,bound,pack in ((0,5123,65536,"<H"),(1,5121,256,"<B"),(2,5126,0,"<f")):
+            rng=random.Random(900+kind)
+            vertices=16384
+            order=list(range(65536))
+            rng.shuffle(order)
+            numbers=[order[i]%bound if bound else 0 for i in range(vertices*4)]
+            if kind==0:
+                numbers=order
+            elif kind==2:
+                numbers=[rng.random() for _ in range(vertices*4)]
+            colour=b"".join(struct.pack(pack,n) for n in numbers)
+            positions=struct.pack("<"+"f"*(vertices*3),*[rng.uniform(-1,1) for _ in range(vertices*3)])
+            indices=struct.pack("<3H",0,1,2)+b"\0\0"
+            data=positions+colour+indices
+            case=dict(asset=dict(version="2.0"),buffers=[dict(byteLength=len(data),uri="data:application/octet-stream;base64,"+base64.b64encode(data).decode())],
+                      bufferViews=[dict(buffer=0,byteOffset=0,byteLength=len(positions)),dict(buffer=0,byteOffset=len(positions),byteLength=len(colour)),dict(buffer=0,byteOffset=len(positions)+len(colour),byteLength=6)],
+                      accessors=[dict(bufferView=0,componentType=5126,count=vertices,type="VEC3",min=[-1,-1,-1],max=[1,1,1]),
+                                 dict(bufferView=1,componentType=component,count=vertices,type="VEC4",normalized=component!=5126),
+                                 dict(bufferView=2,componentType=5123,count=3,type="SCALAR")],
+                      meshes=[dict(primitives=[dict(attributes=dict(POSITION=0,COLOR_0=1),indices=2)])],nodes=[dict(mesh=0)],scenes=[dict(nodes=[0])],scene=0)
+            yield base64.b64encode(json.dumps(case).encode())
         for mode in range(8):
             for attr in ("POSITION","NORMAL","TEXCOORD_0","_CARD","COLOR_0"):
                 for n in (0,1,2,3):

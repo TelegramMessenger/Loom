@@ -1,3 +1,5 @@
+mod colors;
+pub use colors::recolor_animation;
 use crate::display::Departure;
 use loom_motion::{
     element_transition::Pose,

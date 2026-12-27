@@ -1,7 +1,7 @@
 mod border;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{AlphaFilter, Effect, Mixing, Op, Scene, Shell, Step};
+use loom_runtime::display::{AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Scene, Shell, Step};
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
@@ -22,6 +22,39 @@ impl Style {
     fn rect(&mut self, r: Frame) {
         self.frame = [r.x, r.y, r.width, r.height];
     }
+    fn control(&mut self, frame: Frame, kind: u8) {
+        self.kind = 13;
+        self.rect(frame);
+        self.flags = u32::from(kind);
+    }
+
+    fn moving_mask(&mut self, bounds: Frame, operand: &MaskOperand) -> Option<()> {
+        self.kind = 33;
+        self.rect(bounds);
+        match operand {
+            MaskOperand::Sweep { thinking, band, alpha, period } => {
+                let default = if *thinking { bounds.width.max(80.) } else { 80. };
+                let band = band.unwrap_or(default).max(1.);
+                let travel = bounds.width + band;
+                let width = bounds.width + 2. * travel;
+                let dip = if width > 0. { band / 2. / width } else { 0. };
+                self.color = [1., alpha.clamp(0., 1.), 1., 1.];
+                self.radii = [0.5 - dip, 0.5, 0.5 + dip, period.clamp(0.05, 60.)];
+                self.args = [bounds.x - band / 2., bounds.y + bounds.height / 2.,
+                             width, bounds.height, travel, 0.];
+                self.flags = u32::from(*thinking);
+            }
+            MaskOperand::Shimmer => {
+                self.color = [0.35, 1., 0.35, 1.];
+                self.radii = [0., 0.15, 0.3, 1.6];
+                self.args = [-0.6, -0.3, 0., 1., 1.3, 1.6];
+                self.flags = 2;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
     fn shell(&mut self, s: Shell) {
         self.rect(s.frame);
         self.radii = s.radii;
@@ -36,6 +69,7 @@ struct Node {
     resource: u64,
     identity: u64,
     instance: u32,
+    look: u64,
     children: Vec<u64>,
     rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
@@ -202,15 +236,44 @@ impl Presenter {
             self.reason = "Scene requires capture protection".into();
             return None;
         }
+        let mut outside_shimmers = std::collections::HashSet::new();
+        let mut gradient_tracks = std::collections::HashSet::new();
         if !scene.missing.is_empty() {
+            const KEYFRAMES: u16 = 72;
+            const GRADIENT: u16 = 75;
+            const MASK: u16 = 79;
             const PARTICLES: u16 = 82;
             const SHADER: u16 = 135;
             let native: std::collections::HashSet<_> = scene
                 .commands
                 .iter()
                 .filter_map(|cmd| match cmd.step {
+                    Step::Fill { .. }
+                        if s.session.instances().get(cmd.instance as usize)?.kind == Kind::Rect as u8 =>
+                    {
+                        Some((cmd.element, GRADIENT))
+                    }
+                    Step::Shade { .. } => {
+                        let item = s.session.instances().get(cmd.instance as usize)?;
+                        if item.kind != Kind::Rect as u8 {
+                            return None;
+                        }
+                        let props = item.properties.slice(s.session.properties())?;
+                        let prop = props.iter().rev().find(|p| p.action.is_none() && p.key == KEYFRAMES)?;
+                        let Value::Record(record) = prop.value else { return None };
+                        let values = s.session.values();
+                        let (keys, fields) = values.record(record).ok()?;
+                        keys.iter().zip(fields).any(|(&key, field)| {
+                            matches!(values.string(key), Ok("gradientColors" | "gradientStops"))
+                                && matches!(field, Value::List(range) if range.count >= 2)
+                        }).then_some((cmd.element, KEYFRAMES))
+                    }
                     Step::Control { kind: Kind::Particles, .. } => Some((cmd.element, PARTICLES)),
                     Step::Shader { .. } => Some((cmd.element, SHADER)),
+                    Step::Group {
+                        effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. },
+                        ..
+                    } => Some((cmd.element, MASK)),
                     _ => None,
                 })
                 .collect();
@@ -218,6 +281,11 @@ impl Presenter {
                 if !native.contains(&(element, key)) {
                     self.reason = format!("Missing display operands {key:#x} at element {element}");
                     return None;
+                }
+                if key == GRADIENT {
+                    outside_shimmers.insert(element);
+                } else if key == KEYFRAMES {
+                    gradient_tracks.insert(element);
                 }
             }
         }
@@ -241,10 +309,27 @@ impl Presenter {
         let mut clip_fill = None;
         let mut toggle_shadow = None;
         let page = PagePaint::new(s.session);
+        let glass: HashMap<usize, usize> = scene
+            .glass
+            .iter()
+            .map(|(range, _)| (range.start as usize, (range.start + range.count) as usize))
+            .collect();
+        let mut painted = 0;
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
+            }
+            if i < painted {
+                continue;
+            }
+            let mut panel = None;
+            if let Some(&end) = glass.get(&i) {
+                painted = end;
+                panel = scene.commands[i..end].iter().find_map(|c| match c.step {
+                    Step::Fill { shell, .. } => Some(shell),
+                    _ => None,
+                });
             }
             let parent = groups.last()?.1;
             let item = s.session.instances().get(cmd.instance as usize)?;
@@ -267,6 +352,15 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
+                _ if panel.is_some() => {
+                    style.kind = 40;
+                    style.rect(panel?.frame);
+                }
+                Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
+                    style.control(shell.frame, item.kind);
+                    node.resource = s.resources;
+                }
+                Step::Shade { .. } if outside_shimmers.contains(&cmd.element) => continue,
                 Step::Backdrop { shell, filter } => {
                     style.kind = 23;
                     style.shell(shell);
@@ -284,6 +378,10 @@ impl Presenter {
                         node.operands.extend(filter.darken);
                         node.operands.extend(filter.tint);
                     }
+                }
+                Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
+                    style.control(shell.frame, item.kind);
+                    node.resource = s.resources;
                 }
                 Step::Shade { shell, gradient } => {
                     use loom_runtime::display::{GradientShape, Shape};
@@ -389,18 +487,18 @@ impl Presenter {
                     {
                         continue;
                     }
-                    style.kind = 1;
-                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) && hard_edges()? {
-                        style.kind = 28;
-                    }
+                    let uniform = shell.radii.iter().all(|&r| r == shell.radii[0]);
+                    let hard = uniform && shell.radii[0] > 0. && hard_edges()?;
                     if scene.commands.get(i + 1).is_some_and(|next| {
                         next.instance == cmd.instance
                             && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
                     }) {
-                        clip_fill = Some((i + 1, color, style.kind == 28));
+                        clip_fill = Some((i + 1, color, hard));
                         continue;
                     }
+                    style.kind = if uniform { 28 } else { 1 };
                     style.shell(shell);
+                    style.flags |= u32::from(hard) << 1;
                     style.color = color;
                 }
                 Step::Border { shell, stroke } => {
@@ -440,6 +538,22 @@ impl Presenter {
                     style.shell(shell);
                     style.color = color;
                     style.args[..3].copy_from_slice(&[offset[0], offset[1], radius]);
+                }
+                Step::Shader { shell, shader }
+                | Step::Group { effect: Effect::Shader { shell, shader }, .. } => {
+                    let program = scene.shaders.get(shader as usize)?;
+                    style.kind = if let Step::Group { end: stop, .. } = cmd.step {
+                        end = Some(stop as usize);
+                        41
+                    } else {
+                        29
+                    };
+                    style.shell(shell);
+                    style.args[5] = scale;
+                    node.resource = s.resources;
+                    node.name = program.name.to_string();
+                    node.operands.push(f64::from(program.seconds));
+                    node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
                 }
                 Step::Group { effect, end: stop } => {
                     end = Some(stop as usize);
@@ -483,7 +597,9 @@ impl Presenter {
                             operand,
                             stencil,
                         } => {
-                            if kind == loom_runtime::display::MaskKind::Content {
+                            if matches!(kind, MaskKind::Sweep | MaskKind::Shimmer) {
+                                style.moving_mask(bounds, scene.masks.get(operand as usize)?)?;
+                            } else if kind == MaskKind::Content {
                                 style.kind = 19;
                                 style.rect(bounds);
                                 stencil_starts.insert(tree.nodes.len(), stencil as usize);
@@ -496,13 +612,6 @@ impl Presenter {
                                 join,
                             }) = scene.masks.get(operand as usize)
                             {
-                                if !outline.is_empty() {
-                                    self.reason = format!(
-                                        "Unsupported outlined path mask at element {}",
-                                        cmd.element
-                                    );
-                                    return None;
-                                }
                                 style.kind = 21;
                                 style.rect(bounds);
                                 style.flags = u32::from(*even_odd) << 1;
@@ -515,17 +624,23 @@ impl Presenter {
                                     style.color = [1.; 4];
                                 }
                                 node.path = mac_path(data)?;
+                                if !outline.is_empty() {
+                                    style.flags |= (*cap as u32) << 4 | (*join as u32) << 6;
+                                    node.path.extend(outline.iter().map(|&width| [6., width, 0., 0., 0., 0., 0.]));
+                                }
                             } else if let Some(shell) = kind.shell(bounds) {
                                 style.kind = 14;
                                 style.shell(shell);
                             } else if let Some(loom_runtime::display::MaskOperand::Image {
                                 name,
+                                asset_scale,
                                 ..
                             }) = scene.masks.get(operand as usize)
                             {
                                 style.kind = 18;
                                 style.rect(bounds);
                                 style.args[0] = f64::from(cmd.element);
+                                style.args[1] = asset_scale.unwrap_or(1.);
                                 node.resource = s.resources;
                                 node.name = name.to_string();
                             } else {
@@ -566,10 +681,7 @@ impl Presenter {
                                 node.operands.extend(stage);
                             }
                         }
-                        Effect::Shader { .. } => {
-                            self.reason = format!("Unsupported shader at element {}", cmd.element);
-                            return None;
-                        }
+                        Effect::Shader { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             node.name = match mode {
@@ -736,15 +848,15 @@ impl Presenter {
                         };
                         node.name = page.media_slot(&layer).ok()??.source.into_owned();
                         style.kind = 11;
+                        style.rect(frame);
+                        style.flags = kind as u32;
                     } else {
-                        style.kind = 13;
+                        style.control(frame, kind as u8);
                     }
-                    style.rect(frame);
-                    style.flags = kind as u32;
                     node.resource = s.resources;
                 }
                 Step::Path { frame, fill: None, stroke: Some(_), .. }
-                    if item.kind == Kind::Spinner as u8 =>
+                    if item.kind == Kind::Spinner as u8 || item.kind == Kind::InfiniteProgress as u8 =>
                 {
                     if i > 0 && scene.commands.get(i - 1).is_some_and(|prior| {
                         prior.instance == cmd.instance
@@ -752,9 +864,7 @@ impl Presenter {
                     }) {
                         continue;
                     }
-                    style.kind = 13;
-                    style.rect(frame);
-                    style.flags = Kind::Spinner as u32;
+                    style.control(frame, item.kind);
                     node.resource = s.resources;
                 }
                 Step::Path {
@@ -782,16 +892,6 @@ impl Presenter {
                         }
                     }
                 }
-                Step::Shader { shell, shader } => {
-                    let program = scene.shaders.get(shader as usize)?;
-                    style.kind = 29;
-                    style.shell(shell);
-                    style.args[5] = scale;
-                    node.resource = s.resources;
-                    node.name = program.name.to_string();
-                    node.operands.push(f64::from(program.seconds));
-                    node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
-                }
                 Step::Pattern { .. } => {
                     self.reason = format!("Unsupported wallpaper pattern at element {}", cmd.element);
                     return None;
@@ -810,6 +910,12 @@ impl Presenter {
             }
             if matches!(style.kind, 9..=13) {
                 style.args[5] = scale;
+            }
+            if matches!(style.kind, 9..=13 | 40) {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut hasher = DefaultHasher::new();
+                crate::page::host::element(s.session, cmd.instance).hash(&mut hasher);
+                node.look = hasher.finish();
             }
             let ordinal = occurrences.entry((node.identity, style.kind)).or_insert(0);
             let key = (node.identity, style.kind, *ordinal);
@@ -885,6 +991,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     || o.name != n.name
                     || o.resource != n.resource
                     || o.instance != n.instance
+                    || o.look != n.look
             })
         {
             changes.push((*id, n));
@@ -938,4 +1045,33 @@ fn mac_path_clears_malformed_geometry_but_keeps_the_byte_limit() {
     assert_eq!(mac_path(&path).map(|rows| rows.len()), Some(2));
     path.push(' ');
     assert_eq!(mac_path(&path), None);
+}
+
+#[test]
+fn mac_moving_mask_geometry_and_limits() {
+    let bounds = Frame { x: 7., y: 13., width: 120., height: 30. };
+    let mut style = Style::default();
+    let pending = MaskOperand::Sweep {
+        thinking: false, band: None, alpha: 0.3, period: 1.,
+    };
+    assert_eq!(style.moving_mask(bounds, &pending), Some(()));
+    assert_eq!(style.args, [-33., 28., 520., 30., 200., 0.]);
+    assert_eq!(style.radii, [0.5 - 40. / 520., 0.5, 0.5 + 40. / 520., 1.]);
+    let thinking = MaskOperand::Sweep {
+        thinking: true, band: None, alpha: 2., period: -1.,
+    };
+    assert_eq!(style.moving_mask(bounds, &thinking), Some(()));
+    assert_eq!(style.args, [-53., 28., 600., 30., 240., 0.]);
+    assert_eq!(style.color[1], 1.);
+    assert_eq!(style.radii[3], 0.05);
+    let narrow = MaskOperand::Sweep {
+        thinking: true, band: Some(0.5), alpha: -1., period: 61.,
+    };
+    assert_eq!(style.moving_mask(bounds, &narrow), Some(()));
+    assert_eq!(style.args, [6.5, 28., 362., 30., 121., 0.]);
+    assert_eq!(style.color[1], 0.);
+    assert_eq!(style.radii[3], 60.);
+    assert_eq!(style.moving_mask(bounds, &MaskOperand::Shimmer), Some(()));
+    assert_eq!(style.radii, [0., 0.15, 0.3, 1.6]);
+    assert_eq!(style.args, [-0.6, -0.3, 0., 1., 1.3, 1.6]);
 }

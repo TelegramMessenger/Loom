@@ -3248,6 +3248,14 @@ name = "loom-ascii-3d"
 version = "0.1.0"
 
 [[package]]
+name = "loom-asset-values"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+ "loom-wire-bytes",
+]
+
+[[package]]
 name = "loom-audio-mixer"
 version = "0.1.0"
 
@@ -3255,11 +3263,14 @@ version = "0.1.0"
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-animation-clock",
  "loom-ascii-3d",
+ "loom-asset-values",
  "loom-audio-mixer",
  "loom-charts",
  "loom-game",
  "loom-motion",
+ "loom-physics-2d",
  "loom-physics-ffi",
  "loom-pixels",
  "loom-raster-3d",
@@ -3403,14 +3414,25 @@ version = "0.1.0"
 dependencies = [
  "loom-animation-clock",
  "loom-charts",
+ "loom-game",
  "loom-glass",
  "loom-motion",
  "loom-physics-2d",
  "loom-regex",
+ "loom-scene-2d",
  "loom-strings",
+ "loom-terrain-particles",
  "loom-text-tools",
  "loom-vectors",
  "loom-wire-bytes",
+]
+
+[[package]]
+name = "loom-scene-2d"
+version = "0.1.0"
+dependencies = [
+ "loom-game",
+ "loom-strings",
 ]
 
 [[package]]

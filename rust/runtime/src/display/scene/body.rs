@@ -15,7 +15,13 @@ impl Container {
         }
     }
 
-    pub(super) fn pose(self, frame: Frame, turn: Turn, base: Affine) -> Option<Affine> {
+    pub(super) fn pose(
+        self,
+        frame: Frame,
+        turn: Turn,
+        base: Affine,
+        sample: impl FnOnce(V2, f32) -> Option<loom_physics_2d::math::Transform>,
+    ) -> Option<Affine> {
         let x = frame.x + frame.width * 0.5;
         let y = frame.y + frame.height * 0.5;
         let start = V2::new(
@@ -27,7 +33,8 @@ impl Container {
         if !angle.is_finite() || !position.x.is_finite() || !position.y.is_finite() {
             return None;
         }
-        let q = normalize(rotation(angle));
+        let (position, q) = sample(position, angle)
+            .map_or_else(|| (position, normalize(rotation(angle))), |t| (t.p, t.q));
         let a = f64::from(q.x);
         let b = f64::from(q.y);
         let tx = self.origin[0] + f64::from(position.x) * f64::from(self.scale);
@@ -61,7 +68,9 @@ mod tests {
             offset: [90., 37.],
             ..Turn::STILL
         };
-        let pose = container.pose(frame, turn, Affine::moved(0., 0.)).unwrap();
+        let pose = container
+            .pose(frame, turn, Affine::moved(0., 0.), |_, _| None)
+            .unwrap();
         let capture = Affine::moved(frame.x, frame.y).then(pose);
         assert_eq!(capture.b as f32, -0.05233596);
         assert_eq!(
@@ -77,7 +86,8 @@ mod tests {
                             angle: invalid,
                             ..turn
                         },
-                        Affine::moved(0., 0.)
+                        Affine::moved(0., 0.),
+                        |_, _| None
                     )
                     .is_none()
             );
@@ -89,7 +99,8 @@ mod tests {
                             offset: [invalid, 0.],
                             ..turn
                         },
-                        Affine::moved(0., 0.)
+                        Affine::moved(0., 0.),
+                        |_, _| None
                     )
                     .is_none()
             );

@@ -100,6 +100,7 @@ pub struct AuthoredNode {
     pub parent: Option<u64>,
     pub node: Node,
     pub motion: Option<Motion>,
+    pub animation: (f64, Option<Curve>),
     pub surface: Option<Surface>,
     pub model: Option<u32>,
     pub emitter: bool,
@@ -151,6 +152,7 @@ struct Link {
     aggregate: bool,
     motion: usize,
     tween: usize,
+    tween_end: f64,
 }
 impl Link {
     fn new(generation: u32) -> Self {
@@ -166,6 +168,7 @@ impl Link {
             aggregate: false,
             motion: NONE,
             tween: NONE,
+            tween_end: -1.,
         }
     }
 }
@@ -579,7 +582,19 @@ impl Tables {
                     if self.links[i].parent != self.parent(parent)? {
                         self.command(Command::Parent(id, parent), time, limit)?;
                     }
-                    self.command(Command::Set(id, authored.node), time, limit)?;
+                    let (duration, curve) = authored.animation;
+                    if duration > 0. {
+                        let active = self.tweens.get(self.links[i].tween);
+                        let shown = self.nodes[i].pose;
+                        let target = active.map_or(shown, |(_, t)| t.to);
+                        self.nodes[i] = Node { pose: shown, ..authored.node };
+                        self.queue(i);
+                        if target != authored.node.pose {
+                            self.command(Command::Tween(id, authored.node.pose, duration, curve), time, limit)?;
+                        }
+                    } else {
+                        self.command(Command::Set(id, authored.node), time, limit)?;
+                    }
                     id
                 } else {
                     self.command(Command::Add(parent, authored.node), time, limit)?;
@@ -804,6 +819,15 @@ impl Tables {
                     });
                 let duration = curve.map_or(duration.min(10.), |c| c.delay + c.duration);
                 let i = self.resolve(id)?;
+                let end = self.links[i].tween_end;
+                let start = if self.links[i].tween == NONE && end >= 0. && time >= end
+                    && curve.is_some_and(|c| c.kind == CurveKind::Preset(Preset::Linear)
+                        && time - end < c.duration.min(0.25))
+                {
+                    end
+                } else {
+                    time
+                };
                 self.stop_tween(i);
                 self.links[i].tween = self.tweens.len();
                 self.tweens.push((
@@ -811,7 +835,7 @@ impl Tables {
                     Tween {
                         from: self.nodes[i].pose,
                         to,
-                        start: time,
+                        start,
                         duration,
                         curve,
                     },
@@ -834,6 +858,7 @@ impl Tables {
             };
             if p >= 1. {
                 self.nodes[i].pose = t.to;
+                self.links[i].tween_end = t.start + t.duration;
                 self.stop_tween(i);
             } else {
                 let x = p.clamp(0., 1.) as f32;

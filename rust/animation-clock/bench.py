@@ -1,8 +1,10 @@
 import argparse
+import io
 import os
 import re
 import statistics
 import subprocess
+import tarfile
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Run the Swift and the Rust clock benchmarks alternately on one core and print the medians.")
@@ -13,7 +15,10 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+last_with_swift_timeline = "f4b8d98af"
+archive = subprocess.check_output(["git", "archive", last_with_swift_timeline, "Sources/LoomGeometry", "Sources/LoomCoreAnimation"], cwd=crate.parents[1])
+tarfile.open(fileobj=io.BytesIO(archive)).extractall(out / "swift", filter="data")
+sources = out / "swift" / "Sources"
 env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swiftc = os.environ.get("SWIFTC", "swiftc")
 module, obj, swift_program = out / "LoomGeometry.swiftmodule", out / "geometry.o", out / "swift-bench"

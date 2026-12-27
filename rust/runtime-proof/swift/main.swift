@@ -123,17 +123,16 @@ final class SceneFrames {
 }
 
 func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
-    let file = dir.appendingPathComponent("page.loomb")
-    let data = try Data(contentsOf: file)
+    let file = dir.appendingPathComponent("page.loomb"), data = try Data(contentsOf: file)
     let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: dir.appendingPathComponent("script.json")))
     guard plan.version == 1, !plan.scripts.isEmpty else { throw LoomToolError("unsupported or empty plan") }
     let scenarios = try proofScenarios(file)
     let tests = dir.appendingPathComponent("page.test.loom")
     let blocks = FileManager.default.fileExists(atPath: tests.path) ? try LoomFixtureBlock.parse(String(contentsOf: tests, encoding: .utf8), keyword: "test") : []
     let baseRegistry = try tools.fixtureRegistry(for: file)
-    let project = CommandLine.arguments[1] == "project"
-    let pixels = CommandLine.arguments[1] == "pixels"
-    let core = project || CommandLine.arguments[1] == "core"
+    let mode = CommandLine.arguments[1]
+    let project = mode == "project" || mode == "drawing-hosts", pixels = mode == "pixels"
+    let core = project || mode == "core"
     let hosts = project ? try FileHandle(forWritingTo: URL(fileURLWithPath: CommandLine.arguments[3])) : nil
     defer { try? hosts?.close() }
     var step = 0
@@ -201,12 +200,12 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         defer { LoomStandardLibrary.environmentQueries = queries }
         let screen = try tools.openFixture(document, scenario: scenario, registry: registry)
         clock = { [weak test = screen.test] in test?.seconds ?? 0 }
+        if mode == "drawing-hosts" { screen.runtime.publishViewSize(screen.test.size(for: document)) }
         let frame = SceneFrames()
         try screen.execute(.record(["advance": .int(0)]))
         frame.frame(screen)
         var snapshot = Snapshot()
-        var event = "open"
-        var arguments: Value = .record(scenario.state)
+        var (event, arguments) = ("open", Value.record(scenario.state))
         if core {
             ProofSurface.input = { op, args in
                 if op == "focus" && event != "focus" { return }
@@ -407,7 +406,7 @@ do {
             try JSONSerialization.data(withJSONObject: mock, options: [.sortedKeys]).write(to: folder.appendingPathComponent(scene.name + ".mock.json"))
         }
     case ("prepare",3): try prepare(URL(fileURLWithPath: args[1]), into: URL(fileURLWithPath: args[2]), tools: tools)
-    case ("record",2), ("bench",2), ("core",2), ("project",3), ("pixels",3): try replay(URL(fileURLWithPath: args[1]), bench: args[0] == "bench", tools: tools)
+    case ("record",2), ("bench",2), ("core",2), ("project",3), ("drawing-hosts",3), ("pixels",3): try replay(URL(fileURLWithPath: args[1]), bench: args[0] == "bench", tools: tools)
     default: throw LoomToolError("invalid recorder arguments")
     }
 } catch {

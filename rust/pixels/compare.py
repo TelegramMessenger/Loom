@@ -27,11 +27,13 @@ products = Path(subprocess.run([*build, "--show-bin-path"], check=True, env=env,
 unused = ("LoomCompiler", "LoomTiledImport", "LoomAsepriteImport", "loom")
 library = Path(env.get("LOOM_RUST_LIBRARY", package / "rust" / "target" / "release"))
 system = ["ws2_32", "userenv", "ntdll", "bcrypt", "dbghelp"] if os.name == "nt" else []
-objects = [path for path in [*products.glob("*.o"), *products.glob("*.build/**/*.o")]
+objects = [path for path in [*products.glob("*.o"), *products.glob("*.objlib/*.o"), *products.glob("*.build/**/*.o")]
            if not path.relative_to(products).parts[0].startswith(unused) and "-tool" not in str(path)]
-subprocess.run(["swiftc", "-O", "-wmo", "-I", products, "-I", products / "Modules", "-I", package / "rust" / "bridge" / "include",
-                *sorted((crate / "reference").glob("*.swift")), *objects, "-L", library, "-lloom_bridge",
-                *(f"-l{name}" for name in system), "-o", driver], check=True, env=env)
+files = out / "files"
+files.write_text("\n".join(f'"{path.as_posix()}"' for path in [*sorted((crate / "reference").glob("*.swift")), *objects]))
+linker = ["-use-ld=lld"] if os.name == "nt" else []
+subprocess.run(["swiftc", "-O", "-wmo", *linker, "-I", products, "-I", products / "Modules", "-I", package / "rust" / "bridge" / "include",
+                f"@{files}", "-L", library, "-lloom_bridge", *(f"-l{name}" for name in system), "-o", driver], check=True, env=env)
 subprocess.run(["cargo", "build", "--release", "--offline", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                check=True, env=env)
 

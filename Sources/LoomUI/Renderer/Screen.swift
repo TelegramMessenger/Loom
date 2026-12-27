@@ -462,9 +462,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.runtime.delegate = self
         made.flushed = { [weak self, weak made, transitions = painter.transitions] in
             transitions.flushed($0, animation: $1)
+            #if LOOM_PORTABLE
+            if !$0.formerChildren.isEmpty { self?.keepLeavingVideos($0) }
+            #endif
             if let self, let made, self.type.spoilers.cover(outside: made.runtime.root) { self.spoilersChanged?() }
         }
-        made.willMoveRows = { [weak self] in self?.pictureMovingRows($0) }
+        made.willMoveRows = { [weak self] rows in for row in rows { self?.painter.rowMoves.pictures[ObjectIdentifier(row)] = self.flatMap { FlightPicture.taken(of: row, in: $0) } } }
         SystemDisplay.adopt(made.runtime, given: state)
         if document.meta["requires"] == nil, !document.handlers.contains(where: { $0.name == Document.openingMetaHandler }) {
             self.state = [:]
@@ -1192,7 +1195,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else {
             takes = !child.ignoresPointer && (!child.passesThroughNonInteractive || child.hit(local, Self.interactive) != nil || child.child(local) != nil)
         }
-        return takes && child.isReached?(local) != false
+        return takes && (child.isReached?(local) != false || passed.last.map(holders)?.contains { $0 === child } == true)
     }
 
     public func local(_ p: CGPoint) -> CGPoint {
@@ -3425,7 +3428,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             top.painter.menu?.type(text, at: clock.now)
             return loom_host_redraw()
         }
-        top.painter.menu = nil
+        let marksAgain = kind == 1 && top.painter.menu != nil && range.map { field.edit[$0] } == text
+        if kind != 2, !marksAgain { top.painter.menu = nil }
         if kind == 4, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(field) else { return } }
         if KeyEntry.holds(e) {
             if kind == 4 || kind == 0 && !text.isEmpty { enter(e, KeyEntry.text(kind == 4 ? "paste" : "insert", text)) }
@@ -3441,7 +3445,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                     let insert = e.kind == .searchField ? LoomSingleLine.flattened(text) : text
                     edit.replace(range, with: kind == 4 ? edit.pasted(insert) : insert, as: kind == 0 ? .typing : .other)
                 }
-            case 1: edit.mark(range, with: text, selected: selected)
+            case 1:
+                if marksAgain, selected == nil, let range { edit.compose(range) } else { edit.mark(range, with: text, selected: selected) }
             case 2: edit.unmark()
             default: if let range { edit.select(range) }
             }
@@ -3457,7 +3462,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public func caret(_ session: UInt32, _ range: Range<Int>) -> CGRect? {
         if let owner = owner(session), owner !== self { return owner.caret(session, range) }
         guard let field = painter.field, field.session == session, let e = field.element else { return nil }
-        if KeyEntry.holds(e) { return window(e).then(placement).bounds(CGRect(origin: .zero, size: e.frame.size)) }
+        if KeyEntry.holds(e) { return fieldFrame(session) }
         if e.kind == .codeField {
             let entry = painter.digits(e).entry
             return window(e).then(placement).bounds(LoomCodeCells(count: entry.digits.count, in: e.frame.size).frame(entry.cell(at: range.lowerBound)))
@@ -3467,6 +3472,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !range.isEmpty, let first = layout.rects(range).first { rect = first }
         let left = min(max(rect.minX, area.minX), area.maxX), top = min(max(rect.minY, area.minY), area.maxY)
         return window(e).then(placement).bounds(CGRect(x: left, y: top, width: max(0, min(rect.maxX, area.maxX) - left), height: max(0, min(rect.maxY, area.maxY) - top)))
+    }
+
+    public func fieldFrame(_ session: UInt32) -> CGRect? {
+        if let owner = owner(session), owner !== self { return owner.fieldFrame(session) }
+        guard let field = painter.field, field.session == session, let e = field.element else { return nil }
+        return window(e).then(placement).bounds(CGRect(origin: .zero, size: e.frame.size))
     }
 
     public func index(_ session: UInt32, _ p: CGPoint) -> Int? {
@@ -3660,6 +3671,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func passEvent() { passed = true }
 
+    public var isWriting: Bool { painter.field?.edit.text.isEmpty == false || nested.values.contains(where: \.isWriting) }
     public var isComposingText: Bool { painter.field?.edit.marked != nil || nested.values.contains(where: \.isComposingText) }
 
     private func handles(_ name: String) -> Bool { (routesKeys || name != "key") && document.handlers.contains { $0.name == name } }
@@ -3915,12 +3927,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             Access.joinHosts(&nodes)
         }
         if !nodes.contains(where: \.focused), let current {
-            for e in sequence(first: current, next: \.parent) {
-                let own = nodes.indices.filter { nodes[$0].element === e && nodes[$0].link == nil && nodes[$0].part < Access.actionPart }
-                guard let index = own.first(where: { nodes[$0].on == true }) ?? own.first else { continue }
-                nodes[index].focused = true
-                break
-            }
+            let held = sequence(first: current, next: \.parent).lazy.map { e in
+                nodes.indices.filter { index in
+                    let node = nodes[index]
+                    guard node.link == nil, node.part < Access.actionPart else { return false }
+                    return e === self.spoken ? node.role != .text && sequence(first: node.element, next: \.parent).contains { $0 === e } : node.element === e
+                }
+            }.first { !$0.isEmpty }
+            if let index = held?.first(where: { nodes[$0].on == true }) ?? held?.first { nodes[index].focused = true }
         }
         return nodes
     }

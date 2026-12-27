@@ -60,6 +60,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     let pipeline: LoomPipeline
     let renderer: Renderer
     let content = CALayer()
+    #if DEBUG
+    private(set) var rustPage: LoomRustPage?
+    #endif
     weak var renderLayerHost: CALayer?
     var interactionProxies: [String: LoomInteractionView] = [:]
     var interactionHidden: Set<String> = []
@@ -1921,9 +1924,21 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if first, scheduled { scheduleFlush() }
         guard finishLazyRowRemovals(removed) else { return }
         anchoredPopover?.refreshAnchor(settled: !contentResized)
+        #if DEBUG
+        syncRustPage()
+        #endif
         onUpdate?(metrics)
         checkLoadMore()
     }
+
+    #if DEBUG
+    private func syncRustPage() {
+        guard LoomRustPage.isOn else { return }
+        let page = rustPage ?? LoomRustPage(self)
+        rustPage = page
+        page.sync()
+    }
+    #endif
 
     private func updateContextInk(_ ink: LoomContextInk.DisplayList, force: Bool) {
         let first = !committed
@@ -4541,6 +4556,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         guard finishLazyRowRemovals(removed) else { return }
+        if compensated { publishSettlingGeometry() }
         if !prefetchPending { prefetchSettled = true }
         schedulePrefetch()
     }
@@ -5154,6 +5170,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         LoomFrameCommit.frame(bracket: hostsViews, drains: !updating) {
             applyScrollStep(e)
             placeFocusRing()
+            #if DEBUG
+            if rustPage?.isLive == true { rustPage?.sync() }
+            #endif
         }
     }
 

@@ -65,6 +65,7 @@ impl<'a> Values<'a> {
     fn are_sound(&self, deepest: usize) -> Option<()> {
         let mut depths = Vec::with_capacity(self.nodes.len());
         let (mut next_edge, mut next_text) = (0, 0);
+        let is_plain = self.pool.is_ascii();
         let mut take_text = |start: u32, size: u32| {
             let is_next = start as usize == next_text && self.pool.get(next_text..)?.get(..size as usize).is_some();
             next_text += size as usize;
@@ -94,7 +95,7 @@ impl<'a> Values<'a> {
                             return None;
                         }
                     }
-                    if tag == tag::RECORD && !self.has_unique_keys(edges) {
+                    if tag == tag::RECORD && !self.has_unique_keys(edges, is_plain) {
                         return None;
                     }
                 }
@@ -105,8 +106,10 @@ impl<'a> Values<'a> {
         (next_edge == self.edges.len() && next_text == self.pool.len()).then_some(())
     }
 
-    fn has_unique_keys(&self, edges: &[Edge]) -> bool {
-        self.are_sorted(edges) || distinct(edges.len(), self.keys(edges), false).0.len() == edges.len()
+    fn has_unique_keys(&self, edges: &[Edge], is_plain: bool) -> bool {
+        let are_sorted =
+            if is_plain { edges.is_sorted_by(|a, b| self.key(a) < self.key(b)) } else { self.are_sorted(edges) };
+        are_sorted || distinct(edges.len(), self.keys(edges), false).0.len() == edges.len()
     }
 
     fn are_sorted(&self, edges: &[Edge]) -> bool {

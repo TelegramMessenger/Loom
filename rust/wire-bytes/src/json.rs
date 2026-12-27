@@ -28,6 +28,7 @@ pub enum ValueStart<'a> {
 #[derive(Clone, Debug)]
 pub struct Scanner<'a> {
     bytes: &'a [u8],
+    text: Option<&'a str>,
     cursor: usize,
 }
 
@@ -51,7 +52,18 @@ impl<'a> Scanner<'a> {
         } else {
             0
         };
-        Self { bytes, cursor }
+        Self {
+            bytes,
+            text: None,
+            cursor,
+        }
+    }
+
+    pub fn from_text(text: &'a str, skip_bom: bool) -> Self {
+        Self {
+            text: Some(text),
+            ..Self::new(text.as_bytes(), skip_bom)
+        }
     }
 
     pub fn cursor(&self) -> usize {
@@ -163,7 +175,10 @@ impl<'a> Scanner<'a> {
         {
             self.cursor += 1;
         }
-        std::str::from_utf8(&self.bytes[start..self.cursor]).ok()
+        match self.text {
+            Some(text) => text.get(start..self.cursor),
+            None => std::str::from_utf8(&self.bytes[start..self.cursor]).ok(),
+        }
     }
 
     fn next_word(&self) -> Option<u64> {

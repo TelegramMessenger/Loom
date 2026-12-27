@@ -7,6 +7,9 @@ import sys
 import tempfile
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Compare whole Loom3D frames and ASCII buffers with the Swift renderer.")
 parser.add_argument("out", type=Path, help="scratch directory for the release builds")
 parser.add_argument("--driver", action="store_true", help="also compare public Swift draws before and after the switch")
@@ -48,28 +51,18 @@ def build_reference():
                 snapshot.extractall(source)
         (source / "complete").touch()
     target = out / "target"
-    subprocess.run(["cargo", "build", "--release", "--locked", "-p", "loom-bridge",
-                    "--target-dir", target], cwd=crate, check=True)
-    library = target / "release" / ("loom_bridge.lib" if os.name == "nt" else "libloom_bridge.a")
-    link_flags = [library]
-    if os.name == "nt":
-        link_flags.extend(["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"])
-    elif sys.platform.startswith("linux"):
-        link_flags.extend(["-lpthread", "-ldl", "-lm"])
+    link_flags = swift_bridge.library(target)
+    library = Path(link_flags[0])
     modules = out / "modules"
     modules.mkdir(exist_ok=True)
-    clang = modules / "module.modulemap"
-    header = sources / "Loom2DAtomics" / "include" / "Loom2DAtomics.h"
-    write_changed(clang, 'module Loom2DAtomics { header "' + header.as_posix() + '" export * }\n')
     bridge = root / "rust" / "bridge" / "include"
-    swiftc = ["swiftc", "-O", "-wmo", "-j", "4", "-package-name", "loom", "-I", modules,
-              "-I", bridge]
+    swiftc = ["swiftc", "-O", "-wmo", "-j", "4", "-package-name", "loom", "-I", modules, *swift_bridge.include(target)]
     objects = []
 
     def compile_module(name, files, destination=modules):
         module = destination / (name + ".swiftmodule")
         obj = destination / (name + ".o")
-        dependencies = [*files, *objects, clang, header, Path(__file__)]
+        dependencies = [*files, *objects, Path(__file__)]
         if name in ("LoomDeformables", "Loom3DPhysics", "LoomBridge", "Loom3D"):
             dependencies.append(bridge / "module.modulemap")
             dependencies.extend(bridge.glob("*.h"))
@@ -81,9 +74,10 @@ def build_reference():
                                      "-o", obj, "@" + str(listing)], check=True)
         return obj
 
-    for name in ("LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes",
-                 "LoomCore", "LoomWorkers", "LoomDeformables", "LoomModelPayload", "Loom3DPhysics"):
-        files = sorted((sources / name).rglob("*.swift"))
+    for name in ("LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomBridge", "LoomGame", "LoomWireBytes",
+                 "LoomCore", "LoomDeformables", "LoomModelPayload", "Loom3DPhysics"):
+        folder = root / "Sources" if name == "LoomBridge" else sources
+        files = sorted((folder / name).rglob("*.swift"))
         if name == "LoomSIMD":
             exported = modules / "LoomSIMD.swift"
             write_changed(exported, "@_exported import LoomPortableSIMD\n")
@@ -137,7 +131,6 @@ def build_reference():
     before = build_driver("before", obj, out)
     changed = out / "switched"
     changed.mkdir(exist_ok=True)
-    objects.append(compile_module("LoomBridge", sorted((root / "Sources/LoomBridge").glob("*.swift")), changed))
     swiftc[1:1] = ["-I", changed]
     inputs = root / "Sources/Loom3D/Portable"
     files = sorted(inputs.glob("*.swift"))

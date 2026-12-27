@@ -83,6 +83,22 @@ extension LoomView: ScreenTextHost {
     func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local), anywhere: anywhere) } }
 }
 
+@_spi(LoomDesktop) extension Screen: LoomRegionSnapshot {
+    public func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage? {
+        guard Int32(exactly: pixels.minX) != nil, Int32(exactly: pixels.minY) != nil,
+              UInt32(exactly: pixels.width) != nil, UInt32(exactly: pixels.height) != nil, !pixels.isEmpty else { return nil }
+        return snapshot(scale: scale, cut: pixels)
+    }
+
+    private func needsSurroundings(_ element: Element) -> Bool {
+        let style = element.style
+        return style.blur > 0 || style.shadow > 0 || !style.shadowStyle.isNull || !style.backdrop.isNull
+            || !style.shader.isNull || !style.alphaMorphology.isNull || !style.mask.isNull || style.keyframes != nil
+            || painter.animations.blurs(element) || (painter.transitions.pose(element)?.blur.radius ?? 0) > 0
+            || element.children.contains(where: needsSurroundings)
+    }
+}
+
 extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
@@ -180,6 +196,26 @@ extension Screen: LoomViewSurface {
     }
 
     var hostingView: LoomView? { host as? LoomView }
+
+    func keepLeavingVideos(_ update: UpdateResult) {
+        guard !painter.swappingNodes.isEmpty, !reducesMotion, let view = hostingView else { return }
+        for left in update.formerChildren {
+            guard let host = left.parent.kind.isTransparent ? left.parent.layoutParent : left.parent,
+                  let swap = (host.renderObject as? Look)?.children, !protects(around: host) else { continue }
+            func keep(_ e: Element) {
+                guard !e.style.preventsCapture, !e.style.secure else { return }
+                if e.kind == .media {
+                    view.withVideoPicture(of: e) { image in
+                        if image == nil || !drawsLayer(of: e) { swap.range = nil }
+                        if let image { swap.videos[ObjectIdentifier(e)] = FlightPicture(image) }
+                    }
+                }
+                for child in e.children { keep(child) }
+            }
+            for child in left.children where child.parent == nil { keep(child) }
+        }
+    }
+
     var pressedHost: PressedHost? { hostingView.flatMap { $0.scalesHostLayerOnPress ? $0 : nil } }
     var shownSize: CGSize { hostingView?.bounds.size ?? size }
 
@@ -234,11 +270,13 @@ extension Screen: LoomViewSurface {
         loom_host_redraw()
     }
 
-    public func snapshot(scale: CGFloat) -> LoomPixelImage? {
+    public func snapshot(scale: CGFloat) -> LoomPixelImage? { snapshot(scale: scale, cut: nil) }
+
+    private func snapshot(scale: CGFloat, cut: CGRect?) -> LoomPixelImage? {
         guard measuresText, let root = runtime.root else { return nil }
         if paintingWindow == nil { images.beginFrame() }
         defer { images.endFrame() }
-        return picture(of: root, in: CGRect(origin: .zero, size: hostingView?.frame.size ?? size), over: nil, scale: scale)
+        return picture(of: root, in: CGRect(origin: .zero, size: hostingView?.frame.size ?? size), over: nil, scale: scale, cut: cut)
     }
 
     public func nextPicture(scale: CGFloat) -> LoomPixelImage? {
@@ -260,11 +298,16 @@ extension Screen: LoomViewSurface {
 
     public func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? { leavingOutProtected { picture(of: element, in: frame, over: nil, scale: scale) } }
 
-    private func picture(of element: Element, in frame: CGRect, over background: Ink?, scale: CGFloat) -> LoomPixelImage? {
+    private func picture(of element: Element, in frame: CGRect, over background: Ink?, scale: CGFloat, cut: CGRect? = nil) -> LoomPixelImage? {
         guard canCapture(element) else { return nil }
-        let bounds = CGRect(origin: .zero, size: frame.size), area = Area(bounds), painter = painter
+        let bounds = CGRect(origin: .zero, size: frame.size), painter = painter
+        var area = Area(bounds)
+        if let cut, shownDocuments.isEmpty, !needsSurroundings(element) {
+            area = Area(CGRect(x: cut.minX / scale, y: cut.minY / scale, width: cut.width / scale, height: cut.height / scale))
+        }
         let look = painter.look(element)
         return PictureSheet.image(frame.size, scale: scale, with: painter) { canvas in
+            if let cut { loom_panel_crop(Int32(cut.minX), Int32(cut.minY), UInt32(cut.width), UInt32(cut.height)) }
             var canvas = canvas
             background.map { canvas.fill(bounds, $0) }
             canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
@@ -1060,6 +1103,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
     private var menuPresses: Set<UInt32> = []
+    private var untouchedSelection: String?
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private weak var dropEditor: LoomTypesetEditor?
@@ -1080,7 +1124,7 @@ public final class DesktopStage: LoomWindowSystem {
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
         window.system = self
         Self.stages.insert(self)
-        Self.followsPresence
+        _ = (Self.followsPresence, Self.followsMemory)
     }
 
     deinit { panes.values.forEach { $0.unplace() } }
@@ -1111,12 +1155,14 @@ public final class DesktopStage: LoomWindowSystem {
         LoomDustLayer.drawsSpecks = { $0.specks(at: $1, $2) }
         LoomFlights.host = { FlightDeck(holding($0)?.screen) }
         LoomView.releasePointerLocks = { PointerLock.end() }
+        LoomRedrawMarks.show = { loom_show_damage($0) }
         LoomModalMorph.beep = { Screen.beep() }
         LoomModalMorph.arrowCursor = { RenderWindows.current.show(cursor: UInt32(LOOM_CURSOR_ARROW)) }
     }
 
     private static var stages = LoomWeakSet<DesktopStage>()
     private static let followsPresence: Void = loom_host_presence { DesktopStage.followPresence(active: $0, visible: $1) }
+    private static let followsMemory: Void = loom_host_low_memory { LoomCaches.purge() }
     static func followPresence() {
         followPresence(active: RenderWindows.isActive, visible: stages.live.isEmpty || stages.live.contains { $0.window.isOccluded != true })
     }
@@ -1148,6 +1194,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public var isTyping: Bool { editing != nil }
+    public var isWriting: Bool { editing?.input.string.isEmpty == false || screen.isWriting }
     public var takesTyping: Bool { isTyping && RenderWindows.current.screen?.showsMenu != true }
 
     public func takesPaste() -> Bool { takesTyping && editing?.input.performCommand("paste:") == true }
@@ -1317,7 +1364,7 @@ public final class DesktopStage: LoomWindowSystem {
             view.updateIfPending()
             guard view.paintsDocument, let surface = view.surface as? Screen else { return nil }
             surface.passesThroughNonInteractive = view.passesThroughNonInteractive
-            if surface.isReached == nil { surface.isReached = { [weak view] point in view.map { $0.reachedHit(at: $0.convert(point, to: nil)) != nil } != false } }
+            if surface.isReached == nil { surface.isReached = { [weak view] point in view?.isReached(at: point) != false } }
             surface.routesKeys = view.routesKeys
             surface.routesShortcutKeys = view.routesShortcutKeys
             surface.isAccessibilityHidden = view.hidesElementsFromAccessibility || reachable.map { roots in !roots.contains { view.isDescendant(of: $0) } } == true
@@ -1830,7 +1877,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func isOccluded(_: LoomViewWindow) -> Bool? { host.flatMap { $0.isOccluded ? true : nil } }
     public func perform(in _: LoomViewWindow, _ work: () -> Void) { if let host { host.perform(work) } else { work() } }
-    public func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
+    public func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { host?.visibleScreenFrame }
     public func isFullScreen(_: LoomViewWindow) -> Bool? { host?.isFullScreen }
     public func isOpen(_: LoomViewWindow) -> Bool { host != nil }
     public func hasSheetOrMenu(_: LoomViewWindow) -> Bool { screen.top.showsMenu }
@@ -1867,8 +1914,16 @@ public final class DesktopStage: LoomWindowSystem {
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
         guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
         if !holdsText { window.applyResponder(for: event) }
-        let before = editor(window.focusedTextInput), selectedBefore = before?.input.selectedText
-        defer { if let now = editor(window.focusedTextInput), now.view === before?.view { offerSelection(of: now, unless: selectedBefore) } }
+        let target = window.focusTarget, before = selectedText(in: editor(window.focusedTextInput))
+        defer { if window.focusTarget === target { offerSelection(in: editor(window.focusedTextInput), unless: before) } }
+        return window.send(event)
+    }
+
+    public var takesBackAsEscape: Bool { screen.showsMenu || LoomMenuPresenter.isShown || window.router.hasKey(53, atLeast: .modal) }
+
+    public func goBack() -> Bool {
+        let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
+        event.keyCode = LoomKeyNames.pointerBack
         return window.send(event)
     }
 
@@ -2048,6 +2103,12 @@ public final class DesktopStage: LoomWindowSystem {
         return pane.convert(text.caret, to: nil)
     }
 
+    public func fieldFrame(_ asked: UInt32) -> CGRect? {
+        if let view = edited(asked)?.view { return view.convert(view.bounds, to: nil) }
+        guard asked != 0, asked == session, let pane = typing?.pane else { return nil }
+        return pane.convert(pane.bounds, to: nil)
+    }
+
     public func takesText(_ kind: UInt32, session asked: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) -> Bool {
         if isOffered(asked) {
             guard !text.isEmpty, [0, 1, Screen.repeatedText].contains(kind) else { return true }
@@ -2103,14 +2164,22 @@ public final class DesktopStage: LoomWindowSystem {
         if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         if kind == 1, button == 2, pastesSelection(at: p) { return true }
-        let pressed = kind == 2 && button == 0 ? editor(window.pressedTextInput) : nil
-        defer { pressed.map { offerSelection(of: $0) } }
+        let pressed = editor(window.pressedTextInput)
+        if kind == 1 { untouchedSelection = selectedText() }
+        defer {
+            if kind == 1, selectedText() != untouchedSelection { untouchedSelection = nil }
+            if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
+        }
         return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
     }
 
-    private func offerSelection(of editor: Editor, unless before: String? = nil) {
-        let selected = editor.input.selectedText
-        if !selected.isEmpty, selected != before, !editor.view.isInSecureTextField { Screen.offerSelection?(selected) }
+    private func selectedText(in editor: Editor? = nil) -> String? {
+        guard let editor else { return Screen.offerSelection == nil ? nil : window.selectedText }
+        return editor.view.isInSecureTextField ? nil : editor.input.selectedText
+    }
+
+    private func offerSelection(in editor: Editor?, unless before: String?) {
+        if let selected = selectedText(in: editor), !selected.isEmpty, selected != before { Screen.offerSelection?(selected) }
     }
 
     private func pastesSelection(at p: CGPoint) -> Bool {

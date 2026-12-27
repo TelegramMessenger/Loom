@@ -56,6 +56,40 @@ impl FieldInks {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct FieldUpdate<'a> {
+    pub identity: crate::identity::InstanceId,
+    pub edit: &'a TextEdit,
+    pub key_window: bool,
+}
+
+impl std::fmt::Debug for FieldUpdate<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FieldUpdate")
+            .field("identity", &self.identity)
+            .field("key_window", &self.key_window)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(PartialEq)]
+pub struct ActiveField {
+    pub identity: crate::identity::InstanceId,
+    pub edit: TextEdit,
+    pub key_window: bool,
+    pub blink: Blink,
+    pub prefix: usize,
+    pub caret: Option<Rgba>,
+}
+
+impl ActiveField {
+    pub(crate) fn wake(&self, time: f64) -> Option<f64> {
+        (self.key_window && self.edit.selection().is_empty())
+            .then(|| Blink::delay((time - self.blink.since).max(0.)))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub struct Blink {
     front: bool,
     since: f64,
@@ -71,6 +105,10 @@ impl Blink {
 
     pub fn restart(&mut self, time: f64) {
         self.since = time;
+    }
+
+    fn delay(phase: f64) -> f64 {
+        0.5 - phase % 0.5 + 0.01
     }
 
     fn phase(&mut self, front: bool, time: f64) -> f64 {
@@ -142,7 +180,7 @@ impl FieldPaint<'_> {
         if phase % 1.0 < 0.5 {
             ops.push(fill(geometry.caret(edit.caret(), None), self.inks.caret));
         }
-        Some(0.5 - phase % 0.5 + 0.01)
+        Some(Blink::delay(phase))
     }
 }
 

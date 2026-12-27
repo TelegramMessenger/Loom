@@ -1,5 +1,4 @@
 use super::page::PageLayout;
-use super::style::flag;
 use super::tree::{Kind, NIL};
 use super::window::leading_offset;
 use crate::identity::InstanceId;
@@ -39,7 +38,7 @@ pub(super) struct Report {
     element: u32,
     offset: Option<(SlotId, f64)>,
     geometry: Option<(SlotId, [f64; FIELDS])>,
-    argument: std::result::Result<f64, [f64; FIELDS]>,
+    bound_position: Option<f64>,
 }
 
 fn holds(session: &Session<'_>, slot: SlotId, v: f64) -> bool {
@@ -89,16 +88,18 @@ impl PageLayout {
     pub(super) fn follow_targets(
         &mut self,
         session: &Session<'_>,
-        fresh: Vec<Range<usize>>,
+        fresh: &[Range<usize>],
     ) -> Result<()> {
-        for instance in fresh.into_iter().flat_map(|range| &session.instances()[range]) {
+        for instance in fresh.iter().flat_map(|range| &session.instances()[range.clone()]) {
             let props = instance.properties.slice(session.properties());
             if slots(props.ok_or(Error::InvalidReference)?) != [None; 2] {
                 return self.find_targets(session);
             }
         }
-        let live = &self.by_identity;
-        self.targets.retain(|target| live.contains_key(&target.identity));
+        if !self.targets.is_empty() {
+            let live = &self.by_identity;
+            self.targets.retain(|target| live.contains_key(&target.identity));
+        }
         Ok(())
     }
 
@@ -157,11 +158,7 @@ impl PageLayout {
     }
 
     fn unseen(&self, e: u32) -> bool {
-        let tree = &self.layout.tree;
-        let node = tree.n(e);
-        tree.style(e).has(flag::HIDDEN)
-            || (node.parent == NIL && e != self.root())
-            || self.is_left_out(e, false)
+        (self.layout.tree.n(e).parent == NIL && e != self.root()) || self.is_left_out(e, true)
     }
 
     pub(super) fn publish(&mut self, session: &mut Session<'_>) -> Result<bool> {
@@ -174,7 +171,6 @@ impl PageLayout {
             }
             let now = self.geometry(e);
             let kind = self.layout.tree.n(e).kind;
-            let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let position = if kind == Kind::HScroll { now[8] } else { now[9] };
             let target = &mut self.targets[at];
             let geometry = target.geometry.filter(|_| {
@@ -196,7 +192,7 @@ impl PageLayout {
                 element: e,
                 offset,
                 geometry: geometry.map(|slot| (slot, now)),
-                argument: if scrolls { Ok(position) } else { Err(now) },
+                bound_position: target.scroll.map(|_| position),
             });
         }
         let mut changed = false;
@@ -231,13 +227,14 @@ impl PageLayout {
                     continue;
                 }
                 let record;
-                let argument = match &report.argument {
-                    Ok(position) => number(*position),
-                    Err(values) => {
-                        let (items, len) = fields(values, false);
-                        record = items;
-                        Input::Record(&record[..len])
-                    }
+                let argument = if let Some(position) = report.bound_position {
+                    number(position)
+                } else {
+                    let (_, values) = report.geometry.as_ref().ok_or(Error::InvalidReference)?;
+                    let kind = self.layout.tree.n(report.element).kind;
+                    let (items, len) = fields(values, matches!(kind, Kind::Scroll | Kind::HScroll));
+                    record = items;
+                    Input::Record(&record[..len])
                 };
                 session.step(&[Event::ActivateWith {
                     instance: instance as u32,

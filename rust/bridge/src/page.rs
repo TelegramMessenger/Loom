@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod frame;
+pub(crate) mod host;
 mod input;
 pub(crate) mod interaction;
 mod library;
@@ -21,6 +22,7 @@ use loom_runtime::{
     session::{EvaluatedProperty, Event, Input, ListOp},
     values::Values,
 };
+use loom_runtime::session::Session;
 use std::{collections::HashMap, sync::Mutex};
 
 struct LivePage {
@@ -88,6 +90,66 @@ struct Measurements {
     bytes: usize,
     missing: bool,
     requests: Option<measurements::Requests>,
+    hosted: Option<Hosted>,
+}
+
+struct Hosted {
+    asker: host::Asker,
+    resources: u64,
+    bytes: usize,
+    texts: HashMap<Vec<u8>, TextAnswer>,
+    pictures: HashMap<Vec<u8>, Size>,
+}
+
+impl Hosted {
+    fn sizes<const N: usize>(&self, kind: u32, request: Vec<u8>) -> Option<[f64; N]> {
+        let answer = self.asker.ask(kind, request)?;
+        packet(&answer, |value| {
+            let numbers = list(value)?
+                .iter()
+                .map(|&n| number(n).filter(|n| (0.0..=1e7).contains(n)))
+                .collect::<Option<Vec<_>>>()?;
+            numbers.try_into().ok()
+        })
+    }
+
+    fn charge(&mut self, size: usize) {
+        self.bytes += size + 96;
+        if self.bytes > 16 << 20 {
+            self.texts.clear();
+            self.pictures.clear();
+            self.bytes = size + 96;
+        }
+    }
+
+    fn text(&mut self, item: &TextItem<'_>, width: f64, session: &Session<'_>) -> Option<TextAnswer> {
+        let mut request = width.to_le_bytes().to_vec();
+        request.extend_from_slice(&item.line_limit.to_le_bytes());
+        request.extend(host::element(session, item.instance)?);
+        if let Some(known) = self.texts.get(&request) {
+            return Some(*known);
+        }
+        let [width, height] = self.sizes(host::TEXT, request.clone())?;
+        let answer = TextAnswer {
+            size: Size { width, height },
+            reusable: true,
+        };
+        self.charge(request.len());
+        self.texts.insert(request, answer);
+        Some(answer)
+    }
+
+    fn picture(&mut self, instance: u32, session: &Session<'_>) -> Option<Size> {
+        let request = host::element(session, instance)?;
+        if let Some(known) = self.pictures.get(&request) {
+            return Some(*known);
+        }
+        let [width, height] = self.sizes(host::PICTURE, request.clone())?;
+        let size = Size { width, height };
+        self.charge(request.len());
+        self.pictures.insert(request, size);
+        Some(size)
+    }
 }
 
 impl Measurements {
@@ -174,7 +236,10 @@ impl Measurements {
 
     fn install(&mut self, updates: Self, reset: bool, total: usize) {
         if reset {
-            *self = updates;
+            *self = Self {
+                hosted: self.hosted.take(),
+                ..updates
+            };
             return;
         }
         for (text, values) in updates.texts {
@@ -211,8 +276,26 @@ impl TextHost for Measurements {
         self.measure(item, width, None)
     }
 
+    fn field_prompt(&mut self, item: TextItem<'_>, width: f64, session: &loom_runtime::session::Session<'_>, props: &[EvaluatedProperty]) -> Option<TextAnswer> {
+        Some(self.styled_text(item, width, session.values(), props))
+    }
+
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, values: Values<'_>, props: &[EvaluatedProperty]) -> TextAnswer {
         self.measure(item, width, Some((values, props)))
+    }
+
+    fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _: loom_runtime::model::Value) -> TextAnswer {
+        if let Some(answer) = self.hosted.as_mut().and_then(|h| h.text(&item, width, session)) {
+            return answer;
+        }
+        self.styled_text(item, width, session.values(), props)
+    }
+
+    fn page_image(&mut self, item: loom_runtime::layout::page::ImageItem<'_>, session: &Session<'_>) -> Size {
+        if let Some(size) = self.hosted.as_mut().and_then(|h| h.picture(item.instance, session)) {
+            return size;
+        }
+        self.image(item.name)
     }
 
     fn image(&mut self, name: &str) -> Size {
@@ -369,6 +452,170 @@ fn configured(
             }),
             library,
         ))
+    })
+}
+
+fn wallpaper(value: Input<'_>) -> Option<(loom_runtime::display::HostWallpaper, i64)> {
+    use loom_runtime::display::HostWallpaper::{Color, Gradient, Pattern, Plain};
+    if matches!(value, Input::Null) {
+        return Some((Plain, 0));
+    }
+    let &[kind, phase, rotation, intensity, width, height, colors] = list(value)? else {
+        return None;
+    };
+    let colors = list(colors)?
+        .iter()
+        .map(|&color| {
+            let parts = list(color)?
+                .iter()
+                .map(|&n| number(n).filter(|n| (0.0..=1.0).contains(n)))
+                .collect::<Option<Vec<_>>>()?;
+            parts.try_into().ok()
+        })
+        .collect::<Option<Vec<[f64; 4]>>>()?;
+    let finite = |n| number(n).filter(|n| n.is_finite());
+    let rotation = finite(rotation)?;
+    let look = match integer(kind)? {
+        0 => Color(*colors.first()?),
+        1 => Gradient { colors, rotation },
+        2 => Pattern {
+            size: [finite(width)?, finite(height)?],
+            colors,
+            intensity: finite(intensity)?,
+            rotation,
+        },
+        _ => return None,
+    };
+    Some((look, integer(phase)?))
+}
+
+pub(crate) fn open_hosted(
+    document: Option<&[u8]>,
+    access: u32,
+    config: Option<&[u8]>,
+    asker: host::Asker,
+) -> LoomBridgeAnswer {
+    let refuse = |reason: String| {
+        asker.refuse(reason);
+        None
+    };
+    keep(
+        |_| 0,
+        || {
+            let (Some(document), Some(access), Some(config)) = (document, trust(access), config)
+            else {
+                return refuse("the opening call is incomplete".into());
+            };
+            let opened = packet(config, |root| {
+                let &[settings, bindings, slots, colors, backdrop] = list(root)? else {
+                    return None;
+                };
+                let surface = surface(settings)?;
+                let bindings = list(bindings)?
+                    .iter()
+                    .copied()
+                    .map(binding)
+                    .collect::<Option<Vec<_>>>()?;
+                let initial = list(slots)?
+                    .iter()
+                    .map(|&slot| {
+                        let &[id, value] = list(slot)? else {
+                            return None;
+                        };
+                        Some((SlotId(integer(id)?), value))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let Input::Record(colors) = colors else {
+                    return None;
+                };
+                let colors = colors
+                    .iter()
+                    .map(|&(name, color)| {
+                        let parts = list(color)?
+                            .iter()
+                            .map(|&n| number(n))
+                            .collect::<Option<Vec<_>>>()?;
+                        Some((name, parts.try_into().ok()?))
+                    })
+                    .collect::<Option<Vec<(&str, [f64; 4])>>>()?;
+                let (backdrop, phase) = wallpaper(backdrop)?;
+                let library = std::sync::Arc::new(library::Library::hosted(asker));
+                let mut metrics = Measurements {
+                    hosted: Some(Hosted {
+                        asker,
+                        resources: surface.resources,
+                        bytes: 0,
+                        texts: HashMap::new(),
+                        pictures: HashMap::new(),
+                    }),
+                    ..Default::default()
+                };
+                let page = Page::open_owned_with_environment(
+                    document,
+                    access,
+                    &initial,
+                    &bindings,
+                    library.environment().with_palette(colors).ok()?,
+                    surface,
+                    &mut metrics,
+                )
+                .and_then(|mut page| {
+                    if backdrop != loom_runtime::display::HostWallpaper::Plain {
+                        page.set_wallpaper(backdrop, phase);
+                        page.step(&[], &[], surface, &mut metrics)
+                            .map_err(loom_runtime::session::OpenError::Runtime)?;
+                    }
+                    Ok(page)
+                });
+                Some(page.map(|page| LivePage {
+                    page,
+                    surface,
+                    metrics,
+                    library,
+                }))
+            });
+            match opened {
+                None => refuse("the opening packet is malformed".into()),
+                Some(Err(error)) => refuse(format!("{error:?}")),
+                Some(Ok(live)) if live.metrics.missing => {
+                    refuse("a text or a picture was not measured".into())
+                }
+                Some(Ok(live)) => Some(Mutex::new(Some(live))),
+            }
+        },
+    )
+}
+
+pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {
+    bytes(|| {
+        with_page_snapshot(id, |snapshot| host::element(snapshot.session, instance)).flatten()
+    })
+}
+
+pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
+    use loom_runtime::layout::tree::Kind as Element;
+    bytes(|| {
+        with_page_snapshot(id, |snapshot| {
+            let mut w = frame::Writer(vec![snapshot.moves_on.into()]);
+            w.floats(&[snapshot.session.next_deadline().unwrap_or(f64::INFINITY)])?;
+            for (at, instance) in snapshot.session.instances().iter().enumerate() {
+                if !matches!(
+                    Element::from_code(instance.kind),
+                    Some(Element::Scroll | Element::HScroll)
+                ) {
+                    continue;
+                }
+                let Some(e) = snapshot.layout.element(at) else {
+                    continue;
+                };
+                let offset = snapshot.layout.layout.tree.offset(e);
+                w.count(at)?;
+                w.u32(instance.node.0)?;
+                w.floats(&[offset.x, offset.y])?;
+            }
+            Some(w.0)
+        })
+        .flatten()
     })
 }
 
@@ -718,11 +965,28 @@ fn perform(
     output: Output,
 ) -> Option<Option<Vec<u8>>> {
     let before = live.page.snapshot().ok()?.revision;
+    let asker = live.metrics.hosted.as_mut().map(|hosted| {
+        if hosted.resources != surface.resources {
+            hosted.resources = surface.resources;
+            hosted.bytes = 0;
+            hosted.texts.clear();
+            hosted.pictures.clear();
+        }
+        hosted.asker
+    });
     let snap = live
         .page
         .step(events, scrolls, surface, &mut live.metrics)
+        .map_err(|error| {
+            if let Some(asker) = asker {
+                asker.refuse(format!("{error:?}"));
+            }
+        })
         .ok()?;
     if live.metrics.missing {
+        if let Some(asker) = asker {
+            asker.refuse("a text or a picture was not measured".into());
+        }
         return None;
     }
     live.surface = surface;

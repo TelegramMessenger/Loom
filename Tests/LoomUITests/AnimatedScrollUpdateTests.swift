@@ -104,7 +104,7 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
             layer.content.timeOffset = Double(jump * 10)
             let count = updates(of: view, during: layer) {
                 view.scroll(scroll, toOffset: CGFloat(target), animated: jump % 2 == 0, duration: 1)
-                turnMainQueue()
+                turnMainQueue { slot(view, "offset").asDouble == Double(scroll.scrollOffset.y) }
             }
             XCTAssertLessThan(count, 10, "jump to \(target)")
             if scroll.scrollOffset.y != CGFloat(target) { corrected += 1 }
@@ -123,10 +123,8 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
         return view
     }
 
-    private func turnMainQueue() {
-        for _ in 0..<6 {
-            awaitMain()
-        }
+    private func turnMainQueue(until done: () -> Bool = { true }) {
+        for turn in 0..<200 where turn < 6 || !done() { awaitMain(after: turn < 6 ? nil : 0.01) }
     }
 
     private func updates(of view: LoomView, during flight: ScrollLayer, _ changes: () -> Void) -> Int {

@@ -47,10 +47,8 @@ final class LoomChromeHostView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var isDark: Bool { effectiveAppearance.loomIsDark }
-
     func updateAppearance() {
-        loomView.update(context: LoomUIContext(theme: EditorDesign.chromeTheme(dark: isDark), localize: { $0 }))
+        loomView.update(context: LoomUIContext(theme: EditorDesign.chromeTheme(dark: effectiveAppearance.loomIsDark), localize: { $0 }))
     }
 
     @available(macOS 10.14, *)

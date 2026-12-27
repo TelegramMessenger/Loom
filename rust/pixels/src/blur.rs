@@ -156,7 +156,7 @@ fn weighted_sums(source: &[Floats], target: &mut [Floats], kernel: &[f32]) {
 
 fn each_color(pixels: &mut [f32], change: impl Fn(f32) -> f32 + Sync) {
     let count = pixels.len() / 4;
-    let workers = workers(count, count);
+    let workers = workers(count * 2, count);
     share(pixels.chunks_mut(count.div_ceil(workers) * 4), workers, |part| {
         for [red, green, blue, alpha] in part.as_chunks_mut::<4>().0 {
             if *alpha > 0.0 {

@@ -4,6 +4,10 @@ import LoomCore
 import LoomCoreAnimation
 import LoomNavigation
 
+@_spi(LoomDesktop) public protocol LoomRegionSnapshot {
+    func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage?
+}
+
 public final class LoomViewInput: LoomFocusObserver {
     public private(set) weak var view: LoomView?
     public private(set) weak var element: Element?
@@ -194,14 +198,21 @@ public extension LoomView {
 
     private func snapshot(scale requested: CGFloat, region: CGRect?, moves: Bool = false) -> LoomPixelImage? {
         updateIfPending()
-        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: requested),
-              let document = moves ? surface.nextPicture(scale: pixels.scale) : surface.snapshot(scale: pixels.scale) else { return nil }
-        let painted = contextPaintLayers(visible: bounds).map { (layer: $0, frame: CGRect.zero, scale: CGSize(width: 1, height: 1), opacity: Float(1)) }
-        let base = painted.isEmpty ? document : LoomLayerRaster.composed(painted, over: document, scale: pixels.scale) ?? document
-        let whole = drawingHostedLayers(over: base, scale: pixels.scale)
-        guard let region, region != bounds else { return whole }
-        let scale = pixels.scale
-        return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
+        guard let scale = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: requested)?.scale else { return nil }
+        if let region, region != bounds {
+            guard region.minX.isFinite, region.minY.isFinite, region.maxX.isFinite, region.maxY.isFinite else { return nil }
+            let cut = CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral
+            if let source = surface as? LoomRegionSnapshot {
+                let page = CGRect(x: 0, y: 0, width: bounds.width * scale, height: bounds.height * scale).integral
+                let part = cut.intersection(page)
+                guard !part.isNull, !part.isEmpty, let document = source.snapshot(scale: scale, pixels: part) else { return nil }
+                return drawingHostedLayers(over: document, scale: scale, origin: part.origin)
+            }
+            guard let document = surface.snapshot(scale: scale) else { return nil }
+            return drawingHostedLayers(over: document, scale: scale).cropping(to: cut)
+        }
+        guard let document = moves ? surface.nextPicture(scale: scale) : surface.snapshot(scale: scale) else { return nil }
+        return drawingHostedLayers(over: document, scale: scale)
     }
 
     @_spi(LoomTools) func snapshotPNG(scale: CGFloat) -> Data? {

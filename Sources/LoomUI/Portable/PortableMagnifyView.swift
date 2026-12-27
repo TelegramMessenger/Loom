@@ -14,7 +14,7 @@ public final class LoomMagnifyView: LoomPlatformView {
     public var onLayout: (() -> Void)?
     public var onRelease: ((LoomPlatformEvent) -> Void)?
     #if LOOM_PORTABLE
-    private var glide: LoomFrameGlide?
+    private var glide: LoomFrameMotion? { didSet { oldValue.map(LoomHostMotion.stop); glide.map(LoomHostMotion.play) } }
     #endif
 
     public var onMagnify: ((CGFloat) -> Void)? {
@@ -70,7 +70,7 @@ public final class LoomMagnifyView: LoomPlatformView {
 
     private var goal: CGRect {
         #if LOOM_PORTABLE
-        glide?.to ?? contentView.frame
+        glide?.target ?? contentView.frame
         #else
         contentView.frame
         #endif
@@ -121,14 +121,15 @@ public final class LoomMagnifyView: LoomPlatformView {
 
     private func place(_ target: CGRect, animated: Bool) {
         #if LOOM_PORTABLE
-        stopGlide()
+        glide = nil
         guard animated else {
             contentView.frame = target
             return
         }
-        let next = LoomFrameGlide(contentView, to: target) { [weak self] in self?.glide = nil }
-        glide = next
-        LoomHostMotion.play(next)
+        glide = LoomFrameMotion(contentView, from: contentView.frame, to: target, curve: LoomCurve(kind: .timing("easeInEaseOut"), duration: 0.25, delay: 0)) { [weak self] shown, _, ended in
+            self?.contentView.frame = shown
+            if ended { self?.glide = nil }
+        }
         #else
         if animated { contentView.animator().frame = target } else { contentView.frame = target }
         #endif
@@ -142,18 +143,10 @@ public final class LoomMagnifyView: LoomPlatformView {
         if let target = interaction.model.zoom(by: delta, at: location, from: goal, in: canvas) { place(target, animated: animated) }
     }
 
-    #if LOOM_PORTABLE
-    private func stopGlide() {
-        glide.map(LoomHostMotion.stop)
-        glide = nil
-    }
-    #endif
-
     private func settle() {
         #if LOOM_PORTABLE
         guard let glide else { return }
-        stopGlide()
-        contentView.frame = glide.to
+        (self.glide, contentView.frame) = (nil, glide.target)
         #endif
     }
 
@@ -204,7 +197,7 @@ public final class LoomMagnifyView: LoomPlatformView {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
             #if LOOM_PORTABLE
-            stopGlide()
+            glide = nil
             #endif
             interaction.detach()
         }
@@ -249,31 +242,3 @@ public final class LoomMagnifyView: LoomPlatformView {
     }
     #endif
 }
-
-#if LOOM_PORTABLE
-private final class LoomFrameGlide: LoomHostMotionPlayer {
-    private static let duration = 0.25
-    private weak var view: LoomHostView?
-    var movesIn: LoomHostWindow? { view?.window }
-    private let from: CGRect
-    let to: CGRect
-    private let done: () -> Void
-    private let start = LoomHostMotion.now()
-    private let eased = LoomCurve.timed(.named("easeInEaseOut"), duration: LoomFrameGlide.duration, delay: 0)
-
-    init(_ view: LoomHostView, to: CGRect, done: @escaping () -> Void) {
-        (self.view, from, self.to, self.done) = (view, view.frame, to, done)
-    }
-
-    func advance(to time: TimeInterval) -> Bool {
-        guard let view else { return false }
-        let elapsed = LoomHostMotion.now() - start, part = elapsed / Self.duration
-        let k = CGFloat(eased.progress(at: elapsed))
-        let origin = CGPoint(x: from.minX + (to.minX - from.minX) * k, y: from.minY + (to.minY - from.minY) * k)
-        let size = CGSize(width: from.width + (to.width - from.width) * k, height: from.height + (to.height - from.height) * k)
-        view.frame = part < 1 ? CGRect(origin: origin, size: size) : to
-        if part >= 1 { done() }
-        return part < 1
-    }
-}
-#endif

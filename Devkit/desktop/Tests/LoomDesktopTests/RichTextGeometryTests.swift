@@ -3,13 +3,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class RichTextGeometryTests: XCTestCase {
-    private var type: Typesetter!
-
-    override func setUpWithError() throws {
-        prepareDesktopText()
-        type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
-    }
+final class RichTextGeometryTests: TypesetterTestCase {
 
     private func text(_ source: String) throws -> Element {
         let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack { \(source) }"), measurer: type)

@@ -7,7 +7,10 @@ use crate::{
     runtime::{Align, DisplayLayer, Snapshot, packed},
 };
 use loom_runtime::{
-    controls::{Point, search::Layout},
+    controls::{
+        Point,
+        search::{Layout, Search},
+    },
     layout::{
         style::flag,
         tree::{Kind, bit},
@@ -18,7 +21,7 @@ use loom_runtime::{
 pub struct SearchField {
     frame: Frame,
     rtl: bool,
-    hint: bool,
+    model: Search,
     tint: Option<u32>,
     gray: u32,
 }
@@ -54,7 +57,11 @@ impl SearchField {
         Ok(Some(Self {
             frame: layer.frame,
             rtl: node.has(bit::RTL),
-            hint: request.alignment == Align::Center,
+            model: Search {
+                focused: s.layout.active_field(layer.instance).is_some(),
+                text: request.alignment != Align::Center,
+                ..Search::default()
+            },
             tint,
             gray,
         }))
@@ -84,8 +91,14 @@ impl SearchField {
         }
     }
 
-    pub fn requests(&self, request: &TextRequest<'_>) -> Vec<ImageRequest<'static>> {
-        let make = |name: &'static str, side, tint| ImageRequest {
+    pub fn icon(
+        request: &TextRequest<'_>,
+        name: &'static str,
+        side: f64,
+        tint: Option<u32>,
+        gray: u32,
+    ) -> ImageRequest<'static> {
+        ImageRequest {
             identity: request.identity,
             name: name.into(),
             shape: BoxShape {
@@ -100,15 +113,19 @@ impl SearchField {
             sampling: Default::default(),
             mode: "fit".into(),
             tint_rgba: tint,
-            accent_rgba: self.gray,
-            current_rgba: self.gray,
+            accent_rgba: gray,
+            current_rgba: gray,
             tint: Value::Null,
             symbol: Value::Null,
             grayscale: false,
             original_colors: true,
-        };
+        }
+    }
+
+    pub fn requests(&self, request: &TextRequest<'_>) -> Vec<ImageRequest<'static>> {
+        let make = |name, side, tint| Self::icon(request, name, side, tint, self.gray);
         let mut requests = vec![make("icon.searchField", 20., self.tint)];
-        if !self.hint {
+        if self.model.clear() {
             requests.push(make("icon.searchClear", 16., None));
         }
         requests
@@ -142,7 +159,7 @@ impl SearchField {
                 x: c.size.width,
                 y: c.size.height,
             }),
-            left: !self.hint,
+            left: self.model.shows_text(),
             ..Default::default()
         };
         let mut draw = |asset: &ImageAsset, mut frame: Frame| {
@@ -164,7 +181,7 @@ impl SearchField {
                 grows: asset.grows,
             })
         };
-        if !self.hint {
+        if self.model.clear() {
             draw(clear.ok_or(Error::Resource)?, layout.clear(scale))?;
         }
         let holder = layout.holder();
@@ -177,7 +194,7 @@ impl SearchField {
                 ..icon
             },
         )?;
-        let x = if self.hint {
+        let x = if !self.model.text {
             let left = holder.x + layout.placeholder().x + 2.;
             if self.rtl {
                 self.frame.width - left - size[0].ceil()

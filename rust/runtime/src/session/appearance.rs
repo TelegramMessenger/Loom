@@ -97,6 +97,16 @@ impl Session<'_> {
         host: &mut impl TextHost,
         viewport: Size,
     ) -> Result<()> {
+        for note in layout.sprite_notes.drain(..) {
+            if self.instances().get(note.instance as usize).map(|i| i.identity) != Some(note.id) {
+                continue;
+            }
+            let label = if note.event.is_some() { "spriteEvent" } else { "spriteEnd" };
+            if self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(label)) {
+                let args = [Input::Text(note.event.as_deref().unwrap_or("")), Input::Text(&note.name), Input::Text(&note.clip)];
+                self.step(&[Event::Handler(label, &args[usize::from(note.event.is_none())..])])?;
+            }
+        }
         self.project(|session| session.publish_view_size(viewport))?;
         self.arrange(layout, host, viewport)
     }
