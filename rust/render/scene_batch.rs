@@ -1439,13 +1439,31 @@ impl Painter<'_> {
                         height: f64::from(host::media::loom_image_height(asset.handle)) / scale,
                     }
                 } else { asset.size };
+                let ink = if batch.depth == 0
+                    && let [command] = self.scene.commands[body.clone()]
+                    && command.element == owner
+                    && self.layout.is_none_or(|p| p.is_bare_fill(owner))
+                    && let Step::Fill { shell, color } = command.step
+                    && shell.radii == [0.; 4]
+                    && shell.frame == bounds
+                {
+                    Some(packed(color, 1.))
+                } else {
+                    None
+                };
+                if ink.is_some_and(|ink| ink & 0xff == 0) {
+                    return Ok(());
+                }
                 let picture = Picture {
                     handle: asset.handle, time: asset.time,
                     shape: BoxShape { frame: bounds, ..Default::default() },
-                    image: bounds, tint: Some(0xffffffff), opacity: 1., grows: asset.grows,
+                    image: bounds, tint: Some(ink.unwrap_or(0xffffffff)), opacity: 1., grows: asset.grows,
                 };
                 drawing.prepare(picture, Placement::parse(slice.as_deref().unwrap_or("fit")).unwrap_or_default(),
                     size, canvas.t, stage(|s| f64::from(s.scale)), asset.viewport)?;
+                if ink.is_some() {
+                    return list(batch, canvas, drawing.list(), canvas.alpha);
+                }
                 image = Some(drawing);
             } else if let Some(fallback) = fallback {
                 kind = *fallback;

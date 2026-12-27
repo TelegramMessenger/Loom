@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod bare_fill_tests;
+#[cfg(test)]
 mod linear_tests;
 mod body;
 pub(super) mod camera_view;
@@ -915,6 +917,16 @@ impl PageLayout {
 
     pub fn mask_operand(&self, element: u32) -> Option<&MaskOperand> {
         self.effects.get(&element)?.mask.as_ref()
+    }
+
+    pub fn is_bare_fill(&self, element: u32) -> bool {
+        self.layout.tree.nodes.get(element as usize).is_some_and(|node| node.kids.count == 0)
+            && self.paints.get(element as usize).is_some_and(|paint| paint.border <= 0.)
+            && self.effects.get(&element).is_none_or(|fx| {
+                fx.shadow.is_none() && fx.plain_shadow <= 0. && fx.path.is_none() && fx.sides.is_none()
+                    && !fx.has_gradient && fx.backdrop.is_none() && fx.glass.is_none() && fx.shader.is_none() && fx.mixing.is_none()
+                    && fx.emitter.is_none() && !matches!(fx.missing, key::BACKDROP | key::PARTICLES)
+            })
     }
 
     pub fn has_wallpaper(&self, element: u32) -> bool {

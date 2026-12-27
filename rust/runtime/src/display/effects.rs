@@ -198,6 +198,7 @@ pub struct Effects {
     pub(super) slider: Option<super::slider::Slider>,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
+    pub(super) has_gradient: bool,
     pub wallpaper: Option<Wallpaper>,
     pub spaced: Option<Spaced>,
     pub shader: Option<Shader>,
@@ -957,6 +958,7 @@ impl Effects {
                     }
                 }
                 key::GRADIENT => {
+                    found.has_gradient = prop.value != Value::Null;
                     let kind = fields.input("type")?;
                     if kind.text() == Some("shimmer") {
                         found.shimmer = Shimmer::read(&fields, theme)?;

@@ -1346,3 +1346,95 @@ fn fractional_scene3d_control_draws_through_a_turned_layer() {
     assert!(!uses_turn(false));
     assert!(uses_turn(true));
 }
+
+#[test]
+fn picture_mask_tints_a_bare_fill_without_a_group_like_swift() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, MaskKind, MaskOperand, Scene, Shell, Step};
+    use loom_render::page_images::ImageAsset;
+    use loom_render::runtime::{PageLayout, Size};
+    struct Cutout(ImageAsset, Option<PageLayout>);
+    impl loom_render::runtime::Bindings for Cutout {
+        fn layout(&self) -> Option<&PageLayout> {
+            self.1.as_ref()
+        }
+        fn mask_image(&self, operand: u32) -> Option<&ImageAsset> {
+            (operand == 0).then_some(&self.0)
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let decoded = resources::DecodedPicture::rgba(2, 2, &[128u8; 16]).unwrap();
+    let mut resources = Cutout(ImageAsset {
+        handle: decoded.handle().unwrap(),
+        size: Size { width: 2., height: 2. },
+        tint: None,
+        time: 0.,
+        grows: 1.,
+        viewport: None,
+    }, None);
+    let bounds = Frame { x: 4., y: 4., width: 20., height: 20. };
+    let color = [0.302, 0.576, 0.788, 1.];
+    let drawn = |resources: &Cutout, child: u32, frame: Frame, radius: f64, color: [f64; 4], clips: bool| {
+        let mut scene = Scene::default();
+        scene.masks.push(MaskOperand::Image {
+            name: "bubble.out".into(),
+            slice: None,
+            asset_scale: None,
+            fallback: None,
+        });
+        let start = u32::from(clips);
+        if clips {
+            scene.commands.push(SceneCommand {
+                element: 9,
+                instance: 9,
+                step: Step::Group {
+                    effect: Effect::Clip(Shell { frame: bounds, radii: [6.; 4], smooth: false }),
+                    end: 3,
+                },
+            });
+        }
+        scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Mask { kind: MaskKind::Image, bounds, stencil: u32::MAX, operand: 0 },
+                end: start + 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element: child,
+            instance: child,
+            step: Step::Fill { shell: Shell { frame, radii: [radius; 4], smooth: false }, color },
+        });
+        let display = Display::default();
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let has = |wanted: fn(&Shape) -> bool| built.items().iter().filter(|item| wanted(&item.shape)).count();
+        (has(|s| matches!(s, Shape::Image(..))), has(|s| matches!(s, Shape::Group(..))))
+    };
+    let clear = [0.302, 0.576, 0.788, 0.];
+    let small = Frame { width: 10., ..bounds };
+    assert_eq!(drawn(&resources, 0, bounds, 0., color, false), (1, 0));
+    assert_eq!(drawn(&resources, 0, bounds, 0., clear, false), (0, 0));
+    assert!(drawn(&resources, 1, bounds, 0., color, false).1 > 0);
+    assert!(drawn(&resources, 0, small, 0., color, false).1 > 0);
+    assert!(drawn(&resources, 0, bounds, 6., color, false).1 > 0);
+    assert!(drawn(&resources, 0, bounds, 0., color, true).1 > 0);
+    let mut layout = PageLayout::default();
+    assert_eq!(layout.layout.tree.create_default(loom_render::Kind::Rect), 0);
+    assert!(!layout.is_bare_fill(0));
+    resources.1 = Some(layout);
+    assert!(drawn(&resources, 0, bounds, 0., color, false).1 > 0);
+}
