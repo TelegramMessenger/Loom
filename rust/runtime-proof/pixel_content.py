@@ -1,11 +1,19 @@
 import argparse
+import base64
+import gzip
 import json
 from pathlib import Path
 import re
 import shutil
 
+from first_causes import page_name, projection_directory
 from pixels import select_pages
 from replay import prepare
+from theme_names import packet
+
+
+SLIDE_MOTION = Path(__file__).resolve().parents[2] / "Sources/LoomCore/SlideMotion.swift"
+FRAMES_PER_SECOND = 60
 
 
 def sample_state(source):
@@ -61,25 +69,74 @@ def sample_state(source):
     return result
 
 
-def populate(row, state, recorder, corpus, output):
+def reveal_frames():
+    duration = re.search(r"stripDuration: Double = ([0-9.]+)", SLIDE_MOTION.read_text())
+    if not duration:
+        raise ValueError("missing LoomSlideMotion.stripDuration")
+    return int(float(duration[1]) * FRAMES_PER_SECOND) + 1
+
+
+def reveal_tap(row, previous, corpus):
+    errors = [previous.get(scale, {}) for scale in ("1", "2")]
+    if not row["recorded"] or any(item.get("status") != "unavailable" for item in errors):
+        return None
+    pattern = r", step (\d+) [^\n]*?: cannot tap #(.+?): it is (?:outside|clipped)"
+    matches = [re.search(pattern, item.get("error", "")) for item in errors]
+    if not all(matches) or matches[0].groups() != matches[1].groups():
+        return None
+    at, target = matches[0].groups()
+    at = int(at)
+    if not at:
+        return None
+    with gzip.open(projection_directory(row, corpus) / "steps.gz", "rb") as stream:
+        for _ in range(at):
+            packet(stream)
+            before = packet(stream)
+        if not packet(stream).startswith(b"\x05\x03\0\0\0tap"):
+            return None
+    fields = {(path, key): value for _, path, key, value in
+              (line.split(b"\t", 3) for line in before.splitlines())}
+    ids = [path for (path, key), value in fields.items()
+           if key == b"id" and value == b"s" + base64.b64encode(target.encode())]
+    if len(ids) != 1:
+        return None
+    ancestor = ids[0]
+    while b"." in ancestor:
+        ancestor = ancestor.rsplit(b".", 1)[0]
+        if (fields.get((ancestor, b"kind")) == b"s" + base64.b64encode(b"hscroll")
+                and fields.get((ancestor, b"paint.text"), b"s") != b"s"):
+            return at
+
+
+def populate(row, state, recorder, corpus, output, tap=None):
     source = Path(row["bundle"])
-    if any((source / name).is_file() for name in ("page.mock.loom", "page.mock.json")):
+    if tap is None and any((source / name).is_file() for name in ("page.mock.loom", "page.mock.json")):
         return False
     bundle = output / "bundles" / source.name
     shutil.copytree(source, bundle)
-    mock = bundle / "page.mock.json"
-    mock.write_text(json.dumps({"scenarios": {"pixelContent": {"state": state}}}))
     script = bundle / "script.json"
     plan = json.loads(script.read_text())
-    steps = [{"op": "frame"}, {"op": "idle"}]
-    plan["scripts"].append({"name": "pixelContent", "scenario": "pixelContent", "steps": steps})
+    if tap is None:
+        mock = bundle / "page.mock.json"
+        mock.write_text(json.dumps({"scenarios": {"pixelContent": {"state": state}}}))
+        steps = [{"op": "frame"}, {"op": "idle"}]
+        plan["scripts"].append({"name": "pixelContent", "scenario": "pixelContent", "steps": steps})
+    else:
+        for entry in plan["scripts"]:
+            steps = entry["steps"]
+            if 1 <= tap <= len(steps) and steps[tap - 1]["op"] == "fixture":
+                steps[tap - 1:tap - 1] = [{"op": "frame"}] * reveal_frames()
+                break
+            tap -= len(steps) + 1
+        else:
+            raise ValueError("tap outside fixture")
     script.write_text(json.dumps(plan))
-    count = int((source / "steps").read_text()) + 1 + len(steps)
+    count = sum(1 + len(entry["steps"]) for entry in plan["scripts"])
     (bundle / "steps").write_text(str(count))
     projection = output / "projection" / source.name
     projection.mkdir(parents=True)
     prepare(recorder, dict(row, bundle=str(bundle)), projection, corpus / "telegram/profile")
-    clusters = corpus / "projection" / source.name / "clusters"
+    clusters = projection_directory(row, corpus) / "clusters"
     if clusters.exists():
         shutil.copyfile(clusters, projection / "clusters")
     return True
@@ -89,14 +146,25 @@ def main():
     parser = argparse.ArgumentParser()
     for name in ("manifest", "previous", "recorder", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--reveal-taps", action="store_true")
     args = parser.parse_args()
     corpus = args.manifest.resolve().parent
     with args.manifest.open() as source:
         manifest = list(map(json.loads, source))
-    rows = select_pages(manifest, args.previous, ["uniform frames"], corpus)
+    if args.reveal_taps:
+        with args.previous.open() as source:
+            previous = {page_name(row["page"]): row for row in map(json.loads, source)}
+        rows = manifest
+    else:
+        rows = select_pages(manifest, args.previous, ["uniform frames"], corpus)
     args.output.mkdir()
     added = {}
     for row in rows:
+        if args.reveal_taps:
+            tap = reveal_tap(row, previous.get(page_name(row["page"]), {}), corpus)
+            if tap is not None and populate(row, None, args.recorder, corpus, args.output, tap):
+                added[Path(row["bundle"]).name] = {"tap": tap}
+            continue
         page = Path(row["page"])
         if page.suffix != ".loom":
             continue
@@ -112,7 +180,7 @@ def main():
                 row["projection"] = str(args.output.resolve() / "projection" / name)
             row["corpus"] = str(corpus)
             print(json.dumps(row), file=output)
-    print(f"{len(added)} additional scenarios")
+    print(f"{len(added)} updated bundles")
 
 
 if __name__ == "__main__":
