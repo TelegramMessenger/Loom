@@ -1,3 +1,4 @@
+import errno
 import functools
 import gzip
 import hashlib
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -90,7 +92,24 @@ def exclusive(path):
         if os.name == "posix":
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+        if os.name != "nt":
+            yield
+            return
+
+        import msvcrt
+        lock.seek(0)
+        while True:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError as error:
+                if error.errno != errno.EACCES:
+                    raise
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def populate(path, record):

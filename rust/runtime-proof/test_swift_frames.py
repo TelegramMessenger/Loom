@@ -1,15 +1,49 @@
-import os
+import errno
 import gzip
 import io
+import multiprocessing
+import os
 import struct
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
 from pixels import save_frames
-from swift_frames import cache_path, populate
+from swift_frames import cache_path, exclusive, populate
+
+
+SLOT_FRAME = struct.pack("<4sI", b"SLT1", 4) + b"rows" + struct.pack("<4sIIII", b"LPXW", 0, 2, 1, 1) + b"rgba"
+
+
+def reuse_in_child(target, report):
+    @contextmanager
+    def observe_lock(path):
+        with path.with_suffix(".lock").open("r+b") as lock:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
+                report.send(error.errno)
+            else:
+                report.send(None)
+        with exclusive(path):
+            yield
+
+    def unexpected_record(_):
+        raise AssertionError("the contender must reuse the first recording")
+
+    with report, patch("swift_frames.exclusive", observe_lock):
+        populate(target, unexpected_record)
+    if gzip.decompress(target.read_bytes()) != SLOT_FRAME:
+        raise AssertionError("the contender did not read the original recording")
 
 
 class SwiftFrames(unittest.TestCase):
@@ -29,26 +63,55 @@ class SwiftFrames(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "recorder exited"):
                 populate(target, failed)
             self.assertFalse(target.exists())
+            self.assertEqual(set(target.parent.iterdir()), {target.with_suffix(".lock")})
+            populate(target, lambda out: save_frames(io.BytesIO(stream), out, 1, 1, b"LPX1"))
+            self.assertEqual(gzip.decompress(target.read_bytes()), stream)
 
     def test_concurrent_readers_reuse_exact_bytes_including_slot_manifests(self):
-        raw = struct.pack("<4sI", b"SLT1", 4) + b"rows" + struct.pack("<4sIIII", b"LPXW", 0, 2, 1, 1) + b"rgba"
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "record.gz"
             calls = []
 
             def record(out):
                 calls.append(1)
-                save_frames(io.BytesIO(raw), out, 1, 2, b"LPXW")
+                save_frames(io.BytesIO(SLOT_FRAME), out, 1, 2, b"LPXW")
 
             def read(_):
                 populate(target, record)
                 return gzip.decompress(target.read_bytes())
 
             with ThreadPoolExecutor(4) as workers:
-                self.assertEqual(list(workers.map(read, range(8))), [raw] * 8)
-            self.assertEqual(read(0), raw)
-            if os.name == "posix":
-                self.assertEqual(len(calls), 1)
+                self.assertEqual(list(workers.map(read, range(8))), [SLOT_FRAME] * 8)
+            with gzip.open(target, "rb") as cached:
+                self.assertEqual(read(0), SLOT_FRAME)
+                self.assertEqual(cached.read(), SLOT_FRAME)
+            self.assertEqual(len(calls), 1)
+
+    def test_process_contender_reuses_the_first_recording(self):
+        spawn = multiprocessing.get_context("spawn")
+        result, report = spawn.Pipe(duplex=False)
+        with result, report, tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "record.gz"
+            contender = spawn.Process(target=reuse_in_child, args=(target, report))
+
+            def record(out):
+                save_frames(io.BytesIO(SLOT_FRAME), out, 1, 2, b"LPXW")
+                self.assertFalse(target.exists())
+                contender.start()
+                report.close()
+                self.assertTrue(result.poll(15), "the contender did not check the writer's lock")
+                self.assertEqual(result.recv(), errno.EACCES if os.name == "nt" else errno.EWOULDBLOCK)
+
+            try:
+                populate(target, record)
+                contender.join(15)
+                self.assertEqual(contender.exitcode, 0)
+                self.assertEqual(gzip.decompress(target.read_bytes()), SLOT_FRAME)
+            finally:
+                if contender.pid is not None and contender.is_alive():
+                    contender.kill()
+                    contender.join(5)
+                contender.close()
 
     @patch("swift_frames.linked_libraries", return_value=())
     def test_key_tracks_recording_inputs_and_ignores_other_bundles(self, _):
