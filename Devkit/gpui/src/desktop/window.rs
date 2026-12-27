@@ -1426,7 +1426,7 @@ fn floating_options(id: u32, frame: Bounds<Pixels>, kind: WindowKind) -> WindowO
         display_id,
         window_bounds: Some(WindowBounds::Windowed(frame)),
         titlebar: None,
-        focus: false,
+        focus: wm::takes_keyboard(id),
         kind,
         is_resizable,
         window_min_size: wm::least(id).filter(|_| is_resizable),
@@ -1889,6 +1889,17 @@ pub fn loom_host_activate() {
 }
 
 #[ffi_export]
+pub fn loom_host_activate_window(id: u32) {
+    if panes::is_open(id) {
+        let old = panes::loom_host_select_window(id);
+        loom_host_activate();
+        panes::loom_host_select_window(old);
+    } else {
+        wm::take_keyboard(id);
+    }
+}
+
+#[ffi_export]
 pub fn loom_host_activate_main() {
     activate(stay::comes_back(!drops::lands()));
 }
@@ -2028,6 +2039,17 @@ mod touch_tests;
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[test]
+    fn a_bare_window_made_key_before_it_opens_takes_the_keyboard() {
+        let frame = Bounds::new(gpui::point(px(40.), px(20.)), size(px(160.), px(90.)));
+        let takes = |id| floating_options(id, frame, WindowKind::Normal).focus;
+        wm::loom_host_bare_window(97);
+        wm::loom_host_bare_window(98);
+        loom_host_activate_window(97);
+        assert!(takes(97));
+        assert!(!takes(98));
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {
