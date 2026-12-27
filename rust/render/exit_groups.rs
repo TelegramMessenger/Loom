@@ -74,7 +74,7 @@ impl Source {
             let byte = (alpha * factor * 255.).round() as u8;
             shadow.color.a = f32::from(byte) / 255.;
         } else {
-            adjust_opacity(shape, stops, factor as f32);
+            adjust_opacity(shape, stops, factor);
         }
     }
 }

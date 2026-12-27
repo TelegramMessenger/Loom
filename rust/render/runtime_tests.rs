@@ -1365,6 +1365,7 @@ fn opaque_fill_masked_by_one_stroke_draws_the_clipped_path_directly() {
     let draw = |alpha, outline: Vec<f64>, element, layout| {
         let mut scene = Scene::default();
         scene.masks.push(MaskOperand::Path {
+            trim: None,
             data: "M7 2.5L7 11.5M-2 7L16 7".into(),
             stroke: 1.25,
             outline,
