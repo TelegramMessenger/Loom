@@ -10,7 +10,7 @@ pub struct GlyphPose {
     pub opacity: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextMorph {
     from_empty: bool,
     start: f64,

@@ -351,7 +351,12 @@ impl Labels {
                 if last.target.value != target.value {
                     (Some(last.target), last.shown, last.taken)
                 } else {
-                    (last.source, last.starts, last.taken)
+                    let mut source = last.source;
+                    if let Some(source) = &mut source {
+                        source.local.x += target.local.x - last.target.local.x;
+                        source.local.y += target.local.y - last.target.local.y;
+                    }
+                    (source, last.starts, last.taken)
                 }
             }
             _ => (None, Vec::new(), Vec::new()),
@@ -507,7 +512,136 @@ fn draw_cached(
 
 #[cfg(test)]
 mod tests {
-    use super::Start;
+    use super::super::resources::{Face, Row, Span};
+    use super::{Environment, Labels, Paragraphs, ShapedText, Start, TableRange, TextMorph};
+    use loom_render::{
+        Frame,
+        bindings::PageResources,
+        list::Trust,
+        runtime::{AccessHost, Page, PageSurface, Size},
+        text::{FirstLineIndent, LineGrid, TextAnswer, TextHost, TextItem},
+    };
+
+    struct Silent;
+
+    impl TextHost for Silent {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer {
+                size: Size {
+                    width: 60.,
+                    height: 20.,
+                },
+                reusable: true,
+            }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+
+    impl AccessHost for Silent {}
+
+    fn shaped(text: &str) -> ShapedText {
+        let face = Face {
+            family: ".SystemUIFont",
+            size: 15.,
+            weight: 400.,
+            flags: 0,
+            color: 0xffffffff,
+        };
+        let bytes = TableRange {
+            start: 0,
+            count: text.len() as u32,
+        };
+        let span = Span {
+            bytes,
+            face,
+            gap: 0.,
+            kern: 0.,
+            attachment: None,
+        };
+        ShapedText::prepare(text, face, &[span], &[Row { bytes, cut: None }]).unwrap()
+    }
+
+    #[test]
+    fn leaving_letters_follow_a_label_that_moves_after_its_text_changed() {
+        crate::desktop::text::tests::install_bundled();
+        let surface = PageSurface {
+            viewport: Size {
+                width: 320.,
+                height: 160.,
+            },
+            ..Default::default()
+        };
+        let mut page = Page::open_bytes(
+            include_bytes!("../../Tests/Fixtures/format/format.v9.loomb"),
+            Trust::App,
+            &[],
+            &[],
+            surface,
+            &mut Silent,
+        )
+        .unwrap();
+        let mut labels = Labels::default();
+        let mut paragraphs = Paragraphs::default();
+        let mut drawn = Vec::new();
+        PageResources::default()
+            .text
+            .prepare(&page.snapshot().unwrap(), |mut request, output| {
+                if !drawn.is_empty() {
+                    return Ok(());
+                }
+                for (value, x, sample) in [
+                    ("5.3 GB", 255., None),
+                    ("1.1 GB", 255., Some(TextMorph::default())),
+                    ("1.1 GB", 243., Some(TextMorph::default())),
+                ] {
+                    let place = |x| Frame {
+                        x,
+                        y: 10.,
+                        width: 60.,
+                        height: 20.,
+                    };
+                    request.text = value.into();
+                    request.inner = place(x);
+                    let grid = LineGrid::field_line(20., 15.);
+                    let indent = FirstLineIndent::new(0., 200., false);
+                    let block = shaped(value);
+                    block
+                        .layout(&mut Vec::new(), 200., grid, indent, false)?
+                        .paint(&request, output)?;
+                    labels.begin(Environment {
+                        session: 1,
+                        resources: 0,
+                        scale: 0,
+                        theme: 0,
+                        dark: false,
+                    });
+                    labels.prepare(
+                        &mut paragraphs,
+                        &request,
+                        place(x),
+                        place(x - 34.),
+                        sample,
+                        block,
+                        None,
+                        output,
+                    )?;
+                    let lines = output.take_lines();
+                    drawn.push(lines.iter().map(|line| line.x).collect::<Vec<_>>());
+                }
+                Ok(())
+            })
+            .unwrap();
+        let [_, before, after] = &drawn[..] else {
+            panic!("three draws, not {}", drawn.len())
+        };
+        assert!(!before.is_empty());
+        assert_eq!(before.len(), after.len());
+        for (before, after) in before.iter().zip(after) {
+            assert!((after - before + 12.).abs() < 0.001, "{before} {after}");
+        }
+    }
 
     #[test]
     fn interrupted_morph_keeps_in_flight_glyph_offset_and_fade() {

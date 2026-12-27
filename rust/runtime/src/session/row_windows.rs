@@ -72,7 +72,7 @@ impl Edit {
     }
 }
 
-struct Marks {
+pub(super) struct Marks {
     arena: crate::values::ArenaMark,
     instances: usize,
     properties: usize,
@@ -82,14 +82,14 @@ struct Marks {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Piece {
+pub(super) struct Piece {
     old_start: u32,
     old_end: u32,
     new_start: u32,
     prop_shift: i64,
 }
 
-enum PieceMap {
+pub(super) enum PieceMap {
     Inline { items: [Piece; 8], len: usize },
     Heap(Vec<Piece>),
 }
@@ -132,7 +132,7 @@ impl PieceMap {
     }
 
     #[inline]
-    fn place(&self, at: u32) -> Option<u32> {
+    pub(super) fn place(&self, at: u32) -> Option<u32> {
         let piece = self.find(at)?;
         Some(piece.new_start + (at - piece.old_start))
     }
@@ -278,7 +278,7 @@ struct RangeMove {
 }
 
 impl FrameState {
-    fn marks(&self) -> Marks {
+    pub(super) fn marks(&self) -> Marks {
         Marks {
             arena: self.arena.mark(),
             instances: self.instances.len(),
@@ -289,7 +289,7 @@ impl FrameState {
         }
     }
 
-    fn return_to(&mut self, marks: Marks) {
+    pub(super) fn return_to(&mut self, marks: Marks) {
         self.arena.rewind(marks.arena);
         self.instances.truncate(marks.instances);
         self.properties.truncate(marks.properties);
@@ -300,7 +300,7 @@ impl FrameState {
             .retain(|_, list| (list.instance as usize) < marks.instances);
     }
 
-    fn arrange(&mut self, order: &[Range<u32>], count: usize) -> PieceMap {
+    pub(super) fn arrange(&mut self, order: &[Range<u32>], count: usize) -> PieceMap {
         let mut inst_spans = Vec::with_capacity(order.len());
         let mut prop_spans = Vec::with_capacity(order.len());
         let mut local_spans = Vec::with_capacity(order.len());

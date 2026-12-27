@@ -956,8 +956,10 @@ impl Painter<'_> {
         if look.blur > 0. {
             host::soft::loom_blur_begin();
         }
+        let before = batch.sources.len();
         let result = self.posed(batch, range, canvas, look);
         if look.blur > 0. {
+            super::exit_groups::preserve(&mut batch.sources[before..]);
             host::soft::loom_blur_end((look.blur * canvas.t.magnitude()) as f32);
         }
         result

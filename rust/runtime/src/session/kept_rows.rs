@@ -37,6 +37,7 @@ struct LazyChecks {
 pub(super) struct Plans {
     rows: RefCell<HashMap<NodeId, RowPlan>>,
     pub elements: RefCell<kept_elements::Elements>,
+    pub slot_uses: RefCell<HashMap<(NodeId, SlotId), patch_rows::SlotUse>>,
     compared: RefCell<Vec<(Value, Value, bool)>>,
 }
 

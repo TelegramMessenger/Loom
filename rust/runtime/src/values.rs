@@ -414,6 +414,44 @@ impl Arena {
         }))
     }
 
+    pub(crate) fn clone_list(&mut self, constants: &Constants<'_>, range: TableRange) -> Result<(Value, usize)> {
+        let count = range.count as usize;
+        if count > COLLECTION_LIMIT {
+            return Err(Error::Limit("list"));
+        }
+        self.charge(count * size_of::<Value>())?;
+        let dst = self.items.len();
+        room(&mut self.items, count);
+        if range.start >= DYNAMIC {
+            let src = (range.start - DYNAMIC) as usize;
+            let end = src
+                .checked_add(count)
+                .filter(|&end| end <= self.items.len())
+                .ok_or(Error::InvalidReference)?;
+            self.items.extend_from_within(src..end);
+        } else {
+            let src = constants.list(range).ok_or(Error::InvalidReference)?;
+            self.items.extend_from_slice(src);
+        }
+        Ok((
+            Value::List(TableRange {
+                start: DYNAMIC | dst as u32,
+                count: range.count,
+            }),
+            dst,
+        ))
+    }
+
+    #[inline]
+    pub(crate) fn list_item(&self, start: usize, index: usize) -> Value {
+        self.items[start + index]
+    }
+
+    #[inline]
+    pub(crate) fn set_list_item(&mut self, start: usize, index: usize, value: Value) {
+        self.items[start + index] = value;
+    }
+
     pub(crate) fn record(
         &mut self,
         constants: &Constants<'_>,

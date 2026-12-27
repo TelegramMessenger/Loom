@@ -168,49 +168,15 @@ final class LoomRustPage {
     private static var pages: [UInt64: Unowned] = [:]
     private static var lastHost: UInt64 = 0
 
-    private struct Measured {
-        weak var element: Element?
-        let size: CGSize
-    }
-
+    private struct Measured { weak var element: Element?; let size: CGSize }
     private struct Unowned { weak var page: LoomRustPage? }
-    private struct Opening: Equatable {
-        let document: ObjectIdentifier
-        let theme: Int
-        let isDark: Bool
-        let locale: String
-        let wallpaper: Value
-    }
-
-    private struct Drawn {
-        let request: [UInt8]
-        let size: CGSize
-        let theme: Int
-        let element: Element
-        let ancestors: [Element]
-        let renderer: Renderer
-        let layer: CALayer
-    }
-
+    private struct Opening: Equatable { let document: ObjectIdentifier; let theme: Int; let isDark: Bool; let locale: String; let wallpaper: Value }
+    private struct Drawn { let request: [UInt8]; let size: CGSize; let theme: Int; let element: Element; let ancestors: [Element]; let renderer: Renderer; let layer: CALayer }
     private unowned let view: LoomView
     private let host: UInt64
-    private final class Root: CALayer {
-        var show: (() -> Void)?
-        override func layoutSublayers() { show?() }
-    }
-
-    private struct Row {
-        let node: Int32
-        let index: Int
-        let place: CGFloat
-    }
-
-    private struct Scroll {
-        let instance: Int
-        let node: Int32
-        let offset: CGPoint
-        var row: Row?
-    }
+    private final class Root: CALayer { var show: (() -> Void)?; override func layoutSublayers() { show?() } }
+    private struct Row { let node: Int32; let index: Int; let place: CGFloat }
+    private struct Scroll { let instance: Int; let node: Int32; let offset: CGPoint; var row: Row? }
 
     private struct Place {
         weak var element: Element?
@@ -287,7 +253,7 @@ final class LoomRustPage {
             if case let .pattern(image, _, _, _, _)? = view?.renderer.theme.currentWallpaper.mode { use(image) }
         }
         display.shaderSource = { ($0.sublayers?.first as? LoomLayer)?.shader?.source }
-        display.resourceLayer = { [weak self] kind, identity, instance, _, frame in self?.resource(kind, identity, instance, frame) }
+        display.resourceContent = { [weak self] kind, identity, instance, frame in self?.resource(kind, identity, instance, frame) }
         LoomRustPage.pages[host] = Unowned(page: self)
         root.show = { [weak self] in
             guard let self, let waiting = self.waiting else { return }
@@ -348,33 +314,89 @@ final class LoomRustPage {
         }
     }
 
-    private func resource(_ kind: LoomMacResource, _ identity: UInt64, _ instance: UInt32, _ frame: CGRect) -> CALayer? {
+    private static func isPlainLeaf(_ e: Element) -> Bool {
+        let s = e.style
+        return !s.hidden && s.shader == .null && !s.hasEffects && !s.hasSurface && s.backdrop == .null && s.shadowStyle == .null
+            && s.glassGroup < 0 && s.cube == .null && s.transform == .null && s.rotation3D == .null && s.pointerTransform == .null
+            && s.keyframes == nil && s.reveal == .null && s.mask == .null && s.hoverColor == nil && s.pressColor == nil && s.ripple == nil && !s.hasStateContent
+    }
+
+    private func directLeaf(_ kind: LoomMacResource, _ e: Element, _ ancestors: [Element], _ size: CGSize) -> Any? {
+        let s = e.style, scale = view.renderer.scale, theme = view.renderer.theme
+        guard Self.isPlainLeaf(e) else { return nil }
+        if kind == .text {
+            guard s.counter.isEmpty, s.roll == .null, s.alongPath == .null, s.glyphRange == .null, s.contentTransition.isEmpty else { return nil }
+            #if (DEBUG || LOOM_BENCH) && os(macOS)
+            guard !GPUIText.enabled else { return nil }
+            #endif
+            let (box, color) = withExtendedLifetime(ancestors) { (view.textSystem.box(e, maxWidth: size.width), theme.color(e.effectiveForeground, default: "text")) }
+            guard box.spoilers.isEmpty, box.emojis.isEmpty, TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) == nil else { return nil }
+            guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else {
+                return LoomMacPaintImage(nil, scale, .center, false, ImageLayer.fullCenter, true)
+            }
+            let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB)
+            let gravity = TextRasterizer.Plan.gravity(plan.mode)
+            if let cached = TextRasterizer.shared.hit(plan.key, box: box) { return LoomMacPaintImage(cached, scale, gravity, false, ImageLayer.fullCenter, true) }
+            return LoomMacPaint { layer in
+                if layer.contentsScale != scale { layer.contentsScale = scale }
+                if layer.contentsGravity != gravity { layer.contentsGravity = gravity }
+                if layer.masksToBounds { layer.masksToBounds = false }
+                if layer.contentsCenter != ImageLayer.fullCenter { layer.contentsCenter = ImageLayer.fullCenter }
+                TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false, store: !TextLayer.storable(box)) {
+                    if case let .image(image) = $0 { layer.contents = image } else { layer.contents = nil }
+                }
+            }
+        }
+        guard kind == .picture, s.checkmark.isEmpty, !s.image.hasPrefix(LoomFlights.ghostPrefix) else { return nil }
+        let mode = s.contentMode, clips = ImageLayer.clips(mode) || s.clip
+        if let source = view.renderer.images, source.handles(s.image) {
+            guard size.width > 0, size.height > 0, !source.appliesTransforms(s.image), source.hasReadyImage(s.image, size: size, scale: scale, options: LoomImageOptions()) else { return nil }
+            var loaded: CGImage?
+            if let req = source.loadImage(s.image, size: size, scale: scale, update: { img, _ in loaded = img }) { req.cancel(); return nil }
+            let tint = withExtendedLifetime(ancestors) { ImageLayer.ownTint(e, theme: theme) }
+            let shade = s.linearGray && tint == nil ? loaded.map(LoomLinearGray.image) : loaded
+            let image = tint.flatMap { t in shade.map { ImageLayer.tinted($0, t, grey: s.greyTint) } } ?? shade
+            return LoomMacPaintImage(image, scale, ImageLayer.ordinaryGravity(mode), clips, ImageLayer.fullCenter, false)
+        }
+        let symbolFallback = LoomSymbolStyle.fallback(e, name: s.image), name = symbolFallback ?? s.image
+        guard theme.symbolsOnly || LoomImageNames.watched.isEmpty || LoomImageNames.watched[name] == nil else { return nil }
+        let resolved: (image: CGImage?, center: CGRect) = name.isEmpty ? (nil, ImageLayer.fullCenter) : withExtendedLifetime(ancestors) {
+            let r = ImageLayer.resolvePlain(e, name: name, symbolFallback: symbolFallback, size: size, scale: scale, theme: theme, space: nil, tint: ImageLayer.ownTint(e, theme: theme))
+            return (r?.image, r?.center ?? ImageLayer.fullCenter)
+        }
+        return LoomMacPaintImage(resolved.image, scale, ImageLayer.gravity(mode), clips, resolved.center, false)
+    }
+
+    private func pieceRenderer(_ root: CALayer, glass: Bool = false) -> Renderer {
+        let renderer = Renderer(theme: view.renderer.theme, root: root)
+        renderer.scale = view.renderer.scale; renderer.textSystem = view.textSystem; renderer.images = view.renderer.images; renderer.trust = view.trust
+        if glass {
+            renderer.glassFactory = view.renderer.glassFactory; renderer.hostView = view.renderer.hostView
+        } else {
+            renderer.isPiece = true; renderer.shaderLibrary = view.renderer.shaderLibrary; renderer.portableShaders = view.renderer.portableShaders; renderer.hostedLayers = view.renderer.hostedLayers
+        }
+        return renderer
+    }
+
+    private func resource(_ kind: LoomMacResource, _ identity: UInt64, _ instance: UInt32, _ frame: CGRect) -> Any? {
         guard let page, let bytes = LoomRustHandle.bytes(LoomRustElement(page.id, instance)) else { return nil }
-        let id = identity << 8 | UInt64(kind.rawValue)
-        let theme = view.renderer.theme.identity
+        let id = identity << 8 | UInt64(kind.rawValue), theme = view.renderer.theme.identity
         if let old = drawn[id], old.request == bytes, old.size == frame.size, old.theme == theme, old.renderer.scale == view.renderer.scale { return old.layer }
         var reader = LoomRustReader(bytes)
         guard let rows = reader.rows() else { return nil }
         if kind == .glass { return surface(id, rows, bytes, frame, theme) }
         guard let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true) else { return nil }
-        let layer = CALayer()
-        if made.element.kind == .codeField || made.element.kind == .timePicker {
-            fieldPlaces.add(layer)
-            return layer
+        if (kind == .text || kind == .picture), let paint = directLeaf(kind, made.element, made.ancestors, frame.size) {
+            if !drawn.isEmpty, let old = drawn.removeValue(forKey: id) { clear(old) }
+            return paint
         }
+        let layer = CALayer()
+        if made.element.kind == .codeField || made.element.kind == .timePicker { fieldPlaces.add(layer); return layer }
         if view.nativeKinds.contains(made.element.kind), view.renderer.hostedLayers?(made.element) == nil {
             if made.element.kind.isInkedField { fieldPlaces.add(layer) }
             return layer
         }
-        let renderer = Renderer(theme: view.renderer.theme, root: layer)
-        renderer.isPiece = true
-        renderer.scale = view.renderer.scale
-        renderer.textSystem = view.textSystem
-        renderer.images = view.renderer.images
-        renderer.trust = view.trust
-        renderer.shaderLibrary = view.renderer.shaderLibrary
-        renderer.portableShaders = view.renderer.portableShaders
-        renderer.hostedLayers = view.renderer.hostedLayers
+        let renderer = pieceRenderer(layer)
         made.element.place(frame.size)
         if made.element.kind == .text { _ = view.textSystem.measureText(made.element, maxWidth: frame.width) }
         if made.element.kind == .segments || made.element.kind == .stepSlider { _ = view.textSystem.measureControl(made.element, maxWidth: frame.width) }
@@ -385,15 +407,10 @@ final class LoomRustPage {
 
     private func surface(_ id: UInt64, _ rows: [LoomElementRow], _ bytes: [UInt8], _ frame: CGRect, _ theme: Int) -> CALayer? {
         guard let element = Element.detachedGlass(rows) else { return nil }
-        let old = drawn[id]
-        let renderer = old?.renderer ?? Renderer(theme: view.renderer.theme, root: CALayer())
+        let old = drawn[id], renderer = old?.renderer ?? pieceRenderer(CALayer(), glass: true)
         if renderer.theme.identity != theme { renderer.theme = view.renderer.theme }
-        renderer.scale = view.renderer.scale
-        renderer.textSystem = view.textSystem
-        renderer.images = view.renderer.images
-        renderer.trust = view.trust
-        renderer.glassFactory = view.renderer.glassFactory
-        renderer.hostView = view.renderer.hostView
+        renderer.scale = view.renderer.scale; renderer.textSystem = view.textSystem; renderer.images = view.renderer.images; renderer.trust = view.trust
+        renderer.glassFactory = view.renderer.glassFactory; renderer.hostView = view.renderer.hostView
         element.place(frame.size)
         renderer.render(element, removed: old.map { [$0.element] } ?? [], animation: 0, rootFrame: CGRect(origin: .zero, size: frame.size))
         drawn[id] = Drawn(request: bytes, size: frame.size, theme: theme, element: element, ancestors: [], renderer: renderer, layer: renderer.root)
@@ -669,25 +686,16 @@ final class LoomRustPage {
 
     private func fail(_ stage: String, _ detail: String?) {
         LoomRustFallbacks.note(view.runtime.document.rustSignature, stage: stage, reason: detail ?? "unknown")
-        hasFailed = true
-        stop()
-        view.restRows(false)
+        hasFailed = true; stop(); view.restRows(false)
     }
 
     private func stop() {
         placeFields(inRust: false)
-        page = nil
-        isLive = false
-        hosted.indices.forEach(detachRoute)
-        hosted = []
-        root.removeFromSuperlayer()
-        display.lowerRoot.removeFromSuperlayer()
-        display.upperRoot.removeFromSuperlayer()
+        page = nil; isLive = false; hosted.indices.forEach(detachRoute); hosted = []
+        root.removeFromSuperlayer(); display.lowerRoot.removeFromSuperlayer(); display.upperRoot.removeFromSuperlayer()
         paintSwift(opacity: 1)
-        stopFrames?()
-        stopFrames = nil
-        drawn.values.forEach(clear)
-        drawn.removeAll()
+        stopFrames?(); stopFrames = nil
+        drawn.values.forEach(clear); drawn.removeAll()
     }
 
     private func clear(_ old: Drawn) {
@@ -696,10 +704,7 @@ final class LoomRustPage {
     }
 
     private func forgetRemoved() {
-        for (id, old) in drawn where old.layer.superlayer == nil {
-            clear(old)
-            drawn[id] = nil
-        }
+        for (id, old) in drawn where old.layer.superlayer == nil { clear(old); drawn[id] = nil }
     }
 
     func sync(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
@@ -744,9 +749,11 @@ final class LoomRustPage {
         isWorking = true
         defer { isWorking = false }
         let opened = page != nil, start = CACurrentMediaTime()
-        TextRasterizer.shared.beginSync()
-        LoomMacDisplay.performFrame { self.present() }
-        TextRasterizer.shared.endSync()
+        LoomMacDisplay.performFrame {
+            TextRasterizer.shared.beginSync()
+            self.present()
+            TextRasterizer.shared.endSync()
+        }
         let spent = (CACurrentMediaTime() - start) * 1000
         LoomRustTimes.spent += spent
         if isLive { LoomRustTimes.note(view.runtime.document, opened ? reason : .open, swift: swift, rust: spent) }
@@ -895,50 +902,28 @@ final class LoomRustPage {
 
     private func schedule() {
         let needsFrames = isMoving || deadline.isFinite
-        if needsFrames, stopFrames == nil {
-            stopFrames = view.loomFrames(maxFps: 60) { [weak self] _ in self?.tick() }
-        } else if !needsFrames, let stop = stopFrames {
-            stopFrames = nil
-            stop()
-        }
+        if needsFrames, stopFrames == nil { stopFrames = view.loomFrames(maxFps: 60) { [weak self] _ in self?.tick() } }
+        else if !needsFrames, let stop = stopFrames { stopFrames = nil; stop() }
     }
 
     private func tick() {
         guard isMoving || deadline <= Date().timeIntervalSince1970 else { return }
-        isTicking = true
-        defer { isTicking = false }
-        sync(.motion)
+        isTicking = true; defer { isTicking = false }; sync(.motion)
     }
 }
 
-private struct Hosted {
-    weak var host: LoomPresentationHost?
-    let origin: CGPoint
-}
+private struct Hosted { weak var host: LoomPresentationHost?; let origin: CGPoint }
 
 extension LoomPresentationHost {
-    fileprivate var shownBySwift: [CALayer] {
-        guard let layer else { return [] }
-        let parts: [CALayer] = layer.sublayers ?? []
-        return parts.filter { $0 === loadedForeground || ($0 as? LoomLayer)?.owner != nil }
-    }
+    fileprivate var shownBySwift: [CALayer] { (layer?.sublayers ?? []).filter { $0 === loadedForeground || ($0 as? LoomLayer)?.owner != nil } }
 }
 
-extension CALayer {
-    fileprivate var opacityInSwift: Float { Float((self as? LoomLayer)?.owner?.style.opacity ?? 1) }
-}
-
-extension NodeKind {
-    fileprivate var isInkedField: Bool { [.textField, .searchField, .tokenField, .codeField, .timePicker].contains(self) }
-}
-
-extension Document {
-    fileprivate var rustSignature: String { "\(nodes.count).\(exprs.count).\(actions.count).\(state.count).\(handlers.count)." + state.prefix(6).map(\.name).joined(separator: ",") }
-}
+extension CALayer { fileprivate var opacityInSwift: Float { Float((self as? LoomLayer)?.owner?.style.opacity ?? 1) } }
+extension NodeKind { fileprivate var isInkedField: Bool { [.textField, .searchField, .tokenField, .codeField, .timePicker].contains(self) } }
+extension Document { fileprivate var rustSignature: String { "\(nodes.count).\(exprs.count).\(actions.count).\(state.count).\(handlers.count)." + state.prefix(6).map(\.name).joined(separator: ",") } }
 
 enum LoomRustTimes {
     enum Reason: String { case open, update, theme, scroll, motion }
-
     static var spent = 0.0
     private static let path = ProcessInfo.processInfo.environment["TG_RUST_UI_TIMES"]
     private static let writer = DispatchQueue(label: "loom.rust.times", qos: .utility)
@@ -949,30 +934,25 @@ enum LoomRustTimes {
         lines.append((document, reason, swift, rust))
         guard lines.count == 1 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            let noted = lines
-            lines = []
+            let noted = lines; lines = []
             writer.async {
                 guard let file = FileHandle(forWritingAtPath: path) else { return }
-                file.seekToEndOfFile()
-                file.write(Data(noted.map { "\($0.0.rustSignature)\t\($0.1.rawValue)\t\($0.2)\t\($0.3)\n" }.joined().utf8))
-                file.closeFile()
+                file.seekToEndOfFile(); file.write(Data(noted.map { "\($0.0.rustSignature)\t\($0.1.rawValue)\t\($0.2)\t\($0.3)\n" }.joined().utf8)); file.closeFile()
             }
         }
     }
 }
 
 enum LoomRustFallbacks {
-    private static var hasNames = false
+    private static var hasNames = false, live = Set<String>(), refused: [String: Int] = [:]
 
     private static func writeNames(beside path: String) {
         guard !hasNames, let resources = Bundle.main.resourceURL else { return }
         hasNames = true
         DispatchQueue.global(qos: .utility).async {
-            let files = FileManager.default
-            var lines = ""
+            let files = FileManager.default; var lines = ""
             for bundle in (try? files.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)) ?? [] where bundle.pathExtension == "bundle" {
-                let folder = bundle.appendingPathComponent("Contents/Resources/Loom")
-                for file in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "loomb" {
+                for file in (try? files.contentsOfDirectory(at: bundle.appendingPathComponent("Contents/Resources/Loom"), includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "loomb" {
                     guard let data = try? Data(contentsOf: file), let document = try? Document(data: data) else { continue }
                     lines += document.rustSignature + "\t" + file.deletingPathExtension().lastPathComponent + "\n"
                 }
@@ -981,17 +961,11 @@ enum LoomRustFallbacks {
         }
     }
 
-    private static var live = Set<String>()
-    private static var refused: [String: Int] = [:]
-
     static func noteLive(_ name: String) { if live.insert(name).inserted { write("live", name, "", "") } }
-
     static func note(_ name: String, stage: String, reason: String) {
-        let key = [name, stage, reason].joined(separator: "\t")
-        refused[key, default: 0] += 1
+        let key = [name, stage, reason].joined(separator: "\t"); refused[key, default: 0] += 1
         if refused[key] == 1 { write("fallback", name, stage, reason) }
     }
-
     static func noteCompared(_ name: String, _ difference: String) { write(difference.isEmpty ? "same" : "differs", name, "pixels", difference) }
 
     private static func write(_ state: String, _ name: String, _ stage: String, _ reason: String) {
@@ -999,9 +973,6 @@ enum LoomRustFallbacks {
         guard let path = ProcessInfo.processInfo.environment["TG_RUST_UI_LOG"] else { return NSLog("[rust-ui] %@", line) }
         if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
         guard let file = FileHandle(forWritingAtPath: path) else { return }
-        file.seekToEndOfFile()
-        file.write(Data(line.utf8))
-        file.closeFile()
-        writeNames(beside: path)
+        file.seekToEndOfFile(); file.write(Data(line.utf8)); file.closeFile(); writeNames(beside: path)
     }
 }

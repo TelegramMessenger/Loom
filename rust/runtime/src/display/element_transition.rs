@@ -167,6 +167,7 @@ impl PageLayout {
         let Some(stage) = stage else { return };
         self.entrances.time = stage.time;
         self.entrances.active.retain(|_, moving| moving.moves(stage.time));
+        let mut rows = Map::default();
         for (e, text) in std::mem::take(&mut self.entrances.pending) {
             let tree = &self.layout.tree;
             let node = tree.n(e);
@@ -180,6 +181,7 @@ impl PageLayout {
                 let parent = n.parent;
                 if tree.style(id).has(crate::layout::style::flag::HIDDEN)
                     || self.entrances.realized.contains(&id)
+                    || !self.shows_row(id, size, &mut rows)
                     || parent != NIL && tree.n(parent).kind == Kind::Fits && tree.chosen(parent) != id
                 {
                     shown = false;

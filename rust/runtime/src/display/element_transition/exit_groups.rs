@@ -608,17 +608,24 @@ impl ExitGroups {
                     Step::Group { end, .. } if end as usize > at => end as usize,
                     _ => at + 1,
                 };
-                if let Step::Group {
-                    effect: Effect::Clip(_),
-                    ..
-                } = command.step
-                    && start + 1 < at
+                let content = match command.step {
+                    Step::Group { effect: Effect::Clip(_), .. } => Some(start + 1),
+                    Step::Group { effect: Effect::Blur(_), .. }
+                        if start + 1 < at
+                            && let Some(inner) = commands.get(start + 1)
+                            && inner.element == command.element
+                            && let Step::Group { effect: Effect::Clip(_), end } = inner.step
+                            && end as usize == at => Some(start + 2),
+                    _ => None,
+                };
+                if let Some(content) = content
+                    && content < at
                     && at <= end
                     && pending.len() < LIMIT
                 {
                     let parent = command.element;
                     let clip = Some((parent, page.identity(parent).0));
-                    pending.push((start + 1, at, clip, clip));
+                    pending.push((content, at, clip, clip));
                 }
                 if at <= end && pending.len() < LIMIT && commands.get(start..at).is_some_and(only_shifts) {
                     pending.push((start + 1, at, host, Some((command.element, 0))));

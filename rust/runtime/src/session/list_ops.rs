@@ -36,7 +36,7 @@ pub enum ListOp<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Extractor {
+pub(super) enum Extractor {
     Id,
     Identity,
     Constant(Value),
@@ -44,7 +44,7 @@ enum Extractor {
 }
 
 impl Extractor {
-    fn for_slot(doc: &Document<'_>, slot: SlotId, field: Option<&str>) -> Result<Self> {
+    pub(super) fn for_slot(doc: &Document<'_>, slot: SlotId, field: Option<&str>) -> Result<Self> {
         for node in doc.tree.nodes.iter().filter(|n| n.kind == 16) {
             let props = node
                 .properties
@@ -85,7 +85,7 @@ impl Extractor {
 }
 
 impl Extractor {
-    fn reads_only_the_row(&self, doc: &Document<'_>) -> bool {
+    pub(super) fn reads_only_the_row(&self, doc: &Document<'_>) -> bool {
         let Self::Expression(expr, base) = *self else { return true };
         let code = doc.program.expressions[expr.0 as usize].slice(&doc.program.instructions);
         code.unwrap_or_default().iter().all(|step| match *step {
@@ -96,15 +96,15 @@ impl Extractor {
     }
 }
 
-struct Keys {
-    extractor: Extractor,
-    scope: Vec<Value>,
-    hashes: RandomState,
-    index: Option<HashMap<u64, usize>>,
+pub(super) struct Keys {
+    pub(super) extractor: Extractor,
+    pub(super) scope: Vec<Value>,
+    pub(super) hashes: Option<RandomState>,
+    pub(super) index: Option<HashMap<u64, usize>>,
 }
 
 impl Keys {
-    fn key(&mut self, turn: &mut Turn<'_, '_>, row: Value, index: usize) -> Result<Value> {
+    pub(super) fn key(&mut self, turn: &mut Turn<'_, '_>, row: Value, index: usize) -> Result<Value> {
         turn.budget.charge(1)?;
         match self.extractor {
             Extractor::Id => turn.values().lookup(row, "id"),
@@ -120,15 +120,18 @@ impl Keys {
         }
     }
 
-    fn hash(&self, values: Values<'_>, key: Value) -> Result<Option<u64>> {
+    fn hash(&mut self, values: Values<'_>, key: Value) -> Result<Option<u64>> {
         Ok(match key {
             Value::Int(n) => Some(n as u64),
-            Value::String(s) => Some(self.hashes.hash_one(values.key(s)?)),
+            Value::String(s) => {
+                let hashes = self.hashes.get_or_insert_with(RandomState::new);
+                Some(hashes.hash_one(values.key(s)?))
+            }
             _ => None,
         })
     }
 
-    fn matches(
+    pub(super) fn matches(
         &mut self,
         turn: &mut Turn<'_, '_>,
         row: Value,
@@ -217,7 +220,7 @@ impl Turn<'_, '_> {
         let mut keys = Keys {
             extractor: Extractor::for_slot(self.doc, slot, field)?,
             scope: Vec::new(),
-            hashes: RandomState::new(),
+            hashes: None,
             index: None,
         };
         self.budget.charge(list.count as usize)?;

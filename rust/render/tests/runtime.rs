@@ -3330,6 +3330,90 @@ HStack(spacing: 0) {
 }
 
 #[test]
+fn a_search_field_draws_its_own_icons_when_the_theme_has_no_pictures() {
+    use loom_render::{
+        bindings::{PageScene, Prepared},
+        list::Revision,
+        page_images::PageImages,
+        page_text::{PageText, field_clip},
+        search_field::SearchField,
+        search_icon::SearchIcon,
+    };
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+state empty = ""
+state query = "abc"
+VStack(spacing: 10) {
+    SearchField(text: $empty, placeholder: "Search").frame(width: 200, height: 30)
+    SearchField(text: $query, placeholder: "Search").frame(width: 200, height: 30)
+}.frame(width: 200, height: 70)
+"##;
+    let surface = Surface {
+        viewport: Size { width: 200., height: 70. },
+        ..Surface::default()
+    };
+    let bytes = compiled(source);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let mut rows = PageText::default();
+    let mut asked = Vec::new();
+    let mut layers = Vec::new();
+    rows.prepare_layers(&snapshot, |layer, _, request, output| {
+        layers.push(*layer);
+        let search = SearchField::read(&snapshot, layer, &request)?.unwrap();
+        let assets = PageImages::resolve_inline(search.requests(&request), |batch| {
+            batch
+                .answer_inline(|picture| {
+                    asked.push((picture.name.to_string(), picture.optional));
+                    Ok(None)
+                })
+                .map(|_| ())
+        })?;
+        search.paint([40., 16.], 2., &assets, output).map(|_| ())
+    })
+    .unwrap();
+    let [glass, cross] = ["icon.searchField", "icon.searchClear"].map(|n| (n.to_owned(), true));
+    assert_eq!(asked, [glass.clone(), glass, cross]);
+    let revision = Revision::from(&snapshot);
+    let scene = PageScene::new(
+        &snapshot,
+        Prepared {
+            text_rows: Some((&rows, revision)),
+            ..Prepared::default()
+        },
+    );
+    let mut fields = Vec::new();
+    for layer in &layers {
+        let resources = scene.frame().resources;
+        assert!(resources.attachments(layer).unwrap().is_empty());
+        let icons = resources.text_icons(layer).unwrap().to_vec();
+        let clip = field_clip(snapshot.layout, layer, layer.frame, &[], &icons);
+        fields.push((icons, clip.unwrap()));
+    }
+    let gray = snapshot.layout.theme.color_or(
+        loom_runtime::display::Ink::NONE,
+        "grayIcon",
+        "secondary",
+    );
+    let gray = loom_render::runtime::packed(gray, 1.);
+    let kinds = |n: usize| fields[n].0.iter().map(|mark| mark.icon).collect::<Vec<_>>();
+    assert_eq!(kinds(0), [SearchIcon::Magnifier]);
+    assert_eq!(kinds(1), [SearchIcon::Clear, SearchIcon::Magnifier]);
+    for (field, (icons, _)) in fields.iter().enumerate() {
+        for mark in icons {
+            let side = mark.icon.side();
+            assert_eq!([mark.frame.width, mark.frame.height], [side, side]);
+            assert_eq!(mark.frame.y + side / 2., 15. + 40. * field as f64);
+            assert_eq!(mark.color, gray);
+        }
+    }
+    let [clear, search] = [fields[1].0[0].frame, fields[1].0[1].frame];
+    assert!(search.x + search.width <= fields[1].1.x + 2.);
+    assert!(fields[1].1.x + fields[1].1.width <= clear.x);
+    assert!(clear.x + clear.width <= 200.);
+}
+
+#[test]
 fn exiting_child_inside_rounded_clip_stays_hosted_by_that_clip() {
     use loom_runtime::{
         model::SlotId,

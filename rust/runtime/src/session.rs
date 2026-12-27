@@ -8,6 +8,7 @@ pub(crate) use kept_rows::Kept;
 mod list_ops;
 mod locals;
 mod moved_rows;
+mod patch_rows;
 mod row_edit;
 pub use list_ops::ListOp;
 mod row_facts;
@@ -1653,6 +1654,16 @@ impl<'a> Session<'a> {
                 Err(Error::Limit("value arena")) => (),
                 result => return result,
             }
+        }
+        if leaving.is_empty()
+            && self.trust == Trust::App
+            && self.frame.arena.used_bytes() < self.compact_at
+            && match self.patch_lazy_list(events) {
+                Err(Error::Limit("value arena")) => false,
+                result => result?,
+            }
+        {
+            return Ok(());
         }
         let revision = self
             .revision

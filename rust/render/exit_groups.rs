@@ -124,30 +124,35 @@ pub(super) fn walk(
     cuts.sort_unstable();
     cuts.dedup();
     let base = batch.lenses.len();
-    let mut items = Vec::with_capacity(cuts.len());
+    let mut boundaries = Vec::with_capacity(cuts.len());
     for (index, &cut) in cuts.iter().enumerate() {
-        if let Some(ghosts) = ghosts {
+        let before = stage(|s| s.frame.items.len());
+        let after = if let Some(ghosts) = ghosts.filter(|_| !scene.exits.samples.is_empty()) {
             ghosts.draw(scene, batch, false, Some(cut), |sample| sample.scope == Some(scope.start))?;
-        }
-        items.push(stage(|s| s.frame.items.len()));
+            stage(|s| s.frame.items.len())
+        } else {
+            before
+        };
+        boundaries.push(before..after);
         if let Some(&next) = cuts.get(index + 1) {
             draw(batch, cut..next)?;
         }
     }
-    let item = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| items.get(at)).copied().ok_or(Error::Group);
+    let boundary = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| boundaries.get(at)).ok_or(Error::Group);
+    let items = |range: &Range<usize>| Ok::<_, Error>(boundary(range.start)?.end..boundary(range.end)?.start);
     for source in sources() {
-        let (start, end) = (item(source.start)?, item(source.end)?);
+        let Range { start, end } = items(&(source.start..source.end))?;
         let joined: Vec<_> = batch.joined.iter().filter(|(at, _)| (source.start..source.end).contains(at)).map(|(_, lens)| lens.clone()).collect();
         if end < start || end == start && joined.is_empty() {
             continue;
         }
         let mut fades = Vec::with_capacity(source.fades.len());
         for (range, track) in &source.fades {
-            fades.push((item(range.start)?..item(range.end)?, track.clone()));
+            fades.push((items(range)?, track.clone()));
         }
         let mut matched = Vec::with_capacity(source.matched.len());
-        for &(ref range, element) in &source.matched {
-            matched.push((item(range.start)?..item(range.end)?, element));
+        for (range, element) in &source.matched {
+            matched.push((items(range)?, *element));
         }
         let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
         let skip = batch.exit_skips.iter().copied().filter(|at| (start..end).contains(at)).collect();
