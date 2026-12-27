@@ -1752,15 +1752,8 @@ extension Renderer {
     }
 
     func metalGlassContainer(_ e: Element) -> (Element, LoomLayer)? {
-        var p = e.parent
-        while let x = p {
-            if x.style.glassGroup >= 0 {
-                guard let l = x.renderObject as? LoomLayer else { return nil }
-                return (x, l)
-            }
-            p = x.parent
-        }
-        return nil
+        guard let x = e.parent?.nearest(where: { $0.style.glassGroup >= 0 }), let l = x.renderObject as? LoomLayer else { return nil }
+        return (x, l)
     }
 
     func applyMetalGlass(_ l: LoomLayer, _ e: Element, _ v: Value) {

@@ -19,10 +19,7 @@ final class ScrollBarTests: ScreenTestCase {
         try XCTUnwrap(screen.hit(CGPoint(x: 100, y: 100)) { $0.kind == .scroll }?.element)
     }
 
-    private func press(_ screen: Screen, _ x: Double, _ y: Double, modifiers: UInt32 = 0) { screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: modifiers) }
-    private func drag(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: true) }
     private func hover(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: false) }
-    private func release(_ screen: Screen, _ x: Double, _ y: Double) { screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
 
     func testTheBarShowsWhileThePointerIsAtTheEdge() throws {
         let screen = try open(list()), scroll = try scroll(screen)
@@ -82,6 +79,32 @@ final class ScrollBarTests: ScreenTestCase {
         press(screen, 195, 100, modifiers: 4)
         XCTAssertEqual(scroll.scrollOffset.y, 400, accuracy: 0.01)
         XCTAssertEqual(events, [])
+    }
+
+    func testAPressThatRestsOnTheTrackPagesOnUntilTheKnobIsUnderThePointer() throws {
+        let screen = try open(list()), scroll = try scroll(screen)
+        func rest(until offset: CGFloat = .infinity, _ seconds: Double = 10) -> CGFloat {
+            let end = Date() + seconds
+            while scroll.scrollOffset.y < offset, Date() < end {
+                pass(screen, 0.05)
+                RunLoop.main.run(until: Date() + 0.02)
+            }
+            return scroll.scrollOffset.y
+        }
+        press(screen, 195, 100)
+        pass(screen, 0.03)
+        XCTAssertLessThan(scroll.scrollOffset.y, 170, "the page glides")
+        XCTAssertEqual(rest(until: 176), 176)
+        XCTAssertEqual(rest(until: 177), 352)
+        XCTAssertEqual(rest(0.4), 352)
+        release(screen, 195, 100)
+        press(screen, 195, 199)
+        XCTAssertEqual(rest(until: 704), 704)
+        screen.key("escape", modifiers: 0)
+        XCTAssertEqual(rest(0.4), 704)
+        press(screen, 195, 1)
+        hover(screen, 100, 90)
+        XCTAssertEqual(rest(0.7), 528)
     }
 
     func testAHiddenBarLeavesTheWholeWidthToTheRows() throws {
@@ -315,6 +338,7 @@ final class ScrollBarTests: ScreenTestCase {
         release(screen, 195, 12)
         XCTAssertEqual(events.last, "above")
         press(screen, 195, 150)
+        pass(screen)
         XCTAssertEqual(scroll.scrollOffset.y, 176)
     }
 

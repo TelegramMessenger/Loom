@@ -1237,7 +1237,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         painter.bar.isFrozen = held
         if painter.bar.isPressed {
-            painter.bar.pointer = p
+            painter.bar.hold.point = p
             _ = followBar()
             return
         }
@@ -2592,7 +2592,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func pressBar(at p: CGPoint, jumps: Bool) -> Bool {
-        guard let (e, offset) = painter.bar.press(at: p, jumps: jumps, in: self) else { return false }
+        guard let (e, offset, pages) = painter.bar.press(at: p, jumps: jumps, in: self) else { return false }
         scrollActions.cancel(e)
         _ = closeSwipes()
         cancelLongPress()
@@ -2600,8 +2600,21 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         exitChildren(at: p)
         _ = painter.bar.show(e)
         hover(p)
-        if offset != e.scrollOffset.y { moveBar(e, to: offset) }
+        if pages {
+            painter.scrolled = (e, clock.now)
+            scrollActions.glide(e, to: .offset(offset), start: clock.now)
+            pageOn(after: LoomScrollerHold.pause)
+        } else if offset != e.scrollOffset.y {
+            moveBar(e, to: offset)
+        }
         return true
+    }
+
+    private func pageOn(after delay: Double = 0.1) {
+        painter.bar.hold.pagesOn(after: delay) { [weak self] in
+            guard let self else { return }
+            RenderWindows.holding(top).perform { if self.followBar(pages: true) { self.pageOn() } }
+        }
     }
 
     private func moveBar(_ e: Element, to offset: CGFloat) {
@@ -2609,13 +2622,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         loom_host_redraw()
     }
 
-    private func followBar() -> Bool {
-        guard let e = painter.bar.held else { return false }
-        guard fieldIsVisible(e), !isBusy(e), ScrollBar.Track(e) != nil, let at = inside(painter.bar.pointer, of: e) else {
-            painter.bar.letGo()
-            return false
-        }
-        guard let offset = painter.bar.offset(at: at.y) else { return false }
+    private func followBar(pages: Bool = false) -> Bool {
+        let hold = painter.bar.hold
+        guard let e = hold.element else { return false }
+        let at = fieldIsVisible(e) && !isBusy(e) ? inside(hold.point, of: e) : nil
+        guard let offset = hold.offset(on: at == nil ? nil : ScrollBar.Track(e), at: at?.y ?? 0, pages: pages) else { return false }
         moveBar(e, to: offset)
         return true
     }

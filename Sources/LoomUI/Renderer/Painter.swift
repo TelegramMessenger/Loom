@@ -1684,12 +1684,7 @@ public final class Painter {
     private func isOwnShown(_ e: Element) -> Bool { e.renderObject.map { ($0 as? Look)?.hidden != true } ?? false }
 
     private func areShown(from e: Element?) -> Bool {
-        var node = e
-        while let above = node {
-            if (above.renderObject as? Look)?.hidden == true { return false }
-            node = above.parent
-        }
-        return true
+        e?.nearest { ($0.renderObject as? Look)?.hidden == true } == nil
     }
 
     private func record(_ e: Element) {

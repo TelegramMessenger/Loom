@@ -3217,13 +3217,7 @@ final class Renderer {
     }
 
     static func isLazyRow(_ e: Element) -> Bool {
-        var p = e.parent
-        while let x = p {
-            if x.isLazy { return true }
-            if !x.kind.isTransparent { return false }
-            p = x.parent
-        }
-        return false
+        e.parent?.nearest { $0.isLazy || !$0.kind.isTransparent }?.isLazy == true
     }
 
     func isSourceImage(_ e: Element) -> Bool {

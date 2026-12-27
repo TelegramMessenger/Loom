@@ -28,7 +28,7 @@ extension Screen {
         return meta("typeFocus")?.asString.map { focusField($0, selectAll: false, reveals: false) } == true || focusField(nil, selectAll: false, reveals: false)
     }
 
-    public func cancelDrag() -> Bool { cancelTextDrag() || cancelReorder() || cancelToggle() }
+    public func cancelDrag() -> Bool { cancelTextDrag() || cancelReorder() || cancelToggle() || painter.bar.hold.stopsPaging() }
 
     public func endsOwnStep() -> Bool {
         cancelDrag() || closeSwipes() || operate("escape")

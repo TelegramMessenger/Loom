@@ -5152,7 +5152,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             ("trackpad", { self.stage.screen.scroll(middle, dx: 0, dy: -30, precise: true) }),
             ("wheel", { self.stage.screen.scroll(middle, dx: 0, dy: 1, precise: false) }),
             ("key", { self.stage.screen.key("down", modifiers: 0) }),
-            ("scroll bar", { self.stage.screen.down(edge, button: 0, clicks: 1, modifiers: 0); self.stage.screen.up(edge, button: 0, clicks: 1, modifiers: 0) })
+            ("scroll bar", { self.stage.screen.down(edge, button: 0, clicks: 1, modifiers: 0); self.stage.screen.up(edge, button: 0, clicks: 1, modifiers: 0); arrange(after: 0.01); arrange(after: 1) })
         ]
         for (name, stop) in stops {
             var answers: [Bool] = []

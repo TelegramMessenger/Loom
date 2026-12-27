@@ -5038,15 +5038,9 @@ public final class LoomRuntime {
 
     @discardableResult
     public func openLink(_ target: String, from element: Element, directInput: Bool = false) -> Bool {
-        var current: Element? = element
-        while let node = current {
-            if let action = node.style.onLink {
-                perform(action: action, on: node, arguments: [.string(target)], directInput: directInput)
-                return true
-            }
-            current = node.parent
-        }
-        return handle("link", [.string(target)])
+        guard let node = element.nearest(where: { $0.style.onLink != nil }), let action = node.style.onLink else { return handle("link", [.string(target)]) }
+        perform(action: action, on: node, arguments: [.string(target)], directInput: directInput)
+        return true
     }
 
     public func writeChartRange(_ element: Element, _ range: ClosedRange<Double>) {

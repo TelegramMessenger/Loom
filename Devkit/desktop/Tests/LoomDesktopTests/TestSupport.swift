@@ -77,6 +77,10 @@ class ScreenTestCase: XCTestCase {
         time += seconds
         screen.frame(size, scale: 1, time: time)
     }
+
+    func press(_ screen: Screen, _ x: Double, _ y: Double, modifiers: UInt32 = 0) { screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: modifiers) }
+    func drag(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: true) }
+    func release(_ screen: Screen, _ x: Double, _ y: Double) { screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
 }
 
 class SceneTestCase: ScreenTestCase {

@@ -4066,10 +4066,7 @@ final class ScrollLayer: LoomLayer {
     }
 
     private func dropIndicatorFlash() {
-        guard indicatorHideAt.isFinite else { return }
-        indicatorHideAt = 0
-        stopIndicatorFade()
-        if indicator.opacity != 0 { indicator.opacity = 0 }
+        if indicatorHideAt.isFinite { hideIndicator() }
     }
 
     private func stopIndicatorFade() {

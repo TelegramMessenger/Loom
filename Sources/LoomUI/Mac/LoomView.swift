@@ -1705,6 +1705,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let first = !committed
         let wasUpdating = updating
         defer { if !wasUpdating, !scrollRequests.isEmpty { performScrollRequests() } }
+        defer { if !wasUpdating { layerScroll?.followHold() } }
         defer { if !wasUpdating, lazyAppearances?.enabled != false { flushLazyAppearances() } }
         defer { if !wasUpdating, !LoomFlights.pending.isEmpty || !LoomFlights.landings.isEmpty { flushFlights() } }
         updating = true
@@ -3104,7 +3105,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     @discardableResult
     private func cancelCarried() -> Bool {
-        guard reorder?.drag.phase == .dragging else { return cancelToggleDrag() }
+        guard reorder?.drag.phase == .dragging else { return cancelToggleDrag() || layerScroll?.stopsPaging() == true }
         cancelReorder(revert: true)
         return true
     }

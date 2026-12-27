@@ -35,13 +35,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
         -floor(clip * (1 - 1 / (1 + 0.075 * pulled / clip)))
     }
 
-    private func gesture(_ dy: Int32, phase: Int64 = 2, momentum: Int64 = 0) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
-    }
+    private func gesture(_ dy: Int32, phase: Int64 = 2, momentum: Int64 = 0) throws -> NSEvent { try event(CGFloat(dy), phase: phase, momentum: momentum) }
 
     private func wheel(_ view: LoomView, _ event: NSEvent, at p: CGPoint) {
         view.scrollWheel(with: event, at: p)
@@ -226,6 +220,45 @@ final class LayerScrollTests: VisibleWindowTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 220)
         XCTAssertTrue(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 390)))
         XCTAssertEqual(scroll.scrollOffset.y, 440)
+    }
+
+    func testAPressThatRestsOnTheTrackPagesOnUntilTheKnobIsUnderThePointer() throws {
+        var down = true
+        hold(LoomView.primaryButtonDown, { down }) { LoomView.primaryButtonDown = $0 }
+        let (view, window) = try make(source())
+        defer { window.close() }
+        let scroll = try XCTUnwrap(view.firstScroll())
+        func rest(_ seconds: Double) -> CGFloat {
+            RunLoop.main.run(until: Date() + seconds)
+            return scroll.scrollOffset.y
+        }
+        XCTAssertTrue(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 200)))
+        XCTAssertEqual(rest(0.2), 376, "one page, then a pause")
+        XCTAssertEqual(rest(1.5), 1128, "the knob is under the pointer")
+        XCTAssertTrue(view.layerScrollMotion.scrollerMouseUp(at: CGPoint(x: 295, y: 200)))
+        for (offset, ends) in [(752.0, { XCTAssertTrue(view.layerScrollMotion.stopsPaging(), "Escape") }), (376, { down = false })] {
+            XCTAssertTrue(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 5)))
+            ends()
+            XCTAssertEqual(rest(0.8), offset)
+            _ = view.layerScrollMotion.scrollerMouseUp(at: CGPoint(x: 295, y: 5))
+        }
+    }
+
+    func testAHeldKnobFollowsRowsThatGrowAndLetsGoOfABusyList() throws {
+        let (view, window) = try make("state tall = false\nstate waits = false\nScrollView { VStack(spacing: 0) { for i in range(60) key i { Rect().frame(height: tall && i < 20 ? 160 : 40).fillWidth() } } }.busy(waits)")
+        defer { window.close() }
+        let scroll = try XCTUnwrap(view.firstScroll()), layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer), motion = view.layerScrollMotion
+        func knob() -> CGFloat { layer.knobRect(offset: scroll.scrollOffset.y, contentSize: scroll.contentSize).midY }
+        XCTAssertTrue(motion.scrollerMouseDown(at: CGPoint(x: 295, y: knob())))
+        XCTAssertTrue(motion.scrollerMouseDragged(at: CGPoint(x: 295, y: 200)))
+        view.runtime.set("tall", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(knob(), 200, accuracy: 1)
+        view.runtime.set("waits", .bool(true))
+        view.updateNow()
+        let offset = scroll.scrollOffset.y
+        XCTAssertFalse(motion.scrollerMouseDragged(at: CGPoint(x: 295, y: 300)))
+        XCTAssertEqual(scroll.scrollOffset.y, offset)
     }
 
     func testTheKnobWidensUnderThePointer() throws {

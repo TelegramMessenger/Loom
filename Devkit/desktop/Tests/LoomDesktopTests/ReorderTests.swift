@@ -30,10 +30,6 @@ final class ReorderTests: ScreenTestCase {
     }
     """
 
-    private func press(_ screen: Screen, _ x: Double, _ y: Double) { screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
-    private func drag(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: true) }
-    private func release(_ screen: Screen, _ x: Double, _ y: Double) { screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
-
     private func settle(_ screen: Screen) {
         time += 1
         screen.frame(size, scale: 1, time: time)

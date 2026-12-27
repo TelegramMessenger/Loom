@@ -126,12 +126,7 @@ public final class LayoutEngine {
     }
 
     static func belowDeferredStack(_ e: Element) -> Bool {
-        var p = e.parent
-        while let a = p {
-            if a.resizeDeferred && a.kind == .vstack { return true }
-            p = a.parent
-        }
-        return false
+        e.parent?.nearest { $0.resizeDeferred && $0.kind == .vstack } != nil
     }
 
     private func revisitDeferredStacks() {
