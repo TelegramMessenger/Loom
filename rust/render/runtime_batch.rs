@@ -35,6 +35,10 @@ pub(super) fn submit(
     Ok(())
 }
 
+pub(super) fn front(frame: RuntimeFrame<'_>, scene: &loom_render::drawing::Scene, batch: &mut Batch<'_>) -> Result<(), Error> {
+    super::scene_batch::front(batch, frame, scene, Affine::IDENTITY, 1.)
+}
+
 fn submit_page(
     frame: RuntimeFrame<'_>,
     batch: &mut Batch<'_>,
@@ -469,6 +473,7 @@ pub(super) fn draw(
         batch.hosted_depth += 1;
         let answer = if let Some(scene) = page.display.drawing() {
             super::scene_batch::page(batch, page, scene, origin, opacity)
+                .and_then(|()| super::scene_batch::front(batch, page, scene, origin, opacity))
         } else {
             layers(
                 batch,

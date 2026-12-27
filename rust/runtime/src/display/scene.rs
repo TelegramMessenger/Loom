@@ -128,6 +128,7 @@ pub struct Scene {
     pub(super) swaps: super::Swaps,
     pub commands: Vec<Command>,
     pub entering_media: Vec<Command>,
+    pub front: usize,
     pub masks: Vec<MaskOperand>,
     pub mask_bands: Vec<(u32, super::MaskBand)>,
     moving_masks: Vec<u32>,
@@ -226,6 +227,10 @@ impl Scene {
 
     pub fn frame_time(&self) -> Option<f64> { self.drawn.is_finite().then_some(self.drawn) }
 
+    pub fn body(&self) -> usize {
+        self.commands.len().saturating_sub(self.front)
+    }
+
     pub fn is_complete(&self) -> bool {
         !self.overflow
     }
@@ -285,6 +290,7 @@ impl Scene {
         self.turn_origins.clear();
         self.commands.clear();
         self.entering_media.clear();
+        self.front = 0;
         self.scrubbers.clear();
         self.icons.clear();
         self.specks.clear();
@@ -745,7 +751,8 @@ impl PageLayout {
             target.clone_from(&into.game);
             target.attach_physics(&into.simulations);
         }
-        into.exits.update(self, stage, viewport, grid, &into.commands, &mut into.wake);
+        let body = into.body();
+        into.exits.update(self, stage, viewport, grid, &into.commands[..body], &mut into.wake);
         self.movers.updates.end();
         self.movers.naps.close();
         into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });

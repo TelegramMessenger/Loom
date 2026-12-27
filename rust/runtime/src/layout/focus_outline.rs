@@ -214,5 +214,6 @@ impl PageLayout {
             instance,
             step: Step::Border { shell, stroke },
         });
+        scene.front += 1;
     }
 }

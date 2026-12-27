@@ -837,7 +837,9 @@ mod tests {
         page.display_at(stage, size, grid, &mut display);
         page.focus_outline(&session, Some(row), &mut view).unwrap();
         assert!(page.display_at(stage, size, grid, &mut display));
-        let last = display.drawing().unwrap().commands.last().unwrap();
+        let drawing = display.drawing().unwrap();
+        assert_eq!(drawing.body() + 1, drawing.commands.len());
+        let last = drawing.commands.last().unwrap();
         assert_eq!(last.instance, row);
         assert!(matches!(&last.step, Step::Border { stroke, .. } if stroke.width == 2.));
         page.focus_outline(&session, Some(row), &mut view).unwrap();
