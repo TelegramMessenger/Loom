@@ -444,7 +444,8 @@ final class LoomRustPage {
         guard old.count != new.count else { return new.indices.filter { old[$0] != new[$0] }.map { splice($0, 1, new[$0 ... $0]) } }
         let shared = min(old.count, new.count)
         let start = (0 ..< shared).first { old[$0] != new[$0] } ?? shared
-        let end = (0 ..< shared - start).first { old[old.count - 1 - $0] != new[new.count - 1 - $0] } ?? shared - start
+        var end = 0
+        while end < shared - start, old[old.count - 1 - end] == new[new.count - 1 - end] { end += 1 }
         return [splice(start, old.count - start - end, new[start ..< new.count - end])]
     }
 
