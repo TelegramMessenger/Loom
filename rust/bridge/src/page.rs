@@ -8,6 +8,7 @@ mod input;
 pub(crate) mod interaction;
 mod library;
 mod measurements;
+mod scene_keys;
 use super::{LoomBridgeAnswer, bytes, find, keep};
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
@@ -37,6 +38,7 @@ struct ScrollPlaces {
 
 struct LivePage {
     audio: audio::Audio,
+    scene_keys: [scene_keys::Keys; 2],
     scrolls: ScrollPlaces,
     element_scratch: Vec<u8>,
     metrics: Measurements,
@@ -974,6 +976,7 @@ fn configured(
                 (
                     LivePage {
                         audio: audio::Audio::default(),
+                        scene_keys: Default::default(),
                         scrolls: ScrollPlaces::default(),
                         element_scratch: Vec::new(),
                         page,
@@ -1155,6 +1158,7 @@ pub(crate) fn open_hosted(
                 );
                 Some(page.map(|page| LivePage {
                     audio: audio::Audio::default(),
+                    scene_keys: Default::default(),
                     scrolls: ScrollPlaces::default(),
                     element_scratch: Vec::new(),
                     page,
@@ -1464,9 +1468,40 @@ pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAn
 pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| packet(data?, |request| {
         let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
+        if matches!(*name, "p2d.keys" | "g3d.keys") {
+            let handle = find::<PageHandle>(id)?;
+            let mut guard = handle.try_lock().ok()?;
+            let live = guard.as_mut()?;
+            let keys = &mut live.scene_keys[usize::from(*name == "g3d.keys")];
+            return keys.command(live.page.snapshot().ok()?, name, args);
+        }
+        if *action && name.starts_with("audio.") {
+            let handle = find::<PageHandle>(id)?;
+            let mut guard = handle.try_lock().ok()?;
+            let live = guard.as_mut()?;
+            return live.audio.command(&live.page.snapshot().ok()?, name, args);
+        }
         with_page_snapshot(id, |snapshot| {
-            if *action && name.starts_with("audio.") {
-                return audio::command(&snapshot, name, args);
+            if !*action && *name == "p2d.events" {
+                let events = snapshot.display.drawing()?.physics_events(args);
+                let mut writer = frame::Writer(Vec::new());
+                writer.byte(6)?;
+                writer.count(events.len())?;
+                for (name, ids, value) in events {
+                    writer.byte(6)?;
+                    writer.count(1 + ids.len() + usize::from(value.is_some()))?;
+                    writer.byte(5)?;
+                    writer.string(name)?;
+                    for id in ids {
+                        writer.byte(5)?;
+                        writer.string(&id)?;
+                    }
+                    if let Some(v) = value {
+                        writer.byte(4)?;
+                        writer.floats(&[v])?;
+                    }
+                }
+                return Some(writer.0);
             }
             snapshot.session.scene_call(name, args, *action, |values, value| {
                 let mut out = frame::Writer(Vec::new());
@@ -1515,6 +1550,60 @@ pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
                 Some(w.0)
             })?
         })
+    })
+}
+
+pub(crate) fn spoken_tree(id:u64,sensitive:bool)->LoomBridgeAnswer {
+    bytes(||{
+        let handle=find::<PageHandle>(id)?;
+        let mut guard=handle.try_lock().ok()?;
+        let live=guard.as_mut()?;
+        struct SpokenHost(bool);
+        impl AccessHost for SpokenHost {
+            fn reads_sensitive(&self)->bool{self.0}
+        }
+        live.page.snapshot().ok()?;
+        let nodes=live.page.spoken_nodes(&SpokenHost(sensitive)).ok()?;
+        let snapshot=live.page.snapshot().ok()?;
+        let instances=snapshot.session.instances();
+        let mut out=frame::Writer(Vec::new());
+        out.count(nodes.len())?;
+        for node in &nodes {
+            use loom_runtime::access::Role;
+            let index=node.instance as usize;
+            let instance=instances.get(index)?;
+            out.u32(instance.node.0)?;
+            out.u32(crate::mac_display::name(instances,index))?;
+            out.u32(node.parent.unwrap_or(u32::MAX))?;
+            let role=if node.role==Role::Toggle {Role::CheckBox} else {node.role};
+            out.byte(role as u8)?;
+            out.byte(u8::from(node.enabled))?;
+            out.string(&node.help)?;
+            if let Some(on)=node.on {
+                let mut label=node.label.clone();
+                if let Some(value)=node.value.as_ref().filter(|v| !v.is_empty()) {
+                    if !label.is_empty(){label.push_str(", ");}
+                    label.push_str(value);
+                }
+                out.string(&label)?;
+                out.byte(if on {4}else{3})?;
+            }else{
+                out.string(&node.label)?;
+                if let Some(value)=&node.value{
+                    out.byte(1)?;
+                    out.string(value)?;
+                }else if let Some(number)=node.number{
+                    out.byte(2)?;
+                    out.floats(&[number])?;
+                }else if role==Role::StaticText {
+                    out.byte(1)?;
+                    out.string(&node.label)?;
+                }else{
+                    out.byte(0)?;
+                }
+            }
+        }
+        Some(out.0)
     })
 }
 

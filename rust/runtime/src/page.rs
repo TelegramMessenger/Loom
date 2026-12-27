@@ -525,13 +525,19 @@ impl<'doc> Page<'doc> {
             || wake.is_some_and(|delay| delay <= 0.0);
         let due = [
             if self.host_timers { None } else { self.session.next_deadline() },
-            wake.filter(|&delay| delay > 0.0)
-                .map(|delay| self.surface.now + delay),
+            self.display.drawing().and_then(|s| s.next(self.surface.now)),
         ]
         .into_iter()
         .flatten()
         .fold(f64::INFINITY, f64::min);
         (immediate, due)
+    }
+
+    pub fn spoken_nodes(&mut self, host: &impl AccessHost) -> Result<Vec<AccessNode>> {
+        let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
+        let mut nodes = self.layout.access(&self.session, host, focus)?;
+        self.layout.mark_focus(&mut nodes, focus, host.spoken());
+        Ok(nodes)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {
@@ -974,7 +980,7 @@ impl<'doc> Page<'doc> {
         let mut changed = std::mem::take(&mut self.host_changed)
             || scene_frame
             || prior != self.session.revision()
-            || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
+            || self.display.drawing().and_then(|s| s.next(self.surface.now)).is_some_and(|due| surface.now >= due)
             || self.slides.moving() && self.surface.now != surface.now
             || self.layout.is_moving()
             || self.layout.awaits_rows()
@@ -1127,9 +1133,7 @@ impl<'doc> Page<'doc> {
             state.controls.rebind_instances(captured, self.session.instances());
         }
         if surface.accessibility {
-            let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
-            self.access = self.layout.access(&self.session, host, focus)?;
-            self.layout.mark_focus(&mut self.access, focus, host.spoken());
+            self.access = self.spoken_nodes(host)?;
         } else {
             self.access.clear();
         }

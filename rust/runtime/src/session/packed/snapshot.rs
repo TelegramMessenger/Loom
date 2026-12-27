@@ -32,6 +32,27 @@ impl Span {
     }
 }
 
+impl crate::values::Values<'_> {
+    pub fn snapshot_slot(self, value: Value) -> Option<SlotId> {
+        let Value::List(range) = value else { return None };
+        let rows = self.list(range).ok()?;
+        let &Value::Record(first) = rows.first()? else { return None };
+        let (source, _) = self.arena.lazy_row(first)?;
+        let snapshot = source.data.snapshot.as_ref()?;
+        if rows.len() != snapshot.count {
+            return None;
+        }
+        for (index, &row) in rows.iter().enumerate() {
+            let Value::Record(id) = row else { return None };
+            let (backing, position) = self.arena.lazy_row(id)?;
+            if !Arc::ptr_eq(source, backing) || position != index {
+                return None;
+            }
+        }
+        Some(snapshot.slot)
+    }
+}
+
 impl Snapshot {
     pub(crate) fn open(
         constants: &Constants<'_>,
@@ -442,6 +463,9 @@ mod tests {
             constants: &constants,
             arena: &arena,
         };
+        assert_eq!(view.snapshot_slot(Value::List(range)), Some(SlotId(3)));
+        let partial = TableRange { count: 255, ..range };
+        assert_eq!(view.snapshot_slot(Value::List(partial)), None);
         let rows = view.list(range).unwrap();
         let Value::Record(first) = rows[0] else {
             panic!()
@@ -460,6 +484,57 @@ mod tests {
         }
         assert_eq!(calls.load(Relaxed), 2);
         assert_eq!(arena.materialized_chunks(), 2);
+        let mut edited = rows.to_vec();
+        edited.swap(112, 113);
+        let reordered = arena.list(&edited).unwrap();
+        edited[112] = Value::Null;
+        let replaced = arena.list(&edited).unwrap();
+        let view = Values { constants: &constants, arena: &arena };
+        assert_eq!(view.snapshot_slot(reordered), None);
+        assert_eq!(view.snapshot_slot(replaced), None);
+        assert_eq!(view.snapshot_slot(Value::List(range)), Some(SlotId(3)));
+        assert_eq!(calls.load(Relaxed), 2);
+    }
+
+    #[test]
+    fn a_palette_refresh_leaves_unseen_rows_on_the_host() {
+        use crate::binary::StateSlot;
+        use crate::document::Document;
+        use crate::environment::Environment;
+        use crate::model::{Node, NodeId, NodeTable, StringId, Trust};
+        use crate::session::{Session, StreamedSlots};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let doc = Document {
+            title: StringId(0),
+            slots: (0..4).map(|i| StateSlot { name: StringId(i), initial: Value::Null }).collect(),
+            functions: vec![],
+            constants: Constants::from_strings(vec!["id", "day", "other", "rows"]),
+            program: Default::default(),
+            tree: NodeTable {
+                nodes: vec![Node {
+                    kind: 1, locals: 0, properties: TableRange::default(), children: TableRange::default(),
+                }],
+                children: vec![],
+                properties: vec![],
+            },
+            root: NodeId(0),
+            handlers: vec![],
+            sources: vec![],
+            meta: None,
+        };
+        let streamed = StreamedSlots {
+            slots: &[(SlotId(3), 256)],
+            fetch: &mut |_, _, _, _| panic!(),
+        };
+        let env = Environment::default().with_snapshot(source(calls.clone(), 0));
+        let mut session = Session::open_with_environment_and_chunks(
+            doc, Trust::App, &[], Some(streamed), &[], env,
+        ).unwrap();
+        let palette = Environment::default().with_palette(vec![("text", [1., 0., 0., 1.])]).unwrap();
+        session.refresh_environment(palette).unwrap();
+        assert_eq!(calls.load(Relaxed), 0);
+        assert_eq!(session.values().snapshot_slot(session.state()[3]), Some(SlotId(3)));
     }
 
     #[test]
