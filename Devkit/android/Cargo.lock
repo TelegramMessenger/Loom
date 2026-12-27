@@ -1138,6 +1138,7 @@ dependencies = [
  "log",
  "memmap2",
  "ndk",
+ "ndk-sys",
  "raw-window-handle",
  "safer-ffi",
  "uuid",
