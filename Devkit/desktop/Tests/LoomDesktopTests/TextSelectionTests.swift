@@ -157,6 +157,15 @@ final class TextSelectionTests: DesktopTextTestCase {
         XCTAssertEqual(rtl.filter { if case .close = $0 { return true }; return false }.count, 1)
     }
 
+    func testABigLineIsSelectedWithinItsText() throws {
+        for (text, size, isBig) in [("some words", 13, false), ("words 😀", 17, false), ("words 😀", 20, false), ("😀🎂👍", 28, false), ("😀🎂👍🔥", 65, true), ("words 😀", 65, true), ("😀", 104, true)] as [(String, CGFloat, Bool)] {
+            let shaped = try XCTUnwrap(LoomCoreTextBackend.Label(text, font: .systemFont(ofSize: size)).layout(width: 1000)), baseline = shaped.origins[0].y, height = shaped.lineHeight
+            let metrics = shaped.lines[0].metrics, below = ceil(metrics.descent - metrics.leading), band = LoomSelectionShapeModel.band(baseline: baseline, lineHeight: height, below: below)
+            XCTAssertEqual(band.y, isBig ? 0 : baseline - height + height * 0.12, "\(text) \(size)")
+            XCTAssertEqual(band.height, isBig ? baseline + below : height + below, "\(text) \(size)")
+        }
+    }
+
     func testMultiLineSelectedTextFillsOneRoundedShapeAcrossLineGap() throws {
         let source = ##"Text("First line of text\nSecond").fontSize(20).lineHeight(1.6).selectable().frame(width: 240, height: 80).background("#ffffff")"##
         let (screen, image) = try renderSelection(source, size: "240x80", selection: "4,16,100,60,1", colors: ##""text": "#000000", "selection": "#ff0000""##)

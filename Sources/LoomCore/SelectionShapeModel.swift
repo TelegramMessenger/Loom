@@ -14,8 +14,10 @@ public enum LoomSelectionShapeModel {
         return min(lineHeight * 0.25, lineHeight / 2)
     }
 
-    public static func band(baseline: CGFloat, lineHeight: CGFloat, metrics: LoomLineMetrics) -> (y: CGFloat, height: CGFloat) {
-        (baseline - lineHeight + lineHeight * 0.12, lineHeight + ceil(metrics.descent - metrics.leading))
+    public static func band(baseline: CGFloat, lineHeight: CGFloat, below: CGFloat) -> (y: CGFloat, height: CGFloat) {
+        let spacing = LoomTextBaseline.spacing(lineHeight: lineHeight)
+        guard spacing > 4 else { return (baseline - lineHeight + lineHeight * 0.12, lineHeight + below) }
+        return (baseline - lineHeight + spacing * 2, lineHeight - spacing * 2 + below)
     }
 
     public static func groups(_ rects: [CGRect], minWidth: CGFloat = 2) -> [[CGRect]] {
@@ -81,7 +83,7 @@ public enum LoomSelectionShapeModel {
         return points
     }
 
-    public static func segments(_ points: [CGPoint], outerRadius: CGFloat, innerRadius: CGFloat) -> [Segment] {
+    private static func segments(_ points: [CGPoint], radius: CGFloat) -> [Segment] {
         let n = points.count
         guard n >= 3 else { return [] }
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(b.x - a.x, b.y - a.y) }
@@ -91,8 +93,6 @@ public enum LoomSelectionShapeModel {
         out.append(.move(CGPoint(x: (last.x + first.x) / 2, y: (last.y + first.y) / 2)))
         for i in 0..<n {
             let prev = points[(i + n - 1) % n], p = points[i], next = points[(i + 1) % n]
-            let turn = (p.x - prev.x) * (next.y - p.y) - (p.y - prev.y) * (next.x - p.x)
-            let radius = turn > 0 ? outerRadius : innerRadius
             let r = min(radius, distance(prev, p) / 2, distance(p, next) / 2)
             if r > 0.01 {
                 out.append(.arc(corner: p, next: next, radius: r))
@@ -105,7 +105,7 @@ public enum LoomSelectionShapeModel {
     }
 
     public static func segments(_ rects: [CGRect], radius: CGFloat) -> [Segment] {
-        groups(rects).flatMap { segments(outline($0), outerRadius: radius, innerRadius: radius) }
+        groups(rects).flatMap { segments(outline($0), radius: radius) }
     }
 
     public static func lineRects(_ lines: [(frame: CGRect, flush: CGFloat)], width: CGFloat, join: CGFloat,
