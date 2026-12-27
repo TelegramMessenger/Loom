@@ -30,6 +30,7 @@ impl Characters for Dictionary {
                 "👍🏽",
                 "👨‍👩‍👧",
                 "🇫🇷",
+                "❤️‍🔥",
                 "❤️",
                 "1️⃣",
                 "2️⃣",
@@ -40,7 +41,6 @@ impl Characters for Dictionary {
                 "🅰️",
                 "©️",
                 "™️",
-                "❤️‍🔥",
                 "🏴󠁧󠁢󠁥󠁮󠁧󠁿",
             ]
             .iter()
