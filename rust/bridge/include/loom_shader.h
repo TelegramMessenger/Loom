@@ -5,7 +5,7 @@
 
 typedef void (*LoomShaderSample)(void *_Nonnull, uint32_t, float, float, bool, float, float *_Nonnull);
 
-LoomBridgeAnswer loom_shader_program(const uint64_t *_Nonnull words, size_t count, bool typed);
+LoomBridgeAnswer loom_shader_program(const uint64_t *_Nonnull words, size_t count, uint8_t mode);
 LoomBridgeAnswer loom_shader_fields(uint64_t program);
 double loom_shader_work(uint64_t program);
 LoomBridgeAnswer loom_shader_metal(uint64_t program, const uint8_t *_Nonnull name, size_t count);

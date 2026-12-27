@@ -35,6 +35,9 @@ For an existing SwiftPM host build with testing enabled, pass `--tool-products` 
 
 ```sh
 python3 -B benchmark.py ../../.build/loom-shader-check --repeats 9
+python3 -B benchmark.py ../../.build/loom-shader-check --bridge --repeats 9
 ```
+
+With `--bridge` the benchmark alternates separate Swift processes for the original and current implementations at three frame sizes. Both write RGBA pixels and then sum all component bits. The current implementation fills the frame in a single call.
 
 The benchmark verifies one checksum over all component bits in each timed batch. After one warmup batch it measures nine batches. Each sample contains 1,500 decodes, one large frame or a group of 4 to 16 small frames to reduce scheduler clock quantization. The first two time columns give median thread CPU time on Linux and elapsed time elsewhere. Decode times are microseconds per program including validation. Frame times are milliseconds. The remaining columns show the speed ratio, elapsed medians, register bytes and Linux peak process RSS in KiB. RSS includes the whole runtime and comparison executable. A zero RSS means that the process counters were unavailable.

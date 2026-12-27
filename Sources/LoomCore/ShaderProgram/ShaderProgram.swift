@@ -259,7 +259,7 @@ public struct LoomShaderProgram: Hashable, Sendable {
     }
 
     public init(value: Value) throws {
-        let (kind, object) = try Self.read(value, typed: false)
+        let (kind, object) = try Self.read(value, mode: .document)
         self.kind = kind
         storage = Storage(object)
     }
@@ -268,7 +268,7 @@ public struct LoomShaderProgram: Hashable, Sendable {
     public static func == (a: Self, b: Self) -> Bool { a.kind == b.kind && a.fields == b.fields }
     public func hash(into hasher: inout Hasher) { hasher.combine(kind); hasher.combine(fields) }
 
-    func compiled() throws -> LoomBridgeObject { try storage.program { try Self.read(value, typed: true).1 } }
+    func compiled() throws -> LoomBridgeObject { try storage.program { try Self.read(value, mode: .typed).1 } }
     public func validate() throws { _ = try compiled() }
 
     public var work: Double {
@@ -276,8 +276,13 @@ public struct LoomShaderProgram: Hashable, Sendable {
         return withExtendedLifetime(program) { loom_shader_work(program.id) }
     }
 
+    private func sourceProgram() -> LoomBridgeObject? {
+        if let program = try? compiled() { return program }
+        return try? Self.read(value, mode: .emission).1
+    }
+
     public func metalSource(name: String) -> String {
-        guard LoomShaderCode.isIdentifier(name), let program = try? compiled() else { return "" }
+        guard LoomShaderCode.isIdentifier(name), let program = sourceProgram() else { return "" }
         let name = Array(name.utf8)
         return withExtendedLifetime(program) {
             let result = loom_shader_metal(program.id, name, name.count)
@@ -286,7 +291,7 @@ public struct LoomShaderProgram: Hashable, Sendable {
     }
 
     public func wgslSource() -> String {
-        guard let program = try? compiled() else { return "" }
+        guard let program = sourceProgram() else { return "" }
         return withExtendedLifetime(program) {
             (try? String(decoding: loom_shader_wgsl(program.id).bytes(), as: UTF8.self)) ?? ""
         }
@@ -299,7 +304,7 @@ public struct LoomShaderProgram: Hashable, Sendable {
     }
 
     private final class Storage: @unchecked Sendable {
-        private let lock = NSLock()
+        private let lock = NSRecursiveLock()
         private var materialized: Fields?
         private var object: LoomBridgeObject?
 
@@ -307,10 +312,9 @@ public struct LoomShaderProgram: Hashable, Sendable {
         init(_ program: LoomBridgeObject) { object = program }
 
         func program(_ make: () throws -> LoomBridgeObject) throws -> LoomBridgeObject {
-            if let known = lock.withLock({ object }) { return known }
-            let made = try make()
-            return lock.withLock {
+            try lock.withLock {
                 if let object { return object }
+                let made = try make()
                 object = made
                 return made
             }
@@ -332,7 +336,9 @@ public struct LoomShaderProgram: Hashable, Sendable {
 }
 
 extension LoomShaderProgram {
-    private static func read(_ value: Value, typed: Bool) throws -> (LoomShaderKind, LoomBridgeObject) {
+    private enum Mode: UInt8 { case document, typed, emission }
+
+    private static func read(_ value: Value, mode: Mode) throws -> (LoomShaderKind, LoomBridgeObject) {
         guard case let .record(r) = value, r["v"]?.asInt == version, case let .string(name)? = r["kind"],
               let kind = LoomShaderKind(rawValue: name), let code = LoomShaderKind.allCases.firstIndex(of: kind),
               let g = r["g"], let gv = r["gv"], let f = r["f"] else { throw LoomShaderProgramError("not a Loom shader program") }
@@ -364,7 +370,7 @@ extension LoomShaderProgram {
         try put(g, 0)
         try put(gv, 0)
         try put(f, 0)
-        let answer = loom_shader_program(words, words.count, typed)
+        let answer = loom_shader_program(words, words.count, mode.rawValue)
         if answer.length > 0, let reason = try? answer.bytes() {
             throw LoomShaderProgramError(String(decoding: reason, as: UTF8.self))
         }

@@ -40,6 +40,25 @@ final class ShaderBridgeTests: XCTestCase {
         XCTAssertTrue(decoded.wgslSource().isEmpty)
     }
 
+    func testCoverageRestoresTheActualRegisters() throws {
+        let source = "LOOM_PLACE(p) { return float4x4(u.args[0], float4(u.time), float4(instance.index), float4(1)); }"
+        let m = try LoomShaderMachine(LoomShaderLanguage.compile(source, name: "p"))
+        m.setArgument(0, SIMD4(7, 9, 3, 0.1))
+        m.set(.time, SIMD4(23, 0, 0, 0))
+        m.set(.instanceIndex, SIMD4(33, 0, 0, 0))
+        let saved = m.place()
+        XCTAssertEqual(saved[4], 23)
+        XCTAssertEqual(saved[8], 33)
+        var check = try XCTUnwrap(LoomPlacedSpriteCoverage(width: 64, height: 64, size: SIMD2(64, 64)))
+        var args = [SIMD4<Float>](repeating: .zero, count: 8)
+        args[0] = SIMD4(16, 16, 2, 0)
+        XCTAssertTrue(check.add(placer: m, count: 1, time: 2, arguments: args))
+        XCTAssertEqual(m.place(), saved)
+        args[0] = SIMD4(32, 32, 64, 0)
+        XCTAssertFalse(check.add(placer: m, count: 1, time: 3, arguments: args))
+        XCTAssertEqual(m.place(), saved)
+    }
+
     func testPackedInstancesUseTheirCellAndBlendInOrder() throws {
         let source = "LOOM_INSTANCE(s) { return half4(instance.cellUV, instance.index, 0.5); }"
         let m = try LoomShaderMachine(LoomShaderLanguage.compile(source, name: "s"))

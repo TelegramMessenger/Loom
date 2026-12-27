@@ -77,13 +77,16 @@ impl Binary {
 
 impl Program {
     pub fn validate(&self) -> Result<()> {
+        self.check(false)
+    }
+    pub(crate) fn check(&self, emitting: bool) -> Result<()> {
         if self.functions.is_empty() || self.functions.len() > limits::FUNCTIONS {
             return Err("a shader program needs an entry function".into());
         }
         if self.globals.len() != self.global_values.len() || self.globals.len() > limits::LOCALS {
             return Err("bad shader constants".into());
         }
-        let mut check = Checker { program: self, index: self.functions.len(), nodes: 0, loops: vec![] };
+        let mut check = Checker { program: self, emitting, index: self.functions.len(), nodes: 0, loops: vec![] };
         for (&t, values) in self.globals.iter().zip(&self.global_values) {
             if !t.valid() || t.columns != 1 || values.len() != t.count.max(1) as usize {
                 return Err("bad shader constant".into());
@@ -116,7 +119,7 @@ impl Program {
         Ok(())
     }
     pub fn type_of(&self, e: &Expr, function: usize) -> Result<Type> {
-        Checker { program: self, index: function, nodes: 0, loops: vec![] }.ty(e, 0)
+        Checker { program: self, emitting: false, index: function, nodes: 0, loops: vec![] }.ty(e, 0)
     }
 }
 
@@ -132,6 +135,7 @@ fn constant(e: &Expr, d: usize) -> bool {
 
 struct Checker<'a> {
     program: &'a Program,
+    emitting: bool,
     index: usize,
     nodes: usize,
     loops: Vec<usize>,
@@ -208,6 +212,7 @@ impl Checker<'_> {
                     self.block(f, body, total, d)?;
                     self.loops.pop();
                 }
+                Stmt::Result(None) if self.emitting => {}
                 Stmt::Result(e) => {
                     if e.as_ref().map(|e| self.ty(e, d)).transpose()? != Some(f.returns) {
                         return Err(format!("a return value must be {}", f.returns));
@@ -302,7 +307,9 @@ impl Checker<'_> {
                     return Err(format!("constructor arguments must be {}", t.scalar.name()));
                 }
                 let valid = if t.is_matrix() {
-                    ts.len() == t.columns as usize && ts.iter().all(|a| *a == Type::vector(Scalar::Float, t.size))
+                    self.emitting && ts == [Type::FLOAT]
+                        || ts.len() == t.columns as usize
+                            && ts.iter().all(|a| *a == Type::vector(Scalar::Float, t.size))
                         || ts.len() == t.components() && ts.iter().all(|a| a.is_scalar())
                 } else {
                     ts.len() == 1 && ts[0].is_scalar()

@@ -175,7 +175,10 @@ func bench(_ data: Data, _ width: Int, _ height: Int, _ repeats: Int, _ batch: I
     machine.set(.targetSize, SIMD4(Float(width), Float(height), 0, 0))
     machine.set(.scale, SIMD4(1,0,0,0))
     for i in 0..<4 { machine.setArgument(i, SIMD4(0.15 * Float(i+1), 0.3, 0.7, 1)) }
+    #if !SWITCH
     let points = SIMDMask<SIMD4<Int32>>(repeating: true)
+    #endif
+    var picture = [SIMD4<Float>](repeating: .zero, count: width * height)
     for group in 0...repeats {
         var checksum: UInt64 = 0
         let cpu = cpuTime()
@@ -188,14 +191,19 @@ func bench(_ data: Data, _ width: Int, _ height: Int, _ repeats: Int, _ batch: I
                 }
             } else {
                 machine.set(.time, SIMD4(Float(frame) * 0.125, 0, 0, 0))
+                #if SWITCH
+                precondition(machine.draw(width: width, height: height, budget: 600_000_000, into: &picture))
+                #else
                 for y in 0..<height {
                     for x in stride(from: 0, to: width, by: 4) {
                         machine.set(.position, lanes: SIMD4<Float>(0.5, 1.5, 2.5, 3.5) + Float(x), SIMD4(repeating: Float(y) + 0.5))
                         let v = machine.run(points)
-                        for i in 0..<4 {
-                            checksum &+= UInt64(v.x[i].bitPattern) &+ UInt64(v.y[i].bitPattern) &+ UInt64(v.z[i].bitPattern) &+ UInt64(v.w[i].bitPattern)
-                        }
+                        for i in 0..<4 { picture[y * width + x + i] = SIMD4(v.x[i], v.y[i], v.z[i], v.w[i]) }
                     }
+                }
+                #endif
+                for v in picture {
+                    checksum &+= UInt64(v.x.bitPattern) &+ UInt64(v.y.bitPattern) &+ UInt64(v.z.bitPattern) &+ UInt64(v.w.bitPattern)
                 }
             }
         }

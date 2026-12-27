@@ -66,14 +66,14 @@ fn types(l: &[Value<'_>]) -> Result<Vec<Type>> {
 impl Program {
     pub const VERSION: i64 = 1;
     pub fn from_value(v: &Value<'_>) -> Result<Self> {
-        Self::read_value(v, false)
+        Self::read_value(v, false, false)
     }
 
-    pub fn from_typed_value(v: &Value<'_>) -> Result<Self> {
-        Self::read_value(v, true)
+    pub fn from_typed_value(v: &Value<'_>, emitting: bool) -> Result<Self> {
+        Self::read_value(v, true, emitting)
     }
 
-    fn read_value(v: &Value<'_>, typed: bool) -> Result<Self> {
+    fn read_value(v: &Value<'_>, typed: bool, emitting: bool) -> Result<Self> {
         let bad = "not a Loom shader program";
         let (Some(Self::VERSION), Some(Value::String(name)), Some(List(g)), Some(List(gv)), Some(List(fs))) =
             (v.field("v").and_then(Value::as_int), v.field("kind"), v.field("g"), v.field("gv"), v.field("f"))
@@ -113,7 +113,7 @@ impl Program {
             })
         }
         let p = Self { kind, globals, global_values, functions };
-        p.validate()?;
+        p.check(emitting)?;
         Ok(p)
     }
 

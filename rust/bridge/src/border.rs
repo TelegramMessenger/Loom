@@ -768,13 +768,9 @@ fn sampler(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_shader_program(
-    words: *const u64,
-    count: usize,
-    typed: bool,
-) -> LoomBridgeAnswer {
+extern "C" fn loom_shader_program(words: *const u64, count: usize, mode: u8) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(words, count, |data| shader::program(data, typed))
+        lend(words, count, |data| shader::program(data, mode))
     })
 }
 
@@ -1102,11 +1098,11 @@ mod tests {
             0,
             1,
         ];
-        assert_eq!(loom_shader_program(null(), 1, false).state, REFUSED);
+        assert_eq!(loom_shader_program(null(), 1, 0).state, REFUSED);
         for n in 0..words.len() {
-            assert_eq!(loom_shader_program(words.as_ptr(), n, false).state, REFUSED);
+            assert_eq!(loom_shader_program(words.as_ptr(), n, 0).state, REFUSED);
         }
-        let p = loom_shader_program(words.as_ptr(), words.len(), false);
+        let p = loom_shader_program(words.as_ptr(), words.len(), 0);
         assert_eq!((p.state, p.length), (DONE, 0));
         assert!(loom_shader_work(p.id).is_finite());
         let text = loom_shader_metal(p.id, b"s".as_ptr(), 1);

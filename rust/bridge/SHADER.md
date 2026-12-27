@@ -1,6 +1,6 @@
 # Shader programs
 
-LoomCore gives a document program or the typed output of LoomCompiler to loom_shader_program. The document path rejects nonfinite literals. The typed path accepts them for in-memory computations. An error message is a bytes answer. Success keeps a checked Program. Swift owns the handle in LoomBridgeObject and shares it between copies until a field changes.
+LoomCore gives a document program or the typed output of LoomCompiler to loom_shader_program. Mode 0 reads a document and rejects nonfinite literals. Mode 1 checks typed input. Mode 2 can print a bare return or a single-scalar matrix constructor in an unfinished typed function. Document validation, work estimation and CPU compilation reject both. The typed path accepts them for in-memory computations. An error message is a bytes answer. Success keeps a checked Program. Swift owns the handle in LoomBridgeObject and shares it between copies until a field changes.
 
 A program builds its CPU instructions once, on the first request for a worker. Workers share immutable instructions and have separate registers. A busy worker or layer refuses re-entry. No registry lock is held across execution, tile visits or sampling. Swift must keep each callback and its context alive until the call returns. The callback must neither retain its borrowed buffer nor alias the output.
 

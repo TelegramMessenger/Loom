@@ -70,17 +70,17 @@ impl Words<'_> {
     }
 }
 
-pub(crate) fn program(words: Option<&[u64]>, typed: bool) -> LoomBridgeAnswer {
+pub(crate) fn program(words: Option<&[u64]>, mode: u8) -> LoomBridgeAnswer {
     let Some(value) = words
         .filter(|w| w.len() <= MAX_WORDS)
         .and_then(|w| Words(w).program())
     else {
         return bytes(|| None);
     };
-    let made = if typed {
-        Program::from_typed_value(&value)
-    } else {
-        Program::from_value(&value)
+    let made = match mode {
+        0 => Program::from_value(&value),
+        1 | 2 => Program::from_typed_value(&value, mode == 2),
+        _ => return bytes(|| None),
     };
     match made {
         Ok(program) => keep(

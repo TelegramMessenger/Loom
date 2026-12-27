@@ -14,11 +14,11 @@ impl Program {
         {
             return Err("bad shader name".into());
         }
-        self.validate()?;
+        self.check(true)?;
         Emitter::new(self, Target::Metal(name)).module()
     }
     pub fn wgsl_source(&self) -> Result<String> {
-        self.validate()?;
+        self.check(true)?;
         Emitter::new(self, Target::Wgsl).module()
     }
 }

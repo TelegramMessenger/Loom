@@ -280,6 +280,11 @@ def through_bridge(swift, switched, cases, valid):
             raise ValueError(f"missing bridge results for {args}")
         print("Swift through the bridge", *args, count, "answers", flush=True)
 
+    for driver in (swift, switched):
+        emitted = subprocess.check_output([driver, "edge"], cwd=root).splitlines()
+        for suffix, output in zip(("metal", "wgsl"), emitted, strict=True):
+            if base64.b64decode(output) != (crate / "tests/fixtures" / ("edge." + suffix)).read_bytes():
+                raise ValueError(f"shared {suffix} fixture differs in {driver.name}")
     compare_answers(["decode"], [p for _, p in cases])
     compare_answers(["gpu"], [p for p, _ in valid])
     compare_answers(["cpu", "12"], [p for p, work in valid if work <= 1e6], numeric=True)

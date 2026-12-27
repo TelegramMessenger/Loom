@@ -60,6 +60,9 @@ fn shared_emitter_edge_cases() {
         ],
     };
     assert!(p.validate().is_err());
+    assert!(Machine::<8>::new(&p).is_err());
+    assert_eq!(p.metal_source("edge").unwrap(), include_str!("../../tests/fixtures/edge.metal"));
+    assert_eq!(p.wgsl_source().unwrap(), include_str!("../../tests/fixtures/edge.wgsl"));
     assert_eq!(
         Emitter::new(&p, Target::Metal("edge")).module().unwrap(),
         include_str!("../../tests/fixtures/edge.metal")
