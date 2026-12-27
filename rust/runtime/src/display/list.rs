@@ -733,7 +733,7 @@ impl PageLayout {
         let insets = self.insets(e);
         let divides = self.layout.tree.n(e).kind == Kind::Divider;
         for (at, op) in ops.iter_mut().enumerate() {
-            if divides && at == 0 || matches!(op, Op::Vector { .. }) {
+            if divides && at == 0 || matches!(op, Op::Picture { .. } | Op::Vector { .. }) {
                 op.put(x + insets.leading, y + insets.top);
             }
         }
@@ -769,7 +769,7 @@ impl PageLayout {
                 into.places.push(Place {
                     at: place,
                     clipper: scope.clipper,
-                    insets: matches!(kind, Kind::Divider | Kind::Svg),
+                    insets: matches!(kind, Kind::Divider | Kind::Image | Kind::Svg),
                 });
             }
         }

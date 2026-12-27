@@ -31,6 +31,7 @@ VStack(spacing: 0) {
                     }.frame(width: narrow ? 70.3 : 90)
                     ZStack { HStack(spacing: 1) { Text("9\(i)"); Text("b") } }
                     HStack { Svg("<svg viewBox='0 0 8 8'><path d='M0 0H8V8Z'/></svg>").padding(leading: 3, top: 2).frame(width: 20, height: 20) }
+                    HStack { Image("photo").padding(leading: 6, top: 1).frame(width: 20, height: 20) }
                     ViewThatFits { Text("a very long text that fits only sometimes \(i)"); HStack { Text("short"); Circle().fill("red").frame(width: 8, height: 8) } }.frame(width: narrow ? 330 : 50)
                     HStack { Text("clipped away"); Text("out") }.frame(width: 60, height: 12).clip().background("surface")
                     if i % 6 == 0 { ScrollView(.horizontal) { HStack { for k in range(9) { HStack { Text("t\(k)") }.padding(3) } } }.frame(width: 50, height: 30) }
