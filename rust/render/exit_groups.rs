@@ -4,7 +4,7 @@ use super::super::{
 use super::{
     Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, soft, stage,
 };
-use loom_render::drawing;
+use loom_render::{clip::RoundedRect, drawing};
 use std::{ops::Range, rc::Rc};
 
 pub(super) struct Lens {
@@ -551,14 +551,34 @@ impl Groups {
                 let direct = pose.scale == 1. || frosted || items.iter().any(|i| matches!(i.shape, Shape::Blend(..)));
                 let reaches_corner = transformed && batch.depth != 0 && {
                     let scale = stage(|s| f64::from(s.scale));
-                    let moved = Frame {
-                        x: rect.x * pose.scale + x,
-                        y: rect.y * pose.scale + y,
-                        width: rect.width * pose.scale,
-                        height: rect.height * pose.scale,
+                    let moved = |rect: Frame| {
+                        let moved = Frame {
+                            x: rect.x * pose.scale + x,
+                            y: rect.y * pose.scale + y,
+                            width: rect.width * pose.scale,
+                            height: rect.height * pose.scale,
+                        };
+                        loom_render::geometry::Edges::frame(moved).device(scale, false)
                     };
-                    let area = loom_render::geometry::Edges::frame(moved).device(scale, false);
-                    batch.clips[..batch.depth].iter().any(|clip| clip.reaches(area))
+                    let area = moved(rect);
+                    let is_plain = geometry.is_none() && sample.zoom.is_none() && source.scales.is_empty();
+                    batch.clips[..batch.depth].iter().filter(|clip| clip.reaches(area)).any(|clip| {
+                        !is_plain || !items.iter().all(|item| match &item.shape {
+                            Shape::Quad(bounds, radii, ..) => clip.keeps(RoundedRect {
+                                rect: moved(Frame {
+                                    x: f32::from(bounds.origin.x).into(),
+                                    y: f32::from(bounds.origin.y).into(),
+                                    width: f32::from(bounds.size.width).into(),
+                                    height: f32::from(bounds.size.height).into(),
+                                }),
+                                radii: [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left]
+                                    .map(|radius| f64::from(f32::from(radius)) * pose.scale * scale),
+                                smooth: item.curve == gpui::CornerCurve::Continuous,
+                            }),
+                            Shape::Text(..) => true,
+                            _ => false,
+                        })
+                    })
                 };
                 let scales = transformed
                     && !reaches_corner

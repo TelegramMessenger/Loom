@@ -166,6 +166,13 @@ impl RoundedRect {
         )
     }
 
+    pub fn keeps(self, view: Self) -> bool {
+        let (shape, exact) = self.quad(view);
+        !shape.rect.positive()
+            || exact && shape == view
+            || self.pieces(view, |_, own| if own { Ok(()) } else { Err(()) }).is_ok()
+    }
+
     fn edge(self, right: bool, y: f64) -> f64 {
         let arc = |r: f64, d: f64| {
             let inset = r - d.max(0.);
