@@ -29,6 +29,15 @@ fn sized(out: &mut Vec<u8>, bytes: &[u8], left: &mut usize) -> Result<()> {
     put(out, bytes, left)
 }
 
+pub(crate) fn encoded(values: Values<'_>, parts: &[Value]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut left = 1 << 20;
+    for &part in parts {
+        encode(values, part, &mut out, &mut left, 0)?;
+    }
+    Ok(out)
+}
+
 fn encode(
     values: Values<'_>,
     value: Value,

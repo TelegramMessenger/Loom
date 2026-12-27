@@ -14,8 +14,14 @@ use loom_charts::{
 use std::sync::Arc;
 
 #[derive(Debug, PartialEq)]
+struct Look {
+    ink: Ink,
+    marks: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq)]
 pub(super) struct Pie {
-    items: Vec<PieItem<Ink>>,
+    items: Vec<PieItem<Look>>,
     width: f64,
     text: String,
 }
@@ -130,7 +136,13 @@ impl Pie {
                     .filter(|v| v.is_finite())
                     .unwrap_or_default()
                     .clamp(0., 9.2e18) as i64;
-                let look = fields.ink(fields.find("color")?.unwrap_or(Value::Null), theme)?;
+                let ink = fields.ink(fields.find("color")?.unwrap_or(Value::Null), theme)?;
+                let marks = [fields.find("badge")?, fields.find("particle")?]
+                    .map(|mark| mark.unwrap_or(Value::Null));
+                let look = Look {
+                    ink,
+                    marks: crate::identity::encoded(values, &marks)?,
+                };
                 let id = fields
                     .find("id")?
                     .map_or_else(|| Ok(index.to_string()), |v| values.text(v))?;
@@ -182,7 +194,7 @@ impl Pie {
             let Some(item) = self.items.get(sector.index) else {
                 continue;
             };
-            let color = theme.color(item.look, "accent");
+            let color = theme.color(item.look.ink, "accent");
             let slice = Slice {
                 sector,
                 inner: layout.inner_radius(),
@@ -314,7 +326,10 @@ fn animated_pie_begins_at_the_mean_and_settles_at_the_live_counts() {
             .map(|(index, count)| PieItem {
                 id: index.to_string(),
                 count,
-                look: Ink::NONE,
+                look: Look {
+                    ink: Ink::NONE,
+                    marks: Vec::new(),
+                },
             })
             .collect(),
         width: 1.,
@@ -336,4 +351,38 @@ fn animated_pie_begins_at_the_mean_and_settles_at_the_live_counts() {
     assert!(!running);
     assert_eq!(counts(&latest), [900, 100]);
     assert_eq!(Motion::default().sample(&pie, frame, None).0, latest);
+}
+
+#[test]
+fn a_new_badge_restarts_the_count_of_its_sector() {
+    let pie = |mark: u8| {
+        Arc::new(Pie {
+            items: [(900, 0), (100, mark)]
+                .into_iter()
+                .enumerate()
+                .map(|(index, (count, mark))| PieItem {
+                    id: index.to_string(),
+                    count,
+                    look: Look {
+                        ink: Ink::NONE,
+                        marks: vec![mark],
+                    },
+                })
+                .collect(),
+            width: 1.,
+            text: String::new(),
+        })
+    };
+    let frame = Frame {
+        x: 0.,
+        y: 0.,
+        width: 300.,
+        height: 200.,
+    };
+    let later = |mark| {
+        let mut motion = Motion::default();
+        motion.sample(&pie(0), frame, Some(1.));
+        motion.sample(&pie(mark), frame, Some(1.5)).0[0].count
+    };
+    assert!(later(1) < later(0));
 }
