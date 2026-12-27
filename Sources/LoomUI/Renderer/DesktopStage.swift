@@ -1119,7 +1119,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var wasOccluded = false
     private var cancelRest: () -> Void = {}
     private var panes: [PlacedPane] = []
-    private var menuPresses: Set<UInt32> = []
+    private var menuPresses: Set<UInt32> = [], dismissedMenu: Set<UInt32> = []
     private var untouchedSelection: String?
     private var pointerBesideMenu: CGPoint?
     private weak var typedView: LoomHostView?
@@ -1410,7 +1410,7 @@ public final class DesktopStage: LoomWindowSystem {
             if let leaving = picture.leaving { drawn[Self.leaving(id)] = leaving }
             return shown.frame
         }
-        let reachable = LoomMenuWindow.accessibilityChildren(of: window.root) ?? LoomDocumentModal.accessibilityChildren(of: window.root)
+        let reachable = LoomHostView.reachableRoots(in: window.root)
         func show(_ view: LoomView, as id: String) -> Screen? {
             view.updateIfPending()
             guard view.paintsDocument, let surface = view.surface as? Screen else { return nil }
@@ -2101,18 +2101,18 @@ public final class DesktopStage: LoomWindowSystem {
 
     private func pane(at p: CGPoint) -> PaintedPane? {
         guard !panes.isEmpty, !isCovered else { return nil }
-        return window.root.hitTest(p) as? PaintedPane
+        return (window.root.hitTest(p) as? PaintedPane).flatMap { $0.isReachable ? $0 : nil }
     }
 
     private func paneTakesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) -> Bool {
         let hit = kind < 3 ? pressedPane ?? pane(at: p) : nil
         if let left = hoveredPane, left !== hit { left.mouse(3, at: left.convert(p, from: nil), button: 0, clicks: 0, modifiers: modifiers) }
-        if kind == 1, let focused = window.focusTarget as? PaintedPane, focused !== hit { window.makeFirstResponder(nil) }
         guard let hit else {
             hoveredPane = nil
             return false
         }
         pointerBesideMenu = nil
+        if kind == 1, let focused = window.focusTarget as? PaintedPane, focused !== hit { window.makeFirstResponder(nil) }
         if kind == 1, Self.announcePress(button, at: p, in: window) { return true }
         if hoveredPane !== hit { screen.exit() }
         hoveredPane = hit
@@ -2262,6 +2262,7 @@ public final class DesktopStage: LoomWindowSystem {
             screen.painter.menu = nil
             loom_host_redraw()
         }
+        if let pane = pressedPane, !pane.isReachable { pressedPane = nil }
         let showsMenu = screen.showsMenu
         switch kind {
         case 1 where showsMenu:
@@ -2271,20 +2272,25 @@ public final class DesktopStage: LoomWindowSystem {
         case 2 where menuPresses.remove(button) != nil: return false
         default: break
         }
+        if kind == 1 { dismissedMenu.remove(button) }
+        let holdsMenu = kind == 0 && button > 0 && dismissedMenu.contains(button - 1) || kind == 2 && dismissedMenu.remove(button) != nil
         let holdsField = !panes.isEmpty && kind != 1 && button == (kind == 0 ? 1 : 0) && (localDragSource != nil || keyScreen?.painter.textDrag != nil)
-        let isHeld = window.isPressingText || holdsField || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
+        let isHeld = holdsMenu || window.isPressingText || holdsField || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
         if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
-        if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
+        if kind == 1, let pane = window.focusTarget as? PlacedPane, pane.isReachable { window.makeFirstResponder(nil) }
         if kind == 1, button == 2, pastesSelection(at: p) { return true }
         let pressed = editor(window.pressedTextInput)
         if kind == 1 { untouchedSelection = selectedText() }
+        let hadMenu = kind == 1 && LoomMenuWindow.accessibilityChildren(of: window.root) != nil
         defer {
             if kind == 1, selectedText() != untouchedSelection { untouchedSelection = nil }
             if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
+            if hadMenu, LoomMenuWindow.accessibilityChildren(of: window.root) == nil { dismissedMenu.insert(button) }
         }
-        let isBesideMenu = LoomMenuPresenter.isShown, isTaken = window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers))
-        if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && kind < 3 ? p : nil }
-        return isTaken && kind < 3 && !showsMenu
+        let isBesideMenu = LoomMenuPresenter.isShown, isOverPane = isBesideMenu && window.root.hitTest(p) is PlacedPane, isTaken = window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers))
+        if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && !isOverPane && kind < 3 ? p : nil }
+        if isOverPane { screen.exit() }
+        return isOverPane || isTaken && kind < 3 && !showsMenu
     }
 
     private func selectedText(in editor: Editor? = nil) -> String? {
@@ -2413,6 +2419,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func settlePress() {
+        (pressedPane, menuPresses, dismissedMenu) = (nil, [], [])
         LoomView.cancelOpeningPress()
         if window.isPressingText, !window.cancelTextDrag() { _ = window.send(Input(.primaryUp, in: window, at: window.mouseLocationOutsideOfEventStream)) }
     }
