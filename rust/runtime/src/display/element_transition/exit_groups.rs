@@ -506,8 +506,12 @@ impl ExitGroups {
         self.memory.reset();
     }
 
-    pub fn dresses(&self, element: u32) -> bool {
+    pub(crate) fn dresses(&self, element: u32) -> bool {
         self.dresses.binary_search(&element).is_ok()
+    }
+
+    pub fn is_open(&self, element: u32) -> bool {
+        (!self.sources.is_empty() || !self.samples.is_empty()) && self.dressed.binary_search(&element).is_ok()
     }
 
     pub(crate) fn leaves_from(&self, element: u32) -> bool {

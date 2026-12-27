@@ -680,7 +680,7 @@ fn a_view_leaves_inside_a_see_through_or_blurred_container() {
     );
     let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
     let _guard = media::tests::exclusive();
-    let leave = |before: [f64; 2], after: [f64; 2]| {
+    let leave = |before: [f64; 2], last: [f64; 2], after: [f64; 2]| {
         let mut capture = Capture::open(40., 40., 1.).unwrap();
         let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..Default::default() };
         let mut host = NativeHost::default();
@@ -697,7 +697,7 @@ fn a_view_leaves_inside_a_see_through_or_blurred_container() {
             [picture.get_pixel(8, 8).0, picture.get_pixel(32, 32).0].map(|[r, g, b, _]| [r, g, b])
         };
         shown(true, before, 1.);
-        shown(true, before, 2.);
+        shown(true, last, 2.);
         shown(false, after, 3.);
         [shown(false, after, 3.5), shown(false, after, 4.5)]
     };
@@ -706,9 +706,12 @@ fn a_view_leaves_inside_a_see_through_or_blurred_container() {
         assert!(colors.into_iter().all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
     };
     let (half, whole) = ([0, 128, 0], [0, 255, 0]);
-    near(leave([0.5, 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
-    near(leave([0.5, 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
-    near(leave([1., 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
-    near(leave([1., 1.], [1., 1.]), [[[128, 128, 0], whole], [whole, whole]]);
-    near(leave([1., 1.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([0.5, 0.], [0.5, 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
+    near(leave([0.5, 0.], [0.5, 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([1., 0.], [1., 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
+    near(leave([1., 1.], [1., 1.], [1., 1.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([1., 1.], [1., 1.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    for before in [[0.5, 0.], [1., 1.]] {
+        near(leave(before, [1., 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    }
 }

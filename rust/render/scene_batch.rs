@@ -1108,7 +1108,7 @@ impl Painter<'_> {
     fn dressed(&mut self, batch: &mut Batch<'_>, range: std::ops::Range<usize>, canvas: Canvas) -> Result<(), Error> {
         let scene = self.scene;
         let own = range.start.checked_sub(1).and_then(|at| scene.commands.get(at)).map(|look| look.element);
-        let Some(own) = own.filter(|&own| scene.exits.dresses(own)) else {
+        let Some(own) = own.filter(|&own| scene.exits.is_open(own)) else {
             return self.inner(batch, range.start, range.end, canvas);
         };
         super::exit_groups::clipped(batch, scene, own, range, canvas.alpha, |batch, range| self.walk(batch, range, canvas))

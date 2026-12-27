@@ -1290,7 +1290,7 @@ mod tests {
             batch.scroll_snap = loom_render::clip::scroll_shift(
                 loom_render::geometry::Affine::IDENTITY, [1.625; 2], scale,
             );
-            assert!(shadowed_image(&batch, std::slice::from_ref(&item), &sample));
+            assert!(shadowed_image(&batch, std::slice::from_ref(&item), &sample, sample.pose.opacity));
             let built = host::end();
             let [shadow, image] = built.items() else { panic!("expected shadow and image") };
             let Shape::Shadow(shadow, ..) = shadow.shape else { panic!("expected shadow") };
