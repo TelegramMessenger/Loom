@@ -220,14 +220,24 @@ pub fn fill_below(content: Bounds<Pixels>, window: &mut Window) {
     }
 }
 
+#[cfg(any(test, target_os = "android", target_os = "windows"))]
+fn new_caption() -> Option<u32> {
+    let color = COLOR.get() | 0xff;
+    (ASKED.get() && COLOR.get() & 0xff != 0 && CAPTION.get() != color).then_some(color)
+}
+
+#[cfg(target_os = "android")]
+fn paint_caption(_: &Window) {
+    let Some(color) = new_caption() else { return };
+    CAPTION.set(color);
+    gpui_platform::show_page_color(color.rotate_right(8));
+}
+
 #[cfg(target_os = "windows")]
 fn paint_caption(window: &Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use winsafe::{COLORREF, DwmAttr};
-    let color = COLOR.get() | 0xff;
-    if !ASKED.get() || COLOR.get() & 0xff == 0 || CAPTION.get() == color {
-        return;
-    }
+    let Some(color) = new_caption() else { return };
     let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
     let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
     let Some(hwnd) = super::processes::find(handle.hwnd.get() as u64) else { return };
@@ -241,7 +251,7 @@ fn paint_caption(window: &Window) {
 }
 
 pub fn paint(window: &mut Window, cx: &mut App) {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "android", target_os = "windows"))]
     paint_caption(window);
     let Some(shape) = shown() else { return };
     if let Some(part) = HOVER.get() {
@@ -361,6 +371,20 @@ mod tests {
         SHAPE.set(Some(bare));
         assert_eq!(loom_host_frame_inset(char_p::new("Film").as_ref(), 0), 0.);
         SHAPE.set(None);
+    }
+
+    #[test]
+    fn the_system_is_told_the_colour_of_the_page_once_and_again_when_it_changes() {
+        let told = [0, 0xffffffff, 0xffffffff, 0x1c1c1dff, 0].map(|color| {
+            loom_host_frame_inset(char_p::new("Film").as_ref(), color);
+            let new = new_caption();
+            CAPTION.set(new.unwrap_or(CAPTION.get()));
+            new
+        });
+        assert_eq!(told, [None, Some(0xffffffff), None, Some(0x1c1c1dff), None]);
+        ASKED.set(false);
+        COLOR.set(0xffffffff);
+        assert_eq!(new_caption(), None);
     }
 
     #[test]
