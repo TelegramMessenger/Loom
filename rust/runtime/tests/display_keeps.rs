@@ -140,6 +140,25 @@ fn page(hex: &str) -> Vec<u8> {
 }
 
 #[test]
+fn successive_exits_keep_sibling_order_when_the_next_stack_inserts_a_view() {
+    let bytes = page(include_str!("fixtures/display-exit-followers.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.act(Act::Do("next"));
+    shown.present(1.0);
+    let first = &shown.display.drawing().unwrap().exits.samples;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].before, Some(1));
+    shown.act(Act::Do("next"));
+    shown.present(1.0);
+    let exits = &shown.display.drawing().unwrap().exits.samples;
+    assert_eq!(exits.len(), 2);
+    assert_eq!([exits[0].frame.width, exits[1].frame.width], [20., 21.]);
+    assert_eq!(exits[1].before, Some(0));
+    assert_eq!(exits[0].before, exits[1].before);
+}
+
+#[test]
 fn overlapping_exits_keep_sibling_order_without_moving_the_other_stack() {
     let bytes = page(include_str!("fixtures/display-exit-order.txt"));
     let mut shown = Shown::open(&bytes);

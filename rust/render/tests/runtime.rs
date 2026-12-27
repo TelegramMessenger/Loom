@@ -2222,6 +2222,33 @@ fn a_spinner_wakes_the_page_only_when_the_display_does_not_turn_it() {
 }
 
 #[test]
+fn a_radial_progress_wakes_the_page_only_when_the_display_does_not_turn_it() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled("VStack { RadialProgress(\"fetching\", progress: 0.4).frame(width: 32, height: 32) Text(\"A\") }");
+    let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Room).unwrap();
+    assert!(page.step(&[], &[], surface(1.2), &mut Room).unwrap().moves_on);
+    page.set_native_loops();
+    page.set_host_insets(Some([1., 0.])).unwrap();
+    assert!(!page.step(&[], &[], surface(1.4), &mut Room).unwrap().moves_on);
+    assert_eq!(page.motion_schedule(), (false, f64::INFINITY));
+    let revision = page.snapshot().unwrap().revision;
+    assert_eq!(page.step(&[], &[], surface(9.), &mut Room).unwrap().revision, revision);
+}
+
+#[test]
+fn delayed_keyframe_wake_reports_its_deadline_instead_of_immediate_motion() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled("VStack { Text(\"A\").keyframes(scale: [1, 1.5, 1], duration: 0.45) }");
+    let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(10.), &mut Room).unwrap();
+    assert!(page.snapshot().unwrap().moves_on);
+    let (immediate, due) = page.motion_schedule();
+    assert!(!immediate);
+    assert!(due > 10. && due < 10.1);
+}
+
+#[test]
 fn segments_with_glass_keeps_pill_radius_unless_specified() {
     use loom_runtime::display::{Scene, Step};
     let bytes = drawing_document(r#"
@@ -3990,4 +4017,155 @@ ZStack(alignment: .topLeading) {
     assert!(!page.takes_click(below_field, false).unwrap());
     assert!(!page.foreground_hit(point).unwrap());
     assert!(!page.hides_native(field).unwrap());
+}
+
+#[test]
+fn cursor_property_aliases_dynamic_updates_and_busy_suppression() {
+    use loom_runtime::{
+        controls::Point,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state shape = "pointer"
+state wait = false
+ZStack(alignment: .topLeading) {
+    Rect().fill("#111111").frame(width: 120, height: 120).cursor("pointingHand")
+    Rect().fill("#222222").frame(width: 80, height: 60).cursor(shape).busy(wait)
+    Rect().fill("#333333").frame(width: 30, height: 30).cursor("telepathy")
+}.frame(width: 120, height: 120)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 120., height: 120. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+    let inside_telepathy = Point { x: 10., y: 10. };
+    let inside_dynamic = Point { x: 50., y: 40. };
+    let inside_backdrop = Point { x: 100., y: 100. };
+
+    assert_eq!(page.cursor_at(inside_backdrop, false).unwrap(), Some("pointingHand"));
+    assert_eq!(page.cursor_kind_at(inside_backdrop, false).unwrap(), Some(1));
+
+    assert_eq!(page.cursor_at(inside_dynamic, false).unwrap(), Some("pointer"));
+    assert_eq!(page.cursor_kind_at(inside_dynamic, false).unwrap(), Some(1));
+
+    assert_eq!(page.cursor_at(inside_telepathy, false).unwrap(), Some("telepathy"));
+    assert_eq!(page.cursor_kind_at(inside_telepathy, false).unwrap(), Some(0));
+
+    let set_state = |page: &mut Page, slot: u32, input: Input<'_>| {
+        page.step(&[Event::Set(SlotId(slot), input)], &[], surface, &mut Room)
+            .unwrap();
+    };
+
+    set_state(&mut page, 0, Input::Text("ew"));
+    assert_eq!(page.cursor_at(inside_dynamic, false).unwrap(), Some("ew"));
+    assert_eq!(page.cursor_kind_at(inside_dynamic, false).unwrap(), Some(3));
+
+    set_state(&mut page, 0, Input::Text("crosshair"));
+    assert_eq!(page.cursor_at(inside_dynamic, false).unwrap(), Some("crosshair"));
+    assert_eq!(page.cursor_kind_at(inside_dynamic, false).unwrap(), Some(7));
+
+    set_state(&mut page, 1, Input::Bool(true));
+    assert_eq!(page.cursor_at(inside_dynamic, false).unwrap(), None);
+    assert_eq!(page.cursor_kind_at(inside_dynamic, false).unwrap(), None);
+
+    set_state(&mut page, 1, Input::Bool(false));
+    set_state(&mut page, 0, Input::Text(""));
+    assert_eq!(page.cursor_at(inside_dynamic, false).unwrap(), Some("pointingHand"));
+    assert_eq!(page.cursor_kind_at(inside_dynamic, false).unwrap(), Some(1));
+}
+
+#[test]
+fn cursor_step_slider_buttons_and_native_cover_fields() {
+    use loom_runtime::{
+        controls::{Point, step_slider::Geometry},
+        layout::box_model::Insets,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state step = 0
+state off = false
+state wait = false
+state text = ""
+state cover_on = false
+state hit_through = true
+VStack(alignment: .leading, spacing: 0) {
+    StepSlider(value: step, steps: ["S", "M", "L"]).frame(width: 200, height: 60).disabled(off).onChange { step = newValue }
+    HStack(spacing: 0) {
+        Button("Go") {}.frame(width: 60, height: 30)
+        Rect().fill("#444444").frame(width: 60, height: 30).onTap {}
+        Rect().fill("#555555").frame(width: 60, height: 30).onTap {}.accessibility("", role: "none")
+    }.frame(width: 200, height: 30)
+    ZStack(alignment: .topLeading) {
+        TextField("Name", text: $text).frame(width: 200, height: 40).busy(wait)
+        if cover_on {
+            Rect().fill("#ff0000").frame(width: 200, height: 40).aboveNatives().hitThrough(hit_through)
+        }
+    }.frame(width: 200, height: 40)
+}.frame(width: 200, height: 140)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 200., height: 140. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+
+    let geometry = Geometry::new(
+        Size { width: 200., height: 60. },
+        3,
+        Insets::default(),
+        true,
+        &[],
+        1.,
+    );
+    let step_y = geometry.step_rects().nth(1).unwrap().y + 10.;
+    let on_step = Point { x: geometry.center(1), y: step_y };
+    let between_steps = Point {
+        x: (geometry.center(1) + geometry.center(2)) / 2.,
+        y: step_y,
+    };
+    assert_eq!(page.cursor_at(on_step, false).unwrap(), Some("pointingHand"));
+    assert_eq!(page.cursor_kind_at(on_step, false).unwrap(), Some(1));
+    assert_eq!(page.cursor_at(between_steps, false).unwrap(), None);
+
+    let set_bool = |page: &mut Page, slot: u32, val: bool| {
+        page.step(&[Event::Set(SlotId(slot), Input::Bool(val))], &[], surface, &mut Room)
+            .unwrap();
+    };
+    set_bool(&mut page, 1, true);
+    assert_eq!(page.cursor_at(on_step, false).unwrap(), None);
+    set_bool(&mut page, 1, false);
+
+    let on_button = Point { x: 20., y: 75. };
+    let on_tap = Point { x: 80., y: 75. };
+    let on_silent_tap = Point { x: 140., y: 75. };
+    assert_eq!(page.cursor_at(on_button, false).unwrap(), Some("pointingHand"));
+    assert_eq!(page.cursor_at(on_button, true).unwrap(), Some("pointingHand"));
+    assert_eq!(page.cursor_at(on_tap, false).unwrap(), None);
+    assert_eq!(page.cursor_at(on_tap, true).unwrap(), Some("pointingHand"));
+    assert_eq!(page.cursor_at(on_silent_tap, true).unwrap(), None);
+
+    let on_field = Point { x: 40., y: 110. };
+    assert_eq!(page.cursor_at(on_field, false).unwrap(), Some("iBeam"));
+    assert_eq!(page.cursor_kind_at(on_field, false).unwrap(), Some(2));
+
+    set_bool(&mut page, 4, true);
+    assert_eq!(page.cursor_at(on_field, false).unwrap(), Some("iBeam"));
+
+    set_bool(&mut page, 5, false);
+    assert_eq!(page.cursor_at(on_field, false).unwrap(), None);
+
+    set_bool(&mut page, 4, false);
+    set_bool(&mut page, 2, true);
+    assert_eq!(page.cursor_at(on_field, false).unwrap(), None);
 }

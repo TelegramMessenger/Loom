@@ -1,32 +1,29 @@
 import argparse
 import json
-import os
 from pathlib import Path
 import platform
-import re
 import statistics
-import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bench_time import measure_bytes
 
 
 def measure(swift, rust, destination, args, runs, stream=None):
     programs = dict(swift=swift, rust=rust)
     observations = {name: [] for name in programs}
     reference = None
-    env = dict(os.environ, SWIFT_DETERMINISTIC_HASHING="1")
+    env = {"SWIFT_DETERMINISTIC_HASHING": "1"}
     for i in range(runs):
         for name in list(programs)[::1 if i % 2 == 0 else -1]:
-            p = subprocess.run(["/usr/bin/time", "-l", programs[name], *args], capture_output=True, env=env, input=stream)
-            elapsed = re.search(rb"(?m)^\s*(\d+\.\d+) real", p.stderr)
-            rss = re.search(rb"(\d+)  maximum resident", p.stderr)
-            if not elapsed or not rss:
-                raise RuntimeError(p.stderr[:1024])
-            output = (p.returncode, p.stdout, p.stderr[:elapsed.start()])
+            stdout, stderr, elapsed, rss = measure_bytes(programs[name], *args, stream=stream, env=env)
+            output = (stdout, stderr)
             if reference is None:
                 reference = output
-            if reference != output or p.returncode:
-                raise RuntimeError(f"transcript mismatch or failed command, {name} run {i + 1}")
-            observations[name].append([float(elapsed[1]), int(rss[1])])
-    result = dict(args=args, output_bytes=len(reference[1]), platform=f"{platform.system()} {platform.machine()}",
+            if reference != output:
+                raise RuntimeError(f"transcript mismatch, {name} run {i + 1}")
+            observations[name].append([float(elapsed), rss])
+    result = dict(args=args, output_bytes=len(reference[0]), platform=f"{platform.system()} {platform.machine()}",
                   columns=["wall_s", "maximum_rss_bytes"], **observations)
     if stream is not None:
         result["input_bytes"] = len(stream)

@@ -897,7 +897,7 @@ impl Turn<'_, '_> {
             && std::sync::Arc::ptr_eq(b, &backing)
             && let Some((Some(ds), _)) =
                 crate::values::lazy::peek_two_slices(&backing, prev_row, Some(dpos), None)
-            && let Some(bytes) = crate::values::lazy::slice_str_bytes(ds)
+            && let Some(bytes) = crate::values::lazy::slice_str_bytes(&backing, ds)
         {
             prev_slice = Some((bytes, bytes.is_ascii()));
         }
@@ -965,7 +965,7 @@ impl Turn<'_, '_> {
                 )?;
                 if let Some((Some(ds), _)) =
                     crate::values::lazy::peek_two_slices(&backing, row_index, day_in_pos, None)
-                    && let Some(bytes) = crate::values::lazy::slice_str_bytes(ds)
+                    && let Some(bytes) = crate::values::lazy::slice_str_bytes(&backing, ds)
                 {
                     prev_slice = Some((bytes, bytes.is_ascii()));
                 }
@@ -976,38 +976,28 @@ impl Turn<'_, '_> {
                     .ok_or(Error::InvalidReference)?;
             let fp = match key_slice {
                 None => Some(crate::layout::page::fingerprint(self.values(), Value::Null)?),
-                Some(s) => match s.first().copied() {
-                    Some(0) => Some(crate::layout::page::fingerprint(self.values(), Value::Null)?),
-                    Some(tag @ (1 | 2)) => Some(crate::layout::page::fingerprint(
-                        self.values(),
-                        Value::Bool(tag == 2),
-                    )?),
-                    Some(3) => s.get(1..9).map(|b| {
-                        let bytes: [u8; 8] = b.try_into().unwrap();
-                        crate::layout::page::fingerprint_int(i64::from_le_bytes(bytes))
-                    }),
-                    Some(4) => match s.get(1..9) {
-                        Some(b) => {
-                            let bytes: [u8; 8] = b.try_into().unwrap();
-                            Some(crate::layout::page::fingerprint(
-                                self.values(),
-                                Value::Double(f64::from_le_bytes(bytes)),
-                            )?)
-                        }
-                        None => None,
-                    },
-                    Some(5) => match crate::values::lazy::slice_str_bytes(s) {
-                        Some(b) => {
-                            let text = std::str::from_utf8(b).map_err(|_| Error::InvalidReference)?;
-                            Some(crate::layout::page::fingerprint_str(text))
-                        }
-                        None => None,
-                    },
-                    _ => None,
+                Some(s) => match crate::values::lazy::peek_key_value(&backing, s) {
+                    Some(crate::values::lazy::PeekKey::Null) => {
+                        Some(crate::layout::page::fingerprint(self.values(), Value::Null)?)
+                    }
+                    Some(crate::values::lazy::PeekKey::Bool(flag)) => Some(
+                        crate::layout::page::fingerprint(self.values(), Value::Bool(flag))?,
+                    ),
+                    Some(crate::values::lazy::PeekKey::Int(v)) => {
+                        Some(crate::layout::page::fingerprint_int(v))
+                    }
+                    Some(crate::values::lazy::PeekKey::Double(d)) => Some(
+                        crate::layout::page::fingerprint(self.values(), Value::Double(d))?,
+                    ),
+                    Some(crate::values::lazy::PeekKey::Text(b)) => {
+                        let text = std::str::from_utf8(b).map_err(|_| Error::InvalidReference)?;
+                        Some(crate::layout::page::fingerprint_str(text))
+                    }
+                    None => None,
                 },
             };
             let cur_day = if day_in_pos.is_some() {
-                day_slice.and_then(crate::values::lazy::slice_str_bytes)
+                day_slice.and_then(|s| crate::values::lazy::slice_str_bytes(&backing, s))
             } else {
                 None
             };
@@ -1504,9 +1494,10 @@ impl Session<'_> {
         known: &mut RowFacts,
         edit: Option<Edit>,
     ) -> Result<bool> {
-        let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
-        let (count, items) = (list.count, list.items);
-        let instance = &self.frame.instances[list.instance as usize];
+        let list = self.frame.lists.get_mut(&id).ok_or(Error::InvalidReference)?;
+        let (count, items, list_instance) = (list.count, list.items, list.instance);
+        let pending_touched = list.pending_touched.take();
+        let instance = &self.frame.instances[list_instance as usize];
         let node = *self
             .document
             .tree
@@ -1564,6 +1555,135 @@ impl Session<'_> {
                 && !(known.fixed && sticks)
                 && known.keys.len() + edit.new_end == count as usize + edit.old_end
         });
+        if let (Some(edit), Some(mut touched)) = (edit, pending_touched)
+            && edit.old_end == edit.new_end
+            && known.keys.len() == count as usize
+            && (height.is_none() || known.heights.len() == count as usize)
+        {
+            if edit.is_nothing() || touched.is_empty() {
+                return Ok(false);
+            }
+            if ties.before.is_some() {
+                let extra: Vec<u32> = touched
+                    .iter()
+                    .filter_map(|&i| (i + 1 < count).then_some(i + 1))
+                    .collect();
+                touched.extend(extra);
+                touched.sort_unstable();
+                touched.dedup();
+            }
+            let needs_scope = header_plan.needs_scope
+                || key_plan.needs_scope()
+                || height.is_some_and(FastExpr::needs_scope);
+            let mut scope = if needs_scope {
+                instance
+                    .locals
+                    .slice(&self.frame.locals)
+                    .ok_or(Error::InvalidReference)?
+                    .to_vec()
+            } else {
+                Vec::new()
+            };
+            let mut saved_outer = Vec::new();
+            let mark = self.frame.arena.mark();
+            let mut changed = false;
+            let result = self.with_turn(|turn| {
+                for &index in &touched {
+                    let idx = index as usize;
+                    if idx >= count as usize {
+                        continue;
+                    }
+                    turn.state.reads.clear();
+                    turn.budget.charge(1)?;
+                    let item = if let Value::List(range) = items {
+                        *turn
+                            .values()
+                            .list(range)?
+                            .get(idx)
+                            .ok_or(Error::InvalidReference)?
+                    } else {
+                        Value::Int(i64::from(index))
+                    };
+                    let mut row = RowCursor {
+                        node_locals: node.locals as usize,
+                        index,
+                        item,
+                        scope: &mut scope,
+                        scope_ready: false,
+                        saved_outer: &mut saved_outer,
+                    };
+                    if needs_scope {
+                        row.ensure_scope();
+                    }
+                    let key = if key_uses_item_directly {
+                        item
+                    } else {
+                        turn.eval_fast(key_plan, &mut row)?
+                    };
+                    let fp = if let Value::Int(v) = key {
+                        crate::layout::page::fingerprint_int(v)
+                    } else {
+                        crate::layout::page::fingerprint(turn.values(), key)?
+                    };
+                    if known.keys[idx] != fp {
+                        known.keys[idx] = fp;
+                        changed = true;
+                    }
+                    if let Some(height) = height {
+                        let value = turn.eval_fast(height, &mut row)?;
+                        let h = turn.values().double(value).unwrap_or(0.0);
+                        let h = if (0.0..=i32::MAX as f64).contains(&h) { h } else { 0.0 };
+                        if known.heights[idx] != h {
+                            known.heights[idx] = h;
+                            changed = true;
+                        }
+                    }
+                    if !header_plan.has_headed {
+                        continue;
+                    }
+                    let mut found = Header::default();
+                    turn.run_header_children(
+                        &header_plan,
+                        header_plan.roots.clone(),
+                        &mut row,
+                        &mut found,
+                    )?;
+                    let mut is_sticky = false;
+                    let mut is_section = false;
+                    if let Some(value) = found.sticky.filter(|_| found.sticks) {
+                        let is_fixed = matches!(value, Value::String(id) if turn.values().string(id)? == "fixed");
+                        if is_fixed && !known.fixed {
+                            known.fixed = true;
+                            changed = true;
+                        }
+                        is_sticky = true;
+                        is_section = true;
+                    } else if let Some(value) = found.section
+                        && turn.values().truth(value)?
+                    {
+                        is_section = true;
+                    }
+                    for (list, want) in [(&mut known.sticky, is_sticky), (&mut known.sections, is_section)] {
+                        match (list.binary_search(&idx), want) {
+                            (Ok(_), true) | (Err(_), false) => {}
+                            (Ok(pos), false) => {
+                                list.remove(pos);
+                                changed = true;
+                            }
+                            (Err(pos), true) => {
+                                list.insert(pos, idx);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            });
+            self.frame.arena.rewind(mark);
+            result?;
+            known.linked = facts.linked;
+            return Ok(changed);
+        }
         let rows = match edit {
             Some(edit) if edit.is_nothing() => return Ok(false),
             Some(edit) => edit.start as u32..(edit.new_end as u32 + 1).min(count),

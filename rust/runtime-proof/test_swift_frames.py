@@ -3,7 +3,10 @@ import gzip
 import io
 import multiprocessing
 import os
+import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +50,49 @@ def reuse_in_child(target, report):
 
 
 class SwiftFrames(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "requires a Linux C compiler")
+    def test_linux_key_tracks_the_loaded_loom_shared_object(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            recorder = root / "recorder"
+            bundle = root / "bundle"
+            bundle.mkdir()
+            linked, override = root / "run path", root / "override"
+            linked.mkdir()
+            override.mkdir()
+
+            def compile_library(directory, value):
+                path = directory / "libloom_color.so"
+                subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", path],
+                               input=f"int color(void) {{ return {value}; }}", text=True, check=True)
+                return path
+
+            library = compile_library(linked, 1)
+            subprocess.run(["cc", "-x", "c", "-", "-L", linked, "-lloom_color", "-Wl,-rpath,$ORIGIN/run path",
+                            "-o", recorder], input="int color(void); int main(void) { return color(); }",
+                           text=True, check=True)
+
+            def record(search):
+                env = dict(os.environ, LD_LIBRARY_PATH=search)
+                target = cache_path(root / "cache", [recorder, "pixels", bundle, "1"], env)
+                populate(target, lambda out: out.write(bytes([subprocess.run([recorder], env=env).returncode])))
+                return gzip.decompress(target.read_bytes())
+
+            self.assertEqual(record(""), b"\x01")
+            compile_library(linked, 2)
+            self.assertEqual(record(""), b"\x02")
+            self.assertEqual(record(str(override)), b"\x02")
+            compile_library(override, 3)
+            self.assertEqual(record(str(override)), b"\x03")
+            replacement = compile_library(root, 4)
+            library.unlink()
+            library.symlink_to(replacement)
+            self.assertEqual(record(""), b"\x04")
+            library.unlink()
+            with self.assertRaises((OSError, ValueError)):
+                record("")
+            self.assertEqual(record(str(override)), b"\x03")
+
     def test_partial_or_failed_capture_is_never_published(self):
         stream = struct.pack("<4sIIII", b"LPX1", 0, 1, 1, 1) + b"rgba"
         with tempfile.TemporaryDirectory() as folder:

@@ -7,7 +7,7 @@ use super::{
     widgets::{Kind, SegmentSelection, Slider, ToggleWrite, toggle_write},
 };
 use crate::{
-    model::{ActionId, SlotId, Value},
+    model::{ActionId, SlotId, Trust, Value},
     session::{EvaluatedProperty, Event, Input, Session},
     values::{Error, Result},
 };
@@ -550,6 +550,27 @@ impl Actions {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn dispatch_accessibility(
+        &mut self,
+        session: &mut Session<'_>,
+        targets: &[Target],
+        change: Change,
+        tap: Tap,
+    ) -> Result<bool> {
+        const ON_ACCESSIBILITY_PRESS: u16 = 223;
+        if let Change::Activate { instance, .. } = change
+            && session.trust() == Trust::App
+            && action(properties(session, instance)?, ON_ACCESSIBILITY_PRESS).is_some()
+        {
+            session.step(&[Event::Activate {
+                instance,
+                property: ON_ACCESSIBILITY_PRESS,
+            }])?;
+            return Ok(true);
+        }
+        self.dispatch(session, targets, &[change], |_, _, _| tap)
     }
 
     pub fn dispatch(

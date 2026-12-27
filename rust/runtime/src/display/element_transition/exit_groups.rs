@@ -190,7 +190,7 @@ pub struct ExitGroups {
     pending: Vec<(usize, usize, Host, Host)>,
     chain: Vec<u32>,
     open: Vec<(u32, Option<usize>)>,
-    trails: Vec<Followers>,
+    trails: Vec<(Option<u32>, Followers)>,
     taken: Vec<(u64, u32)>,
     taken_parts: Vec<(u64, u32, Option<u32>)>,
     screen: Option<(InstanceId, Size, Grid)>,
@@ -340,6 +340,15 @@ impl PageLayout {
             e = self.layout.tree.n(e).parent;
         }
         None
+    }
+
+    pub fn nested_entrance(&self, element: u32) -> Option<&loom_motion::element_transition::Moving> {
+        let moving = self.entrances.active.get(&element)?;
+        if moving.travels() || moving.pose(self.entrances.time).opacity != 0. {
+            return None;
+        }
+        let parent = self.layout.tree.n(element).parent;
+        self.exit_owner(parent, None).map(|_| moving)
     }
 
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
@@ -648,7 +657,7 @@ impl ExitGroups {
                             before: None,
                             scope: None,
                         });
-                        self.trails.push(active.followers.clone());
+                        self.trails.push((entry.parent.map(|(owner, _)| owner), active.followers.clone()));
                     }
                 },
             ) && gone
@@ -784,9 +793,12 @@ impl ExitGroups {
         if !self.samples.is_empty() {
             self.places.sort_by_key(|place| place.start);
             self.places_sorted = true;
-            for (sample, trail) in self.samples.iter_mut().zip(&self.trails).filter(|(sample, _)| !sample.sinks) {
+            for (sample, (parent, trail)) in self.samples.iter_mut().zip(&self.trails).filter(|(sample, _)| !sample.sinks) {
                 let place = trail.iter().find_map(|&(element, id)| {
                     self.places.iter().find(|place| place.host == sample.host && place.element == element && place.id == id)
+                }).map(|next| match parent {
+                    Some(owner) if *owner != next.parent => sibling_start(page, &self.places, *owner, next),
+                    _ => next,
                 });
                 (sample.before, sample.scope) = place.map(|place| (place.start, place.scope)).unzip();
             }
@@ -894,6 +906,30 @@ fn only_shifts(steps: &[Command]) -> bool {
     let [Command { step: Step::Group { effect: Effect::Transform(by), .. }, element, .. }, next, ..] = steps else { return false };
     let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_), .. });
     (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) && (next.element != *element || !dresses)
+}
+
+fn sibling_start<'a>(page: &PageLayout, places: &'a [Place], parent: u32, next: &'a Place) -> &'a Place {
+    let mut sibling = next.element;
+    while let Some(outer) = page.layout.tree.host(sibling) {
+        if outer == parent || page.is_inside(parent, outer) {
+            break;
+        }
+        sibling = outer;
+    }
+    if sibling == next.element {
+        return next;
+    }
+    let at = places.partition_point(|place| place.start < next.start);
+    let mut first = next;
+    for place in places[..at].iter().rev() {
+        if place.scope != next.scope || place.host != next.host
+            || (place.element != sibling && !page.is_inside(place.element, sibling))
+        {
+            break;
+        }
+        first = place;
+    }
+    first
 }
 
 fn followers(places: &[Place], source: &Source) -> Followers {

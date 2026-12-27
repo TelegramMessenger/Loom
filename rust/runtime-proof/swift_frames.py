@@ -1,8 +1,8 @@
 import errno
-import functools
 import gzip
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -66,8 +66,28 @@ def digest(folder):
     return result.digest()
 
 
-@functools.cache
-def linked_libraries(executable, search):
+def linked_libraries(executable, env):
+    if sys.platform.startswith("linux"):
+        with executable.open("rb") as source:
+            if source.read(4) != b"\x7fELF":
+                return ()
+        ldd = shutil.which("ldd", path=os.defpath)
+        if not ldd:
+            raise FileNotFoundError("ldd is required to cache a Linux ELF recorder")
+        listing = subprocess.run([ldd, executable.resolve()], capture_output=True, text=True, env=dict(env, LC_ALL="C"))
+        if listing.returncode:
+            if listing.stderr.strip() == "not a dynamic executable":
+                return ()
+            raise ValueError(f"cannot resolve recorder libraries: {listing.stderr.strip()}")
+        paths = []
+        for line in listing.stdout.splitlines():
+            entry = line.strip().rsplit(" (0x", 1)[0]
+            name, _, resolved = entry.partition(" => ")
+            if resolved == "not found":
+                raise FileNotFoundError(f"missing recorder library: {name}")
+            if "loom" in Path(name).name.lower():
+                paths.append(Path(resolved or name))
+        return tuple(paths)
     if sys.platform != "darwin":
         return ()
     listing = subprocess.run(["otool", "-L", executable], capture_output=True, text=True, check=False)
@@ -77,15 +97,15 @@ def linked_libraries(executable, search):
         if "loom" not in name.lower():
             continue
         lib = Path(name.replace("@executable_path", str(executable.parent)))
-        candidates = [Path(directory) / lib.name for directory in search.split(os.pathsep) if directory]
+        candidates = [Path(directory) / lib.name for directory in env.get("DYLD_LIBRARY_PATH", "").split(os.pathsep) if directory]
         paths.append(next((file for file in candidates if file.is_file()), lib))
     return tuple(paths)
 
 
-def cache_path(root, command, env):
+def cache_path(root, command, env, libraries=None):
     swift, _, bundle, scale = command
     key = hashlib.sha256(b"LPX1-SLT1-v1")
-    for file in (swift, *linked_libraries(swift, env.get("DYLD_LIBRARY_PATH", ""))):
+    for file in (swift, *(libraries() if libraries is not None else linked_libraries(swift, env))):
         key.update(fingerprint(file))
     key.update(digest(bundle))
     key.update(scale.encode())
