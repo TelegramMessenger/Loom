@@ -101,13 +101,22 @@ public enum LoomKeyNames {
     public static func label(_ text: String) -> String {
         #if os(macOS) || os(iOS)
         return text
+        #elseif os(Android)
+        return touchLabel(text)
         #else
         return controlLabel(text)
         #endif
     }
 
+    private static func isKey(_ symbol: Unicode.Scalar) -> Bool { (0x2190...0x23FF).contains(symbol.value) }
+
+    static func touchLabel(_ text: String) -> String {
+        guard text.hasSuffix(")") || text.hasSuffix("）"), let hint = text.lastIndex(where: { "(（".contains($0) }), text[hint...].unicodeScalars.contains(where: isKey) else { return controlLabel(text) }
+        return String(text[..<hint].reversed().drop(while: \.isWhitespace).reversed())
+    }
+
     static func controlLabel(_ text: String) -> String {
-        guard text.unicodeScalars.contains(where: { (0x2190...0x23FF).contains($0.value) }) else { return text }
+        guard text.unicodeScalars.contains(where: isKey) else { return text }
         let modifiers: [(symbols: String, name: String)] = [("⌘⌃", "Ctrl"), ("⌥", "Alt"), ("⇧", "Shift")]
         let keys: [Character: String] = ["↩": "Enter", "⌤": "Enter", "⌫": "Backspace", "⌦": "Delete", "⎋": "Esc", "⇥": "Tab", "⎵": "Space", "⇪": "Caps Lock", "⇞": "Page Up", "⇟": "Page Down", "↖": "Home", "↘": "End"]
         var label = "", rest = Substring(text)
