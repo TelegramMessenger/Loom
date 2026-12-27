@@ -298,6 +298,14 @@ fn a_page_tells_when_an_element_fills_the_screen() {
 }
 
 #[test]
+fn a_page_loads_its_sounds_and_films() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/second");
+    let loads = "for (const kind of ['audio', 'video']) await new Promise(done => Object.assign(document.createElement(kind), { onloadstart: done, src: 'data:,' })); return true";
+    assert_eq!(engine.call(loads, json!({}), false)["value"], true);
+}
+
+#[test]
 fn dialogs_and_windows_are_asked_for() {
     let mut engine = Engine::start(json!({}));
     engine.load("app://site/second");
