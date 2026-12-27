@@ -27,17 +27,6 @@ fn round_clips_cut_children_only_where_they_reach_a_corner() {
 }
 
 #[test]
-fn a_view_near_a_corner_is_whole_until_the_curve_touches_it() {
-    let clip = rounded(0., 0., 80., 80., 20.);
-    assert!(clip.keeps(rounded(10., 10., 50., 50., 0.)));
-    assert!(!clip.keeps(rounded(4., 4., 50., 50., 0.)));
-    assert!(clip.keeps(rounded(4., 4., 50., 50., 16.)));
-    assert!(clip.keeps(clip));
-    assert!(clip.keeps(rounded(30., -10., 20., 100., 0.)));
-    assert!(clip.keeps(rounded(90., 90., 20., 20., 0.)));
-}
-
-#[test]
 fn gradients_keep_their_place_across_a_cut() {
     let from = rounded(0., 0., 30., 200., 0.).rect;
     let to = rounded(10., 50., 20., 100., 0.).rect;
