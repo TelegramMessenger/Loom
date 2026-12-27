@@ -5310,7 +5310,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         state code = "+49"
         state number = "151"
         HStack {
-            TextField(text: $code).frame(width: 90, height: 30).id("code")
+            HStack { TextField("Old").hidden(true); TextField(text: $code).frame(width: 90, height: 30).id("code") }.id("contact")
             TextField(text: $number).frame(width: 90, height: 30).id("number")
             TextField(text: $code).frame(width: 10, height: 30).disabled(true).id("off")
         }
@@ -5328,6 +5328,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(view.focusField(id: "number", selectAll: true))
         XCTAssertEqual(type("7"), ["+38", "7"])
         XCTAssertFalse(view.focusField(id: "off", selectAll: true))
+        XCTAssertTrue(view.focusField(id: "contact") && view.focusedFieldId == "code")
     }
 
     func testAnActionKnowsTheElementThatWasClicked() throws {

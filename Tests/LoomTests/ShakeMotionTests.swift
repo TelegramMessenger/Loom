@@ -3,10 +3,6 @@ import LoomCore
 import XCTest
 
 final class ShakeMotionTests: XCTestCase {
-    private func root(_ source: String) throws -> Element {
-        try LoomTests.root(source, trust: .app)
-    }
-
     func testAShakeSwingsFourTimesAndEndsInPlace() {
         XCTAssertEqual(LoomShakeMotion.duration, 0.32, accuracy: 1e-9)
         let frames = LoomShakeMotion.keyframes
@@ -25,7 +21,7 @@ final class ShakeMotionTests: XCTestCase {
     }
 
     func testShakePlanFollowsOneRuleAcrossInputsContainersAndSecrets() throws {
-        let root = try root("""
+        let root = try LoomTests.root("""
         state text = ""
         state code = ""
         VStack {
@@ -37,10 +33,10 @@ final class ShakeMotionTests: XCTestCase {
             CodeField(count: 4).secretField("auth.code")
             TimePicker(value: ["hours": 1, "minutes": 2]).id("time")
             KeyEntry(text: "", selection: [0, 0]).id("shortcut")
-            Rect().id("shared")
+            Pager(selection: 1) { HStack { TextField("Off"); CodeField(count: 4).secretField("shared") }; Rect() }.id("shared")
             TextField("other").secretField("shared")
         }
-        """)
+        """, trust: .app)
         let box = try XCTUnwrap(LoomInputLookup.element(id: "box", in: root))
         let row = try XCTUnwrap(LoomInputLookup.element(id: "row", in: root))
         let wrapped = try XCTUnwrap(LoomInputLookup.element(id: "wrapped", in: root))
@@ -81,7 +77,7 @@ final class ShakeMotionTests: XCTestCase {
     }
 
     func testWholePlanTargetsOnlyTheElementWithId() throws {
-        let root = try root("""
+        let root = try LoomTests.root("""
         state text = ""
         VStack {
             HStack { TextField("secret").secretField("card") }.id("card")
@@ -89,7 +85,7 @@ final class ShakeMotionTests: XCTestCase {
             TextField("onlySecret").secretField("onlySecret")
             KeyEntry(text: "", selection: [0, 0]).id("shortcut")
         }
-        """)
+        """, trust: .app)
         let card = try XCTUnwrap(LoomInputLookup.element(id: "card", in: root))
         let direct = try XCTUnwrap(LoomInputLookup.element(id: "direct", in: root))
         let shortcut = try XCTUnwrap(LoomInputLookup.element(id: "shortcut", in: root))

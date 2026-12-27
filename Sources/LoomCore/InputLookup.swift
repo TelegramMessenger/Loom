@@ -19,10 +19,16 @@ public enum LoomInputLookup {
     }
 
     public static func input(at e: Element) -> Element? {
-        if isInput(e) { return e }
-        var found: Element?
-        e.forEachDescendant { if found == nil, $0.kind == .textField || $0.kind == .searchField { found = $0 } }
-        return found
+        isInput(e) ? e : selectedInput(in: e) { $0.kind == .textField || $0.kind == .searchField }
+    }
+
+    static func selectedInput(in root: Element, matching matches: (Element) -> Bool) -> Element? {
+        for child in root.children {
+            if matches(child), isInput(child), LoomFocusTraversal.isSelected(child),
+               child.nearest(where: { $0.style.hidden }) == nil { return child }
+            if !child.children.isEmpty, let found = selectedInput(in: child, matching: matches) { return found }
+        }
+        return nil
     }
 
     public static func first<Target>(in e: Element, open: (Element) -> Target?) -> Target? {

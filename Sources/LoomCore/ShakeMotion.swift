@@ -30,8 +30,9 @@ public enum LoomShakeMotion {
 
     public static func plan(id: String, in root: Element, silent: Bool = false) -> LoomShakeAction {
         let found = LoomInputLookup.element(id: id, in: root)
-        let input = found.flatMap { LoomInputLookup.input(at: $0) ?? LoomInputLookup.secretField(named: id, in: $0) }
-            ?? (found == nil ? LoomInputLookup.secretField(named: id, in: root) : nil)
+        let input = found.flatMap { group in
+            LoomInputLookup.input(at: group) ?? LoomInputLookup.selectedInput(in: group) { !id.isEmpty && $0.style.secretField == id }
+        } ?? (found == nil ? LoomInputLookup.secretField(named: id, in: root) : nil)
         guard let input else {
             if let found { return .element(found, beep: !silent) }
             return silent ? .none : .beep
