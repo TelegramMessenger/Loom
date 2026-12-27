@@ -311,8 +311,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         if let hosts {
             let size = screen.test.size(for: document)
             var positions: [String: Int] = [:]
-            let calls = screen.test.recorded(since: 0, event: 0).calls.map { name, args, answer -> Value in
-                let kind = registry.functions(named: name).first?.kind.name ?? ""
+            let calls = screen.test.recordedCalls.map { name, args, answer, kind -> Value in
                 var reply = answer
                 if scenario.libraries[name] != nil, case let .record(fields) = answer,
                    !Set(fields.keys).isDisjoint(with: ["value", "publish", "reply", "replies"]) {

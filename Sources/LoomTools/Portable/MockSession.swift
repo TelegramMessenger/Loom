@@ -6,11 +6,7 @@ public final class LoomMockSession {
     @_spi(LoomDesktop) public var delivery: ((Double, @escaping () -> Void) -> () -> Void)?
     @_spi(LoomDesktop) public var missing: ((String) -> Void)?
 
-    struct Call {
-        let name: String
-        let arguments: [Value]
-        var answer: Value?
-    }
+    @_spi(LoomDesktop) public typealias Call = (name: String, arguments: [Value], answer: Value?, kind: String)
 
     private struct Delivery {
         let due: Double
@@ -59,20 +55,21 @@ public final class LoomMockSession {
             let missing = registry.isUnimplemented(name)
             let isClock = name.hasPrefix("time.") || name == "motion.reduced"
             for function in registry.functions(named: name) {
-                switch function.kind {
+                let kind = function.kind
+                switch kind {
                 case .pure where scripted != nil || missing:
                     libraries.implement(name) { [weak self] arguments in
-                        self?.response(name, arguments, scripted)?.value ?? .null
+                        self?.response(name, kind, arguments, scripted)?.value ?? .null
                     }
                 case .pure where recordCalls:
                     libraries.implement(name) { [weak self] arguments in
                         let result = registry.callPure(name, arguments)
-                        self?.record(name, arguments, answer: result)
+                        self?.record(name, kind, arguments, answer: result)
                         return result
                     }
                 case .action where scripted != nil || missing:
                     libraries.implementAction(name) { [weak self] arguments, call in
-                        guard let self, let response = self.response(name, arguments, scripted) else { return }
+                        guard let self, let response = self.response(name, kind, arguments, scripted) else { return }
                         for reply in response.replies {
                             guard let handler = reply["handler"]?.asString, !handler.isEmpty,
                                   let delay = self.delay(reply["delayMs"], name) else {
@@ -85,13 +82,13 @@ public final class LoomMockSession {
                     }
                 case .action where recordCalls:
                     libraries.implementAction(name) { [weak self] arguments, call in
-                        self?.record(name, arguments)
+                        self?.record(name, kind, arguments)
                         registry.callAction(name, arguments, call)
                     }
                 case .source where scripted != nil || missing || (delivery == nil && isClock):
                     libraries.implementSource(name) { [weak self] arguments, _, emit in
                         let subscription = Subscription()
-                        guard let self, let response = self.response(name, arguments, scripted) else { return {} }
+                        guard let self, let response = self.response(name, kind, arguments, scripted) else { return {} }
                         if let value = response.value { emit(value) }
                         for publication in response.publications {
                             guard let value = publication["value"], let delay = self.delay(publication["delayMs"], name) else {
@@ -105,7 +102,7 @@ public final class LoomMockSession {
                 case .async where delivery == nil && scripted == nil && name == "time.sleep":
                     libraries.implementAsync(name) { [weak self] arguments, call in
                         guard let self else { return }
-                        self.record(name, arguments)
+                        self.record(name, kind, arguments)
                         let milliseconds = arguments.first?.asDouble ?? 0
                         guard milliseconds.isFinite && milliseconds > 0 else { return call.reply(.bool(true)) }
                         self.schedule(min(3_600_000, milliseconds)) { call.reply(.bool(true)) }
@@ -113,7 +110,7 @@ public final class LoomMockSession {
                 case .async where scripted != nil || missing:
                     libraries.implementAsync(name) { [weak self] arguments, call in
                         guard let self else { return }
-                        let response = self.response(name, arguments, scripted)
+                        let response = self.response(name, kind, arguments, scripted)
                         self.schedule(self.delay(response?.delay, name) ?? 0) {
                             if let failure = response?.failure { call.fail(failure) } else { call.reply(response?.value ?? .null) }
                         }
@@ -134,13 +131,13 @@ public final class LoomMockSession {
         var publications: [[String: Value]] = []
     }
 
-    private func record(_ name: String, _ arguments: [Value], answer: Value? = nil) {
-        if recordCalls { calls.append(Call(name: name, arguments: arguments, answer: answer)) }
+    private func record(_ name: String, _ kind: LoomFunction.Kind, _ arguments: [Value], answer: Value? = nil) {
+        if recordCalls { calls.append((name, arguments, answer, kind.name)) }
     }
 
-    private func response(_ name: String, _ arguments: [Value], _ script: Value?) -> Response? {
+    private func response(_ name: String, _ kind: LoomFunction.Kind, _ arguments: [Value], _ script: Value?) -> Response? {
         var selected = script
-        defer { record(name, arguments, answer: selected) }
+        defer { record(name, kind, arguments, answer: selected) }
         guard var value = script else { missing?(name); return nil }
         if case let .record(record) = value, let sequence = record["sequence"] {
             let index = cursors[name, default: 0]

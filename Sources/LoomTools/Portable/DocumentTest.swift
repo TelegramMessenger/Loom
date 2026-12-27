@@ -33,6 +33,8 @@ import LoomCompiler
         try scenario.validate(document: document, registry: registry)
     }
 
+    @_spi(LoomDesktop) public var recordedCalls: [LoomMockSession.Call] { mocks.calls }
+
     @_spi(LoomDesktop) public func recorded(since call: Int, event: Int) -> (calls: [(String, [Value], Value?)], events: [(String, [Value], Value?)]) {
         (mocks.calls.dropFirst(call).map { ($0.name, $0.arguments, $0.answer) }, events.dropFirst(event).map { ($0.name, $0.arguments, $0.answer) })
     }
@@ -107,7 +109,7 @@ import LoomCompiler
     }
 
     public func record(_ event: String, _ arguments: [Value]) {
-        events.append(.init(name: event, arguments: arguments))
+        events.append((event, arguments, nil, "event"))
     }
 }
 

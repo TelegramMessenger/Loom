@@ -496,7 +496,7 @@ fn milliseconds(value: Input<'_>) -> f64 {
 
 #[derive(Default)]
 struct Host<'a> {
-    calls: BTreeMap<&'a str, std::collections::VecDeque<Call<'a>>>,
+    calls: BTreeMap<&'a str, BTreeMap<&'a str, std::collections::VecDeque<Call<'a>>>>,
     pending: Vec<(f64, Event<'a>)>,
     now: f64,
 }
@@ -514,10 +514,10 @@ impl<'a> Host<'a> {
 
     fn collect_from(&mut self, session: &Session<'_>, reader: &Reader<'a>, start: usize) -> Result<()> {
         for effect in &session.effects()[start..] {
-            let (function, args) = match effect {
-                Effect::Subscribe { function, args, .. }
-                | Effect::Await { function, args, .. }
-                | Effect::Action { function, args } => (*function, args),
+            let (function, args, kind) = match effect {
+                Effect::Subscribe { function, args, .. } => (*function, args, "source"),
+                Effect::Await { function, args, .. } => (*function, args, "async"),
+                Effect::Action { function, args } => (*function, args, "action"),
                 _ => continue,
             };
             let name = session
@@ -525,7 +525,10 @@ impl<'a> Host<'a> {
                 .constants
                 .string(session.document().functions[function as usize])
                 .ok_or("host name")?;
-            let Some(call) = self.calls.get_mut(name).and_then(|queue| queue.pop_front()) else {
+            let Some(call) = self.calls.get_mut(kind)
+                .and_then(|calls| calls.get_mut(name))
+                .and_then(|queue| queue.pop_front())
+            else {
                 return Err(format!("unrecorded host call {name}"));
             };
             let Item::List(ids) = &reader.nodes[call.args].item else {
@@ -745,7 +748,7 @@ impl Report {
                 let Input::List(
                     [
                         Input::Text(name),
-                        Input::Text(kind),
+                        Input::Text(kind_name),
                         Input::List(args),
                         Input::Bool(present),
                         value,
@@ -755,14 +758,14 @@ impl Report {
                 else {
                     return Err("invalid host call".into());
                 };
-                let kind = match *kind {
+                let kind = match *kind_name {
                     "pure" => Kind::Pure,
                     "source" => Kind::Source,
                     "action" => Kind::Action,
                     "async" => Kind::Async,
                     _ => continue,
                 };
-                let (_, replies) = answers.entry(*name).or_insert((kind, Vec::new()));
+                let (_, replies) = answers.entry((*name, *kind_name)).or_insert((kind, Vec::new()));
                 if kind == Kind::Source {
                     sources.0.get_mut().map_err(|_| "source host unavailable")?
                         .entry(*name).or_default().push_back(present.then_some(*value));
@@ -771,7 +774,8 @@ impl Report {
                     let Item::List(call) = &nodes[id].item else {
                         unreachable!()
                     };
-                    host.calls.entry(*name).or_default().push_back(Call {
+                    let calls = host.calls.entry(*kind_name).or_default();
+                    calls.entry(*name).or_default().push_back(Call {
                         args: call[2],
                         answer: present.then_some(*value),
                         raw: tail.first().copied().unwrap_or(Input::Null),
@@ -797,7 +801,7 @@ impl Report {
             }
             let bindings: Vec<_> = answers
                 .iter()
-                .map(|(&name, (kind, replies))| Binding {
+                .map(|(&(name, _), (kind, replies))| Binding {
                     name,
                     kind: *kind,
                     access: Trust::App,
