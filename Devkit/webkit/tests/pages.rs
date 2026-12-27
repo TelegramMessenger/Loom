@@ -3,14 +3,14 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, Permissions},
     io::{Read, Write},
-    net::TcpListener,
+    net::{Shutdown, TcpListener},
     os::{
         fd::OwnedFd,
         unix::{fs::PermissionsExt, net::UnixStream},
     },
     process::{Child, Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct Engine {
@@ -199,9 +199,26 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        let _ = self.stream.shutdown(Shutdown::Both);
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn an_open_page_exits_when_the_host_disconnects() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/first");
+    engine.stream.shutdown(Shutdown::Both).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Some(status) = engine.child.try_wait().unwrap() {
+            assert!(status.success(), "{status}");
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = engine.child.kill();
+    panic!("помощник не завершился после разрыва сокета");
 }
 
 #[test]

@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     rc::Rc,
+    sync::mpsc::{self, TryRecvError},
     thread,
     time::{Duration, Instant},
 };
@@ -106,35 +107,41 @@ pub fn run() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let pages = RefCell::new(Pages::default());
-    let (send, receive) = async_channel();
+    let (send, receive) = mpsc::channel();
+    let context = glib::MainContext::default();
+    let reader_context = context.clone();
     thread::spawn(move || {
         while let Ok(command) = wire::read(&mut stream) {
             if send.send(command).is_err() {
-                break;
+                return;
             }
-            glib::MainContext::default().wakeup();
+            reader_context.wakeup();
         }
-        std::process::exit(0);
+        drop(send);
+        reader_context.wakeup();
     });
     host.tell(&json!({"event": "ready"}));
-    let context = glib::MainContext::default();
     loop {
         context.iteration(true);
-        while let Ok(command) = receive.try_recv() {
-            perform(&command, &pages, &host);
+        loop {
+            match receive.try_recv() {
+                Ok(command) => {
+                    if perform(&command, &pages, &host) == ControlFlow::Break {
+                        return ExitCode::SUCCESS;
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return ExitCode::SUCCESS,
+            }
         }
     }
-}
-
-fn async_channel() -> (std::sync::mpsc::Sender<Value>, std::sync::mpsc::Receiver<Value>) {
-    std::sync::mpsc::channel()
 }
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or("")
 }
 
-fn perform(command: &Value, pages: &RefCell<Pages>, host: &Host) {
+fn perform(command: &Value, pages: &RefCell<Pages>, host: &Host) -> ControlFlow {
     let id = command["page"].as_u64().unwrap_or(0) as u32;
     match text(command, "do") {
         "open" => {
@@ -147,7 +154,7 @@ fn perform(command: &Value, pages: &RefCell<Pages>, host: &Host) {
                 page.end();
             }
         }
-        "quit" => std::process::exit(0),
+        "quit" => return ControlFlow::Break,
         "clear" => clear(&store(text(command, "folder"), "shared", &mut pages.borrow_mut())),
         _ => {
             let page = pages.borrow().open.get(&id).cloned();
@@ -156,6 +163,7 @@ fn perform(command: &Value, pages: &RefCell<Pages>, host: &Host) {
             }
         }
     }
+    ControlFlow::Continue
 }
 
 fn clear(store: &WebsiteDataManager) {

@@ -1,6 +1,7 @@
 use serde_json::Value;
 use std::{
     io::{self, Read, Write},
+    net::Shutdown,
     os::{fd::AsFd, unix::net::UnixStream},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -24,7 +25,7 @@ impl Host {
         let mut stream = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let sent = stream.write_all(&length.to_le_bytes()).and_then(|()| stream.write_all(&[kind])).and_then(|()| parts.iter().try_for_each(|part| stream.write_all(part)));
         if sent.is_err() {
-            std::process::exit(0);
+            let _ = stream.shutdown(Shutdown::Both);
         }
     }
 
