@@ -155,6 +155,7 @@ pub fn check_snapshot(snapshot: &Snapshot<'_, '_>) -> Result<(), String> {
                         && ok_rgba(color)
                 }
                 Step::Dust { frame, opacity, .. } => ok_frame(frame) && ok_f64(opacity),
+                Step::Letters { frame, color, .. } => ok_frame(frame) && ok_rgba(color),
                 Step::Control { frame, .. } => ok_frame(frame),
                 Step::Group { effect, .. } => match effect {
                     Effect::Transform(a) => {
