@@ -23,9 +23,15 @@ def projected_op(bundle, outcome, scale):
     y = (outcome["y"] + 0.5) / scale
     with gzip.open(source, "rb") as stream:
         for _ in range(outcome["step"] * 2 + 1):
-            length, = struct.unpack("<I", stream.read(4))
+            header = stream.read(4)
+            if len(header) != 4:
+                return None
+            length, = struct.unpack("<I", header)
             stream.seek(length, 1)
-        length, = struct.unpack("<I", stream.read(4))
+        header = stream.read(4)
+        if len(header) != 4:
+            return None
+        length, = struct.unpack("<I", header)
         if length > 64 << 20:
             return None
         transcript = stream.read(length)
@@ -40,6 +46,17 @@ def projected_op(bundle, outcome, scale):
             if left <= x < left + width and top_edge <= y < top_edge + height:
                 top = match[1].decode()
     return top
+
+
+def picture_kind(name):
+    prefix, separator, _ = name.partition(":")
+    if name.startswith("placement:"):
+        return "picture placement"
+    if separator and prefix in ("theme", "peer", "photo", "emoji", "avatar", "sf", "lottie"):
+        return f"named picture ({prefix}:)"
+    if name.startswith("icon."):
+        return "named picture (icon.)"
+    return "named picture"
 
 
 def cause(outcome, bundle, scale):
@@ -62,22 +79,14 @@ def cause(outcome, bundle, scale):
             key = int(prop[1])
             kind = f"missing display property {property_names().get(key, key)}"
         if kind.startswith("picture "):
-            name = kind.removeprefix("picture ").removesuffix(": Resource")
-            prefix, separator, _ = name.partition(":")
-            if name.startswith("placement:"):
-                kind = "picture placement"
-            elif separator and prefix in ("theme", "peer", "photo"):
-                kind = f"named picture ({prefix}:)"
-            elif name.startswith("icon."):
-                kind = "named picture (icon.)"
-            else:
-                kind = "named picture"
+            kind = picture_kind(kind.removeprefix("picture ").removesuffix(": Resource"))
         if kind.startswith("hosted slot "):
             kind = "hosted slot"
         return int(match[1]), kind
     diagnostic = message.split("Error: ")[-1].strip('"')
     if diagnostic.startswith("Rust emitted no frame") or diagnostic.startswith("incomplete Rust pixel stream"):
-        diagnostic = "Rust capture without a complete frame"
+        picture = re.search(r'missing picture "([^"\n]+)"', message)
+        diagnostic = picture_kind(picture[1]) if picture else "Rust capture without a complete frame"
     checkpoint = re.search(r"at (?:checkpoint|step) (\d+)", message)
     return int(checkpoint[1]) if checkpoint else 0, diagnostic
 
@@ -92,6 +101,8 @@ def first_cause(row, bundle):
         if "1" not in row or visible(row):
             return None
         return "uniform frames"
+    if row.get("firstCause"):
+        return row["firstCause"]
     issues = [cause(row[s], bundle, int(s)) for s in ("1", "2")
               if s in row and row[s]["status"] != "equal"]
     label = min(issues, key=lambda issue: issue[0])[1] if issues else row["error"]

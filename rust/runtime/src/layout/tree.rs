@@ -522,7 +522,11 @@ impl Tree {
         self.lists.store(&mut span, children);
         self.m(e).kids = span;
         for &child in children {
-            self.m(child).parent = e;
+            let node = self.m(child);
+            if node.parent != e {
+                node.bits &= !bit::REACHED;
+                node.parent = e;
+            }
         }
         self.forget_laid(e);
         self.forget_reach(e);
@@ -541,6 +545,13 @@ impl Tree {
         if self.n(e).frame != frame {
             self.m(e).frame = frame;
             self.forget_reach(e);
+        }
+    }
+
+    pub fn choose(&mut self, fits: u32, choice: u16) {
+        if self.n(fits).choice != choice {
+            self.m(fits).choice = choice;
+            self.forget_reach(fits);
         }
     }
 

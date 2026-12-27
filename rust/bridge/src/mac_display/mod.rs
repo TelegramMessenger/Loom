@@ -2,6 +2,7 @@ mod border;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
 use loom_runtime::display::{AlphaFilter, Effect, Mixing, Op, Scene, Shell, Step};
+use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
 use std::{collections::HashMap, sync::Mutex};
@@ -216,6 +217,7 @@ impl Presenter {
         let mut groups = vec![(scene.commands.len(), 0usize)];
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
+        let mut clip_fill = None;
         let page = PagePaint::new(s.session);
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
@@ -335,7 +337,37 @@ impl Presenter {
                     node.pixels = Some(image.clone());
                 }
                 Step::Fill { shell, color } => {
+                    if item.kind == Kind::TextField as u8
+                        && color == s.layout.theme.token("surface")
+                        && shell.radii == [6.; 4]
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Control { kind: Kind::TextField, frame } if frame == shell.frame)
+                        })
+                    {
+                        continue;
+                    }
                     style.kind = 1;
+                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) {
+                        let props = item.properties.slice(s.session.properties())?;
+                        let last = |key| {
+                            props.iter().rev().find(|p| p.action.is_none() && p.key == key)
+                                .map_or(Value::Null, |p| p.value)
+                        };
+                        let press = s.session.values().double(last(81));
+                        if s.session.values().truth(last(150)).ok()?
+                            || press.is_some_and(|v| v.is_finite() && v != 1.)
+                        {
+                            style.kind = 28;
+                        }
+                    }
+                    if scene.commands.get(i + 1).is_some_and(|next| {
+                        next.instance == cmd.instance
+                            && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
+                    }) {
+                        clip_fill = Some((i + 1, color, style.kind == 28));
+                        continue;
+                    }
                     style.shell(shell);
                     style.color = color;
                 }
@@ -369,6 +401,14 @@ impl Presenter {
                         Effect::Clip(shell) => {
                             style.kind = 4;
                             style.shell(shell);
+                            if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
+                                style.flags |= 2 | u32::from(hard) << 2;
+                                style.color = color;
+                            }
+                        }
+                        Effect::Composite(_) => {
+                            style.kind = 5;
+                            style.args[0] = 1.;
                         }
                         Effect::Opacity(a) => {
                             style.kind = 5;
@@ -682,13 +722,18 @@ impl Presenter {
                         }
                     }
                 }
-                step => {
-                    let kind = match step {
-                        Step::Pattern { .. } => "wallpaper pattern",
-                        Step::Shader { .. } => "shader",
-                        _ => "drawing command",
-                    };
-                    self.reason = format!("Unsupported {kind} at element {}", cmd.element);
+                Step::Shader { shell, shader } => {
+                    let program = scene.shaders.get(shader as usize)?;
+                    style.kind = 29;
+                    style.shell(shell);
+                    style.args[5] = scale;
+                    node.resource = s.resources;
+                    node.name = program.name.to_string();
+                    node.operands.push(f64::from(program.seconds));
+                    node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
+                }
+                Step::Pattern { .. } => {
+                    self.reason = format!("Unsupported wallpaper pattern at element {}", cmd.element);
                     return None;
                 }
             }

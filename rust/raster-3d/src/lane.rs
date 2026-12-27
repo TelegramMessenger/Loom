@@ -100,7 +100,7 @@ impl Pass<'_> {
         if let Some(paint) = t.even {
             return paint;
         }
-        self.shade(t, x, y, info)
+        self.shade(id as usize - 1, t, x, y, info)
     }
 
     #[inline]
@@ -328,6 +328,7 @@ impl Lane {
                 self.cover(t, id + 1, width, top, bottom);
             }
         }
+        frame.prime_shaders(&self.owner[..rows.len()], top);
         if !overlays.is_empty() || cards {
             self.blend(frame, top, bottom, overlays, rows);
             return;

@@ -9,7 +9,7 @@ from replay import prepare
 
 
 def sample_state(source):
-    if not re.search(r"^[A-Z]\w+\s*[(\{]", source, re.M):
+    if not re.search(r"^(?:[A-Z]\w+\s*[(\{]|if |for )", source, re.M):
         return {}
     if re.search(r"^(?:Spacer\(|(?:Group|[HVZ]Stack)\s*\{\s*\})", source, re.M):
         return {}
@@ -21,8 +21,38 @@ def sample_state(source):
         "false": {"visible": True, "shown": True},
         "[]": {"letters": ["L"]},
     }
-    if "spans: content" in source:
-        samples["[]"]["content"] = [{"text": "Loom"}]
+    for key in defaults:
+        if re.search(r"\bspans:\s*" + re.escape(key) + r"\b", source):
+            samples["[]"][key] = [{"text": "12" if key == "counterSpans" else "Loom"}]
+    rect = dict(x=10, y=4, width=64, height=16)
+    if "in cover key" in source:
+        samples["[]"]["cover"] = [rect]
+    if "for row in rows key row.key" in source and "row.background" in source:
+        samples["[]"]["rows"] = [
+            dict(key=0, height=44, background="grayBackground"),
+            dict(key=1, height=44, background="background"),
+        ]
+    if "facts.frame" in source and "beat" in source:
+        samples["nil"] = {"facts": dict(beat=0, focused=True, anchor=0, head=0, tableSelected=False,
+                                        frame=dict(rect, width=2))}
+    facts = defaults.get("facts", "").strip()
+    if '"segments": []' in facts and "facts.viewport" in source:
+        samples[facts] = {"facts": dict(segments=[rect], viewport=dict(x=0, y=0, width=160, height=44))}
+    if all(f'"{key}": []' in facts for key in ("columns", "rows", "cells")):
+        samples[facts] = {"facts": dict(over=False, border=1, columns=[120, 120], rows=[32, 32], cells=[])}
+    if '"regions": []' in facts and "facts.positions" in source and "region.ink" in source:
+        region = dict(key="a", block="a", ink=rect)
+        samples[facts] = {"facts": {"regions": [region], "positions": {"a": 0}, "from": 0, "to": 1, "focused": True}}
+    if "stars.color" in source and "stars.side" in source:
+        samples["null"] = {"stars": dict(color="#2481cc", side=32)}
+    if "cell[1]" in source and "side / modules" in source:
+        samples["[]"]["cells"] = [[1, 2], [2, 3], [4, 4]]
+        samples["1"] = {"modules": 12}
+    if "slice(touches," in source and 't.action == "fill"' in source:
+        samples["[]"]["touches"] = [dict(action="fill", ink="#2481cc", alpha=1)]
+    if set(("w", "h", "labelWidth", "labelHeight")) <= defaults.keys():
+        samples.setdefault("1", {}).update(w=100, h=40)
+        samples["0"].update(labelWidth=64, labelHeight=16)
     result = {}
     for key, value in defaults.items():
         options = samples.get(value.strip(), {})

@@ -1,0 +1,23 @@
+state items = range(240)
+state on = false
+
+on change() { on = !on }
+
+VStack(spacing: 0) {
+    ScrollView { List {
+        for i in items key i {
+            HStack(spacing: 6) {
+                HStack { Text("row \(i)"); Circle().fill("green").frame(width: 12, height: 12) }
+                if i % 9 == 0 { HStack { Text("mask"); Text("a") }.mask { Circle().fill("black").frame(width: on ? 30 : 20, height: 20) } }
+                if i % 9 == 1 { HStack { Text("turned"); Text("b") }.rotation(on ? 30 : 12).scale(on ? 1.5 : 0.9).offset(x: on ? 9 : 3, y: 4) }
+                if i % 9 == 2 { HStack { Text("deep"); Text("c") }.rotation3D(on ? 45 : 20, axis: "y", perspective: 120) }
+                if i % 9 == 3 { HStack { Text("glass"); Text("d") }.glass(on ? "clear" : "regular").cornerRadius(9) }
+                if i % 9 == 4 { HStack { Text("behind"); Text("e") }.backdrop(blur: on ? 24 : 6, saturation: 1.8).cornerRadius(9).clip() }
+                if i % 9 == 5 { HStack { Text("shadow"); Text("f") }.shadow(on ? 40 : 9).blur(on ? 3 : 1).blend("multiply").opacity(on ? 0.4 : 0.8) }
+                if i % 9 == 6 { HStack { Text("beats"); Text("g") }.keyframes(scale: [1, 1.5, 1], duration: on ? 0.9 : 0.45, repeat: true) }
+                if i % 9 == 7 { HStack { Text("many"); Text("h") }.replicate(count: on ? 5 : 3, rotation: 12, delay: 0.025) }
+                if i % 9 == 8 { HStack { Text("moves"); Text("j") }.opacity(on ? 0.3 : 1).animation(duration: 0.3, curve: "easeInOut").transition(.pop) }
+            }.padding(5).background("card").frame(height: 40)
+        }
+    } }.fillWidth().fillHeight()
+}

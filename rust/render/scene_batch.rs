@@ -665,6 +665,15 @@ impl Painter<'_> {
         let last = last as usize;
         let body = first + 1..last;
         match effect {
+            Effect::Composite(frame) => {
+                let area = canvas.t.bounds(frame);
+                if area.width > 0. && area.height > 0. && grouped(batch, area, true).is_some() {
+                    self.walk(batch, body, canvas)?;
+                    if !host::loom_group_end(1, 1.) {
+                        return Err(Error::Effect);
+                    }
+                }
+            }
             Effect::Clip(shell) => {
                 clipped(batch, canvas, shape(shell), |batch| {
                     self.walk(batch, body, canvas)
@@ -1087,16 +1096,16 @@ impl Painter<'_> {
                     let layer = self.layer(command.element, command.instance, frame);
                     return self.draw(batch, &layer, &[], canvas);
                 }
+                if kind == Kind::StepSlider && let Some(fills) = self.frame.resources.step_fills(command.instance) {
+                    return list(batch, canvas, fills, canvas.alpha);
+                }
                 if kind == Kind::Scene3D
                     && let Some(handle) = self.frame.resources.scene_picture(command.instance)
                 {
                     let picture = Picture {
                         handle,
                         time: 0.,
-                        shape: BoxShape {
-                            frame,
-                            ..Default::default()
-                        },
+                        shape: self.frame.resources.scene_shape(command.instance, command.element, frame)?,
                         image: frame,
                         tint: None,
                         opacity: canvas.alpha as f32,
@@ -1115,7 +1124,7 @@ impl Painter<'_> {
                 }
                 if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
                 match self.fields.get(command.instance) {
-                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField) => {
+                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                         let layer = self.layer(command.element, command.instance, frame);
                         self.draw(batch, &layer, &[label], canvas)
                     }
@@ -1190,6 +1199,22 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let frame = ops[0].frame();
         let layer = self.layer(element, instance, frame);
+        if let [Op::Text { .. }] = ops
+            && let Some(layout) = self.layout
+            && even(canvas.t)
+            && loom_render::page_text::between_pixels(
+                layout, &layer, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)),
+            )
+        {
+            let local = Canvas { t: moved(frame.x, frame.y).then(canvas.t), ..canvas };
+            let mut draw = |batch: &mut Batch<'_>, mut inner: Canvas| {
+                inner.t = moved(-frame.x, -frame.y).then(inner.t);
+                self.draw(batch, &layer, ops, inner)
+            };
+            if turned(batch, local, &mut draw)? {
+                return Ok(());
+            }
+        }
         self.draw(batch, &layer, ops, canvas)
     }
 

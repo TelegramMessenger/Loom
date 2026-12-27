@@ -121,6 +121,17 @@ final class FlatPlanTests: XCTestCase {
         try check(#"HStack { }.frame(width: 20, height: 10).cornerRadius(4)"#, [])
     }
 
+    func testBareSearchOmitsSurfaceAndBorder() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("state name = \"\"\n" + #"SearchField("Name", text: $name, chrome: false).border(.red, 1)"#), trust: .app)
+        _ = runtime.flush()
+        let field = try XCTUnwrap(runtime.root)
+        var drawing = FlatDrawing<Palette>()
+        drawing.paint(field, field.style, in: CGRect(x: 0, y: 0, width: 40, height: 16), alpha: 1,
+                      roundsImage: true, theme: Palette(), grid: LoomInterfaceScale(factor: 1, density: 1),
+                      shaper: nil, surface: (Palette.shade("surface"), 6))
+        XCTAssertTrue(drawing.ops.isEmpty)
+    }
+
     func testFieldSurfaceUsesTheSameRadiusForFillAndBorder() throws {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("state name = \"\"\n" + #"TextField("Name", text: $name).border(.red, 1)"#), trust: .app)
         _ = runtime.flush()

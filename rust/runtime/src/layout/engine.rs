@@ -548,6 +548,7 @@ impl Layout {
             return;
         }
         self.touch(e);
+        self.forget_reach(e);
         self.m(e).bits |= bit::TEXT_STALE | bit::PAINT;
         if self.n(e).kind == Kind::HScroll && !self.is_pager(e) {
             let state = self.own_scroll(e);
@@ -1631,13 +1632,13 @@ impl<M: Measurer> Pass<'_, M> {
         let kids = self.laid(e);
         if kids.is_empty() {
             if place {
-                self.m(e).choice = 0;
+                self.choose(e, 0);
             }
             return Size::default();
         }
         let (choice, chosen) = self.measure_fit(e, kids, inner);
         if place {
-            self.m(e).choice = choice.min(u16::MAX as usize) as u16;
+            self.choose(e, choice.min(u16::MAX as usize) as u16);
             for i in 0..kids.len() {
                 let c = self.id(kids, i);
                 let mut frame = rect(origin.x, origin.y, 0.0, 0.0);

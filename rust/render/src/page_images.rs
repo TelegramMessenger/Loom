@@ -23,6 +23,7 @@ pub struct PageImages {
     drawings: Vec<ImageDrawing>,
     inline: Option<Vec<ImageRequest<'static>>>,
     assets: Vec<Option<ImageAsset>>,
+    pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize, usize), ImageAsset>,
 }
 
 impl PageImages {
@@ -85,6 +86,58 @@ impl PageImages {
         let page = PagePaint::new(snapshot.session);
         let mut total = 0;
         let mut used = 0;
+        self.segment_icons.clear();
+        if let Some(scene) = snapshot.display.drawing() {
+            for command in &scene.commands {
+                if !matches!(
+                    command.step,
+                    loom_runtime::display::Step::Control {
+                        kind: crate::Kind::Segments,
+                        ..
+                    }
+                ) {
+                    continue;
+                }
+                let Some((titles, _)) = snapshot.layout.segment_titles(command.element) else {
+                    continue;
+                };
+                let color = |token| crate::runtime::packed(snapshot.layout.theme.token(token), 1.);
+                for (tab, icons) in titles.icons.iter().enumerate() {
+                    for (index, name) in icons.iter().enumerate() {
+                        total += 1;
+                        if total > MAX_COMMANDS {
+                            return Err(Error::Limit);
+                        }
+                        let mut request = ImageRequest {
+                            identity: Default::default(),
+                            name: name.as_str().into(),
+                            shape: crate::list::BoxShape {
+                                frame: crate::Frame {
+                                    width: 18.,
+                                    height: 18.,
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            },
+                            placement: crate::placement::Placement::Fit,
+                            sampling: Default::default(),
+                            mode: "fit".into(),
+                            tint_rgba: None,
+                            current_rgba: color(if titles.white { "white" } else { "text" }),
+                            accent_rgba: color("accent"),
+                            tint: loom_runtime::model::Value::Null,
+                            symbol: loom_runtime::model::Value::Null,
+                            grayscale: false,
+                            original_colors: false,
+                        };
+                        if let Some(asset) = resolve(&mut request, None)? {
+                            self.segment_icons
+                                .insert((command.element, tab, index), asset);
+                        }
+                    }
+                }
+            }
+        }
         visible_ops(snapshot.display, |layer, op| {
             if !matches!(op, Op::Picture { .. }) {
                 return Ok(());

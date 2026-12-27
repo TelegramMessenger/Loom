@@ -9,7 +9,7 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Theme};
+use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Reach, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
@@ -165,8 +165,10 @@ pub struct PageLayout {
     pub(super) scratch: ScrollScratch,
     serial: u64,
     pub(crate) paints: Vec<Paint>,
-    pub(crate) reaches: Vec<[f32; 4]>,
+    pub(crate) reaches: Vec<Reach>,
+    pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
+    pub(crate) segment_widths: Map<u32, Vec<f64>>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
@@ -218,6 +220,7 @@ impl Default for PageLayout {
             paints: Vec::new(),
             reaches: Vec::new(),
             effects: EffectTable::default(),
+            segment_widths: Map::default(),
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
@@ -225,6 +228,7 @@ impl Default for PageLayout {
             pinned: Vec::new(),
             structural_animation: 0.0,
             limits: MotionLimits::TRUSTED,
+            turn: 0,
             poses: Map::default(),
             pictures: 0,
             root: NIL,
@@ -317,7 +321,7 @@ fn describe(
             paint.apply(theme, prop.key, v);
         }
         match prop.key {
-            227 if kind == Kind::SearchField => style.set_flag(flag::BARE_SEARCH, v.truthy()),
+            227 if matches!(kind, Kind::SearchField | Kind::TokenField) => style.set_flag(flag::BARE_SEARCH, v.truthy()),
             51 => transition = if let Value::String(id) = prop.value { Some(id) } else { None },
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {
@@ -563,6 +567,7 @@ impl PageLayout {
         width: f64,
     ) -> Result<Size> {
         let mut measurer = PageMeasurer {
+            segment_widths: None,
             session,
             bound: &self.bound,
             host,
@@ -765,17 +770,20 @@ impl PageLayout {
         if self.learned == session.revision() {
             return Ok(());
         }
-        let lists: Vec<InstanceId> = if self.dirty.all || self.dirty.rows {
-            let instances = session.instances().iter();
-            instances
+        let mut fresh = Vec::new();
+        let elements: &[u32] = if self.dirty.all || self.dirty.rows {
+            fresh = session.instances().iter()
                 .filter(|i| i.kind == Kind::ForEach as u8)
                 .map(|i| i.identity)
                 .filter(|&id| session.lazy_rows(id).is_some())
-                .collect()
+                .collect();
+            &[]
         } else {
-            self.lists.iter().map(|&e| self.identity(e)).collect()
+            self.lists.as_slice()
         };
-        for &id in &lists {
+        let known = elements.iter().map(|&e| self.bound[e as usize].identity);
+        let lists = fresh.iter().copied().chain(known);
+        for id in lists.clone() {
             let node = session.list_node(id).ok_or(Error::InvalidReference)?;
             let revision = match self.inputs.entry(node) {
                 Entry::Occupied(known) => session.newest(known.get())?,
@@ -802,8 +810,8 @@ impl PageLayout {
             let version = self.versions;
             self.facts.insert(id, Learned { facts, edit, revision, version });
         }
-        if self.facts.len() > lists.len() {
-            self.facts.retain(|id, _| lists.contains(id));
+        if self.facts.len() > fresh.len() + elements.len() {
+            self.facts.retain(|id, _| lists.clone().any(|known| known == *id));
         }
         self.learned = session.revision();
         Ok(())
@@ -918,6 +926,7 @@ impl PageLayout {
             self.keys.remove(&e);
             self.poses.remove(&e);
             self.effects.remove(&e);
+            self.segment_widths.remove(&e);
             self.movers.forget(e);
             self.row_flights.retain(|row| row.element() != e);
             self.matching.forget(e);
@@ -980,7 +989,13 @@ impl PageLayout {
             let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
             self.record(e, owns);
         }
-        let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
+        let tree = &self.layout.tree;
+        let paint = &mut self.paints[e as usize];
+        let was_reached = tree.n(e).has(bit::REACHED);
+        let repaints = was_reached && *paint != next.paint;
+        let clips = paint.clips != next.paint.clips;
+        let lifts = paint.depth != next.paint.depth;
+        *paint = next.paint;
         let still = next.pose.is_still();
         let old = if still { self.poses.remove(&e) } else { self.poses.insert(e, next.pose) };
         let mut spreads = old != (!still).then_some(next.pose);
@@ -1022,8 +1037,12 @@ impl PageLayout {
                 }
             }
         }
-        if hides || spreads || clipped != next.paint.clips {
+        if hides || spreads || clips {
             tree.forget_reach(e);
+        }
+        if lifts && tree.n(e).parent != NIL {
+            let parent = tree.n(e).parent;
+            tree.forget_reach(parent);
         }
         if kind == Kind::HScroll || kind == Kind::Scroll {
             let pager = tree.is_pager(e);
@@ -1041,6 +1060,9 @@ impl PageLayout {
                 tree.forget_laid(e);
             }
             tree.mark(e, true, change);
+        }
+        if repaints || was_reached && restyled {
+            self.repaint(e);
         }
         Ok(())
     }
@@ -1137,6 +1159,7 @@ impl PageLayout {
             return Err(Error::InvalidReference);
         }
         let mut measure = PageMeasurer {
+            segment_widths: Some(&mut self.segment_widths),
             session,
             bound: &self.bound,
             host,
@@ -1156,6 +1179,7 @@ impl PageLayout {
 }
 
 struct PageMeasurer<'a, 'd, H> {
+    segment_widths: Option<&'a mut Map<u32, Vec<f64>>>,
     session: &'a Session<'d>,
     bound: &'a [Bound],
     host: &'a mut H,
@@ -1200,7 +1224,14 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         if tree.n(e).kind != Kind::Segments { return None; }
         let (_, props) = self.properties(e);
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
-        titles.measure(tree.style(e), max_width, |label, size| self.host.segment_width(label, size))
+        let widths = self.segment_widths.as_mut()?.entry(e).or_default();
+        widths.clear();
+        for (index, label) in titles.labels.iter().enumerate() {
+            let width = self.host.segment_width(label, titles.font_size())?;
+            widths.push(titles.item(index, Size { width, height: 0. }).width);
+        }
+        let mut measured = widths.iter().copied();
+        titles.measure(tree.style(e), max_width, |_, _| measured.next())
     }
 
     fn text(&mut self, _: &Tree, e: u32, max_width: f64) -> TextAnswer {

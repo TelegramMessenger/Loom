@@ -548,6 +548,9 @@ fn media_inside_an_invisible_stack_does_not_ask_the_host() {
             source.visible_media_slot(&page, layer).unwrap().is_some(),
             alpha == 1
         );
+        page.display_at(loom_runtime::display::Stage::at(0.), size, Grid::default(), &mut display);
+        let presented = source.presented_media(&page, &display).collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(presented.len(), alpha as usize);
     }
 }
 

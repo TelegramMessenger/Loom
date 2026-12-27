@@ -716,7 +716,7 @@ impl Effects {
         if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
         if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
         if matches!(kind, Kind::Slider | Kind::Progress) {
-            found.slider = super::slider::Slider::read(values, props, kind)?;
+            found.slider = super::slider::Slider::read(values, props, kind, theme)?;
         }
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut matrix = None;

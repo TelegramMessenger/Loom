@@ -98,7 +98,11 @@ impl Painter<'_> {
             .iter()
             .map(|title| Label::new(title, titles.font_size()))
             .collect::<Result<Vec<_>, _>>()?;
-        let widths = labels.iter().map(|l| l.size.width).collect::<Vec<_>>();
+        let widths = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| titles.item(i, l.size).width)
+            .collect::<Vec<_>>();
         let layout = titles.layout(frame, rtl, &widths);
         let place = |f: Frame| Frame {
             x: frame.x + f.x,
@@ -108,26 +112,73 @@ impl Painter<'_> {
         let ink = page
             .theme
             .token(if titles.white { "white" } else { "text" });
-        if let Some(pill) = titles.selected(&layout) {
-            let mut wash = ink;
-            wash[3] = titles.pill_alpha(page.theme.dark);
-            fill(
+        let offset = self.scene.segment_offset(page, element);
+        let draw = |batch: &mut Batch<'_>| {
+            if let Some(pill) = self.scene.selection_pill(page, element, &layout) {
+                let mut wash = ink;
+                wash[3] = titles.pill_alpha(page.theme.dark);
+                fill(
+                    batch,
+                    canvas,
+                    BoxShape {
+                        frame: place(pill),
+                        radii: [(pill.height / 2.) as f32; 4],
+                        smooth: false,
+                    },
+                    wash,
+                )?;
+            }
+            let scale = stage(|s| f64::from(s.scale));
+            let mut drawing = loom_render::placement::ImageDrawing::default();
+            for (tab, (label, slot)) in labels.into_iter().zip(layout.slots(offset)).enumerate() {
+                let placed = titles.label(&layout, titles.item(tab, label.size), slot, scale);
+                let frame =
+                    |icon| place(titles.contents(&layout, tab, label.size, placed, scale, icon));
+                label.draw(batch, canvas, frame(None), packed(ink, canvas.alpha))?;
+                for (index, _) in titles.icons.get(tab).into_iter().flatten().enumerate() {
+                    batch.spend(1)?;
+                    let Some(asset) = self.frame.resources.segment_icon(element, tab, index) else {
+                        continue;
+                    };
+                    let image = frame(Some(index));
+                    drawing.prepare(
+                        super::Picture {
+                            handle: asset.handle,
+                            time: asset.time,
+                            shape: BoxShape {
+                                frame: image,
+                                ..Default::default()
+                            },
+                            image,
+                            tint: asset.tint,
+                            opacity: canvas.alpha as f32,
+                            grows: asset.grows,
+                        },
+                        loom_render::placement::Placement::Fit,
+                        asset.size,
+                        loom_render::geometry::Affine::IDENTITY,
+                        scale,
+                        asset.viewport,
+                    )?;
+                    list(batch, canvas, drawing.list(), 1.)?;
+                }
+                batch.labels.push(label.block);
+            }
+            Ok(())
+        };
+        if layout.maximum > 0. {
+            super::clipped(
                 batch,
                 canvas,
                 BoxShape {
-                    frame: place(pill),
-                    radii: [(pill.height / 2.) as f32; 4],
+                    frame,
+                    radii: [(frame.height / 2.) as f32; 4],
                     smooth: false,
                 },
-                wash,
-            )?;
+                draw,
+            )
+        } else {
+            draw(batch)
         }
-        let scale = stage(|s| f64::from(s.scale));
-        for (label, slot) in labels.into_iter().zip(layout.slots(0.)) {
-            let placed = titles.label(&layout, label.size, slot, scale);
-            label.draw(batch, canvas, place(placed), packed(ink, canvas.alpha))?;
-            batch.labels.push(label.block);
-        }
-        Ok(())
     }
 }

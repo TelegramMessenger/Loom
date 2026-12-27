@@ -274,7 +274,7 @@ pub(super) struct Laid<'a> {
     marks: Vec<loom_render::inline::Mark>,
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
-    quote: Option<super::desktop_quotes::Quote<'a>>,
+    quote: Option<super::desktop_quotes::Layout>,
     height: f64,
     descent: f64,
 }
@@ -285,13 +285,17 @@ impl Laid<'_> {
         widths: &'a mut Vec<loom_render::text::MeasuredLine>,
         width: f64,
     ) -> Result<resources::Measured<'a>, Error> {
-        self.block.layout(
+        let mut measured = self.block.layout(
             widths,
             width,
             self.grid,
             loom_render::text::FirstLineIndent::new(0., width, false),
             false,
-        )
+        )?;
+        if let Some(quote) = &self.quote {
+            measured.size = quote.size;
+        }
+        Ok(measured)
     }
 }
 
@@ -325,6 +329,11 @@ pub(super) fn lay<'a>(
         &mut quote,
         missing,
     )?;
+    if let Some(dots) = field_lines.and_then(|field| field.dots(font.size.into(), font.weight.into())) {
+        for span in &mut spans {
+            span.kern = dots.kern as f32;
+        }
+    }
     let mut marks = Vec::new();
     if !inline.is_empty() {
         let (indices, requests): (Vec<_>, Vec<_>) = inline
@@ -369,7 +378,10 @@ pub(super) fn lay<'a>(
     }
     let mut limit = 0;
     let mut cut = Cut::End;
-    let fixed = request.font.line_height.map(|height| height.points(f64::from(font.size)));
+    let fixed = request
+        .font
+        .line_height
+        .map(|height| height.points(f64::from(font.size)));
     for p in request.properties.iter().filter(|p| p.action.is_none()) {
         let n = request
             .values
@@ -435,6 +447,10 @@ pub(super) fn lay<'a>(
         &spans,
         &rows,
     )?;
+    let line_height = fixed.unwrap_or(height);
+    let quote = quote
+        .map(|q| q.layout(&block, font, line_height, grid.advance() - line_height))
+        .transpose()?;
     Ok(Laid {
         block,
         rows,
@@ -479,16 +495,7 @@ pub(super) fn shape(
         ..
     } = &laid;
     let mut bands = if let Some(quote) = quote {
-        let line_height = fixed.unwrap_or(*height);
-        quote.place(
-            request,
-            block,
-            super::face(request)?,
-            line_height,
-            laid.grid.advance() - line_height,
-            output,
-            headers,
-        )?
+        quote.place(request, block, output)?
     } else {
         Vec::new()
     };
@@ -527,16 +534,66 @@ pub(super) fn shape(
         }
     }
     if let Some(search) = search {
-        let assets = loom_render::page_images::PageImages::resolve_inline(search.requests(request), resolve)?;
+        let assets = loom_render::page_images::PageImages::resolve_inline(
+            search.requests(request),
+            resolve,
+        )?;
         let size = measured.answer(true).size;
         let origin = search.paint([size.width, size.height], scale, &assets, output)?;
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
     } else if let Some(field) = field_lines.filter(|lines| lines.text_field()) {
         let mut origin = measured.origin(request);
         origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
-        measured.paint_at(origin, request.alignment, request.natural, output)?;
+        if let Some(font) = spans.first().map(|span| span.face)
+            && let Some(dots) = field.dots(font.size.into(), font.weight.into())
+        {
+            let radius = dots.diameter / 2.;
+            let id = block.handle();
+            for (line, row) in rows.iter().enumerate() {
+                let y = origin[1] + laid.grid.baseline(line) - dots.rise - radius;
+                let x = |byte| f64::from(crate::desktop::text::loom_text_x(id, line as u32, byte));
+                for byte in (0..row.bytes.count).step_by("•".len()) {
+                    let left = origin[0] + (x(byte) + x(byte + "•".len() as u32)) / 2. - radius;
+                    if left >= request.inner.x + request.inner.width {
+                        break;
+                    }
+                    output.background(loom_render::page_text::TextBackground {
+                        frame: loom_render::Frame {
+                            x: left, y, width: dots.diameter, height: dots.diameter,
+                        },
+                        radius: radius as f32,
+                        color: font.color,
+                    })?;
+                }
+            }
+        } else if field.editing() {
+            let directions = loom_render::page_text::FieldLines::paragraph_directions(
+                &request.text, rows.iter().map(|row| row.bytes.start),
+            );
+            let size = measured.answer(true).size;
+            for (line, rtl) in directions.enumerate() {
+                let width = block.measured_line(line as u32, rtl)?.width;
+                let left = if rtl || request.alignment == loom_render::runtime::Align::End {
+                    request.inner.x + (request.inner.width - width).max(0.)
+                } else if request.alignment == loom_render::runtime::Align::Center {
+                    origin[0] + (size.width - width).max(0.) / 2.
+                } else {
+                    request.inner.x
+                };
+                output.line(loom_render::list::TextLine::placed(
+                    block.handle(),
+                    loom_render::text::PlacedLine { line, x: 0., baseline: laid.grid.baseline(line) },
+                    [left, origin[1]],
+                )?)?;
+            }
+        } else {
+            measured.paint_at(origin, request.alignment, request.natural, output)?;
+        }
     } else if quote.is_none() {
         measured.paint(request, output)?;
+    }
+    if let Some(header) = laid.quote.and_then(|quote| quote.header) {
+        headers.push(header);
     }
     Ok(laid.block)
 }

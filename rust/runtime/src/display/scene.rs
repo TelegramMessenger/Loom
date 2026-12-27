@@ -2,7 +2,7 @@ use super::mask::MaskOperand;
 use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
 use super::motion::{FRAME, Shown, ShownShadow, Stage, Tone, Turn};
-use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, crossing, empty};
+use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, Reach, crossing, empty};
 use super::paint::Paint;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
@@ -56,6 +56,7 @@ pub enum Effect {
     Project { matrix: u32, anchor: [f64; 2] },
     AlphaFilter(u32),
     Replicate { copies: super::Replicas, frame: Frame },
+    Composite(Frame),
     Mix(Mixing),
     Opacity(f64),
     Blur(f64),
@@ -106,6 +107,7 @@ pub struct Scene {
     pub(super) turns: Map<InstanceId, Turns>,
     spinners: Map<InstanceId, super::spinner::Spinner>,
     rings: Map<InstanceId, super::infinite::Motion>,
+    pub(super) strips: Map<InstanceId, super::segments::Strip>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
     pub dashes: Vec<f64>,
@@ -395,7 +397,6 @@ fn clips_itself(kind: Kind) -> bool {
         Kind::Image
             | Kind::Media
             | Kind::ColorPicker
-            | Kind::Scene3D
             | Kind::TextField
             | Kind::SearchField
             | Kind::TokenField
@@ -459,11 +460,12 @@ impl PageLayout {
         into.begin_wallpapers();
         into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
+        into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
-            self.reaches.resize(self.paints.len(), [0.0; 4]);
+            self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
@@ -507,7 +509,7 @@ impl PageLayout {
         let shown = |ink: Ink| (ink, ink.shown().map(|ink| theme.rgba(ink)));
         match kind {
             Kind::Circle | Kind::Rect => shown(paint.background.or(paint.foreground)),
-            Kind::TextField | Kind::SearchField => {
+            Kind::TextField | Kind::SearchField | Kind::TokenField => {
                 (paint.background, crate::controls::field_display::surface(kind, paint.background, theme))
             }
             Kind::Divider
@@ -661,7 +663,7 @@ impl Traversal<'_> {
             Self::Layout(page) => page.reaches_into(e, clip, origin),
             Self::Displayed(page) => {
                 if !page.layout.tree.n(e).has(bit::REACHED) { return true }
-                let [left, top, right, bottom] = page.reaches[e as usize].map(f64::from);
+                let [left, top, right, bottom] = page.reaches[e as usize].sides.map(f64::from);
                 let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
                 !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
             }
@@ -788,7 +790,7 @@ impl Traversal<'_> {
             height: frame.height + 2.0 * spread,
         };
         let seen = !transparent && !empty(wide) && !empty(crossing(wide, clip));
-        let bare = kind == Kind::SearchField && self.layout.tree.style(e).has(flag::BARE_SEARCH);
+        let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
             if !bare {
                 self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
@@ -823,6 +825,9 @@ impl Traversal<'_> {
             if let Some(copies) = effects.and_then(|e| e.replicas).filter(|r| r.count > 1) {
                 pen.open(Effect::Replicate { copies, frame });
                 next = all_source();
+            }
+            if !transparent && self.holds_cut(e, 0) {
+                pen.open(Effect::Composite(crossing(frame, clip)));
             }
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
@@ -862,6 +867,14 @@ impl Traversal<'_> {
         {
             pen.into.moving_masks.push(group);
         }
+    }
+
+    fn holds_cut(&self, e: u32, depth: usize) -> bool {
+        depth < MAX_DEPTH && self.layout.tree.children(e).iter().any(|&child| {
+            let mixing = self.effects.get(&child).and_then(|fx| fx.mixing);
+            matches!(mixing, Some(Mixing::Copy | Mixing::SourceOut | Mixing::DestinationOut))
+                || self.layout.tree.n(child).kind.transparent() && self.holds_cut(child, depth + 1)
+        })
     }
 
     fn show_children(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
@@ -1001,7 +1014,7 @@ impl PageLayout {
                 stroke(effects, paint.border, color, dash)
             });
             let index=pen.into.paths.len() as u32;
-            pen.into.paths.push(path.clone());
+            pen.into.paths.push(self.movers.shown_path(pen.element).unwrap_or(path).clone());
             let outline = Step::Path {
                 path:index,
                 frame: shell.frame,
@@ -1164,6 +1177,13 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(titles) = self.effects.get(&e).and_then(|fx| fx.segments.as_deref()) {
+            let strip = pen.into.strips.entry(self.identity(e)).or_default();
+            if let Some(widths) = self.segment_widths.get(&e).filter(|w| w.len() == titles.labels.len()) {
+                strip.place(titles, frame, self.layout.tree.n(e).has(bit::RTL), widths);
+            }
+            if strip.update(titles, self.movers.loops()) { pen.again(FRAME); }
+        }
         if kind == Kind::Spinner {
             let spinner = pen.into.spinners.entry(self.identity(e)).or_default();
             let moving = self.movers.loops().is_some();
@@ -1182,8 +1202,17 @@ impl PageLayout {
         if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider) {
             return slider.draw(super::list::inset(frame, self.insets(e)), grid, paint, &self.theme, pen);
         }
+        if kind == Kind::CodeField {
+            let count = self.layout.tree.style(e).columns.max(1);
+            let color = self.theme.color(Ink::NONE, "surface");
+            for frame in crate::controls::code_entry::CodeCells::new(frame, count).frames() {
+                let shell = Shell { frame, radii: [10.; 4], smooth: true };
+                pen.put(Step::Fill { shell, color });
+            }
+        }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(op) => pen.put(Step::Content(op)),
+            None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None => pen.put(Step::Control { kind, frame }),
         }
     }

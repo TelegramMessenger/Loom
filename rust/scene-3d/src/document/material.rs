@@ -37,6 +37,7 @@ impl MaterialProgram {
         model: Matrix,
         view: &loom_raster_3d::View,
         viewport: [usize; 2],
+        size: [f32; 2],
         time: f64,
     ) -> Option<Arc<dyn MaterialShader>> {
         let eye = view.eye;
@@ -59,7 +60,7 @@ impl MaterialProgram {
             viewport: viewport.map(|v| v as f32),
             args: self.args,
             model,
-            back,
+            scale: (viewport[0] as f32 / size[0].max(1.)).min(viewport[1] as f32 / size[1].max(1.)),
             eye,
             local_eye,
         }))
@@ -72,7 +73,7 @@ struct BoundMaterial {
     time: f32,
     args: [V4; 8],
     model: Matrix,
-    back: Matrix,
+    scale: f32,
     eye: V,
     local_eye: V,
 }
@@ -98,7 +99,7 @@ impl MaterialShader for BoundMaterial {
         machine.set(Input::Light, &self.light);
         machine.set(Input::Viewport, &self.viewport);
         machine.set(Input::Time, &[self.time]);
-        machine.set(Input::Scale, &[1.]);
+        machine.set(Input::Scale, &[self.scale]);
         machine.set(
             Input::SurfaceModel,
             &std::array::from_fn::<_, 9, _>(|i| self.model[i / 3][i % 3]),
@@ -106,17 +107,14 @@ impl MaterialShader for BoundMaterial {
         for (i, arg) in self.args.iter().enumerate() {
             machine.set_argument(i, *arg);
         }
-        let [x, y, z] = p.world;
-        let local = xyz(transform(self.back, [x, y, z, 1.]));
-        let local_normal = std::array::from_fn(|i| dot(xyz(self.model[i]), p.normal));
         machine.set(Input::SurfaceWorld, &p.world);
         machine.set(Input::SurfaceNormal, &unit(p.normal));
         machine.set(Input::SurfaceColor, &p.color);
         machine.set(Input::SurfaceView, &unit(sub(self.eye, p.world)));
         machine.set(Input::SurfaceScreen, &p.screen);
-        machine.set(Input::SurfaceLocal, &local);
-        machine.set(Input::SurfaceLocalNormal, &unit(local_normal));
-        machine.set(Input::SurfaceLocalView, &unit(sub(self.local_eye, local)));
+        machine.set(Input::SurfaceLocal, &p.local);
+        machine.set(Input::SurfaceLocalNormal, &unit(p.local_normal));
+        machine.set(Input::SurfaceLocalView, &unit(sub(self.local_eye, p.local)));
         machine.run(1).map(|c| c[0])
     }
 }

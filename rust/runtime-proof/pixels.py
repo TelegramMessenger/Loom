@@ -1,4 +1,5 @@
 import argparse
+import base64
 import functools
 import gzip
 import json
@@ -61,8 +62,9 @@ def capture(command, timeout, env, source=None):
                 process.wait(timeout=0.1)
             except subprocess.TimeoutExpired:
                 raise exc
-            errors.seek(0)
-            detail = errors.read(1024).decode(errors="replace").strip()
+            length = errors.seek(0, os.SEEK_END)
+            errors.seek(max(0, length - 4096))
+            detail = errors.read(4096).decode(errors="replace").strip()
             if detail:
                 raise ValueError(f"{exc}: {detail}") from exc
             raise
@@ -158,14 +160,16 @@ def animation_defaults(root):
 
 
 def projected_ink(source):
-    paint = re.compile(rb"\tdisplay\.\d+\t\[(?:text|fill|ellipse|corners|stroke|vector|image),")
+    containers = (b"spacer", b"vstack", b"hstack", b"zstack", b"group", b"conditional", b"forEach")
+    empty = {b"s" + base64.b64encode(name) for name in containers}
+    operation = re.compile(rb"\tdisplay\.\d+\t\[([^,\]]+)[,\]]")
     with gzip.open(source, "rb") as stream:
         while length := stream.read(4):
             stream.seek(struct.unpack("<I", length)[0], 1)
             size, = struct.unpack("<I", stream.read(4))
             if size > 64 << 20:
                 return True
-            if paint.search(stream.read(size)):
+            if any(op[1] not in empty for op in operation.finditer(stream.read(size))):
                 return True
     return False
 
@@ -187,6 +191,7 @@ def page(row, swift, rust, timeout, corpus):
     profile = corpus / "telegram/profile"
     env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
     env["LOOM_PROOF_SLOT_AUDIT"] = "1"
+    env["LOOM_CAPTURE_RETAIN_RESOURCES"] = "1"
     if profile.parent in Path(row["page"]).parents or "/Devkit/desktop/fixtures/" in row["page"]:
         env["LOOM_PROOF_PROFILE"] = str(profile)
         env["LOOM_PROOF_STRINGS"] = str(corpus / "projection/strings")
@@ -296,7 +301,10 @@ def main():
     corpus = args.manifest.resolve().parent
 
     def run(row):
-        return page(row, swift, rust, args.timeout, corpus)
+        result = page(row, swift, rust, args.timeout, corpus)
+        if row["recorded"] and (label := first_cause(result, Path(row["bundle"]))):
+            result["firstCause"] = label
+        return result
 
     with args.manifest.open() as source:
         rows = list(map(json.loads, source))

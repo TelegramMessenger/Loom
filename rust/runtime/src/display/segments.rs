@@ -15,6 +15,7 @@ use crate::values::{Result, Values};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SegmentTitles {
     pub labels: Vec<String>,
+    pub icons: Vec<Vec<String>>,
     pub compact: bool,
     pub overlapping: bool,
     pub fit: bool,
@@ -33,14 +34,35 @@ impl SegmentTitles {
                 30 | 37 => output.value = v.double().unwrap_or_default(),
                 65 => {
                     output.labels.clear();
+                    output.icons.clear();
                     if let Value::List(range) = p.value {
                         for &record in values.list(range)? {
                             let fields = Fields { values, record };
+                            let mut icons = Vec::new();
                             let title = match (fields.find("id")?, fields.find("title")?) {
-                                (Some(Value::String(_)), Some(t @ Value::String(_))) => t,
+                                (Some(Value::String(_)), Some(t @ Value::String(_))) => {
+                                    let mut add = |v: Value| -> Result<()> {
+                                        if let Value::String(_) = v {
+                                            let name = values.text(v)?;
+                                            if !name.is_empty() {
+                                                icons.push(name);
+                                            }
+                                        }
+                                        Ok(())
+                                    };
+                                    if let Some(list) = fields.list("icons")? {
+                                        for &item in list {
+                                            add(item)?;
+                                        }
+                                    } else if let Some(item) = fields.find("icon")? {
+                                        add(item)?;
+                                    }
+                                    t
+                                }
                                 _ => record,
                             };
                             output.labels.push(values.text(title)?);
+                            output.icons.push(icons);
                         }
                     }
                 }
@@ -60,7 +82,51 @@ impl SegmentTitles {
                 _ => {}
             }
         }
+        output.fit |= output.icons.iter().any(|icons| !icons.is_empty());
         Ok(output)
+    }
+
+    pub fn item(&self, index: usize, text: Size) -> Size {
+        let count = self.icons.get(index).map_or(0, Vec::len);
+        if count == 0 {
+            return text;
+        }
+        Size {
+            width: text.width + 2. + count as f64 * 18. + (count - 1) as f64,
+            height: text.height.max(18.),
+        }
+    }
+
+    pub fn contents(
+        &self,
+        layout: &Layout,
+        index: usize,
+        text: Size,
+        origin: Frame,
+        scale: f64,
+        icon: Option<usize>,
+    ) -> Frame {
+        let item = self.item(index, text);
+        let label = Point {
+            x: item.width,
+            y: item.height,
+        };
+        let frame = match icon {
+            Some(i) => layout.style.icon_frame(i, text.width, label, scale),
+            None => layout.style.text_frame(
+                Point {
+                    x: text.width,
+                    y: text.height,
+                },
+                label,
+                scale,
+            ),
+        };
+        Frame {
+            x: origin.x + frame.x,
+            y: origin.y + frame.y,
+            ..frame
+        }
     }
 
     pub fn font_size(&self) -> f32 {
@@ -109,21 +175,22 @@ impl SegmentTitles {
 
     pub fn layout(&self, frame: Frame, rtl: bool, widths: &[f64]) -> Layout {
         let mut layout = Layout::default();
-        layout.set(
-            Style {
-                size: Point {
-                    x: frame.width,
-                    y: frame.height,
-                },
-                compact: self.compact,
-                overlapping: self.overlapping,
-                rtl,
-                fills_height: true,
-                custom: None,
-            },
-            widths,
-        );
+        layout.set(self.style(frame, rtl), widths);
         layout
+    }
+
+    fn style(&self, frame: Frame, rtl: bool) -> Style {
+        Style {
+            size: Point {
+                x: frame.width,
+                y: frame.height,
+            },
+            compact: self.compact,
+            overlapping: self.overlapping,
+            rtl,
+            fills_height: true,
+            custom: None,
+        }
     }
 
     pub fn selected(&self, layout: &Layout) -> Option<Frame> {
@@ -219,5 +286,177 @@ mod tests {
         );
         let layout = titles.layout(Frame::default(), false, &[24., 24.]);
         assert_eq!(titles.selected(&layout), None);
+    }
+}
+
+use super::motion::{Paces, Track};
+use crate::controls::segments::{Change, Segments, Transition};
+
+#[derive(Default)]
+pub(super) struct Strip {
+    state: Segments,
+    labels: Vec<String>,
+    track: Option<Track<f64>>,
+    position: Option<f64>,
+    pub drawn: bool,
+}
+
+impl Strip {
+    pub fn place(&mut self, titles: &SegmentTitles, frame: Frame, rtl: bool, widths: &[f64]) {
+        self.state.layout.set(titles.style(frame, rtl), widths);
+    }
+
+    pub fn update(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
+        self.drawn = true;
+        let count = titles.labels.len();
+        let overlaps = titles.overlapping;
+        let index = SegmentSelection::index(titles.value, count, overlaps);
+        let resets = overlaps && self.labels != titles.labels;
+        if resets {
+            self.labels.clone_from(&titles.labels);
+        } else if !overlaps {
+            self.labels.clear();
+        }
+        self.state.layout.style.overlapping = overlaps;
+        let change = self.state.apply(
+            index,
+            titles.position,
+            count,
+            resets,
+            SegmentSelection::allows_none(titles.value, overlaps),
+        );
+        let now = time.unwrap_or_default();
+        if let Change::Selection(target, animated) = change {
+            let movement =
+                self.state
+                    .select(target, animated && time.is_some(), now, time.is_none());
+            if let (Some(track), Transition::Spring(duration)) =
+                (&mut self.track, movement.transition)
+            {
+                let curve = loom_motion::slide_curve(duration);
+                track.aim(target, Paces::of(Some(curve), now), false, now);
+            } else {
+                self.track = Some(Track::new(target));
+            }
+        } else if self.state.position.is_none() || time.is_none() {
+            self.track = self.state.position.map(Track::new);
+        }
+        self.state.fit_viewport();
+        self.position = self
+            .track
+            .as_mut()
+            .zip(self.state.position)
+            .map(|(track, target)| track.aim(target, None, false, now));
+        self.track.as_ref().is_some_and(Track::runs)
+    }
+}
+
+impl super::Scene {
+    pub fn segment_offset(&self, page: &PageLayout, element: u32) -> f64 {
+        if page.segment_titles(element).is_none() {
+            return 0.;
+        }
+        self.strips
+            .get(&page.identity(element))
+            .map_or(0., |strip| strip.state.scroll_offset)
+    }
+
+    pub fn selection_pill(
+        &self,
+        page: &PageLayout,
+        element: u32,
+        layout: &Layout,
+    ) -> Option<Frame> {
+        let (titles, _) = page.segment_titles(element)?;
+        if let Some(strip) = self.strips.get(&page.identity(element)) {
+            layout.selection(strip.state.scroll_offset, strip.position?)
+        } else {
+            titles.selected(layout)
+        }
+    }
+}
+
+#[test]
+fn pill_slides_from_visible_selection_and_tracks_fractional_positions_immediately() {
+    let mut titles = SegmentTitles {
+        labels: vec!["A".into(), "B".into()],
+        value: 1.,
+        ..Default::default()
+    };
+    let mut strip = Strip::default();
+    assert!(!strip.update(&titles, Some(0.)));
+    assert_eq!(strip.position, Some(1.));
+    titles.value = 0.;
+    assert!(strip.update(&titles, Some(0.)));
+    assert_eq!(strip.position, Some(1.));
+    assert!(strip.update(&titles, Some(0.1)));
+    assert!(strip.position.is_some_and(|p| p > 0. && p < 1.));
+    titles.position = Some(0.25);
+    assert!(!strip.update(&titles, Some(0.1)));
+    assert_eq!(strip.position, Some(0.25));
+    titles.value = -1.;
+    assert!(!strip.update(&titles, Some(0.1)));
+    assert_eq!(strip.position, None);
+}
+
+#[test]
+fn narrow_strip_reveals_the_selection_then_clamps_when_resized() {
+    let mut titles = SegmentTitles {
+        labels: vec!["Item".into(); 6],
+        value: 5.,
+        ..Default::default()
+    };
+    for rtl in [false, true] {
+        let mut strip = Strip::default();
+        let frame = Frame {
+            width: 120.,
+            height: 40.,
+            ..Default::default()
+        };
+        titles.value = 5.;
+        strip.place(&titles, frame, rtl, &[60.; 6]);
+        strip.update(&titles, Some(0.));
+        assert!(strip.state.scroll_offset > 0.);
+        assert_eq!(strip.state.scroll_offset, strip.state.layout.maximum);
+        titles.value = 0.;
+        strip.update(&titles, Some(0.1));
+        assert_eq!(strip.state.scroll_offset, 0.);
+        strip.place(
+            &titles,
+            Frame {
+                width: 800.,
+                ..frame
+            },
+            rtl,
+            &[60.; 6],
+        );
+        strip.update(&titles, Some(0.5));
+        assert_eq!(strip.state.layout.maximum, 0.);
+    }
+}
+
+#[test]
+fn icon_strip_extends_the_title_and_mirrors_as_one_item() {
+    let titles = SegmentTitles {
+        labels: vec!["Tab".into()],
+        icons: vec![vec!["a".into(), "b".into()]],
+        ..Default::default()
+    };
+    let text = Size {
+        width: 30.,
+        height: 17.,
+    };
+    let size = titles.item(0, text);
+    assert_eq!(
+        size,
+        Size {
+            width: 69.,
+            height: 18.
+        }
+    );
+    for (rtl, x) in [(false, 32.), (true, 19.)] {
+        let layout = titles.layout(Frame::default(), rtl, &[size.width]);
+        let icon = titles.contents(&layout, 0, text, Frame::default(), 2., Some(0));
+        assert_eq!((icon.x, icon.width), (x, 18.));
     }
 }

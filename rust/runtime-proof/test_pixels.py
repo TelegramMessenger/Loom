@@ -38,6 +38,14 @@ class PixelComparison(unittest.TestCase):
         self.assertEqual(sample_state(states + "Text(label)"),
                          {"label": "Loom", "size": [160, 44], "visible": True})
 
+    def test_content_scenario_exercises_rows_and_formatted_text(self):
+        source = 'state rows = []\nif visible { for row in rows key row.key { Row(fill: row.background) } }'
+        rows = sample_state(source)["rows"]
+        self.assertEqual([r["key"] for r in rows], [0, 1])
+        self.assertNotEqual(rows[0]["background"], rows[1]["background"])
+        source = 'state runs = []\nMeasuredText(spans: runs)'
+        self.assertEqual(sample_state(source), {"runs": [{"text": "Loom"}]})
+
     def test_second_host_checks_ink_and_requires_both_recorders(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "steps.gz"
@@ -46,6 +54,8 @@ class PixelComparison(unittest.TestCase):
             spacer = packet(b"open") + packet(b"0\t@0\tdisplay.0\t[sc3BhY2Vy]")
             source.write_bytes(gzip.compress(spacer))
             self.assertFalse(projected_ink(source))
+            source.write_bytes(gzip.compress(packet(b"open") + packet(b"0\t@0\tdisplay.0\t[scmVjdA==,[]]")))
+            self.assertTrue(projected_ink(source))
             source.write_bytes(gzip.compress(spacer + packet(b"set") + packet(b"1\t@0\tdisplay.1\t[text,[]]")))
             self.assertTrue(projected_ink(source))
         plain = frame(0, 1, 2, 1, bytes(8))
@@ -103,6 +113,39 @@ class PixelComparison(unittest.TestCase):
             self.assertEqual(select_pages(rows, previous, ["uniform frames", "hosted slot"]), rows[1:])
             with self.assertRaisesRegex(ValueError, "no pages"):
                 select_pages(rows, previous, ["unknown"])
+
+    def test_empty_selection_has_a_covered_region_and_nonempty_bounds(self):
+        source = 'state facts = ["regions": [], "positions": [:]]\nZStack { Text(region.ink, facts.positions) }'
+        facts = sample_state(source)["facts"]
+        region = facts["regions"][0]
+        self.assertIn(facts["positions"][region["block"]], range(facts["from"], facts["to"]))
+        self.assertGreater(region["ink"]["width"], 0)
+        self.assertGreater(region["ink"]["height"], 0)
+
+    def test_prior_projected_cause_survives_relocation_and_shorter_scripts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder) / "bundles/9"
+            projection = Path(folder) / "projection/9/steps.gz"
+            projection.parent.mkdir(parents=True)
+            projection.write_bytes(gzip.compress(struct.pack("<II", 0, 0)))
+            row = dict(page="/new/generated/tab.loom", bundle=str(bundle), recorded=True)
+            difference = dict(status="different", step=2, x=1, y=0)
+            self.assertEqual(cause(difference, bundle, 1), (2, "RGBA pixel difference"))
+            label = "RGBA pixel difference within Swift projected text bounds"
+            old = dict(page="/old/generated/tab.loom", status="different", firstCause=label,
+                       **{"1": difference, "2": difference})
+            previous = Path(folder) / "results.jsonl"
+            previous.write_text(json.dumps(old))
+            self.assertEqual(select_pages([row], previous, [label]), [row])
+
+    def test_long_picture_logs_keep_the_final_error_and_checkpoint(self):
+        command = [Path(sys.executable), "-c",
+                   "import sys; print('warning' * 2000, file=sys.stderr); sys.exit('frame 12: picture avatar:1: Resource')"]
+        with self.assertRaisesRegex(ValueError, "frame 12: picture avatar:1"):
+            with capture(command, 5, os.environ) as stream:
+                self.assertEqual(stream.read(), b"")
+        legacy = dict(status="unavailable", error='incomplete Rust pixel stream at checkpoint 6: missing picture "photo:3"')
+        self.assertEqual(cause(legacy, Path("."), 1), (6, "named picture (photo:)"))
 
     def test_first_cause_keeps_the_unbound_media_checkpoint(self):
         row = dict(status="unavailable", error="hosted slot rows at step 14: Swift unbound 0, Rust unbound 1")

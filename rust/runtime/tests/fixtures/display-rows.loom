@@ -1,0 +1,43 @@
+state items = range(400)
+state tint = "accent"
+state tall = -1
+state side = "leftToRight"
+state shift = 0
+state narrow = false
+state dot = "green"
+
+on paint() { tint = tint == "accent" ? "red" : "accent" }
+on grow(i) { tall = i }
+on drop() { items = slice(items, 1) }
+on turn() { side = side == "leftToRight" ? "rightToLeft" : "leftToRight" }
+on lift() { shift = 1 - shift }
+on spot() { dot = dot == "green" ? "orange" : "green" }
+on squeeze() { narrow = !narrow }
+
+VStack(spacing: 0) {
+    Text("Heading").padding(10).background("card")
+    ScrollView { List {
+        for i in items key i {
+            VStack(spacing: 0, alignment: .leading) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle().fill(tint).frame(width: 40, height: 40)
+                        Text("A\(i)").color("white").zIndex((i + shift) % 3 - 1)
+                        Rect().fill(dot).frame(width: 9, height: 9).zIndex(-shift)
+                    }
+                    VStack(spacing: i % 7 == 0 ? 2.3 : 2.5, alignment: .leading) {
+                        Text("Row \(i)").color(i % 7 == 0 ? tint : "text")
+                        Text("below").color(.secondary)
+                    }.frame(width: narrow ? 70.3 : 90)
+                    ZStack { HStack(spacing: 1) { Text("9\(i)"); Text("b") } }
+                    HStack { Svg("<svg viewBox='0 0 8 8'><path d='M0 0H8V8Z'/></svg>").padding(leading: 3, top: 2).frame(width: 20, height: 20) }
+                    ViewThatFits { Text("a very long text that fits only sometimes \(i)"); HStack { Text("short"); Circle().fill("red").frame(width: 8, height: 8) } }.frame(width: narrow ? 330 : 50)
+                    HStack { Text("clipped away"); Text("out") }.frame(width: 60, height: 12).clip().background("surface")
+                    if i % 6 == 0 { ScrollView(.horizontal) { HStack { for k in range(9) { HStack { Text("t\(k)") }.padding(3) } } }.frame(width: 50, height: 30) }
+                }.padding(6).frame(height: tall == i ? 90.3 : 60)
+                HStack { VStack { Text("aligned").textAlign(.leading).fillWidth() }.fillWidth() }.fillWidth()
+                VStack { Divider().padding(leading: 56) }.fillWidth()
+            }.fillWidth().color(tint).border("separator", width: i % 5 == 0 ? 1 : 0)
+        }
+    } }.fillWidth().fillHeight()
+}.background("background").layoutDirection(side)

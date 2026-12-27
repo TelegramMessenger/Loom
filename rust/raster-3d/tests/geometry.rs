@@ -280,3 +280,30 @@ fn repeated_flat_draws_invalidate_on_filters_errors_and_changes() {
         }
     }
 }
+
+#[derive(Debug)]
+struct ScreenCoordinates;
+impl loom_raster_3d::MaterialShader for ScreenCoordinates {
+    fn cost(&self) -> f64 { 100_000. }
+    fn shade(&self, p: loom_raster_3d::MaterialPoint) -> [f32; 4] {
+        [p.screen[0], p.screen[1], p.local[0] * 0.5 + 0.5, 1.]
+    }
+}
+
+#[test]
+fn material_samples_follow_visible_block_centers_in_every_band() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(ScreenCoordinates));
+    let mut renderer = Renderer::default();
+    let scene = Scene { instances: vec![object], ..Default::default() };
+    for lanes in [1, 3, 6] {
+        renderer.set_lanes(lanes);
+        let image = renderer.draw(&scene, 64, 64).unwrap();
+        for (index, color) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+            let sample = |v: usize| (((v / 4 * 4 + 2) as f32 + 0.5) * 255. / 64.).round() as u8;
+            let x = sample(index % 64);
+            let y = sample(index / 64);
+            assert_eq!(*color, [x, y, x, 255], "pixel {index}, {lanes} lanes");
+        }
+    }
+}

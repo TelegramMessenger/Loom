@@ -22,6 +22,8 @@ use loom_render::{
 
 #[path = "desktop_scenes.rs"]
 mod desktop_scenes;
+#[path = "desktop_steps.rs"]
+mod desktop_steps;
 
 #[derive(Default)]
 pub struct NativePage {
@@ -100,13 +102,8 @@ impl NativePage {
         pictures.begin_slots();
         let paint = PagePaint::new(snapshot.session);
         let scale = snapshot.layout.layout.scale;
-        for layer in snapshot.display.layers.iter().filter(|l| l.opacity > 0.) {
-            let Some(slot) = paint
-                .visible_media_slot(snapshot.layout, layer)
-                .map_err(|e| format!("hosted slot: {e:?}"))?
-            else {
-                continue;
-            };
+        for entry in paint.presented_media(snapshot.layout, snapshot.display) {
+            let (layer, slot) = entry.map_err(|e| format!("hosted slot: {e:?}"))?;
             let frame = layer.frame;
             if slot.source.is_empty()
                 || bound(&slot.source)
@@ -140,7 +137,7 @@ impl NativePage {
             let mut picture = None;
             let mut count = 0;
             let mut shape = paint
-                .corners(snapshot.layout, layer)
+                .corners(snapshot.layout, &layer)
                 .map_err(|e| format!("hosted corners: {e:?}"))?;
             let tinted = slot.source.split(':').skip(2).any(|flag| flag == "tint");
             let tint = style.tint.shown()
@@ -252,6 +249,7 @@ impl NativePage {
                 .prepare(&mut self.resources.images, snapshot)
                 .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
+            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, snapshot).map_err(|e| ("step labels".into(), e))?;
             let mut palette = snapshot.layout.theme.clone();
             let mut resource = None;
 
@@ -397,22 +395,21 @@ impl DesktopPage {
             let paint = PagePaint::new(snapshot.session);
             let mut slots = Vec::new();
             let mut active = 0_u64;
-            for layer in snapshot.display.layers.iter().filter(|l| l.opacity > 0.) {
-                if let Some(slot) = paint.visible_media_slot(snapshot.layout, layer)? {
-                    if let Some(index) = self.children.iter().position(|c| c.0 == slot.source) {
-                        slots.push((layer.instance, index));
-                        active |= 1 << index;
-                    } else if layer.opacity > 0.
-                        && !slot.source.is_empty()
-                        && self
-                            .root
-                            .slots
-                            .binary_search_by_key(&layer.instance, |p| p.0)
-                            .is_err()
-                        && !self.empty.iter().any(|s| s == slot.source.as_ref())
-                    {
-                        NativePage::report_slot(&mut self.root.reported, &slot.source);
-                    }
+            for entry in paint.presented_media(snapshot.layout, snapshot.display) {
+                let (layer, slot) = entry?;
+                if let Some(index) = self.children.iter().position(|c| c.0 == slot.source) {
+                    slots.push((layer.instance, index));
+                    active |= 1 << index;
+                } else if layer.opacity > 0.
+                    && !slot.source.is_empty()
+                    && self
+                        .root
+                        .slots
+                        .binary_search_by_key(&layer.instance, |p| p.0)
+                        .is_err()
+                    && !self.empty.iter().any(|s| s == slot.source.as_ref())
+                {
+                    NativePage::report_slot(&mut self.root.reported, &slot.source);
                 }
             }
             slots.sort_unstable();
@@ -556,14 +553,9 @@ fn borrow_children(
         page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);
-        for layer in snapshot
-            .display
-            .layers
-            .iter()
-            .filter(|layer| layer.opacity > 0.)
-        {
-            if let Some(slot) = paint.visible_media_slot(snapshot.layout, layer)?
-                && !slot.source.is_empty()
+        for entry in paint.presented_media(snapshot.layout, snapshot.display) {
+            let (layer, slot) = entry?;
+            if !slot.source.is_empty()
                 && page
                     .slots
                     .binary_search_by_key(&layer.instance, |p| p.0)

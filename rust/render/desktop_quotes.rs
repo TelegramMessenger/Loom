@@ -7,7 +7,7 @@ use loom_render::{
     inline::Band,
     list::TextLine,
     page_text::{QuoteBox, TextOutput, TextRequest},
-    runtime::{Align, Rgba, Theme, packed},
+    runtime::{Align, Rgba, Size, Theme, packed},
     text::{Value, Values},
 };
 
@@ -98,16 +98,13 @@ impl<'a> Quote<'a> {
         ShapedText::prepare(header, face, &[span], &[Row { bytes, cut: None }]).map(Some)
     }
 
-    pub(super) fn place(
+    pub(super) fn layout(
         &self,
-        request: &TextRequest<'_>,
         block: &ShapedText,
         font: Face<'_>,
         line_height: f64,
         spacing: f64,
-        output: &mut TextOutput<'_>,
-        headers: &mut Vec<ShapedText>,
-    ) -> Result<Vec<Band>, Error> {
+    ) -> Result<Layout, Error> {
         let header = self.title(font)?;
         let header_height = if self.header.is_some() { 20. } else { 0. };
         let mut widths = Vec::new();
@@ -136,8 +133,45 @@ impl<'a> Quote<'a> {
             height += line_height;
         }
         height += self.space * 1.5 + spacing;
-        let [mut x, y] = request.origin(height);
-        let free = (request.inner.width - width.ceil()).max(0.);
+        Ok(Layout {
+            size: Size {
+                width: width.ceil(),
+                height,
+            },
+            header,
+            bands,
+            width,
+            line_height,
+            header_height,
+            space: self.space,
+            color: self.color,
+            code: self.code,
+        })
+    }
+}
+
+pub(super) struct Layout {
+    pub size: Size,
+    pub header: Option<ShapedText>,
+    bands: Vec<Band>,
+    width: f64,
+    line_height: f64,
+    header_height: f64,
+    space: f64,
+    color: Rgba,
+    code: bool,
+}
+
+impl Layout {
+    pub(super) fn place(
+        &self,
+        request: &TextRequest<'_>,
+        block: &ShapedText,
+        output: &mut TextOutput<'_>,
+    ) -> Result<Vec<Band>, Error> {
+        let mut bands = self.bands.clone();
+        let [mut x, y] = request.origin(self.size.height);
+        let free = (request.inner.width - self.size.width).max(0.);
         x += match request.alignment {
             Align::Center => (free / 2.).round(),
             Align::End => free,
@@ -150,29 +184,40 @@ impl<'a> Quote<'a> {
         let (Some(first), Some(last)) = (bands.first(), bands.last()) else {
             return Ok(bands);
         };
-        let top = first.origin[1] - line_height - header_height;
+        let top = first.origin[1] - self.line_height - self.header_height;
         let bottom = last.origin[1] + self.space * 2.;
         let frame = Frame {
             x,
             y: top,
-            width,
+            width: self.width,
             height: bottom - top,
         };
         output.quote(QuoteBox {
             frame,
             color: packed(self.color, 1.),
             fill: packed(self.color, if self.code { 0.25 } else { 0.1 }),
-            header: header.as_ref().map(|_| packed(self.color, 0.2)),
+            header: self.header.as_ref().map(|_| packed(self.color, 0.2)),
         })?;
-        if let Some(title) = header {
+        if let Some(title) = &self.header {
+            let mut widths = Vec::new();
             let [up, down] = title.measure_lines(&mut widths)?;
             let baseline = ((22. - (up + down).ceil()) / 2.).floor() - 1. + up.ceil();
             output.line(line(title.handle(), 0, [x + 8., top + baseline]))?;
-            headers.push(title);
         }
         for (index, band) in bands.iter().enumerate() {
             output.line(line(block.handle(), index as u32, band.origin))?;
         }
+        output.fit(
+            Frame {
+                x,
+                y,
+                width: self.size.width,
+                height: self.size.height,
+            },
+            bands
+                .iter()
+                .map(|b| (b.origin[1] - b.ascent, b.origin[1] + b.descent)),
+        );
         Ok(bands)
     }
 }
@@ -186,5 +231,41 @@ fn line(block: u32, line: u32, [x, y]: [f64; 2]) -> TextLine {
         scale: 1.,
         opacity: 1.,
         tint: None,
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_paragraph_reserves_header_and_closing_space() {
+        crate::desktop::text::tests::install_bundled();
+        let face = Face {
+            family: ".SystemUIFont",
+            size: 14.,
+            weight: 400.,
+            flags: 0,
+            color: 0xff,
+        };
+        let quote = Quote {
+            id: "q",
+            color: [0., 0., 1., 1.],
+            space: 4.,
+            code: true,
+            header: Some("Swift"),
+        };
+        let text = Quote {
+            header: Some("i"),
+            ..quote
+        }
+        .title(face)
+        .unwrap()
+        .unwrap();
+        let layout = quote.layout(&text, face, 16., 2.).unwrap();
+        assert_eq!(layout.size.height, 50.);
+        let title = layout.header.unwrap().measured_line(0, false).unwrap();
+        assert_eq!(layout.size.width, title.width.ceil() + 28.);
+        assert_eq!(layout.bands[0].origin, [8., 38.]);
     }
 }

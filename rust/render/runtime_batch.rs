@@ -5,6 +5,14 @@ use super::{
 use loom_render::geometry::Affine;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 
+struct TextClip;
+
+impl Drop for TextClip {
+    fn drop(&mut self) {
+        host::loom_clip_pop();
+    }
+}
+
 pub(super) fn submit(
     frame: RuntimeFrame<'_>,
     batch: &mut Batch<'_>,
@@ -228,6 +236,16 @@ pub(super) fn draw(
                 color,
                 align,
             } => {
+                let _text_clip = if let Some(clip) = resources.text_clip(layer)? {
+                    if clip.width <= 0. || clip.height <= 0. {
+                        continue;
+                    }
+                    let [x, y, w, h] = placement(exact.map_or(clip, |t| t.bounds(clip)));
+                    host::loom_clip_push(x, y, w, h);
+                    Some(TextClip)
+                } else {
+                    None
+                };
                 if let Some(quote) = resources.text_quote(layer)? {
                     batch.spend(3)?;
                     let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {
@@ -256,13 +274,6 @@ pub(super) fn draw(
                 }
                 let backgrounds = resources.text_backgrounds(layer)?;
                 batch.spend(backgrounds.len())?;
-                for &background in backgrounds {
-                    if !background.valid() { return Err(Error::Geometry); }
-                    quad(batch, Quad {
-                        shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
-                        color: super::faded(background.color, opacity), ..Default::default()
-                    })?;
-                }
                 let lines = resources.text(layer, frame, color, align)?;
                 batch.spend(lines.len())?;
                 let images = resources.attachments(layer)?;
@@ -273,14 +284,20 @@ pub(super) fn draw(
                     let [x, y, width, height] = placement(exact.map_or(clip, |t| t.bounds(clip)));
                     host::loom_clip_push(x, y, width, height);
                 }
-                let painted = lines.iter().copied().try_for_each(|mut line| {
+                let painted = backgrounds.iter().try_for_each(|background| {
+                    if !background.valid() { return Err(Error::Geometry); }
+                    quad(batch, Quad {
+                        shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
+                        color: super::faded(background.color, opacity), ..Default::default()
+                    })
+                }).and_then(|_| lines.iter().copied().try_for_each(|mut line| {
                     if let Some(t) = exact {
                         line = line.transformed(t)?;
                     } else if !line.valid() {
                         return Err(Error::Geometry);
                     }
                     batch.text(line, opacity)
-                });
+                }));
                 if clip.is_some() {
                     host::loom_clip_pop();
                 }

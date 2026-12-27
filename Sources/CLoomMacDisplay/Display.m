@@ -146,8 +146,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                     return missingPicture(display,key,name,YES);
                 }
             }
-            if (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl) return true;
-            if (s->kind == LoomMacResourceText && s->args[2]) return true;
+            if (s->kind != LoomMacResourceShader && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             CALayer *content = display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
             if (!content && s->kind == LoomMacResourcePicture) {
@@ -202,6 +201,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     layer.position = frame.origin;
     CGColorRef color = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:s->color[3]].CGColor;
     switch (s->kind) {
+        case 28:
+            layer.edgeAntialiasingMask = 0;
+            layer.backgroundColor = color;
+            layer.cornerRadius = s->radii[0];
+            if (@available(macOS 10.15, *)) {
+                layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
+            }
+            break;
         case 1: case 2: {
             CAShapeLayer *ink = (CAShapeLayer *)layer;
             CGPathRef path = shape(bounds,s->radii,s->kind == 2 ? s->args[0]/2 : 0);
@@ -222,6 +229,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         case 4: {
+            layer.edgeAntialiasingMask = s->flags & 4 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerTopEdge | kCALayerBottomEdge;
+            layer.backgroundColor = s->flags & 2 ? color : NULL;
             layer.masksToBounds = YES;
             if (s->radii[0]==s->radii[1] && s->radii[0]==s->radii[2] && s->radii[0]==s->radii[3]) {
                 layer.mask = nil;

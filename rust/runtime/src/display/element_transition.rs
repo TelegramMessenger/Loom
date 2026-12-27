@@ -66,6 +66,10 @@ impl Entrances {
         self.active.get(&e).map(|moving| moving.pose(self.time))
     }
 
+    pub(crate) fn moves(&self) -> bool {
+        !self.active.is_empty() || !self.paths.is_empty()
+    }
+
     pub(crate) fn affects_reach(&self, e: u32) -> bool {
         self.paths.contains(&e)
     }
