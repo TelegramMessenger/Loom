@@ -39,11 +39,17 @@ struct AsciiBridge3D {
             guard let word = UInt32(exactly: n) else { throw LoomBridgeError.refused }
             words.append(word)
         }
-        words.append(contentsOf: [glyphs?.counts ?? atlas?.glyphs.counts ?? 0x01010101, fine?.glyphs.counts ?? 0, flags,
-                                  UInt32(clamping: c.levels), frame.background, frame.fogColor, c.background ?? 0, c.horizon ?? 0,
-                                  c.fogColor ?? 0, c.outlineColor ?? 0])
-        for v in [frame.time, c.vignette, c.stars, c.hueShift, c.shade, c.exposure, c.edgeThreshold, c.glow, c.quiet, c.outline,
-                  c.focus, c.groundDim, c.aerial, c.fog?.x ?? 0, c.fog?.y ?? 0, c.aerialRange?.x ?? 0, c.aerialRange?.y ?? 0] {
+        let shapes: UInt32 = glyphs?.counts ?? atlas?.glyphs.counts ?? 0x01010101
+        let smaller: UInt32 = fine?.glyphs.counts ?? 0
+        let background: UInt32 = c.background ?? 0, horizon: UInt32 = c.horizon ?? 0
+        let fog: UInt32 = c.fogColor ?? 0, outline: UInt32 = c.outlineColor ?? 0
+        words.append(contentsOf: [shapes, smaller, flags, UInt32(clamping: c.levels), frame.background, frame.fogColor,
+                                  background, horizon, fog, outline])
+        let near: Float = c.fog?.x ?? 0, far: Float = c.fog?.y ?? 0
+        let aerialNear: Float = c.aerialRange?.x ?? 0, aerialFar: Float = c.aerialRange?.y ?? 0
+        let numbers: [Float] = [frame.time, c.vignette, c.stars, c.hueShift, c.shade, c.exposure, c.edgeThreshold, c.glow, c.quiet,
+                                c.outline, c.focus, c.groundDim, c.aerial, near, far, aerialNear, aerialFar]
+        for v in numbers {
             words.append(v.bitPattern)
         }
         let vectors = [frame.sets, frame.tints, frame.fineRects]
