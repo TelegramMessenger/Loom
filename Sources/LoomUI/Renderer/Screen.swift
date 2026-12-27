@@ -91,7 +91,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var pressedWord: Range<Int>?
     private var pressClicks = 1
     private var hoveredRows = 0
-    private var drawnPlaces = (0, 0, false)
+    var drawnPlaces: (Int, Int, Int?, Bool) = (0, 0, 0, false)
     var stirred = false
     private var composed: (text: String, session: UInt64)?
     private var selectingText = false
@@ -174,8 +174,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #endif
     var holdsOldSecrets = false
     private var shown = false
-    private var drawing = false
-    private weak var frameRoot: Screen?
+    private(set) var drawing = false
+    private(set) weak var frameRoot: Screen?
     public private(set) var frameNumber: UInt64 = 0
     private(set) var scale = 1.0
     let themeListeners = LoomThemeListeners()
@@ -682,9 +682,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if child.awaitsPictures { child.finishPictures() }
         }
         forgetDrawnSecrets()
-        let places = (runtime.changeCount, session.engine.moveCount, painter.moves || scrolling)
-        if places != drawnPlaces || places.2 {
-            rootScreen.stirred = true
+        let places: (Int, Int, Int?, Bool) = (runtime.changeCount, session.engine.moveCount, painter.scrollPlaces, painter.moves || scrolling)
+        if places != drawnPlaces || places.3 {
+            if places.3 || drawnPlaces.2 != nil || (places.0, places.1) != (drawnPlaces.0, drawnPlaces.1) { rootScreen.stirred = true }
             tooltips.follow(inside)
         }
         drawnPlaces = places

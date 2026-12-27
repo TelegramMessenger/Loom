@@ -135,6 +135,7 @@ extension Screen {
     func hoverAfterScroll(_ p: CGPoint) {
         parent?.movesUnderPointer = true
         stirred = false
+        if frameRoot?.drawing != true { drawnPlaces.2 = nil }
         if let parent, parent.hoveredChild !== self { return parent.pressedChild == nil && parent.hoveredHolders.contains { $0 === self } ? hover(p) : () }
         if let child = child(p) {
             enterChild(child, at: p)
