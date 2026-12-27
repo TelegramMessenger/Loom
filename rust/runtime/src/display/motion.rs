@@ -236,6 +236,25 @@ impl<T: Blended> Track<T> {
     }
 }
 
+#[derive(Clone)]
+pub struct ExitColor {
+    track: Track<Tone>,
+    initial: f64,
+}
+
+impl ExitColor {
+    pub(super) fn capture(track: Track<Tone>, drawn: Rgba, time: f64) -> Option<Self> {
+        let color = track.value(time).color?;
+        let initial = (color[3] * 255.0).round() / 255.0;
+        (color == drawn && initial > 0.0).then_some(Self { track, initial })
+    }
+
+    pub fn at(&self, time: f64, alpha: f64) -> Rgba {
+        let [red, green, blue, now] = self.track.value(time).color.unwrap_or_default();
+        [red, green, blue, now / self.initial * alpha]
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct MovingShadow {
     plan: Option<ShownShadow>,
@@ -634,6 +653,11 @@ impl Movers {
             flips: traits.flips,
             mirrored: traits.is_mirrored,
         })
+    }
+
+    pub(super) fn fill_track(&self, e: u32) -> Option<Track<Tone>> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        motion.fill.runs().then_some(motion.fill)
     }
 
     pub fn shown(&self, e: u32) -> Option<Shown> {

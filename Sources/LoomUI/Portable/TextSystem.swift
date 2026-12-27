@@ -392,18 +392,20 @@ public final class TextSystem: TextMeasurer {
         return format.replacingCharacters(in: placeholder, with: secret)
     }
 
-    private func key(_ e: Element, _ s: ElementStyle) -> TextKey {
-        let secretName = s.secretText
-        if !secretName.isEmpty {
-            var secretKey = TextKey(text: secretText(for: secretName, format: s.secretFormat) ?? "", font: e.effectiveFont, lineLimit: s.lineLimit, align: s.textAlign, strike: s.strikethrough, underline: s.underline, truncation: s.truncation, smooth: s.smoothFonts, legacyStrike: s.legacyStrike, firstLineIndent: s.firstLineIndent, indentsFromRight: s.indentsFromRight, naturalAlignment: s.naturalTextAlignment)
-            secretKey.secret = true
-            secretKey.kern = s.kerning
+    private func key(_ e: Element, _ s: ElementStyle) -> TextKey { e.withStyle { key($0, font: e.effectiveFont, foreground: e.effectiveForeground, indentsFromRight: s.indentsFromRight) } }
+
+    func key(_ s: borrowing Style, font: FontSpec, foreground: ColorRef?, indentsFromRight: Bool = false) -> TextKey {
+        guard let t = s.leafText else {
+            return TextKey(text: s.rawText, font: font, lineLimit: s.lineLimit, align: s.textAlign, strike: false, underline: false, naturalAlignment: s.naturalTextAlignment)
+        }
+        if !t.secretText.isEmpty {
+            var secretKey = TextKey(text: secretText(for: t.secretText, format: t.secretFormat) ?? "", font: font, lineLimit: s.lineLimit, align: s.textAlign, strike: t.strike, underline: t.underline, truncation: t.truncation, smooth: t.smooth, legacyStrike: t.legacyStrike, firstLineIndent: t.firstLineIndent, indentsFromRight: indentsFromRight, naturalAlignment: s.naturalTextAlignment)
+            secretKey.secret = true; secretKey.kern = t.kerning
             return secretKey
         }
-        let spans = s.spans
-        let text = spans.isNull ? s.rawText : ""
-        var k = TextKey(text: text, font: e.effectiveFont, lineLimit: s.lineLimit, align: s.textAlign, strike: s.strikethrough, underline: s.underline, markdown: s.markdown, ink: TextSystem.ink(text, e, s), boldInk: s.markdownInk, spans: spans, linkWeight: s.markdownLink, truncation: s.truncation, smooth: s.smoothFonts, legacyStrike: s.legacyStrike, firstLineIndent: s.firstLineIndent, indentsFromRight: s.indentsFromRight, naturalAlignment: s.naturalTextAlignment, linkInk: s.markdownLinkInk)
-        k.kern = s.kerning
+        let text = t.spans.isNull ? s.rawText : ""
+        var k = TextKey(text: text, font: font, lineLimit: s.lineLimit, align: s.textAlign, strike: t.strike, underline: t.underline, markdown: t.markdown, ink: TextSystem.ink(text, spans: t.spans, markdown: t.markdown, markdownInk: t.markdownInk, foreground: foreground), boldInk: t.markdownInk, spans: t.spans, linkWeight: t.markdownLink, truncation: t.truncation, smooth: t.smooth, legacyStrike: t.legacyStrike, firstLineIndent: t.firstLineIndent, indentsFromRight: indentsFromRight, naturalAlignment: s.naturalTextAlignment, linkInk: t.markdownLinkInk)
+        k.kern = t.kerning
         return k
     }
 
@@ -898,33 +900,32 @@ public final class TextSystem: TextMeasurer {
         let width = TextSystem.width(maxWidth)
         if let b = current(e, width: width, maxWidth: maxWidth) { hits += 1; return b }
         let (k, hosted) = resolveHost(key(e), reusing: e.textLayout as? TextBox)
-        if let hosted {
-            attachHost(hosted, to: e)
-            return hosted
-        }
+        if let hosted { attachHost(hosted, to: e); return hosted }
         return box(e, key: k, width: width)
     }
 
+    func box(_ s: borrowing Style, font: FontSpec, foreground: ColorRef?, maxWidth: CGFloat) -> TextBox {
+        let width = TextSystem.width(maxWidth), (k, hosted) = resolveHost(key(s, font: font, foreground: foreground))
+        return hosted ?? resolveBox(k, width: width)
+    }
+
     private func box(_ e: Element, key k: TextKey, width: CGFloat) -> TextBox {
-        if let b = e.textLayout as? TextBox, b.key == k, b.serves(width), adopt(b) {
-            hits += 1
-            e.textStamp = e.styleStamp
-            return b
-        }
+        if let b = e.textLayout as? TextBox, b.key == k, b.serves(width), adopt(b) { hits += 1; e.textStamp = e.styleStamp; return b }
         e.textStamp = e.styleStamp
-        let k = k.hashingContentOnce()
-        if let b = cached(k, width: width) {
-            hits += 1
-            e.textLayout = b
-            return b
-        }
+        let b = resolveBox(k, width: width, node: e.node)
+        e.textLayout = b
+        return b
+    }
+
+    private func resolveBox(_ raw: TextKey, width: CGFloat, node: Int32? = nil) -> TextBox {
+        let k = raw.hashingContentOnce()
+        if let b = cached(k, width: width) { hits += 1; return b }
         lock.lock(); measuring = (k, width); lock.unlock()
         let b = layout(k, width: width, generation: nil) ?? TextBox(key: k, width: width, lines: [], origins: [], size: .zero)
         mainLayouts += 1
-        if b.wrapped && width < .greatestFiniteMagnitude { learn(e.node, width) }
+        if let node, b.wrapped && width < .greatestFiniteMagnitude { learn(node, width) }
         insert(b, generation: nil)
         lock.lock(); measuring = nil; lock.unlock()
-        e.textLayout = b
         return b
     }
 
@@ -1077,11 +1078,13 @@ public final class TextSystem: TextMeasurer {
         max(1, key.text.utf16.count + LoomSpans.plainUTF16Count(key.spans) + key.markdown.utf16.count)
     }
 
-    static func ink(_ text: String, _ e: Element, _ s: ElementStyle) -> ColorRef? {
-        if case let .spans(parsed) = s.spans, parsed.isPlain, s.markdown.isEmpty { return nil }
-        if !s.spans.isNull || s.markdown == LoomRichMarkdown.mode { return e.effectiveForeground ?? .token("text") }
-        guard !s.markdown.isEmpty, text.contains("[") || (s.markdownInk != nil && text.contains("**")) else { return nil }
-        return e.effectiveForeground ?? .token("text")
+    static func ink(_ text: String, _ e: Element, _ s: ElementStyle) -> ColorRef? { ink(text, spans: s.spans, markdown: s.markdown, markdownInk: s.markdownInk, foreground: e.effectiveForeground) }
+
+    static func ink(_ text: String, spans: Value, markdown: String, markdownInk: ColorRef?, foreground: ColorRef?) -> ColorRef? {
+        if case let .spans(parsed) = spans, parsed.isPlain, markdown.isEmpty { return nil }
+        if !spans.isNull || markdown == LoomRichMarkdown.mode { return foreground ?? .token("text") }
+        guard !markdown.isEmpty, text.contains("[") || (markdownInk != nil && text.contains("**")) else { return nil }
+        return foreground ?? .token("text")
     }
 
     static func hasMarkup(_ e: Element) -> Bool { e.style.hasMarkup }
@@ -1940,8 +1943,12 @@ public final class TextSystem: TextMeasurer {
     }
 
     public func textBrokeLines(_ element: Element) -> Bool? {
-        guard !deferring, element.textStamp == element.styleStamp, let box = element.textLayout as? TextBox,
-              !box.checksHostRegistration, box.quotes.isEmpty, box.key.firstLineIndent == 0,
+        guard element.textStamp == element.styleStamp, let box = element.textLayout as? TextBox else { return nil }
+        return textBrokeLines(box)
+    }
+
+    func textBrokeLines(_ box: TextBox) -> Bool? {
+        guard !deferring, !box.checksHostRegistration, box.quotes.isEmpty, box.key.firstLineIndent == 0,
               box.key.truncation != TextKey.balance, box.size.width.rounded(.down) == box.size.width else { return nil }
         return box.truncated || box.lines.count > 1
     }
@@ -1995,34 +2002,25 @@ public final class TextSystem: TextMeasurer {
         return b
     }
 
-    public func imageSize(_ element: Element) -> CGSize {
-        let s = element.style
-        let f = element.effectiveFont
+    public func imageSize(_ element: Element) -> CGSize { element.withStyle { imageSize($0, font: element.effectiveFont, note: element) } }
+
+    func imageSize(_ s: borrowing Style, font f: FontSpec, note element: Element? = nil) -> CGSize {
         let side = f.size ?? theme.fontSizes[f.style ?? "body"]?.0 ?? 16
         if s.width == nil, s.height == nil, !s.image.isEmpty {
             if let images, images.handles(s.image) {
-                let imageScale = max(1, theme.resolvedImageScale(fallback: scale))
-                let key = ImageSizeKey(name: s.image, scale: imageScale)
-                lock.lock()
-                let cached = imageSizes[key]
-                lock.unlock()
+                let imageScale = max(1, theme.resolvedImageScale(fallback: scale)), key = ImageSizeKey(name: s.image, scale: imageScale)
+                lock.lock(); let cached = imageSizes[key]; lock.unlock()
                 if let cached { return cached }
                 if let resolved = images.imageSize(s.image, scale: imageScale) {
-                    lock.lock()
-                    if imageSizes.count >= 512 { imageSizes.removeAll(keepingCapacity: true) }
-                    imageSizes[key] = resolved
-                    lock.unlock()
+                    lock.lock(); if imageSizes.count >= 512 { imageSizes.removeAll(keepingCapacity: true) }; imageSizes[key] = resolved; lock.unlock()
                     return resolved
                 }
-            } else if let size = TextSystem.themedImageSize(image: s.image, checkmark: s.checkmark, theme: theme, scale: scale) {
-                noteThemedImage(element, size: size)
+            } else if let size = TextSystem.themedImageSize(image: s.image, checkmark: s.leafImage.checkmark, theme: theme, scale: scale) {
+                if let element { noteThemedImage(element, size: size) }
                 return size
-            } else if let size = Self.naturalSymbolSize(element) {
-                return size
-            }
+            } else if let size = Self.naturalSymbolSize(s, font: f) { return size }
         }
-        let w = s.width.flatMap { $0.isFinite ? $0 : nil }
-        let h = s.height.flatMap { $0.isFinite ? $0 : nil }
+        let w = s.width.flatMap { $0.isFinite ? $0 : nil }, h = s.height.flatMap { $0.isFinite ? $0 : nil }
         return CGSize(width: w ?? h ?? side + 4, height: h ?? w ?? side + 4)
     }
 

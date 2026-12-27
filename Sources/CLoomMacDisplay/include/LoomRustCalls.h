@@ -12,6 +12,7 @@ bool LoomRustFree(uint64_t id);
 LoomRustAnswer LoomRustOpenPage(const uint8_t *document, size_t length, uint32_t trust, const uint8_t *config, size_t configLength, uint64_t host, LoomRustAsk ask);
 bool LoomRustReply(uint64_t request, const uint8_t *answer, size_t length);
 LoomRustAnswer LoomRustElement(uint64_t page, uint32_t instance);
+LoomRustAnswer LoomRustElementInto(uint64_t page, uint32_t instance, uint8_t *buffer, size_t capacity);
 LoomRustAnswer LoomRustMotion(uint64_t page);
 LoomRustAnswer LoomRustAdvance(uint64_t page, const uint8_t *commands, size_t length);
 

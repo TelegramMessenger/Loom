@@ -1,4 +1,9 @@
-use super::{Rgba, Shell, Step, motion::FRAME, outline::Tracer, scene::Pen};
+use super::{
+    PathSource, Rgba, Shell, Step,
+    motion::FRAME,
+    outline::{Tracer, Traces},
+    scene::Pen,
+};
 use crate::{
     model::{Frame, Value},
     session::EvaluatedProperty,
@@ -109,7 +114,21 @@ impl Wave {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Shown {
+    voice: Voice,
+    frame: Frame,
+    layers: [bool; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeavingWave {
+    pub id: u64,
+    pub paths: [Option<u32>; 2],
+}
+
 pub(super) struct Motion {
+    shown: Option<Shown>,
     random: Random,
     waves: [Wave; 2],
     ranges: [Point; 3],
@@ -126,6 +145,7 @@ pub(super) struct Motion {
 impl Motion {
     pub(super) fn new(serial: u64) -> Self {
         Self {
+            shown: None,
             random: Random(serial.wrapping_mul(0x9e3779b97f4a7c15) | 1),
             waves: Default::default(),
             ranges: Default::default(),
@@ -138,6 +158,24 @@ impl Motion {
             moving: false,
             drawn: false,
         }
+    }
+
+    pub(super) fn show(&mut self, voice: Voice, frame: Frame, now: f64, still: bool) -> Sample {
+        let sample = self.sample(voice, frame, now, still);
+        let layers = [0, 1].map(|i| sample.path(i).is_some());
+        self.shown = Some(Shown { voice, frame, layers });
+        sample
+    }
+
+    pub(super) fn leave(&mut self, now: f64, traces: &mut Traces, paths: &mut Vec<PathSource>) -> [Option<u32>; 2] {
+        let Some(Shown { voice, frame, layers }) = self.shown else { return [None; 2] };
+        let sample = self.sample(voice, frame, now, false);
+        let mut drawn = [0, 1].into_iter().filter(|&i| layers[i]);
+        std::array::from_fn(|_| {
+            let (scale, points) = sample.path(drawn.next()?)?;
+            paths.push(traces.trace(|tracer| outline(&points, scale, frame, tracer)));
+            Some(paths.len() as u32 - 1)
+        })
     }
 
     fn level(&self, time: f64) -> f64 {
@@ -272,6 +310,15 @@ pub(super) struct Sample {
 }
 
 impl Sample {
+    fn path(&self, layer: usize) -> Option<(f64, Points)> {
+        let (scale, points) = self.shapes[layer]?;
+        Some((scale, points?)).filter(|_| scale.is_finite() && scale > 0. && scale <= 1e6)
+    }
+
+    pub(super) fn has_paths(&self) -> bool {
+        [0, 1].iter().any(|&i| self.path(i).is_some())
+    }
+
     pub(super) fn draw(self, frame: Frame, color: Rgba, pen: &mut Pen<'_>) {
         if self.moving {
             pen.again(FRAME);

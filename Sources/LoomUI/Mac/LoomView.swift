@@ -838,7 +838,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         adoptNatives(context)
         retired.cancelPendingAwaits()
         LoomVectorRender.carryPreparation(from: retired.document.vectors, to: document.vectors)
-        runtime = LoomRuntime(document: document, environment: ContextEnvironment(context), initialState: LoomAccessibilityDisplay.seeded(state, for: document), lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements, profiler: context.profiler ?? retired.profiler, imageSizes: { [weak textSystem] name in textSystem?.naturalImageSize(name) })
+        runtime = LoomRuntime(document: document, environment: ContextEnvironment(context), initialState: LoomAccessibilityDisplay.seeded(state, for: document), lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements, profiler: context.profiler ?? retired.profiler, imageSizes: { [weak textSystem] name in textSystem?.naturalImageSize(name) }, deferLazy: LoomRustPage.isOn && media == nil)
         (runtime.environment as? ContextEnvironment)?.textSystem = textSystem
         hitTestDepthContainerID = runtime.document.meta["hitTestDepthContainer"]?.asString
         hitDepthOrder = LoomHitDepthOrder()
@@ -966,7 +966,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         self.textSystem = pipeline.textSystem
         self.layoutEngine = pipeline.layoutEngine
         self.renderer = pipeline.renderer
-        let initialRuntime = LoomRuntime(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: native?.virtualizesLists ?? true, libraries: native?.libraries ?? .standard, trust: trust, maximumElements: native?.maximumElements ?? LoomRuntimeLimits.elements, profiler: native?.profiler, imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) })
+        let initialRuntime = LoomRuntime(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: native?.virtualizesLists ?? true, libraries: native?.libraries ?? .standard, trust: trust, maximumElements: native?.maximumElements ?? LoomRuntimeLimits.elements, profiler: native?.profiler, imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) }, deferLazy: LoomRustPage.isOn && media == nil)
         storedRuntime = initialRuntime
         self.hitTestDepthContainerID = document.meta["hitTestDepthContainer"]?.asString
         self.textInteractionOccluderID = document.meta["textInteractionOccluder"]?.asString
@@ -1480,7 +1480,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if rustOwns {
             if rustDeferredLayout { runtime.deferFlushForRust() }
             rustDeferredLayout = true
-        } else if rustDeferredLayout {
+        } else if rustDeferredLayout || runtime.hasDeferredRust {
             runtime.restoreDeferredFlush()
             rustDeferredLayout = false
         }
@@ -1512,7 +1512,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let counts = pins.isEmpty ? [] : runtime.lazyForEaches.map { ($0, $0.rowCount) }
         let revealLists = pendingReveal?.isMinimal == true ? LoomListStamps(runtime) : nil
         let settled = !runtime.root.touched && heldUpdate == nil
+        let wasDeferringLazy = runtime.deferLazyForRust
+        if rustOwns { runtime.deferLazyForRust = true }
         var result = flushRuntime()
+        runtime.deferLazyForRust = wasDeferringLazy
         if let e = colorPickerTracking ?? stepSliderTracking, e.style.disabled || (runtime.hasBusy && e.isInBusySubtree) {
             (e.renderObject as? ColorPickerLayer)?.cancelTracking()
             (e.renderObject as? StepSliderLayer)?.cancelTracking()
@@ -1729,7 +1732,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     var rustOwnsLayout: Bool {
-        LoomRustPage.isOn && rustPage?.hasFailed != true && !wakingSwiftLayout && !rustSyncsByRow && !documentNeedsSwiftLayout()
+        LoomRustPage.isOn && rustPage?.hasFailed != true && !wakingSwiftLayout && !rustSyncsByRow && !documentNeedsSwiftLayout() && !runtime.hasLazyRowResources
             && natives.isEmpty && fields.isEmpty && mediaContainers.isEmpty && spriteViews.isEmpty && renderer.sprites.isEmpty
             && renderer.presentations.isEmpty && presentationRoutes.isEmpty && reorder == nil && revealSession == nil && closingReveals.isEmpty
             && pendingReveal == nil && minimalRevealAlignment == nil && plugins.isEmpty && interactionProxies.isEmpty
@@ -1755,9 +1758,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func wakeSwiftLayout() {
-        guard rustDeferredLayout, !wakingSwiftLayout, !updating, !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
+        guard rustDeferredLayout || runtime.hasDeferredRust, !wakingSwiftLayout, !updating, !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
         wakingSwiftLayout = true
         defer { wakingSwiftLayout = false }
+        runtime.deferLazyForRust = false
         runtime.restoreDeferredFlush()
         rustDeferredLayout = false
         update(force: true)
@@ -2013,8 +2017,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     hostSlots[id] = frame
                     framed.slotChanged(frame)
                 }
-                if let tokens = control as? LoomTokenFieldControl, let layer = e.renderObject as? CALayer { tokens.field.attach(to: layer, in: control.view.superview ?? self) }
-                if let search = control as? LoomSearchFieldControl, let layer = e.renderObject as? CALayer { search.search.attach(to: layer, in: control.view.superview ?? self) }
+                if let tokens = control as? LoomTokenFieldControl, let layer = rustPage?.place(of: e) ?? e.renderObject as? CALayer { tokens.field.attach(to: layer, in: control.view.superview ?? self) }
+                if let search = control as? LoomSearchFieldControl, let layer = rustPage?.place(of: e) ?? e.renderObject as? CALayer { search.search.attach(to: layer, in: control.view.superview ?? self) }
                 if turnsWithCube || cubeFollowers.contains(id) { followCube(control, e, id: id) }
                 continue
             }
@@ -5015,11 +5019,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if rustPage?.isLive == true, rustOwnsLayout, !isLiveResizing, !runtime.isPreparingLazyRowResource, !retiringLazyRuntime {
             rustDeferredLayout = true
             invalidateRenderedText()
-            if let layer = e.renderObject as? ScrollLayer {
-                LoomLayerTransaction.begin(animated: false)
-                layer.apply(offset: e.scrollOffset, contentSize: e.contentSize)
-                LoomLayerTransaction.commit()
-            }
             rustPage?.sync(.scroll, swift: 0)
             return
         }

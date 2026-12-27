@@ -901,3 +901,40 @@ fn scene_only_skips_flat_display_and_materializes_layers_on_demand() {
         full.snapshot().unwrap().display.ops
     );
 }
+
+#[test]
+fn open_hosted_applies_insets_wallpaper_and_native_loops_in_one_present() {
+    let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let backdrop = (loom_runtime::display::HostWallpaper::Color([0.1, 0.2, 0.3, 1.0]), 3);
+    let mut host = Host::default();
+    let mut two_step = Page::open_scene_only_with_environment(&data, Trust::App, &[], &[], Default::default(), surface(), &mut host).unwrap();
+    two_step.set_native_loops();
+    two_step.set_host_insets(Some([48., 32.])).unwrap();
+    two_step.set_wallpaper(backdrop.0.clone(), backdrop.1);
+    two_step.step(&[], &[], surface(), &mut host).unwrap();
+
+    let mut one_step = Page::open_hosted_with_environment(
+        &data,
+        Trust::App,
+        &[],
+        &[],
+        Default::default(),
+        surface(),
+        Some([48., 32.]),
+        backdrop,
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(one_step.snapshot().unwrap().revision, 1);
+    one_step.ensure_display().unwrap();
+    two_step.ensure_display().unwrap();
+    assert_eq!(
+        one_step.snapshot().unwrap().display.layers,
+        two_step.snapshot().unwrap().display.layers
+    );
+    assert_eq!(
+        one_step.snapshot().unwrap().display.ops,
+        two_step.snapshot().unwrap().display.ops
+    );
+}

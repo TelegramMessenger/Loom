@@ -320,7 +320,7 @@ fn a_page_is_built_once_when_its_handlers_write_no_structure() {
         (5, 6, "[value 1, value 2, value 8, value 4, value 5, next 5]"),
     ] {
         turn(&mut page, value, mode).unwrap();
-        assert_eq!(titles.asked(), if mode == 6 { 3 } else { 1 }, "mode {mode}");
+        assert_eq!(titles.asked(), if mode == 6 { 2 } else { 0 }, "mode {mode}");
         assert_eq!(page.values().text(page.state()[2]).unwrap(), expected);
         let after = described(&page);
         assert_eq!(after, rebuilt(&mut page), "mode {mode}");
@@ -354,7 +354,7 @@ fn an_element_that_appears_is_seen_before_other_values_are_worked_out() {
     let data = watching();
     let titles = Titles(Default::default());
     let mut page = titles.open(&data);
-    for (value, asked) in [(2, 2), (8, 3), (9, 2), (1, 3)] {
+    for (value, asked) in [(2, 1), (8, 2), (9, 1), (1, 2)] {
         titles.asked();
         turn(&mut page, value, 12).unwrap();
         assert_eq!(titles.asked(), asked, "{value}");

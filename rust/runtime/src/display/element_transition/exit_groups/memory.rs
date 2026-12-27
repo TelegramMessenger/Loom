@@ -23,6 +23,17 @@ pub(super) struct Memory {
 }
 
 impl Memory {
+    pub(super) fn reset(&mut self) {
+        self.former.clear();
+        self.key = None;
+    }
+
+    pub(super) fn ensure(&mut self, len: usize) {
+        if self.known.len() < len {
+            self.known.resize(len, UNKNOWN);
+        }
+    }
+
     pub(super) fn begin(&mut self, page: &PageLayout, sources: &mut Vec<Source>) -> bool {
         let [serial, revision, worn, ..] = page.stamp();
         let key = Some([serial, revision, worn, page.structural_animation.to_bits()]);
@@ -45,9 +56,6 @@ impl Memory {
 
     pub(super) fn owner(&mut self, page: &PageLayout, e: u32, host: Host) -> Option<u32> {
         let stop = host.map_or(NIL, |(host, _)| host);
-        if self.known.len() < page.layout.tree.nodes.len() {
-            self.known.resize(page.layout.tree.nodes.len(), UNKNOWN);
-        }
         let known = &mut self.known[e as usize];
         if known.round != self.round || known.host != stop {
             let owner = page.exit_owner(e, host).unwrap_or(NIL);
