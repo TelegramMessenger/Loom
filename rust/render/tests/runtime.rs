@@ -3080,3 +3080,48 @@ ZStack {{
         assert_eq!(sizes(content, &format!(".transform(matrix: {tilt}).scale(2)"), 1.), [[90, 90]]);
     }
 }
+
+#[test]
+fn an_icon_that_leaves_a_tab_is_drawn_until_it_has_shrunk_away() {
+    use loom_render::{geometry::Affine, page_images::PageImages};
+    use loom_runtime::{page::{Page, Surface}, session::Event};
+    struct Tabs;
+    impl loom_runtime::access::AccessHost for Tabs {}
+    impl TextHost for Tabs {
+        fn segment_width(&mut self, label: &str, _: f32) -> Option<f64> {
+            Some(label.len() as f64 * 8.)
+        }
+        fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+            Room.text(item, width)
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let bytes = compiled(r#"
+state icons = ["old"]
+on change() { icons = ["new"] }
+Segments(titles: ["Posts", ["id": "gifts", "title": "Gifts", "icons": icons]], selected: 0).frame(width: 200, height: 40)
+"#);
+    let surface = |now| Surface { viewport: Size { width: 200., height: 40. }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Tabs).unwrap();
+    let change = [Event::Handler("change", &[])];
+    let expected: [(f64, &[Event<'_>], &[&str], bool); 5] = [
+        (1.1, &[], &["old"], false),
+        (2., &change, &["old", "new"], true),
+        (2.22, &[], &["old", "new"], true),
+        (2.26, &[], &["new"], false),
+        (2.3, &[], &["new"], false),
+    ];
+    for (now, events, names, moves) in expected {
+        let snapshot = page.step(events, &[], surface(now), &mut Tabs).unwrap();
+        let mut asked = Vec::new();
+        PageImages::default()
+            .prepare(&snapshot, Affine::IDENTITY, |request| {
+                asked.push(request.name.to_string());
+                Ok(None)
+            })
+            .unwrap();
+        assert_eq!((asked, snapshot.moves_on), (names.iter().map(|&name| name.to_owned()).collect(), moves), "{now}");
+    }
+}
