@@ -573,6 +573,11 @@ static inline void loom_start_samples(uint32_t id, const float *_Nonnull data, s
 }
 #else
 int32_t loom_microphone_open(uint32_t id, int32_t number, void (*_Nonnull changed)(uint32_t id));
+int32_t loom_microphone_open_named(uint32_t id, const char *_Nonnull name, void (*_Nonnull changed)(uint32_t id));
+ptrdiff_t loom_microphone_sources(LoomMaskBuffer list);
+static inline ptrdiff_t loom_microphone_list(uint8_t *_Nonnull data, size_t length) {
+    return loom_microphone_sources((LoomMaskBuffer){data, length});
+}
 ptrdiff_t loom_microphone_read(uint32_t id, LoomMaskBuffer samples);
 static inline ptrdiff_t loom_microphone_copy(uint32_t id, uint8_t *_Nonnull data, size_t length) {
     return length > 0 ? loom_microphone_read(id, (LoomMaskBuffer){data, length}) : 0;

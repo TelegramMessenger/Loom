@@ -52,6 +52,12 @@ enum Input {
     Card(PCM),
 }
 
+enum Wanted {
+    Main,
+    Card(u32),
+    Named(CString),
+}
+
 static OPEN: Mutex<BTreeMap<u32, Arc<Microphone>>> = Mutex::new(BTreeMap::new());
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -70,14 +76,30 @@ fn is_denied(error: &ProtocolError) -> bool {
     }
 }
 
-fn choose(sources: &[SourceInfo], main: Option<&CStr>, number: Option<u32>) -> Option<u32> {
-    let is = |source: &SourceInfo, name: &CStr, value: &str| source.props.get_bytes(name) == Some(format!("{value}\0").as_bytes());
-    let is_monitor = |source: &SourceInfo| source.monitor_of_sink_index.is_some() || source.monitor_of_sink_name.is_some() || is(source, c"device.class", "monitor");
-    let is_wanted = |source: &SourceInfo| match number {
-        Some(number) => is(source, c"alsa.card", &(number >> 8).to_string()) && is(source, c"alsa.device", &(number & 0xff).to_string()),
-        None => Some(source.name.as_c_str()) == main,
+fn is(source: &SourceInfo, name: &CStr, value: &str) -> bool {
+    source.props.get_bytes(name) == Some(format!("{value}\0").as_bytes())
+}
+
+fn is_monitor(source: &SourceInfo) -> bool {
+    source.monitor_of_sink_index.is_some() || source.monitor_of_sink_name.is_some() || is(source, c"device.class", "monitor")
+}
+
+fn choose(sources: &[SourceInfo], main: Option<&CStr>, wanted: &Wanted) -> Option<u32> {
+    let is_wanted = |source: &SourceInfo| match wanted {
+        Wanted::Card(number) => is(source, c"alsa.card", &(number >> 8).to_string()) && is(source, c"alsa.device", &(number & 0xff).to_string()),
+        Wanted::Named(name) => source.name.as_c_str() == name.as_c_str(),
+        Wanted::Main => Some(source.name.as_c_str()) == main,
     };
     sources.iter().find(|source| !is_monitor(source) && is_wanted(source)).map(|source| source.index)
+}
+
+fn listed(sources: &[SourceInfo], main: Option<&CStr>) -> String {
+    let shown = |text: &CStr| text.to_string_lossy().replace(['\t', '\n', '\r'], " ");
+    let has_card = |source: &SourceInfo| source.props.get_bytes(c"alsa.card").is_some() && source.props.get_bytes(c"alsa.device").is_some();
+    let mut microphones: Vec<&SourceInfo> = sources.iter().filter(|source| !is_monitor(source) && !has_card(source) && !source.name.is_empty()).collect();
+    microphones.sort_by_key(|source| Some(source.name.as_c_str()) != main);
+    let title = |source: &SourceInfo| shown(source.description.as_deref().filter(|text| !text.is_empty()).unwrap_or(&source.name));
+    microphones.iter().map(|source| format!("{}\t{}\n", shown(&source.name), title(source))).collect()
 }
 
 fn addresses(variable: impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
@@ -122,19 +144,29 @@ fn open_card(card: &str) -> alsa::Result<PCM> {
     Ok(input)
 }
 
-fn open_server(connection: UnixStream, number: Option<u32>) -> Result<Input, ProtocolError> {
+fn open_server(connection: UnixStream, wanted: &Wanted) -> Result<Input, ProtocolError> {
     connection.set_read_timeout(Some(ANSWER))?;
     let mut server = Server { connection: BufReader::new(connection), version: protocol::MAX_VERSION };
-    let (channel, source) = server.record(number)?;
+    let (channel, source) = server.record(wanted)?;
     server.connection.get_ref().set_read_timeout(None)?;
     Ok(Input::Server(server, channel, source))
 }
 
-fn open(number: Option<u32>) -> Result<Input, ProtocolError> {
-    match connect(&addresses(|name| env::var(name).ok())) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Input::Card(open_card(&card(number)).map_err(failed)?)),
-        connection => open_server(connection?, number),
+fn open(wanted: &Wanted) -> Result<Input, ProtocolError> {
+    match (connect(&addresses(|name| env::var(name).ok())), wanted) {
+        (Err(error), Wanted::Named(_)) if error.kind() == ErrorKind::NotFound => Err(ProtocolError::ServerError(PulseError::NoEntity)),
+        (Err(error), _) if error.kind() == ErrorKind::NotFound => Ok(Input::Card(open_card(&card(if let Wanted::Card(number) = wanted { Some(*number) } else { None })).map_err(failed)?)),
+        (connection, _) => open_server(connection?, wanted),
     }
+}
+
+fn microphones() -> Result<String, ProtocolError> {
+    let connection = connect(&addresses(|name| env::var(name).ok()))?;
+    connection.set_read_timeout(Some(ANSWER))?;
+    let mut server = Server { connection: BufReader::new(connection), version: protocol::MAX_VERSION };
+    server.greet()?;
+    let (sources, main) = server.sources()?;
+    Ok(listed(&sources, main.as_deref()))
 }
 
 fn ends(command: &Command, source: u32) -> bool {
@@ -147,8 +179,8 @@ fn ends(command: &Command, source: u32) -> bool {
     }
 }
 
-fn start(id: u32, number: Option<u32>, changed: Changed) -> Result<(), ProtocolError> {
-    let input = open(number)?;
+fn start(id: u32, wanted: Wanted, changed: Changed) -> Result<(), ProtocolError> {
+    let input = open(&wanted)?;
     let connection = if let Input::Server(server, ..) = &input { Some(server.connection.get_ref().try_clone()?) } else { None };
     let microphone = Arc::new(Microphone { id, changed, recording: Mutex::new(Recording { connection, ..Default::default() }) });
     lock(&OPEN).insert(id, microphone.clone());
@@ -226,7 +258,7 @@ impl Server {
         Ok(protocol::read_reply_message(&mut self.connection, self.version)?.1)
     }
 
-    fn record(&mut self, number: Option<u32>) -> Result<(u32, u32), ProtocolError> {
+    fn greet(&mut self) -> Result<(), ProtocolError> {
         let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok()).filter(|cookie| cookie.len() == COOKIE).unwrap_or(vec![0; COOKIE]);
         let greeting: protocol::AuthReply = self.ask(&Command::Auth(protocol::AuthParams { version: self.version, supports_shm: false, supports_memfd: false, cookie }))?;
         self.version = self.version.min(greeting.version);
@@ -234,9 +266,18 @@ impl Server {
         client.set(Prop::ApplicationName, c"Telegram");
         client.set(Prop::ApplicationProcessId, CString::new(std::process::id().to_string()).unwrap_or_default());
         self.ask::<protocol::SetClientNameReply>(&Command::SetClientName(client))?;
+        Ok(())
+    }
+
+    fn sources(&mut self) -> Result<(Vec<SourceInfo>, Option<CString>), ProtocolError> {
         let sources: Vec<SourceInfo> = self.ask(&Command::GetSourceInfoList)?;
-        let main = self.ask::<protocol::ServerInfo>(&Command::GetServerInfo)?.default_source_name;
-        let source = choose(&sources, main.as_deref(), number).ok_or(ProtocolError::ServerError(PulseError::NoEntity))?;
+        Ok((sources, self.ask::<protocol::ServerInfo>(&Command::GetServerInfo)?.default_source_name))
+    }
+
+    fn record(&mut self, wanted: &Wanted) -> Result<(u32, u32), ProtocolError> {
+        self.greet()?;
+        let (sources, main) = self.sources()?;
+        let source = choose(&sources, main.as_deref(), wanted).ok_or(ProtocolError::ServerError(PulseError::NoEntity))?;
         let stream: protocol::CreateRecordStreamReply = self.ask(&Command::CreateRecordStream(protocol::RecordStreamParams {
             sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::S16Le, channels: 1, sample_rate: RATE },
             channel_map: protocol::ChannelMap::mono(),
@@ -250,13 +291,31 @@ impl Server {
     }
 }
 
-#[ffi_export]
-pub fn loom_microphone_open(id: u32, number: i32, changed: Changed) -> i32 {
-    match start(id, u32::try_from(number).ok(), changed) {
+fn answer(started: Result<(), ProtocolError>) -> i32 {
+    match started {
         Ok(()) => 0,
         Err(error) if is_denied(&error) => DENIED,
         Err(_) => UNAVAILABLE,
     }
+}
+
+#[ffi_export]
+pub fn loom_microphone_open(id: u32, number: i32, changed: Changed) -> i32 {
+    answer(start(id, u32::try_from(number).map_or(Wanted::Main, Wanted::Card), changed))
+}
+
+#[ffi_export]
+pub fn loom_microphone_open_named(id: u32, name: char_p::Ref<'_>, changed: Changed) -> i32 {
+    answer(CString::new(name.to_str()).map_err(|_| ProtocolError::ServerError(PulseError::NoEntity)).and_then(|name| start(id, Wanted::Named(name), changed)))
+}
+
+#[ffi_export]
+pub fn loom_microphone_sources(mut list: slice::Mut<'_, u8>) -> isize {
+    let Ok(text) = microphones() else { return -1 };
+    if text.len() <= list.len() {
+        list[..text.len()].copy_from_slice(text.as_bytes());
+    }
+    text.len() as isize
 }
 
 #[ffi_export]
@@ -336,18 +395,43 @@ mod tests {
             SourceInfo { monitor_of_sink_name: Some(c"sink".into()), ..source(2, c"a", &[]) },
             source(3, c"a", &[(c"device.class", b"monitor\0")]),
         ];
-        assert_eq!(choose(&speakers, Some(c"a"), None), None);
-        assert_eq!(choose(&speakers, Some(c"a"), Some(0)), None);
-        assert_eq!(choose(&[&speakers[..], &[source(4, c"b", &[])]].concat(), Some(c"a"), None), None);
+        assert_eq!(choose(&speakers, Some(c"a"), &Wanted::Main), None);
+        assert_eq!(choose(&speakers, Some(c"a"), &Wanted::Card(0)), None);
+        assert_eq!(choose(&[&speakers[..], &[source(4, c"b", &[])]].concat(), Some(c"a"), &Wanted::Main), None);
     }
 
     #[test]
     fn a_chosen_microphone_is_found_by_its_card_and_device() {
         let sources = [source(1, c"a", &[(c"alsa.card", b"1\0"), (c"alsa.device", b"0\0")]), source(2, c"b", &[(c"alsa.card", b"1\0"), (c"alsa.device", b"3\0")])];
-        assert_eq!(choose(&sources, Some(c"a"), Some(1 << 8 | 3)), Some(2));
-        assert_eq!(choose(&sources, Some(c"a"), Some(3 << 8 | 1)), None);
-        assert_eq!(choose(&sources, Some(c"b"), None), Some(2));
-        assert_eq!(choose(&sources, None, None), None);
+        assert_eq!(choose(&sources, Some(c"a"), &Wanted::Card(1 << 8 | 3)), Some(2));
+        assert_eq!(choose(&sources, Some(c"a"), &Wanted::Card(3 << 8 | 1)), None);
+        assert_eq!(choose(&sources, Some(c"b"), &Wanted::Main), Some(2));
+        assert_eq!(choose(&sources, None, &Wanted::Main), None);
+    }
+
+    #[test]
+    fn a_chosen_microphone_is_found_by_its_name_on_the_server() {
+        let headset = source(2, c"bluez_input.headset", &[]);
+        let sources = [source(1, c"alsa_input.pci", &[(c"alsa.card", b"0\0"), (c"alsa.device", b"0\0")]), headset, SourceInfo { monitor_of_sink_index: Some(0), ..source(3, c"speakers.monitor", &[]) }];
+        assert_eq!(choose(&sources, Some(c"alsa_input.pci"), &Wanted::Named(c"bluez_input.headset".into())), Some(2));
+        assert_eq!(choose(&sources, Some(c"alsa_input.pci"), &Wanted::Named(c"speakers.monitor".into())), None);
+        assert_eq!(choose(&sources, Some(c"alsa_input.pci"), &Wanted::Named(c"gone".into())), None);
+    }
+
+    #[test]
+    fn the_list_has_the_microphones_without_a_card_the_default_first() {
+        let named = |index, name: &CStr, description: &CStr| SourceInfo { description: Some(description.into()), ..source(index, name, &[]) };
+        let sources = [
+            SourceInfo { description: Some(c"Built-in Audio".into()), ..source(1, c"alsa_input.pci", &[(c"alsa.card", b"0\0"), (c"alsa.device", b"0\0")]) },
+            SourceInfo { monitor_of_sink_index: Some(0), ..named(2, c"alsa_output.pci.monitor", c"Monitor of Built-in Audio") },
+            named(3, c"bluez_input.headset", c"Head\tset\n"),
+            source(4, c"virtual", &[]),
+        ];
+        assert_eq!(listed(&sources, Some(c"virtual")), "virtual\tvirtual\nbluez_input.headset\tHead set \n");
+        assert_eq!(listed(&sources, None), "bluez_input.headset\tHead set \nvirtual\tvirtual\n");
+        let classed = [source(5, c"echo", &[(c"device.class", b"monitor\0")]), named(6, c"mic", c"Mic")];
+        assert_eq!(listed(&classed, None), "mic\tMic\n");
+        assert_eq!(listed(&[], None), "");
     }
 
     #[test]
@@ -428,7 +512,7 @@ mod tests {
     #[test]
     fn a_server_that_never_answers_is_given_up() {
         let (connection, _server) = UnixStream::pair().unwrap();
-        assert!(!is_denied(&open_server(connection, None).map(|_| ()).unwrap_err()));
+        assert!(!is_denied(&open_server(connection, &Wanted::Main).map(|_| ()).unwrap_err()));
     }
 
     #[test]
