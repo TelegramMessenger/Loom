@@ -13,6 +13,7 @@ DOMAINS = ("smoke", "terrain", "primitives", "particles", "rules", "rig")
 SWIFT_MODULES = (
     "Loom3D",
     "Loom3DPhysics",
+    "LoomBridge",
     "LoomCore",
     "LoomCoreAnimation",
     "LoomDeformables",
@@ -36,9 +37,12 @@ EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
 OBJECT_SUFFIXES = (".obj", ".o") if os.name == "nt" else (".o", ".obj")
 
 
+def cargo_target(build: Path) -> Path:
+    return Path(os.environ.get("CARGO_TARGET_DIR") or build / "target").resolve()
+
+
 def build_rust(build: Path) -> Path:
-    configured_target = os.environ.get("CARGO_TARGET_DIR")
-    target = Path(configured_target).resolve() if configured_target else build / "target"
+    target = cargo_target(build)
     subprocess.run(
         [
             "cargo",
@@ -96,6 +100,9 @@ def swift_module_map(products: Path) -> Path:
 def build_swift(tree: Path, products: Path, module_map: Path | None, build: Path) -> Path:
     if not (tree / "Package.swift").is_file():
         raise ValueError(f"{tree} does not contain Loom's Package.swift")
+    sys.path.insert(0, str(tree / "rust/bridge"))
+    import swift_bridge
+
     module_map = module_map or swift_module_map(products)
     if not module_map.is_file():
         raise ValueError(f"Swift module map not found: {module_map}")
@@ -110,6 +117,7 @@ def build_swift(tree: Path, products: Path, module_map: Path | None, build: Path
             objects.extend(swift_objects(products, module))
     modules_dir = products / "Modules"
     modules = ["-I", modules_dir] if modules_dir.is_dir() else []
+    target = cargo_target(build)
     cache = build / "modules"
     output = build / f"swift-compare{EXECUTABLE_SUFFIX}"
     sources = ["main", "Terrain", "Primitives", "Particles", "Rules", "Rig"]
@@ -119,6 +127,7 @@ def build_swift(tree: Path, products: Path, module_map: Path | None, build: Path
         "-I",
         products,
         *modules,
+        *swift_bridge.include(target),
         "-package-name",
         "Loom",
         "-module-cache-path",
@@ -127,6 +136,7 @@ def build_swift(tree: Path, products: Path, module_map: Path | None, build: Path
         f"-fmodule-map-file={module_map}",
         *(HERE / "reference" / f"{name}.swift" for name in sources),
         *objects,
+        *swift_bridge.library(target),
         "-o",
         output,
     ]

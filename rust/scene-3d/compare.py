@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Compare retained 3D frames with Swift, word by word")
 parser.add_argument("out", type=Path)
 parser.add_argument("--reuse-reference", action="store_true")
@@ -41,14 +44,14 @@ def cargo(package, *extra):
 def build_reference():
     scratch = out / "swift"
     if not args.reuse_modules:
-        run_swift(["env","LOOM_PORTABLE=1","swift", "build", "--target", "Loom3D", "--scratch-path", scratch, "-c", "release",
-                   "-Xswiftc", "-enable-testing", "-j", "5"], "scene-swift")
-    cargo("loom-physics-ffi")
+        for module in ("LoomCompiler", "Loom3D"):
+            run_swift(["env", "LOOM_PORTABLE=1", "swift", "build", "--target", module, "--scratch-path", scratch, "-c", "release",
+                       "-Xswiftc", "-enable-testing", "-j", "5"], "scene-swift")
     release = scratch / "release"
     main = out / "main.swift"
     main.write_text((crate / "reference.txt").read_text())
     objects = [p for p in sorted(release.glob("*.build/*.o"))
-               if p.parent.name not in ("loom_plans.build", "loom-plans.build")]
+               if not p.parent.name.endswith("-tool.build") and p.parent.name not in ("loom_plans.build", "loom-plans.build")]
     modules = [s for m in release.glob("*.build/module.modulemap") for s in ("-Xcc", "-fmodule-map-file=" + str(m))]
     include = release / "Modules"
     products = scratch / "out/Products/Release"
@@ -57,8 +60,8 @@ def build_reference():
         objects = sorted(products.glob("*.o"))
         maps = scratch / "out/Intermediates.noindex/GeneratedModuleMaps"
         modules = [s for m in maps.glob("LoomAtomic.modulemap") for s in ("-Xcc", "-fmodule-map-file=" + str(m))]
-    run_swift(["swiftc", "-O", "-package-name", "loom", "-I", include, "-I", root / "rust/physics-ffi/c/include", *modules,
-               main, *objects, "-L", target / "release", "-lloom_physics_ffi", "-lz", "-o", swift], "scene-link")
+    run_swift(["swiftc", "-O", "-package-name", "loom", "-I", include, *swift_bridge.include(target), *modules,
+               main, *objects, *swift_bridge.library(target), "-lz", "-o", swift], "scene-link")
 
 def bits(x):
     return struct.unpack("<I", struct.pack("<f", x))[0]

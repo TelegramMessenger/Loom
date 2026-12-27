@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Compare whole Loom3D frames and ASCII buffers with the Swift renderer.")
 parser.add_argument("out", type=Path, help="scratch directory for the release builds")
 parser.add_argument("--cases", type=int, default=2048, help="number of seeded pictures in addition to fixed cases")
@@ -42,22 +45,16 @@ def build_reference():
     header = sources / "Loom2DAtomics" / "include" / "Loom2DAtomics.h"
     write_changed(clang, 'module Loom2DAtomics { header "' + header.as_posix() + '" export * }\n')
     bridge = root / "rust" / "bridge" / "include"
-    subprocess.run(["cargo", "build", "--release", "-p", "loom-bridge", "--target-dir", out / "target"],
-                   cwd=crate, check=True)
-    library = out / "target" / "release" / ("loom_bridge.lib" if os.name == "nt" else "libloom_bridge.a")
-    libraries = []
-    if os.name == "nt":
-        libraries = ["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"]
-    elif sys.platform.startswith("linux"):
-        libraries = ["-lpthread", "-ldl", "-lm"]
-    swiftc = ["swiftc", "-O", "-wmo", "-j", "8", "-package-name", "loom", "-I", modules, "-I", bridge]
+    target = out / "target"
+    library, *libraries = swift_bridge.library(target)
+    swiftc = ["swiftc", "-O", "-wmo", "-j", "8", "-package-name", "loom", "-I", modules, *swift_bridge.include(target)]
     objects = []
 
     def compile_module(name, files, destination=modules):
         module = destination / (name + ".swiftmodule")
         obj = destination / (name + ".o")
         dependencies = [*files, *objects, clang, header]
-        if name in ("LoomDeformables", "Loom3DPhysics"):
+        if name == "LoomBridge":
             dependencies.append(bridge / "module.modulemap")
             dependencies.extend(bridge.glob("*.h"))
         if not obj.exists() or not module.exists() or any(p.stat().st_mtime > obj.stat().st_mtime for p in dependencies):
@@ -68,7 +65,7 @@ def build_reference():
                                      "-o", obj, "@" + str(listing)], check=True)
         return obj
 
-    for name in ("LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes",
+    for name in ("LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomBridge", "LoomGame", "LoomWireBytes",
                  "LoomCore", "LoomWorkers", "LoomDeformables", "LoomModelPayload", "Loom3DPhysics"):
         files = sorted((sources / name).rglob("*.swift"))
         if name == "LoomSIMD":
@@ -87,7 +84,7 @@ def build_reference():
 
     def link(target, renderer, flags):
         driver = crate / "reference.swift"
-        if not target.exists() or any(p.stat().st_mtime > target.stat().st_mtime for p in (driver, renderer, library, *objects)):
+        if not target.exists() or any(p.stat().st_mtime > target.stat().st_mtime for p in (driver, renderer, Path(library), *objects)):
             subprocess.run(["swiftc", *flags, *swiftc[1:], driver, renderer, *objects, library,
                             *libraries, "-o", target], check=True)
 
