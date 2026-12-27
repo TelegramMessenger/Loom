@@ -317,7 +317,7 @@ impl WordMap {
 
     pub(super) fn deletion_edge(&self, from: usize, to: usize) -> usize {
         let start = self.at(from.min(to));
-        let end = self.at(from.max(to));
+        let end = self.clusters.partition_point(|c| c.start < from.max(to));
         let mut breaks = (start..end).filter(|&i| self.clusters[i].kind == WordKind::Newline);
         if from < to {
             breaks

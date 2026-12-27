@@ -123,6 +123,8 @@ fn word_deletion_stops_at_the_line_break() {
             ("one\ntwo", 4, "deleteWordBackward:", "onetwo"),
             ("one\r\ntwo", 3, "deleteWordForward:", "onetwo"),
             ("one\r\ntwo", 5, "deleteWordBackward:", "onetwo"),
+            ("one\r\ntwo", 4, "deleteWordBackward:", "one\ntwo"),
+            ("one\r\ntwo", 4, "deleteWordForward:", "one\rtwo"),
             ("one\n\ntwo", 5, "deleteWordBackward:", "one\ntwo"),
             ("one\n  two", 6, "deleteWordBackward:", "one\ntwo"),
             ("one  \ntwo", 3, "deleteWordForward:", "one\ntwo"),
