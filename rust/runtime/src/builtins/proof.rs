@@ -1157,6 +1157,21 @@ fn literal_replacement_respects_exact_byte_capacity() {
 }
 
 #[test]
+fn words_are_capitalized_without_the_host() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let words = a.push_text("it's привет МИР").unwrap();
+    let words = call(&c, &mut a, 105, &[words]).unwrap();
+    let v = Values {
+        constants: &c,
+        arena: &a,
+    };
+    assert_eq!(v.text(words).unwrap(), "It's Привет Мир");
+    let growing = a.push_text(&"ŉ ".repeat(STRING_BYTES / 3)).unwrap();
+    assert_eq!(call(&c, &mut a, 105, &[growing]), Ok(Null));
+}
+
+#[test]
 fn unchanged_results_keep_their_indices() {
     let c = Constants::default();
     let mut a = Arena::default();

@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
 use crate::{LoomBridgeAnswer, bytes, find, keep};
-use loom_aseprite_import::{Document, Layout, Sheet, parse};
+use loom_aseprite_import::{Document, Layout, Sheet, parse, parse_with};
 use std::borrow::Cow;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 const DONE: u8 = 0;
 const REFUSED: u8 = 1;
@@ -131,19 +131,45 @@ fn document(out: &mut Vec<u8>, document: &Document<'_>, source: &[u8]) {
     }
 }
 
-struct Held(Vec<Mutex<Vec<u8>>>);
+struct Held(Vec<Mutex<Arc<Vec<u8>>>>);
 
-fn frames(source: &[u8]) -> Result<Held, String> {
-    let document = parse(source)?;
-    let mut frames = Vec::new();
-    document.compose_frames(|_, canvas| {
-        let mut pixels = vec![0; canvas.len() * 4];
-        for (pixel, color) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(canvas) {
-            *pixel = color.to_be_bytes();
-        }
-        frames.push(Mutex::new(pixels));
-    })?;
-    Ok(Held(frames))
+impl Held {
+    fn new(blocks: Vec<Vec<u8>>) -> Self {
+        Self(
+            blocks
+                .into_iter()
+                .map(|b| Mutex::new(Arc::new(b)))
+                .collect(),
+        )
+    }
+
+    fn blocks(&self) -> Vec<Arc<Vec<u8>>> {
+        self.0
+            .iter()
+            .map(|b| b.lock().unwrap_or_else(PoisonError::into_inner).clone())
+            .collect()
+    }
+}
+
+fn unpacked<R>(source: &[u8], id: u64, work: impl FnOnce(Result<Document<'_>, String>) -> R) -> R {
+    let kept = find::<Held>(id).map_or_else(Vec::new, |held| held.blocks());
+    let blocks: Vec<&[u8]> = kept.iter().map(|block| block.as_slice()).collect();
+    work(parse_with(source, &blocks))
+}
+
+fn frames(source: &[u8], id: u64) -> Result<Held, String> {
+    unpacked(source, id, |document| {
+        let document = document?;
+        let mut frames = Vec::new();
+        document.compose_frames(|_, canvas| {
+            let mut pixels = vec![0; canvas.len() * 4];
+            for (pixel, color) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(canvas) {
+                *pixel = color.to_be_bytes();
+            }
+            frames.push(pixels);
+        })?;
+        Ok(Held::new(frames))
+    })
 }
 
 fn refusal(message: &str) -> Vec<u8> {
@@ -171,9 +197,9 @@ fn read_document(source: &[u8]) -> Vec<u8> {
     let mut out = vec![DONE];
     out.extend_from_slice(&0u64.to_le_bytes());
     document(&mut out, &parsed, source);
-    let unpacked = parsed.into_unpacked();
-    if !unpacked.is_empty() {
-        let held = Held(unpacked.into_iter().map(Mutex::new).collect());
+    let cels = parsed.into_unpacked();
+    if !cels.is_empty() {
+        let held = Held::new(cels);
         out[1..9].copy_from_slice(&keep(|_| 0, || Some(held)).id.to_le_bytes());
     }
     out
@@ -218,15 +244,15 @@ fn sheet(out: &mut Vec<u8>, sheet: &Sheet) {
     }
 }
 
-fn answer(
-    source: &[u8],
-    work: impl FnOnce(&mut Vec<u8>, &Document<'_>) -> Result<(), String>,
-) -> Vec<u8> {
-    let mut out = vec![DONE];
-    if let Err(message) = parse(source).and_then(|parsed| work(&mut out, &parsed)) {
-        out = refusal(&message);
-    }
-    out
+fn packed(source: &[u8], id: u64, layout: Layout) -> Vec<u8> {
+    unpacked(source, id, |document| {
+        let mut out = vec![DONE];
+        match document.and_then(|document| document.make_sprite_sheet("", layout)) {
+            Ok(made) => sheet(&mut out, &made),
+            Err(message) => out = refusal(&message),
+        }
+        out
+    })
 }
 
 fn layout_of(numbers: &[u64]) -> Option<Layout> {
@@ -247,8 +273,8 @@ pub(crate) fn read(source: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| Some(read_document(source.unwrap_or_default())))
 }
 
-pub(crate) fn compose(source: Option<&[u8]>) -> LoomBridgeAnswer {
-    match frames(source.unwrap_or_default()) {
+pub(crate) fn compose(source: Option<&[u8]>, id: u64) -> LoomBridgeAnswer {
+    match frames(source.unwrap_or_default(), id) {
         Ok(composed) => keep(|_| 0, || Some(composed)),
         Err(message) => bytes(|| Some(refusal(&message))),
     }
@@ -260,14 +286,8 @@ pub(crate) fn frame(id: u64, index: usize, pixels: Option<&mut [u8]>) -> bool {
         .is_some()
 }
 
-pub(crate) fn pack(source: Option<&[u8]>, numbers: Option<&[u64]>) -> LoomBridgeAnswer {
-    bytes(|| {
-        let layout = layout_of(numbers?)?;
-        Some(answer(source.unwrap_or_default(), |out, parsed| {
-            sheet(out, &parsed.make_sprite_sheet("", layout)?);
-            Ok(())
-        }))
-    })
+pub(crate) fn pack(source: Option<&[u8]>, id: u64, numbers: Option<&[u64]>) -> LoomBridgeAnswer {
+    bytes(|| Some(packed(source.unwrap_or_default(), id, layout_of(numbers?)?)))
 }
 
 #[cfg(test)]
@@ -293,7 +313,7 @@ mod tests {
         let read = read_document(&file);
         assert_eq!((read[0], &read[1..9]), (DONE, &[0; 8][..]));
         assert_eq!(&read[9..13], &2u32.to_le_bytes());
-        let composed = frames(&file).unwrap();
+        let composed = frames(&file, 0).unwrap();
         assert_eq!(composed.0.len(), 1);
         let mut pixels = [1; 24];
         assert!(take_block(&composed, 0, &mut pixels[..20]).is_none());
@@ -327,7 +347,7 @@ mod tests {
 
     #[test]
     fn a_refusal_carries_its_message() {
-        let out = answer(b"no", |_, _| Ok(()));
+        let out = packed(b"no", 0, Layout::default());
         assert_eq!(out[0], REFUSED);
         assert_eq!(&out[1..], b"aseprite file is truncated");
     }

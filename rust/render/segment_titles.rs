@@ -63,7 +63,7 @@ impl Label {
             x: frame.x as f32,
             baseline: (frame.y + self.baseline) as f32,
             scale: 1.,
-            opacity: 1.,
+            opacity: canvas.alpha as f32,
             tint: Some(ink),
         };
         list(
@@ -134,7 +134,7 @@ impl Painter<'_> {
                 let placed = titles.label(&layout, titles.item(tab, label.size), slot, scale);
                 let frame =
                     |icon| place(titles.contents(&layout, tab, label.size, placed, scale, icon));
-                label.draw(batch, canvas, frame(None), packed(ink, canvas.alpha))?;
+                label.draw(batch, canvas, frame(None), packed(ink, 1.))?;
                 for (index, _) in titles.icons.get(tab).into_iter().flatten().enumerate() {
                     batch.spend(1)?;
                     let Some(asset) = self.frame.resources.segment_icon(element, tab, index) else {

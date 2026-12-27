@@ -2891,3 +2891,43 @@ ZStack(alignment: .topLeading) {
     assert_eq!(samples[0].host, Some(clip));
     assert!((samples[0].pose.opacity - 1.).abs() < 1e-6);
 }
+
+#[test]
+fn disabled_segments_apply_disabled_opacity() {
+    use loom_runtime::{
+        display::{Effect, Scene, Step},
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state off = false
+state choice = 0
+Segments(
+    value: $choice,
+    steps: [["id": "a", "title": "One"], ["id": "b", "title": "Two"]]
+).opacity(0.8).disabled(off).frame(width: 160, height: 36)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 160., height: 36. },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let opacity_of = |drawing: &Scene| {
+        drawing
+            .commands
+            .iter()
+            .find_map(|c| match c.step {
+                Step::Group { effect: Effect::Opacity(alpha), .. } => Some(alpha),
+                _ => None,
+            })
+            .expect("segments opacity group")
+    };
+    let enabled = page.snapshot().unwrap();
+    assert!((opacity_of(enabled.display.drawing().unwrap()) - 0.8).abs() < 1e-6);
+    let disabled = page
+        .step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    assert!((opacity_of(disabled.display.drawing().unwrap()) - 0.36).abs() < 1e-6);
+}

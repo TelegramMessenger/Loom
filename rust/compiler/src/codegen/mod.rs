@@ -65,16 +65,16 @@ pub(crate) struct Scope(Rc<ScopeData>);
 pub(crate) struct ScopeData {
     parent: Option<Scope>,
     reads: Option<Rc<branches::Reads>>,
-    let_values: RefCell<HashMap<String, Ast>>,
-    locals: RefCell<HashMap<String, i32>>,
-    local_types: RefCell<HashMap<String, LoomType>>,
-    params: RefCell<HashMap<String, (Rc<Ast>, Scope)>>,
-    value_numbers: RefCell<HashMap<String, i32>>,
+    let_values: RefCell<BTreeMap<String, Ast>>,
+    locals: RefCell<BTreeMap<String, i32>>,
+    local_types: RefCell<BTreeMap<String, LoomType>>,
+    params: RefCell<BTreeMap<String, (Rc<Ast>, Scope)>>,
+    value_numbers: RefCell<BTreeMap<String, i32>>,
     component_slots: RefCell<Option<Rc<ComponentSlots>>>,
     caller: RefCell<Option<Scope>>,
     local_count: Cell<i32>,
     lifted: Cell<Option<(i32, i32)>>,
-    local_bindings: RefCell<HashMap<String, LocalBinding>>,
+    local_bindings: RefCell<BTreeMap<String, LocalBinding>>,
     depth: usize,
     module: i32,
     call: Option<(Rc<Component>, Location)>,
@@ -149,11 +149,11 @@ impl Scope {
         self.0.params.borrow_mut().insert(name.to_owned(), (Rc::new(value), scope));
     }
 
-    pub(crate) fn params(&self) -> HashMap<String, (Rc<Ast>, Scope)> {
+    pub(crate) fn params(&self) -> BTreeMap<String, (Rc<Ast>, Scope)> {
         self.0.params.borrow().clone()
     }
 
-    pub(crate) fn set_params(&self, params: HashMap<String, (Rc<Ast>, Scope)>) {
+    pub(crate) fn set_params(&self, params: BTreeMap<String, (Rc<Ast>, Scope)>) {
         *self.0.params.borrow_mut() = params;
     }
 
@@ -165,11 +165,11 @@ impl Scope {
         };
     }
 
-    pub(crate) fn local_types(&self) -> HashMap<String, LoomType> {
+    pub(crate) fn local_types(&self) -> BTreeMap<String, LoomType> {
         self.0.local_types.borrow().clone()
     }
 
-    pub(crate) fn set_local_types(&self, types: HashMap<String, LoomType>) {
+    pub(crate) fn set_local_types(&self, types: BTreeMap<String, LoomType>) {
         *self.0.local_types.borrow_mut() = types;
     }
 
@@ -301,7 +301,7 @@ impl Scope {
 
 pub(crate) struct SlotBinding {
     parameters: Vec<String>,
-    body: Vec<View>,
+    body: Rc<[View]>,
     loc: Location,
     implicit: bool,
 }
@@ -314,7 +314,7 @@ pub(crate) struct ComponentSlots {
 
 pub(crate) struct InlineBody {
     params: Vec<String>,
-    body: Ast,
+    body: Rc<Ast>,
     module: i32,
     expansion_counts: RefCell<HashMap<usize, usize>>,
 }
@@ -1282,7 +1282,7 @@ impl<'a> Codegen<'a> {
                 Some(
                     Stmt::Emit(..) | Stmt::Append(..) | Stmt::Remove(..) | Stmt::Toggle(..) | Stmt::CancelTimer(..),
                 ) => {
-                    if let Some(Ast::Call(callee, _, _)) = self.pure_declaration(name).map(|f| &f.body) {
+                    if let Some(Ast::Call(callee, _, _)) = self.pure_declaration(name).map(|f| &*f.body) {
                         break self.pure_declaration(&self.symbol(callee, 0)).is_none()
                             && self.enum_constructor(callee, &Scope::root(0)).is_none();
                     }
@@ -1347,7 +1347,7 @@ impl<'a> Codegen<'a> {
                         promoted.push(PureFunction {
                             name: name.clone(),
                             params: action.params.clone(),
-                            body: Ast::Call(callee.clone(), args.clone(), *loc),
+                            body: Ast::Call(callee.clone(), args.clone(), *loc).into(),
                             loc: action.loc,
                         });
                     }

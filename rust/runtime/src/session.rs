@@ -401,6 +401,7 @@ pub struct Session<'a> {
     revision: u64,
     next_identity: u64,
     plans: kept_rows::Plans,
+    calls: crate::vm::Calls,
 }
 
 enum Rebuilt {
@@ -1131,6 +1132,7 @@ impl<'a> Session<'a> {
     }
 
     pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
+        self.calls.clear();
         let previous = self.hosts.environment.replace(Box::new(environment));
         if let Err(e) = self.step(&[Event::Refresh]) {
             self.hosts.environment = previous;
@@ -1230,6 +1232,7 @@ impl<'a> Session<'a> {
         turn.build_page()?;
         turn.budget.check_time()?;
         let next_identity = turn.ids.next();
+        let calls = turn.budget.take_calls();
         frame.written.clear();
         Ok(Self {
             heard: crate::display::PhysicsHeard::of(&document),
@@ -1256,6 +1259,7 @@ impl<'a> Session<'a> {
             spare: Tables::default(),
             revision: 1,
             plans: Default::default(),
+            calls,
         })
     }
 
@@ -1419,7 +1423,10 @@ impl<'a> Session<'a> {
         let mut next = FrameState::default();
         self.frame.trade_values(&mut next);
         let mut unchanged = false;
+        let mut calls = std::mem::take(&mut self.calls);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut budget = Budget::for_trust(self.trust);
+            budget.swap_calls_with(&mut calls);
             let mut turn = Turn {
                 ids: Identities::new(1),
                 windows: HashMap::new(),
@@ -1434,22 +1441,27 @@ impl<'a> Session<'a> {
                 hosts: &self.hosts,
                 trust: self.trust,
                 state: &mut next,
-                budget: Budget::for_trust(self.trust),
+                budget,
             };
-            let value = input.value(&mut turn)?;
-            if std::mem::discriminant(&old) == std::mem::discriminant(&value)
-                && turn.values().equivalent(old, value)?
-            {
-                unchanged = matches!(input, Write::Direct(_));
-                return Ok(None);
-            }
-            turn.state.list_nodes.remove(&slot);
-            turn.state.slots[index] = value;
-            let update = turn.update(&self.frame, &[slot])?;
-            turn.budget.check_time()?;
-            Ok(update)
+            let outcome = (|| {
+                let value = input.value(&mut turn)?;
+                if std::mem::discriminant(&old) == std::mem::discriminant(&value)
+                    && turn.values().equivalent(old, value)?
+                {
+                    unchanged = matches!(input, Write::Direct(_));
+                    return Ok(None);
+                }
+                turn.state.list_nodes.remove(&slot);
+                turn.state.slots[index] = value;
+                let update = turn.update(&self.frame, &[slot])?;
+                turn.budget.check_time()?;
+                Ok(update)
+            })();
+            turn.budget.swap_calls_with(&mut calls);
+            outcome
         }))
         .unwrap_or(Err(Error::PageFault));
+        self.calls = calls;
         self.frame.trade_values(&mut next);
         match result {
             Ok(Some(update)) => {
@@ -1664,11 +1676,18 @@ impl<'a> Session<'a> {
             };
             let mark = next.arena.mark();
             let imported = next.arena.used_bytes();
+            let mut calls = if reuse {
+                std::mem::take(&mut self.calls)
+            } else {
+                self.calls.clear();
+                Default::default()
+            };
             let rebuilt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let prior = (!reuse).then(|| self.values());
-                self.rebuild(events, leaving, &mut next, prior)
+                self.rebuild(events, leaving, &mut next, prior, &mut calls)
             }))
             .unwrap_or(Err(Error::PageFault));
+            self.calls = calls;
             let known = self.next_identity;
             let update = match rebuilt {
                 Ok(Rebuilt::Tree(next_identity)) => {
@@ -1677,6 +1696,7 @@ impl<'a> Session<'a> {
                 }
                 Ok(Rebuilt::Properties(update)) => Some(update),
                 Err(error) => {
+                    self.calls.clear();
                     if reuse {
                         next.arena.rewind(mark);
                         self.frame.arena = next.arena;
@@ -1776,7 +1796,10 @@ impl<'a> Session<'a> {
         leaving: &[&appearance::View],
         next: &mut FrameState,
         prior: Option<Values<'_>>,
+        calls: &mut crate::vm::Calls,
     ) -> Result<Rebuilt> {
+        let mut budget = Budget::for_trust(self.trust);
+        budget.swap_calls_with(calls);
         let mut turn = Turn {
             ids: Identities::new(self.next_identity),
             windows: self
@@ -1796,8 +1819,20 @@ impl<'a> Session<'a> {
             hosts: &self.hosts,
             trust: self.trust,
             state: next,
-            budget: Budget::for_trust(self.trust),
+            budget,
         };
+        let outcome = self.rebuild_turn(&mut turn, events, leaving, prior);
+        turn.budget.swap_calls_with(calls);
+        outcome
+    }
+
+    fn rebuild_turn<'t>(
+        &'t self,
+        turn: &mut Turn<'t, '_>,
+        events: &[Event<'_>],
+        leaving: &[&appearance::View],
+        prior: Option<Values<'t>>,
+    ) -> Result<Rebuilt> {
         turn.prepare_moves(&self.frame, events)?;
         for view in leaving {
             let action = view.leave.ok_or(Error::InvalidReference)?;
@@ -1999,8 +2034,8 @@ impl<'a> Session<'a> {
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
         let identity = turn.ids.next();
-        next.orders.retain(|_, order| order.seen);
-        next.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
+        turn.state.orders.retain(|_, order| order.seen);
+        turn.state.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
         Ok(Rebuilt::Tree(identity))
     }
 }

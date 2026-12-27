@@ -28,9 +28,8 @@ impl TableRange {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value {
-    #[default]
     Null,
     Bool(bool),
     Int(i64),

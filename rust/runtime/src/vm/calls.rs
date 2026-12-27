@@ -1,180 +1,315 @@
 use super::*;
+use crate::values::DYNAMIC;
 
-const PLACES: usize = 127;
-const ARGUMENTS: usize = 8;
-const SLOTS: usize = 16;
-const FUNCTIONS: usize = 32;
-const SHORTEST_PAUSE: u32 = 16;
-const LONGEST_PAUSE: u32 = 1024;
+const PLACES: usize = 256;
+const GATES: usize = 128;
+const MIN_WORK: usize = 16;
+const HELD_WORK: usize = 128;
+const MAX_ARGS: usize = 8;
+const MAX_SLOTS: usize = 16;
+const SHALLOW: usize = 8;
+const FIRST_TRIES: u8 = 16;
+const TRIES_AFTER_PAUSE: u8 = 4;
+const TRIES_FOR_HIT: u8 = 4;
+const MOST_TRIES: u8 = 64;
+const SHORTEST_PAUSE: u16 = 16;
+const LONGEST_PAUSE: u16 = 1024;
 
 #[derive(Default)]
-pub(super) struct Calls {
+pub(crate) struct Calls {
     pub(super) external: u64,
-    functions: [Function; FUNCTIONS],
-    entries: Vec<Entry>,
+    pub(super) asked: u64,
+    pub(super) peak_depth: usize,
+    pub(super) peak_tail: usize,
+    gates: Vec<Gate>,
+    entries: Vec<Option<Entry>>,
 }
 
-#[derive(Default)]
-struct Function {
-    id: u32,
-    tries: u32,
-    pause: u32,
-    next_pause: u32,
+impl Calls {
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.gates.clear();
+    }
 }
 
-impl Function {
-    fn seeks(&mut self, id: u32) -> bool {
-        if self.id != id {
-            *self = Self {
-                id,
-                tries: 16,
-                pause: 0,
-                next_pause: SHORTEST_PAUSE,
-            };
-        }
-        let seeks = self.pause == 0;
-        self.pause = self.pause.saturating_sub(1);
-        seeks
-    }
+#[derive(Clone, Copy)]
+struct Gate {
+    function: ExprId,
+    tries: u8,
+    pause: u16,
+    next_pause: u16,
+}
 
-    fn hit(&mut self) {
-        self.tries = (self.tries + 4).min(64);
-        self.next_pause = SHORTEST_PAUSE;
-    }
-
-    fn miss(&mut self) {
-        self.tries = self.tries.saturating_sub(1);
-        if self.tries == 0 {
-            self.tries = 4;
-            self.pause = self.next_pause;
-            self.next_pause = (2 * self.next_pause).clamp(SHORTEST_PAUSE, LONGEST_PAUSE);
+impl Default for Gate {
+    fn default() -> Self {
+        Self {
+            function: ExprId(u32::MAX),
+            tries: FIRST_TRIES,
+            pause: 0,
+            next_pause: SHORTEST_PAUSE,
         }
     }
 }
 
-#[derive(Default)]
 struct Entry {
-    function: Option<ExprId>,
+    function: ExprId,
     depth: usize,
-    arguments: Vec<Value>,
+    sub_depth: usize,
+    sub_tail: usize,
+    hit_limit: bool,
+    pure_scalar: bool,
+    held: bool,
+    asked: bool,
+    args: Vec<Value>,
     reads: Vec<SlotId>,
     slots: Vec<(SlotId, Value)>,
     result: Value,
     work: usize,
     bytes: usize,
     rewinds: u64,
-    held: bool,
 }
 
-fn same(a: Value, b: Value) -> bool {
+#[inline]
+fn is_plain(v: Value) -> bool {
+    match v {
+        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Double(_) => true,
+        Value::String(id) => id.0 < DYNAMIC,
+        _ => false,
+    }
+}
+
+#[inline]
+fn same_atom(values: Values<'_>, a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::Double(x), Value::Double(y)) => x.to_bits() == y.to_bits(),
+        (Value::String(x), Value::String(y)) => {
+            x == y || values.string(x).ok() == values.string(y).ok()
+        }
         _ => a == b,
     }
 }
 
-fn digest(value: Value) -> usize {
-    match value {
-        Value::Null => 1,
-        Value::Bool(v) => v as usize,
-        Value::Int(v) => v as usize,
-        Value::Double(v) => (v.to_bits() >> 32) as usize,
-        Value::String(id) => id.0 as usize,
-        Value::Record(id) | Value::Spans(id) => id as usize,
-        Value::List(range) => (range.start ^ range.count) as usize,
+fn same_arg(values: Values<'_>, a: Value, b: Value) -> bool {
+    if same_atom(values, a, b) {
+        return true;
+    }
+    match (a, b) {
+        (Value::Record(x), Value::Record(y)) => {
+            let (Ok((kx, vx)), Ok((ky, vy))) = (values.record(x), values.record(y)) else {
+                return false;
+            };
+            kx.len() <= SHALLOW
+                && kx == ky
+                && vx.iter().zip(vy).all(|(&a, &b)| same_atom(values, a, b))
+        }
+        (Value::List(x), Value::List(y)) => {
+            if x.count != y.count || x.count as usize > SHALLOW {
+                return false;
+            }
+            let (Ok(vx), Ok(vy)) = (values.list(x), values.list(y)) else {
+                return false;
+            };
+            vx.iter().zip(vy).all(|(&a, &b)| same_atom(values, a, b))
+        }
+        _ => false,
     }
 }
 
+fn mark(values: Values<'_>, value: Value) -> usize {
+    match value {
+        Value::Int(n) => (n as usize).wrapping_mul(13),
+        Value::Double(d) => {
+            let bits = d.to_bits();
+            ((bits >> 40) ^ bits) as usize
+        }
+        Value::Bool(b) => if b { 5 } else { 7 },
+        Value::String(id) => values
+            .string(id)
+            .map_or(id.0 as usize, |s| {
+                s.len()
+                    .wrapping_mul(31)
+                    .wrapping_add(s.as_bytes().last().copied().unwrap_or(0) as usize * 3)
+            }),
+        Value::Record(id) => values
+            .record(id)
+            .map_or(id as usize, |(_, items)| items.len()),
+        Value::List(range) => range.count as usize,
+        Value::Spans(id) => id as usize,
+        Value::Null => 1,
+    }
+}
+
+fn place(values: Values<'_>, f: ExprId, args: &[Value]) -> usize {
+    let mut h = (f.0 as usize).wrapping_mul(0x9e37_79b9);
+    for &arg in args {
+        h = h.wrapping_mul(31);
+        let m = match arg {
+            Value::Record(id) => values.record(id).map_or(1, |(_, items)| {
+                items.len()
+                    .wrapping_add(items.first().map_or(0, |&v| mark(values, v)))
+                    .wrapping_add(items.last().map_or(0, |&v| mark(values, v)))
+            }),
+            Value::List(range) => values.list(range).map_or(range.count as usize, |items| {
+                items.len()
+                    .wrapping_add(items.first().map_or(0, |&v| mark(values, v)))
+                    .wrapping_add(items.last().map_or(0, |&v| mark(values, v).wrapping_mul(7)))
+            }),
+            other => mark(values, other),
+        };
+        h = h.wrapping_add(m);
+    }
+    (h ^ (h >> 8) ^ (h >> 17)) & (PLACES - 1)
+}
+
 impl Machine<'_, '_> {
-    #[inline(never)]
-    pub(super) fn apply(&mut self, f: ExprId, start: usize, depth: usize) -> Result<Value> {
-        let function = f.0 as usize % FUNCTIONS;
-        if self.budget.enforced || !self.budget.calls.functions[function].seeks(f.0) {
+    pub(super) fn apply(
+        &mut self,
+        f: ExprId,
+        start: usize,
+        depth: usize,
+    ) -> Result<Value> {
+        let argc = self.stack.len() - start;
+        if self.budget.enforced || argc > MAX_ARGS {
             return self.run_from(f, start, depth, 0, usize::MAX, 0);
         }
-        let count = self.stack.len() - start;
-        let mut arguments = [Value::Null; ARGUMENTS];
-        let Some(arguments) = arguments.get_mut(..count) else {
+        let gate_slot = (f.0 as usize) & (GATES - 1);
+        if let Some(gate) = self.budget.calls.gates.get_mut(gate_slot)
+            && gate.function == f
+            && gate.pause > 0
+        {
+            gate.pause -= 1;
             return self.run_from(f, start, depth, 0, usize::MAX, 0);
-        };
-        arguments.copy_from_slice(&self.stack[start..]);
-        let place = arguments.iter().fold(f.0 as usize, |sum, &v| {
-            sum.wrapping_mul(31).wrapping_add(digest(v))
-        }) % PLACES;
-        let known = self.budget.calls.entries.get(place).filter(|entry| {
-            entry.function == Some(f)
-                && entry.depth % DEPTH_UNIT >= depth % DEPTH_UNIT
-                && entry.depth / DEPTH_UNIT >= depth / DEPTH_UNIT
-                && (entry.rewinds == self.arena.rewinds
+        }
+        let call_d = depth % DEPTH_UNIT;
+        let tail_d = depth / DEPTH_UNIT;
+        let mut cached_index = None;
+        if !self.budget.calls.entries.is_empty() {
+            let values = self.values();
+            let index = place(values, f, &self.stack[start..]);
+            cached_index = Some(index);
+            if let Some(entry) = &self.budget.calls.entries[index]
+                && entry.function == f
+                && (entry.depth == depth
+                    || (!entry.hit_limit
+                        && call_d + entry.sub_depth <= CALL_DEPTH
+                        && tail_d + entry.sub_tail <= TAIL_DEPTH))
+                && (entry.pure_scalar
+                    || entry.rewinds == self.arena.rewinds
                     || entry.held && self.arena.holds(entry.rewinds))
-                && entry.arguments.len() == count
+                && entry.args.len() == argc
                 && entry
-                    .arguments
+                    .args
                     .iter()
-                    .zip(&*arguments)
-                    .all(|(&a, &b)| same(a, b))
+                    .zip(&self.stack[start..])
+                    .all(|(&a, &b)| same_arg(values, a, b))
                 && entry
                     .slots
                     .iter()
-                    .all(|&(id, v)| same(self.slots[id.0 as usize], v))
-        });
-        if let Some(entry) = known
-            && self.budget.expression >= entry.work
-            && self.arena.limit() - self.arena.used_bytes() >= entry.bytes
-        {
-            self.reads.extend_from_slice(&entry.reads);
-            self.arena.charge(entry.bytes)?;
-            let (work, result) = (entry.work, entry.result);
-            self.budget.calls.functions[function].hit();
-            self.budget.instruction(work)?;
-            return Ok(result);
+                    .all(|&(id, v)| same_atom(values, self.slots[id.0 as usize], v))
+                && self.budget.expression >= entry.work
+                && self.arena.limit() - self.arena.used_bytes() >= entry.bytes
+            {
+                self.reads.extend_from_slice(&entry.reads);
+                self.arena.charge(entry.bytes)?;
+                let (work, result, sub_depth, sub_tail) =
+                    (entry.work, entry.result, entry.sub_depth, entry.sub_tail);
+                self.budget.calls.asked += u64::from(entry.asked);
+                if let Some(gate) = self.budget.calls.gates.get_mut(gate_slot)
+                    && gate.function == f
+                {
+                    gate.tries = gate.tries.saturating_add(TRIES_FOR_HIT).min(MOST_TRIES);
+                    gate.next_pause = SHORTEST_PAUSE;
+                }
+                self.budget.calls.peak_depth = self.budget.calls.peak_depth.max(call_d + sub_depth);
+                self.budget.calls.peak_tail = self.budget.calls.peak_tail.max(tail_d + sub_tail);
+                self.budget.instruction(work)?;
+                return Ok(result);
+            }
         }
-        self.budget.calls.functions[function].miss();
+        let mut saved_args = [Value::Null; MAX_ARGS];
+        saved_args[..argc].copy_from_slice(&self.stack[start..]);
         let work = self.budget.expression;
         let bytes = self.arena.used_bytes();
         let reads = self.reads.len();
         let external = self.budget.calls.external;
+        let asked = self.budget.calls.asked;
+        let outer_depth = self.budget.calls.peak_depth;
+        let outer_tail = self.budget.calls.peak_tail;
+        self.budget.calls.peak_depth = call_d;
+        self.budget.calls.peak_tail = tail_d;
         let result = self.run_from(f, start, depth, 0, usize::MAX, 0)?;
+        let peak_depth = self.budget.calls.peak_depth;
+        let peak_tail = self.budget.calls.peak_tail;
+        self.budget.calls.peak_depth = outer_depth.max(peak_depth);
+        self.budget.calls.peak_tail = outer_tail.max(peak_tail);
         let work = work - self.budget.expression;
-        let reads = &self.reads[reads..];
-        if work < 128 || reads.len() > 512 || external != self.budget.calls.external {
+        if self.budget.calls.gates.is_empty() {
+            self.budget.calls.gates.resize(GATES, Gate::default());
+        }
+        let gate = &mut self.budget.calls.gates[gate_slot];
+        if gate.function != f {
+            *gate = Gate {
+                function: f,
+                ..Gate::default()
+            };
+        }
+        gate.tries = gate.tries.saturating_sub(1);
+        if gate.tries == 0 {
+            gate.tries = TRIES_AFTER_PAUSE;
+            gate.pause = gate.next_pause;
+            gate.next_pause = (gate.next_pause * 2).min(LONGEST_PAUSE);
+        }
+        if work <= MIN_WORK {
             return Ok(result);
         }
-        let mut slots = [(SlotId(0), Value::Null); SLOTS];
-        let mut read = 0;
-        for &id in reads {
-            if !slots[..read].iter().any(|&(s, _)| id == s) {
-                let Some(slot) = slots.get_mut(read) else {
-                    return Ok(result);
-                };
-                *slot = (id, self.slots[id.0 as usize]);
-                read += 1;
+        let sub_depth = peak_depth.saturating_sub(call_d);
+        let sub_tail = peak_tail.saturating_sub(tail_d);
+        let hit_limit = peak_depth > CALL_DEPTH || peak_tail > TAIL_DEPTH;
+        let reads = &self.reads[reads..];
+        let asked = asked != self.budget.calls.asked;
+        if reads.len() <= 512
+            && external == self.budget.calls.external
+            && (!asked || self.arena.building())
+        {
+            let mut slots = Vec::new();
+            for &id in reads {
+                if !slots.iter().any(|&(s, _)| id == s) {
+                    if slots.len() == MAX_SLOTS {
+                        return Ok(result);
+                    }
+                    slots.push((id, self.slots[id.0 as usize]));
+                }
             }
+            let args = saved_args[..argc].to_vec();
+            let pure_scalar = !asked
+                && is_plain(result)
+                && args.iter().all(|&v| is_plain(v))
+                && slots.iter().all(|&(_, v)| is_plain(v));
+            let bytes = self.arena.used_bytes() - bytes;
+            let held = !pure_scalar && work >= HELD_WORK && self.arena.hold(bytes);
+            let index = cached_index.unwrap_or_else(|| place(self.values(), f, &args));
+            let entries = &mut self.budget.calls.entries;
+            if entries.is_empty() {
+                entries.resize_with(PLACES, || None);
+            }
+            entries[index] = Some(Entry {
+                function: f,
+                depth,
+                sub_depth,
+                sub_tail,
+                hit_limit,
+                pure_scalar,
+                held,
+                asked,
+                args,
+                reads: reads.to_vec(),
+                slots,
+                result,
+                work,
+                bytes,
+                rewinds: self.arena.rewinds,
+            });
         }
-        let bytes = self.arena.used_bytes() - bytes;
-        let plain = arguments
-            .iter()
-            .chain([&result])
-            .all(|v| v.scalar().is_some());
-        let held = plain || self.arena.hold(bytes);
-        let entries = &mut self.budget.calls.entries;
-        if entries.is_empty() {
-            entries.resize_with(PLACES, Entry::default);
-        }
-        let entry = &mut entries[place];
-        entry.function = Some(f);
-        entry.depth = depth;
-        entry.arguments.clear();
-        entry.arguments.extend_from_slice(arguments);
-        entry.reads.clear();
-        entry.reads.extend_from_slice(reads);
-        entry.slots.clear();
-        entry.slots.extend_from_slice(&slots[..read]);
-        entry.result = result;
-        entry.work = work;
-        entry.bytes = bytes;
-        entry.rewinds = self.arena.rewinds;
-        entry.held = held;
         Ok(result)
     }
 }

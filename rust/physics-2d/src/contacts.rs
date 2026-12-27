@@ -4,18 +4,100 @@ use std::mem::{replace, take};
 use crate::admission::MAX_CONTACTS;
 use crate::blocks::BLOCK;
 use crate::boxes::{BoxPair, collide_boxes, is_box};
-use crate::collision::{LINEAR_SLOP, collide_or_gap, has_gap};
+use crate::collision::{LINEAR_SLOP, SPECULATIVE_DISTANCE, collide_or_gap, has_gap, polygon_circle_small};
 use crate::distance::distance;
-use crate::lanes::LANES;
-use crate::math::{Transform, cross_sv, dot, inv_mul_transforms, max, min};
+use crate::lanes::{F4, LANES, M4};
+use crate::math::{Transform, V2, cross_sv, dot, inv_mul_transforms, max, min};
 use crate::pair_map::pair_key;
 use crate::physics_buffer::empty;
 use crate::physics_world::body_flags::AWAKE;
 use crate::physics_world::contact_flags::{EVENTS, LEFT_OUT, SENSOR, TOUCHING};
 use crate::support::{ContactView, collide_result};
-use crate::touches::{Contacts, Found, Touch, add_touch, drop_touch};
+use crate::touches::{Contacts, Found, Touch, TouchPoint, add_touch, drop_touch};
 use crate::types::{Contact, ContactEvent, shape_flags};
 use crate::world::{Bodies, StaticContact, World};
+
+#[derive(Clone, Copy)]
+struct CircleInputs {
+    pax: F4,
+    pay: F4,
+    qax: F4,
+    qay: F4,
+    vax: F4,
+    vay: F4,
+    ra: F4,
+    pbx: F4,
+    pby: F4,
+    qbx: F4,
+    qby: F4,
+    vbx: F4,
+    vby: F4,
+    rb: F4,
+    cax_c: F4,
+    cay_c: F4,
+    cbx_c: F4,
+    cby_c: F4,
+}
+
+#[derive(Clone, Copy)]
+struct CircleOutputs {
+    nx: F4,
+    ny: F4,
+    ax: F4,
+    ay: F4,
+    bx: F4,
+    by: F4,
+    sep: F4,
+    active: u8,
+}
+
+#[inline(never)]
+fn collide_circles_wide(i: &CircleInputs) -> CircleOutputs {
+    let ca_x = i.pax + (i.qax * i.vax - i.qay * i.vay);
+    let ca_y = i.pay + (i.qay * i.vax + i.qax * i.vay);
+    let cb_x = i.pbx + (i.qbx * i.vbx - i.qby * i.vby);
+    let cb_y = i.pby + (i.qby * i.vbx + i.qbx * i.vby);
+    let dx = cb_x - ca_x;
+    let dy = cb_y - ca_y;
+    let dist = (dx * dx + dy * dy).sqrt();
+    let sep = dist - i.ra - i.rb;
+    let limit = F4::splat(SPECULATIVE_DISTANCE);
+    let mut active = 0u8;
+    for lane in 0..LANES {
+        if sep.0[lane] <= limit.0[lane] {
+            active |= 1 << lane;
+        }
+    }
+    if active == 0 {
+        return CircleOutputs {
+            nx: F4::ZERO,
+            ny: F4::ZERO,
+            ax: F4::ZERO,
+            ay: F4::ZERO,
+            bx: F4::ZERO,
+            by: F4::ZERO,
+            sep,
+            active: 0,
+        };
+    }
+    let valid = M4::above(dist, F4::splat(1e-9));
+    let safe_d = valid.pick(dist, F4::ONE);
+    let nx = valid.pick(dx / safe_d, F4::ZERO);
+    let ny = valid.pick(dy / safe_d, F4::ONE);
+    let half = F4::splat(0.5);
+    let px = ((ca_x + i.ra * nx) + (cb_x - i.rb * nx)) * half;
+    let py = ((ca_y + i.ra * ny) + (cb_y - i.rb * ny)) * half;
+    CircleOutputs {
+        nx,
+        ny,
+        ax: px - i.cax_c,
+        ay: py - i.cay_c,
+        bx: px - i.cbx_c,
+        by: py - i.cby_c,
+        sep,
+        active,
+    }
+}
 
 impl Bodies<'_> {
     fn sensor_overlap(&self, c: &Contact, xf_a: Transform, xf_b: Transform) -> bool {
@@ -62,6 +144,31 @@ impl Bodies<'_> {
 
     fn collide(&self, c: &Contact) -> Result<Found, u8> {
         let (sa, sb) = (&self.sims[c.body_a as usize], &self.sims[c.body_b as usize]);
+        let (shape_a, shape_b) = (&self.shapes[c.shape_a as usize], &self.shapes[c.shape_b as usize]);
+        if shape_b.count == 1 && shape_a.count >= 1 && shape_a.count <= LANES as i32 {
+            let m = polygon_circle_small(
+                self.polygons.first(c.shape_a),
+                shape_a.count as usize,
+                shape_a.radius,
+                sa.transform(),
+                self.polygons.first(c.shape_b).corner(0),
+                shape_b.radius,
+                sb.transform(),
+            );
+            return Ok(Found::new(&m, sa.c, sb.c));
+        }
+        if shape_a.count == 1 && shape_b.count >= 1 && shape_b.count <= LANES as i32 {
+            let m = polygon_circle_small(
+                self.polygons.first(c.shape_b),
+                shape_b.count as usize,
+                shape_b.radius,
+                sb.transform(),
+                self.polygons.first(c.shape_a).corner(0),
+                shape_a.radius,
+                sa.transform(),
+            );
+            return Ok(Found::new(&m, sa.c, sb.c));
+        }
         let (a, b) = (self.polygon(c.shape_a), self.polygon(c.shape_b));
         collide_or_gap(&a, sa.transform(), &b, sb.transform()).map(|m| Found::new(&m, sa.c, sb.c))
     }
@@ -112,10 +219,93 @@ impl Bodies<'_> {
             .map(|(shape, body)| (self.polygons.first(shape), &self.sims[body as usize]))
     }
 
+    #[inline(never)]
+    fn settle_circles(&self, block: &mut Block<'_>, four: &[u16], results: &mut [u8]) {
+        let mut inp = CircleInputs {
+            pax: F4::ZERO,
+            pay: F4::ZERO,
+            qax: F4::ZERO,
+            qay: F4::ZERO,
+            vax: F4::ZERO,
+            vay: F4::ZERO,
+            ra: F4::ZERO,
+            pbx: F4::ZERO,
+            pby: F4::ZERO,
+            qbx: F4::ZERO,
+            qby: F4::ZERO,
+            vbx: F4::ZERO,
+            vby: F4::ZERO,
+            rb: F4::ZERO,
+            cax_c: F4::ZERO,
+            cay_c: F4::ZERO,
+            cbx_c: F4::ZERO,
+            cby_c: F4::ZERO,
+        };
+        let last = four.len() - 1;
+        let ids = [
+            usize::from(four[0]),
+            usize::from(four[1.min(last)]),
+            usize::from(four[2.min(last)]),
+            usize::from(four[3.min(last)]),
+        ];
+        for (lane, i) in ids.into_iter().enumerate() {
+            let c = &block.contacts[i];
+            let (sa, sb) = (&self.sims[c.body_a as usize], &self.sims[c.body_b as usize]);
+            let (shape_a, shape_b) = (&self.shapes[c.shape_a as usize], &self.shapes[c.shape_b as usize]);
+            let va = self.polygons.first(c.shape_a).corner(0);
+            let vb = self.polygons.first(c.shape_b).corner(0);
+            let (oa, ob) = (sa.origin(), sb.origin());
+            inp.pax.0[lane] = oa.x;
+            inp.pay.0[lane] = oa.y;
+            inp.qax.0[lane] = sa.q.x;
+            inp.qay.0[lane] = sa.q.y;
+            inp.vax.0[lane] = va.x;
+            inp.vay.0[lane] = va.y;
+            inp.ra.0[lane] = shape_a.radius;
+            inp.pbx.0[lane] = ob.x;
+            inp.pby.0[lane] = ob.y;
+            inp.qbx.0[lane] = sb.q.x;
+            inp.qby.0[lane] = sb.q.y;
+            inp.vbx.0[lane] = vb.x;
+            inp.vby.0[lane] = vb.y;
+            inp.rb.0[lane] = shape_b.radius;
+            inp.cax_c.0[lane] = sa.c.x;
+            inp.cay_c.0[lane] = sa.c.y;
+            inp.cbx_c.0[lane] = sb.c.x;
+            inp.cby_c.0[lane] = sb.c.y;
+        }
+        let out = collide_circles_wide(&inp);
+        if out.active == 0 {
+            for &i in four {
+                let i = usize::from(i);
+                results[i] = block.part(i);
+            }
+            return;
+        }
+        for (lane, &i) in four.iter().enumerate() {
+            let i = usize::from(i);
+            if out.active & (1 << lane) == 0 {
+                results[i] = block.part(i);
+            } else {
+                let mut found = Found { normal: V2::new(out.nx.0[lane], out.ny.0[lane]), ..Found::default() };
+                found.points[0] = TouchPoint {
+                    anchor_a: V2::new(out.ax.0[lane], out.ay.0[lane]),
+                    anchor_b: V2::new(out.bx.0[lane], out.by.0[lane]),
+                    separation: out.sep.0[lane],
+                    ..TouchPoint::default()
+                };
+                found.count = 1;
+                results[i] = self.settle(block, i, &Ok(found));
+            }
+        }
+    }
+
     pub fn update_block(&self, mut block: Block<'_>, results: &mut Vec<u8>) {
         results.clear();
-        let mut boxes = [0; BLOCK];
+        let mut boxes = [0u16; BLOCK];
         let mut count = 0;
+        let mut circles = [0u16; BLOCK];
+        let mut circle_count = 0;
         for i in 0..block.contacts.len() {
             let c = &mut block.contacts[i];
             let result = self.check(c);
@@ -123,22 +313,33 @@ impl Bodies<'_> {
                 block.part(i)
             } else if let Some(result) = result {
                 result
-            } else if is_box(&self.shapes[c.shape_a as usize]) && is_box(&self.shapes[c.shape_b as usize]) {
-                boxes[count] = i;
-                count += 1;
-                0
             } else {
-                let found = self.collide(c);
-                self.settle(&mut block, i, &found)
+                let (sa, sb) = (&self.shapes[c.shape_a as usize], &self.shapes[c.shape_b as usize]);
+                if is_box(sa) && is_box(sb) {
+                    boxes[count] = i as u16;
+                    count += 1;
+                    0
+                } else if sa.count == 1 && sb.count == 1 {
+                    circles[circle_count] = i as u16;
+                    circle_count += 1;
+                    0
+                } else {
+                    let found = self.collide(c);
+                    self.settle(&mut block, i, &found)
+                }
             };
             results.push(result);
         }
         for four in boxes[..count].chunks(LANES) {
-            let pairs = from_fn(|lane| self.boxes(&block.contacts[four[lane.min(four.len() - 1)]]));
+            let pairs = from_fn(|lane| self.boxes(&block.contacts[usize::from(four[lane.min(four.len() - 1)])]));
             let found = collide_boxes(&pairs);
             for (lane, &i) in four.iter().enumerate() {
+                let i = usize::from(i);
                 results[i] = self.settle(&mut block, i, &found.found(lane));
             }
+        }
+        for four in circles[..circle_count].chunks(LANES) {
+            self.settle_circles(&mut block, four, results);
         }
         for (result, c) in results.iter_mut().zip(block.contacts) {
             let before = if c.flags & TOUCHING != 0 { collide_result::TOUCHING } else { 0 };

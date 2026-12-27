@@ -57,7 +57,9 @@ struct LoomAsepriteReply {
         var sliceName = ""
         let slices = try list { try $0.slice(named: &sliceName) }
         let palette = try list { try $0.word() }
-        return LoomAsepriteDocument(width: width, height: height, depth: depth, transparentIndex: transparent == .max ? nil : Int(transparent), frames: frames, layers: layers, compositesGroups: compositesGroups, tags: tags, slices: slices, palette: palette)
+        var document = LoomAsepriteDocument(width: width, height: height, depth: depth, transparentIndex: transparent == .max ? nil : Int(transparent), frames: frames, layers: layers, compositesGroups: compositesGroups, tags: tags, slices: slices, palette: palette)
+        document.source = LoomAsepriteSource(bytes: source, held: held)
+        return document
     }
 
     private mutating func layer() throws -> LoomAsepriteDocument.Layer {

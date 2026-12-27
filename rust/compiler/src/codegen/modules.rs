@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{PRELUDE_BASE, Resolver, Result, error, prelude::Selection};
 use crate::syntax::{
-    Expr as Ast, FileAst, FunctionTypes, Location, LoomType, PureBinding, PureFunction, TypeDeclaration, TypeShape,
-    View,
+    Component, Expr as Ast, FileAst, FunctionTypes, Location, LoomType, PureBinding, PureFunction, TypeDeclaration,
+    TypeShape, View,
 };
 use crate::{CompileError, Lexer, Parser};
 
@@ -306,11 +306,22 @@ impl Linker<'_> {
         }
         for (name, component) in &file.components {
             let Some(key) = own.get(name) else { continue };
-            let mut remapped = component.as_ref().clone();
-            remapped.param_types =
-                component.param_types.iter().map(|(k, v)| (k.clone(), remap(v, &visible_types))).collect();
-            remapped.body = component.body.iter().map(|v| remap_view(v, &visible_types)).collect();
-            self.entry.components.insert(key.clone(), std::rc::Rc::new(remapped));
+            let remapped = if visible_types.is_empty() {
+                component.clone()
+            } else {
+                std::rc::Rc::new(Component {
+                    loc: component.loc,
+                    name: component.name.clone(),
+                    params: component.params.clone(),
+                    body: component.body.iter().map(|v| remap_view(v, &visible_types)).collect(),
+                    param_types: component
+                        .param_types
+                        .iter()
+                        .map(|(k, v)| (k.clone(), remap(v, &visible_types)))
+                        .collect(),
+                })
+            };
+            self.entry.components.insert(key.clone(), remapped);
         }
         for function in &file.functions {
             let Some(key) = own.get(&function.name) else { continue };
@@ -344,15 +355,19 @@ impl Linker<'_> {
                 );
             }
             if let Some(bindings) = file.func_bindings.get(&function.name) {
-                let remapped = bindings
-                    .iter()
-                    .map(|b| PureBinding {
-                        name: b.name.clone(),
-                        declared: b.declared.as_ref().map(|t| remap(t, table)),
-                        value: b.value.clone(),
-                        loc: b.loc,
-                    })
-                    .collect();
+                let remapped = if table.is_empty() {
+                    bindings.clone()
+                } else {
+                    bindings
+                        .iter()
+                        .map(|b| PureBinding {
+                            name: b.name.clone(),
+                            declared: b.declared.as_ref().map(|t| remap(t, table)),
+                            value: b.value.clone(),
+                            loc: b.loc,
+                        })
+                        .collect()
+                };
                 self.entry.func_bindings.insert(key.clone(), remapped);
             }
         }

@@ -377,19 +377,12 @@ impl Tiles {
                 for e in &place.edges {
                     let near = (e.left - x1)
                         .max(x0 - e.right)
-                        .max(0.0)
-                        .hypot((e.top - y1).max(y0 - e.bottom).max(0.0));
-                    let across = (e.left - x0)
-                        .max(x0 - e.right)
-                        .max(e.left - x1)
-                        .max(x1 - e.right)
-                        .max(0.0);
-                    let down = (e.top - y0)
-                        .max(y0 - e.bottom)
                         .max(e.top - y1)
-                        .max(y1 - e.bottom)
+                        .max(y0 - e.bottom)
                         .max(0.0);
-                    nearest_far = nearest_far.min(across.hypot(down));
+                    let across = (e.left - x0).max(x1 - e.right).max(0.0);
+                    let down = (e.top - y0).max(y1 - e.bottom).max(0.0);
+                    nearest_far = nearest_far.min(across + down);
                     distances.push(near);
                 }
                 let allowed = nearest_far * (1.0 + SLACK) + SLACK;
@@ -409,12 +402,11 @@ impl Tiles {
                 for c in &place.circles {
                     let near = (c.x - x1)
                         .max(x0 - c.x)
-                        .max(0.0)
-                        .hypot((c.y - y1).max(y0 - c.y).max(0.0));
-                    let far = (c.x - x0)
-                        .abs()
-                        .max((c.x - x1).abs())
-                        .hypot((c.y - y0).abs().max((c.y - y1).abs()));
+                        .max(c.y - y1)
+                        .max(y0 - c.y)
+                        .max(0.0);
+                    let far = (c.x - x0).abs().max((c.x - x1).abs())
+                        + (c.y - y0).abs().max((c.y - y1).abs());
                     lowest_far = lowest_far.min(far / unit - c.radius);
                     distances.push(near / unit - c.radius);
                 }

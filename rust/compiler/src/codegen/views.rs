@@ -143,13 +143,15 @@ fn slots_for(children: &[View], scope: &Scope, loc: Location) -> Result<Componen
         if bindings.contains_key(name) {
             return Err(error(format!("duplicate slot {name}"), Some(*l)));
         }
-        bindings.insert(name.clone(), SlotBinding { parameters, body: body.clone(), loc: *l, implicit: false });
+        bindings
+            .insert(name.clone(), SlotBinding { parameters, body: body.as_slice().into(), loc: *l, implicit: false });
     }
     if !content.is_empty() {
         if bindings.contains_key("content") {
             return Err(error("use either trailing content or an explicit content slot", Some(loc)));
         }
-        bindings.insert("content".into(), SlotBinding { parameters: vec![], body: content, loc, implicit: true });
+        bindings
+            .insert("content".into(), SlotBinding { parameters: vec![], body: content.into(), loc, implicit: true });
     }
     let unused: BTreeSet<String> = bindings.keys().cloned().collect();
     Ok(ComponentSlots { scope: scope.clone(), bindings, unused: unused.into() })
@@ -1078,7 +1080,7 @@ impl Codegen<'_> {
                 return Err(error(format!("duplicate argument {label}"), site));
             }
         }
-        inner.0.params.borrow_mut().reserve(comp.params.len());
+
         for ((pname, default), argument) in comp.params.iter().zip(named) {
             let mut site = Some(loc);
             let value = if let Some(a) = argument {

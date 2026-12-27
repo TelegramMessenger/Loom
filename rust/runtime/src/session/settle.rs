@@ -90,6 +90,7 @@ impl Session<'_> {
             return;
         }
         self.frame.sweep(self.settled.mark);
+        self.calls.clear();
         self.frame.changed = None;
         self.frame.altered = None;
         self.frame.rearranged = None;

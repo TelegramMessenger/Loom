@@ -6,7 +6,34 @@ use loom_render::{
     page_text::{QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
     text::{Value, Values},
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    hash::{BuildHasherDefault, Hasher},
+};
+
+#[derive(Default)]
+struct IdHash(u64);
+
+impl Hasher for IdHash {
+    fn finish(&self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^ (h >> 33)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0 ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
 
 const MAX_KEY_BYTES: usize = 65_536;
 const MAX_VALUE_DEPTH: usize = 16;
@@ -76,6 +103,18 @@ impl FastSignature {
                 key.color[3].to_bits(),
             ],
         }
+    }
+
+    fn matches(&self, next: &Self, reused_row: bool) -> bool {
+        if *self == *next {
+            return true;
+        }
+        reused_row
+            && self.session_revision.wrapping_add(1) == next.session_revision
+            && self.kind == next.kind
+            && self.alignment == next.alignment
+            && self.natural == next.natural
+            && self.dims == next.dims
     }
 }
 
@@ -151,7 +190,7 @@ impl CachedEntry {
 #[derive(Default)]
 pub(super) struct PreparedTextCache {
     environment: Option<Environment>,
-    entries: HashMap<u64, CachedEntry>,
+    entries: HashMap<u64, CachedEntry, BuildHasherDefault<IdHash>>,
     frame: u64,
     scratch: Vec<u8>,
     scratch_valid: bool,
@@ -186,10 +225,12 @@ impl PreparedTextCache {
         let Some(entry) = self.entries.get_mut(&key.identity.0) else {
             return Ok(false);
         };
-        if entry.stamp == self.frame || entry.fast != FastSignature::of(key) {
+        let next = FastSignature::of(key);
+        if entry.stamp == self.frame || !entry.fast.matches(&next, key.reused_row) {
             return Ok(false);
         }
         entry.stamp = self.frame;
+        entry.fast = next;
         entry.emit(key.frame, output)?;
         Ok(true)
     }
@@ -422,4 +463,36 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
         Some(())
     };
     encode().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(revision: u64, instance: u32) -> FastSignature {
+        FastSignature {
+            session_revision: revision,
+            instance,
+            kind: 2,
+            alignment: 0,
+            natural: false,
+            dims: [100, 20, 0, 0, 100, 20, 0, 0, 0, 1],
+        }
+    }
+
+    #[test]
+    fn fast_signature_matches_reused_row_only_on_single_step_rearrangement() {
+        let prev = sample(10, 42);
+        let same = sample(10, 42);
+        let shifted = sample(11, 35);
+        let skipped = sample(12, 35);
+        let mut resized = sample(11, 35);
+        resized.dims[0] = 120;
+
+        assert!(prev.matches(&same, false));
+        assert!(prev.matches(&shifted, true));
+        assert!(!prev.matches(&shifted, false));
+        assert!(!prev.matches(&skipped, true));
+        assert!(!prev.matches(&resized, true));
+    }
 }

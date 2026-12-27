@@ -137,6 +137,9 @@ fn a_shallower_result_cannot_bypass_the_call_limit() {
     m.reads.clear();
     assert_ne!(m.apply(ExprId(1), 0, CALL_DEPTH).unwrap(), Value::Int(7));
     assert!(m.reads.is_empty());
+    assert_eq!(m.apply(ExprId(1), 0, 1), Ok(Value::Int(7)));
+    assert_eq!(m.apply(ExprId(1), 0, CALL_DEPTH - 1), Ok(Value::Int(7)));
+    assert_ne!(m.apply(ExprId(1), 0, CALL_DEPTH).unwrap(), Value::Int(7));
 }
 
 #[test]
@@ -159,6 +162,66 @@ fn a_translation_from_the_host_runs_for_each_property() {
     let env = Environment::default().with_fact_host(&[13], &host);
     Session::open_with_environment(doc, Trust::App, &[], &[], env).unwrap();
     assert_eq!(host.0.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn multi_argument_and_record_calls_cache_and_distinguish_arguments() {
+    let range = |start, count| TableRange { start, count };
+    let mut instructions = vec![Local(0), Local(1), Binary(0)];
+    for _ in 0..20 {
+        instructions.push(Push(Value::Int(0)));
+        instructions.push(Binary(0));
+    }
+    instructions.push(Record(range(0, 1)));
+    let doc = Document {
+        title: StringId(0),
+        constants: crate::binary::Constants::from_strings(vec!["sum"]),
+        slots: vec![],
+        functions: vec![],
+        program: Program {
+            instructions,
+            expressions: vec![range(0, 44)],
+            literal_keys: vec![StringId(0)],
+            ..Default::default()
+        },
+        tree: NodeTable::default(),
+        root: NodeId(0),
+        handlers: vec![],
+        sources: vec![],
+        meta: None,
+    };
+    let hosts = Hosts::resolve(&doc, &[]).unwrap();
+    let mut budget = Budget::for_trust(Trust::App);
+    let mut arena = Arena::default();
+    let mut reads = Vec::new();
+    let mut stack = Vec::new();
+    let mut m = Machine {
+        document: &doc,
+        arena: &mut arena,
+        trust: Trust::App,
+        hosts: &hosts,
+        slots: &[],
+        budget: &mut budget,
+        reads: &mut reads,
+        stack: &mut stack,
+    };
+    let mut call = |a: f64, b: f64, depth: usize| {
+        m.budget.expression = 1000;
+        m.stack.clear();
+        m.stack.push(Value::Double(a));
+        m.stack.push(Value::Double(b));
+        m.apply(ExprId(0), 0, depth).unwrap()
+    };
+    let first = call(1.5, 2.5, 1);
+    let second = call(1.5, 2.5, 4);
+    assert_eq!(first, second);
+    let third = call(2.0, 2.5, 4);
+    assert_ne!(first, third);
+    let Value::Record(id) = third else { panic!() };
+    assert_eq!(
+        m.values().lookup(Value::Record(id), "sum").unwrap(),
+        Value::Double(4.5)
+    );
 }
 
 fn costly(mut end: Vec<Instruction>) -> Document<'static> {

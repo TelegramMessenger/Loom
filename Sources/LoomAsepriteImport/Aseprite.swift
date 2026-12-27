@@ -126,6 +126,7 @@ public struct LoomAsepriteDocument: Equatable {
 
 struct LoomAsepriteSource: Equatable {
     var bytes: [UInt8]
+    var held: LoomBridgeObject?
 
     static func == (left: Self, right: Self) -> Bool { true }
 }
@@ -136,8 +137,6 @@ public enum LoomAseprite {
     public static func parse(_ bytes: [UInt8]) throws -> LoomAsepriteDocument {
         guard bytes.count <= maxBytes else { throw LoomAsepriteError("aseprite file is larger than \(maxBytes >> 20) MB") }
         var reply = try LoomAsepriteReply(loom_aseprite_read(bytes, bytes.count))
-        var document = try reply.document(source: bytes)
-        document.source = LoomAsepriteSource(bytes: bytes)
-        return document
+        return try reply.document(source: bytes)
     }
 }

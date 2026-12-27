@@ -63,7 +63,7 @@ fn source(s: &Source, time: f64) -> String {
     let fades: Vec<_> = s.fades.iter().map(|(range, fade)| (range, later.map(|at| fade.factor(at)))).collect();
     let scale = s.scale.as_ref().map(|scale| later.map(|at| scale.sample(at)));
     let place = (s.scope, s.start, s.end, s.element, s.id, s.host, s.parent, s.frame);
-    format!("{place:?} {fades:?} {scale:?} {}", departure(&s.departure, time))
+    format!("{place:?} {fades:?} {:?} {scale:?} {}", s.matched, departure(&s.departure, time))
 }
 
 impl<'a> Shown<'a> {
@@ -296,4 +296,36 @@ fn a_style_refreshed_by_a_new_theme_is_noticed() {
     let before = pair.remembers.scene.exits.sources.len();
     pair.compare(&[]);
     assert!(pair.remembers.scene.exits.sources.len() < before);
+}
+
+#[test]
+fn non_lazy_for_each_children_leave_with_structural_animation() {
+    let mut page = PageLayout::default();
+    let host = page.layout.tree.create_default(Kind::HStack);
+    let each = page.layout.tree.create_default(Kind::ForEach);
+    let item = page.layout.tree.create_default(Kind::Rect);
+    page.layout.tree.set_children(each, &[item]);
+    page.layout.tree.set_children(host, &[each]);
+    assert!(!page.leaves_alone(item));
+    page.structural_animation = 0.2;
+    assert!(page.leaves_alone(item));
+}
+
+#[test]
+fn matched_owner_finds_named_descendants_inside_an_exiting_group() {
+    let mut page = PageLayout::default();
+    let group = page.layout.tree.create_default(Kind::HStack);
+    let matched = page.layout.tree.create_default(Kind::ZStack);
+    let leaf = page.layout.tree.create_default(Kind::Rect);
+    page.layout.tree.set_children(matched, &[leaf]);
+    page.layout.tree.set_children(group, &[matched]);
+    page.matching.begin(Stage::at(1.0), Size { width: 100.0, height: 40.0 }, Grid::default());
+    page.matching.name(matched, "tabsel");
+    assert_eq!(page.matched_owner(leaf, group), Some(matched));
+    assert_eq!(page.matched_owner(matched, group), Some(matched));
+    assert_eq!(page.matched_owner(group, group), None);
+    let mut spans = Vec::new();
+    super::super::record_matched(&mut spans, 2..3, matched);
+    super::super::record_matched(&mut spans, 3..5, matched);
+    assert_eq!(spans, vec![(2..5, matched)]);
 }

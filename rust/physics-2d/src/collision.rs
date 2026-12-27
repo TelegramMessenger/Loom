@@ -167,6 +167,59 @@ pub(crate) fn has_gap(
 }
 
 #[inline]
+pub(crate) fn polygon_circle_small(
+    a: &Corners,
+    count: usize,
+    ra: f32,
+    xf_a: Transform,
+    vb: V2,
+    rb: f32,
+    xf_b: Transform,
+) -> Manifold {
+    let c = xf_a.inv_apply(xf_b.apply(vb));
+    let mut sep = f32::NEG_INFINITY;
+    let mut edge = 0;
+    if count == LANES {
+        let s = a.nx * (F4::splat(c.x) - a.x) + a.ny * (F4::splat(c.y) - a.y);
+        for i in 0..LANES {
+            if s.0[i] > sep {
+                sep = s.0[i];
+                edge = i;
+            }
+        }
+    } else {
+        for i in 0..count {
+            let s = dot(a.normal(i), c - a.corner(i));
+            if s > sep {
+                sep = s;
+                edge = i;
+            }
+        }
+    }
+    if !(sep - ra - rb <= SPECULATIVE_DISTANCE) {
+        return Manifold::default();
+    }
+    let v1 = a.corner(edge);
+    let v2 = a.corner(if edge + 1 < count { edge + 1 } else { 0 });
+    let u1 = dot(c - v1, v2 - v1);
+    let u2 = dot(c - v2, v1 - v2);
+    let (normal, ca) = if (u1 < 0.0 || u2 < 0.0) && sep > 1e-6 {
+        let corner = if u1 < 0.0 { v1 } else { v2 };
+        let normal = normalize(c - corner);
+        let corner_sep = dot(c - corner, normal);
+        if !(corner_sep - ra - rb <= SPECULATIVE_DISTANCE) {
+            return Manifold::default();
+        }
+        (normal, corner + ra * normal)
+    } else {
+        let normal = a.normal(edge);
+        (normal, c + (ra - dot(c - v1, normal)) * normal)
+    };
+    let cb = c - rb * normal;
+    Manifold::single(rotate(xf_a.q, normal), xf_a.apply((ca + cb) * 0.5), dot(cb - ca, normal), 0)
+}
+
+#[inline]
 pub fn circles(a: &Poly, xf_a: Transform, b: &Poly, xf_b: Transform) -> Manifold {
     let ca = xf_a.apply(a.v.get(0));
     let cb = xf_b.apply(b.v.get(0));

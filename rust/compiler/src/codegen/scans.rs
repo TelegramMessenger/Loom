@@ -186,7 +186,7 @@ impl<'a> Scans<'a, '_> {
         }
         let mut all = Seen::default();
         if let Some(bindings) = self.file.func_bindings.get(&f.name) {
-            for b in bindings {
+            for b in bindings.iter() {
                 let value = self.value(&b.value);
                 self.scope.insert(&b.name, (value.levels, value.list));
                 all = all.plus(value);

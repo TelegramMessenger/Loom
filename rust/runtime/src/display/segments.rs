@@ -12,6 +12,8 @@ use crate::model::{Frame, Value};
 use crate::session::EvaluatedProperty;
 use crate::values::{Result, Values};
 
+pub(crate) const DISABLED_OPACITY: f64 = 0.45;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SegmentTitles {
     pub labels: Vec<String>,
@@ -22,6 +24,7 @@ pub struct SegmentTitles {
     pub fit: bool,
     pub white: bool,
     pub tinted: bool,
+    pub disabled: bool,
     pub value: f64,
     pub position: Option<f64>,
 }
@@ -29,7 +32,6 @@ pub struct SegmentTitles {
 impl SegmentTitles {
     pub(crate) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
         let mut output = Self::default();
-        let mut disabled = false;
         let mut opacity = 1.;
         for p in props.iter().filter(|p| p.action.is_none()) {
             let v = input(values, p.value)?;
@@ -82,13 +84,13 @@ impl SegmentTitles {
                 193 => output.position = v.double().filter(|p| p.is_finite()),
                 224 => output.overlapping = v.truthy(),
                 22 => opacity = v.double().unwrap_or(1.),
-                58 => disabled = v.truthy(),
+                58 => output.disabled = v.truthy(),
                 260 => output.fit = v.truthy(),
                 261 => output.glass = v.text().filter(|name| !name.is_empty()).map(str::to_owned),
                 _ => {}
             }
         }
-        if disabled || opacity < 1. { output.glass = None; }
+        if output.disabled || opacity < 1. { output.glass = None; }
         output.fit |= output.icons.iter().any(|icons| !icons.is_empty());
         Ok(output)
     }

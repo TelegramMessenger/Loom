@@ -527,7 +527,7 @@ pub(super) fn describe(
     if loading_chart.is_some() {
         effects.get_or_insert_default().loading_chart = loading_chart;
     }
-    paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
+    paint.apply_effects(effects.as_ref());
     Ok(Described {
         transition,
         matched_id,

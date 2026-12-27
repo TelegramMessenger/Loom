@@ -394,3 +394,92 @@ fn double_tap_needs_exactly_two_clicks_and_uses_raw_local_coordinates() {
         assert!(c.batch(s, &[tap(2)]).is_empty());
     })
 }
+
+#[test]
+fn a_busy_view_answers_no_gesture() {
+    let point = INSIDE;
+    let wheel = |dx, phase| {
+        event(Input::Wheel {
+            point,
+            dx,
+            dy: 0.,
+            phase,
+            momentum: Phase::None,
+            precise: true,
+            modifiers: 0,
+            inverted: false,
+        })
+    };
+    let swipe = vec![wheel(-60., Phase::Began), wheel(0., Phase::Ended)];
+    let release = event(Input::Release {
+        point,
+        window_local: None,
+        cancelled: false,
+    });
+    let press = event(Input::ClickPress { point, clicks: 1 });
+    let action = Some(ActionId(3));
+    type Handle = fn(&mut Target, Option<ActionId>);
+    let cases: [(Handle, Vec<TimedInput<'static>>); 8] = [
+        (|t, a| t.on_swipe = a, swipe.clone()),
+        (|t, _| (t.reveal_edge, t.reveal_sides) = (Some(0.), 3), swipe),
+        (
+            |t, a| t.on_press = a,
+            vec![event(Input::PressHandlerBegin {
+                point,
+                replacing: true,
+            })],
+        ),
+        (
+            |t, a| t.on_double_tap = a,
+            vec![event(Input::DoubleTap { point, clicks: 2 })],
+        ),
+        (
+            |t, a| t.on_drag = a,
+            vec![
+                event(Input::DragBegin { point }),
+                event(Input::DragMove {
+                    point: AWAY,
+                    threshold: 3.,
+                    modifiers: 0,
+                }),
+                event(Input::DragEnd {
+                    point: AWAY,
+                    threshold: 3.,
+                    modifiers: 0,
+                }),
+            ],
+        ),
+        (
+            |t, a| t.on_magnify = a,
+            vec![event(Input::Pinch {
+                kind: Magnify,
+                point,
+                phase: Phase::Began,
+                amount: 1.,
+            })],
+        ),
+        (|t, _| t.control.tap = true, vec![press, release]),
+        (
+            |t, _| (t.control.tap, t.press_feedback) = (true, true),
+            vec![press],
+        ),
+    ];
+    for (index, (handle, events)) in cases.into_iter().enumerate() {
+        for busy in [false, true] {
+            scene(|controls, scene| {
+                scene.targets[0].has_swipe_handlers = Some(true);
+                scene.targets[0].has_reveal_rows = true;
+                scene.targets[1] = Target::default();
+                handle(&mut scene.targets[1], action);
+                scene.targets[1].control.busy = busy;
+                let (last, first) = events.split_last().unwrap();
+                let mut count = controls.batch(scene, first).len();
+                if !first.is_empty() {
+                    scene.targets[1].control.busy = false;
+                }
+                count += controls.batch(scene, &[*last]).len();
+                assert_eq!(count == 0, busy, "gesture {index}, busy {busy}");
+            });
+        }
+    }
+}

@@ -5484,8 +5484,14 @@ extern "C" fn loom_aseprite_read(source: *const u8, length: usize) -> LoomBridge
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_aseprite_frames(source: *const u8, length: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(source, length, aseprite::compose))
+extern "C" fn loom_aseprite_frames(
+    source: *const u8,
+    length: usize,
+    held: u64,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(source, length, |source| aseprite::compose(source, held))
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -5499,12 +5505,13 @@ extern "C" fn loom_aseprite_frame(id: u64, index: usize, pixels: *mut u8, length
 extern "C" fn loom_aseprite_sheet(
     source: *const u8,
     length: usize,
+    held: u64,
     numbers: *const u64,
     count: usize,
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         lend(source, length, |source| {
-            lend(numbers, count, |numbers| aseprite::pack(source, numbers))
+            lend(numbers, count, |numbers| aseprite::pack(source, held, numbers))
         })
     })
 }

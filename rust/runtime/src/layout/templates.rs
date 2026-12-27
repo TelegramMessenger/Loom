@@ -650,7 +650,7 @@ fn eval_template(
     if t.dyn_len == 0 {
         let effects = read_template_effects(t, t.const_has_effects, values, theme, props, limits)?;
         let mut paint = t.paint;
-        paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
+        paint.apply_effects(effects.as_deref());
         return Ok(FastDescribed {
             transition: t.transition,
             matched_id: t.matched_id,
@@ -685,7 +685,7 @@ fn eval_template(
         }
         let effects = read_template_effects(t, t.const_has_effects, values, theme, props, limits)?;
         let mut paint = t.paint;
-        paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
+        paint.apply_effects(effects.as_deref());
         return Ok(FastDescribed {
             transition: t.transition,
             matched_id: t.matched_id,
@@ -801,7 +801,7 @@ fn eval_template(
     }
 
     let effects = read_template_effects(t, has_effects, values, theme, props, limits)?;
-    paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
+    paint.apply_effects(effects.as_deref());
     let pose_still = if check_pose { pose.is_still() } else { t.pose_still };
     let content = if check_content { hasher.finish() } else { t.content_hash };
     let font = if check_font { font_hasher.finish() } else { t.font_hash };

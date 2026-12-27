@@ -86,10 +86,12 @@ impl Turn<'_, '_> {
         written.sort_unstable_by_key(|slot| slot.0);
         written.dedup();
         let mark = self.state.arena.mark();
-        let budget = std::mem::replace(&mut self.budget, Budget::for_trust(self.trust));
+        let mut budget = std::mem::replace(&mut self.budget, Budget::for_trust(self.trust));
+        self.budget.swap_calls(&mut budget);
         let update = self.update(tree, &written).ok().flatten();
         if update.is_none() {
             self.state.arena.rewind(mark);
+            self.budget.swap_calls(&mut budget);
             self.budget = budget;
         }
         update

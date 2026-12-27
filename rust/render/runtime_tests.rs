@@ -1142,3 +1142,207 @@ fn fractional_picture_content_draws_through_a_turned_layer() {
     assert!(!uses_turn(false));
     assert!(uses_turn(true));
 }
+
+#[test]
+fn bare_path_mask_fill_applies_canvas_alpha() {
+    use super::super::super as host;
+    use loom_render::drawing::{
+        Cap, Command as SceneCommand, Effect, Join, MaskKind, MaskOperand, Scene, Shell, Step,
+    };
+    struct Empty;
+    impl loom_render::runtime::Bindings for Empty {}
+    let bounds = Frame { x: 0., y: 0., width: 20., height: 20. };
+    let mut scene = Scene::default();
+    scene.masks.push(MaskOperand::Path {
+        data: "M 2 2 L 18 2 L 18 18 L 2 18 Z".into(),
+        outline: Vec::new(),
+        stroke: 0.,
+        cap: Cap::Butt,
+        join: Join::Miter,
+        even_odd: true,
+    });
+    scene.commands.push(SceneCommand {
+        element: 0,
+        instance: 0,
+        step: Step::Group { effect: Effect::Opacity(0.42), end: 3 },
+    });
+    scene.commands.push(SceneCommand {
+        element: 1,
+        instance: 0,
+        step: Step::Group {
+            effect: Effect::Mask { kind: MaskKind::Path, bounds, stencil: u32::MAX, operand: 0 },
+            end: 3,
+        },
+    });
+    scene.commands.push(SceneCommand {
+        element: 1,
+        instance: 0,
+        step: Step::Fill {
+            shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
+            color: [1., 1., 1., 1.],
+        },
+    });
+    let display = Display::default();
+    let resources = Empty;
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 20., 20.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    scene_batch::page(
+        &mut batch,
+        RuntimeFrame { display: &display, resources: &resources },
+        &scene,
+        Affine::IDENTITY,
+        1.,
+    )
+    .unwrap();
+    let built = host::end();
+    host::swap(&mut local);
+    let alpha = built
+        .items()
+        .iter()
+        .find_map(|item| match item.shape {
+            Shape::Path(_, Fill::Solid(color)) => Some((color.a * 255.0).round() as u32),
+            _ => None,
+        })
+        .expect("path mask item");
+    assert_eq!(alpha, (0.42_f64 * 255.0).round() as u32);
+}
+
+#[test]
+fn faded_segment_labels_pass_canvas_alpha_as_text_opacity() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Scene, Step};
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageLayout, PageSurface, Size};
+    struct LayoutOnly<'a>(&'a PageLayout);
+    impl loom_render::runtime::Bindings for LayoutOnly<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+    }
+    let hex = "4c4f4f4d060008000663686f696365026964057469746c650161034f6e6501620354776f010202030001010300000101010000011a00041e0100410006020800050405050800050605070a0003c0020b00034800000000070000";
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let surface = PageSurface {
+        viewport: Size { width: 160., height: 36. },
+        ..PageSurface::default()
+    };
+    let _guard = media::tests::exclusive();
+    let _capture = Capture::open(160., 36., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let element = (0..snapshot.layout.layout.tree.nodes.len() as u32)
+        .find(|&e| snapshot.layout.layout.tree.nodes[e as usize].kind == loom_render::Kind::Segments)
+        .expect("segments element");
+    let frame = snapshot.layout.layout.tree.nodes[element as usize].frame;
+    let mut scene = Scene::default();
+    scene.commands.push(SceneCommand {
+        element,
+        instance: 0,
+        step: Step::Control { kind: loom_render::Kind::Segments, frame },
+    });
+    let display = Display::default();
+    let resources = LayoutOnly(snapshot.layout);
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 160., 36.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    scene_batch::page(
+        &mut batch,
+        RuntimeFrame { display: &display, resources: &resources },
+        &scene,
+        Affine::IDENTITY,
+        0.45,
+    )
+    .unwrap();
+    let built = host::end();
+    host::swap(&mut local);
+    let drawn: Vec<_> = built
+        .items()
+        .iter()
+        .filter_map(|item| match item.shape {
+            Shape::Text(_, _, _, _, _, _, opacity, tint) => Some((opacity, tint)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drawn.len(), 2);
+    for (opacity, tint) in drawn {
+        assert!((opacity - 0.45).abs() < 1e-6, "opacity={opacity}");
+        assert_eq!(tint.map(|c| (c.a * 255.0).round() as u32), Some(255));
+    }
+}
+
+#[test]
+fn fractional_scene3d_control_draws_through_a_turned_layer() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, Scene, Step};
+    use loom_render::list::BoxShape;
+    use loom_render::runtime::PageLayout;
+    struct SceneRef {
+        layout: PageLayout,
+        handle: u32,
+    }
+    impl loom_render::runtime::Bindings for SceneRef {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(&self.layout)
+        }
+        fn scene_picture(&self, _instance: u32) -> Option<u32> {
+            Some(self.handle)
+        }
+        fn scene_shape(&self, _instance: u32, _element: u32, frame: Frame) -> Result<BoxShape, Error> {
+            Ok(BoxShape { frame, ..Default::default() })
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let pixels = [255u8; 16];
+    let decoded = resources::DecodedPicture::rgba(2, 2, &pixels).unwrap();
+    let handle = decoded.handle().unwrap();
+    let uses_turn = |fractional: bool| {
+        let mut layout = PageLayout::default();
+        let element = layout.layout.tree.create_default(loom_render::Kind::Scene3D);
+        let frame = Frame { x: 4., y: 4., width: 20., height: 20. };
+        layout.layout.tree.nodes[element as usize].frame = frame;
+        if fractional {
+            let mut style = layout.layout.tree.style(element).clone();
+            style.set_flag(1 << 2, true);
+            layout.layout.tree.set_style(element, style);
+        }
+        let resources = SceneRef { layout, handle };
+        let mut scene = Scene::default();
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Transform(loom_render::drawing::Affine::moved(0., 0.39)),
+                end: 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Control { kind: loom_render::Kind::Scene3D, frame },
+        });
+        let display = Display::default();
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built.items().iter().any(|item| matches!(item.shape, Shape::Turned(..)))
+    };
+    assert!(!uses_turn(false));
+    assert!(uses_turn(true));
+}

@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod capitals;
 mod characters;
 mod keys;
 
+pub use capitals::capitalized;
 pub use characters::{character_length, characters, splits_between};
 pub use keys::key_order;
 

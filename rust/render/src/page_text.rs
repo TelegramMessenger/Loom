@@ -54,6 +54,7 @@ pub struct TextFastKey {
     pub instance: u32,
     pub kind: u8,
     pub session_revision: u64,
+    pub reused_row: bool,
     pub frame: Frame,
     pub local: Frame,
     pub inner: Frame,
@@ -426,6 +427,11 @@ impl PageText {
         self.font_slots.clear();
         let mut fonts = Vec::with_capacity(8);
         let session_revision = s.session.revision();
+        let reused = if s.session.rearranged().is_some() {
+            s.session.reused_instances()
+        } else {
+            &[]
+        };
         crate::scene_content::visit_text(s.display, |layer, op| {
             let Op::Text {
                 frame,
@@ -486,12 +492,25 @@ impl PageText {
                     width: (frame.width - padding.horizontal()).max(0.),
                     height: (frame.height - padding.vertical()).max(0.),
                 };
+                let reused_row = !reused.is_empty()
+                    && reused
+                        .binary_search_by(|r| {
+                            if layer.instance < r.start {
+                                std::cmp::Ordering::Greater
+                            } else if layer.instance >= r.end {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Equal
+                            }
+                        })
+                        .is_ok();
                 let fast = TextFastKey {
                     identity: item.identity,
                     element: layer.element,
                     instance: layer.instance,
                     kind: item.kind,
                     session_revision,
+                    reused_row,
                     frame,
                     local: node.frame,
                     inner,

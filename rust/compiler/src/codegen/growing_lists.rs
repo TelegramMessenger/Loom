@@ -256,7 +256,7 @@ impl<'a> Analysis<'a> {
                     let bindings = self.file.func_bindings.get(&callee);
                     pending.push(Work::Leave(callee, name, old));
                     pending.push(Work::Value(&function.body));
-                    for binding in bindings.into_iter().flatten().rev() {
+                    for binding in bindings.into_iter().flat_map(|b| b.iter()).rev() {
                         pending.extend([Work::Bind(&binding.name), Work::Value(&binding.value)]);
                     }
                 }
