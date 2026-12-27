@@ -637,8 +637,24 @@ enum EditorChromeDocuments {
     state selectedIndex = 0
     state emptyTitle = "No matches"
     state emptyHint = "Try another search query."
+    state query = ""
+    state placeholder = ""
+
+    on fieldKey(name, id, send, modifiers) {
+        if name == "up" { emit("move", -1) }
+        else if name == "down" { emit("move", 1) }
+        else if name == "escape" { emit("close") }
+        else if name != "tab" { emit("pass") }
+    }
 
     VStack(spacing: 0, alignment: .leading) {
+        HStack(spacing: 8) {
+            Image("magnifyingglass").frame(width: 16, height: 16).color(.secondary)
+            TextField(placeholder, text: $query).font(size: 14).color(.text).background(.clear).fillWidth().grow(1)
+                .onChange { emit("query", newValue) }.onTap { emit("confirm") }.accessibilityLabel(placeholder).id("palette.search")
+            Text("ESC").font(size: 9.5, weight: .semibold).monospaced().color(.muted)
+        }.padding(h: 14).frame(height: 44).fillWidth()
+        Rect().fill(.separator).frame(height: 1).fillWidth()
         if count(items) == 0 {
             VStack(spacing: 5, alignment: .center) {
                 Spacer()

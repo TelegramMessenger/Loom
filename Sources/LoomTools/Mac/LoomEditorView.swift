@@ -2596,13 +2596,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 }
 
-final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
+final class EditorPalettePanel: NSObject {
     private let panel: NSPanel
     private let effect = NSVisualEffectView()
-    private let searchIcon = NSImageView()
-    private let searchField = NSTextField()
-    private let hintBadge = NSTextField(labelWithString: "ESC")
-    private let divider = NSView()
     private let listHost: LoomChromeHostView
     private var palette = EditorPaletteState()
     var filtered: [EditorPaletteEntry] { palette.filtered }
@@ -2611,11 +2607,11 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
     private var clickMonitor: Any?
 
     var isVisible: Bool { panel.isVisible }
-    var query: String { searchField.stringValue }
+    var query: String { palette.query }
 
     override init() {
         panel = PaletteWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 390), styleMask: [.borderless], backing: .buffered, defer: true)
-        listHost = LoomChromeHostView(source: EditorChromeDocuments.paletteList, frame: NSRect(x: 0, y: 0, width: 540, height: 340))
+        listHost = LoomChromeHostView(source: EditorChromeDocuments.paletteList, frame: NSRect(x: 0, y: 0, width: 540, height: 390))
         super.init()
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -2637,55 +2633,11 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
         effect.layer?.borderWidth = 1
         effect.layer?.borderColor = NSColor.loomSeparator.withAlphaComponent(0.75).cgColor
 
-        if let sym = EditorDesign.symbolImage("magnifyingglass", pointSize: 14, weight: .medium) {
-            searchIcon.image = sym
-            if #available(macOS 10.14, *) { searchIcon.contentTintColor = .secondaryLabelColor }
-        }
-        searchField.isBordered = false
-        searchField.drawsBackground = false
-        searchField.focusRingType = .none
-        searchField.font = NSFont.systemFont(ofSize: 14, weight: .regular)
-        searchField.textColor = .labelColor
-        searchField.delegate = self
-        searchField.setAccessibilityIdentifier("palette.search")
-
-        hintBadge.font = (LoomFont.loomMonospaced(ofSize: 9.5, weight: .semibold) as NSFont)
-        hintBadge.textColor = .tertiaryLabelColor
-
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor.loomSeparator.cgColor
-
-        listHost.onEmit = { [weak self] name, args in
-            guard let self, name == "pick", let first = args.first else { return }
-            let idx: Int?
-            if case let .int(v) = first { idx = v }
-            else if case let .double(v) = first { idx = Int(v) }
-            else { idx = nil }
-            if let idx, self.palette.select(idx) {
-                self.confirmSelection()
-            }
-        }
-
-        for v in [searchIcon, searchField, hintBadge, divider, listHost] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            effect.addSubview(v)
-        }
-        pin(divider, to: effect, .leading, .trailing)
-        pin(listHost, to: effect, .leading, .trailing, .bottom)
-        NSLayoutConstraint.activate([
-            searchIcon.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 14),
-            searchIcon.topAnchor.constraint(equalTo: effect.topAnchor, constant: 14),
-            searchIcon.widthAnchor.constraint(equalToConstant: 16),
-            searchIcon.heightAnchor.constraint(equalToConstant: 16),
-            searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 8),
-            searchField.centerYAnchor.constraint(equalTo: searchIcon.centerYAnchor),
-            hintBadge.leadingAnchor.constraint(equalTo: searchField.trailingAnchor, constant: 8),
-            hintBadge.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -14),
-            hintBadge.centerYAnchor.constraint(equalTo: searchIcon.centerYAnchor),
-            divider.topAnchor.constraint(equalTo: effect.topAnchor, constant: 44),
-            divider.heightAnchor.constraint(equalToConstant: 1),
-            listHost.topAnchor.constraint(equalTo: divider.bottomAnchor),
-        ])
+        listHost.loomView.routesShortcutKeys = true
+        listHost.onEmit = { [weak self] name, args in self?.receive(name, args) }
+        listHost.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(listHost)
+        pin(listHost, to: effect)
         panel.contentView = effect
     }
 
@@ -2696,14 +2648,13 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
     func show(placeholder: String, emptyTitle: String, entries: [EditorPaletteEntry], parent: NSWindow, onPick: @escaping (EditorPaletteEntry) -> Void) {
         palette.setEntries(entries)
         self.onPick = onPick
-        searchField.placeholderString = placeholder
-        searchField.stringValue = ""
+        listHost.set("placeholder", .string(placeholder))
         listHost.set("emptyTitle", .string(emptyTitle))
         listHost.set("emptyHint", .string("Type to filter by name, section, or shortcut."))
         panel.appearance = parent.effectiveAppearance
         listHost.appearance = parent.effectiveAppearance
         listHost.updateAppearance()
-        applyFilter("")
+        setQuery("")
 
         panel.hidesOnDeactivate = parent.canBecomeKey
         panel.setFrame(EditorPaletteState.frame(in: parent.frame), display: true)
@@ -2719,7 +2670,7 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
             panel.alphaValue = 1
             panel.orderFront(nil)
         }
-        if parent.canBecomeKey { panel.makeFirstResponder(searchField) }
+        if parent.canBecomeKey { listHost.loomView.focusField(id: "palette.search") }
         installDismissMonitor()
     }
 
@@ -2734,12 +2685,17 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
     }
 
     func setQuery(_ text: String) {
-        searchField.stringValue = text
-        applyFilter(text)
+        listHost.set("query", .string(text))
+        palette.applyFilter(text)
+        syncList()
     }
 
     func move(_ delta: Int) {
         guard palette.move(delta) else { return }
+        reveal(delta)
+    }
+
+    private func reveal(_ delta: Int) {
         syncSelection()
         listHost.loomView.revealMinimalWhenReady(id: "pal.\(selectedIndex)", edge: delta < 0 ? "top" : "bottom")
     }
@@ -2753,32 +2709,15 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
         return entry
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-        applyFilter(searchField.stringValue)
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        switch commandSelector {
-        case #selector(NSResponder.moveUp(_:)):
-            move(-1)
-            return true
-        case #selector(NSResponder.moveDown(_:)):
-            move(1)
-            return true
-        case #selector(NSResponder.insertNewline(_:)):
-            _ = confirmSelection()
-            return true
-        case #selector(NSResponder.cancelOperation(_:)):
-            hide()
-            return true
-        default:
-            return false
+    private func receive(_ name: String, _ args: [Value]) {
+        switch palette.handle(name, args) {
+        case .filtered: syncList()
+        case .moved(let delta): reveal(delta)
+        case .confirm: confirmSelection()
+        case .close: hide()
+        case .pass: listHost.loomView.passEvent()
+        case .none: break
         }
-    }
-
-    private func applyFilter(_ raw: String) {
-        palette.applyFilter(raw)
-        syncList()
     }
 
     private func syncList() {
