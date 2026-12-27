@@ -38,7 +38,7 @@ def build(out, scratch, tools):
         products = tools.resolve()
         suffix = "-tool"
     else:
-        env = dict(os.environ, LOOM_PORTABLE="1", LOOM_BRIDGE_LIBRARY=str(library))
+        env = dict(os.environ, LOOM_PORTABLE="1", LOOM_RUST_LIBRARY=str(library))
         cmd = ["swift", "build", "-c", "release", "--build-system", "native", "--disable-automatic-resolution",
                "-j", "6", "-Xswiftc", "-enable-testing", "--scratch-path", scratch, "--target", "LoomCompiler"]
         if linker:
