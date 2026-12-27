@@ -2,6 +2,8 @@
 
 LoomCore gives a document program or the typed output of LoomCompiler to loom_shader_program. Mode 0 reads a document and rejects nonfinite literals. Mode 1 checks typed input. Mode 2 can print a bare return or a single-scalar matrix constructor in an unfinished typed function. Document validation, work estimation and CPU compilation reject both. The typed path accepts them for in-memory computations. An error message is a bytes answer. Success keeps a checked Program. Swift owns the handle in LoomBridgeObject and shares it between copies until a field changes.
 
+The bridge compares exact words and the reading mode for up to eight recent records of at most 4,096 words each. The index uses weak references. A program or any of its workers keeps the checked code alive. Larger programs reuse their own handle without a second copy of the input.
+
 A program builds its CPU instructions once, on the first request for a worker. Workers share immutable instructions and have separate registers. A busy worker or layer refuses re-entry. No registry lock is held across execution, tile visits or sampling. Swift must keep each callback and its context alive until the call returns. The callback must neither retain its borrowed buffer nor alias the output.
 
 ## Program data

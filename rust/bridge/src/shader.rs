@@ -2,16 +2,22 @@
 
 use crate::{LoomBridgeAnswer, bytes, find, keep};
 use loom_shader_program::{Input, Kind, Machine, Program, Sampler, Value};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 type Cpu = Machine<8>;
-type Worker = Mutex<Cpu>;
+type Shader = Arc<Prepared>;
+
+struct Worker {
+    cpu: Mutex<Cpu>,
+    _program: Shader,
+}
 const MAX_WORDS: usize = 2 << 20;
 pub(crate) const MAX_PIXELS: usize = 16 << 20;
 const MAX_WORK: f64 = 600_000_000.;
 
-struct Shader {
+struct Prepared {
     program: Program,
+    work: OnceLock<Option<f64>>,
     machine: OnceLock<Result<Cpu, String>>,
 }
 
@@ -70,11 +76,47 @@ impl Words<'_> {
     }
 }
 
+struct Entry {
+    words: Box<[u64]>,
+    mode: u8,
+    shader: Weak<Prepared>,
+}
+
+fn share(words: &[u64], mode: u8, new: Option<Shader>) -> Option<Shader> {
+    static RECENT: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+    if words.len() > 4096 || mode > 1 {
+        return new;
+    }
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    recent.retain(|e| e.shader.strong_count() != 0);
+    for entry in recent.iter().rev() {
+        if entry.mode == mode
+            && entry.words.as_ref() == words
+            && let Some(shader) = entry.shader.upgrade()
+        {
+            return Some(shader);
+        }
+    }
+    new.inspect(|shader| {
+        if recent.len() == 8 {
+            recent.remove(0);
+        }
+        recent.push(Entry {
+            words: words.into(),
+            mode,
+            shader: Arc::downgrade(shader),
+        });
+    })
+}
+
 pub(crate) fn program(words: Option<&[u64]>, mode: u8) -> LoomBridgeAnswer {
-    let Some(value) = words
-        .filter(|w| w.len() <= MAX_WORDS)
-        .and_then(|w| Words(w).program())
-    else {
+    let Some(words) = words.filter(|w| w.len() <= MAX_WORDS) else {
+        return bytes(|| None);
+    };
+    if let Some(shader) = share(words, mode, None) {
+        return keep(|_| 0, || Some(shader));
+    }
+    let Some(value) = Words(words).program() else {
         return bytes(|| None);
     };
     let made = match mode {
@@ -86,10 +128,12 @@ pub(crate) fn program(words: Option<&[u64]>, mode: u8) -> LoomBridgeAnswer {
         Ok(program) => keep(
             |_| 0,
             || {
-                Some(Shader {
+                let shader = Prepared {
                     program,
+                    work: OnceLock::new(),
                     machine: OnceLock::new(),
-                })
+                };
+                share(words, mode, Some(Arc::new(shader)))
             },
         ),
         Err(reason) => bytes(|| Some(reason.into_bytes())),
@@ -97,7 +141,8 @@ pub(crate) fn program(words: Option<&[u64]>, mode: u8) -> LoomBridgeAnswer {
 }
 
 pub(crate) fn work(id: u64) -> Option<f64> {
-    find::<Shader>(id)?.program.work().ok()
+    let shader = find::<Shader>(id)?;
+    *shader.work.get_or_init(|| shader.program.work().ok())
 }
 
 pub(crate) fn source(id: u64, name: Option<&[u8]>) -> LoomBridgeAnswer {
@@ -153,7 +198,10 @@ pub(crate) fn machine(id: u64) -> LoomBridgeAnswer {
                 .get_or_init(|| Cpu::new(&shader.program))
                 .as_ref()
                 .ok()?;
-            Some(Mutex::new(prototype.clone()))
+            Some(Worker {
+                cpu: Mutex::new(prototype.clone()),
+                _program: Arc::clone(&shader),
+            })
         },
     )
 }
@@ -162,7 +210,7 @@ pub(crate) fn info(id: u64, out: &mut [u64]) -> bool {
     let Some(worker) = find::<Worker>(id) else {
         return false;
     };
-    let Ok(m) = worker.try_lock() else {
+    let Ok(m) = worker.cpu.try_lock() else {
         return false;
     };
     let [cost, used, size] = out else {
@@ -216,7 +264,7 @@ pub(crate) fn run(
     let Some(worker) = find::<Worker>(id) else {
         return false;
     };
-    let Ok(mut m) = worker.try_lock() else {
+    let Ok(mut m) = worker.cpu.try_lock() else {
         return false;
     };
     let Some(result) = out.first_chunk_mut::<16>() else {
@@ -260,7 +308,7 @@ pub(crate) fn draw(
     let Some(worker) = find::<Worker>(id) else {
         return false;
     };
-    let Ok(mut m) = worker.try_lock() else {
+    let Ok(mut m) = worker.cpu.try_lock() else {
         return false;
     };
     let (pixels, tail) = out.as_chunks_mut::<4>();
@@ -317,7 +365,7 @@ pub(crate) fn add(id: u64, placer: u64, count: usize, time: f32, args: &[f32]) -
     let Some((check, worker)) = find::<Check>(id).zip(find::<Worker>(placer)) else {
         return false;
     };
-    let (Ok(mut coverage), Ok(mut placer)) = (check.try_lock(), worker.try_lock()) else {
+    let (Ok(mut coverage), Ok(mut placer)) = (check.try_lock(), worker.cpu.try_lock()) else {
         return false;
     };
     let (args, tail) = args.as_chunks::<4>();
@@ -341,7 +389,7 @@ impl Sprites {
         let Some((f, p)) = find::<Worker>(self.fragment).zip(find::<Worker>(self.placer)) else {
             return false;
         };
-        let (Ok(mut fragment), Ok(mut placer)) = (f.try_lock(), p.try_lock()) else {
+        let (Ok(mut fragment), Ok(mut placer)) = (f.cpu.try_lock(), p.cpu.try_lock()) else {
             return false;
         };
         let (arguments, tail) = args.as_chunks::<4>();
@@ -409,7 +457,7 @@ pub(crate) fn records(
     let Some(worker) = find::<Worker>(id) else {
         return false;
     };
-    let Ok(mut fragment) = worker.try_lock() else {
+    let Ok(mut fragment) = worker.cpu.try_lock() else {
         return false;
     };
     let Some((&time, args)) = params.split_first() else {
@@ -453,4 +501,53 @@ pub(crate) fn records(
         arguments,
     }
     .records(&mut fragment, packed, pixels, sample)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::free;
+
+    #[test]
+    fn identical_live_records_share_code_but_never_own_the_last_reference() {
+        const L: u64 = 1 << 32;
+        let words = [
+            3,
+            L,
+            L,
+            L + 1,
+            2 * L + 5,
+            0,
+            L,
+            48,
+            L + 1,
+            L + 2,
+            3,
+            L + 3,
+            13,
+            48,
+            L + 2,
+            0,
+            22,
+        ];
+        let first = program(Some(&words), 0);
+        let second = program(Some(&words), 0);
+        let typed = program(Some(&words), 1);
+        let a = find::<Shader>(first.id).unwrap();
+        let b = find::<Shader>(second.id).unwrap();
+        assert!(Arc::ptr_eq(a.as_ref(), b.as_ref()));
+        assert!(!Arc::ptr_eq(
+            a.as_ref(),
+            find::<Shader>(typed.id).unwrap().as_ref()
+        ));
+        let weak = Arc::downgrade(a.as_ref());
+        let worker = machine(first.id);
+        drop((a, b));
+        for id in [first.id, second.id, typed.id] {
+            assert!(free(id));
+        }
+        assert!(weak.upgrade().is_some());
+        assert!(free(worker.id));
+        assert!(weak.upgrade().is_none());
+    }
 }
