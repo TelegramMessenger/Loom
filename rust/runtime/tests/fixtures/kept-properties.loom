@@ -4,6 +4,86 @@ state chosen = 0
 state open = true
 state items = [["id": 1, "name": "x"], ["id": 2, "name": "two"], ["id": 3, "name": "z"]]
 state log = []
+state s0 = 0
+state s1 = 1
+state s2 = 2
+state s3 = 3
+state s4 = 4
+state s5 = 5
+state s6 = 6
+state s7 = 7
+state s8 = 8
+state s9 = 9
+state s10 = 10
+state s11 = 11
+state s12 = 12
+state s13 = 13
+state s14 = 14
+state s15 = 15
+state s16 = 16
+state s17 = 17
+state s18 = 18
+state s19 = 19
+state s20 = 20
+state s21 = 21
+state s22 = 22
+state s23 = 23
+state s24 = 24
+state s25 = 25
+state s26 = 26
+state s27 = 27
+state s28 = 28
+state s29 = 29
+state s30 = 30
+state s31 = 31
+state s32 = 32
+state s33 = 33
+state s34 = 34
+state s35 = 35
+state s36 = 36
+state s37 = 37
+state s38 = 38
+state s39 = 39
+state s40 = 40
+state s41 = 41
+state s42 = 42
+state s43 = 43
+state s44 = 44
+state s45 = 45
+state s46 = 46
+state s47 = 47
+state s48 = 48
+state s49 = 49
+state s50 = 50
+state s51 = 51
+state s52 = 52
+state s53 = 53
+state s54 = 54
+state s55 = 55
+state s56 = 56
+state s57 = 57
+state s58 = 58
+state s59 = 59
+state s60 = 60
+state s61 = 61
+state s62 = 62
+state s63 = 63
+state s64 = 64
+state s65 = 65
+state s66 = 66
+state s67 = 67
+state s68 = 68
+state s69 = 69
+state s70 = 70
+state s71 = 71
+state s72 = 72
+state s73 = 73
+state s74 = 74
+state s75 = 75
+state s76 = 76
+state s77 = 77
+state s78 = 78
+state s79 = 79
 func twice(n) = "\(n)\(n)"
 func either(n) = open ? "\(n) \(a)" : "\(n) \(b)"
 func deep(n) = twice(n) + either(n)
@@ -183,6 +263,51 @@ VStack(spacing: b) {
             }
         }
     }
+    VStack {
+        let x0 = "\(s0) \(s1)"
+        let x1 = "\(s2) \(s3)"
+        let x2 = "\(s4) \(s5)"
+        let x3 = "\(s6) \(s7)"
+        let x4 = "\(s8) \(s9)"
+        let x5 = "\(s10) \(s11)"
+        let x6 = "\(s12) \(s13)"
+        let x7 = "\(s14) \(s15)"
+        let x8 = "\(s16) \(s17)"
+        let x9 = "\(s18) \(s19)"
+        let x10 = "\(s20) \(s21)"
+        let x11 = "\(s22) \(s23)"
+        let x12 = "\(s24) \(s25)"
+        let x13 = "\(s26) \(s27)"
+        let x14 = "\(s28) \(s29)"
+        let x15 = "\(s30) \(s31)"
+        let x16 = "\(s32) \(s33)"
+        let x17 = "\(s34) \(s35)"
+        let x18 = "\(s36) \(s37)"
+        let x19 = "\(s38) \(s39)"
+        let x20 = "\(s40) \(s41)"
+        let x21 = "\(s42) \(s43)"
+        let x22 = "\(s44) \(s45)"
+        let x23 = "\(s46) \(s47)"
+        let x24 = "\(s48) \(s49)"
+        let x25 = "\(s50) \(s51)"
+        let x26 = "\(s52) \(s53)"
+        let x27 = "\(s54) \(s55)"
+        let x28 = "\(s56) \(s57)"
+        let x29 = "\(s58) \(s59)"
+        let x30 = "\(s60) \(s61)"
+        let x31 = "\(s62) \(s63)"
+        let x32 = "\(s64) \(s65)"
+        let x33 = "\(s66) \(s67)"
+        let x34 = "\(s68) \(s69)"
+        let x35 = "\(s70) \(s71)"
+        let x36 = "\(s72) \(s73)"
+        let x37 = "\(s74) \(s75)"
+        let x38 = "\(s76) \(s77)"
+        let x39 = "\(s78) \(s79)"
+        if open { Text(x0).offset(x: chosen) } else { Text(x1).offset(x: chosen) }
+        Text(x31 + x32).offset(x: chosen)
+        Text(x39).offset(x: chosen)
+    }
 }
 on first(n) { a = n }
 on second(n) { b = n }
@@ -194,3 +319,5 @@ on turns(n) { items = reverse(items) }
 on grows(n) { items = slice([["id": 10 + n, "name": "g\(n)"]] + items.filter(item => item.id != 10 + n), 0, 5) }
 on drops(n) { if count(items) > 1 { items = slice(items, 1) } }
 on both(n) { a = b; b = n; open = !open }
+on marks(n) { s0 = n; s62 = n; s63 = n + 1; s64 = n % 2 }
+on ends(n) { s1 = n % 3; s79 = n }

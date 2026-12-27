@@ -352,8 +352,9 @@ fn a_change_after_the_values_were_moved_reaches_every_element() {
     }
 }
 
-const PROPERTY_HANDLERS: [&str; 10] = [
+const PROPERTY_HANDLERS: [&str; 12] = [
     "first", "second", "chooses", "opens", "renames", "copies", "turns", "grows", "drops", "both",
+    "marks", "ends",
 ];
 
 fn strings(page: &Session<'_>) -> Vec<Value> {
@@ -380,7 +381,7 @@ fn properties_taken_over_by_a_rebuild_are_what_it_would_build() {
             let mut events = Vec::new();
             for _ in 0..1 + dice.roll(3) / 2 {
                 let tapped = holders(&page, TAP);
-                events.push(match dice.roll(12) {
+                events.push(match dice.roll(14) {
                     0 => Event::Activate {
                         instance: tapped[dice.roll(tapped.len() as u64) as usize],
                         property: TAP,

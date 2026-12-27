@@ -88,6 +88,7 @@ impl Reads {
                         let used = uses.function(doc, function)?;
                         if used & HOST != 0 {
                             own.slots |= UNSURE;
+                            self.outside = true;
                         }
                         (strict && used & SLOTS != 0).then_some((function, false))
                     }
@@ -102,6 +103,7 @@ impl Reads {
                     }
                     Instruction::Host(..) | Instruction::Call(IMAGE_SIZE, _) => {
                         own.slots |= UNSURE;
+                        self.outside = true;
                         None
                     }
                     _ => None,
@@ -111,7 +113,6 @@ impl Reads {
             left = code.get(at).copied();
             at += 1;
         }
-        self.outside |= own.slots & UNSURE != 0;
         self.locals |= own.locals;
         Ok(own)
     }
@@ -258,7 +259,7 @@ impl<'a> Turn<'a, '_> {
         if own.slots & UNSURE != 0 || locals.len() > LOCALS.into() {
             return None;
         }
-        let slots = reads.slots.iter().enumerate().filter(|(at, _)| own.slots >> at & 1 != 0);
+        let slots = reads.slots.iter().take(63).enumerate().filter(|(at, _)| own.slots >> at & 1 != 0);
         if slots.clone().any(|(_, slot)| elements.written.contains(slot)) {
             return None;
         }
