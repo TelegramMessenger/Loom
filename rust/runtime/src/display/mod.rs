@@ -66,6 +66,8 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+mod scroll_path;
+pub(crate) use scroll_path::PathShift;
 pub(crate) use scene::sprite::Note as SpriteNote;
 pub(crate) use scene::physics::events::{Heard as PhysicsHeard, advance as advance_physics};
 mod linear_bar;
@@ -111,7 +113,7 @@ pub use scene::{
 };
 pub(crate) use scene::EffectTable;
 pub use shader::{
-    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
+    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderPass, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
     effect_reach,
 };
 pub use space::GradientSpace;
