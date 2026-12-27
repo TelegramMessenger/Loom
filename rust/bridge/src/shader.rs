@@ -410,7 +410,6 @@ impl Sprites {
             return false;
         }
         let budget = MAX_WORK - placer.cost() * (count * 2) as f64;
-        // Sprites can cover the same storage many times.
         let coverage_limit = width.saturating_mul(height).saturating_mul(512);
         let limit = ((budget / fragment.cost().max(1.)) as usize).min(coverage_limit);
         let Some(mut coverage) = Coverage::for_draw(width, height, size, limit) else {
@@ -483,7 +482,6 @@ pub(crate) fn records(
     if !(1..=16384).contains(&height) || !scale.iter().all(|x| x.is_finite() && *x > 0.) {
         return false;
     }
-    // Match InstanceRaster.pixels: scan the box, shade only the turned quad.
     let mut boxes = 0usize;
     let mut covered = 0.;
     for i in 0..count {

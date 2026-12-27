@@ -2,8 +2,6 @@ import CLoomBridge
 import Foundation
 import LoomBridge
 
-// Rust calls back synchronously. Hold the value only for the duration of the
-// call, and release the lock before a sampler or visitor can draw again.
 final class LoomShaderCallbacks<Value> {
     private let lock = NSLock()
     private var next: UInt64 = 0
