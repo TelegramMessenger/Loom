@@ -71,3 +71,13 @@ The Rust benchmark uses five fresh processes for the same prepared chat list. It
 The replay driver starts its Release Swift recorder in `locale` mode on the first unresolved locale query. The process serves batches for the lifetime of the projection. An explicit `--locale-host PATH` or `LOOM_PROOF_LOCALE_HOST` selects another installation of the same service. The host inherits the recorder's locale and time zone.
 
 Each request is one JSON line containing an array of queries. A query is an array beginning with the numeric opcode and followed by its arguments. Strings have an s prefix, signed decimal integers an i prefix and hexadecimal IEEE binary64 bit patterns a d prefix. Record keys, booleans and null use their JSON representations. The reply uses the existing length-prefixed CoreValue encoding. It contains one array of scalar Foundation fields per query, in the same order. The service receives only the arguments supplied by Rust.
+
+## Keys and the focus
+
+`rust/runtime/tests/fixtures/focus-keys.txt` is recorded in the real LoomView of a Mac. The first line is the compiled page of `focus-keys.loom` in hex. After it come the cases, each on a freshly opened page of 400 × 400 points. A line is a step and what follows it, separated by ` | `: the id of the control with the focus, the frame of its ring and the events that the step sent. A dash means none. The steps are `key` with the name of a key, `set` with a state slot and its value, and `width` with the new width of the window.
+
+`FocusRecordingTests` plays the steps in Swift and `focus_keys` plays them in Rust. Both compare every line. A difference that is waiting for its repair stands in `KNOWN` of `focus_keys`, and the test asks to take it out as soon as it is gone. To add a case, write its steps without the results and record the file again:
+
+    bash Scripts/build-rust.sh
+    LOOM_RECORD=1 swift test --filter FocusRecordingTests
+    cargo test --manifest-path rust/Cargo.toml -p loom-runtime --test focus_keys
