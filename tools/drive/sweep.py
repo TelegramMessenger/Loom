@@ -16,6 +16,34 @@ measure = runpy.run_path(str(here / "motion.py"))["measure"]
 standard = ("default", "empty", "loading", "full", "long", "error", "small", "large", "day", "night", "rtl")
 
 
+def skin_changed(root, skin, changes):
+    if skin == "builtin" or not any(p.startswith("skins/") for p in changes):
+        return False
+    seen = set()
+    while isinstance(skin, str) and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", skin) and skin not in seen:
+        seen.add(skin)
+        prefix = f"skins/{skin}/"
+        for path in changes:
+            if not path.startswith(prefix):
+                continue
+            name = path[len(prefix):]
+            if (name in ("skin.json", "manifest.json", "theme.json", "style.json", "palette.json") or
+                    re.fullmatch(r"icons/[^/]+\.svg", name) or
+                    (re.fullmatch(r"components/[^/]+\.loom", name) and not name.endswith((".test.loom", ".mock.loom")))):
+                return True
+        folder = root / "skins" / skin
+        try:
+            single = folder / "skin.json"
+            file = single if single.is_file() and not single.is_symlink() else folder / "manifest.json"
+            if file.is_symlink() or not file.resolve().is_relative_to(root):
+                return False
+            manifest = json.loads(file.read_text(encoding="utf-8-sig"))
+            skin = (manifest["manifest"] if file == single else manifest).get("extends")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return False
+    return False
+
+
 def documents(root, host, args):
     files = root.glob("packages/*/Sources/*/Loom/*.loom" if host else "**/*.loom")
     pages = {p.stem if host else p.relative_to(root).as_posix(): p for p in files
@@ -35,7 +63,8 @@ def documents(root, host, args):
         changes = git("diff", "--no-renames", "--name-only", "-z", "--end-of-options", args.changed, "--")
         changes |= git("ls-files", "-zo", "--exclude-standard")
         if not any("LoomTelegram/Resources/" in p or p.endswith("/Localizable.strings") or
-                   (host and p == "tools/loom/theme/themes.json") for p in changes):
+                   (host and p == "tools/loom/theme/themes.json") for p in changes) and not (
+                   host and skin_changed(root, getattr(args, "skin", "builtin"), changes)):
             changed = {root / re.sub(r"\.(?:mock\.(?:json|loom)|test\.loom)$", ".loom", p) for p in changes}
             while True:
                 more = {page for page in pages.values() if page not in changed and any(

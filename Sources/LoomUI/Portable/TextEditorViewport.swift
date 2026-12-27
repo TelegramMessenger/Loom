@@ -101,15 +101,12 @@ extension LoomTextEditor {
         let start = ProcessInfo.processInfo.systemUptime
         let duration = scrollBounceDuration
         guard duration > 0 else { return setScrollOffset(target) }
-        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            guard let self else { return }
+        bounceTimer = startTimer(interval: 1.0 / 60) { editor in
             let progress = min(1, (ProcessInfo.processInfo.systemUptime - start) / duration)
             let eased = 1 - pow(1 - progress, 3)
-            self.setScrollOffset(from + (target - from) * CGFloat(eased))
-            if progress >= 1 { self.stopBounce() }
+            editor.setScrollOffset(from + (target - from) * CGFloat(eased))
+            if progress >= 1 { editor.stopBounce() }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        bounceTimer = timer
     }
 
     func stopBounce() {

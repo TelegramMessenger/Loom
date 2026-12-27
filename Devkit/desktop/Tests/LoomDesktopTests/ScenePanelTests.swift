@@ -357,10 +357,9 @@ final class ScenePanelTests: ScreenTestCase {
                 Scene3D(camera: .ortho(size: 4)) { \(node).visible(false) }.frame(width: 200, height: 100)
             }
             """)
-            let file = temporaryFile(".png")
-            XCTAssertTrue(try Desktop.run(screen, Options(["panels.loom", "--shot", file.path])))
+            let picture = try pictureData(screen)
             XCTAssertEqual(screen.scenes?.panels == nil, node == "Mesh(.box)")
-            return try Data(contentsOf: file)
+            return picture
         }
         let beside = panel("Rect()", ""), drawn = try shot(beside)
         XCTAssertEqual(drawn, try shot("Mesh(.box)"))

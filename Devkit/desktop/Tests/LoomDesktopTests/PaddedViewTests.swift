@@ -24,9 +24,7 @@ final class PaddedViewTests: XCTestCase {
     }
 
     private func shot(_ view: String, rightToLeft: Bool) throws -> Data {
-        let file = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(screen(view, rightToLeft: rightToLeft), Options(["padded.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        try pictureData(screen(view, rightToLeft: rightToLeft))
     }
 
     private func click(_ screen: Screen, _ x: Double, _ y: Double, button: UInt32 = 0) -> [String] {

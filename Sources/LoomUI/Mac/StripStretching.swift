@@ -31,7 +31,7 @@ extension LoomView {
     }
 
     private func settleStrip() {
-        guard let strip = stretchedStrip, strip.rendered, let x = stripStretch.settledOffset(at: LoomHostClock.now) else { return endStripStretch() }
+        guard let strip = stretchedStrip, strip.rendered, let x = stripStretch.settledOffset(of: strip, at: LoomHostClock.now) else { return endStripStretch() }
         placeStrip(strip, at: x)
         if !stripStretch.isSettling { endStripStretch() }
     }

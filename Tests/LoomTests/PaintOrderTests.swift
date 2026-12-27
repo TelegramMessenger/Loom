@@ -3,11 +3,6 @@ import LoomCore
 import XCTest
 
 final class PaintOrderTests: XCTestCase {
-    private func root(_ source: String, _ state: [String: Value] = [:]) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), initialState: state)
-        return runtime.root
-    }
-
     func testRaisedChildrenAreFoundThroughBlocksButNotThroughViews() throws {
         let source = """
         state direct = 0

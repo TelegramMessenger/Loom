@@ -20,11 +20,7 @@ final class OverMediaMarksTests: XCTestCase {
             layout()
         }
 
-        func element(_ id: String) throws -> Element {
-            var found: Element?
-            session.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-            return try XCTUnwrap(found, id)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(session.runtime.root.descendant(id: id), id) }
 
         func mark(_ media: String = "photo", raises: Bool = true) throws { marks.markContent(over: try element(media)) { raises } }
 

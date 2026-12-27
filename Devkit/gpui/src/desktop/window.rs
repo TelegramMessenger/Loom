@@ -88,6 +88,8 @@ thread_local! {
     static MOMENTUM: Cell<Momentum> = const { Cell::new(Momentum::Fingers) };
     #[cfg(test)]
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
+    #[cfg(test)]
+    static TEST_COVERED: Cell<Option<Pixels>> = const { Cell::new(None) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static START: Instant = Instant::now();
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
@@ -119,6 +121,7 @@ struct Shown {
     scale: f32,
     scene: stage::Scene,
     steps: Option<Rc<stage::Steps>>,
+    is_marked: bool,
 }
 
 #[derive(Default)]
@@ -334,7 +337,7 @@ fn advance(window: &mut Window, cx: &mut App) {
 
 fn restage(window: &mut Window, cx: &mut App) {
     let Some(shown) = SHOWN.with_borrow(Option::clone)
-        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor())
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.is_marked == stage::SHOWS_DAMAGE.get())
     else {
         return window.refresh();
     };
@@ -726,11 +729,20 @@ fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> Str
     }
 }
 
+fn covered(window: &Window) -> Pixels {
+    #[cfg(test)]
+    if let Some(covered) = TEST_COVERED.get() {
+        return covered;
+    }
+    window.insets().effective().bottom
+}
+
 impl Render for Screen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         panes::enter(window);
         drops::accept(div())
             .size_full()
+            .pb(covered(window))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
                 if drag_out::ends_with(&event.keystroke.key) {
@@ -784,7 +796,7 @@ impl Render for Screen {
                         let staged = next.or_else(|| {
                             stage::expect_single_frame();
                             let scene = stage_frame(bounds, window, cx)?;
-                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None })
+                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None, is_marked: stage::SHOWS_DAMAGE.get() })
                         });
                         let Some(shown) = staged else {
                             if !window.is_visible() {
@@ -798,11 +810,12 @@ impl Render for Screen {
                         let stills = shown.steps.map(|steps| (steps.prepaint(bounds, window, cx), steps));
                         (shown.scene, stills)
                     },
-                    |_, (scene, stills), window, cx| {
+                    |bounds, (scene, stills), window, cx| {
                         panes::enter(window);
                         if PENDING.with_borrow_mut(|p| p.shield.take_if(|wanted| *wanted)).is_some() {
                             shield::settle(window, cx, panes::shield(true));
                         }
+                        frame::fill_below(bounds, window);
                         match stills {
                             Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
                             None => scene.paint(window, cx),
@@ -1151,6 +1164,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         #[cfg(target_os = "linux")]
         super::monitors::follow(pane, window, cx);
         place::tell_work_area(pane, window, cx);
+        panes::enter(window);
+        place::moved(window, cx);
     })
     .detach();
     Screen { pane, _visibility: visibility, _activation: activation, _bounds: bounds }
@@ -1243,7 +1258,7 @@ pub(super) fn open_asked(cx: &mut App) {
         let near = if cfg!(target_os = "macos") { None } else { panes::front_display(cx) };
         let options = match place::floating(asked.id, cx) {
             Some((frame, kind)) => floating_options(asked.id, frame, kind),
-            None => options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx),
+            None => options(asked.id, asked.title, place::asked_extent(asked.id, asked.width, asked.height), near, cx),
         };
         let bounds = options.window_bounds;
         let window = cx.open_window(options, move |window, cx| {
@@ -1288,7 +1303,7 @@ fn floating_options(id: u32, frame: Bounds<Pixels>, kind: WindowKind) -> WindowO
     }
 }
 
-fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui::DisplayId>, cx: &App) -> WindowOptions {
+pub(super) fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui::DisplayId>, cx: &App) -> WindowOptions {
     let titlebar = Some(place::title_bar(id, title));
     let (bounds, least, display_id) = place::opening(id, extent, near, cx);
     WindowOptions {
@@ -1296,6 +1311,7 @@ fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui
         display_id,
         window_min_size: least,
         titlebar,
+        show: id != stay::MAIN || !stay::opens_main_unshown(cx.compositor_name()),
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
         ..Default::default()
@@ -1389,6 +1405,7 @@ pub fn loom_host_run(
                 return Ok(());
             };
             window.update(cx, |_, window, _| glass::prepare(window))?;
+            window.update(cx, |_, window, cx| stay::began(window, cx))?;
             #[cfg(target_os = "linux")]
             window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
             #[cfg(target_os = "linux")]
@@ -1734,7 +1751,7 @@ pub fn loom_host_activate() {
 
 #[ffi_export]
 pub fn loom_host_activate_main() {
-    activate(stay::comes_back(true));
+    activate(stay::comes_back(!drops::lands()));
 }
 
 fn activate(comes_back: bool) {
@@ -1901,6 +1918,38 @@ mod tests {
         wm::loom_host_limit_window(96, wm::LoomHostLimits { least_width: 120., least_height: 67.5, ..Default::default() });
         assert_eq!(least(WindowKind::Normal), Some(size(px(120.), px(67.5))));
         assert_eq!(least(WindowKind::PopUp), None);
+    }
+
+    #[test]
+    fn the_page_ends_above_the_keyboard_and_its_color_goes_on_below() {
+        thread_local! {
+            static SIZES: RefCell<Vec<(f32, f32)>> = RefCell::default();
+        }
+        extern "C" fn page(width: f32, height: f32, _: f32, _: f64) {
+            frame::loom_host_frame_inset(c"".into(), 0x336699ff);
+            SIZES.with_borrow_mut(|sizes| sizes.push((width, height)));
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(page, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut shown = |covered: f32| {
+            TEST_COVERED.set(Some(px(covered)));
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let color = gpui::Background::from(gpui::rgba(0x336699ff));
+                let strips = window.painted_quads().into_iter().filter(|quad| quad.background == color);
+                let strips: Vec<_> = strips.map(|quad| quad.bounds.map(|side| side.as_f32() / window.scale_factor())).collect();
+                (SIZES.take().last().copied(), strips)
+            })
+            .unwrap()
+        };
+        assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
+        assert_eq!(shown(120.), (Some((480., 200.)), vec![Bounds::new(gpui::point(0., 200.), size(480., 120.))]));
+        assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
+        TEST_COVERED.set(None);
+        forget();
     }
 
     fn received(strokes: &[&'static str]) -> Vec<Vec<Received>> {

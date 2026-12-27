@@ -16,11 +16,7 @@ final class TooltipRegionsTests: XCTestCase {
             _ = session.layout(in: CGSize(width: 200, height: 200))
         }
 
-        func element(_ id: String) throws -> Element {
-            var match = session.runtime.root.style.id == id ? session.runtime.root : nil
-            session.runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-            return try XCTUnwrap(match)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(session.runtime.root.style.id == id ? session.runtime.root : session.runtime.root.descendant(id: id)) }
 
         func regions(clip: CGRect = CGRect(x: 0, y: 0, width: 200, height: 200)) throws -> [LoomTooltipRegion] {
             Self.tooltipRegions(under: session.runtime.root, clip: clip, nodes: try XCTUnwrap(session.runtime.document.tooltipNodes))

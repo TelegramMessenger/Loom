@@ -27,8 +27,10 @@ enum LoomScrollFlightTiming {
     }
 
     static func criticalSpring(duration: Double, settle: Double = LoomLayerScrolling.scrollSettle) -> CriticalSpring {
-        let w = settle / max(minSpringDuration, duration)
-        return CriticalSpring(mass: 1, stiffness: CGFloat(w * w), damping: CGFloat(2 * w), initialVelocity: 0)
+        guard case let .spring(mass, stiffness, damping, _) = LoomScrollNavigationPlan.spring(duration: duration, settle: settle).kind else {
+            return CriticalSpring(mass: 1, stiffness: 0, damping: 0, initialVelocity: 0)
+        }
+        return CriticalSpring(mass: CGFloat(mass), stiffness: CGFloat(stiffness), damping: CGFloat(damping), initialVelocity: 0)
     }
 
     static func glideKeyframes(_ track: LoomGlideTrack, hold: TimeInterval = LoomGlidePlan.hold) -> GlideKeyframes? {
@@ -48,7 +50,6 @@ enum LoomScrollFlightTiming {
     }
 
     static func revealDisplacement(from p0: CGFloat, target: CGFloat, scale: CGFloat) -> CGFloat {
-        let s = max(1, scale)
-        return (p0 * s).rounded() / s - (-target * s).rounded() / s
+        LoomScrollNavigationPlan.displacement(from: p0, to: -target, contentsScale: scale)
     }
 }

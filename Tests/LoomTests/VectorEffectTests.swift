@@ -83,11 +83,6 @@ final class VectorEffectTests: XCTestCase {
     }
 
     func testPixelsStayExactlyAsTheFirstVersionDrewThem() throws {
-        func shadow(_ dx: Float, _ dy: Float, _ blur: Float, _ color: UInt32, inner: Bool = false, solid: Bool = false, cutOut: Bool = false) -> VectorShadow {
-            var shadow = VectorShadow()
-            (shadow.dx, shadow.dy, shadow.blur, shadow.color, shadow.isInner, shadow.isSolid, shadow.isCutOut) = (dx, dy, blur, color, inner, solid, cutOut)
-            return shadow
-        }
         func effect(_ blur: Float, linear: Bool = false, source: Bool = true, _ shadows: [VectorShadow] = []) -> VectorEffect {
             var effect = VectorEffect()
             (effect.blur, effect.isLinear, effect.drawsSource, effect.shadows) = (blur, linear, source, shadows)

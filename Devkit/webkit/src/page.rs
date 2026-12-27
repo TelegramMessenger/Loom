@@ -1,9 +1,9 @@
 use crate::{
-    input, pixels::Pixels, scripts,
+    input, pixels::Pixels, scripts, window,
     wire::{self, Host},
 };
 use glib::ControlFlow;
-use gtk::{OffscreenWindow, prelude::*};
+use gtk::{Window, prelude::*};
 use javascriptcore::ValueExt;
 use serde_json::{Value, json};
 use std::{
@@ -35,7 +35,7 @@ enum Question {
 struct Page {
     id: u32,
     host: Host,
-    window: OffscreenWindow,
+    window: Window,
     view: WebView,
     pixels: Pixels,
     questions: RefCell<HashMap<u64, Question>>,
@@ -205,12 +205,11 @@ impl Page {
         if command["transparent"] == true {
             view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
         }
-        let window = OffscreenWindow::new();
+        let window = window::hidden();
         if let Some(visual) = GtkWindowExt::screen(&window).and_then(|screen| screen.rgba_visual()) {
             window.set_visual(Some(&visual));
         }
         window.set_app_paintable(true);
-        window.set_default_size(1, 1);
         window.add(&view);
         view.show();
         window.realize();
@@ -401,7 +400,7 @@ impl Page {
             let with = with.clone();
             move |_, request| {
                 match request.downcast_ref::<UserMediaPermissionRequest>() {
-                    Some(media) => {
+                    Some(media) if media.is_for_video_device() || media.is_for_audio_device() => {
                         let kind = match (media.is_for_video_device(), media.is_for_audio_device()) {
                             (true, true) => 2,
                             (true, false) => 0,
@@ -410,7 +409,7 @@ impl Page {
                         with(&|page| page.ask("capture", json!({"kind": kind}), Question::Permission(request.clone())));
                     }
                     None if request.type_().name() == CLIPBOARD => with(&|page| page.ask("paste", json!({}), Question::Permission(request.clone()))),
-                    None => request.deny(),
+                    _ => request.deny(),
                 }
                 true
             }

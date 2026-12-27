@@ -7,15 +7,7 @@ import XCTest
 
 final class PortableDeveloperCommandsTests: XCTestCase {
     private func makeDirectory(_ prefix: String = "loomc-dev") throws -> URL {
-        let url = try temporaryFolder()
-        return url
-    }
-
-    private func write(_ path: String, _ content: String, in folder: URL) throws -> URL {
-        let url = folder.appendingPathComponent(path)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(content.utf8).write(to: url)
-        return url
+        try temporaryFolder()
     }
 
     private func parseJSON(_ text: String) throws -> [String: Any] {

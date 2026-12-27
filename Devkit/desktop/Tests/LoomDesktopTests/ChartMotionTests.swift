@@ -4,8 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChartMotionTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 340)
+final class ChartMotionTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 340) }
     private var now = 0.0
 
     private func open(_ type: String = "line", chart: String = "", bound: Bool = true, names: [String] = ["Joined", "Left"]) throws -> Screen {
@@ -14,7 +14,7 @@ final class ChartMotionTests: XCTestCase {
             let values = (0..<11).map { "\((i == 0 ? 100 : 10) * ($0 + 1)).0" }.joined(separator: ", ")
             return "[\"id\": \"y\(i)\", \"name\": \"\(name)\", \"color\": \"#34C759\", \"values\": [\(values)]]"
         }
-        let screen = try Screen(document: LoomCompiler.compile("""
+        let screen = try make("""
         state days = [\(days)]
         state series = [\(series.joined(separator: ", "))]
         state range = [0.0, 1.0]
@@ -28,7 +28,7 @@ final class ChartMotionTests: XCTestCase {
             ChartPreview(type: .\(type), series: series, x: days\(bound ? ", range: $range, visible: $visible" : "")).height(48).fillWidth()
             ChartLegend(series: series\(bound ? ", visible: $visible" : "")).fillWidth()
         }
-        """), title: "", size: size, state: [:])
+        """)
         now = 0
         screen.frame(size, scale: 2, time: 0)
         return screen

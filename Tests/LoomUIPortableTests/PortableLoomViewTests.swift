@@ -63,8 +63,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
 
     override func setUpWithError() throws {
         LoomView.makeSurface = { Surface($0) }
-        view = LoomView(document: try LoomCompiler.compile(Self.source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 10, width: 100, height: 60), trust: .app)
-        window.root.addSubview(view)
+        view = try shown(Self.source, frame: CGRect(x: 10, y: 10, width: 100, height: 60))
     }
 
     override func tearDown() { LoomView.makeSurface = nil; super.tearDown() }
@@ -99,8 +98,8 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertEqual(heard.count, 3)
     }
 
-    private func shown(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .app)
+    private func shown(_ source: String, frame: CGRect = CGRect(x: 0, y: 0, width: 100, height: 60)) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, trust: .app)
         window.root.addSubview(view)
         return view
     }
@@ -770,10 +769,15 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         let start = LoomHostMotion.now() + 1
         for step in 0 ..< 5 { LoomHostMotion.advance(to: start + Double(step) * 0.05) }
         XCTAssertEqual(ticks.count, 3)
+        XCTAssertTrue(LoomHostMotion.isRunning)
         view.isHidden = true
         LoomHostMotion.advance(to: start + 1)
         XCTAssertEqual(ticks.count, 3)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+        view.isHidden = false
         XCTAssertTrue(LoomHostMotion.isRunning)
+        LoomHostMotion.advance(to: start + 1.1)
+        XCTAssertEqual(ticks.count, 4)
         stop()
         XCTAssertFalse(LoomHostMotion.isRunning)
     }
@@ -1026,7 +1030,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
     }
 
     func testAViewThatLetsUnpaintedPointsThroughKeepsWhatItShows() throws {
-        let page = LoomView(document: try LoomCompiler.compile("""
+        let page = try shown("""
         state name = ""
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 20, height: 20).id("painted")
@@ -1039,8 +1043,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
             Rect().frame(width: 20, height: 20).margin(leading: 40, top: 20).hitThrough()
             Media("photo").frame(width: 20, height: 20).margin(leading: 60, top: 20)
         }.frame(width: 100, height: 60)
-        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 10, width: 100, height: 60), trust: .app)
-        window.root.addSubview(page)
+        """, frame: CGRect(x: 10, y: 10, width: 100, height: 60))
         page.passesThroughUnpainted = true
         XCTAssertIdentical(hit(90, 50), page)
         page.backgroundToken = "clear"
@@ -1075,22 +1078,25 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertEqual(taps, [.int(0)])
     }
 
+    @discardableResult private func replaceSurface(_ source: String = "Rect()", context: LoomUIContext? = nil) throws -> Surface {
+        let first = surface
+        view.update(context: context ?? LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile(source))
+        XCTAssertFalse(surface === first)
+        return first
+    }
+
     func testTheInsetOfTextFieldsReachesEverySurface() throws {
         XCTAssertEqual(view.textFieldInset, 8)
         view.textFieldInset = 0
         XCTAssertEqual(surface.textFieldInset, 0)
-        let first = surface
-        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
-        XCTAssertFalse(surface === first)
+        try replaceSurface()
         XCTAssertEqual(surface.textFieldInset, 0)
     }
 
     func testTheAlignmentOfTextFieldsReachesEverySurface() throws {
         view.alignsTextFieldsByWritingDirection = true
         XCTAssertTrue(surface.alignsTextFieldsByWritingDirection)
-        let first = surface
-        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
-        XCTAssertFalse(surface === first)
+        try replaceSurface()
         XCTAssertTrue(surface.alignsTextFieldsByWritingDirection)
     }
 
@@ -1098,9 +1104,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertEqual(view.dragThreshold, 3)
         view.dragThreshold = 0
         XCTAssertEqual(surface.dragThreshold, 0)
-        let first = surface
-        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
-        XCTAssertFalse(surface === first)
+        try replaceSurface()
         XCTAssertEqual(surface.dragThreshold, 0)
     }
 
@@ -1111,9 +1115,7 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         view.setSecretText("lost", for: "")
         XCTAssertEqual(surface.events, ["secret phrase.0"])
         XCTAssertTrue(view.hasPendingUpdate)
-        let first = surface
-        view.update(context: view.context, document: try LoomCompiler.compile("state word = \"\"\nText(word).secretText(\"phrase.0\")"))
-        XCTAssertFalse(surface === first)
+        let first = try replaceSurface("state word = \"\"\nText(word).secretText(\"phrase.0\")", context: view.context)
         XCTAssertEqual(first.secretTexts, [:])
         XCTAssertEqual(surface.secretTexts, ["phrase.0": "abandon"])
         XCTAssertEqual(view.runtime.value(of: "word"), "")

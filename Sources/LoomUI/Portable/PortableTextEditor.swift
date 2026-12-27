@@ -70,11 +70,18 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         (below, above, carets) = ([], [], [])
     }
 
+    override func visibilityChanged() {
+        followKeyWindow(focused)
+        super.visibilityChanged()
+    }
+
     private func followKeyWindow(_ follows: Bool) {
         keyWindow.stopAll()
-        guard follows, let window = view?.window else { return isInKeyWindow = true }
-        let update: () -> Void = { [weak self, weak window] in self?.isInKeyWindow = window?.isKeyWindow != false && LoomPortableInput.shared.isActive }
-        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification] { keyWindow.watch(name, of: window, update) }
+        guard follows, let view, let window = view.window else { return isInKeyWindow = !follows }
+        let update: () -> Void = { [weak self, weak view, weak window] in
+            self?.isInKeyWindow = window?.isKeyWindow != false && view?.windowIsVisible(ignoringOcclusion: false) != false && LoomPortableInput.shared.isActive
+        }
+        for name in LoomViewWindow.keyAndVisibilityNotifications { keyWindow.watch(name, of: window, update) }
         for name in [LoomPortableInput.didActivate, LoomPortableInput.didDeactivate] { keyWindow.watch(name, of: nil, update) }
         update()
     }

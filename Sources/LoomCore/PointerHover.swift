@@ -96,10 +96,14 @@ public enum LoomPointerShape {
     public static let hand = "pointingHand"
     public static let beam = "iBeam"
 
+    public static func textAction(_ name: String?) -> String? {
+        name.map { LoomCursorName(named: $0) == nil ? hand : $0 }
+    }
+
     public static func overText(isConcealed: Bool, action: @autoclosure () -> String?, isLink: @autoclosure () -> Bool,
                                 isField: @autoclosure () -> Bool = false, isSelectable: @autoclosure () -> Bool) -> String? {
         if isConcealed { return hand }
-        if let action = action() { return action }
+        if let action = textAction(action()) { return action }
         if isLink() { return hand }
         return isField() || isSelectable() ? beam : nil
     }

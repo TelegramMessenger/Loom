@@ -1,5 +1,5 @@
 use android_activity::{AndroidApp, AndroidAppWaker};
-use gpui::{Pixels, Point, point, px};
+use gpui::{Edges, Pixels, Point, WindowInsets, point, px};
 use jni::{
     Env, EnvUnowned, JavaVM, NativeMethod, jni_sig, jni_str,
     objects::{JClass, JIntArray, JObject, JString, JValue},
@@ -34,6 +34,10 @@ pub struct Surroundings {
 }
 
 impl Surroundings {
+    pub fn window_insets(self, scale: f32) -> WindowInsets {
+        WindowInsets { ime: Edges { bottom: px(self.insets[3] as f32 / scale), ..Edges::default() }, ..WindowInsets::default() }
+    }
+
     pub fn origin(self) -> Point<f32> {
         point(self.insets[0] as f32, self.insets[1] as f32)
     }
@@ -152,6 +156,16 @@ pub fn open_link(link: &str) {
 
 pub fn leave() {
     with_activity(|env, activity| env.call_method(activity, jni_str!("leave"), jni_sig!("()V"), &[]).map(drop));
+}
+
+pub fn end() {
+    with_activity(|env, activity| env.call_method(activity, jni_str!("end"), jni_sig!("()V"), &[]).map(drop));
+}
+
+#[ffi_export]
+pub fn loom_android_restart() {
+    with_activity(|env, activity| env.call_method(activity, jni_str!("restart"), jni_sig!("()V"), &[]).map(drop));
+    unsafe { libc::_exit(0) }
 }
 
 pub fn show_keyboard(visible: bool) {

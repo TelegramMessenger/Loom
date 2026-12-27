@@ -25,11 +25,11 @@ mod pixels;
 mod soft;
 mod still;
 mod symbol;
-pub use hosted::{MAX_SIDE, loom_image_push};
+pub use hosted::{MAX_SIDE, show_snapshot};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
 #[cfg(test)]
-pub use {hosted::{loom_image_close, loom_image_create}, still::loom_image_read};
+pub use {hosted::{loom_image_close, loom_image_create, loom_image_push}, still::loom_image_read};
 pub use pixels::{Cache as PixelCache, swap};
 use extent::Extent;
 use soft::{Soft, decoded, reduced};
@@ -503,6 +503,7 @@ impl Media {
 
 #[derive(Default)]
 struct Store {
+    snapshots: HashMap<u32, stage::soft::Snapshot>,
     generation: u64,
     last_ticket: u64,
     vacant: Vec<u32>,
@@ -529,6 +530,7 @@ impl Store {
     }
 
     fn release(&mut self, index: u32) {
+        self.snapshots.remove(&(index + 1));
         if let Some(pending) = self.pending_lottie.remove(&index)
             && let Ok(mut json) = pending.lock()
         {
@@ -999,6 +1001,21 @@ fn playback_tick(time: f64, duration: f64) -> i64 {
     let nearest = (position / TICK).round();
     let boundary = nearest * TICK;
     nearest as i64 - i64::from(boundary >= duration || time < loop_start + boundary)
+}
+
+pub fn keep_snapshot(id: u32, snapshot: stage::soft::Snapshot) {
+    STORE.with_borrow_mut(|s| s.snapshots.insert(id, snapshot));
+}
+
+#[ffi_export]
+pub fn loom_snapshot_paint(id: u32, x: f32, y: f32, w: f32, h: f32, opacity: f32) {
+    let painted = STORE.with_borrow(|s| s.snapshots.get(&id).is_some_and(|snapshot| {
+        snapshot.paint(rect(x, y, w, h), opacity);
+        true
+    }));
+    if !painted {
+        loom_image_paint(id, 0., x, y, w, h, x, y, w, h, 0., 0., 0., 0., 0, opacity, 1.);
+    }
 }
 
 #[ffi_export]

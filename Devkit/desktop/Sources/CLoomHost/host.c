@@ -149,6 +149,10 @@ void loom_round_end(float x, float y, float w, float h, float tl, float tr, floa
 void loom_shade_begin(void) { }
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color) { return 0; }
 void loom_snapshot_begin(void) { }
+void loom_snapshot_paint(uint32_t image, float x, float y, float w, float h, float opacity) { }
+uint64_t loom_snapshot_mark(void) { return 0; }
+bool loom_snapshot_previous(uint32_t image, uint64_t start, uint64_t end, float x, float y, float w, float h) { return 0; }
+bool loom_snapshot_children(uint32_t image, float w, float h) { return 0; }
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h) { return 0; }
 bool loom_turn_begin(void) { return 0; }
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }

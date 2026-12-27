@@ -691,6 +691,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public var isMovable = true
     public var contentView: LoomHostView? { root }
     public var firstResponder: LoomFocusTarget? { focusTarget }
+    open var selectedText: String? { nil }
     public weak var pointerHost: LoomViewWindow?
     private static weak var underPointer: LoomViewWindow?
     private var pointer = CGPoint(x: -1, y: -1)

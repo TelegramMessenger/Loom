@@ -41,11 +41,10 @@ class FixedEnvironment: LoomEnvironment {
 }
 
 func texts(_ e: Element) -> [String] {
-    var out: [String] = []
-    if e.kind == .text { out.append(e.style.text) }
-    for c in e.children { out += texts(c) }
-    return out
+    (e.kind == .text ? [e.style.text] : []) + e.children.flatMap(texts)
 }
+
+func texts(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
 
 func diagnostic(_ source: String) -> String {
     do {
@@ -137,6 +136,10 @@ func loomRuntime(_ source: String, state: [String: Value] = [:], libraries: Loom
 
 func runtime(_ source: String) throws -> LoomRuntime { try loomRuntime(source, trust: .app, encoded: true) }
 
+func root(_ source: String, _ state: [String: Value] = [:], trust: LoomTrust = .untrusted) throws -> Element {
+    try loomRuntime(source, state: state, trust: trust).root
+}
+
 func scans(_ kernel: Kernel) -> Int {
     kernel.code.filter { $0.op == .scanFieldV || $0.op == .scanFieldS }.count
 }
@@ -160,4 +163,10 @@ extension XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         return folder
     }
+}
+
+func shadow(_ dx: Float, _ dy: Float, _ blur: Float, _ color: UInt32, inner: Bool = false, solid: Bool = false, cutOut: Bool = false) -> VectorShadow {
+    var shadow = VectorShadow()
+    (shadow.dx, shadow.dy, shadow.blur, shadow.color, shadow.isInner, shadow.isSolid, shadow.isCutOut) = (dx, dy, blur, color, inner, solid, cutOut)
+    return shadow
 }

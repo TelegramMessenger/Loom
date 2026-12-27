@@ -62,6 +62,181 @@ class SweepTests(unittest.TestCase):
             unrelated.write_text('{"note":"changed"}', encoding="utf-8")
             self.assertEqual(selected(True), [])
 
+    def test_active_telegram_skin_inputs_select_all_host_screens(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+
+            def write(path, content):
+                path = root / path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+                return path
+
+            for name in ("first", "second"):
+                write(f"packages/Example/Sources/Example/Loom/{name}.loom", 'Text("Title")')
+            manifests = {
+                "tdesktop": {"id": "tdesktop", "extends": "desktop-base"},
+                "desktop-base": {"id": "desktop-base"},
+            }
+            for skin, manifest in manifests.items():
+                write(f"skins/{skin}/manifest.json", json.dumps(manifest))
+            inputs = [
+                ("tdesktop/style.json", '{"tokens":{"rowInset":22}}', ["tdesktop"]),
+                ("tdesktop/theme.json", "{}", ["tdesktop"]),
+                ("tdesktop/palette.json", "{}", ["tdesktop"]),
+                ("tdesktop/components/Button.loom", 'Text("Button")', ["tdesktop"]),
+                ("tdesktop/icons/close.svg", "<svg/>", ["tdesktop"]),
+                ("tdesktop/manifest.json", json.dumps(manifests["tdesktop"]), ["tdesktop"]),
+                ("desktop-base/components/Button.loom", 'Text("Base")', ["desktop-base", "tdesktop"]),
+                ("desktop-base/icons/close.svg", "<svg/>", ["desktop-base", "tdesktop"]),
+                ("desktop-base/manifest.json", json.dumps(manifests["desktop-base"]), ["desktop-base", "tdesktop"]),
+                ("tdesktop/README.md", "# Skin", []),
+                ("tdesktop/notes.json", "{}", []),
+                ("tdesktop/components/Button.test.loom", "test", []),
+                ("tdesktop/components/Button.mock.loom", "scenario", []),
+                ("tdesktop/components/Nested/Button.loom", 'Text("Nested")', []),
+                ("tdesktop/components-other/Button.loom", 'Text("Other")', []),
+                ("tdesktop-other/style.json", "{}", []),
+                ("other/style.json", "{}", []),
+            ]
+            for name, content, _ in inputs:
+                write("skins/" + name, content)
+            git = self.prepare_git(root)
+
+            def selected(skin, host=True, selection=None):
+                args = argparse.Namespace(list=selection, changed="HEAD", skin=skin)
+                return [name for name, _ in sweep.documents(root, host, args)]
+
+            for skin in ("builtin", "desktop-base", "tdesktop"):
+                self.assertEqual(selected(skin), [])
+            for name, content, affected in inputs:
+                path = write("skins/" + name, content + "\n")
+                for skin in ("builtin", "desktop-base", "tdesktop"):
+                    with self.subTest(path=name, skin=skin):
+                        self.assertEqual(selected(skin), ["first", "second"] if skin in affected else [])
+                self.assertEqual(selected("tdesktop", selection="second"), ["second"])
+                git("checkout", "--", path.relative_to(root).as_posix())
+            write("skins/tdesktop/style.json", '{"tokens":{"rowInset":23}}')
+            self.assertEqual(selected("tdesktop", host=None), [])
+            git("checkout", "--", "skins/tdesktop/style.json")
+            write("skins/tdesktop/components/Button.loom", 'Text("New")')
+            self.assertEqual(selected("tdesktop", host=None), ["skins/tdesktop/components/Button.loom"])
+            git("checkout", "--", "skins/tdesktop/components/Button.loom")
+            added = write("skins/desktop-base/components/New.loom", 'Text("New")')
+            self.assertEqual(selected("tdesktop"), ["first", "second"])
+            self.assertEqual(selected("desktop-base"), ["first", "second"])
+            self.assertEqual(selected("builtin"), [])
+            added.unlink()
+            (root / "skins/tdesktop/icons/close.svg").unlink()
+            self.assertEqual(selected("tdesktop"), ["first", "second"])
+            self.assertEqual(selected("desktop-base"), [])
+            git("checkout", "--", "skins/tdesktop/icons/close.svg")
+            self.assertEqual(selected("tdesktop"), [])
+
+    def test_telegram_skin_selection_follows_declared_parents_and_single_file_skin(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+
+            def write(path, content):
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(content, encoding="utf-8")
+                return file
+
+            write("packages/Example/Sources/Example/Loom/screen.loom", 'Text("Title")')
+            write("skins/tdesktop/manifest.json", '{"id":"tdesktop","extends":"shared"}')
+            shared = write("skins/shared/skin.json", '{"manifest":{"id":"shared","extends":"desktop-base"},"style":{}}')
+            base = write("skins/desktop-base/manifest.json", '{"id":"desktop-base"}')
+            git = self.prepare_git(root)
+
+            def selected(skin):
+                args = argparse.Namespace(list=None, changed="HEAD", skin=skin)
+                return [name for name, _ in sweep.documents(root, True, args)]
+
+            self.assertEqual(selected("tdesktop"), [])
+            shared.write_text('{"manifest":{"id":"shared","extends":"desktop-base"},"style":{"tokens":{"rowInset":23}}}')
+            self.assertEqual(selected("tdesktop"), ["screen"])
+            self.assertEqual(selected("desktop-base"), [])
+            git("checkout", "--", "skins/shared/skin.json")
+            base.unlink()
+            self.assertEqual(selected("tdesktop"), ["screen"])
+            self.assertEqual(selected("desktop-base"), ["screen"])
+            git("checkout", "--", "skins/desktop-base/manifest.json")
+            (root / "skins/tdesktop/manifest.json").write_text("not JSON")
+            self.assertEqual(selected("tdesktop"), ["screen"])
+            self.assertEqual(selected("desktop-base"), [])
+
+    def test_changed_skin_cli_visits_selected_host_screens_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / "project"
+            screens = root / "packages/Example/Sources/Example/Loom"
+            screens.mkdir(parents=True)
+            visits, exports = Path(folder) / "visits", Path(folder) / "exports"
+            fixture = """
+import json, os
+from pathlib import Path
+with Path(os.environ["SURVEY_VISITS"]).open("a", encoding="utf-8") as output:
+    print(Path(__file__).stem, file=output)
+for line in __import__("sys").stdin:
+    json.loads(line)
+    print(json.dumps(dict(rows=[], missing=[], findings=[], changed=[], events=[], calls=[], sample={}, frames=[])), flush=True)
+"""
+            for name in ("first", "second"):
+                (screens / (name + ".loom")).write_text(fixture, encoding="utf-8")
+            for name, manifest in (("desktop-base", '{"id":"desktop-base"}'),
+                                   ("tdesktop", '{"id":"tdesktop","extends":"desktop-base"}')):
+                skin = root / "skins" / name
+                skin.mkdir(parents=True)
+                (skin / "manifest.json").write_text(manifest, encoding="utf-8")
+            style = root / "skins/tdesktop/style.json"
+            style.write_text('{"tokens":{"rowInset":22}}', encoding="utf-8")
+            readme = root / "skins/tdesktop/README.md"
+            readme.write_text("# Skin", encoding="utf-8")
+            parent_style = root / "skins/desktop-base/style.json"
+            parent_style.write_text('{"tokens":{"rowInset":20}}', encoding="utf-8")
+            git = self.prepare_git(root)
+            wrapper = Path(folder) / "wrapper.py"
+            driver = Path(__file__).with_name("drive.py").resolve()
+            wrapper.write_text("""
+import os, runpy, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+def host(args, temp):
+    with Path(os.environ["SURVEY_EXPORTS"]).open("a", encoding="utf-8") as output:
+        print(args.screen + ":" + args.skin, file=output)
+    return root / ("packages/Example/Sources/Example/Loom/" + args.screen + ".loom"), []
+runpy.run_path(sys.argv[2])["main"](sys.argv[3:], host=host, root=root)
+""", encoding="utf-8")
+
+            def run(skin, *selection, expected):
+                visits.write_text("", encoding="utf-8")
+                exports.write_text("", encoding="utf-8")
+                command = [sys.executable, "-B", str(wrapper), str(root), str(driver), *selection,
+                           "--skin", skin, "--cases", "default", "--open-only", "--json", "--jobs", "1"]
+                result = subprocess.run(command, cwd=root, capture_output=True, encoding="utf-8", timeout=20,
+                                        env={**os.environ, "LOOM_DESKTOP": sys.executable,
+                                             "SURVEY_VISITS": str(visits), "SURVEY_EXPORTS": str(exports)})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual((report["screens"], report["cases"], report["findings"]), (len(expected), len(expected), 0))
+                self.assertEqual(visits.read_text(encoding="utf-8").splitlines(), expected)
+                self.assertEqual(exports.read_text(encoding="utf-8").splitlines(), [name + ":" + skin for name in expected])
+
+            run("tdesktop", "--changed", "HEAD", expected=[])
+            style.write_text('{"tokens":{"rowInset":23}}', encoding="utf-8")
+            run("tdesktop", "--all", expected=["first", "second"])
+            run("tdesktop", "--list", "second", expected=["second"])
+            run("desktop-base", "--changed", "HEAD", expected=[])
+            run("builtin", "--changed", "HEAD", expected=[])
+            run("tdesktop", "--changed", "HEAD", expected=["first", "second"])
+            git("checkout", "--", "skins/tdesktop/style.json")
+            readme.write_text("# Notes", encoding="utf-8")
+            run("tdesktop", "--changed", "HEAD", expected=[])
+            parent_style.write_text('{"tokens":{"rowInset":21}}', encoding="utf-8")
+            run("tdesktop", "--changed", "HEAD", expected=["first", "second"])
+            run("desktop-base", "--changed", "HEAD", expected=["first", "second"])
+            run("builtin", "--changed", "HEAD", expected=[])
+
     def test_loading_and_error(self):
         mock = {"state": {"nested": {"loading": False, "error": ""}}}
         loading = sweep.setup_for("loading", mock, [])[0]

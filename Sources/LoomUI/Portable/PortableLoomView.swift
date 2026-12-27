@@ -726,11 +726,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         onHostHide?()
         surface.resetPointerTransforms()
         refreshInlinePlayback()
+        (documentTextInput as? LoomTextEditor)?.visibilityChanged()
     }
 
     public override func viewDidUnhide() {
         onHostUnhide?()
         refreshInlinePlayback()
+        (documentTextInput as? LoomTextEditor)?.visibilityChanged()
     }
 
     private static func surface(environment: LoomEnvironment, for document: Document, context: LoomUIContext, state: [String: Value], trust: LoomTrust,
@@ -1655,6 +1657,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         followsKeyWindow()
         observeControlFocus()
         observeVisibleRect()
+        (documentTextInput as? LoomTextEditor)?.visibilityChanged()
         plugins.forEach { $0.windowChanged(self) }
         notifyWindowAttachment()
     }
@@ -1727,6 +1730,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         guard runtime.document.uses(.aboveNatives), LoomStillPoses.foregroundHit(runtime.root, local, shape: inHitShape, isRaised: isRaisedOverAll) else { return false }
         guard let slot = mounted.first(where: { nativeView(for: $0).map(hit.isDescendant) == true }) else { return true }
         return !sequence(first: slot, next: \.parent).contains(where: isRaisedOverAll)
+    }
+
+    @_spi(LoomDesktop) public func isReached(at local: CGPoint) -> Bool {
+        guard let hit = reachedHit(at: convert(local, to: nil)) else { return false }
+        let hosts = { [self] (e: Element) in nativeView(for: e).map(hit.isDescendant) == true }
+        return contentLayer.zPosition <= 0 || sequence(first: hit, next: \.superview).first { $0 is LoomView } === self
+            || deepestElement(at: local) { hosts($0) || $0.stopsClick(interactive: isInteractive) }.map(hosts) == false
     }
 
     private func isRaisedOverAll(_ e: Element) -> Bool {

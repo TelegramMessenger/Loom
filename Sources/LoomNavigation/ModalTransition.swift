@@ -55,26 +55,25 @@ public final class LoomModalTransition {
         state = ModalMorphRun(opening: opening, landsLive: landingLayer != nil)
 
         let bubble = views.bubble
-        bubble.masksToBounds = true
         bubble.backgroundColor = skin.backgroundColor
         bubble.borderWidth = skin.borderWidth
         bubble.borderColor = skin.borderColor
         bubble.contents = skin.contents
         bubble.contentsGravity = .resizeAspectFill
         bubble.contentsScale = views.scale
-        if #available(macOS 10.15, *) {
-            bubble.cornerCurve = .continuous
+        for layer in [bubble, controlLayer] {
+            layer.masksToBounds = true
+            if #available(macOS 10.15, *) { layer.cornerCurve = .continuous }
         }
         maskLayer.anchorPoint = .zero
-        maskLayer.position = .zero
         maskLayer.contentsScale = views.scale
         settings.configureMask(maskLayer)
         views.shadow.shadowRadius = Self.shadowRadius
         views.shadow.shadowOffset = .zero
         controlLayer.contents = skin.controlImage
-        controlLayer.contentsGravity = .resize
         controlLayer.contentsScale = views.scale
-        controlLayer.masksToBounds = true
+        controlLayer.cornerRadius = skin.controlCornerRadius
+        controlLayer.maskedCorners = skin.controlCorners
         controlLayer.zPosition = 1
     }
 

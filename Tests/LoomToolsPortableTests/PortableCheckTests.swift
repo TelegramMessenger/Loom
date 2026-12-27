@@ -11,13 +11,6 @@ final class PortableCheckTests: XCTestCase {
         return url
     }
 
-    private func write(_ name: String, _ content: String, in folder: URL) throws -> URL {
-        let url = folder.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(content.utf8).write(to: url)
-        return url
-    }
-
     private func parseJSON(_ text: String) throws -> [String: Any] {
         let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
         return try XCTUnwrap(object as? [String: Any])

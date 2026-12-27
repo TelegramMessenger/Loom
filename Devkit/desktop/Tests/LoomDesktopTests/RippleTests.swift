@@ -205,13 +205,9 @@ final class RippleTests: XCTestCase {
         func shot(_ ripple: String, _ steps: (Screen) -> Void) throws -> Data {
             let screen = try open(ripple + ".onTap {}")
             steps(screen)
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png"), ahead = Desktop.ahead
-            defer {
-                try? FileManager.default.removeItem(at: file)
-                Desktop.ahead = ahead
-            }
-            XCTAssertTrue(try Desktop.run(screen, Options(["ripple.loom", "--wait", "1", "--shot", file.path])))
-            return try Data(contentsOf: file)
+            let ahead = Desktop.ahead
+            defer { Desktop.ahead = ahead }
+            return try pictureData(screen, ["--wait", "1"])
         }
         let rest = try shot(".ripple(.accent)") { _ in }
         XCTAssertNotEqual(rest, try shot(".ripple(.accent)", press))

@@ -175,6 +175,23 @@ final class SVGStyleSheetTests: XCTestCase {
         XCTAssertEqual(try compile(rules, body).nodes.count, 1_500)
     }
 
+    func testLongSelectorsCountAsMatchingSteps() {
+        let shapes = String(repeating: "<rect width='1' height='1'/>", count: 1_000)
+        let classes = (0..<12_000).map { "c\($0)" }.joined(separator: " ")
+        for (selector, attributes) in [(String(repeating: ".a", count: 50_000), "class='\(classes) a'"), (String(repeating: "#a", count: 50_000), "id='a'"),
+                                       (String(repeating: "[id]", count: 30_000), "id='a'")] {
+            XCTAssertThrowsError(try compile("\(selector) rect { fill: red }", "<g \(attributes)>\(shapes)</g>", limits: .untrusted)) {
+                XCTAssertEqual(($0 as? SVGError)?.message, "style sheets need more than 128000 matching steps")
+            }
+        }
+    }
+
+    func testUnsupportedSelectorsGiveFewWarnings() throws {
+        let selectors = (0..<200).map { "rect:x\($0)" }.joined(separator: ",")
+        let source = "<svg viewBox='0 0 9 9'><style>\(selectors) { fill: red }</style><rect width='1' height='1'/></svg>"
+        XCTAssertEqual(try LoomSVG.compile(source, limits: .untrusted).warnings.count, 32)
+    }
+
     func testIndexedStyleSheetMatchesLinearEvaluationOnGeneratedSVGs() throws {
         let limits = VectorLimits.app
         let colors = ["#112233", "#445566", "#778899", "#aa3344", "#229955", "#cc7711"]

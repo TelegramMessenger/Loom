@@ -3,15 +3,7 @@ import LoomCompiler
 @testable import LoomCore
 
 final class CodegenSafetyTests: XCTestCase {
-    private func collectText(_ runtime: LoomRuntime) -> [String] {
-        var result: [String] = []
-        func visit(_ element: Element) {
-            if element.kind == .text { result.append(element.style.text) }
-            element.children.forEach(visit)
-        }
-        visit(runtime.root)
-        return result
-    }
+    private func collectText(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
 
     func testModuleConstantsUserFunctionsAndClosuresCompileAndEvaluate() throws {
         let modules: LoomModuleResolver = { path, _ in

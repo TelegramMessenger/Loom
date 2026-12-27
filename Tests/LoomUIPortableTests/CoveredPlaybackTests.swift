@@ -43,7 +43,7 @@ final class CoveredPlaybackTests: HeldMotionTestCase {
         on present(steps, layer) { moves = ["n": 1, "done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]] }
         on dismiss(kind, layer) { moves = ["n": 2, "done": "chrome", "chrome": ["duration": 0.2, "opacity": [1, 0]]] }
         ZStack {
-            Rect()\(fill).opacity(shown ? 1 : 0).fillWidth().fillHeight()
+            if requested != nil { Rect()\(fill).opacity(shown ? 1 : 0).fillWidth().fillHeight() }
             Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
             Rect().frame(width: 1, height: 1).keyframes(opacity: moves == nil ? [] : moves.chrome.opacity, duration: 0.2, restart: moves == nil ? 0 : moves.n).id("modal.motion.chrome")
         }.frame(width: bw, height: bh)

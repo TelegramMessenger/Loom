@@ -173,7 +173,7 @@ final class PortableFills {
     }
 
     func placed(_ name: String, place: String, count: Int, for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (bgra: [UInt8], width: Int)? {
-        guard let fragment = machine(name), let placer = machine(place), size.width > 0, size.height > 0 else { return nil }
+        guard let fragment = machine(name), let placer = machine(place), fragment.cost + placer.cost <= DocumentShader.mostWork, size.width > 0, size.height > 0 else { return nil }
         let (width, height) = Self.sides(size, magnitude, moving, limit: moving ? Self.placedMovingSide : Self.placedStillSide)
         let held = hold(e, turn: turn)
         let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, place: place, count: count)

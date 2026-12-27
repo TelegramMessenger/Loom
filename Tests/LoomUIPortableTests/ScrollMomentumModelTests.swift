@@ -3,40 +3,26 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private struct MomentumFixtureCase {
-    let id: String
-    let source: String
-    let origin: Double
-    let velocity: Double
-    let documentOrigin: Double
-    let documentHeight: Double
-    let clipHeight: Double
-    let constrainedMinOrigin: Double
-    let duration: Double
-    let destination: Double
-    let milliseconds: [Int]
-    let positions: [Double]
-    let velocityMilliseconds: [Int]
-    let speeds: [Double]
-    let vectors: [Double]
-    let rubberMilliseconds: Set<Int>
-    let edge: [Double]
-    let positions120: [Double]
+private struct MomentumFixture: Decodable {
+    struct Case: Decodable {
+        let id, source: String
+        let inputs, scalars, pos, speed, vector: Data
+        let edge, pos120: Data?
+        let ms, velMs: [Int]
+        let rubberMs: Set<Int>
 
-    var model: LoomScrollMomentum {
-        LoomScrollMomentum(
-            initialOrigin: origin,
-            velocity: velocity,
-            documentHeight: documentHeight,
-            clipHeight: clipHeight,
-            constrainedMinOrigin: constrainedMinOrigin,
-            documentOrigin: documentOrigin
-        )
+        var model: LoomScrollMomentum {
+            let numbers = decodeDoubles(inputs)
+            return LoomScrollMomentum(initialOrigin: numbers[0], velocity: numbers[1], documentHeight: numbers[3], clipHeight: numbers[4],
+                                      constrainedMinOrigin: numbers[5], documentOrigin: numbers[2])
+        }
     }
+
+    let cases: [Case]
 }
 
-private func decodeDoubles(_ text: String) -> [Double] {
-    guard let data = Data(base64Encoded: text) else { return [] }
+private func decodeDoubles(_ data: Data?) -> [Double] {
+    guard let data else { return [] }
     return data.withUnsafeBytes { raw in
         (0..<(data.count / 8)).map { index in
             Double(bitPattern: raw.loadUnaligned(fromByteOffset: index * 8, as: UInt64.self).littleEndian)
@@ -44,36 +30,8 @@ private func decodeDoubles(_ text: String) -> [Double] {
     }
 }
 
-private func loadMomentumFixture() throws -> [MomentumFixtureCase] {
-    var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<2 { url.deleteLastPathComponent() }
-    let data = try Data(contentsOf: url.appendingPathComponent("Fixtures/appkit-cates-momentum.json"))
-    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-    let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
-    return cases.map { entry in
-        let inputs = decodeDoubles(entry["inputs"] as? String ?? "")
-        let scalars = decodeDoubles(entry["scalars"] as? String ?? "")
-        return MomentumFixtureCase(
-            id: entry["id"] as? String ?? "",
-            source: entry["source"] as? String ?? "",
-            origin: inputs[0],
-            velocity: inputs[1],
-            documentOrigin: inputs[2],
-            documentHeight: inputs[3],
-            clipHeight: inputs[4],
-            constrainedMinOrigin: inputs[5],
-            duration: scalars[0],
-            destination: scalars[1],
-            milliseconds: entry["ms"] as? [Int] ?? [],
-            positions: decodeDoubles(entry["pos"] as? String ?? ""),
-            velocityMilliseconds: entry["velMs"] as? [Int] ?? [],
-            speeds: decodeDoubles(entry["speed"] as? String ?? ""),
-            vectors: decodeDoubles(entry["vector"] as? String ?? ""),
-            rubberMilliseconds: Set(entry["rubberMs"] as? [Int] ?? []),
-            edge: decodeDoubles(entry["edge"] as? String ?? ""),
-            positions120: decodeDoubles(entry["pos120"] as? String ?? "")
-        )
-    }
+private func loadMomentumFixture() throws -> [MomentumFixture.Case] {
+    try JSONDecoder().decode(MomentumFixture.self, from: appKitRecording("appkit-cates-momentum")).cases
 }
 
 private func relativeError(_ value: Double, _ expected: Double) -> Double {
@@ -94,50 +52,29 @@ final class ScrollMomentumModelTests: XCTestCase {
     }
 
     func testDurationAndDestinationMatchAppKit() throws {
-        var worstDuration = 0.0
         for fixture in try loadMomentumFixture() {
             let model = fixture.model
-            worstDuration = max(worstDuration, relativeError(model.durationUntilStop, fixture.duration))
-            XCTAssertEqual(model.destinationOrigin, fixture.destination, fixture.id)
-            XCTAssertEqual(model.durationUntilStop, fixture.duration, fixture.id)
+            XCTAssertEqual([model.durationUntilStop, model.destinationOrigin], decodeDoubles(fixture.scalars), fixture.id)
         }
-        XCTAssertLessThanOrEqual(worstDuration, 1e-9)
-        print("ScrollMomentumModel max relative duration error", worstDuration)
+    }
+
+    private func compare(_ fixture: MomentumFixture.Case, _ recorded: Data?, at time: (Int) -> Double, count: Int? = nil) {
+        let positions = decodeDoubles(recorded), times = (0..<(count ?? positions.count)).map(time)
+        XCTAssertEqual(times.count, positions.count, fixture.id)
+        let model = fixture.model
+        if let (time, expected) = zip(times, positions).first(where: { model.calculatedPosition(at: $0) != $1 }) {
+            XCTFail("\(fixture.id) at \(time) s: \(model.calculatedPosition(at: time)) vs \(expected)")
+        }
     }
 
     func testPositionMatchesAppKitAtEverySample() throws {
-        var worst = 0.0
-        var compared = 0
         for fixture in try loadMomentumFixture() {
-            let model = fixture.model
-            XCTAssertEqual(fixture.milliseconds.count, fixture.positions.count, fixture.id)
-            for (index, millisecond) in fixture.milliseconds.enumerated() {
-                let value = model.calculatedPosition(at: Double(millisecond) / 1000)
-                worst = max(worst, abs(value - fixture.positions[index]))
-                compared += 1
-                if value != fixture.positions[index] {
-                    XCTFail("\(fixture.id) at \(millisecond) ms: \(value) vs \(fixture.positions[index])")
-                    break
-                }
-            }
+            compare(fixture, fixture.pos, at: { Double(fixture.ms[$0]) / 1000 }, count: fixture.ms.count)
         }
-        print("ScrollMomentumModel max position error", worst, "over", compared, "samples")
     }
 
     func testPositionAtOneOver120MatchesAppKit() throws {
-        var worst = 0.0
-        for fixture in try loadMomentumFixture() where !fixture.positions120.isEmpty {
-            let model = fixture.model
-            for (index, expected) in fixture.positions120.enumerated() {
-                let value = model.calculatedPosition(at: Double(index) / 120)
-                worst = max(worst, abs(value - expected))
-                if value != expected {
-                    XCTFail("\(fixture.id) at \(index)/120 s: \(value) vs \(expected)")
-                    break
-                }
-            }
-        }
-        print("ScrollMomentumModel max position error at k/120", worst)
+        for fixture in try loadMomentumFixture() { compare(fixture, fixture.pos120, at: { Double($0) / 120 }) }
     }
 
     private func matches(_ value: Double, _ expected: Double) -> Bool {
@@ -149,49 +86,36 @@ final class ScrollMomentumModelTests: XCTestCase {
     }
 
     func testEdgeTimesMatchAppKit() throws {
-        var worstSpeed = 0.0
-        for fixture in try loadMomentumFixture() where !fixture.edge.isEmpty {
-            let model = fixture.model
-            for index in 0..<(fixture.edge.count / 3) {
-                let time = fixture.edge[index * 3]
-                XCTAssertEqual(model.calculatedPosition(at: time), fixture.edge[index * 3 + 1], fixture.id)
-                let speed = model.speed(at: time)
-                worstSpeed = max(worstSpeed, relativeError(speed, fixture.edge[index * 3 + 2]))
-                XCTAssertTrue(matches(speed, fixture.edge[index * 3 + 2]), "\(fixture.id): \(speed)")
+        for fixture in try loadMomentumFixture() {
+            let model = fixture.model, edge = decodeDoubles(fixture.edge)
+            for index in stride(from: 0, to: edge.count, by: 3) {
+                let time = edge[index], speed = model.speed(at: time)
+                XCTAssertEqual(model.calculatedPosition(at: time), edge[index + 1], fixture.id)
+                XCTAssertTrue(matches(speed, edge[index + 2]), "\(fixture.id): \(speed)")
             }
         }
-        print("ScrollMomentumModel max relative edge speed error", worstSpeed)
     }
 
     func testSpeedAndVelocityMatchAppKit() throws {
-        var worstSpeed = 0.0
-        var worstVector = 0.0
-        for fixture in try loadMomentumFixture() where !fixture.velocityMilliseconds.isEmpty {
-            let model = fixture.model
-            for (index, millisecond) in fixture.velocityMilliseconds.enumerated() {
-                let time = Double(millisecond) / 1000
-                let speed = model.speed(at: time)
-                let vector = model.velocity(at: time)
-                worstSpeed = max(worstSpeed, relativeError(speed, fixture.speeds[index]))
-                worstVector = max(worstVector, relativeError(vector, fixture.vectors[index]))
-                if !matches(speed, fixture.speeds[index]) || !matches(vector, fixture.vectors[index]) {
-                    XCTFail("\(fixture.id) at \(millisecond) ms: \(speed) \(vector) vs \(fixture.speeds[index]) \(fixture.vectors[index])")
+        for fixture in try loadMomentumFixture() {
+            let model = fixture.model, speeds = decodeDoubles(fixture.speed), vectors = decodeDoubles(fixture.vector)
+            for (index, millisecond) in fixture.velMs.enumerated() {
+                let speed = model.speed(at: Double(millisecond) / 1000), vector = model.velocity(at: Double(millisecond) / 1000)
+                if !matches(speed, speeds[index]) || !matches(vector, vectors[index]) {
+                    XCTFail("\(fixture.id) at \(millisecond) ms: \(speed) \(vector) vs \(speeds[index]) \(vectors[index])")
                     break
                 }
             }
         }
-        XCTAssertLessThanOrEqual(worstSpeed, 1e-9)
-        XCTAssertLessThanOrEqual(worstVector, 1e-9)
-        print("ScrollMomentumModel max relative speed error", worstSpeed, "vector", worstVector)
     }
 
     func testRubberBandingRunsMatchAppKit() throws {
         for fixture in try loadMomentumFixture() where fixture.source != "probe" {
             let model = fixture.model
-            for millisecond in fixture.milliseconds {
+            for millisecond in fixture.ms {
                 XCTAssertEqual(
                     model.isRubberBanding(at: Double(millisecond) / 1000),
-                    fixture.rubberMilliseconds.contains(millisecond),
+                    fixture.rubberMs.contains(millisecond),
                     "\(fixture.id) at \(millisecond) ms"
                 )
             }
@@ -200,14 +124,14 @@ final class ScrollMomentumModelTests: XCTestCase {
 
     func testAtOrAfterDurationShowsDestinationOrigin() throws {
         for fixture in try loadMomentumFixture() {
-            let model = fixture.model
+            let model = fixture.model, positions = decodeDoubles(fixture.pos)
             let duration = model.durationUntilStop
             XCTAssertEqual(model.position(at: duration), model.destinationOrigin, fixture.id)
             XCTAssertEqual(model.position(at: duration + 0.001), model.destinationOrigin, fixture.id)
             XCTAssertEqual(model.position(at: duration + 10), model.destinationOrigin, fixture.id)
-            for (index, millisecond) in fixture.milliseconds.enumerated() {
+            for (index, millisecond) in fixture.ms.enumerated() {
                 let time = Double(millisecond) / 1000
-                let expected = time < duration ? fixture.positions[index] : model.destinationOrigin
+                let expected = time < duration ? positions[index] : model.destinationOrigin
                 XCTAssertEqual(model.position(at: time), expected, "\(fixture.id) at \(millisecond) ms")
             }
         }

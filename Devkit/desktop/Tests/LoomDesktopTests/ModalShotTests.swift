@@ -24,6 +24,7 @@ final class ModalShotTests: XCTestCase {
 
     override func tearDown() {
         LoomModalView.closeAll()
+        LoomHostMotion.advance(to: time + 10)
         Desktop.leaveStage()
         Desktop.drawsFrames = wasDrawing
         LoomModalView.reduceMotion = wasReduced

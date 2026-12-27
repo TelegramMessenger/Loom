@@ -8,6 +8,6 @@ public enum LoomWindowCover {
         if let color = s.background, alpha(color) >= 1 { return true }
         if case let .record(look) = s.backdrop, let material = LoomMaterialKind(rawValue: look["material"]?.text ?? ""),
            LoomMaterialRule.backdrop(for: material, isDark: true).toneAlpha >= 0.7 { return true }
-        return e.children.contains { hides(area, by: $0, frame: frame, alpha: alpha) }
+        return e.layoutChildren.contains { hides(area, by: $0, frame: frame, alpha: alpha) }
     }
 }

@@ -9,17 +9,15 @@ final class ShaderInstanceTests: XCTestCase {
 
     private func shot(_ body: String, scale: Int = 1, state: [String: Value] = [:], changes: [LoomTrust] = []) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 96, height: 96), state: state)
-        let file = temporaryFile(".png")
         let pause = Desktop.pause, ahead = Desktop.ahead
         defer { Desktop.pause = pause; Desktop.ahead = ahead }
         var pending = changes.makeIterator()
         Desktop.pause = { _ in
             if let trust = pending.next() { screen.runtime.trust = trust }
         }
-        let steps = changes.flatMap { _ in ["--wait", "0"] }
-        XCTAssertTrue(try Desktop.run(screen, Options(["instances.loom", "--scale", "\(scale)", "--shot", file.path] + steps)))
+        let picture = try pictureData(screen, ["--scale", "\(scale)"] + changes.flatMap { _ in ["--wait", "0"] })
         XCTAssertNil(pending.next())
-        return try Data(contentsOf: file)
+        return picture
     }
 
     func testQuadsDrawTintedBarsAroundTheirCenters() throws {

@@ -1,5 +1,5 @@
 import Foundation
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class ScrollRequestAndNavigationTests: XCTestCase {
@@ -155,5 +155,16 @@ final class ScrollRequestAndNavigationTests: XCTestCase {
         XCTAssertEqual(LoomScrollNavigationPlan.remainingDuration(deadline: 12.5, now: 12.1, fallbackDuration: 0.35), 0.4, accuracy: 1e-9)
         XCTAssertEqual(LoomScrollNavigationPlan.remainingDuration(deadline: nil, now: 12.1, fallbackDuration: 0.35), 0.35, accuracy: 1e-9)
         XCTAssertEqual(LoomScrollNavigationPlan.flightRemaining(end: 10, now: 12), 0)
+    }
+
+    func testStripWheelRulesAndFlightStep() {
+        let strip = Element(node: 0, kind: .hscroll, scope: .empty)
+        (strip.frame, strip.contentSize, strip.storedStyle.stripWheel, strip.storedStyle.stripPassesWheel) = (CGRect(x: 0, y: 0, width: 100, height: 40), CGSize(width: 400, height: 40), true, true)
+        XCTAssertEqual([strip.mapsVerticalWheel(dy: -2, precise: false), strip.takesStripWheel(dx: 0, dy: -2, precise: false), strip.mapsVerticalWheel(dy: -2, precise: true)], [true, true, false])
+        strip.scrollOffset.x = 300
+        XCTAssertEqual([strip.mapsVerticalWheel(dy: -2, precise: false), strip.takesStripWheel(dx: 0, dy: -2, precise: false)], [false, false])
+        let flight = LoomScrollFlight(to: 200, shown: 0, endsAtBottom: false, parts: [(way: -200, curve: LoomScrollFlight.curve(horizontal: true), start: 0)])
+        let mid = flight.step(for: strip, at: 0.1), instant = flight.step(for: strip, at: 0.1, reducesMotion: true)
+        XCTAssertTrue(!mid.done && mid.offset > 0 && instant.done && instant.offset == 200)
     }
 }

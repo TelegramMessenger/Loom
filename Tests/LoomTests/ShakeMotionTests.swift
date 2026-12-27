@@ -3,12 +3,8 @@ import LoomCore
 import XCTest
 
 final class ShakeMotionTests: XCTestCase {
-    private var runtimes: [LoomRuntime] = []
-
     private func root(_ source: String) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-        runtimes.append(runtime)
-        return try XCTUnwrap(runtime.root)
+        try LoomTests.root(source, trust: .app)
     }
 
     func testAShakeSwingsFourTimesAndEndsInPlace() {

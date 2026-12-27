@@ -712,7 +712,7 @@ public final class LoomUserPrelude {
                 return self.queue.async { advance(remaining.dropFirst(batch.count)) }
             }
             defer { self.finish() }
-            locked { if queued?.generation == generation { queued = nil } }
+            locked { if ids == nil, queued?.generation == generation { queued = nil } }
             openings.wait()
             skin?.preludeText?.pack()
             skin?.protectedPreludeText?.pack()

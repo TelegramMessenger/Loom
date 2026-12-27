@@ -31,11 +31,7 @@ final class ElementInspectionTests: XCTestCase {
             return ("Test 12.0", fullWidth, lines)
         }
 
-        func element(_ id: String) throws -> Element {
-            var match = runtime.root.style.id == id ? runtime.root : nil
-            runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-            return try XCTUnwrap(match)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id)) }
 
         func row(_ element: Element, question: String? = nil, frame: CGRect? = nil, fields: [String: Any] = [:]) -> [String: Any] {
             var item = fields

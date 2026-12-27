@@ -21,12 +21,15 @@ mod x11;
 
 pub const MAIN: u32 = 0;
 const PATIENCE: Duration = Duration::from_secs(3);
+const LOGIN_PATIENCE: Duration = Duration::from_secs(10);
 
 enum Way {
     #[cfg(target_os = "linux")]
     X11(x11::Withdrawn),
     #[cfg(target_os = "linux")]
     Minimized,
+    #[cfg(any(target_os = "linux", target_os = "windows", test))]
+    Unmapped,
     #[cfg(target_os = "windows")]
     Handle(u64),
     #[cfg(any(test, target_os = "macos"))]
@@ -41,6 +44,8 @@ thread_local! {
     static TURN: Cell<u64> = const { Cell::new(0) };
     static WAITS: Cell<Option<u64>> = const { Cell::new(None) };
     static QUITS: Cell<bool> = const { Cell::new(false) };
+    static STARTS_HIDDEN: Cell<bool> = const { Cell::new(false) };
+    static FRESH: Cell<bool> = const { Cell::new(false) };
     static HIDDEN: RefCell<Option<Way>> = const { RefCell::new(None) };
 }
 
@@ -49,6 +54,70 @@ static ICON: AtomicBool = AtomicBool::new(false);
 #[ffi_export]
 pub fn loom_host_stay_in_tray(wanted: bool) {
     WANTED.set(wanted);
+    window::loom_host_signal();
+}
+
+#[ffi_export]
+pub fn loom_host_start_hidden(wanted: bool) {
+    STARTS_HIDDEN.set(wanted);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    X11,
+    Wayland,
+    Windows,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    Unshown,
+    Minimized,
+    Shown,
+}
+
+fn kind_of(compositor: &str) -> Kind {
+    match compositor {
+        _ if cfg!(target_os = "windows") => Kind::Windows,
+        "X11" => Kind::X11,
+        "Wayland" => Kind::Wayland,
+        _ => Kind::Other,
+    }
+}
+
+fn start(kind: Kind, minimize: bool) -> Start {
+    match kind {
+        Kind::X11 | Kind::Windows => Start::Unshown,
+        Kind::Wayland if minimize => Start::Minimized,
+        Kind::Wayland | Kind::Other => Start::Shown,
+    }
+}
+
+pub fn opens_main_unshown(compositor: &str) -> bool {
+    STARTS_HIDDEN.get() && start(kind_of(compositor), false) == Start::Unshown
+}
+
+pub fn began(window: &Window, cx: &App) {
+    begin(kind_of(cx.compositor_name()), window);
+}
+
+fn begin(kind: Kind, window: &Window) {
+    if !STARTS_HIDDEN.take() {
+        return;
+    }
+    let way = match start(kind, window.window_controls().minimize) {
+        #[cfg(any(target_os = "linux", target_os = "windows", test))]
+        Start::Unshown => Some(Way::Unmapped),
+        #[cfg(target_os = "linux")]
+        Start::Minimized => {
+            window.minimize_window();
+            Some(Way::Minimized)
+        }
+        _ => None,
+    };
+    FRESH.set(way.is_some());
+    HIDDEN.replace(way);
     window::loom_host_signal();
 }
 
@@ -130,7 +199,7 @@ fn hide(window: &Window) -> Option<Way> {
 fn show(window: &Window, cx: &App, asked: bool) {
     #[cfg(not(target_os = "linux"))]
     let _ = cx;
-    let Some(way) = HIDDEN.take() else { return };
+    let Some(way) = HIDDEN.take() else { return if asked { activate(window) } };
     let comes = match &way {
         #[cfg(target_os = "linux")]
         Way::X11(withdrawn) => withdrawn.map(place::on_screen(withdrawn.frame, cx).to_device_pixels(window.scale_factor())),
@@ -149,6 +218,13 @@ fn show(window: &Window, cx: &App, asked: bool) {
             };
             window.ShowWindowAsync(way).is_ok()
         }),
+        #[cfg(any(target_os = "linux", target_os = "windows", test))]
+        Way::Unmapped => {
+            if !asked {
+                window.activate_window();
+            }
+            true
+        }
         #[cfg(any(test, target_os = "macos"))]
         Way::Test => true,
     };
@@ -175,7 +251,7 @@ pub fn closed(pane: u32) {
 }
 
 pub fn comes_back(of_main: bool) -> bool {
-    ASKED.set(of_main && is_hidden());
+    ASKED.set(of_main && (is_hidden() || panes::current() != MAIN && panes::loom_window_hidden(MAIN)));
     ASKED.get()
 }
 
@@ -186,7 +262,7 @@ pub fn settle(cx: &mut App) {
         let _ = main.update(cx, |_, window, _| takes_close(MAIN, window));
     }
     let asked = ASKED.take();
-    if !is_hidden() || QUITS.get() || !asked && stays() {
+    if QUITS.get() || !asked && (!is_hidden() || stays()) {
         return WAITS.set(None);
     }
     if asked || !WANTED.get() {
@@ -199,7 +275,7 @@ pub fn settle(cx: &mut App) {
     TURN.set(turn);
     WAITS.set(Some(turn));
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(PATIENCE).await;
+        cx.background_executor().timer(if FRESH.get() { LOGIN_PATIENCE } else { PATIENCE }).await;
         cx.update(|cx| {
             if WAITS.get() == Some(turn) && !stays() {
                 come(cx, false);
@@ -211,6 +287,7 @@ pub fn settle(cx: &mut App) {
 
 fn come(cx: &mut App, asked: bool) {
     WAITS.set(None);
+    FRESH.set(false);
     if let Some(handle) = panes::handle(MAIN) {
         let _ = handle.update(cx, |_, window, cx| show(window, cx, asked));
     }

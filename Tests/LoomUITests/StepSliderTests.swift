@@ -4,24 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class StepSliderTests: LoomUITestCase {
-    private var savedLens: (() -> Bool)?
-    private var savedReduceMotion: (() -> Bool)?
-
-    override func setUp() {
-        super.setUp()
-        savedLens = LoomControlLens.enabled
-        savedReduceMotion = LoomStepSliderMotion.reduceMotion
-        LoomStepSliderMotion.reduceMotion = { false }
-        LoomControlLens.enabled = { false }
-    }
-
-    override func tearDown() {
-        if let savedLens { LoomControlLens.enabled = savedLens }
-        if let savedReduceMotion { LoomStepSliderMotion.reduceMotion = savedReduceMotion }
-        super.tearDown()
-    }
-
+final class StepSliderTests: StepSliderTestCase {
     private struct Hosted {
         let view: LoomView
         let element: Element

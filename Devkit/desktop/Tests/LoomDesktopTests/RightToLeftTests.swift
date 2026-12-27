@@ -75,15 +75,12 @@ final class RightToLeftTests: XCTestCase {
         func picture(_ spans: String, _ text: String? = nil) throws -> Data {
             let source = "VStack(alignment: .leading) { Text(\(spans)).font(size: 20) }.padding(10)"
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 640, height: 50), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
             if let text {
                 let layout = try XCTUnwrap(LoomCoreTextBackend.Label(text, font: .systemFont(ofSize: 20)).layout(width: 620)).withFixedColors()
                 let hosted = HostedText(layout, generation: 1, palette: screen.painter.palette)
                 screen.type.hostedText = { _ in hosted }
             }
-            XCTAssertTrue(try Desktop.run(screen, Options(["message.loom", "--scale", "2", "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(screen, ["--scale", "2"])
         }
         var texts = ["النتيجة 3-2", "خصم (50%)", "שלום (John)!", "שלום (12) [3]?!", "abc (שלום) 12", "Hello, John (Smith)!", "خصم (٥٠٪)", "الأسعار 50%، 20%، 10%", "في (2024)، (2025)"]
         #if os(Linux)

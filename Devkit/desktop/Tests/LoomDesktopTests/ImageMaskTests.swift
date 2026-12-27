@@ -14,9 +14,7 @@ final class ImageMaskTests: XCTestCase {
     """
 
     private func withIcon(_ body: (URL) throws -> Void) throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder()
         let svg = """
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
           <path d="M0 0H120L55 60H0Z" fill="red"/>

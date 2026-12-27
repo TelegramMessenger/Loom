@@ -49,11 +49,7 @@ final class MetalTabBarTests: LoomUITestCase {
 
     private func spin() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }
 
-    private func element(_ view: LoomView, id: String) -> Element? {
-        var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found
-    }
+    private func element(_ view: LoomView, id: String) -> Element? { view.runtime.root.descendant(id: id) }
 
     private func bytes(_ contents: Any?) throws -> (width: Int, height: Int, data: [UInt8]) {
         let object = try XCTUnwrap(contents as AnyObject?)

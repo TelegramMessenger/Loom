@@ -7,8 +7,7 @@ final class AccessTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 300, height: 200) }
 
     private func perform(_ screen: Screen, _ label: String, _ action: Access.Action, value: Double = .nan, text: String = "") throws {
-        let node = try XCTUnwrap(screen.accessNodes().first { $0.label == label })
-        screen.perform(node, action, value: value, text: text)
+        screen.perform(try node(screen, label), action, value: value, text: text)
         screen.frame(size, scale: 1, time: 0)
     }
 
@@ -71,6 +70,9 @@ final class AccessTests: ScreenTestCase {
         screen.runtime.set("off", .bool(true))
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(offering(), ["Song", "A", "B"])
+        let row = try open("ScrollView { HStack { Text(\"Copy\").onTap { }.accessibility(\"Copy\", role: \"menuItem\") }.id(\"menu.0\") }")
+        row.speak(row.element(withId: "menu.0"))
+        XCTAssertEqual(row.accessNodes().filter(\.focused).map(\.label), ["Copy"])
     }
 
     func testAKeyEntryIsDescribedByItsGivenValue() throws {

@@ -8,6 +8,12 @@ import XCTest
 
 final class HostedPrimarySelectionTests: HostedEditorTestCase {
     private let offer = Screen.offerSelection, paste = Screen.pasteSelection
+    private final class SelectingWindow: LoomViewWindow {
+        var selection: String?
+        override var selectedText: String? { selection }
+    }
+
+    private lazy var shown = SelectingWindow(size: size)
     private var page: LoomView!
     private var offered: [String] = []
     private var pastes = 0
@@ -18,7 +24,7 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         Screen.pasteSelection = { [unowned self] in pastes += 1 }
         let source = "state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"
         page = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 20, y: 10, width: 200, height: 40), trust: .app)
-        try mountEditor(frame: CGRect(x: 20, y: 100, width: 300, height: 160), extra: [page])
+        try mountEditor(frame: CGRect(x: 20, y: 100, width: 300, height: 160), extra: [page], in: shown)
         editor.setAttributedText(NSAttributedString(string: "one two\nthree four", attributes: editor.typingAttributes))
         settle()
     }
@@ -59,6 +65,31 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         editor.select(NSRange(location: 0, length: 7))
         settle()
         XCTAssertEqual(offered.count, 4)
+    }
+
+    func testASelectionOfTheAppIsOfferedWhenAPressOrAKeyChangesIt() {
+        var kept: String?, released: String? = "from a message"
+        for kind in [LoomEventKind.primaryDown, .primaryUp] {
+            window.router.setPointer(kind, with: self, priority: .low) { [unowned self] _ in
+                shown.selection = kind == .primaryDown ? kept : released
+                return .invoked
+            }
+        }
+        let start = CGPoint(x: 5, y: 5)
+        press(start, clicks: 2)
+        press(start, to: CGPoint(x: 390, y: 290))
+        XCTAssertEqual(offered, ["from a message", "from a message"])
+        kept = released
+        press(start)
+        released = nil
+        press(start)
+        XCTAssertEqual(offered.count, 2)
+        window.router.setKey(124, with: self, priority: .low) { [unowned self] _ in
+            shown.selection = "from two messages"
+            return .invoked
+        }
+        for _ in 0..<2 { _ = stage.takesKey("right", modifiers: 1) }
+        XCTAssertEqual(offered.dropFirst(2), ["from two messages"])
     }
 
     func testAKeyboardSelectionInAnEditorIsOffered() {

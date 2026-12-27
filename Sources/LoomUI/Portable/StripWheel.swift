@@ -19,7 +19,9 @@ struct LoomStripWheel<Event: LoomInputEvent> {
             return decide(event, releasing: &released)
         }
         if phase.isEmpty && momentum.isEmpty { unlatch() }
-        guard isLatched else { return find().flatMap { Self.takes(event, $0) ? $0 : nil } }
+        guard isLatched else {
+            return find().flatMap { $0.takesStripWheel(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, phaseIsEmpty: event.eventPhase.isEmpty) ? $0 : nil }
+        }
         let target = decide(event, releasing: &released)
         if momentum.contains(.ended) || phase.contains(.cancelled) { unlatch() }
         guard let target, target.rendered, target.contentSize.width > target.frame.width else { return nil }
@@ -34,7 +36,7 @@ struct LoomStripWheel<Event: LoomInputEvent> {
             return strip
         }
         isUndecided = false
-        guard Self.isHorizontal(event) else {
+        guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else {
             self.strip = nil
             released = buffered
             buffered.removeAll()
@@ -45,18 +47,7 @@ struct LoomStripWheel<Event: LoomInputEvent> {
     }
 
     private mutating func unlatch() {
-        isLatched = false
-        strip = nil
-        isUndecided = false
+        (isLatched, strip, isUndecided) = (false, nil, false)
         buffered.removeAll()
-    }
-
-    private static func takes(_ event: Event, _ strip: Element) -> Bool {
-        !strip.style.stripWheel || isHorizontal(event)
-            || (!event.hasPreciseScrollingDeltas && event.eventPhase.isEmpty && strip.passingWheelDistance(event.scrollingDeltaY) != nil)
-    }
-
-    private static func isHorizontal(_ event: Event) -> Bool {
-        abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
     }
 }

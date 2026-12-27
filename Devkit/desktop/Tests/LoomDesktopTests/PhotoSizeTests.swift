@@ -7,16 +7,13 @@ final class PhotoSizeTests: XCTestCase {
     private var folder = FileManager.default.temporaryDirectory
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folder = try temporaryFolder()
         for (index, color) in ["red", "green", "blue", "orange"].enumerated() {
             let stripes = "HStack(spacing: 0) { for i in range(100) { Rect().fill(i % 2 == 0 ? \"\(color)\" : \"#f0e0d0\").frame(width: 8, height: 600) } }"
             try draw(stripes, size: "800x600").write(to: folder.appendingPathComponent("\(index).png"))
         }
         try Data(#"{"0": "0.png", "1": "1.png", "2": "2.png", "3": "3.png"}"#.utf8).write(to: folder.appendingPathComponent("media.json"))
     }
-
-    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
     private func draw(_ source: String, _ steps: [String] = [], size: String = "520x400", scale: Int = 1) throws -> Data {
         let page = folder.appendingPathComponent("page.loom"), out = folder.appendingPathComponent(UUID().uuidString + ".png")

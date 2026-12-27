@@ -70,7 +70,7 @@ public extension LoomView {
     func scroll(_ element: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
         updateIfPending()
         let target = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: element.maxScrollOffset), animated = animated && duration > 0 && !LoomView.input.reducesMotion
-        if LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(animated: animated, overscrollY: element.overscrollY, currentOffset: element.scrollOffset.y, target: target, maxOffset: element.maxScrollOffset) {
+        if LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(for: element, animated: animated, target: target) {
             completion?(true)
             return
         }
@@ -89,8 +89,7 @@ public extension LoomView {
         }
         let curve = timing.map { LoomCurve.timed($0, duration: duration, delay: 0) } ?? LoomScrollNavigationPlan.spring(duration: duration)
         let viewport = element.frame.height
-        let plan = LoomScrollNavigationPlan.plan(oldOffset: from, presentedOffset: from, target: target, viewportHeight: viewport, maxOffset: element.maxScrollOffset,
-                                                 replacing: replaced != nil, contentPositionY: -from, duration: duration, now: LoomHostMotion.now())
+        let plan = LoomScrollNavigationPlan.plan(for: element, from: from, presented: from, to: target, replacing: replaced != nil, duration: duration, now: LoomHostMotion.now())
         show(element, at: target)
         layOutScrolled()
         let far = plan.resolvedAfterSettle(presentedOffset: from, settledOffset: element.scrollOffset.y, viewportHeight: viewport)
@@ -190,11 +189,11 @@ public extension LoomView {
 
     @_spi(LoomDesktop) func holdsWheel(_ event: LoomInputEvent) -> Bool {
         let bounces = event.hasPreciseScrollingDeltas && !event.eventPhase.isEmpty && scrollElasticity != .none
-        let isHorizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         return hosted.hit(convert(event.locationInWindow, from: nil)) { element in
             switch element.kind {
             case .scroll: element.contentSize.height > element.frame.height || (bounces && element.style.elastic != .none)
-            case .hscroll: !element.isPager && element.contentSize.width > element.frame.width && (isHorizontal || !element.style.stripWheel)
+            case .hscroll: !element.isPager && element.contentSize.width > element.frame.width
+                && element.takesStripWheel(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, phaseIsEmpty: event.eventPhase.isEmpty)
             default: false
             }
         } != nil
@@ -211,8 +210,7 @@ public extension LoomView {
     internal func show(_ element: Element, at y: CGFloat) {
         guard element.scrollOffset.y != y else { return }
         if !scrollObservers.entries.isEmpty { watchScrolls() }
-        element.scrollOffset.y = y
-        element.sticksToBottom = y >= element.maxScrollOffset - 0.5
+        element.settleScroll(at: y)
         needsLayout = true
         LoomHostMotion.requestFrame(in: window)
         anchoredPopover?.refreshAnchor()
@@ -230,8 +228,8 @@ public extension LoomView {
                 ended.append((move, false))
                 continue
             }
-            let done = now >= move.flight.end
-            show(scroll, at: scroll.clampedScrollOffset(done ? move.flight.to : move.flight.place(at: now)))
+            let (offset, done) = move.flight.step(for: scroll, at: now)
+            show(scroll, at: offset)
             move.flight.shown = scroll.scrollOffset.y
             if move.reveal?.isMinimal == true { scrolling.placed.append(scroll) }
             if done {
@@ -250,7 +248,7 @@ public extension LoomView {
         var next: [LoomViewScrolling.Watched] = []
         let known = scrolling.watched
         func watch(_ element: Element) {
-            guard element.kind == .scroll || element.kind == .hscroll else { return }
+            guard element.kind.isScroll else { return }
             next.append(known.first { $0.element === element } ?? .init(element: element, offset: element.scrollOffset))
         }
         watch(runtime.root)
