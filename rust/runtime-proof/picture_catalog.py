@@ -7,7 +7,7 @@ import gzip
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import struct
 import tempfile
@@ -121,7 +121,7 @@ def unpack_packet(packets, name, output):
 
 
 def prepare_recording(root, shared, packets, pages, manifest, samples=()):
-    from first_causes import page_name
+    from first_causes import page_name, recording_path
 
     catalogs = [(packets, pages)]
     for source in samples:
@@ -132,7 +132,7 @@ def prepare_recording(root, shared, packets, pages, manifest, samples=()):
         if not record["recorded"]:
             continue
         key = page_name(record["page"])
-        bundle = Path(record["bundle"]).name
+        bundle = PurePosixPath(recording_path(record["bundle"])).name
         if bundle in rows:
             raise ValueError("duplicate recording bundle")
         for source, index in catalogs:

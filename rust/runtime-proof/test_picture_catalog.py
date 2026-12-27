@@ -1,11 +1,12 @@
 import gzip
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import struct
 from tempfile import TemporaryDirectory
 import unittest
 
 from picture_catalog import catalog_for, prepare, prepare_recording
+from first_causes import page_name
 
 
 class PictureCatalogTests(unittest.TestCase):
@@ -71,6 +72,38 @@ class PictureCatalogTests(unittest.TestCase):
         self.assertEqual(prepare_recording(self.output, [], self.folder, pages, records), 1)
         self.assertEqual((self.output / "bundles/42/1/day" / self.key).read_bytes(), self.packet)
         self.assertFalse((self.output / "bundles/12").exists())
+
+    def test_windows_recording_maps_page_and_bundle_to_canonical_catalog(self):
+        page = str(PureWindowsPath("C:/new/generated/a.loom"))
+        bundle = str(PureWindowsPath("C:/proof/bundles/42"))
+        pages = {"generated/a.loom": dict(images=[self.entry])}
+        records = [dict(page=page, bundle=bundle, recorded=True)]
+        self.assertEqual(prepare_recording(self.output, [], self.folder, pages, records), 1)
+        packet = self.output / "bundles/42/1/day" / self.key
+        self.assertEqual(packet.read_bytes(), (self.folder / "host").read_bytes())
+
+    def test_recording_rejects_duplicate_bundle_across_path_formats(self):
+        pages = {"generated/a.loom": dict(images=[self.entry])}
+        records = [dict(page="/new/generated/a.loom", bundle="/proof/bundles/42", recorded=True),
+                   dict(page=str(PureWindowsPath("C:/new/generated/a.loom")),
+                        bundle=str(PureWindowsPath("C:/proof/bundles/42")), recorded=True)]
+        with self.assertRaisesRegex(ValueError, "duplicate recording bundle"):
+            prepare_recording(self.output, [], self.folder, pages, records)
+        self.assertFalse(self.output.exists())
+
+    def test_page_names_keep_marker_priority_and_posix_paths(self):
+        paths = [
+            (str(PureWindowsPath("C:/work/telegram/packages/ChatUI/Sources/Loom/a.loom")),
+             "telegram/packages/ChatUI/Sources/Loom/a.loom"),
+            (str(PureWindowsPath("//server/share/generated/a.loom")), "generated/a.loom"),
+            ("C:/work/generated/a.loom", "generated/a.loom"),
+            ("generated/a.loom", "generated/a.loom"),
+            ("/work/generated/literal\\name.loom", "generated/literal\\name.loom"),
+            ("/work/custom/a.loom", "/work/custom/a.loom"),
+        ]
+        for path, expected in paths:
+            with self.subTest(path=path):
+                self.assertEqual(page_name(path), expected)
 
     def test_sample_images_extend_the_recording_without_replacing_a_host_binding(self):
         samples = self.folder / "samples"

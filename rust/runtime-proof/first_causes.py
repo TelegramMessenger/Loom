@@ -109,7 +109,12 @@ def first_cause(row, bundle):
     return " ".join(label.split())
 
 
+def recording_path(path):
+    return path if path.startswith("/") else path.replace("\\", "/")
+
+
 def page_name(path):
+    path = recording_path(path)
     for marker in ("/telegram/packages/", "/generated/", "/Devkit/", "/rust/compiler/", "/Sources/", "/Tests/", "/Benchmarks/", "/widget/", "/finder/"):
         if marker in path:
             return marker[1:] + path.split(marker, 1)[1]
