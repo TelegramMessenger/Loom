@@ -275,6 +275,7 @@ pub struct Contact {
     pub body_b: i32,
     pub flags: u8,
     pub color: u8,
+    pub(crate) gap_face: u8,
     pub friction: f32,
     pub restitution: f32,
     pub rolling_resistance: f32,

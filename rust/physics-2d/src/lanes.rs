@@ -11,6 +11,10 @@ pub struct I4(pub [i32; LANES]);
 #[repr(C, align(16))]
 pub struct F4(pub [f32; LANES]);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C, align(16))]
+pub struct M4(pub [u32; LANES]);
+
 macro_rules! each {
     ($i:ident => $lane:expr) => {
         F4([
@@ -66,6 +70,51 @@ impl F4 {
     #[inline(always)]
     pub fn or_zero(self, divisor: Self) -> Self {
         each!(i => if divisor.0[i] != 0.0 { self.0[i] } else { divisor.0[i] })
+    }
+}
+
+impl M4 {
+    #[inline(always)]
+    fn of(at: [bool; LANES]) -> Self {
+        Self(at.map(|at| if at { u32::MAX } else { 0 }))
+    }
+
+    #[inline(always)]
+    pub fn above(a: F4, b: F4) -> Self {
+        Self::of([a.0[0] > b.0[0], a.0[1] > b.0[1], a.0[2] > b.0[2], a.0[3] > b.0[3]])
+    }
+
+    #[inline(always)]
+    pub fn at_most(a: F4, b: F4) -> Self {
+        Self::of([a.0[0] <= b.0[0], a.0[1] <= b.0[1], a.0[2] <= b.0[2], a.0[3] <= b.0[3]])
+    }
+
+    #[inline(always)]
+    pub fn both(self, rhs: Self) -> Self {
+        let (a, b) = (self.0, rhs.0);
+        Self([a[0] & b[0], a[1] & b[1], a[2] & b[2], a[3] & b[3]])
+    }
+
+    #[inline(always)]
+    pub fn either(self, rhs: Self) -> Self {
+        let (a, b) = (self.0, rhs.0);
+        Self([a[0] | b[0], a[1] | b[1], a[2] | b[2], a[3] | b[3]])
+    }
+
+    #[inline(always)]
+    pub fn all(self) -> bool {
+        self.0[0] & self.0[1] & self.0[2] & self.0[3] != 0
+    }
+
+    #[inline(always)]
+    pub fn pick_bits(self, yes: [u32; LANES], no: [u32; LANES]) -> [u32; LANES] {
+        let lane = |i: usize| no[i] ^ ((no[i] ^ yes[i]) & self.0[i]);
+        [lane(0), lane(1), lane(2), lane(3)]
+    }
+
+    #[inline(always)]
+    pub fn pick(self, yes: F4, no: F4) -> F4 {
+        F4(self.pick_bits(yes.0.map(f32::to_bits), no.0.map(f32::to_bits)).map(f32::from_bits))
     }
 }
 

@@ -9,6 +9,8 @@ pub const SPECULATIVE_DISTANCE: f32 = 4.0 * LINEAR_SLOP;
 pub const FLUSH_TOLERANCE: f32 = 0.1 * LINEAR_SLOP;
 pub const SINKING_IN_ONE_STEP: f32 = LINEAR_SLOP;
 pub const AABB_MARGIN: f32 = 0.1;
+pub(crate) const FACES_OF_B: u32 = 8;
+const FARTHEST_GAP: f32 = 1e15;
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -98,6 +100,19 @@ impl ManifoldPoint {
     pub fn set_world_point(&mut self, p: V2) {
         self.anchor_a = p;
     }
+
+    #[inline]
+    pub(crate) fn match_impulse(&mut self, old: &Manifold) {
+        let source = if old.count > 0 && old.p0.id == self.id {
+            &old.p0
+        } else if old.count > 1 && old.p1.id == self.id {
+            &old.p1
+        } else {
+            return;
+        };
+        self.normal_impulse = source.normal_impulse;
+        self.tangent_impulse = source.tangent_impulse;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -128,6 +143,37 @@ pub fn collide(a: &Poly, xf_a: Transform, b: &Poly, xf_b: Transform) -> Manifold
         (_, 1) => polygon_circle(a, xf_a, b, xf_b),
         _ => polygons(a, xf_a, b, xf_b),
     }
+}
+
+pub(crate) fn collide_or_gap(a: &Poly, xf_a: Transform, b: &Poly, xf_b: Transform) -> (Manifold, u8) {
+    if !matches!(a.count, 2 | 4) || !matches!(b.count, 2 | 4) {
+        return (collide(a, xf_a, b, xf_b), 0);
+    }
+    let xf = inv_mul_transforms(xf_a, xf_b);
+    let local_b = Poly { v: b.v.transformed(xf), n: b.n.rotated(xf.q), ..*b };
+    match separations(a, &local_b) {
+        Ok(found) => (meet(a, &local_b, xf_a, found), 0),
+        Err(face) => (Manifold::default(), face + 1),
+    }
+}
+
+pub(crate) fn has_gap(a: &Poly, b: &Poly, xf: Transform, gap_face: u8) -> bool {
+    let face = u32::from(gap_face) - 1;
+    let of_b = face >= FACES_OF_B;
+    let i = (face % FACES_OF_B) as usize;
+    let (normal, corner, x, y, count) = if of_b {
+        (rotate(xf.q, b.n.get(i)), xf.apply(b.v.get(i)), low_half(&a.v.x), low_half(&a.v.y), a.count)
+    } else {
+        let (x, y, q) = (low_half(&b.v.x), low_half(&b.v.y), xf.q);
+        let turned_x = F4::splat(q.x) * x - F4::splat(q.y) * y;
+        let turned_y = F4::splat(q.y) * x + F4::splat(q.x) * y;
+        (a.n.get(i), a.v.get(i), F4::splat(xf.p.x) + turned_x, F4::splat(xf.p.y) + turned_y, b.count)
+    };
+    let along_x = F4::splat(normal.x) * (x - F4::splat(corner.x));
+    let along = along_x + F4::splat(normal.y) * (y - F4::splat(corner.y));
+    let far = |j: usize| along.0[j] > SPECULATIVE_DISTANCE + (a.radius + b.radius);
+    let is_near_enough_to_trust = xf.p.x.abs() < FARTHEST_GAP && xf.p.y.abs() < FARTHEST_GAP;
+    far(0) & far(1) & (count == 2 || far(2) & far(3)) & is_near_enough_to_trust
 }
 
 #[inline]
@@ -263,15 +309,26 @@ pub fn polygons_local(a: &Poly, b: &Poly, xf_a: Transform) -> Manifold {
     if !(1..=MAX_POLYGON_VERTICES).contains(&a.count) || !(1..=MAX_POLYGON_VERTICES).contains(&b.count) {
         return Manifold::default();
     }
-    let (edge_a, sep_a) = max_separation(&a.v, &a.n, a.count, &b.v, b.count);
+    separations(a, b).map_or_else(|_| Manifold::default(), |found| meet(a, b, xf_a, found))
+}
+
+type Separation = (usize, f32);
+
+#[inline]
+fn separations(a: &Poly, b: &Poly) -> Result<(Separation, Separation), u8> {
+    let reach = SPECULATIVE_DISTANCE + (a.radius + b.radius);
+    let of_a = max_separation(&a.v, &a.n, a.count, &b.v, b.count);
+    if of_a.1 > reach {
+        return Err(of_a.0 as u8);
+    }
+    let of_b = max_separation(&b.v, &b.n, b.count, &a.v, a.count);
+    if of_b.1 > reach { Err(of_b.0 as u8 + FACES_OF_B as u8) } else { Ok((of_a, of_b)) }
+}
+
+#[inline]
+fn meet(a: &Poly, b: &Poly, xf_a: Transform, found: (Separation, Separation)) -> Manifold {
+    let ((edge_a, sep_a), (edge_b, sep_b)) = found;
     let radius = a.radius + b.radius;
-    if sep_a > SPECULATIVE_DISTANCE + radius {
-        return Manifold::default();
-    }
-    let (edge_b, sep_b) = max_separation(&b.v, &b.n, b.count, &a.v, a.count);
-    if sep_b > SPECULATIVE_DISTANCE + radius {
-        return Manifold::default();
-    }
     let flip = sep_b > FLUSH_TOLERANCE + sep_a;
     let (reference, incident, edge1) = if flip { (b, a, edge_b) } else { (a, b, edge_a) };
     let ref_normal = reference.n.get(edge1);

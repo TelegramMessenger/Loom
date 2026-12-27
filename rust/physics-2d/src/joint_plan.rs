@@ -1,5 +1,4 @@
 use std::mem::{replace, size_of};
-use std::ops::{Add, Mul, Sub};
 
 use crate::joint_solver;
 use crate::joints::{Joint, JointType};
@@ -8,71 +7,11 @@ use crate::math::{V2, relative_angle};
 use crate::physics_world::body_flags::DYNAMIC;
 use crate::shared_state::SharedState;
 use crate::types::BodyState;
+use crate::wide_vector::V2W;
 
 const MOTOR: usize = 1;
 const LIMIT: usize = 2;
 const KINDS: usize = 4;
-
-#[derive(Clone, Copy, Debug, Default)]
-struct V2W {
-    x: F4,
-    y: F4,
-}
-
-impl V2W {
-    #[inline(always)]
-    fn set(&mut self, lane: usize, v: V2) {
-        self.x.0[lane] = v.x;
-        self.y.0[lane] = v.y;
-    }
-
-    #[inline(always)]
-    fn get(&self, lane: usize) -> V2 {
-        V2::new(self.x.0[lane], self.y.0[lane])
-    }
-
-    #[inline(always)]
-    fn rotate(self, v: Self) -> Self {
-        Self { x: self.x * v.x - self.y * v.y, y: self.y * v.x + self.x * v.y }
-    }
-
-    #[inline(always)]
-    fn cross(self, v: Self) -> F4 {
-        self.x * v.y - self.y * v.x
-    }
-
-    #[inline(always)]
-    fn turned(self, speed: F4) -> Self {
-        Self { x: speed.flipped() * self.y, y: speed * self.x }
-    }
-}
-
-impl Add for V2W {
-    type Output = Self;
-
-    #[inline(always)]
-    fn add(self, v: Self) -> Self {
-        Self { x: self.x + v.x, y: self.y + v.y }
-    }
-}
-
-impl Sub for V2W {
-    type Output = Self;
-
-    #[inline(always)]
-    fn sub(self, v: Self) -> Self {
-        Self { x: self.x - v.x, y: self.y - v.y }
-    }
-}
-
-impl Mul<V2W> for F4 {
-    type Output = V2W;
-
-    #[inline(always)]
-    fn mul(self, v: V2W) -> V2W {
-        V2W { x: self * v.x, y: self * v.y }
-    }
-}
 
 struct Motion {
     v: V2W,

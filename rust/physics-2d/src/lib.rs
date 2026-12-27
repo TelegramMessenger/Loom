@@ -4,6 +4,7 @@ pub mod admission;
 pub mod blocks;
 pub mod body_islands;
 pub mod box_tree;
+mod boxes;
 pub mod collision;
 pub mod contact_coloring;
 pub mod contact_softness;
@@ -34,6 +35,7 @@ mod solving;
 mod step;
 mod support;
 pub mod types;
+mod wide_vector;
 pub mod world;
 
 pub use contacts::SolverStats;

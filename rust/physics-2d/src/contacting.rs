@@ -133,9 +133,7 @@ impl Contacting {
             shapes: &self.shapes,
             polygons: &self.polygons,
         };
-        results.clear();
-        results.reserve_exact(contacts.len());
-        results.extend(contacts.iter_mut().map(|c| bodies.update_contact(c)));
+        bodies.update_block(contacts, results);
     }
 }
 
