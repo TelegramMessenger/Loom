@@ -9,6 +9,7 @@ mod list_ops;
 mod locals;
 mod moved_rows;
 mod patch_rows;
+pub(crate) mod patched_reads;
 mod row_edit;
 pub use list_ops::ListOp;
 mod row_facts;
@@ -441,6 +442,7 @@ struct Turn<'a, 'd> {
     target: Option<crate::identity::InstanceId>,
     prior: Option<Values<'a>>,
     before: Option<kept_rows::Before<'a>>,
+    patched: Option<patched_reads::PatchedRow<'a>>,
     doc: &'a Document<'d>,
     hosts: &'a Hosts<'d>,
     trust: Trust,
@@ -808,6 +810,10 @@ impl<'a> Turn<'a, '_> {
         }
         let node = *self.doc.tree.node(index).ok_or(Error::InvalidReference)?;
         let id = self.add(index, node.kind, parent, scope, None)?;
+        if self.patched.is_some() && self.keep_patched_subtree(id, index, scope)? {
+            return Ok(());
+        }
+        let old_inst = self.patched_old_instance(index, scope.len(), node.properties.count as usize);
         let former = self.former(&node, scope);
         if let Some(former) = &former
             && self.keep_element(id, former, scope)?
@@ -827,13 +833,14 @@ impl<'a> Turn<'a, '_> {
         } else {
             scope
         };
-        let built = self.build_body(id, node, locals, saved, former, depth);
+        let built = self.build_body(id, node, locals, saved, former, old_inst, depth);
         if node.kind == 28 && (node.locals as usize) >= saved {
             locals.truncate(saved);
         }
         built
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_body(
         &mut self,
         id: u32,
@@ -841,8 +848,18 @@ impl<'a> Turn<'a, '_> {
         locals: &mut Vec<Value>,
         saved_scope_len: usize,
         mut former: Option<kept_elements::Former<'a>>,
+        old_inst: Option<usize>,
         depth: usize,
     ) -> Result<()> {
+        let saved_patched_masks = self.patched.as_mut().map(|patched| {
+            let masks = (patched.alias_mask, patched.changed_locals);
+            if node.kind == 28 && (node.locals as usize) < saved_scope_len {
+                let keep = patched_reads::low_bits(node.locals as usize);
+                patched.alias_mask &= keep;
+                patched.changed_locals &= keep;
+            }
+            masks
+        });
         let start = self.state.properties.len() as u32;
         let props = node
             .properties
@@ -859,14 +876,27 @@ impl<'a> Turn<'a, '_> {
             self.budget.charge(1)?;
             let mut action = None;
             let mut binding = None;
+            let mut kept_by_patch = false;
             let value = match prop.value {
                 PropertyValue::Expression(_) if node.kind == 16 && prop.key == 40 => Value::Null,
                 PropertyValue::Constant(v) => v,
                 PropertyValue::Expression(expr) => {
-                    let kept = former.as_mut().and_then(|old| self.keep_property(old, at, locals));
+                    let kept = former
+                        .as_mut()
+                        .and_then(|old| self.keep_property(old, at, locals));
                     match kept {
                         Some(value) => value,
-                        None => self.eval(expr, locals)?,
+                        None => match self.keep_patched_property(
+                            old_inst,
+                            node.properties.start as usize + at,
+                            at,
+                        ) {
+                            Some(value) => {
+                                kept_by_patch = true;
+                                value
+                            }
+                            None => self.eval(expr, locals)?,
+                        },
                     }
                 }
                 PropertyValue::Binding(slot) => {
@@ -885,6 +915,44 @@ impl<'a> Turn<'a, '_> {
             };
             if node.kind == 28 {
                 locals.push(value);
+                if self.patched.is_some() {
+                    let dst = node.locals as usize + at;
+                    if dst < 64 {
+                        let bit = 1u64 << dst;
+                        let is_alias = !kept_by_patch
+                            && matches!(prop.value, PropertyValue::Expression(_))
+                            && self.patched.as_ref().is_some_and(|patched| {
+                                let src = patched.reads.props[node.properties.start as usize + at].alias_of;
+                                src != u8::MAX && patched.alias_mask & (1u64 << src) != 0
+                            });
+                        if kept_by_patch {
+                            let patched = self.patched.as_mut().unwrap();
+                            patched.alias_mask &= !bit;
+                            patched.changed_locals &= !bit;
+                        } else if is_alias {
+                            let patched = self.patched.as_mut().unwrap();
+                            patched.alias_mask |= bit;
+                            patched.changed_locals &= !bit;
+                        } else {
+                            let same = old_inst.is_some_and(|oi| {
+                                let old_val = self.state.properties
+                                    [self.state.instances[oi].properties.start as usize + at]
+                                    .value;
+                                let mut rem = crate::values::STRING_BYTES;
+                                value == old_val
+                                    || changes::identical(self.values(), old_val, value, &mut rem)
+                                        == Some(true)
+                            });
+                            let patched = self.patched.as_mut().unwrap();
+                            patched.alias_mask &= !bit;
+                            if same {
+                                patched.changed_locals &= !bit;
+                            } else {
+                                patched.changed_locals |= bit;
+                            }
+                        }
+                    }
+                }
             }
             if prop.key == 38 {
                 condition = value;
@@ -950,12 +1018,23 @@ impl<'a> Turn<'a, '_> {
                     }
                 }
             }
-            16 => self.build_rows(id, node, items, locals, depth)?,
+            16 => {
+                let saved_patched = self.patched.take();
+                let res = self.build_rows(id, node, items, locals, depth);
+                self.patched = saved_patched;
+                res?;
+            }
             _ => {
                 for &child in children {
                     self.build(child, Some(id), locals, depth + 1)?;
                 }
             }
+        }
+        if let (Some(patched), Some((alias_mask, changed_locals))) =
+            (self.patched.as_mut(), saved_patched_masks)
+        {
+            patched.alias_mask = alias_mask;
+            patched.changed_locals = changed_locals;
         }
         Ok(())
     }
@@ -1315,6 +1394,7 @@ impl<'a> Session<'a> {
             prior: None,
             target: None,
             before: None,
+            patched: None,
             doc: &document,
             hosts: &hosts,
             trust,
@@ -1538,6 +1618,7 @@ impl<'a> Session<'a> {
                 prior: None,
                 target: None,
                 before: None,
+                patched: None,
                 doc: &self.document,
                 hosts: &self.hosts,
                 trust: self.trust,
@@ -1934,6 +2015,7 @@ impl<'a> Session<'a> {
             prior,
             target: None,
             before: None,
+            patched: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,

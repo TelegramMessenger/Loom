@@ -68,6 +68,22 @@ impl<T: Copy> WindowTable<T> {
         self.storage.extend_from_slice(values);
     }
 
+    pub(super) fn extend_from_within(&mut self, range: std::ops::Range<usize>) {
+        let len = range.end - range.start;
+        if len > self.storage.capacity() - self.storage.len() && self.start != 0 {
+            let _ = self.packed_with_scratch();
+        }
+        let s = self.start;
+        self.storage.extend_from_within(s + range.start..s + range.end);
+    }
+
+    pub(super) fn reserve(&mut self, additional: usize) {
+        if additional > self.storage.capacity() - self.storage.len() && self.start != 0 {
+            let _ = self.packed_with_scratch();
+        }
+        self.storage.reserve(additional);
+    }
+
     pub(super) fn packed_with_scratch(&mut self) -> (&mut Vec<T>, &mut Vec<T>) {
         if self.start != 0 {
             let len = self.len();
