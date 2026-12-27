@@ -50,6 +50,38 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testAPacketHoldsEveryValueByteForByte() {
+        let value = Value.list([.null, .bool(false), .bool(true), .int(-2), .double(1.5), .double(-0.0), .string("é"), .list([]), .record(["b": .int(256), "a": .string("")])])
+        XCTAssertEqual(LoomRustPacket(value).bytes, Array("LPI1".utf8) + [6, 9, 0, 0, 0, 0, 1, 2, 3, 254, 255, 255, 255, 255, 255, 255, 255, 4, 0, 0, 0, 0, 0, 0, 248, 63,
+                                                                          4, 0, 0, 0, 0, 0, 0, 0, 128, 5, 2, 0, 0, 0, 195, 169, 6, 0, 0, 0, 0,
+                                                                          7, 2, 0, 0, 0, 1, 0, 0, 0, 97, 5, 0, 0, 0, 0, 1, 0, 0, 0, 98, 3, 0, 1, 0, 0, 0, 0, 0, 0])
+        XCTAssertEqual(LoomRustPacket(.double(-0.0)).bytes, Array("LPI1".utf8) + [4, 0, 0, 0, 0, 0, 0, 0, 128])
+        XCTAssertEqual(LoomRustPacket(.spans(LoomParsedSpans(plain: "hi"))).bytes, LoomRustPacket(.list([.record(["text": .string("hi")])])).bytes)
+    }
+
+    func testRandomValuesComeBackFromAPacket() {
+        var random = SystemRandomNumberGenerator()
+        func number() -> UInt64 { random.next() >> UInt64.random(in: 0 ... 63, using: &random) }
+        func value(_ depth: Int) -> Value {
+            switch Int.random(in: 0 ... (depth < 5 ? 7 : 4), using: &random) {
+            case 0: return .null
+            case 1: return .bool(Bool.random(using: &random))
+            case 2: return .int(Int(truncatingIfNeeded: number()))
+            case 3: return .double(Double(number()) / 3)
+            case 4: return .string(String(repeating: "aé😀", count: Int(number() % 90)))
+            case 5: return .list((0 ..< number() % 40).map { _ in .double(Double(number())) } + [value(depth + 1)])
+            case 6: return .list((0 ..< number() % 9).map { _ in value(depth + 1) })
+            default: return .record(LoomRecord(pairs: (0 ..< number() % 90).map { ("key \($0)", value(depth + 3)) }))
+            }
+        }
+        for _ in 0 ..< 500 {
+            let sent = value(0)
+            var reader = LoomRustReader(Array(LoomRustPacket(sent).bytes.dropFirst(4)))
+            XCTAssertEqual(reader.value(), sent)
+            XCTAssertTrue(reader.isAtEnd)
+        }
+    }
+
     func testOnlyBranchesWithAScrollAreaAreSearched() {
         let nodes = [Node(kind: .vstack, children: [1, 4]), Node(kind: .conditional, children: [2]), Node(kind: .group, children: [3]), Node(kind: .hscroll, children: [5]),
                      Node(kind: .hstack, children: [5, 5]), Node(kind: .text), Node(kind: .vstack, children: [99])]
