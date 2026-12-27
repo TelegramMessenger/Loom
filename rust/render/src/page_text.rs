@@ -236,6 +236,13 @@ pub struct TextBody {
     pub rows: Vec<[f64; 2]>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFade {
+    pub before: usize,
+    pub progress: f32,
+    pub clips: [Option<Frame>; 2],
+}
+
 pub struct TextOutput<'a> {
     first_line: usize,
     view: Frame,
@@ -257,6 +264,7 @@ pub struct TextOutput<'a> {
     active: Option<&'a field_display::ActiveField>,
     view_of_field: &'a mut FieldView,
     shift: &'a mut f64,
+    fade: &'a mut Option<TextFade>,
 }
 
 fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
@@ -410,6 +418,14 @@ impl TextOutput<'_> {
         *self.shift = shift;
     }
 
+    pub fn fade(&mut self, fade: TextFade) {
+        *self.fade = Some(fade);
+    }
+
+    pub fn take_fade(&mut self) -> Option<TextFade> {
+        self.fade.take()
+    }
+
     pub fn icon(&mut self, icon: IconMark) -> Result<(), Error> {
         if !icon.valid() {
             return Err(Error::Geometry);
@@ -434,6 +450,7 @@ struct Entry {
     quotes: TableRange,
     clip: Option<Frame>,
     shift: f64,
+    fade: Option<TextFade>,
 }
 
 #[derive(Clone, Copy)]
@@ -596,6 +613,7 @@ impl PageText {
                     quotes: empty,
                     clip: None,
                     shift: 0.,
+                    fade: None,
                 });
                 return Ok(());
             }
@@ -614,6 +632,7 @@ impl PageText {
             let quotes = self.quotes.len();
             let mut clip = None;
             let mut shift = 0.;
+            let mut fade = None;
             let natural = s.layout.paint(layer.element).natural;
             let indents_from_right = s.layout.indents_from_right(layer.element);
             let is_field = matches!(
@@ -678,6 +697,7 @@ impl PageText {
                     active: None,
                     view_of_field: &mut self.field,
                     shift: &mut shift,
+                    fade: &mut fade,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
@@ -690,6 +710,7 @@ impl PageText {
                         quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
+                        fade,
                     });
                     return Ok(());
                 }
@@ -720,6 +741,7 @@ impl PageText {
                         quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
+                        fade,
                     });
                     return Ok(());
                 }
@@ -814,6 +836,7 @@ impl PageText {
                             active,
                             view_of_field: &mut self.field,
                             shift: &mut shift,
+                            fade: &mut fade,
                         },
                     )
                 })??;
@@ -829,6 +852,7 @@ impl PageText {
                 quotes: appended(quotes, self.quotes.len())?,
                 clip,
                 shift,
+                fade,
             });
             Ok(())
         })?;
@@ -915,6 +939,7 @@ impl PageText {
                         active: None,
                         view_of_field: &mut FieldView::default(),
                         shift: &mut 0.,
+                        fade: &mut None,
                     })?;
                     let lines = appended(first, self.lines.len())?;
                     last = Some((text, lines, color));
@@ -991,6 +1016,9 @@ impl PageText {
     }
     pub fn shift(&self, layer: &DisplayLayer) -> Result<f64, Error> {
         Ok(self.entry(layer)?.shift)
+    }
+    pub fn fade(&self, layer: &DisplayLayer) -> Result<Option<TextFade>, Error> {
+        Ok(self.entry(layer)?.fade)
     }
     pub fn icons(&self, layer: &DisplayLayer) -> Result<&[IconMark], Error> {
         self.entry(layer)?.icons.slice(&self.icons).ok_or(Error::Index)
