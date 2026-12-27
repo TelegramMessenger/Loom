@@ -2,6 +2,7 @@ import argparse
 import base64
 from collections import Counter
 import itertools
+import json
 import os
 from pathlib import Path
 import random
@@ -51,7 +52,12 @@ def build(out, scratch, tools):
     (out / "main.swift").write_text(code, encoding="utf-8")
     modules = ["LoomCompiler", "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomGame", "LoomSIMD",
                "LoomPortableSIMD", "LoomWireBytes", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"]
-    objects = [p for name in modules for p in (products / (name + suffix + ".build")).glob("*.o")]
+    objects = []
+    for name in modules:
+        folder = products / (name + suffix + ".build")
+        outputs = json.loads((folder / "output-file-map.json").read_text(encoding="utf-8"))
+        objects.extend(p for entry in outputs.values() if "object" in entry
+                       if (p := folder / Path(entry["object"]).name).is_file())
     response = out / "swift.rsp"
     response.write_text("".join(f'"{p.as_posix()}"\n' for p in objects), encoding="utf-8")
     flags = ["-I", crate.parent / "bridge/include", "-L", library, "-lloom_bridge"]

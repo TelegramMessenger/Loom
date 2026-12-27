@@ -34,7 +34,7 @@ fn clipping_limits_and_state_restoration() {
     let saved = p.place().unwrap();
     let mut coverage = Coverage::new(128, 64, [128., 64.]).unwrap();
     let mut args = [[0.; 4]; 8];
-    args[0] = [-24., 32., 64., 0.];
+    args[0] = [-24.5, 32., 64., 0.];
     args[3][0] = 1.;
     assert!(!coverage.add(&mut p, 1, 0., &args[..7]));
     assert!(!coverage.add(&mut p, usize::MAX, 0., &args));
