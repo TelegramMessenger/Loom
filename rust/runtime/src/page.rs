@@ -515,6 +515,10 @@ impl<'doc> Page<'doc> {
         self.display.set_timer_wall(wall);
     }
 
+    pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {
+        self.layout.scroll_to(request);
+    }
+
     pub fn slide_targets(&mut self) -> Vec<(u32, f64)> {
         self.slides.targets(&mut self.layout)
     }
@@ -557,6 +561,13 @@ impl<'doc> Page<'doc> {
         Ok(self.interaction.as_ref().and_then(|state| {
             state.view.spoken_frame(instance, identity, slide, viewport, clipped)
         }))
+    }
+
+    pub fn spoken_chart_step(&mut self, instance: u32, index: usize) -> Result<Option<access::SpokenChartChange>> {
+        if !access::can_adjust_chart(&self.session, instance)? {
+            return Ok(None);
+        }
+        self.layout.spoken_chart_step(&self.session, instance, index)
     }
 
     pub fn spoken_nodes(&mut self, host: &impl AccessHost) -> Result<Vec<AccessNode>> {
@@ -811,6 +822,11 @@ impl<'doc> Page<'doc> {
             .is_some_and(|state| state.view.takes_click(point, paints_background)))
     }
 
+    pub fn reveal_ready(&mut self, name: &str) -> bool {
+        !self.failed && !name.is_empty() && (self.named_instance(name).is_some()
+            || self.layout.matching_row(&mut self.session, name, None).ok().flatten().is_some())
+    }
+
     pub fn named_instance(&self, name: &str) -> Option<u32> {
         let element = self.layout.find(&self.session, name).ok()??;
         self.layout.instance(element)
@@ -982,6 +998,36 @@ impl<'doc> Page<'doc> {
             .interaction
             .as_ref()
             .is_some_and(|state| state.view.has_text_actions()))
+    }
+
+    pub fn has_selectable_text(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.has_selectable_text()))
+    }
+
+    pub fn selectable_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<crate::controls::batch::TextSelectionMode>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.selectable_for_identity(id)))
+    }
+
+    pub fn selectable_text_at(
+        &mut self,
+        point: Point,
+    ) -> Result<Option<crate::controls::batch::SelectableTextTarget>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.view.selectable_text_at(point)))
     }
 
     pub fn text_action_handler(

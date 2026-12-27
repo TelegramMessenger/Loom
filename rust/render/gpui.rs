@@ -163,7 +163,10 @@ impl Presenter {
                 }
                 batch.submit()
             }
-            Input::Runtime(frame) => self.exits.submit(frame, &mut batch, solid_clip),
+            Input::Runtime(frame) => {
+                batch.runtime = Some(frame);
+                self.exits.submit(frame, &mut batch, solid_clip)
+            }
         };
         #[cfg(feature = "capture")]
         {
@@ -301,6 +304,7 @@ struct Batch<'a> {
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
+    exit_media: std::collections::BTreeMap<usize, u64>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
     exit_shadows: std::collections::BTreeMap<usize, f64>,
     lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
@@ -331,6 +335,7 @@ struct Batch<'a> {
     remaining: usize,
     hosted_depth: usize,
     scroll_snap: [f64; 2],
+    exit_space: loom_render::geometry::Affine,
     labels: Vec<resources::ShapedText>,
     clips: [RoundedRect; MAX_GROUP_DEPTH],
     depth: usize,
@@ -344,6 +349,7 @@ impl<'a> Batch<'a> {
             previous: None,
             sources: Vec::new(),
             arrivals: Vec::new(),
+            exit_media: Default::default(),
             exit_drops: Default::default(),
             exit_shadows: Default::default(),
             lenses: Vec::new(),
@@ -372,6 +378,7 @@ impl<'a> Batch<'a> {
             remaining: MAX_COMMANDS * 2,
             hosted_depth: 0,
             scroll_snap: [0.; 2],
+            exit_space: loom_render::geometry::Affine::IDENTITY,
             labels: Vec::new(),
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
             depth: 0,

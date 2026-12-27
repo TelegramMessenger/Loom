@@ -108,9 +108,17 @@ final class RustPageChangeTests: XCTestCase {
             let (view, _) = try makeHostedView("Rect().id(\"trial\")", state: [:], size: CGSize(width: 80, height: 60))
             XCTAssertEqual(view.rustPage?.isLive, true)
             XCTAssertEqual(view.renderPasses, 0)
+            let (tabs, _) = try makeHostedView(Self.fixture("rust-page-sized-tabs"), state: [:], size: CGSize(width: 240, height: 160))
+            XCTAssertEqual(tabs.frame(ofElement: "action")?.width, 60)
+            XCTAssertEqual(tabs.renderPasses, 1)
             let (label, _) = try makeHostedView("Text(\"hello\")", state: [:], size: view.bounds.size)
             XCTAssertEqual(label.rustPage?.isLive, true)
             XCTAssertEqual(label.layoutMeasures, 0)
+            let (rows, _) = try makeHostedView(Self.fixture("rust-page-keyed-buttons"), state: ["rows": .list([])], size: view.bounds.size)
+            rows.publish("rows", .list([.record(["id": .int(7), "body": .string("seven")])]))
+            rows.updateNow(); XCTAssertNil(rows.element(id: "r0")); XCTAssertTrue(rows.rustDeferredLayout)
+            XCTAssertEqual((rows.accessibilityChildren()?.first as? NSAccessibilityElement)?.accessibilityRole(), .button)
+            XCTAssertNotNil(rows.element(id: "r7"))
             label.wakeSwiftLayout()
             XCTAssertGreaterThan(label.layoutMeasures, 0)
             XCTAssertNotNil(view.element(id: "trial")); XCTAssertTrue(view.rustDeferredLayout)
@@ -211,6 +219,48 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testLivePageOwnsLazyRowResourceLifetimes() throws {
+        try withRustUI {
+            let functions = LoomLibraries([LoomLibrary(name: "app", summary: "", functions: [LoomFunction("app.rowData", ["k"], kind: .pure, access: .app, summary: "")])])
+            var active: [Value: LoomLazyRowLifetime] = [:], prepared = Set<LoomLazyRowLifetime>(), retired = Set<LoomLazyRowLifetime>()
+            functions.implement("app.rowData") { args in
+                XCTAssertNotNil(active[args[0]])
+                return .string(args[0].text)
+            }
+            let source = "import app\nstate rows = []\nScrollView { List(spacing: 0) { for r in rows key r { Text(app.rowData(r)).frame(height: 40) }.rowHeight(40) } }"
+            let frame = CGRect(x: 0, y: 0, width: 200, height: 160)
+            var context = LoomUIContext(theme: .light, localize: { $0 }); context.libraries = functions
+            let view = LoomView(document: try LoomCompiler.compile(source, libraries: functions), theme: .light, initialState: ["rows": .list((0..<200).map(Value.int))], frame: frame, native: context, trust: .app, rendersInitially: false)
+            XCTAssertTrue(view.bindLazyRowResources(to: try XCTUnwrap(view.runtime.lazyForEaches.first), prepare: { life, item in
+                XCTAssertEqual(life.key, item); XCTAssertTrue(prepared.insert(life).inserted); active[item] = life
+            }, retire: { life in
+                XCTAssertTrue(retired.insert(life).inserted); if active[life.key] === life { active[life.key] = nil }
+            }))
+            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false; windows.append(window); window.contentView = view; window.orderFrontRegardless()
+            view.updateNow(); flush(view)
+            XCTAssertNotNil(active[.int(0)])
+            let scroll = try XCTUnwrap(view.firstScroll())
+            view.scroll(scroll, toOffset: 4000, animated: false); flush(view)
+            XCTAssertNotNil(active[.int(100)]); XCTAssertNil(active[.int(0)])
+            XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(realizedCount(in: view), 0)
+            XCTAssertFalse(retired.isEmpty); XCTAssertLessThan(active.count, 40)
+        }
+    }
+
+    func testRustOpeningPlacesTheScrollWithoutRunningSwiftLayout() throws {
+        try withTrialLog { url in
+            let (view, _) = try makeHostedView("ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 40).id(\"row\" + str(i)) }.rowHeight(40) } }", state: [:], size: CGSize(width: 200, height: 120))
+            let scroll = try XCTUnwrap(view.firstScroll())
+            XCTAssertEqual(scroll.contentSize.height, 8000)
+            view.scroll(scroll, toOffset: 200, animated: false)
+            flush(view)
+            XCTAssertEqual(view.rustPage?.firstVisibleRow()?.index, 5)
+            XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("\tlayout."))
+            XCTAssertTrue(view.rustDeferredLayout)
+        }
+    }
+
     func testParticlesAndSpoilerDustLeaveSwiftLayoutAsleep() throws {
         try withRustUI {
             let (view, _) = try makeHostedView(Self.fixture("rust-page-particles"), state: [:], size: CGSize(width: 100, height: 100))
@@ -226,11 +276,9 @@ final class RustPageChangeTests: XCTestCase {
         try withRustUI {
             let size = CGSize(width: 300, height: 240)
             LoomRustPage.isOn = false
-            let (reference, first) = try makeHostedView(source, state: state, size: size)
-            defer { first.close() }
+            let (reference, _) = try makeHostedView(source, state: state, size: size)
             LoomRustPage.isOn = true
-            let (page, second) = try makeHostedView(source, state: state, size: size)
-            defer { second.close() }
+            let (page, _) = try makeHostedView(source, state: state, size: size)
             XCTAssertEqual(page.rustPage?.isLive, true)
             XCTAssertTrue(page.rustDeferredLayout)
             try body(reference, page)
@@ -247,12 +295,8 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testButtonAndContextMenuKeepThePageDeferred() throws {
-        let source = """
-        state picked = 0
-        Rect().frame(width: 100, height: 50).onTap { picked = 1 }.onMenu { picked = 2 }.id("button")
-        """
         for menu in [false, true] {
-            try comparePages(source) { reference, page in
+            try comparePages(Self.fixture("rust-page-button-menu")) { reference, page in
                 let frame = reference.rect(of: try XCTUnwrap(reference.element(id: "button"))), point = CGPoint(x: frame.midX, y: frame.midY)
                 for view in [reference, page] {
                     LoomRustPage.isOn = view === page
@@ -331,12 +375,10 @@ final class RustPageChangeTests: XCTestCase {
         try withRustUI {
             let size = CGSize(width: 300, height: 240)
             LoomRustPage.isOn = false
-            let (reference, first) = try makeHostedView(source, state: [:], size: size)
-            defer { first.close() }
+            let (reference, _) = try makeHostedView(source, state: [:], size: size)
             let expected = try XCTUnwrap(reference.frame(ofElement: "child"))
             LoomRustPage.isOn = true
-            let (page, second) = try makeHostedView(source, state: [:], size: size)
-            defer { second.close() }
+            let (page, _) = try makeHostedView(source, state: [:], size: size)
             XCTAssertTrue(page.rustDeferredLayout)
             XCTAssertNil(page.rustPage?.frame(of: "child"))
             XCTAssertEqual(page.frame(ofElement: "child"), expected)
@@ -345,11 +387,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testLivePageAnswersKeyframesFromUpdatedState() throws {
-        let source = """
-        state change = false
-        Text("Flight").keyframes(opacity: [1, change ? 0.2 : 0], duration: 0.3).id("flight")
-        """
-        try comparePages(source) { reference, page in
+        try comparePages(Self.fixture("rust-page-updated-keyframes")) { reference, page in
             for view in [reference, page] {
                 LoomRustPage.isOn = view === page
                 view.runtime.set("change", .bool(true)); view.updateNow(); flush(view)
@@ -467,8 +505,8 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    @available(macOS 26, *)
     func testLiveGlassGroupMatchesSwiftDuringStretchAndMembershipChanges() throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("needs Liquid Glass") }
         func frames(_ rust: Bool) throws -> [[CGRect]] {
             try withRustUI(rust) {
                 var snapshots: [[CGRect]] = []
@@ -668,6 +706,7 @@ final class RustPageChangeTests: XCTestCase {
         try withRustUI {
             let size = CGSize(width: 300, height: 240)
             let (view, _) = try makeHostedView(Self.fixture("rust-page-fields"), state: [:], size: size), (other, _) = try makeHostedView(Self.fixture("rust-page-fields"), state: [:], size: size)
+            XCTAssertEqual(view.renderPasses, 1)
             func update(_ step: String, live: Bool = true, line: UInt = #line) throws {
                 for turn in 1 ... 2 {
                     view.updateNow(); flush(view)
@@ -1088,8 +1127,7 @@ final class RustPageChangeTests: XCTestCase {
 
     func testAClosedSheetStopsItsListAndOpensAtTheTop() throws {
         try inBothDisplays { isRust in
-            let (view, window) = try makeHostedView(Self.covered, state: ["rows": Self.rows], size: CGSize(width: 300, height: 400))
-            defer { window.close() }
+            let (view, _) = try makeHostedView(Self.covered, state: ["rows": Self.rows], size: CGSize(width: 300, height: 400))
             XCTAssertEqual(view.rustPage?.isLive == true, isRust)
             let sheet = try XCTUnwrap(view.element(id: "sheet"))
             view.scroll(sheet, toOffset: 300, animated: false); flush(view)
@@ -1104,8 +1142,7 @@ final class RustPageChangeTests: XCTestCase {
 
     func testTheWheelReachesTheListBehindAClosedSheet() throws {
         try inBothDisplays { isRust in
-            let (view, window) = try makeHostedView(Self.covered, state: ["rows": Self.rows], size: CGSize(width: 300, height: 400))
-            defer { window.close() }
+            let (view, _) = try makeHostedView(Self.covered, state: ["rows": Self.rows], size: CGSize(width: 300, height: 400))
             let back = try XCTUnwrap(view.element(id: "back"))
             try drag(view, by: -10); try sendWheel(view, 0, phase: 4); flush(view)
             XCTAssertEqual(back.scrollPosition, 0, accuracy: 0.01, "rust \(isRust)")
@@ -1117,8 +1154,7 @@ final class RustPageChangeTests: XCTestCase {
 
     func testARemovedCardStopsItsListAndTheOthersKeepTheirPlaces() throws {
         try inBothDisplays { isRust in
-            let (view, window) = try makeHostedView(Self.covered, state: ["rows": Self.rows, "open": .bool(false), "cards": Self.cards(1, 2)], size: CGSize(width: 300, height: 400))
-            defer { window.close() }
+            let (view, _) = try makeHostedView(Self.covered, state: ["rows": Self.rows, "open": .bool(false), "cards": Self.cards(1, 2)], size: CGSize(width: 300, height: 400))
             let first = try XCTUnwrap(view.element(id: "card 1")), second = try XCTUnwrap(view.element(id: "card 2"))
             view.scroll(first, toOffset: 120, animated: false); flush(view)
             XCTAssertTrue(view.layerScrollMotion.startPhysicsGlide(second, velocity: 3000), "rust \(isRust)"); flush(view)
@@ -1137,8 +1173,7 @@ final class RustPageChangeTests: XCTestCase {
     func testAPagerThatLeavesDuringASwipeLetsGoOfTheGesture() throws {
         let source = "state open = true\nstate page = 0\nZStack { Rect().fill(\"#336699\"); if open { Pager(selection: $page) { for i in range(4) { Text(\"page \\(i)\").fillWidth().fillHeight() } }.fillWidth().fillHeight() } }"
         try inBothDisplays { isRust in
-            let (view, window) = try makeHostedView(source, state: [:], size: CGSize(width: 300, height: 400))
-            defer { window.close() }
+            let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 300, height: 400))
             try sendWheel(view, 0, phase: 1)
             for _ in 0 ..< 6 { try sendWheel(view, 0, dx: -20, phase: 2) }
             XCTAssertEqual(view.paging.pager?.rendered, true, "rust \(isRust)")
@@ -1150,8 +1185,7 @@ final class RustPageChangeTests: XCTestCase {
     func testAClosedCoverGivesTheWheelBack() throws {
         let source = "state rows = []\nstate open = true\nZStack(alignment: .topLeading) { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id(\"back\"); if open { ZStack { Text(\"card\") }.fillWidth().fillHeight().swallowsScroll() } }"
         try inBothDisplays { isRust in
-            let (view, window) = try makeHostedView(source, state: ["rows": Self.rows], size: CGSize(width: 300, height: 400))
-            defer { window.close() }
+            let (view, _) = try makeHostedView(source, state: ["rows": Self.rows], size: CGSize(width: 300, height: 400))
             XCTAssertEqual(view.runtime.pageSession != nil, isRust)
             let back = try XCTUnwrap(view.element(id: "back"))
             try drag(view, by: -10); try sendWheel(view, 0, phase: 4); flush(view)

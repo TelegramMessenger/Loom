@@ -190,6 +190,13 @@ fn an_accessibility_adjust_handler_receives_the_direction_before_the_default_ste
             );
         }
         let normal = row(&page, "Plain slider");
+        {
+            use loom_runtime::access::{ControlAction::Slider, control_actions};
+            let snapshot = page.snapshot().unwrap();
+            let slider = snapshot.access[normal.1 as usize].instance;
+            let offered = control_actions(snapshot.session, snapshot.layout, slider).unwrap();
+            assert!(matches!(offered.as_slice(), [Slider(true), Slider(false)]));
+        }
         assert!(adjust(&mut page, &mut host, normal, up));
         assert_eq!(
             page.snapshot().unwrap().session.state()[..4],
@@ -1168,6 +1175,29 @@ fn open_hosted_applies_insets_wallpaper_and_native_loops_in_one_present() {
         one_step.snapshot().unwrap().display.ops,
         two_step.snapshot().unwrap().display.ops
     );
+}
+
+#[test]
+fn rows_move_when_no_table_shows_the_page() {
+    use loom_runtime::{display::Step, model::SlotId, session::Input};
+
+    let hex = include_str!("fixtures/table-rows.txt").trim();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let at = |now| Surface { now, ..surface() };
+    let opened =
+        Page::open_scene_only_with_environment(&data, Trust::App, &[], &[], Default::default(), at(0.), &mut host);
+    let mut page = opened.unwrap();
+    let items = [9, 1, 2, 3].map(Input::Int);
+    page.step(&[Event::Set(SlotId(0), Input::List(&items))], &[], at(1.), &mut host).unwrap();
+    page.step(&[], &[], at(1.5), &mut host).unwrap();
+    let scene = page.snapshot().unwrap().display.drawing().unwrap();
+    let rows = scene.commands.iter().filter_map(|command| match command.step {
+        Step::Fill { shell, .. } => Some(shell.frame.y),
+        _ => None,
+    });
+    let pushed = 20. * loom_motion::Curve::named("easeOut", 1., 0.).progress(0.5);
+    assert_eq!(rows.collect::<Vec<_>>(), [0., pushed, 20. + pushed, 40. + pushed]);
 }
 
 #[test]

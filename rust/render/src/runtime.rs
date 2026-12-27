@@ -49,6 +49,10 @@ pub trait Bindings {
         Ok(shape)
     }
 
+    fn grouped_media(&self) -> &[(u64, crate::hosted_exit::MediaFrame)] {
+        &[]
+    }
+
     fn departing_pictures(&self) -> &[(bool, Picture)] {
         &[]
     }
@@ -93,6 +97,9 @@ pub trait Bindings {
         _rgba: Rgba,
         _align: Align,
     ) -> Result<&[TextLine], Error> {
+        Err(Error::Resource)
+    }
+    fn letters(&self, _instance: u32, _copy: u8) -> Result<crate::page_text::ShownLetters<'_>, Error> {
         Err(Error::Resource)
     }
     fn text_clip(&self, _layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {

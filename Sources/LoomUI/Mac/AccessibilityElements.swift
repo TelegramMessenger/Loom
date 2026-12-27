@@ -123,10 +123,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
 
     override func accessibilityRole() -> NSAccessibility.Role? { scrollArea ? .scrollArea : info?.role.native ?? .unknown }
     override func accessibilityLabel() -> String? {
-        if scrollArea {
-            let explicit = element?.style.accessibilityLabel ?? ""
-            return explicit.isEmpty ? nil : explicit
-        }
+        if scrollArea { return element?.style.accessibilityLabel.isEmpty == false ? element?.style.accessibilityLabel : nil }
         let label = info?.label
         if element?.style.accessibilityRole == "staticTextValue", label?.isEmpty == true { return nil }
         return label
@@ -139,7 +136,10 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     }
     override func accessibilityHelp() -> String? { info?.help }
     override func isAccessibilityEnabled() -> Bool { info?.enabled ?? false }
-    override func isAccessibilitySelected() -> Bool { isCurrentRowProxyModel && (element?.style.accessibilitySelected ?? super.isAccessibilitySelected()) }
+    override func isAccessibilitySelected() -> Bool {
+        if let rustItem { let value = loom_access_rights(rustItem, 0).selected; return value < 0 ? super.isAccessibilitySelected() : value != 0 }
+        return isCurrentRowProxyModel && (element?.style.accessibilitySelected ?? super.isAccessibilitySelected())
+    }
 
     private var mountedRowProxy: Bool? {
         guard isCurrentRowProxyModel else { return false }
@@ -191,17 +191,15 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     }
 
     override func setAccessibilityFocused(_ focused: Bool) {
-        let rowProxy = mountedRowProxy
+        let rowProxy = rustItem == nil ? mountedRowProxy : nil
         guard rowProxy != false else { return }
         super.setAccessibilityFocused(focused)
         guard focused, !isDetachedVisibleRowProxy, let view = view, let element = element else { return }
-        if element.kind == .textField || element.kind.isFieldInput, view.materialize(element) != nil || view.textField(for: element)?.isEnabled == true {
-            view.focus(element)
-            return
-        }
-        if rowProxy == true {
-            if view.isOffscreenAccessibilityRowProxy(element) { view.reveal(element, allScrollAncestors: true) }
-        } else { view.reveal(element) }
+        let rights = rustItem.map { loom_access_rights($0, 0) }
+        if rights?.focus ?? (element.kind == .textField || element.kind.isFieldInput), view.materialize(element) != nil || view.textField(for: element)?.isEnabled == true { return view.focus(element) }
+        if rights?.reveal == false { return }
+        if rowProxy != true { view.reveal(element) }
+        else if view.isOffscreenAccessibilityRowProxy(element) { view.reveal(element, allScrollAncestors: true) }
     }
 
     private var isActionlessGroupRowProxy: Bool {
@@ -211,32 +209,29 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard mountedRowProxy != false, let view = view, let element = element, !view.isBusy(element), isCurrentLink(element) else { return false }
+        guard let view, let element, rustItem != nil || (mountedRowProxy != false && !view.isBusy(element) && isCurrentLink(element)) else { return false }
         if isActionlessGroupRowProxy {
             if isVirtualRowProxy { _ = view.prepareAccessibilityRowAction(element) }
             return false
         }
-        let route = loomRustControls ? loom_access_press(element.style.disabled, textAction != nil, link != nil,
-            view.accessibilityPressAction(for: element) != nil, view.singleLink(element) != nil, element.kind == .textField || element.kind.isFieldInput, element.kind == .toggle) : nil
+        let route: UInt8? = rustItem.map { loom_access_rights($0, 0).press } ?? (loomRustControls ? loom_access_press(element.style.disabled, textAction != nil, link != nil,
+            view.accessibilityPressAction(for: element) != nil, view.singleLink(element) != nil, element.kind == .textField || element.kind.isFieldInput, element.kind == .toggle) : nil)
         if route.map({ $0 == 0 }) ?? (element.style.disabled && (link != nil || view.singleLink(element) != nil)) { return false }
         if let textAction { return view.performAccessibilityTextAction("tap", element: element, index: textAction.index, id: textAction.id) }
         if let link { view.openLink(element, link.target); return true }
         if route.map({ $0 == 3 }) ?? (view.accessibilityPressAction(for: element) != nil) {
             guard !element.style.disabled, view.prepareAccessibilityRowAction(element), !element.style.disabled,
                   let action = view.accessibilityPressAction(for: element) else { return false }
-            view.activate(element, action: action)
-            return true
+            view.activate(element, action: action); return true
         }
         if route.map({ $0 == 4 }) ?? (view.singleLink(element) != nil) {
             guard view.prepareAccessibilityRowAction(element), let target = view.singleLink(element) else { return false }
-            view.openLink(element, target)
-            return true
+            view.openLink(element, target); return true
         }
         if route.map({ $0 == 5 }) ?? (element.kind == .textField || element.kind.isFieldInput), view.materialize(element) != nil || view.textField(for: element) != nil {
-            view.focus(element)
-            return true
+            view.focus(element); return true
         }
-        guard view.isInteractive(element), view.prepareAccessibilityRowAction(element), view.isInteractive(element) else { return false }
+        if rustItem == nil { guard view.isInteractive(element), view.prepareAccessibilityRowAction(element), view.isInteractive(element) else { return false } }
         if route.map({ $0 == 6 }) ?? (element.kind == .toggle) { view.activate(element, flipping: element) }
         else { view.activate(element) }
         return true
@@ -245,22 +240,30 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     override func accessibilityPerformIncrement() -> Bool { adjust(up: true) }
     override func accessibilityPerformDecrement() -> Bool { adjust(up: false) }
 
-    private func adjust(up: Bool) -> Bool {
-        guard let view, let element, !view.isBusy(element) else { return false }
-        let adjusted = link == nil && mountedRowProxy != false && view.adjust(element, up: up)
-        guard adjusted || view.step(element, up: up) else { return false }
+    private func adjust(up: Bool, step: Bool = false) -> Bool {
+        guard let view, let element, rustItem != nil || !view.isBusy(element) else { return false }
+        if let rustItem {
+            let rights = loom_access_rights(rustItem, (up ? 1 : -1) * (step ? 2 : 1))
+            switch rights.adjust {
+            case 1: guard let action = element.style.onAccessibilityAdjust else { return false }; view.runtime.perform(action: action, on: element, arguments: [.bool(up)])
+            case 2: guard rights.changes else { return false }; view.nativeChanged(element, .int(Int(rights.value)))
+            case 3: if rights.changes { view.setSlider(element, rights.value) }
+            default: return false
+            }
+            view.updateNow()
+        } else {
+            let adjusted = link == nil && mountedRowProxy != false && view.adjust(element, up: up)
+            guard adjusted || view.step(element, up: up) else { return false }
+        }
         NSAccessibility.post(element: self, notification: .valueChanged)
         return true
     }
 
     override func accessibilityPerformShowMenu() -> Bool {
         guard mountedRowProxy != false, let view = view, let element = element else { return false }
-        if let textAction {
-            return view.performAccessibilityTextAction("menu", element: element, index: textAction.index, id: textAction.id)
-        }
-        if isActionlessGroupRowProxy {
-            return isVirtualRowProxy ? view.prepareAccessibilityRowAction(element) : !isDetachedVisibleRowProxy
-        }
+        if let rustItem, !loom_access_rights(rustItem, 0).menu { return false }
+        if let textAction { return view.performAccessibilityTextAction("menu", element: element, index: textAction.index, id: textAction.id) }
+        if isActionlessGroupRowProxy { return isVirtualRowProxy ? view.prepareAccessibilityRowAction(element) : !isDetachedVisibleRowProxy }
         return view.openMenuForAccessibility(element)
     }
 
@@ -276,9 +279,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     }
 
     override func responds(to selector: Selector!) -> Bool {
-        if selector == #selector(accessibilityActionNames) || selector == #selector(accessibilityPerformAction(_:)) {
-            return scrollArea || exposesRowProxyActions
-        }
+        if selector == #selector(accessibilityActionNames) || selector == #selector(accessibilityPerformAction(_:)) { return scrollArea || exposesRowProxyActions }
         return super.responds(to: selector)
     }
 
@@ -316,10 +317,20 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
             var target: Element? = e
             if kind == 3 { while let row = target, row.style.onReveal == nil { target = row.parent } }
             let action = kind == 3 ? target?.style.onReveal : e.style.onAccessibilityAction
-            result.append(LoomAccessibilityAction(name: name) { [weak self, weak view, weak e, weak target] in
+            let title = kind == 5 || kind == 6 ? view.localizedAction("VoiceOver.Common." + name, name) : name
+            result.append(LoomAccessibilityAction(name: title) { [weak self, weak view, weak e, weak target] in
                 guard let view, let e, let target, self?.element === e, view.rustPage?.isLive == true, !view.isBusy(e), view.isAttached(target),
                       self?.rustItem?.page == item.page, self?.rustItem?.identity == item.identity,
                       (try? loom_access_commands(item).bytes()) == data else { return false }
+                if kind == 5 || kind == 6 { return self?.adjust(up: kind == 5, step: true) ?? false }
+                if kind == 7 || kind == 8 { view.pickSegment(e, index, changed: kind == 7); return true }
+                if kind == 9 {
+                    guard let data = try? loom_access_chart(item, UInt32(index)).bytes() else { return false }
+                    var answer = LoomRustReader(data), ids: [String] = []
+                    if answer.byte() == 0 { guard let low = answer.double(), let high = answer.double(), low <= high else { return false }; view.runtime.writeChartRange(e, low...high) }
+                    else { while !answer.isAtEnd { guard let id = answer.text() else { return false }; ids.append(id) }; view.runtime.writeChartVisible(e, ids) }
+                    view.updateNow(); return true
+                }
                 if kind <= 2 { return e.reorderableRow.map { view.accessibilityMove($0.row, by: kind == 1 ? -1 : 1) } ?? false }
                 guard let action, !target.style.disabled, !target.style.hidden,
                       kind == 3 ? (Int(target.node) == index && target.style.onReveal == action) : target.style.onAccessibilityAction == action else { return false }
@@ -327,31 +338,25 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
                 return true
             })
         }
-        let charts = view.chartSteps(for: e).map { name, step in
-            LoomAccessibilityAction(name: name) { [weak view, weak e] in guard let view, let e, !view.isBusy(e) else { return false }; return view.performChartStep(step, on: e) }
-        }
-        guard controlsAt <= result.count else { return [] }
-        let controls = view.sliderActions(for: e) + view.segmentActions(for: e)
-        result.insert(contentsOf: view.availableActions(controls, for: e) + charts, at: controlsAt)
-        return result
+        return controlsAt <= result.count ? result : []
     }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         guard mountedRowProxy != false, link == nil, let view = view, let element = element else { return nil }
-        let actions = (rustItem.map { spokenActions($0, view, element) } ?? view.customActions(for: element)).map(\.appKitAction)
-        return actions.isEmpty ? nil : actions
+        let actions = rustItem.map { spokenActions($0, view, element) } ?? view.customActions(for: element)
+        return actions.isEmpty ? nil : actions.map(\.appKitAction)
     }
 
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         guard mountedRowProxy != false, let view = view, let element = element else { return false }
         switch selector {
         case #selector(accessibilityActionNames), #selector(accessibilityPerformAction(_:)): return scrollArea || exposesRowProxyActions
-        case #selector(accessibilityPerformShowMenu): return isActionlessGroupRowProxy || (link == nil && element.menuOwner != nil)
+        case #selector(accessibilityPerformShowMenu): return rustItem.map { loom_access_rights($0, 0).menu } ?? (isActionlessGroupRowProxy || (link == nil && element.menuOwner != nil))
         case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement):
-            return link == nil && view.takesAccessibilityAdjust(element)
+            return rustItem.map { loom_access_rights($0, 0).adjust != 0 } ?? (link == nil && view.takesAccessibilityAdjust(element))
         case #selector(accessibilityPerformPress):
             guard isCurrentLink(element) else { return false }
-            return isActionlessGroupRowProxy || (link == nil ? view.takesAccessibilityPress(element) : !element.style.disabled)
+            return rustItem.map { loom_access_rights($0, 0).press != 0 } ?? (isActionlessGroupRowProxy || (link == nil ? view.takesAccessibilityPress(element) : !element.style.disabled))
         default: return super.isAccessibilitySelectorAllowed(selector)
         }
     }
@@ -511,7 +516,7 @@ extension LoomView {
 
     private func accessibilityChildren(registeringNative registerNative: ((NSView, Element) -> Void)?) -> [Any] {
         guard window != nil else { return [] }
-        if let list = rustPage?.spokenList() { return [list] }
+        if let list = rustPage?.spokenList() { return list }
         if let rows = rustAccessibilityChildren(at: nil) { return rows }
         let groupContext = currentAccessibilityGroupContext
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]

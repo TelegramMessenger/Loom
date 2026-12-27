@@ -1124,10 +1124,13 @@ impl Painter<'_> {
         let t = canvas.t;
         let turns = !even(t)
             && (look.mix.is_none() || !t.straight())
-            && !(uniform(t) && self.turns_exactly(range.clone()));
+            && !(uniform(t) && self.turns_exactly(range.clone()) && !self.holds_exits(range.start));
         if turns {
+            let before = batch.sources.len();
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
-                self.dressed(batch, range.clone(), inner)
+                self.dressed(batch, range.clone(), inner)?;
+                super::exit_groups::preserve(&mut batch.sources[before..]);
+                Ok(())
             };
             if turned(look.origin, None, batch, canvas, &mut body)? {
                 return Ok(());
@@ -1156,13 +1159,24 @@ impl Painter<'_> {
         self.dressed(batch, range, canvas)
     }
 
+    fn holds_exits(&self, first: usize) -> bool {
+        let own = first.checked_sub(1).and_then(|at| self.scene.commands.get(at));
+        own.is_some_and(|own| self.scene.exits.is_open(own.element))
+    }
+
     fn dressed(&mut self, batch: &mut Batch<'_>, range: std::ops::Range<usize>, canvas: Canvas) -> Result<(), Error> {
         let scene = self.scene;
         let own = range.start.checked_sub(1).and_then(|at| scene.commands.get(at)).map(|look| look.element);
-        let Some(own) = own.filter(|&own| scene.exits.is_open(own)) else {
-            return self.inner(batch, range.start, range.end, canvas);
+        let outer = (batch.exit_space, batch.scroll_snap);
+        if let Some([x, y]) = own.and_then(|own| scene.exits.turned(own)) {
+            (batch.exit_space, batch.scroll_snap) = (moved(-x, -y).then(canvas.t), [0.; 2]);
+        }
+        let result = match own.filter(|&own| scene.exits.is_open(own)) {
+            Some(own) => super::exit_groups::clipped(batch, scene, own, range, canvas.alpha, |batch, range| self.walk(batch, range, canvas)),
+            None => self.inner(batch, range.start, range.end, canvas),
         };
-        super::exit_groups::clipped(batch, scene, own, range, canvas.alpha, |batch, range| self.walk(batch, range, canvas))
+        (batch.exit_space, batch.scroll_snap) = outer;
+        result
     }
 
     fn projected(
@@ -2140,7 +2154,16 @@ impl Painter<'_> {
                 Ok(())
             }
             Step::Shader { shell, shader } => self.document_fill(batch, canvas, command.instance, shell, shader),
-            Step::Pattern { .. } | Step::Letters { .. } => Ok(()),
+            Step::Pattern { .. } => Ok(()),
+            Step::Letters { copy, frame, .. } => {
+                if self.between(command.element, frame, canvas) {
+                    let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.letters(batch, command.instance, copy, inner);
+                    if turned([frame.x, frame.y], None, batch, canvas, &mut draw)? {
+                        return Ok(());
+                    }
+                }
+                self.letters(batch, command.instance, copy, canvas)
+            }
             Step::Dust { specks, opacity, .. } => {
                 let specks = specks.slice(&self.scene.specks).ok_or(Error::Index)?;
                 super::desktop_dust::media(batch, specks, canvas.t, canvas.alpha * opacity)
@@ -2179,6 +2202,18 @@ impl Painter<'_> {
             }
         }
         self.draw(batch, &layer, ops, canvas)
+    }
+
+    fn letters(&self, batch: &mut Batch<'_>, instance: u32, copy: u8, canvas: Canvas) -> Result<(), Error> {
+        let shown = self.frame.resources.letters(instance, copy)?;
+        batch.spend(shown.lines.len())?;
+        let t = moved(0., shown.offset).then(canvas.t);
+        let exact = (t != Affine::IDENTITY).then_some(t);
+        if shown.tint.is_none() {
+            return batch.text_lines(shown.lines, exact, canvas.alpha);
+        }
+        let lines: Vec<_> = shown.lines.iter().map(|&line| super::TextLine { tint: shown.tint, ..line }).collect();
+        batch.text_lines(&lines, exact, canvas.alpha)
     }
 
     fn control(
