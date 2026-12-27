@@ -92,6 +92,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-model-poses"
+version = "0.1.0"
+dependencies = [
+ "loom-model-payload",
+ "loom-scene-3d",
+ "loom-terrain-particles",
+]
+
+[[package]]
 name = "loom-motion"
 version = "0.1.0"
 dependencies = [

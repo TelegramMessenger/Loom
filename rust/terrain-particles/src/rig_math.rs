@@ -12,40 +12,89 @@ pub const IDENTITY_MATRIX: Mat4 = [
     [0.0, 0.0, 1.0, 0.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
+const APPLE_SIMD: bool = cfg!(all(target_vendor = "apple", target_arch = "aarch64"));
+
 pub(crate) const SIDE: Vec3 = [1.0, 0.0, 0.0];
 pub(crate) const UP: Vec3 = [0.0, 1.0, 0.0];
 pub(crate) const DOWN: Vec3 = [0.0, -1.0, 0.0];
 pub(crate) const FORWARD: Vec3 = [0.0, 0.0, 1.0];
 
-pub(crate) fn add<const N: usize>(a: [f32; N], b: [f32; N]) -> [f32; N] {
+pub fn add<const N: usize>(a: [f32; N], b: [f32; N]) -> [f32; N] {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
-pub(crate) fn sub<const N: usize>(a: [f32; N], b: [f32; N]) -> [f32; N] {
+pub fn sub<const N: usize>(a: [f32; N], b: [f32; N]) -> [f32; N] {
     std::array::from_fn(|i| a[i] - b[i])
 }
 
-pub(crate) fn scale<const N: usize>(a: [f32; N], k: f32) -> [f32; N] {
+pub fn scale<const N: usize>(a: [f32; N], k: f32) -> [f32; N] {
     a.map(|x| x * k)
 }
 
-fn dot4(a: Quat, b: Quat) -> f32 {
-    ((a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3]
+#[inline]
+pub fn fused(a: f32, b: f32, c: f32) -> f32 {
+    if APPLE_SIMD {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
+    }
 }
 
-pub(crate) fn dot(a: Vec3, b: Vec3) -> f32 {
+const ESTIMATED: std::ops::Range<f32> = f32::MIN_POSITIVE..8.507_059e37;
+
+fn reciprocal(x: f32) -> f32 {
+    if !APPLE_SIMD || !ESTIMATED.contains(&x.abs()) {
+        return 1.0 / x;
+    }
+    let (bits, sign) = (x.abs().to_bits(), x.signum());
+    let scaled = (bits >> 14 & 0x1fe) + 0x201;
+    let estimate = ((1 << 19) / scaled).div_ceil(2);
+    let r = f32::from_bits((253 - (bits >> 23)) << 23 | (estimate & 0xff) << 15) * sign;
+    let r = r * (-x).mul_add(r, 2.0);
+    r * (-x).mul_add(r, 2.0)
+}
+
+fn reciprocal_root(x: f32) -> f32 {
+    if !APPLE_SIMD || !ESTIMATED.contains(&x) {
+        return 1.0 / x.sqrt();
+    }
+    let bits = x.to_bits();
+    let scaled = if bits & 0x80_0000 == 0 {
+        (bits >> 14 & 0x1fc) + 0x202
+    } else {
+        (bits >> 15 & 0xfe) + 0x101
+    };
+    let estimate = (f64::from(1 << 28) / f64::from(scaled)).sqrt().ceil() as u32 / 2;
+    let r = f32::from_bits(((380 - (bits >> 23)) / 2) << 23 | (estimate & 0xff) << 15);
+    let r = r * ((-x).mul_add(r * r, 3.0) / 2.0);
+    r * ((-x).mul_add(r * r, 3.0) / 2.0)
+}
+
+#[inline]
+pub fn dot4(a: Quat, b: Quat) -> f32 {
+    let [x, y, z, w] = std::array::from_fn(|i| a[i] * b[i]);
+    if APPLE_SIMD {
+        (x + z) + (y + w)
+    } else {
+        ((x + y) + z) + w
+    }
+}
+
+#[inline]
+pub fn dot(a: Vec3, b: Vec3) -> f32 {
     (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]
 }
 
-pub(crate) fn cross(a: Vec3, b: Vec3) -> Vec3 {
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
+        fused(a[1], b[2], -(a[2] * b[1])),
+        fused(a[2], b[0], -(a[0] * b[2])),
+        fused(a[0], b[1], -(a[1] * b[0])),
     ]
 }
 
-pub(crate) fn length(v: Vec3) -> f32 {
+#[inline]
+pub fn length(v: Vec3) -> f32 {
     dot(v, v).sqrt()
 }
 
@@ -63,21 +112,41 @@ fn unit(v: Vec3) -> Vec3 {
     v.map(|x| x / len)
 }
 
-pub(crate) fn unit_quat(q: Quat) -> Quat {
-    let len = dot4(q, q).sqrt();
-    q.map(|x| x / len)
+#[inline]
+pub fn unit_quat(q: Quat) -> Quat {
+    let len = dot4(q, q);
+    if !APPLE_SIMD {
+        let len = len.sqrt();
+        q.map(|x| x / len)
+    } else if len == 0.0 {
+        IDENTITY
+    } else {
+        scale(q, reciprocal_root(len))
+    }
 }
 
-pub(crate) fn inverse_quat(q: Quat) -> Quat {
+#[inline]
+pub fn inverse_quat(q: Quat) -> Quat {
     let len = dot4(q, q);
-    [-q[0], -q[1], -q[2], q[3]].map(|x| x / len)
+    let conjugate = [-q[0], -q[1], -q[2], q[3]];
+    if APPLE_SIMD {
+        scale(conjugate, reciprocal(len))
+    } else {
+        conjugate.map(|x| x / len)
+    }
 }
 
 fn xyz([x, y, z, _]: Quat) -> Vec3 {
     [x, y, z]
 }
 
-pub(crate) fn mul_quat(a: Quat, b: Quat) -> Quat {
+#[inline]
+pub fn mul_quat(a: Quat, b: Quat) -> Quat {
+    if APPLE_SIMD {
+        let [x, y, z, w] = b;
+        let rows = [[w, z, -y, x], [-z, w, x, y], [y, -x, w, z], [-x, -y, -z, w]];
+        return rows.map(|r| fused(a[0], r[0], a[1] * r[1]) + fused(a[2], r[2], a[3] * r[3]));
+    }
     let a_imag = xyz(a);
     let b_imag = xyz(b);
     let [x, y, z] = add(
@@ -132,7 +201,8 @@ pub fn from_to(a: Vec3, b: Vec3) -> Quat {
     }
 }
 
-pub(crate) fn slerp(from: Quat, to: Quat, t: f32) -> Quat {
+#[inline]
+pub fn slerp(from: Quat, to: Quat, t: f32) -> Quat {
     fn sinc(x: f32) -> f32 {
         if x == 0.0 { 1.0 } else { x.sin() / x }
     }
@@ -145,10 +215,12 @@ pub(crate) fn slerp(from: Quat, to: Quat, t: f32) -> Quat {
     let diff = sub(from, to);
     let sum = add(from, to);
     let angle = 2.0 * dot4(diff, diff).sqrt().atan2(dot4(sum, sum).sqrt());
-    let k = 1.0 / sinc(angle);
+    let k = reciprocal(sinc(angle));
     let from_weight = sinc((1.0 - t) * angle) * k * (1.0 - t);
     let to_weight = sinc(t * angle) * k * t;
-    unit_quat(add(scale(from, from_weight), scale(to, to_weight)))
+    unit_quat(std::array::from_fn(|i| {
+        fused(from_weight, from[i], to_weight * to[i])
+    }))
 }
 
 pub fn limited(q: Quat, max_angle: f32) -> Quat {
@@ -179,10 +251,33 @@ pub fn approach(dt: f32, rate: f32) -> f32 {
     }
 }
 
+#[inline]
 pub fn compose(translation: Vec3, [x, y, z, w]: Quat, [sx, sy, sz]: Vec3) -> Mat4 {
     let (xx, yy, zz) = (x * x, y * y, z * z);
     let (xy, xz, yz) = (x * y, x * z, y * z);
     let (xw, yw, zw) = (x * w, y * w, z * w);
+    if APPLE_SIMD {
+        let sum = |a, b, c, d| 2.0 * fused(a, b, c * d);
+        let diagonal = |a: f32, b: f32, c: f32| fused(w, w, fused(-c, c, fused(a, a, -(b * b))));
+        let last = fused(-y, y, fused(-x, x, fused(z, z, w * w)));
+        let middle = fused(-x, x, fused(w, w, fused(y, y, -(z * z))));
+        return [
+            [
+                diagonal(x, y, z) * sx,
+                sum(x, y, z, w) * sx,
+                sum(x, z, -y, w) * sx,
+                0.0,
+            ],
+            [
+                sum(x, y, -z, w) * sy,
+                middle * sy,
+                sum(y, z, x, w) * sy,
+                0.0,
+            ],
+            [sum(z, x, y, w) * sz, sum(y, z, -x, w) * sz, last * sz, 0.0],
+            [translation[0], translation[1], translation[2], 1.0],
+        ];
+    }
     [
         [
             (1.0 - 2.0 * (yy + zz)) * sx,
@@ -206,13 +301,18 @@ pub fn compose(translation: Vec3, [x, y, z, w]: Quat, [sx, sy, sz]: Vec3) -> Mat
     ]
 }
 
-fn transform(m: Mat4, [x, y, z, w]: Quat) -> Quat {
-    add(
-        add(add(scale(m[0], x), scale(m[1], y)), scale(m[2], z)),
-        scale(m[3], w),
-    )
+#[inline]
+pub fn transform(m: Mat4, [x, y, z, w]: Quat) -> Quat {
+    std::array::from_fn(|i| {
+        fused(
+            m[3][i],
+            w,
+            fused(m[2][i], z, fused(m[1][i], y, m[0][i] * x)),
+        )
+    })
 }
 
+#[inline]
 pub fn multiply(left: Mat4, right: Mat4) -> Mat4 {
     right.map(|column| transform(left, column))
 }

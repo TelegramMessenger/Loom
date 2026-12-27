@@ -96,10 +96,28 @@ impl Bounds {
             hi: add(c, d),
         }
     }
-    fn union(self, b: Self) -> Self {
+    pub fn union(self, b: Self) -> Self {
+        let minimum = |a: f32, b: f32| {
+            if cfg!(target_vendor = "apple") {
+                a.min(b)
+            } else if b < a {
+                b
+            } else {
+                a
+            }
+        };
+        let maximum = |a: f32, b: f32| {
+            if cfg!(target_vendor = "apple") {
+                a.max(b)
+            } else if b >= a {
+                b
+            } else {
+                a
+            }
+        };
         Self {
-            lo: std::array::from_fn(|i| self.lo[i].min(b.lo[i])),
-            hi: std::array::from_fn(|i| self.hi[i].max(b.hi[i])),
+            lo: std::array::from_fn(|i| minimum(self.lo[i], b.lo[i])),
+            hi: std::array::from_fn(|i| maximum(self.hi[i], b.hi[i])),
         }
     }
     pub fn visible(self, planes: &[V4], margin: f32) -> bool {

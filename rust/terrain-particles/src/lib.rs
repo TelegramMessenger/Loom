@@ -6,6 +6,7 @@ pub mod primitives;
 pub mod rig;
 pub mod rig_math;
 pub mod rules;
+pub mod skeleton;
 pub mod terrain;
 pub mod tiles;
 

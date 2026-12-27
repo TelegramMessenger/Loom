@@ -1,0 +1,11 @@
+[package]
+name = "loom-model-poses"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[dependencies]
+loom-model-payload = { path = "../model-payload" }
+loom-terrain-particles = { path = "../terrain-particles" }
+loom-scene-3d = { path = "../scene-3d" }

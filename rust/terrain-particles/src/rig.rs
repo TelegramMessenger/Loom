@@ -1,5 +1,6 @@
 use crate::Error;
 use crate::rig_math::*;
+use crate::skeleton::Skeleton;
 use std::ops::Range;
 
 const SPRING_STEP: f32 = 1.0 / 120.0;
@@ -47,82 +48,42 @@ fn finite<const N: usize>(values: [f32; N]) -> bool {
 }
 
 struct Pose {
-    parent: Vec<Option<usize>>,
-    order: Vec<usize>,
-    subtrees: Vec<Range<usize>>,
+    skeleton: Skeleton,
     local: Vec<LocalPose>,
     global: Vec<Mat4>,
 }
 
 impl Pose {
     fn new(parent: &[Option<usize>], bind: &[LocalPose]) -> Result<Self, Error> {
-        let count = parent.len();
-        if bind.len() != count || !bind.iter().all(|joint| joint.valid()) {
-            return Err(Error::InvalidData);
-        }
-        let mut first_child = vec![None; count];
-        let mut next_sibling = vec![None; count];
-        for (i, &p) in parent.iter().enumerate().rev() {
-            if let Some(p) = p {
-                let first = first_child.get_mut(p).ok_or(Error::InvalidData)?;
-                next_sibling[i] = first.replace(i);
-            }
-        }
-        let mut order = Vec::with_capacity(count);
-        let mut subtrees = vec![0..0; count];
-        let mut path = Vec::new();
-        for (root, p) in parent.iter().enumerate() {
-            if p.is_some() {
-                continue;
-            }
-            let mut visit = Some(root);
-            while let Some(j) = visit {
-                subtrees[j].start = order.len();
-                order.push(j);
-                path.push(j);
-                visit = first_child[j];
-                while visit.is_none() {
-                    let Some(done) = path.pop() else { break };
-                    subtrees[done].end = order.len();
-                    visit = next_sibling[done];
-                }
-            }
-        }
-        if order.len() != count {
+        if bind.len() != parent.len() || !bind.iter().all(|joint| joint.valid()) {
             return Err(Error::InvalidData);
         }
         let mut pose = Self {
-            parent: parent.to_vec(),
-            order,
-            subtrees,
+            skeleton: Skeleton::new(parent)?,
             local: bind.to_vec(),
-            global: vec![IDENTITY_MATRIX; count],
+            global: vec![IDENTITY_MATRIX; parent.len()],
         };
-        pose.compose(0..count);
+        pose.compose(0..parent.len());
         Ok(pose)
     }
 
     fn compose_joint(&mut self, joint: usize) {
-        let local = self.local[joint];
-        let matrix = compose(local.translation, local.rotation, local.scale);
-        self.global[joint] = match self.parent[joint] {
-            Some(p) => multiply(self.global[p], matrix),
-            None => matrix,
-        };
+        self.skeleton
+            .compose_joint(joint, &self.local, &mut self.global);
     }
 
     fn compose(&mut self, range: Range<usize>) {
-        for i in range {
-            self.compose_joint(self.order[i]);
-        }
+        self.skeleton.compose(range, &self.local, &mut self.global);
     }
 
     fn compose_subtree(&mut self, joint: usize) {
-        self.compose(self.subtrees[joint].clone());
+        self.compose(self.skeleton.subtree(joint));
     }
 
     fn parent_rotation(&self, joint: usize) -> Quat {
-        self.parent[joint].map_or(IDENTITY, |p| rotation(self.global[p]))
+        self.skeleton
+            .parent(joint)
+            .map_or(IDENTITY, |p| rotation(self.global[p]))
     }
 
     fn set_global_rotation(&mut self, joint: usize, q: Quat, parent: Quat) {
@@ -139,7 +100,7 @@ impl Pose {
     }
 
     fn translate_global(&mut self, joint: usize, delta: Vec3) {
-        let local = match self.parent[joint] {
+        let local = match self.skeleton.parent(joint) {
             Some(p) => match inverse(self.global[p]) {
                 Some(inverse) => direction(inverse, delta),
                 None => return,

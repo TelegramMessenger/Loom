@@ -1,5 +1,7 @@
 use super::*;
 use loom_model_payload::{Error, Limits as PayloadLimits, Model};
+use loom_terrain_particles::skeleton::Skeleton;
+use std::collections::HashMap;
 pub trait ModelPoses {
     fn evaluate(&mut self, dt: f32, models: &[(Id, u32)], changes: &mut Vec<(Id, Bounds)>);
 }
@@ -12,7 +14,8 @@ pub struct ModelAsset<'a> {
     pub joint_names: Vec<&'a str>,
     pub materials: Vec<ModelMaterial<'a>>,
     pub textures: Vec<(usize, usize, &'a [u8])>,
-    skeleton: Skeleton<'a>,
+    skeleton: Skeleton,
+    by_name: HashMap<std::borrow::Cow<'a, str>, usize>,
     pub meshes: Vec<Submesh<'a>>,
     pub bounds: Option<Bounds>,
     pub triangles: usize,
@@ -48,6 +51,14 @@ fn tuples<const N: usize>(mut words: impl ExactSizeIterator<Item = f32>) -> Vec<
 }
 impl<'a> ModelAsset<'a> {
     pub fn prepare(payload: &Model<'a>, trust: Trust) -> Result<Self, Error> {
+        Self::prepare_with_bounds(payload, trust, |_, _, p| Bounds { lo: p, hi: p })
+    }
+
+    pub fn prepare_with_bounds(
+        payload: &Model<'a>,
+        trust: Trust,
+        vertex_bounds: impl Fn(usize, usize, V) -> Bounds,
+    ) -> Result<Self, Error> {
         let limits = trust.payload_limits();
         if payload.meshes().len() > limits.meshes
             || payload.materials().len() > limits.materials
@@ -72,7 +83,20 @@ impl<'a> ModelAsset<'a> {
             .iter()
             .map(ModelMaterial::from)
             .collect();
-        let skeleton = Skeleton::new(payload.joints());
+        let mut by_name = HashMap::new();
+        let mut parents = Vec::with_capacity(payload.joints().len());
+        for (i, joint) in payload.joints().iter().enumerate() {
+            by_name
+                .entry(loom_model_payload::clip_key(joint.name))
+                .or_insert(i);
+            if let Some(key) = leaf(joint.name).filter(|&key| key != joint.name) {
+                by_name
+                    .entry(loom_model_payload::clip_key(key))
+                    .or_insert(i);
+            }
+            parents.push(usize::try_from(joint.parent).ok());
+        }
+        let skeleton = Skeleton::new(&parents).map_err(|_| Error::Malformed)?;
         let mut clip_names = payload.clips().iter().map(|c| c.name).collect::<Vec<_>>();
         let joint_clips: std::collections::HashSet<_> = clip_names.iter().copied().collect();
         clip_names.extend(
@@ -86,6 +110,7 @@ impl<'a> ModelAsset<'a> {
             clip_names,
             joint_names: payload.joints().iter().map(|j| j.name).collect(),
             skeleton,
+            by_name,
             textures,
             materials,
             meshes: vec![],
@@ -93,40 +118,47 @@ impl<'a> ModelAsset<'a> {
             triangles: 0,
         };
         let mut vertices = 0;
-        for m in payload.meshes() {
+        for (mesh_index, m) in payload.meshes().iter().enumerate() {
             vertices += m.positions.floats().len() / 3;
             out.triangles += m.indices.integers().len() / 3;
             if vertices > limits.vertices || out.triangles > limits.triangles {
                 return Err(Error::LimitExceeded);
             }
-            let mut sub = Submesh::new(
+            let bounds = |i, p| vertex_bounds(mesh_index, i, p);
+            let mut cards = m.cards.floats();
+            let has_cards = cards.len() == m.positions.floats().len() / 3 * 2
+                && m.cards.floats().any(|x| x != 0.);
+            let mut packed = Vec::new();
+            let mut sub = Submesh::with_bounds(
                 tuples(m.positions.floats()),
                 tuples(m.normals.floats()),
                 m.indices.integers().collect(),
                 trust,
+                |i, p| {
+                    let b = bounds(i, p);
+                    if !has_cards {
+                        return b;
+                    }
+                    let [x, y] = std::array::from_fn(|_| cards.next().unwrap_or_default());
+                    let [u, v] = [x, y]
+                        .map(|v| (v * 1024.).round().clamp(-32767., 32767.) as i16 as u16 as u32);
+                    packed.push(u | (v << 16));
+                    let side = [x.abs().max(y.abs()); 3];
+                    b.union(Bounds {
+                        lo: super::sub(b.lo, side),
+                        hi: add(b.hi, side),
+                    })
+                },
             )?;
+            sub.cards = packed;
             sub.material = m.material;
             sub.name = m.name;
             sub.colors = m.colors;
             sub.uv = tuples(m.texcoords.floats());
             sub.joints = m.joint_indices;
             sub.weights = tuples(m.joint_weights.floats());
-            let mut cards = m.cards.floats();
-            if cards.len() == sub.positions.len() * 2 && m.cards.floats().any(|x| x != 0.) {
-                for &p in &sub.positions {
-                    let [x, y] = std::array::from_fn(|_| cards.next().unwrap_or_default());
-                    let [a, b] = [x, y]
-                        .map(|v| (v * 1024.).round().clamp(-32767., 32767.) as i16 as u16 as u32);
-                    sub.cards.push(a | (b << 16));
-                    let side = [x.abs().max(y.abs()); 3];
-                    sub.bounds = sub.bounds.union(Bounds {
-                        lo: super::sub(p, side),
-                        hi: add(p, side),
-                    });
-                }
-            }
             out.bounds = Some(out.bounds.map_or(sub.bounds, |b| b.union(sub.bounds)));
-            sub.sort(&out.skeleton.rank);
+            sub.sort(&out.skeleton, bounds);
             out.meshes.push(sub)
         }
         Ok(out)
@@ -135,9 +167,22 @@ impl<'a> ModelAsset<'a> {
 impl Submesh<'_> {
     pub fn new(
         positions: Vec<V>,
+        normals: Vec<V>,
+        indices: Vec<u32>,
+        trust: Trust,
+    ) -> Result<Self, Error> {
+        Self::with_bounds(positions, normals, indices, trust, |_, p| Bounds {
+            lo: p,
+            hi: p,
+        })
+    }
+
+    fn with_bounds(
+        positions: Vec<V>,
         mut normals: Vec<V>,
         indices: Vec<u32>,
         trust: Trust,
+        mut vertex_bounds: impl FnMut(usize, V) -> Bounds,
     ) -> Result<Self, Error> {
         let n = positions.len();
         let limits = trust.payload_limits();
@@ -159,11 +204,11 @@ impl Submesh<'_> {
             lo: [f32::MAX; 3],
             hi: [-f32::MAX; 3],
         };
-        for &p in &positions {
+        for (i, &p) in positions.iter().enumerate() {
             if !p.into_iter().all(f32::is_finite) {
                 return Err(Error::Malformed);
             }
-            bounds = bounds.union(Bounds { lo: p, hi: p })
+            bounds = bounds.union(vertex_bounds(i, p))
         }
         if n == 0 {
             bounds = Bounds {
@@ -334,64 +379,8 @@ impl<'a> From<&loom_model_payload::Material<'a>> for ModelMaterial<'a> {
         }
     }
 }
-struct Skeleton<'a> {
-    by_name: std::collections::HashMap<&'a str, usize>,
-    order: Vec<usize>,
-    rank: Vec<usize>,
-    sizes: Vec<usize>,
-}
 fn leaf(name: &str) -> Option<&str> {
     name.rsplit('/').find(|s| !s.is_empty())
-}
-impl<'a> Skeleton<'a> {
-    fn new(joints: &[loom_model_payload::Joint<'a>]) -> Self {
-        let n = joints.len();
-        let mut by_name = std::collections::HashMap::new();
-        let mut children = vec![vec![]; n];
-        let mut roots = vec![];
-        for (i, j) in joints.iter().enumerate() {
-            by_name.entry(j.name).or_insert(i);
-            if let Some(key) = leaf(j.name) {
-                by_name.entry(key).or_insert(i);
-            }
-            let p = j.parent as usize;
-            if p < n && p != i {
-                children[p].push(i)
-            } else {
-                roots.push(i)
-            }
-        }
-        let mut sizes = vec![1; n];
-        let mut order = Vec::with_capacity(n);
-        let mut rank = vec![n; n];
-        roots.reverse();
-        while let Some(i) = roots.pop() {
-            if rank[i] != n {
-                continue;
-            }
-            rank[i] = order.len();
-            order.push(i);
-            roots.extend(children[i].iter().rev().copied())
-        }
-        for &i in order.iter().rev() {
-            let p = joints[i].parent as usize;
-            if p < n && p != i {
-                sizes[p] += sizes[i]
-            }
-        }
-        for (i, r) in rank.iter_mut().enumerate() {
-            if *r == n {
-                *r = order.len();
-                order.push(i)
-            }
-        }
-        Self {
-            by_name,
-            order,
-            rank,
-            sizes,
-        }
-    }
 }
 pub struct Part {
     pub joint: usize,
@@ -400,17 +389,31 @@ pub struct Part {
     pub bounds: Bounds,
 }
 impl ModelAsset<'_> {
-    pub fn subtree(&self, joint: usize) -> Option<&[usize]> {
-        let first = *self.skeleton.rank.get(joint)?;
-        self.skeleton
-            .order
-            .get(first..first + self.skeleton.sizes[joint])
+    pub fn skeleton(&self) -> &Skeleton {
+        &self.skeleton
     }
+
+    pub fn subtree(&self, joint: usize) -> Option<&[usize]> {
+        let order = self.skeleton.order();
+        order.get(joint)?;
+        Some(&order[self.skeleton.subtree(joint)])
+    }
+
+    pub fn joint(&self, name: &str) -> Option<usize> {
+        let lookup = |s: &str| {
+            self.by_name
+                .get(loom_model_payload::clip_key(s).as_ref())
+                .copied()
+        };
+        lookup(name).or_else(|| lookup(leaf(name)?))
+    }
+
     pub fn part(&self, name: &str) -> Option<Part> {
-        let s = &self.skeleton;
-        let &joint = s.by_name.get(name).or_else(|| s.by_name.get(leaf(name)?))?;
-        let first = s.rank[joint];
-        let last = first + s.sizes[joint];
+        let joint = self.joint(name)?;
+        let std::ops::Range {
+            start: first,
+            end: last,
+        } = self.skeleton.subtree(joint);
         let mut pieces = vec![];
         let mut triangles = 0;
         let mut bounds: Option<Bounds> = None;
@@ -440,8 +443,12 @@ impl ModelAsset<'_> {
     }
 }
 impl Submesh<'_> {
-    fn sort(&mut self, ranks: &[usize]) {
-        let n = ranks.len();
+    pub fn rank_bounds(&self) -> &[Option<Bounds>] {
+        &self.parts
+    }
+
+    fn sort(&mut self, skeleton: &Skeleton, bounds: impl Fn(usize, V) -> Bounds) {
+        let n = skeleton.order().len();
         if n == 0
             || self.indices.is_empty()
             || self.weights.len() != self.positions.len()
@@ -457,12 +464,12 @@ impl Submesh<'_> {
             let w = self.weights[i];
             let k = (1..4).fold(0, |k, j| if w[j] > w[k] { j } else { k });
             let joint = u16::from_le_bytes(self.joints[i * 4 + k]) as usize;
-            let r = ranks.get(joint).copied().unwrap_or(n - 1);
+            let r = skeleton.subtree(joint).start;
             groups.push(r);
             self.offsets[r + 1] += 3;
             for &idx in tri {
                 let p = self.positions[idx as usize];
-                let b = Bounds { lo: p, hi: p };
+                let b = bounds(idx as usize, p);
                 self.parts[r] = Some(self.parts[r].map_or(b, |x| x.union(b)));
             }
         }

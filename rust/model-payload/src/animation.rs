@@ -34,10 +34,10 @@ pub struct Clip<'a> {
 }
 
 #[cfg(target_vendor = "apple")]
-pub(super) use loom_strings::canonical as clip_key;
+pub use loom_strings::canonical as clip_key;
 
 #[cfg(not(target_vendor = "apple"))]
-pub(super) fn clip_key(name: &str) -> std::borrow::Cow<'_, str> {
+pub fn clip_key(name: &str) -> std::borrow::Cow<'_, str> {
     use loom_strings::canonical;
     use std::borrow::Cow;
 

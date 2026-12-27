@@ -10,7 +10,7 @@ pub enum Error {
 mod animation;
 mod morph;
 mod surface;
-pub use animation::{Clip, Event, Joint, Track};
+pub use animation::{Clip, Event, Joint, Track, clip_key};
 pub use morph::{MorphClip, MorphTrack, Target};
 pub use surface::Surface;
 
@@ -133,6 +133,9 @@ impl<'a> Words<'a> {
     }
     pub fn floats(self) -> impl ExactSizeIterator<Item = f32> + 'a {
         self.integers().map(f32::from_bits)
+    }
+    pub fn rows<const N: usize>(self) -> &'a [[[u8; 4]; N]] {
+        self.0.as_chunks().0
     }
     fn finite(self) -> bool {
         self.integers().map(|n| n & 0x7fff_ffff).max().unwrap_or(0) < f32::INFINITY.to_bits()
