@@ -309,8 +309,8 @@ fn hold_unseen(
     draw: &mut impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let marks = || stage(|s| (s.frame.items.len(), s.frame.stops.len()));
-    let ((start, stops), held) = (marks(), batch.sources.len());
-    let (lenses, joined) = (batch.lenses.len(), batch.joined.len());
+    let ((start, colors), held) = (marks(), batch.sources.len());
+    let (lenses, joined, stops) = (batch.lenses.len(), batch.joined.len(), batch.stops.len());
     let (waves, arrivals, whole) = (batch.waves.len(), batch.arrivals.len(), source.start..source.end);
     draw(batch, source.start + 1..source.end)?;
     let items = start..marks().0;
@@ -323,6 +323,7 @@ fn hold_unseen(
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
         id: source.id,
+        stops: batch.stops.split_off(stops).into_iter().map(|(_, area, reach)| (area, reach)).collect(),
         scales: Vec::new(),
         fades: source.fades.iter().take(1).map(|(_, track)| (items.clone(), track.clone())).collect(),
         colors: source.colors.iter().filter(|(span, _)| *span == whole).map(|(_, track)| (items.clone(), track.clone())).collect(),
@@ -338,7 +339,7 @@ fn hold_unseen(
     });
     stage(|s| {
         s.frame.items.truncate(start);
-        s.frame.stops.truncate(stops);
+        s.frame.stops.truncate(colors);
         s.layers.forget(start);
     });
     Ok(())
