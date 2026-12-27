@@ -31,7 +31,7 @@ final class SpellingReader {
 
     func each(_ word: [UInt16], _ range: Range<Int>, hash: SpellingHash? = nil, _ search: inout some SpellingSearch) {
         var left = left
-        _ = dictionary.each(word, range, hash: hash, &left, &search)
+        _ = dictionary.each(word, range, hash: hash ?? SpellingHash(word, range), &left, &search)
         self.left = left
     }
 

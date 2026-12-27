@@ -191,14 +191,12 @@ struct SpellingRules: Sendable {
 
     private mutating func addAffix(_ bytes: [UInt8], _ fields: [Range<Int>], _ table: Table, _ strip: inout [UInt16], _ add: inout [UInt16], to list: inout SpellingAffixList) {
         let slash = Self.slash(bytes, fields[3]), text = fields[3].lowerBound ..< (slash ?? fields[3].upperBound)
-        read(bytes, Self.isZero(bytes, fields[2]) ? 0 ..< 0 : fields[2], into: &strip)
-        read(bytes, Self.isZero(bytes, text) ? 0 ..< 0 : text, into: &add)
+        read(bytes, bytes[fields[2]].elementsEqual([0x30]) ? 0 ..< 0 : fields[2], into: &strip)
+        read(bytes, bytes[text].elementsEqual([0x30]) ? 0 ..< 0 : text, into: &add)
         guard add.count <= SpellingAffixTree.longest, strip.count <= SpellingAffixTree.longest else { return }
         let condition = fields.count > 4 && bytes[fields[4].lowerBound] != 0x23 ? bytes[fields[4]] : [], next = sets.set(bytes, slash.map { $0 + 1 ..< fields[3].upperBound } ?? 0 ..< 0)
         list.append(flag: table.flag, crosses: table.crosses, strip: strip, add: add, next: next, condition: condition, encoding)
     }
-
-    private static func isZero(_ bytes: [UInt8], _ field: Range<Int>) -> Bool { field.count == 1 && bytes[field.lowerBound] == 0x30 }
 
     private struct Table {
         let name: [UInt8]

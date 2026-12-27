@@ -62,13 +62,14 @@ extension SpellingReader {
                 if isOpen || allows(word, earlier + [part]) && !splitsWord(word, earlier, part) { return true }
             }
         }
-        let last = min(word.count, word.count + (dictionary.rules.simplifiesTriple ? 1 : 0) - dictionary.rules.compoundLeast)
-        for end in stride(from: start + dictionary.rules.compoundLeast, through: last, by: 1) {
+        var end = start + dictionary.rules.compoundLeast
+        while end + dictionary.rules.compoundLeast <= word.count + (dictionary.rules.simplifiesTriple ? 1 : 0), end <= word.count {
             for part in parts(word, start, end, earlier.isEmpty ? isOpen ? .opening : .first : .middle, &known) where earlier.last.map({ meets(word, $0, part) }) ?? true {
                 if end < word.count, joined(word, from: end, after: earlier + [part], capital: capital, &known) { return true }
                 if dictionary.rules.simplifiesTriple, end - start > 1, word[end - 1] == word[end - 2], end - 1 > start, joined(word, from: end - 1, after: earlier + [part], capital: capital, &known) { return true }
                 if isTired { return false }
             }
+            end += 1
         }
         return false
     }
@@ -124,7 +125,8 @@ extension SpellingReader {
 
     private func follows(_ word: [UInt16], _ pattern: [SpellingRules.Step], from start: Int, part: Int, states: UInt64) -> Bool {
         guard spend(4), part < Self.mostParts else { return false }
-        for end in stride(from: start + dictionary.rules.compoundLeast, through: word.count, by: 1) {
+        var end = start + dictionary.rules.compoundLeast
+        while end <= word.count {
             var search = StepSearch(dictionary: dictionary, pattern: pattern, states: states, isLast: end == word.count)
             each(word, start ..< end, &search)
             if search.next != 0 {
@@ -132,6 +134,7 @@ extension SpellingReader {
                 if end == word.count { return start > 0 && next & 1 << UInt64(pattern.count) != 0 }
                 if follows(word, pattern, from: end, part: part + 1, states: next) { return true }
             }
+            end += 1
         }
         return false
     }

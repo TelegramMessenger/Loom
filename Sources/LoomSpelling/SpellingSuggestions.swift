@@ -220,7 +220,6 @@ final class SpellingSuggester {
         }
         var inserted = [UInt16](repeating: 0, count: count + 1)
         for letter in letters {
-            guard left > 0 else { break }
             for i in 0 ..< count { inserted[i] = word[i] }
             inserted[count] = letter
             let letterTerm = UInt64(letter) &+ 1
@@ -241,7 +240,6 @@ final class SpellingSuggester {
             }
         }
         for letter in letters {
-            guard left > 0 else { break }
             for at in (0 ..< count).reversed() where word[at] != letter && left > 0 {
                 probe[at] = letter
                 let h = prefix[count] &+ (UInt64(letter) &- UInt64(word[at])) &* pow[count - at]
@@ -255,7 +253,9 @@ final class SpellingSuggester {
         guard rules.splits, !joins, count > 2, found.isEmpty else { return }
         for at in 1 ..< count {
             let head = Array(word[..<at]), tail = Array(word[at...])
-            guard min(head.count, tail.count) > 1 || count < 5, suits(head), suits(tail) else { continue }
+            guard min(head.count, tail.count) > 1 || count < 5,
+                  suits(head),
+                  suits(tail) else { continue }
             offer(pair: head + [0x20] + tail)
         }
     }
