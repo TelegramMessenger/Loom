@@ -1459,20 +1459,25 @@ fn edit<I: Number, O: Number>(
     length: usize,
     work: impl FnOnce(&[I], &mut [O]) -> bool,
 ) -> u32 {
-    guard(FAILED, || {
-        if length == 0 || overlaps(input, count, output, length) {
-            return REFUSED;
-        }
-        lend(input, count, |input| {
-            let Some(input) = input else { return REFUSED };
-            lend_written(output, length, |out| {
-                if out.is_some_and(|out| work(input, out)) {
-                    DONE
-                } else {
-                    REFUSED
-                }
-            })
-        })
+    edit_from_two(
+        (input, count),
+        (no_input(), 0),
+        (output, length),
+        |input, _, out| work(input, out),
+    )
+}
+
+fn edit_from_two<I: Number, J: Number, O: Number>(
+    first: (*const I, usize),
+    second: (*const J, usize),
+    output: (*mut O, usize),
+    work: impl FnOnce(&[I], &[J], &mut [O]) -> bool,
+) -> u32 {
+    if output.1 == 0 {
+        return REFUSED;
+    }
+    change(first, second, (no_input(), 0), output, |a, b, _, out| {
+        work(a, b, out)
     })
 }
 
@@ -1550,7 +1555,7 @@ extern "C" fn loom_shader_records(
         if count > 33 || length > 20 * 16384 || floats > 4 * shader::MAX_PIXELS {
             return REFUSED;
         }
-        fill_from_two(
+        edit_from_two(
             (params, count),
             (packed, length),
             (out, floats),
