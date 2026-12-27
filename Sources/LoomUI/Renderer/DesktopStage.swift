@@ -957,6 +957,10 @@ public final class DesktopStage: LoomWindowSystem {
         var clips: [LoomRoundedClip] = []
         var dust: LoomDustLayer?
 
+        var isEmpty: Bool {
+            picture == nil && fill.alpha == 0 && document == nil && pane == nil && dust == nil && members.allSatisfy(\.isEmpty)
+        }
+
         var shape: LoomCornerGeometry {
             own ?? Cut(Rounding(radius: radius, corners: corners)).corners
         }
@@ -1554,7 +1558,7 @@ public final class DesktopStage: LoomWindowSystem {
         let rounding = clips ? shape : rounding
         defer { if clips, cornerRadius > 0 { Self.round(&placed[first...], by: Cut(shape)) } }
         let own = frame.intersection(clip), standing = document.map { putInPlace($0) } ?? []
-        let subviews = standing.isEmpty ? view.paintedSubviews : view.paintedSubviews.filter { !standing.contains(ObjectIdentifier($0)) }
+        let subviews = standing.isEmpty ? document?.paintedSubviews ?? [] : view.paintedSubviews.filter { !standing.contains(ObjectIdentifier($0)) }
         let parts = view.paintedParts, inner = clips ? own : clip
         if !inner.isNull { for layer in parts.under { collect(layer, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) } }
         var raisedDocument: Placed?, liftedDocument: Placed?, raisedLevel: CGFloat = 1, scrollDocuments: [ObjectIdentifier: [Placed]] = [:]
@@ -1623,7 +1627,11 @@ public final class DesktopStage: LoomWindowSystem {
                 placed.append(raised)
                 raisedDocument = nil
             }
+            let start = placed.count
             collectTurned(child, at: whole.origin, scale: scale, clip: inner, rounding: rounding, opacity: opacity, into: &placed)
+            if let document, placed[start...].allSatisfy(\.isEmpty), let element = document.element(mounting: child), element.kind == .media {
+                inPlace[ObjectIdentifier(document), default: []].append((element, []))
+            }
             scrollDocuments[ObjectIdentifier(child)].map { placed.append(contentsOf: $0) }
         }
         liftedDocument.map { placed.append($0) }

@@ -3,6 +3,7 @@
 import CLoomHost
 import LoomCompiler
 import LoomCore
+import LoomUI
 import XCTest
 
 final class MediaPlayerTests: XCTestCase {
@@ -200,18 +201,27 @@ final class MediaPlayerTests: XCTestCase {
     }
 
     func testTheTintFlagPaintsAPictureOfTheHost() throws {
-        func picture(_ media: String, mounted: Bool = false) throws -> Data {
-            let stage = try PaintStage(media + ".frame(width: 20, height: 20)"), id = loom_image_create()
+        func picture(_ media: String, host: LoomHostView? = nil, layer: LoomHostedArtwork? = nil) throws -> [UInt8] {
+            let pictures = try LoomHostPictures(size: CGSize(width: 20, height: 20), title: "")
+            let page = LoomView(document: try LoomCompiler.compile(media + ".frame(width: 20, height: 20)"), frame: pictures.window.root.bounds,
+                                media: { _, _ in host.map { LoomViewSlot($0) } }, layers: { _ in layer }, trust: .app)
+            pictures.window.root.addSubview(page)
+            let stage = try XCTUnwrap(page.surface as? Screen), id = loom_image_create()
             defer { loom_image_close(id) }
             XCTAssertTrue(loom_image_show(id, 1, 1, [0, 0, 255, 255], 4))
             stage.painter.images.host = { _, _ in HostPicture(id: id) }
-            stage.painter.hostsContent = { _ in mounted }
-            return try stage.shot()
+            return try XCTUnwrap(pictures.picture(scale: 1)).pixels
         }
         let red = try picture("Media(\"app:badge\").tint(\"#FF0000\")")
         XCTAssertEqual(try picture("Media(\"app:badge:tint\").color(\"#FF0000\")"), red)
         XCTAssertNotEqual(try picture("Media(\"app:badge\").color(\"#FF0000\")"), red)
-        XCTAssertEqual(try picture("Media(\"app:badge\")", mounted: true), try picture("ZStack { }"))
+        let badge = "Media(\"app:badge\")", host = LoomHostView(frame: .zero)
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        host.layer?.addSublayer(layer)
+        XCTAssertEqual(try picture(badge, host: host), try picture(badge))
+        XCTAssertEqual(try picture(badge, layer: LoomHostedArtwork()), try picture(badge))
+        layer.backgroundColor = .white
+        XCTAssertEqual(try picture(badge, host: host), try picture("ZStack { }"))
     }
 
     func testATintChangesWhileItsPicturePlays() throws {
