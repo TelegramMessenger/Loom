@@ -7,6 +7,7 @@ mod nav_grid;
 mod page;
 pub use page::with_page_snapshot;
 mod spelling;
+mod tile_gids;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};

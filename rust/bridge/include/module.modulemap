@@ -2,6 +2,7 @@ module CLoomBridge {
     header "loom_bridge.h"
     header "loom_grid_path.h"
     header "loom_nav_grid.h"
+    header "loom_tile_gids.h"
     header "loom_physics.h"
     header "loom_picture.h"
     header "loom_spelling.h"

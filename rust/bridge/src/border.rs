@@ -4,7 +4,7 @@ use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, find, free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    read, spelling,
+    read, spelling, tile_gids,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -367,6 +367,21 @@ extern "C" fn loom_nav_grid_cells(
     fill(no_input(), 0, cells, length, |_, cells| {
         nav_grid::cells(id, &segment, cells)
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tile_gids_encode(gids: *const u32, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(gids, length, tile_gids::encode))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tile_gids_decode(
+    text: *const u8,
+    length: usize,
+    gids: *mut u32,
+    count: usize,
+) -> u32 {
+    fill(text, length, gids, count, tile_gids::decode)
 }
 
 #[unsafe(no_mangle)]
