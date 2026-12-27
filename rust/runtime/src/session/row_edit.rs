@@ -26,6 +26,49 @@ impl Edit {
         }
     }
 
+    pub(crate) fn inserted(
+        self,
+        old: &[u64],
+        shown: impl Iterator<Item = usize>,
+        new: &[u64],
+    ) -> std::ops::Range<usize> {
+        let mut shown: Vec<_> = shown.filter_map(|row| Some((row, *old.get(row)?))).collect();
+        shown.sort_unstable();
+        let (Some(&(first, _)), Some(&(last, _))) = (shown.first(), shown.last()) else {
+            return 0..0;
+        };
+        let keeps_key = |&(row, key): &(usize, u64)| {
+            self.place(row).is_none_or(|row| new.get(row) == Some(&key))
+        };
+        let edit = if shown.iter().all(keeps_key) {
+            self
+        } else {
+            Self {
+                start: 0,
+                old_end: old.len(),
+                new_end: new.len(),
+            }
+        };
+        let rows = &new[edit.start..edit.new_end];
+        let mut keys: Vec<_> = shown.into_iter().map(|(_, key)| key).collect();
+        keys.sort_unstable();
+        let stays = |key: &u64| keys.binary_search(key).is_ok();
+        let from = if first == 0 || first < edit.start {
+            Some(0)
+        } else {
+            rows.iter().position(stays)
+        };
+        let to = if last + 1 == old.len() || last >= edit.old_end {
+            Some(rows.len())
+        } else {
+            rows.iter().rposition(stays).map(|row| row + 1)
+        };
+        match (from, to) {
+            (Some(from), Some(to)) => edit.start + from..edit.start + to,
+            _ => 0..0,
+        }
+    }
+
     fn covering(self, count: usize, same: impl Fn(usize, usize) -> bool) -> Self {
         let compared = self.start.min(count - self.old_end);
         let mut before = compared..self.start;
