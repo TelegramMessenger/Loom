@@ -97,28 +97,6 @@ fn fields(values: &[f64; FIELDS], scrolls: bool) -> ([(&'static str, Input<'stat
     }
 }
 
-struct Packed {
-    number: Input<'static>,
-    fields: [(&'static str, Input<'static>); FIELDS],
-    len: usize,
-}
-
-impl Packed {
-    fn new(measured: Measured) -> Self {
-        match measured {
-            Measured::Position(v) => Self { number: number(v), fields: [("", Input::Null); FIELDS], len: 0 },
-            Measured::Frame(values, scrolls) => {
-                let (fields, len) = fields(&values, scrolls);
-                Self { number: Input::Null, fields, len }
-            }
-        }
-    }
-
-    fn input(&self) -> Input<'_> {
-        if self.len == 0 { self.number } else { Input::Record(&self.fields[..self.len]) }
-    }
-}
-
 fn slots(props: &[EvaluatedProperty]) -> [Option<SlotId>; 2] {
     [SCROLL_BINDING, GEOMETRY_BINDING].map(|key| {
         let prop = props.iter().rev().find(|p| p.key == key)?;
@@ -271,8 +249,8 @@ impl PageLayout {
                 });
             }
         }
-        let result = if reports.is_empty() { Ok(()) } else { self.send(session, &reports) };
         let changed = !reports.is_empty();
+        let result = if changed { self.send(session, &reports) } else { Ok(()) };
         reports.clear();
         self.scratch.reports = reports;
         result?;
@@ -280,30 +258,30 @@ impl PageLayout {
     }
 
     fn send(&mut self, session: &mut Session<'_>, reports: &[Report]) -> Result<()> {
-        let writes: Vec<_> = reports
+        let records: Vec<_> = reports
             .iter()
-            .flat_map(|report| report.writes.iter().flatten())
-            .map(|&(slot, measured)| (slot, Packed::new(measured)))
+            .map(|report| match report.writes[1] {
+                Some((_, Measured::Frame(values, scrolls))) => fields(&values, scrolls),
+                _ => ([("", Input::Null); FIELDS], 0),
+            })
             .collect();
-        let mut changes = Vec::new();
-        for report in reports {
+        let input = |measured: Measured, at: usize| match measured {
+            Measured::Position(v) => number(v),
+            Measured::Frame(..) => Input::Record(&records[at].0[..records[at].1]),
+        };
+        let arguments: Vec<_> = reports.iter().enumerate().map(|(at, report)| [input(report.argument, at)]).collect();
+        let mut events = Vec::with_capacity(3 * reports.len());
+        for (at, report) in reports.iter().enumerate() {
+            events.extend(report.writes.iter().flatten().map(|&(slot, measured)| Event::Set(slot, input(measured, at))));
+        }
+        for (report, arguments) in reports.iter().zip(&arguments) {
             let instance = self.instance_of(report.element);
             let found = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
             let props = found.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
             if props.iter().any(|p| p.key == ON_CHANGE && p.action.is_some()) {
-                changes.push((instance, Packed::new(report.argument)));
+                events.push(Event::ActivateWith { instance, property: ON_CHANGE, arguments });
             }
         }
-        let arguments: Vec<_> = changes.iter().map(|(_, packed)| [packed.input()]).collect();
-        let events: Vec<_> = writes
-            .iter()
-            .map(|(slot, packed)| Event::Set(*slot, packed.input()))
-            .chain(changes.iter().zip(&arguments).map(|(&(instance, _), arguments)| Event::ActivateWith {
-                instance,
-                property: ON_CHANGE,
-                arguments,
-            }))
-            .collect();
         session.step(&events)?;
         self.note(session);
         Ok(())
