@@ -1,6 +1,4 @@
 import AppKit
-import CLoomBridge
-import LoomBridge
 import CLoomMacDisplay
 import CLoomBridge
 import LoomBridge
@@ -582,6 +580,7 @@ final class LoomRustSession: LoomPageSession {
         var reader = request(command)
         return reader?.value(snapshots: snapshots) ?? .null
     }
+    func listCount(_ slot: Int) -> Int? { shared([.string("listCount"), .int(slot)]).asInt }
     func read(_ slot: Int) -> Value { shared([.string(snapshots.isEmpty ? "read" : "readShared"), .int(slot)]) }
     func evaluate(_ expression: Int32, _ locals: [Value]) -> Value { shared([.string("evalShared"), .int(Int(expression)), .list(locals)]) }
     func send(_ event: [Value]) -> [Int] { accept([.string("send"), .double(ProcessInfo.processInfo.systemUptime), .list(event)]) ?? [] }
@@ -651,7 +650,9 @@ final class LoomRustPage {
         cache.countLimit = 160; cache.totalCostLimit = 4 << 20
         return cache
     }()
+    private lazy var tints = LoomImageCache<CGColor>(byteLimit: 256 << 10, countLimit: 32)
     private var pendingTextRasters: [() -> Void] = []
+    private var batchResults: [(TextKey?, OpeningText?, CGFloat)] = [], batchJobs: [(key: TextKey, widths: [CGFloat])] = [], batchExact: Set<Int> = []
 
     private func openingText(_ key: TextKey) -> OpeningText? {
         guard !isLive, view.trust == .app, !key.secret, key.host == nil, !key.hostFallback, key.markdown.isEmpty,
@@ -785,11 +786,18 @@ final class LoomRustPage {
             guard let count = request.count() else { return nil }
             let ts = view.textSystem, mainOnly = ts.requiresMainThreadHostText
             var results: [(TextKey?, OpeningText?, CGFloat)] = [], jobs: [(key: TextKey, widths: [CGFloat])] = [], exact: Set<Int> = []
-            results.reserveCapacity(count)
+            swap(&results, &batchResults); swap(&jobs, &batchJobs); swap(&exact, &batchExact)
+            defer {
+                if batchResults.isEmpty { results.removeAll(keepingCapacity: results.capacity <= 128); batchResults = results }
+                if batchJobs.isEmpty { jobs.removeAll(keepingCapacity: jobs.capacity <= 128); batchJobs = jobs }
+                if batchExact.isEmpty { exact.removeAll(keepingCapacity: exact.capacity <= 128); batchExact = exact }
+            }
+            if results.capacity < count { results.reserveCapacity(count) }
+            if jobs.capacity < count { jobs.reserveCapacity(count) }
             for _ in 0 ..< count {
                 guard let wc = request.byte().map(Int.init), let ideal = request.byte() else { return nil }
-                var ws: [CGFloat] = []; ws.reserveCapacity(wc)
-                for _ in 0 ..< wc { guard let w = request.double() else { return nil }; ws.append(w.isFinite ? max(0, CGFloat(w).rounded(.down)) : .greatestFiniteMagnitude) }
+                var ws: [CGFloat] = []
+                if wc > 0 { ws.reserveCapacity(wc); for _ in 0 ..< wc { guard let w = request.double() else { return nil }; ws.append(w.isFinite ? max(0, CGFloat(w).rounded(.down)) : .greatestFiniteMagnitude) } }
                 guard let len = request.count(), var sub = request.slice(len) else { return nil }
                 var style = Style(), key: TextKey?
                 if let leaf = sub.readLeaf(into: &style), !style.hasCounter {
@@ -800,8 +808,7 @@ final class LoomRustPage {
                 if ideal != 0 { results.append((key, entry, .greatestFiniteMagnitude)) }
                 for w in ws { results.append((key, entry, w)) }
                 if let key, entry == nil || (ideal != 0 && entry?.metrics[.greatestFiniteMagnitude] == nil) || ws.contains(where: { entry?.metrics[$0] == nil }) {
-                    if ideal == 0 && !ws.isEmpty { exact.insert(jobs.count) }
-                    jobs.append((key, ws))
+                    if ideal == 0 && !ws.isEmpty { exact.insert(jobs.count) }; jobs.append((key, ws))
                 }
             }
             if !jobs.isEmpty { ts.prepare(jobs, exact: exact) }
@@ -831,17 +838,14 @@ final class LoomRustPage {
             #endif
             let color = theme.color(foreground, default: "text")
             let entry = isLive || s.pushesContent ? nil : openingText(view.textSystem.key(s, font: font, foreground: foreground))
-            if let hit = entry?.raster, hit.size == size, hit.scale == scale, hit.color == color {
-                return LoomMacPaintImage(hit.image, scale, hit.gravity, false, ImageLayer.fullCenter, true)
-            }
+            func paint(_ image: CGImage?, _ gravity: CALayerContentsGravity) -> Any { LoomMacPaintImage(image, scale, gravity, false, ImageLayer.fullCenter, true) }
+            if let hit = entry?.raster, hit.size == size, hit.scale == scale, hit.color == color { return paint(hit.image, hit.gravity) }
             let box = view.textSystem.box(s, font: font, foreground: foreground, maxWidth: size.width)
             guard box.spoilers.isEmpty, box.emojis.isEmpty, TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) == nil else { return nil }
-            guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else {
-                return LoomMacPaintImage(nil, scale, .center, false, ImageLayer.fullCenter, true)
-            }
+            guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else { return paint(nil, .center) }
             let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB)
             let gravity = TextRasterizer.Plan.gravity(plan.mode)
-            if let cached = TextRasterizer.shared.hit(plan.key, box: box) { return LoomMacPaintImage(cached, scale, gravity, false, ImageLayer.fullCenter, true) }
+            if let cached = TextRasterizer.shared.hit(plan.key, box: box) { return paint(cached, gravity) }
             if let entry, pendingTextRasters.count < Self.textAnswers.countLimit {
                 pendingTextRasters.append {
                     guard let image = TextRasterizer.shared.hit(plan.key, box: box) else { return }
@@ -853,7 +857,7 @@ final class LoomRustPage {
             if let job = TextRasterizer.shared.deferDirect(plan, box: box, color: color, scale: scale, store: store) { return LoomMacPaintDeferred(job, scale, gravity) }
             let image = TextRasterizer.raster(plan, box: box, color: color, scale: scale)
             if store, let image { TextRasterizer.shared.store(plan.key, image, box: box) }
-            return LoomMacPaintImage(image, scale, gravity, false, ImageLayer.fullCenter, true)
+            return paint(image, gravity)
         }
         guard kind == .picture, s.isPlainLeaf else { return nil }
         let img = s.leafImage
@@ -861,10 +865,15 @@ final class LoomRustPage {
         let mode = img.mode, clips = ImageLayer.clips(mode) || s.clip
         if let source = view.renderer.images, source.handles(s.image) {
             guard size.width > 0, size.height > 0, !source.appliesTransforms(s.image), source.hasReadyImage(s.image, size: size, scale: scale, options: LoomImageOptions()) else { return nil }
-            var loaded: CGImage?
-            if let req = source.loadImage(s.image, size: size, scale: scale, update: { img, _ in loaded = img }) { req.cancel(); return nil }
-            let tint = ImageLayer.ownTint(s, theme: theme), shade = img.linearGray && tint == nil ? loaded.map(LoomLinearGray.image) : loaded
-            let image = tint.flatMap { t in shade.map { ImageLayer.tinted($0, t, grey: img.greyTint) } } ?? shade
+            var image: CGImage?
+            if let req = source.loadImage(s.image, size: size, scale: scale, update: { img, _ in image = img }) { req.cancel(); return nil }
+            if let original = image, let tint = ImageLayer.ownTint(s, theme: theme) {
+                if !img.greyTint, let hit = tints.get(tint, owner: original) { image = hit }
+                else {
+                    image = ImageLayer.tinted(original, tint, grey: img.greyTint)
+                    if !img.greyTint, let image { tints.set(tint, image, owner: original) }
+                }
+            } else if img.linearGray { image = image.map(LoomLinearGray.image) }
             return LoomMacPaintImage(image, scale, ImageLayer.ordinaryGravity(mode), clips, ImageLayer.fullCenter, false)
         }
         let symbolFallback = LoomSymbolStyle.fallback(img.symbol, name: s.image), name = symbolFallback ?? s.image
@@ -1111,11 +1120,10 @@ final class LoomRustPage {
 
     private func distances(_ elements: inout [Int32: [Element]]?, adoptOffset: Bool = false) -> [Value]? {
         guard let scrolls = readMotion() else { return nil }
-        if adoptOffset, lostScroll(from: places, to: scrolls) {
-            view.wakeSwiftLayout()
-            elements = nil
+        if adoptOffset || view.rustDeferredLayout, lostScroll(from: places, to: scrolls) {
+            view.wakeSwiftLayout(); elements = nil
         }
-        places = []
+        places.removeAll(keepingCapacity: true)
         guard !scrolls.isEmpty else { return [] }
         var known = elements ?? scrollElements()
         if adoptOffset {
@@ -1132,15 +1140,11 @@ final class LoomRustPage {
             seen[scroll.node] = index + 1
             guard let same = known[scroll.node], index < same.count else { continue }
             let element = same[index]
-            if adoptOffset {
-                element.adoptRustScroll(content: scroll.content, size: scroll.size, offset: scroll.offset)
-                places.append(Place(element: element, rows: nil, instance: scroll.instance, offset: scroll.offset, row: scroll.row, count: 0))
-            } else {
-                let lists = deferred ? [] : (scroll.row.map { row in view.runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? [])
-                let place = Place(element: element, rows: lists.count == 1 ? lists[0] : nil, instance: scroll.instance, offset: scroll.offset, row: scroll.row, count: lists.first?.rowCount ?? 0)
-                places.append(place)
-                if let request = place.request(deferred: deferred) { result.append(request) }
-            }
+            if adoptOffset { element.adoptRustScroll(content: scroll.content, size: scroll.size, offset: scroll.offset) }
+            let lists = adoptOffset || deferred ? [] : (scroll.row.map { row in view.runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? [])
+            let place = Place(element: element, rows: lists.count == 1 ? lists[0] : nil, instance: scroll.instance, offset: scroll.offset, row: scroll.row, count: lists.first?.rowCount ?? 0)
+            places.append(place)
+            if !adoptOffset, let request = place.request(deferred: deferred) { result.append(request) }
         }
         return result
     }
@@ -1502,7 +1506,6 @@ final class LoomRustPage {
     }
 
     private func forgetRemoved() {
-        guard !drawn.isEmpty else { return }
         for (id, old) in drawn {
             if old.layer.superlayer == nil { clear(old); drawn[id] = nil; continue }
             guard let layer = old.layer as? LoomLayer, let group = layer.surface?.glassGroup else { continue }
@@ -1841,7 +1844,8 @@ final class LoomRustPage {
             (slid, shown) = (nil, 0)
             self.surface = nextSurface
             if deferred {
-                guard step(events, places.compactMap { $0.request(deferred: true) }) else { return fail("step", reason) }
+                let moves = places.compactMap { $0.request(deferred: true) }
+                guard let current = places.count > 1 && !moves.isEmpty ? distances(&elements) : moves, step(events, current) else { return fail("step", reason) }
                 guard distances(&elements, adoptOffset: true) != nil else { return fail("scroll", reason) }
             } else {
                 guard let moved = events.isEmpty ? distances(&elements) : places.filter(\.isSameList).compactMap({ $0.request(deferred: false) }), step(events, moved) else { return fail("step", reason) }

@@ -506,6 +506,7 @@ final class RustPageChangeTests: XCTestCase {
             for frame in 1 ... 60 {
                 time += 1.0 / 120
                 XCTAssertTrue(motion.tickGlide())
+                XCTAssertNil((scroll.renderObject as? ScrollLayer)?.glideAhead(at: scroll.scrollPosition))
                 try check("fling \(frame)")
             }
             motion.stopGlide(touching: true)
@@ -898,6 +899,7 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(rustView.runtime.value(of: "messages"), messages)
             for view in [swiftView, rustView] { XCTAssertTrue(view.runtime.applyListOps("messages", changes)) }
             XCTAssertEqual(rustView.runtime.value(of: "messages"), swiftView.runtime.value(of: "messages"))
+            for view in [swiftView, rustView] { XCTAssertEqual(view.listCount(of: "messages"), 299) }
         }
     }
 
