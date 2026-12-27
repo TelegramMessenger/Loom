@@ -3,6 +3,7 @@ use super::{
     widgets::{SegmentSelection, SelectionChange},
 };
 use crate::model::{Frame, StringId};
+use loom_motion::{Curve, slide_curve};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Compact {
@@ -277,6 +278,15 @@ pub enum Transition {
     Immediate,
     Spring(f64),
     EaseOut(f64),
+}
+impl Transition {
+    pub fn curve(self) -> Option<Curve> {
+        match self {
+            Self::Immediate => None,
+            Self::Spring(duration) => Some(slide_curve(duration)),
+            Self::EaseOut(duration) => Some(Curve::named("easeOut", duration, 0.)),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pick {

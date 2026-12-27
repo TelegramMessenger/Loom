@@ -2,6 +2,8 @@
 mod glass_wave;
 #[path = "glass_tabs.rs"]
 mod glass_tabs;
+#[path = "tab_marker.rs"]
+mod tab_marker;
 #[path = "group_glass.rs"]
 mod group_glass;
 #[path = "slider_fill.rs"]
@@ -590,6 +592,10 @@ impl Painter<'_> {
             }
             if matches!(step, Step::Fill { .. } | Step::Shade { .. }) && self.slider_fill(batch, canvas, at, range_end)? {
                 at += 2;
+                continue;
+            }
+            if matches!(step, Step::Fill { .. }) && self.tab_marker(batch, canvas, at) {
+                at += 1;
                 continue;
             }
             at = if let Step::Group { end, .. } = step {

@@ -228,6 +228,11 @@ impl<T: Blended> Track<T> {
     pub fn runs(&self) -> bool {
         self.start.is_some()
     }
+
+    pub fn settle(&mut self, now: f64) -> bool {
+        self.aim(self.target, None, true, now);
+        self.runs()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

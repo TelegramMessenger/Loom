@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls::tab_session::Report;
 use crate::layout::{
     box_model::Size,
     page::{PageLayout, TextHost},
@@ -107,6 +108,7 @@ impl Session<'_> {
                 self.step(&[Event::Handler(label, &args[usize::from(note.event.is_none())..])])?;
             }
         }
+        self.report_tabs(layout)?;
         self.project(|session| session.publish_view_size(viewport))?;
         self.arrange(layout, host, viewport)
     }
@@ -127,8 +129,25 @@ impl Session<'_> {
                     layout.show(session, host, proposal)?;
                 }
             }
-            Ok(())
+            layout.note_tabs(session)
         })
+    }
+
+    pub(crate) fn report_tabs(&mut self, layout: &mut PageLayout) -> Result<()> {
+        for report in layout.tabs.take_reports() {
+            let index = |value| Input::Int(value as i64);
+            let (name, args) = match report {
+                Report::Preview(tab, animated) => ("tabPreview", [index(tab), Input::Bool(animated)]),
+                Report::Select(tab, dragged) => ("tabSelect", [index(tab as isize), Input::Bool(dragged)]),
+                Report::Repeat(tab) => ("tabRepeat", [index(tab as isize), Input::Null]),
+                Report::Reorder(from, to) => ("tabReorder", [index(from as isize), index(to as isize)]),
+            };
+            let count = args.len() - usize::from(matches!(report, Report::Repeat(_)));
+            if self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name)) {
+                self.step(&[Event::Handler(name, &args[..count])])?;
+            }
+        }
+        Ok(())
     }
 
     pub fn run_appearance_handlers(&mut self, layout: &mut PageLayout) -> Result<bool> {

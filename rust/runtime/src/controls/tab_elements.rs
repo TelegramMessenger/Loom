@@ -2,7 +2,7 @@ use crate::{
     layout::tree::{Kind, NIL},
     model::Value,
     session::Session,
-    values::{Error, Result},
+    values::{Error, Result, Values},
 };
 
 struct Node {
@@ -10,6 +10,8 @@ struct Node {
     next: u32,
     id: Value,
     hidden: bool,
+    locked: bool,
+    busy: bool,
     ignored: bool,
     segments: bool,
 }
@@ -22,6 +24,7 @@ pub struct Elements {
     pub items: Vec<u32>,
     pub icons: Vec<u32>,
     pub has_segments: bool,
+    pub locked: bool,
 }
 fn walk(
     nodes: &[Node],
@@ -54,6 +57,7 @@ impl Elements {
         self.icons.clear();
         self.nodes.clear();
         self.has_segments = false;
+        self.locked = false;
         let values = session.values();
         let instances = session.instances();
         if instances.is_empty() {
@@ -65,6 +69,8 @@ impl Elements {
                 next: NIL,
                 id: Value::Null,
                 hidden: false,
+                locked: false,
+                busy: false,
                 ignored: false,
                 segments: i.kind == Kind::Segments as u8,
             };
@@ -76,6 +82,8 @@ impl Elements {
                 match p.key {
                     41 => node.hidden = values.truth(p.value)?,
                     48 => node.id = p.value,
+                    58 => node.locked = values.truth(p.value)?,
+                    259 => node.busy = values.truth(p.value)?,
                     69 => {
                         node.ignored =
                             matches!(p.value,Value::String(id) if values.string(id)?=="none")
@@ -109,6 +117,12 @@ impl Elements {
             return Ok(false);
         };
         self.group = Some(group);
+        self.locked = self.nodes[group as usize].locked;
+        let mut above = Some(group);
+        while let Some(at) = above {
+            self.locked |= self.nodes[at as usize].busy;
+            above = instances[at as usize].parent;
+        }
         walk(&self.nodes, &mut self.stack, group, |i, n| {
             self.has_segments |= n.segments;
             if self.container.is_none() && id(n)?.strip_prefix(name) == Some(".items") {
@@ -138,6 +152,12 @@ impl Elements {
             })?;
         }
         Ok(true)
+    }
+    pub fn id<'a>(&self, values: Values<'a>, instance: u32) -> Result<&'a str> {
+        match self.nodes[instance as usize].id {
+            Value::String(id) => values.string(id),
+            _ => Ok(""),
+        }
     }
     pub fn exposed(
         &mut self,

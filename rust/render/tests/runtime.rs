@@ -2215,6 +2215,58 @@ VStack {
 }
 
 #[test]
+fn the_marker_of_a_glass_tab_bar_becomes_a_highlight_and_a_lens_while_it_is_raised() {
+    use loom_render::{geometry::Affine, scene_lens::tab_programs};
+    use loom_runtime::display::{Scene, Step, TabLook};
+    let page_of = |items: &str| drawing_document(&format!(r#"
+meta tabGroup = "tabs"
+state tabGroup = ["selected": 1]
+ZStack(alignment: .topLeading) {{
+    ZStack(alignment: .topLeading) {{
+        HStack(spacing: 0) {{
+            for i in range(2) key i {{ Rect().frame(width: 92, height: 20).id("tabs.item." + str(i)) }}
+        }}.frame(width: 192, height: 48).id("{items}")
+    }}.id("tabs").frame(width: 192, height: 48).glass(radius: 24, lens: true, appearance: "dark")
+}}.frame(width: 240, height: 80)
+"#));
+    let size = Size { width: 240., height: 80. };
+    let look = |items: &str| {
+        let bytes = page_of(items);
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        session.show(&mut page, &mut Lines, size).unwrap();
+        let mut scene = Scene::default();
+        page.scene(size, Grid::default(), &mut scene);
+        let [look] = scene.tabs[..] else { panic!("one marker") };
+        let Step::Fill { shell, color } = scene.commands[look.command as usize].step else { panic!("a flat marker") };
+        assert_eq!((shell.frame, shell.radii, color[3]), (look.frame, [look.frame.height / 2.; 4], 0.08));
+        assert_eq!((look.dark, look.is_raised()), (true, false));
+        look
+    };
+    let viewport = Frame { x: 0., y: 0., width: size.width, height: size.height };
+    let draw = |look: &TabLook, scale| tab_programs(look, Affine::IDENTITY, viewport, scale, 1.);
+    let inside = look("tabs.items");
+    assert!(!inside.whole);
+    let rest = draw(&inside, 2.).unwrap();
+    assert_eq!(rest.len(), 1);
+    let raised = draw(&TabLook { optics: 1., lift: 1., ..inside }, 2.).unwrap();
+    assert_eq!(raised.len(), 2);
+    assert!(raised.iter().all(|program| *program != rest[0]));
+    let faded = draw(&TabLook { opacity: 0.5, ..inside }, 2.).unwrap();
+    assert_ne!(faded, rest);
+    assert_ne!(draw(&TabLook { dark: false, ..inside }, 2.).unwrap(), rest);
+    let whole = look("row");
+    assert!(whole.whole);
+    let lens = draw(&whole, 2.).unwrap();
+    assert_eq!(lens.len(), 1);
+    assert_ne!(lens, rest);
+    for scale in [0., f64::INFINITY] {
+        assert!(draw(&inside, scale).is_none());
+    }
+    assert!(draw(&TabLook { frame: Frame { width: 0.5, ..inside.frame }, ..inside }, 2.).is_none());
+}
+
+#[test]
 fn active_pager_slide_targets_pager_rest_after_raw_scroll() {
     use loom_runtime::display::Stage;
     use loom_runtime::layout::{slides::Slides, tree::Kind};

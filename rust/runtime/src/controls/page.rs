@@ -529,12 +529,16 @@ impl ControlPage {
         self.row_dirty = false;
         let mut scene = self.scene().ok_or(Error::InvalidReference)?;
         let mut dirty = false;
-        if page.row_flights.is_empty() {
+        if page.row_flights.is_empty() && page.tabs.element().is_none() {
             controls.batch(&mut scene, inputs);
         } else {
             let mut failure = None;
             controls.batch_with(&mut scene, inputs, |walk, scene, input, changes| {
                 if failure.is_some() {
+                    return true;
+                }
+                if super::tab_press::route(page, scene, walk, input, changes) {
+                    dirty = true;
                     return true;
                 }
                 match super::row_press::route(page, session, scene, walk, input, reduces, changes) {
@@ -582,6 +586,7 @@ impl ControlPage {
         }
         let captured = controls.capture_instances(session.instances());
         actions.dispatch(session, scene.targets, controls.changes(), tap)?;
+        session.report_tabs(page)?;
         self.row_dirty = dirty;
         if self.revision != session.revision() {
             for flight in &mut page.row_flights {

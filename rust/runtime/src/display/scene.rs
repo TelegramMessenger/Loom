@@ -143,6 +143,7 @@ pub struct Scene {
     pub(super) traces: super::outline::Traces,
     pub glass_groups: Vec<(TableRange, f64)>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
+    pub tabs: Vec<super::TabLook>,
     pub gradients: Vec<SceneGradient>,
     pub stops: Vec<(f64, Rgba)>,
     pub pixels: Vec<Arc<Pixels>>,
@@ -288,6 +289,7 @@ impl Scene {
         self.traces.clear();
         self.glass_groups.clear();
         self.glass.clear();
+        self.tabs.clear();
         self.masks.clear();
         self.mask_bands.clear();
         self.moving_masks.clear();
@@ -362,9 +364,9 @@ fn off_grid(bounds: Frame, scale: f64) -> bool {
 }
 
 pub(super) struct Pen<'a> {
-    element: u32,
-    instance: u32,
-    into: &'a mut Scene,
+    pub(super) element: u32,
+    pub(super) instance: u32,
+    pub(super) into: &'a mut Scene,
 }
 
 #[cfg(test)]
@@ -668,7 +670,7 @@ impl PageLayout {
         let rules = stage.map(|stage| [stage.reduces_motion, stage.is_tracking, stage.active]);
         let shown = Some((self.stamp(), viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
-        if !flights && into.shown == shown && (now < into.due || now == into.drawn) {
+        if !flights && into.shown == shown && !self.tabs.is_stale() && (now < into.due || now == into.drawn) {
             into.wake = into.wake.map(|wake| wake + into.drawn - now);
             into.drawn = now;
             return false;
@@ -690,6 +692,9 @@ impl PageLayout {
         self.begin_naps(stage);
         self.tilts.begin();
         self.cubes.begin();
+        if self.follow_tabs(stage, grid, into.allows_lenses()) {
+            into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+        }
         into.shown = shown;
         into.begin_wallpapers();
         into.swaps.begin();
@@ -1276,7 +1281,8 @@ impl Traversal<'_> {
             return;
         }
         let reach_clip = scope.reach(grid);
-        if scope.cube.is_none() && (!scope.transforms || !self.entrances.affects_reach(e)) && !self.reaches_into(e, reach_clip, scope.origin)
+        if scope.cube.is_none() && (!scope.transforms || !self.entrances.affects_reach(e)) && !self.tabs.shows(e)
+            && !self.reaches_into(e, reach_clip, scope.origin)
             && !(empty(own) && !self.watched.is_empty() && self.watched.contains_key(&e))
         {
             if scope.stage.is_some() && self.may_stir(e) {
@@ -1299,6 +1305,7 @@ impl Traversal<'_> {
             && paint.background.is_none() && self.effects.get(&e).is_none()
             && (leaf || !self.effects.has_cuts())
             && !self.movers.covers(e)
+            && !self.tabs.shows(e) && self.tabs.element() != Some(e)
             && (!scope.transforms || !self.poses.contains_key(&e)
                 && !self.watched.contains_key(&e)
                 && self.entrances.pose(e).is_none() && self.matching.transform(e).is_none()
@@ -1655,6 +1662,7 @@ impl Traversal<'_> {
         };
         let face = side.flatten();
         let pose = if face.is_some() { None } else { pose };
+        let pose = if is_alone || face.is_some() { pose } else { self.tab_pose(e, frame, pose) };
         let pose = match entrance {
             Some(p) if p.scale != 1. || p.offset.x != 0. || p.offset.y != 0. => {
                 let scale = self.turned(e, Turn { scale: [p.scale; 2], ..Turn::STILL }, frame);
@@ -1664,6 +1672,7 @@ impl Traversal<'_> {
             _ => pose,
         };
         let pose = row_flight.map(|r| Affine::moved(r.offset(),0.)).map_or(pose,|shift|Some(pose.map_or(shift,|t|t.then(shift))));
+        let pose = if is_alone { pose } else { self.tab_press(e, frame, pose) };
         let mirrored = self.layout.tree.n(e).has(bit::RTL);
         let unit = effects.and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(mirrored));
         let anchor = [frame.x + unit[0] * frame.width, frame.y + unit[1] * frame.height];
@@ -2036,6 +2045,7 @@ impl Traversal<'_> {
             pen.into.commands.truncate(first);
             pen.into.glass_groups.truncate(first_group);
             pen.into.glass.truncate(first_glass);
+            pen.into.tabs.retain(|tab| (tab.command as usize) < first);
             pen.into.turn_origins.truncate(first_turn);
             pen.into.moving_masks.truncate(first_band);
         } else if !empty(crossing(frame, clip)) && let Some((group, MaskKind::Sweep | MaskKind::Shimmer)) = stencil
@@ -2203,6 +2213,8 @@ impl Traversal<'_> {
         let below = pin.as_ref().map(|(views, _)| Scope { pinned: views, ..*scope });
         let inner = below.as_ref().unwrap_or(scope);
         let pages = if scope.presenting { self.layout.tree.attached_slides(e) } else { None };
+        self.mark_inside(e, scope.origin, into);
+        let picked = self.tabs.picked();
         let first = into.order.len();
         let copied = pages.is_some() || self.is_layered(e);
         let count = if copied {
@@ -2214,8 +2226,9 @@ impl Traversal<'_> {
         for at in 0..count {
             let child =
                 if copied { into.order[first + at] } else { self.layout.tree.children(e)[at] };
-            if !self.paints[child as usize].masks && !inner.pinned.contains(&child) && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+            if picked != Some(child) && !self.paints[child as usize].masks && !inner.pinned.contains(&child) && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
                 let ink = if copied { self.inherited_ink(child, e, inner.ink) } else { inner.ink };
+                self.mark_below(child, scope.origin, into);
                 if ink == inner.ink {
                     self.follow(child, inner, grid, into);
                 } else {
@@ -2224,12 +2237,21 @@ impl Traversal<'_> {
             }
         }
         into.order.truncate(first);
+        if let Some(tab) = picked.filter(|&tab| self.hosts_tab(e, tab)) {
+            self.show_picked_tab(e, tab, inner, grid, into);
+        }
         if let Some((views, dy)) = pin {
             let origin = [scope.origin[0], scope.origin[1] + dy];
             for child in views {
                 self.compose(child, &Scope { origin, ..*scope }, grid, into);
             }
         }
+    }
+
+    fn show_picked_tab(&mut self, e: u32, tab: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+        let ink = self.inherited_ink(tab, e, scope.ink);
+        self.put_picked_tab(tab, scope.origin, &mut Pen { element: tab, instance: self.instance_of(tab), into });
+        self.compose(tab, &Scope { ink, ..*scope }, grid, into);
     }
 
     fn show_stencil(&mut self, group: u32, mask: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {

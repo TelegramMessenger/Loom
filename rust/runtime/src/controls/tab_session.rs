@@ -109,6 +109,11 @@ impl Bar {
             .map(|&k| self.poses.pose(k))
             .unwrap_or_default()
     }
+    pub fn show(&mut self, offsets: impl Iterator<Item = f64>) {
+        for (item, offset) in self.items.iter_mut().zip(offsets) {
+            item.shown_offset = Some(offset);
+        }
+    }
     fn shown(&self, i: usize) -> f64 {
         let item = self.items[i];
         center(item.rest)

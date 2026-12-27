@@ -591,6 +591,64 @@ fn inline_image_uses_its_shaped_run_and_only_one_appearance_fade() {
 }
 
 #[test]
+fn a_tab_marker_is_drawn_by_the_lens_program_and_flat_without_transparency() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Scene, Shell, Step, TabLook};
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageSurface, Size};
+    let hex = include_str!("../runtime/tests/fixtures/tab-group.txt").trim();
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut measure = DesktopMeasurer::new(1.);
+    let surface = PageSurface {
+        viewport: Size { width: 440., height: 100. },
+        now: 0.,
+        ..PageSurface::default()
+    };
+    let page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let frame = Frame { x: 24., y: 14., width: 98., height: 40. };
+    let mut scene = Scene::default();
+    scene.commands.push(SceneCommand {
+        element: 0,
+        instance: 0,
+        step: Step::Fill {
+            shell: Shell { frame, radii: [20.; 4], smooth: true },
+            color: [0., 0., 0., 0.08],
+        },
+    });
+    let look = TabLook {
+        command: 0,
+        frame,
+        bar: Frame { x: 20., y: 10., width: 400., height: 48. },
+        size: [frame.width, frame.height],
+        optics: 0.,
+        lift: 0.,
+        opacity: 1.,
+        dark: false,
+        whole: false,
+    };
+    let mut drawn = |looks: &[TabLook], alpha, reduced| {
+        scene.tabs = looks.to_vec();
+        scene.set_reduced_transparency(reduced);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 440., 100.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), true);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &Fixture::default() };
+        scene_batch::page(&mut batch, frame, &scene, Affine::IDENTITY, alpha).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let is_glass: Vec<_> = built.items().iter().map(|item| matches!(item.shape, Shape::Glass(_))).collect();
+        is_glass
+    };
+    assert_eq!(drawn(&[look], 1., false), [true]);
+    assert_eq!(drawn(&[TabLook { optics: 1., lift: 1., ..look }], 1., false), [true, true]);
+    assert_eq!(drawn(&[], 1., false), [false]);
+    assert_eq!(drawn(&[look], 1., true), [false]);
+    assert_eq!(drawn(&[look], 0.5, false), [false]);
+}
+
+#[test]
 fn flat_glass_respects_the_view_corners_and_force_blur_tint() {
     use loom_render::{glass::Panel, runtime::Theme};
     let _guard = media::tests::exclusive();
