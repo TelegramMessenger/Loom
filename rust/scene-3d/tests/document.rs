@@ -803,3 +803,170 @@ fn animated_pose_keeps_the_displayed_position_when_retargeted() {
     session.step(&[Event::Set(SlotId(0), Input::Int(10))]).unwrap();
     assert!((x(&session, 0.) - 2.4).abs() < 1e-5);
 }
+
+#[test]
+fn deformable_meshes_are_drawn_in_world_space_and_keep_their_simulation() {
+    let document = compile(
+        r#"Scene3D(seed: 9) {
+            Group {
+                Mesh(.plane).size([2, 1, 0.1]).body3d(.cloth, pinned: true, particles: 30)
+                Mesh(.box).size([2, 0.1, 0.1]).body3d(.rope, pinned: true, particles: 14)
+                Mesh(.sphere).size([1, 1, 1]).position([3, 2, 0]).body3d(.soft, particles: 24)
+            }.position([0, 4, 0])
+        }.frame(width: 96, height: 96)"#,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let sample = |scene: &mut DocumentScene, dt| {
+        let frame = scene
+            .frame_session(&session, 1, root, dt, [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        assert!(frame.lively);
+        let items = &frame.picture.instances;
+        assert_eq!(items.len(), 3);
+        for item in items {
+            assert_eq!(item.transform, loom_scene_3d::IDENTITY);
+            assert!(item.mesh.vertices().iter().all(|v| v.position[1] > 3.));
+        }
+        let cloth = items[0].mesh.vertices();
+        assert!(cloth.len() > 16 && cloth.len().is_multiple_of(2));
+        let (front, back) = cloth.split_at(cloth.len() / 2);
+        for (a, b) in front.iter().zip(back) {
+            assert_eq!(a.position, b.position);
+            assert_eq!(a.normal, b.normal.map(|n| -n));
+        }
+        assert_eq!(items[1].mesh.indices().len(), 13 * 4 * 6);
+        items[2].mesh.vertices()[0].position[1]
+    };
+    let start = sample(&mut scene, 0.);
+    let moved = sample(&mut scene, 1. / 60.);
+    assert!(moved < start);
+    assert_eq!(sample(&mut scene, 0.), moved);
+    assert!(sample(&mut scene, 1. / 60.) < moved);
+}
+
+#[test]
+fn scene_clock_drives_bodies_and_retires_their_old_handles() {
+    let document = compile(
+        r#"state visible = true
+        Scene3D(gravity: [0, -10, 0]) {
+            Mesh(.plane).size([16, 1, 16]).body3d(.static)
+            if visible {
+                Mesh(.sphere).size(1).position([0, 2, 0]).body3d(.dynamic, velocity: [1, 0, 0])
+            }
+        }.frame(width: 96, height: 96)"#,
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let mut point = |session: &Session<'_>, dt| {
+        let frame = scene
+            .frame_session(session, 1, root, dt, [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        let mut changed = frame.snapshot.changed.to_vec();
+        changed.sort_unstable();
+        changed.dedup();
+        assert_eq!(changed.len(), frame.snapshot.changed.len());
+        assert_eq!(frame.picture.instances[0].transform[3], [0., 0., 0., 1.]);
+        frame.picture.instances.get(1).map(|instance| instance.transform[3])
+    };
+    assert_eq!(point(&session, 0.), Some([0., 2., 0., 1.]));
+    let moved = point(&session, 1. / 30.).unwrap();
+    assert!(moved[0] > 0. && moved[1] < 2.);
+    assert_eq!(point(&session, 0.), Some(moved));
+    for _ in 0..60 {
+        let p = point(&session, 1. / 30.).unwrap();
+        assert!(p[1] > 0.4);
+    }
+    session.step(&[Event::Set(SlotId(0), Input::Bool(false))]).unwrap();
+    assert_eq!(point(&session, 0.), None);
+    session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
+    assert_eq!(point(&session, 0.), Some([0., 2., 0., 1.]));
+}
+
+#[test]
+fn suspension_uses_the_chassis_pose_and_releases_removed_wheels() {
+    use loom_scene_3d::GameAnswer;
+    let document = compile(
+        r#"state car = "car"
+        state throttle = 1
+        state turn = 1
+        state visible = true
+        Scene3D(gravity: [0, 0, 0]) {
+            Mesh(.plane).size([16, 1, 16]).body3d(.static)
+            Mesh(.box).size([1, 0.2, 2]).position([0, 1, 0]).body3d(.vehicle, travel: 0.3).id("car")
+            if visible {
+                Mesh(.cylinder).size([0.6, 0.1, 0.6]).position([0.6, 0.8, -0.5]).body3d(.wheel, vehicle: "car")
+            }
+        }.frame(width: 96, height: 96)"#,
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let advance = |scene: &mut DocumentScene, session: &Session<'_>, dt| {
+        let frame = scene
+            .frame_session(session, 1, root, dt, [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        frame.picture.instances.get(2).map(|w| w.transform[3][1])
+    };
+    assert_eq!(advance(&mut scene, &session, 0.), Some(0.8));
+    assert!(scene.world_action(session.values(), "g3d.drive", &session.state()[..3]));
+    assert_eq!(advance(&mut scene, &session, 1. / 30.), Some(0.5));
+    assert!(matches!(
+        scene.world_query(session.values(), "g3d.vehicle", &session.state()[..1]),
+        Some(GameAnswer::Vehicle { wheels: 1, contacts: 0, steer, .. }) if steer == 5.73
+    ));
+    session.step(&[Event::Set(SlotId(3), Input::Bool(false))]).unwrap();
+    assert_eq!(advance(&mut scene, &session, 0.), None);
+    assert!(matches!(
+        scene.world_query(session.values(), "g3d.vehicle", &session.state()[..1]),
+        Some(GameAnswer::Vehicle { wheels: 0, .. })
+    ));
+}
+
+#[test]
+fn joint_waits_for_its_named_body_and_releases_it_on_removal() {
+    let document = compile(
+        r#"state pinned = true
+        Scene3D(gravity: [0, -10, 0]) {
+            Mesh(.box).position([0, 1, 0]).body3d(.dynamic).joint3d(to: "pin", kind: .hinge, at: [0, 0.5, 0], axis: [1,0,0], lower: -30, upper: 45)
+            if pinned {
+                Mesh(.box).position([0, 2, 0]).body3d(.static).id("pin")
+            }
+        }.frame(width: 96, height: 96)"#,
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let mut height = |session: &Session<'_>| {
+        let frame = scene
+            .frame_session(session, 1, root, 1. / 30., [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        frame.picture.instances[0].transform[3][1]
+    };
+    for _ in 0..10 {
+        assert!((height(&session) - 1.).abs() < 0.01);
+    }
+    session.step(&[Event::Set(SlotId(0), Input::Bool(false))]).unwrap();
+    for _ in 0..5 {
+        height(&session);
+    }
+    assert!(height(&session) < 0.9);
+}

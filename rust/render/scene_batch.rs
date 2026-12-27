@@ -1,3 +1,7 @@
+#[path = "glass_tabs.rs"]
+mod glass_tabs;
+#[path = "group_glass.rs"]
+mod group_glass;
 #[path = "slider_fill.rs"]
 mod slider_fill;
 #[path = "document_fill.rs"]
@@ -87,6 +91,7 @@ struct Look {
 mod desktop_lens;
 
 struct Painter<'a> {
+    joined: Vec<usize>,
     scene: &'a Scene,
     frame: RuntimeFrame<'a>,
     layout: Option<&'a PageLayout>,
@@ -94,6 +99,7 @@ struct Painter<'a> {
     border: BorderDrawing,
     outlines: StrokeOutlines,
     anchors: loom_render::scene_strokes::AnchoredPaths,
+    swap: usize,
 }
 
 struct Trace {
@@ -113,6 +119,7 @@ pub(super) fn page(
         return Err(Error::Limit);
     }
     let mut painter = Painter {
+        joined: Vec::new(),
         scene,
         frame,
         layout: frame.resources.layout(),
@@ -120,6 +127,7 @@ pub(super) fn page(
         border: BorderDrawing::default(),
         outlines: StrokeOutlines::default(),
         anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
+        swap: 0,
     };
     let canvas = Canvas {
         t,
@@ -127,7 +135,7 @@ pub(super) fn page(
         flat: false,
         mixing: false,
     };
-    super::exit_groups::walk(batch, scene, |batch, range| painter.walk(batch, range, canvas))
+    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))
 }
 
 fn even(t: Affine) -> bool {
@@ -408,6 +416,11 @@ impl Painter<'_> {
             batch.spend(1)?;
             let scene = self.scene;
             let step = scene.commands.get(at).ok_or(Error::Index)?.step;
+            if let Some(end) = self.swapped(batch, canvas, at, range_end)? {
+                at = end;
+                continue;
+            }
+            self.group_glass(batch, canvas, at, range_end);
             if let Ok(found) = scene
                 .glass
                 .binary_search_by_key(&(at as u32), |(range, _)| range.start)
@@ -415,7 +428,12 @@ impl Painter<'_> {
                 let (range, style) = scene.glass[found];
                 let end = at + range.count as usize;
                 if range.count > 0 && end <= range_end {
-                    self.glass(batch, canvas, at..end, style)?;
+                    if end < range_end && scene.commands[end].element == scene.commands[at].element && self.glass_tabs(batch, canvas, end, style) {
+                        batch.spend(1)?;
+                        at = end + 1;
+                        continue;
+                    }
+                    if self.joined.binary_search(&at).is_err() { self.glass(batch, canvas, at..end, style)?; }
                     at = end;
                     continue;
                 }
@@ -437,6 +455,48 @@ impl Painter<'_> {
             };
         }
         Ok(())
+    }
+
+    fn swapped(
+        &mut self,
+        batch: &mut Batch<'_>,
+        canvas: Canvas,
+        at: usize,
+        limit: usize,
+    ) -> Result<Option<usize>, Error> {
+        let swaps = self.scene.swaps();
+        if swaps.is_empty() || batch.hosted_depth > 0 {
+            return Ok(None);
+        }
+        let first = swaps.partition_point(|swap| (swap.range.start as usize) < at);
+        let index = first.max(self.swap);
+        let Some(swap) = swaps
+            .get(index)
+            .filter(|swap| swap.range.start as usize == at && swap.range.count > 0)
+        else {
+            return Ok(None);
+        };
+        let end = at + swap.range.count as usize;
+        if end > limit {
+            return Ok(None);
+        }
+        let outer = std::mem::replace(&mut self.swap, index + 1);
+        let place = moved(swap.origin[0], swap.origin[1]).then(canvas.t);
+        let turn = |[x, y]: [f64; 2]| {
+            let t = canvas.t;
+            [x * t.a + y * t.c, x * t.b + y * t.d]
+        };
+        let result = super::swap_groups::draw(batch, swap, [place.tx, place.ty], turn, |batch, offset, alpha| {
+            self.swap = index + 1;
+            let canvas = Canvas {
+                t: moved(offset[0], offset[1]).then(canvas.t),
+                alpha: canvas.alpha * alpha,
+                ..canvas
+            };
+            self.walk(batch, at..end, canvas)
+        });
+        self.swap = outer;
+        result.map(|()| Some(end))
     }
 
     fn element(
@@ -475,6 +535,15 @@ impl Painter<'_> {
             match effect {
                 Effect::Transform(t) => {
                     look.origin = scene.turn_origin(at);
+                    if even(canvas.t) && !even(placed(t))
+                        && let Some([x, y]) = self.layout.and_then(|p| p.fractional_origin(own, look.origin))
+                    {
+                        let scale = super::stage(|s| f64::from(s.scale));
+                        let (left, top) = canvas.t.apply(x, y);
+                        let anchor = Edges { left, top, right: left, bottom: top }.device(scale, false);
+                        canvas.t.tx += anchor.left / scale - left;
+                        canvas.t.ty += anchor.top / scale - top;
+                    }
                     canvas.t = placed(t).then(canvas.t);
                 }
                 Effect::Mix(mix) => look.mix = Some(mix),
@@ -689,6 +758,7 @@ impl Painter<'_> {
         if first >= end {
             return Ok(());
         }
+        self.group_glass(batch, canvas, first, end);
         let command = self.scene.commands[first];
         let Step::Group { effect, end: last } = command.step else {
             return self.walk(batch, first..end, canvas);
@@ -716,7 +786,17 @@ impl Painter<'_> {
                     }
                 }
                 clipped(batch, canvas, shape(shell), |batch| {
-                    self.walk(batch, body, canvas)
+                    let mut canvas = canvas;
+                    if let Some(layout) = self.layout
+                        && layout.layout.tree.nodes.get(command.element as usize)
+                            .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll))
+                    {
+                        let offset = layout.layout.tree.offset(command.element);
+                        let scale = stage(|s| f64::from(s.scale));
+                        let [x, y] = loom_render::clip::scroll_shift(canvas.t, [offset.x, offset.y], scale);
+                        canvas.t = moved(x, y).then(canvas.t);
+                    }
+                    super::exit_groups::clipped(batch, self.scene, command.element, body, |batch, range| self.walk(batch, range, canvas))
                 })?;
             }
             Effect::Shadow {
@@ -929,7 +1009,10 @@ impl Painter<'_> {
                 if batch.depth == 0
                     && let [command] = self.scene.commands[body.clone()]
                     && let Step::Fill { shell: own, color } = command.step
-                    && own.radii == [0.; 4]
+                    && loom_render::clip::can_fill_mask(
+                        self.layout.and_then(|p| p.layout.tree.nodes.get(command.element as usize)).map(|n| n.kind),
+                        own.radii, shell.radii,
+                    )
                 {
                     return fill(batch, canvas, shape(shell), color);
                 }
@@ -1203,7 +1286,7 @@ impl Painter<'_> {
                 if batch.retrying && kind == Kind::Media && frame.width > 0. && frame.height > 0. {
                     batch.retried_media.push(self.layer(command.element, command.instance, frame));
                 }
-                if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
+                if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart | Kind::PieChart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
                     return list(batch, canvas, fills, canvas.alpha);
                 }
                 if kind == Kind::Scene3D

@@ -553,6 +553,14 @@ pub(super) fn shape(
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
     } else if let Some(field) = field_lines.filter(|lines| lines.text_field()) {
         let mut origin = measured.origin(request);
+        let alignment = if field.single_line() {
+            if request.alignment == loom_render::runtime::Align::End {
+                origin[0] = (origin[0] - 1.).max(request.inner.x);
+            }
+            loom_render::runtime::Align::Start
+        } else {
+            request.alignment
+        };
         origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
         if let Some(font) = spans.first().map(|span| span.face)
             && let Some(dots) = field.dots(font.size.into(), font.weight.into())
@@ -597,7 +605,7 @@ pub(super) fn shape(
                 )?)?;
             }
         } else {
-            measured.paint_at(origin, request.alignment, request.natural, output)?;
+            measured.paint_at(origin, alignment, false, output)?;
         }
     } else if quote.is_none() {
         measured.paint(request, output)?;

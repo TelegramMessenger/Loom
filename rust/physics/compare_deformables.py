@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from swift_sources import swift_sources
+
 DEFAULT_SWIFTC = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
 DEFAULT_SDK = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
 
@@ -1232,7 +1234,11 @@ def main() -> int:
         description="Step-by-step bit-exact Swift-vs-Rust differential comparator for LoomDeformables."
     )
     parser.add_argument("out", type=Path, help="directory for build products and reference drivers")
-    parser.add_argument("--swift-tree", type=Path, help="Loom checkout containing Sources/")
+    parser.add_argument(
+        "--swift-tree",
+        type=Path,
+        help="Loom checkout that still has the Swift physics (default: the last commit with it, from git)",
+    )
     parser.add_argument(
         "--portable-simd",
         action="store_true",
@@ -1248,8 +1254,7 @@ def main() -> int:
     modcache.mkdir(parents=True, exist_ok=True)
 
     crate = Path(__file__).resolve().parent
-    swift_tree = (args.swift_tree or crate.parents[1]).resolve()
-    sources = swift_tree / "Sources"
+    sources = swift_sources(out, args.swift_tree)
 
     swiftc = os.environ.get("SWIFTC")
     if not swiftc:

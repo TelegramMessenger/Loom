@@ -21,6 +21,14 @@ class PictureRequestsTests(unittest.TestCase):
                  b"0\t@1\tdisplay.0\t[group,[[text,[" + span + b"," + plain + b"]]]]\n")
         self.assertEqual(list(inline_names(frame)), ["image:star_small"])
 
+    def test_custom_emoji_file_ids_are_collected_from_visible_spans(self):
+        def span(name):
+            return b"r[[sZW1vamk=,s" + base64.b64encode(name) + b"]]"
+        names = [b"11", b"22", b"9223372036854775807", b"-19", b"emoji:12", b"image:"]
+        frame = (b"0\tstate\tname\t" + span(b"42") + b"\n" +
+                 b"0\t@1\tdisplay.14\t[text,[" + b",".join(map(span, names)) + b"]]\n")
+        self.assertEqual(list(inline_names(frame)), ["11", "22", "9223372036854775807", "-19"])
+
     def test_inline_images_and_timed_media_are_distinct_host_keys(self):
         def field(key, value):
             return b"[s" + base64.b64encode(key) + b",s" + base64.b64encode(value) + b"]"

@@ -1,8 +1,4 @@
-use crate::{
-    flags::FlagTable,
-    hash::Hash,
-    letters::Letters,
-};
+use crate::{flags::FlagTable, hash::Hash, letters::Letters};
 use std::ops::Range;
 
 const HOMONYMS: usize = 64;
@@ -212,9 +208,7 @@ pub(crate) fn bigram_bit(first: u16, second: u16) -> u64 {
 #[inline(always)]
 fn bloom_bits(hash: Hash) -> u64 {
     let value = hash.0;
-    (1u64 << ((value >> 46) & 63))
-        | (1u64 << ((value >> 52) & 63))
-        | (1u64 << ((value >> 58) & 63))
+    (1u64 << ((value >> 46) & 63)) | (1u64 << ((value >> 52) & 63)) | (1u64 << ((value >> 58) & 63))
 }
 
 #[inline(always)]
@@ -292,9 +286,11 @@ impl Words {
                     let letters = &bytes[range];
                     let set = list.flags[word + 1];
                     let mut hash = Hash::default();
-                    let hidden = flags.is_hidden(set);
+                    let hidden = (set as usize) < flags.set_count() && flags.is_hidden(set);
                     if !letters.is_empty() {
-                        profile.record(u16::from(letters[0]), set_props[set as usize]);
+                        if let Some(&props) = set_props.get(set as usize) {
+                            profile.record(u16::from(letters[0]), props);
+                        }
                     }
                     if !hidden && !letters.is_empty() {
                         let first_raw = letters[0];
@@ -379,9 +375,11 @@ impl Words {
                     let letters = &units[range];
                     let set = list.flags[word + 1];
                     let mut hash = Hash::default();
-                    let hidden = flags.is_hidden(set);
+                    let hidden = (set as usize) < flags.set_count() && flags.is_hidden(set);
                     if !letters.is_empty() {
-                        profile.record(letters[0], set_props[set as usize]);
+                        if let Some(&props) = set_props.get(set as usize) {
+                            profile.record(letters[0], props);
+                        }
                     }
                     if !hidden && !letters.is_empty() {
                         let first_raw = letters[0];
@@ -731,5 +729,166 @@ impl Words {
 
     pub(crate) fn contains(&self, word: &[u16]) -> bool {
         self.next(Hash::of(word), &mut 0, word, &[]).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WordList, Words};
+    use crate::{
+        flags::{FlagSets, FlagTable},
+        hash::Hash,
+        letters::Letters,
+    };
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn number(&mut self, start: usize, end: usize) -> usize {
+            start + (self.next() as usize) % (end - start)
+        }
+
+        fn word(&mut self, letters: &[u16], start: usize, end: usize) -> Vec<u16> {
+            let len = self.number(start, end);
+            (0..len)
+                .map(|_| letters[self.number(0, letters.len())])
+                .collect()
+        }
+    }
+
+    fn build(list: WordList) -> Words {
+        let flags = FlagTable::new(FlagSets::new());
+        Words::new(list, Letters::usual(), &flags, &[]).0
+    }
+
+    fn stored(words: &Words, index: u32) -> Vec<u16> {
+        let mut out = Vec::new();
+        words.copy_letters(index, &mut out);
+        out
+    }
+
+    #[test]
+    fn words_are_found_in_their_order() {
+        let mut dice = Dice(0xBEE);
+        let alphabet: Vec<u16> = "abcAш".encode_utf16().collect();
+        let mut list = WordList::new(0);
+        let mut plain: Vec<Vec<u16>> = (0..3_000).map(|_| dice.word(&alphabet, 2, 7)).collect();
+        plain.extend(std::iter::repeat_n(vec![0x7A], 70));
+        for (index, word) in plain.iter().enumerate() {
+            list.push(word, index as u32, false, Letters::usual());
+        }
+        let words = build(list);
+        assert_eq!(words.len(), plain.len());
+        for _ in 0..2_000 {
+            let word = dice.word(&alphabet, 0, 7);
+            let cut = dice.number(0, word.len() + 1);
+            let mut steps = 0;
+            let mut found = Vec::new();
+            while let Some(next) =
+                words.next(Hash::of(&word), &mut steps, &word[..cut], &word[cut..])
+            {
+                found.push(next as usize);
+            }
+            let expected: Vec<usize> = plain
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| (item == &word).then_some(i))
+                .collect();
+            assert_eq!(found, expected);
+        }
+        let mut steps = 0;
+        let mut homonyms = Vec::new();
+        while let Some(next) = words.next(Hash::of(&[0x7A]), &mut steps, &[0x7A], &[]) {
+            homonyms.push(next as usize);
+        }
+        assert_eq!(homonyms, (3_000..3_064).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn flag_sets_at_word_boundaries() {
+        let first: Vec<u16> = "go".encode_utf16().collect();
+        let second: Vec<u16> = "поехали".encode_utf16().collect();
+        let limit = u32::MAX >> 4;
+        for flags in [0u32, limit, limit + 1, u32::MAX] {
+            let mut list = WordList::new(0);
+            list.push(&first, flags, false, Letters::usual());
+            list.push(&second, 5, false, Letters::usual());
+            list.push(&first, 9, false, Letters::usual());
+            let words = build(list);
+            assert_eq!(words.len(), 3);
+            assert_eq!(
+                (0..words.len() as u32)
+                    .map(|i| stored(&words, i))
+                    .collect::<Vec<_>>(),
+                vec![first.clone(), second.clone(), first.clone()]
+            );
+            assert_eq!(
+                (0..words.len() as u32)
+                    .map(|i| words.flags(i))
+                    .collect::<Vec<_>>(),
+                vec![flags, 5, 9]
+            );
+            assert!(words.contains(&second));
+            let hash = Hash::of(&first);
+            let mut steps = 0;
+            assert_eq!(
+                words.next(hash, &mut steps, &first[..1], &first[1..]),
+                Some(0)
+            );
+            assert_eq!(
+                words.next(hash, &mut steps, &first[..1], &first[1..]),
+                Some(2)
+            );
+            assert_eq!(words.next(hash, &mut steps, &first[..1], &first[1..]), None);
+        }
+    }
+
+    #[test]
+    fn word_offsets_across_powers_of_two() {
+        assert_eq!(build(WordList::new(0)).len(), 0);
+        for length in 1..=65usize {
+            let mut list = WordList::new(0);
+            for item in 1..=length {
+                list.push(&[item as u16], item as u32, false, Letters::usual());
+            }
+            let words = build(list);
+            assert_eq!(stored(&words, (length - 1) as u32), vec![length as u16]);
+            assert_eq!(words.flags((length - 1) as u32), length as u32);
+        }
+    }
+
+    #[test]
+    fn words_of_the_same_mark_stay_apart() {
+        let word = [0x61u16, 0x62];
+        let hash = Hash::of(&word);
+        let mut list = WordList::new(0);
+        list.push(&word, 0, false, Letters::usual());
+        let words = build(list);
+        let mut alike = 0usize;
+        for letter in 0..u16::MAX {
+            for other in [[0x61, letter], [letter, 0x62]] {
+                if other == word {
+                    continue;
+                }
+                let found = Hash::of(&other);
+                if found.mark() != hash.mark() || found.slot() & 15 != hash.slot() & 15 {
+                    continue;
+                }
+                let mut steps = 0;
+                assert_eq!(
+                    words.next(found, &mut steps, &other[..1], &other[1..]),
+                    None
+                );
+                alike += 1;
+            }
+        }
+        assert!(alike > 4);
     }
 }

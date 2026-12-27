@@ -182,6 +182,45 @@ impl PageImages {
                 self.instances.push((layer.instance, None));
                 return Ok(());
             }
+            if let Some((old, progress)) = snapshot.layout.image_fade(layer.element) {
+                let place = transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
+                if used == self.drawings.len() {
+                    self.drawings.push(ImageDrawing::default());
+                }
+                let drawing = &mut self.drawings[used];
+                drawing.crossfade(progress, |drawing, leaving| {
+                    let mut face = page.image(snapshot.layout, layer, op)?;
+                    if leaving {
+                        face.name = old.into();
+                    }
+                    if let Some(asset) = resolve(&mut face, Some(layer.instance))? {
+                        drawing.append(
+                            Picture {
+                                handle: asset.handle,
+                                time: asset.time,
+                                shape: face.shape,
+                                image: face.shape.frame,
+                                tint: asset.tint,
+                                opacity: 1.,
+                                grows: asset.grows,
+                            },
+                            face.placement,
+                            asset.size,
+                            place,
+                            snapshot.layout.layout.scale,
+                            asset.viewport,
+                        )?;
+                    }
+                    Ok(())
+                })?;
+                total += drawing.list().commands.len();
+                if total > MAX_COMMANDS {
+                    return Err(Error::Limit);
+                }
+                self.instances.push((layer.instance, Some(used)));
+                used += 1;
+                return Ok(());
+            }
             if let Some(asset) = resolve(&mut request, Some(layer.instance))? {
                 let slot = used;
                 used += 1;

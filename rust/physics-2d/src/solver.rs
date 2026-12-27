@@ -1,3 +1,4 @@
+use crate::body_steps::{self, BodyRun};
 use crate::contact_coloring::Run;
 use crate::contact_softness::ContactSoftness;
 #[cfg(target_arch = "x86_64")]
@@ -594,12 +595,13 @@ pub(crate) enum Stage<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Kernels {
     run: fn(Stage, &mut Part, &[SharedState]),
+    pub(crate) bodies: BodyRun,
     pub(crate) joints: JointRun,
 }
 
 impl Default for Kernels {
     fn default() -> Self {
-        Self { run: run::<F4>, joints: joint_rows::run }
+        Self { run: run::<F4>, bodies: body_steps::run, joints: joint_rows::run }
     }
 }
 
@@ -614,7 +616,7 @@ impl Kernels {
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2,fma")]
     pub fn fused() -> Self {
-        Self { run: run_fused, joints: joint_rows::run_fused }
+        Self { run: run_fused, bodies: fused::bodies, joints: joint_rows::run_fused }
     }
 }
 
@@ -718,20 +720,15 @@ mod tests {
         parts: Vec<Part>,
     }
 
-    fn shared(state: &BodyState) -> SharedState {
-        let shared = SharedState::default();
-        shared.store(state);
-        shared
-    }
-
     impl Rig {
         fn new(state: BodyState, touch: Touch, points: u8, copies: usize) -> Self {
             Self::between(state, touch, points, copies, |body| (0, body))
         }
 
         fn between(state: BodyState, touch: Touch, points: u8, copies: usize, pair: fn(i32) -> (i32, i32)) -> Self {
-            let mut states = vec![BodyState { flags: AWAKE | DYNAMIC, ..state }; copies + 1];
-            states[0] = BodyState::default();
+            let moving = BodyState { flags: AWAKE | DYNAMIC, ..state };
+            let states: Vec<_> =
+                (0..=copies).map(|i| SharedState::from(if i == 0 { BodyState::default() } else { moving })).collect();
             let mut sims = vec![BodySim { inv_mass: 1.0, inv_i: 1.0, ..BodySim::default() }; copies + 1];
             sims[0] = BodySim::default();
             let mut contacts = Contacts::default();
@@ -742,7 +739,6 @@ mod tests {
             let mut solved = PhysicsBuffer::default();
             let count = |c: &Contact, _| usize::from(c.points);
             coloring.color(contacts.list_mut(), &states, &mut solved, TOUCHING, count);
-            let states: Vec<_> = states.iter().map(shared).collect();
             let mut first = 0;
             let mut parts = Vec::new();
             for run in coloring.runs(0..OVERFLOW + 1).filter(|run| run.bundles > 0) {
@@ -769,7 +765,7 @@ mod tests {
     #[test]
     fn scatter_masks_duplicate_indices_and_keeps_flag_bits() {
         let moving = BodyState { flags: 0x7fc0_1234, dp: V2::new(2.0, -1.0), ..BodyState::default() };
-        let states = [BodyState::default(), moving].each_ref().map(shared);
+        let states = [BodyState::default(), moving].map(SharedState::from);
         let c = [Bundle { a: I4([0, 1, 1, 0]), write_a: 2, ..Bundle::default() }];
         let mut v = Motion::<F4>::gather(&states, &c, |c| c.a);
         v.vx = F4([1.0, 2.0, 3.0, 4.0]);

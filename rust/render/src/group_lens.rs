@@ -1,0 +1,197 @@
+use super::*;
+use loom_glass::{
+    Element, Point,
+    builder::{Member, Shape},
+    layout::MAX_ELEMENTS,
+    outline,
+    plan::GroupLayout,
+};
+
+pub struct Panel<'a> {
+    pub frame: Frame,
+    pub radius: f64,
+    pub path: Option<&'a str>,
+}
+
+pub fn group_program(
+    style: GlassStyle,
+    tint: Option<Rgba>,
+    panels: &[Panel<'_>],
+    spacing: f64,
+    viewport: Frame,
+    scale: f64,
+    active: bool,
+    opacity: f64,
+) -> Option<Vec<u8>> {
+    if !(2..=MAX_ELEMENTS).contains(&panels.len())
+        || !style.lens
+        || !(0.0..=1.).contains(&opacity)
+        || !spacing.is_finite()
+        || spacing <= 0.
+        || !scale.is_finite()
+        || scale <= 0.
+        || ![viewport.width, viewport.height]
+            .into_iter()
+            .all(|v| v.is_finite() && v >= 1. && v * scale <= 32768.)
+    {
+        return None;
+    }
+    let recipe = Recipe {
+        dark: style.dark,
+        style: if style.clear {
+            Style::Clear
+        } else {
+            Style::Regular
+        },
+        key_window: active,
+        tint: tint
+            .map(|color| loom_glass::tint_rule::tint(&color, style.dark, style.clear, active)),
+        smoothness: spacing,
+        ..Recipe::default()
+    };
+    let mut frames = Vec::with_capacity(panels.len());
+    let mut paths = Vec::with_capacity(panels.len());
+    for panel in panels {
+        let Frame {
+            x,
+            y,
+            width,
+            height,
+        } = panel.frame;
+        if width < 1.
+            || height < 1.
+            || !panel.radius.is_finite()
+            || !loom_glass::sdf::usable(&[x, y, x + width, y + height])
+        {
+            return None;
+        }
+        let rect = Rect::new(x, y, width, height);
+        if let Some(data) = panel.path {
+            let fit = crate::path_lens::fit(data, rect)?;
+            frames.push((fit.bounds, 0.));
+            paths.push(Some(fit));
+        } else {
+            frames.push((rect, panel.radius.clamp(0., width.min(height) / 2.)));
+            paths.push(None);
+        }
+    }
+    let canvas = Size::new(viewport.width, viewport.height);
+    let mixed = paths.iter().any(Option::is_some);
+    let mut scene = if mixed {
+        let bounds = frames.iter().map(|p| p.0).reduce(|a, b| a.union(&b))?;
+        let minimum = frames
+            .iter()
+            .map(|(r, _)| r.width.min(r.height))
+            .reduce(f64::min)?;
+        let mut scene = recipe.scene("group", canvas, scale, &[(bounds, 0.)], 1.);
+        scene.tune_group(minimum);
+        scene
+    } else {
+        recipe.scene("group", canvas, scale, &frames, 1.)
+    };
+    scene.render_options.target_gamma = 2.2;
+    let plan = Plan::new(&scene, 8.)?;
+    let mut builder = Builder::new(ProgramFrame::window(plan.root_pixels));
+    let mut glass = Glass::new(plan);
+    if mixed {
+        let boxes = frames.iter().map(|p| p.0).collect::<Vec<_>>();
+        let layout = GroupLayout::new(&boxes, spacing, style.dark);
+        if layout.rect.width * scale > 4096. || layout.rect.height * scale > 4096. {
+            return None;
+        }
+        let origin = Point::new(glass.plan.canvas[0], glass.plan.canvas[1]);
+        let local = |rect: Rect| {
+            [
+                rect.x - origin.x,
+                rect.y - origin.y,
+                rect.width,
+                rect.height,
+            ]
+        };
+        let mut members = Vec::with_capacity(panels.len());
+        for (((rect, radius), path), image) in frames.into_iter().zip(paths).zip(layout.rects) {
+            if let Some(path) = path {
+                members.push(Member::Path(outline::outline(
+                    &path.steps,
+                    path.bounds,
+                    image,
+                    origin,
+                    scale,
+                )));
+            } else {
+                let mut element = Element::new(rect.offset(-origin.x, -origin.y), radius);
+                element.gradient_ovalization =
+                    glass.plan.root.elements.first()?.gradient_ovalization;
+                members.push(Member::Rounded(element, local(image)));
+            }
+        }
+        glass.shape = Shape::Group {
+            members,
+            rect: local(layout.rect),
+            smoothness: spacing,
+            clamp: layout.clamp,
+        };
+    }
+    glass.opacity = (opacity < 1.).then_some(opacity);
+    if !builder.glass(&glass, None) {
+        return None;
+    }
+    let program = builder.finish()?;
+    let mut bytes = Vec::new();
+    program.encode_into(&mut bytes).then_some(bytes)
+}
+
+#[test]
+fn analytic_and_mixed_groups_keep_the_spacing_and_canvas_limits() {
+    let style = GlassStyle {
+        lens: true,
+        baked: false,
+        dark: false,
+        follows_system: true,
+        radius: None,
+        tint: None,
+        strength: 0.3,
+        border: true,
+        shadow: true,
+        force_blur: false,
+        custom_tint: false,
+        clip: false,
+        clear: false,
+    };
+    let panel = |x, path| Panel {
+        frame: Frame {
+            x,
+            y: 24.,
+            width: 74.,
+            height: 74.,
+        },
+        radius: 37.,
+        path,
+    };
+    let run = |panels: &[Panel<'_>], spacing| {
+        group_program(
+            style,
+            None,
+            panels,
+            spacing,
+            Frame {
+                x: 0.,
+                y: 0.,
+                width: 400.,
+                height: 700.,
+            },
+            2.,
+            true,
+            1.,
+        )
+    };
+    let mut items = [panel(24., None), panel(102., None)];
+    assert!(run(&items, 24.).is_some());
+    assert!(run(&items, f64::NAN).is_none());
+    assert!(run(&items[..1], 24.).is_none());
+    items[1].path = Some("M0 0L10 10L0 10Z");
+    let narrow = run(&items, 8.).unwrap();
+    assert_ne!(narrow, run(&items, 24.).unwrap());
+    items[1].frame.x = 5000.;
+    assert!(run(&items, 24.).is_none());
+}

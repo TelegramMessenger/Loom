@@ -151,6 +151,24 @@ impl<'a> PagePaint<'a> {
         })
     }
 
+    pub fn media_geometry(
+        layout: &PageLayout,
+        layer: &DisplayLayer,
+    ) -> Result<(Frame, crate::runtime::Size), Error> {
+        let tree = &layout.layout.tree;
+        let node = tree.nodes.get(layer.element as usize).ok_or(Error::Index)?;
+        let padding = layout.insets(layer.element);
+        let inset = |frame: Frame| Frame {
+            x: frame.x + padding.leading,
+            y: frame.y + padding.top,
+            width: (frame.width - padding.horizontal()).max(0.),
+            height: (frame.height - padding.vertical()).max(0.),
+        };
+        let target = inset(node.frame);
+        let request = crate::runtime::Size { width: target.width, height: target.height };
+        Ok((inset(layer.frame), request))
+    }
+
     pub fn presented_media<'s>(
         &'s self,
         layout: &'s PageLayout,

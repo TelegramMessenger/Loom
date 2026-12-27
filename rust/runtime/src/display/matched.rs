@@ -94,6 +94,11 @@ impl Matches {
     pub fn watches(&self) -> bool {
         self.clock.is_some() && !self.ids.is_empty()
     }
+    pub fn arriving_frame(&self, e: u32) -> Option<Frame> {
+        self.sampled.get(&e)?;
+        self.shown.get(&e).copied()
+    }
+
     pub fn transform(&self, e: u32) -> Option<Affine> {
         self.sampled.get(&e).copied()
     }
@@ -200,6 +205,7 @@ mod tests {
                 ..start
             }
         );
+        assert_eq!(matched.arriving_frame(2), Some(middle));
         matched.forget(2);
         matched.name(3, "pill");
         matched.sample(3, start, curve);
@@ -208,5 +214,6 @@ mod tests {
         matched.begin(Stage::at(3.), size, Grid::default());
         assert!(!matched.moving());
         assert!(matched.transform(3).is_none());
+        assert!(matched.arriving_frame(3).is_none());
     }
 }

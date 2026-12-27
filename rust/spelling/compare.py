@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+SWIFT_BASE = "d6afb6e4e"
+
 SWIFT_DRIVER = r"""#if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -240,16 +242,23 @@ if arguments.first == "--time" {
 """
 
 
-def resolve_swift_sources(root: Path, explicit: Path | None) -> Path:
+def resolve_swift_sources(root: Path, out: Path, explicit: Path | None) -> Path:
     if explicit is not None:
         return explicit.resolve()
-    candidate = root / "Sources" / "LoomSpelling"
-    if candidate.is_dir():
-        return candidate
-    fallback = root / "swift"
-    if fallback.is_dir():
-        return fallback
-    raise RuntimeError(f"Could not locate LoomSpelling Swift sources under {root}")
+
+    def git(*arguments: str) -> bytes:
+        return subprocess.check_output(["git", *arguments], cwd=root)
+
+    folder = "Sources/LoomSpelling"
+    names = git("ls-tree", "--name-only", f"{SWIFT_BASE}:{folder}").decode().split()
+    sources = out / "swift-before"
+    sources.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        content = git("show", f"{SWIFT_BASE}:{folder}/{name}")
+        path = sources / name
+        if not path.is_file() or path.read_bytes() != content:
+            path.write_bytes(content)
+    return sources
 
 
 def build_programs(crate: Path, root: Path, out: Path, swift_sources: Path) -> tuple[Path, Path]:
@@ -563,7 +572,7 @@ def main() -> int:
 
     out = args.out.resolve()
     fixtures = args.fixtures.resolve()
-    swift_sources = resolve_swift_sources(root, args.swift_sources)
+    swift_sources = resolve_swift_sources(root, out, args.swift_sources)
     swift_program, rust_program = build_programs(crate, root, out, swift_sources)
 
     ok_text, text_cases = compare_text(swift_program, rust_program, out)

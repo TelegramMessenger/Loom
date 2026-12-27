@@ -1,4 +1,12 @@
-use super::{Error, resources::DecodedPicture};
+use super::super::super::swap;
+use super::super::{Batch, DisplayList, Stage, runtime_batch, soft::panel};
+use super::{Error, NativePage, Prepared, resources::DecodedPicture};
+use loom_render::{
+    Kind,
+    drawing::Step,
+    runtime::{Display, Grid},
+    scene_pictures::PanelTexture,
+};
 use loom_render::{runtime::Snapshot, scene_pictures::ScenePictures};
 
 #[derive(Default)]
@@ -11,11 +19,18 @@ pub(super) struct DesktopScenes {
 impl DesktopScenes {
     pub fn prepare(
         &mut self,
+        capture: bool,
         snapshot: &Snapshot<'_, '_>,
         handles: &mut Vec<(u32, u32)>,
+        missing: &mut Option<String>,
     ) -> Result<(), Error> {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.backing;
-        if !self.frames.prepare(snapshot, scale)? && self.uploaded {
+        let updated =
+            self.frames
+                .prepare_panels(snapshot, scale, capture, |instance, backing| {
+                    texture(snapshot, instance, backing, capture, missing).map(Some)
+                })?;
+        if !updated && self.uploaded {
             return Ok(());
         }
         self.uploaded = false;
@@ -35,4 +50,57 @@ impl DesktopScenes {
         self.uploaded = true;
         Ok(())
     }
+}
+
+struct PanelStage(Stage);
+
+impl Drop for PanelStage {
+    fn drop(&mut self) {
+        swap(&mut self.0);
+    }
+}
+
+fn texture(
+    snapshot: &Snapshot<'_, '_>,
+    instance: usize,
+    backing: f64,
+    capture: bool,
+    missing: &mut Option<String>,
+) -> Result<PanelTexture, Error> {
+    let grid = Grid {
+        factor: 1.,
+        backing,
+    };
+    let display = Display::panel(snapshot.layout, instance, grid).ok_or(Error::Resource)?;
+    let drawing = display.drawing().ok_or(Error::Resource)?;
+    if drawing.commands.iter().any(|cmd| {
+        matches!(
+            cmd.step,
+            Step::Control {
+                kind: Kind::Scene3D,
+                ..
+            }
+        )
+    }) {
+        return Err(Error::Resource);
+    }
+    let (size, _) = display.surface().ok_or(Error::Surface)?;
+    let inner = Snapshot {
+        display: &display,
+        ..*snapshot
+    };
+    let mut page = NativePage::default();
+    page.prepare_resources(&inner, capture)
+        .map_err(|(name, error)| {
+            *missing = Some(name);
+            error
+        })?;
+    let prepared = page.resources.scene(&inner, Prepared::default());
+    let mut stage = PanelStage(Stage::default());
+    swap(&mut stage.0);
+    panel::loom_panel_begin(size.width as f32, size.height as f32);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    runtime_batch::submit(prepared.frame(), &mut batch, None)?;
+    let (width, height, pixels) = panel::finish_texture(backing as f32).ok_or(Error::Resource)?;
+    PanelTexture::new(width, height, pixels).map_err(|_| Error::Resource)
 }

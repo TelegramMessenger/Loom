@@ -4,6 +4,7 @@ use crate::{
     runtime::Snapshot,
 };
 use loom_raster_3d::Renderer;
+pub use loom_raster_3d::Texture as PanelTexture;
 use loom_runtime::{
     display::{Effect, Step},
     layout::tree::Kind,
@@ -170,6 +171,16 @@ impl ScenePictures {
     }
 
     pub fn prepare_frame(&mut self, snapshot: &Snapshot<'_, '_>, scale: f64, capture: bool) -> Result<bool, Error> {
+        self.prepare_panels(snapshot, scale, capture, |_, _| Ok(None))
+    }
+
+    pub fn prepare_panels(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        scale: f64,
+        capture: bool,
+        mut panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
+    ) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
         if self.revision == Some(stamp) && !self.retained.iter().any(|r| r.raster.refining()) {
             return Ok(false);
@@ -287,6 +298,25 @@ impl ScenePictures {
                         &mut Rest,
                     )
                     .map_err(|_| Error::Resource)?;
+                let drawn = if drawn.panels.iter().any(|v| v.pixels.is_some()) {
+                    let mut pictures = Vec::new();
+                    for view in drawn.panels.iter().filter(|v| v.pixels.is_some()) {
+                        pictures.push((view.id, panel(view.element, view.scale)?));
+                    }
+                    for (id, picture) in &pictures {
+                        world.document.driver.panel_pictures(&[(*id, picture.as_ref())]);
+                    }
+                    world.document.frame(
+                        snapshot,
+                        cmd.instance as usize,
+                        0.,
+                        size,
+                        &mut NoPhysics,
+                        &mut Rest,
+                    ).map_err(|_| Error::Resource)?
+                } else {
+                    drawn
+                };
                 if drawn.picture.view.ascii {
                     return Err(Error::Resource);
                 }

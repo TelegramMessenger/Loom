@@ -23,6 +23,67 @@ pub struct IslandWorld<'a, State, Sim, Contact, Joint> {
     pub active_joints: &'a mut PhysicsBuffer<i32>,
 }
 
+enum Link {
+    Together,
+    Apart,
+    Asleep,
+}
+
+#[inline]
+fn link((a, b): (i32, i32), states: &[impl IslandState], sims: &mut [impl IslandSim]) -> Link {
+    let (ia, ib) = (a as usize, b as usize);
+    let (Some(sa), Some(sb)) = (states.get(ia), states.get(ib)) else { return Link::Apart };
+    if ia >= sims.len() || ib >= sims.len() {
+        return Link::Apart;
+    }
+    let (fa, fb) = (sa.flags(), sb.flags());
+    if fa & fb & DYNAMIC != 0 {
+        return if fa & fb & AWAKE != 0 { Link::Together } else { Link::Asleep };
+    }
+    if fa & KINEMATIC != 0 && fb & DYNAMIC != 0 {
+        if sa.is_moving() {
+            sims[ib].set_sleep_time(0.0);
+        }
+    } else if fb & KINEMATIC != 0 && fa & DYNAMIC != 0 && sb.is_moving() {
+        sims[ia].set_sleep_time(0.0);
+    }
+    Link::Apart
+}
+
+impl<State, Sim, Contact, Joint> IslandWorld<'_, State, Sim, Contact, Joint>
+where
+    State: IslandState,
+    Sim: IslandSim,
+    Contact: PhysicsContact,
+    Joint: PhysicsJoint,
+{
+    fn links(
+        &mut self,
+        joint: &mut impl FnMut(&Joint, &[State], &mut [Sim]) -> (i32, i32),
+        mut each: impl FnMut((i32, i32), Link) -> bool,
+    ) -> bool {
+        self.solved_contacts.as_slice().iter().filter_map(|&id| self.contacts.get(id as usize)).all(|contact| {
+            let pair = contact.bodies();
+            each(pair, link(pair, self.states, self.sims))
+        }) && self.active_joints.as_slice().iter().filter_map(|&id| self.joints.get(id as usize)).all(|j| {
+            let pair = joint(j, self.states, self.sims);
+            each(pair, link(pair, self.states, self.sims))
+        })
+    }
+
+    pub(crate) fn count_if_all_stay_awake(
+        &mut self,
+        mut joint: impl FnMut(&Joint, &[State], &mut [Sim]) -> (i32, i32),
+    ) -> Option<usize> {
+        let moves = |&&id: &&i32| {
+            let flags = self.states.get(id as usize).map_or(0, |state| state.flags());
+            flags & AWAKE != 0 && flags & (DYNAMIC | KINEMATIC) != 0
+        };
+        let count = self.awake.as_slice().iter().filter(moves).count();
+        self.links(&mut joint, |_, link| !matches!(link, Link::Asleep)).then_some(count)
+    }
+}
+
 impl BodyIslands {
     pub fn bytes(&self) -> usize {
         (self.parents.capacity() + self.least.capacity()) * 4
@@ -82,32 +143,15 @@ impl BodyIslands {
     }
 
     #[inline]
-    fn connect(
-        &mut self,
-        (a, b): (i32, i32),
-        states: &[impl IslandState],
-        sims: &mut [impl IslandSim],
-        waking_allowed: bool,
-    ) -> bool {
-        let (ia, ib) = (a as usize, b as usize);
-        let (Some(sa), Some(sb)) = (states.get(ia), states.get(ib)) else { return true };
-        if ia >= sims.len() || ib >= sims.len() {
-            return true;
-        }
-        let (fa, fb) = (sa.flags(), sb.flags());
-        if fa & fb & DYNAMIC != 0 {
-            if !waking_allowed && fa & fb & AWAKE == 0 {
-                return false;
+    fn connect(&mut self, (a, b): (i32, i32), link: Link, waking_allowed: bool) -> bool {
+        match link {
+            Link::Apart => true,
+            Link::Asleep if !waking_allowed => false,
+            Link::Asleep | Link::Together => {
+                self.join(a, b);
+                true
             }
-            self.join(a, b);
-        } else if fa & KINEMATIC != 0 && fb & DYNAMIC != 0 {
-            if sa.is_moving() {
-                sims[ib].set_sleep_time(0.0);
-            }
-        } else if fb & KINEMATIC != 0 && fa & DYNAMIC != 0 && sb.is_moving() {
-            sims[ia].set_sleep_time(0.0);
         }
-        true
     }
 
     fn join_world<S: IslandState, M: IslandSim, C: PhysicsContact, J: PhysicsJoint>(
@@ -117,18 +161,8 @@ impl BodyIslands {
         joint: &mut impl FnMut(&J, &[S], &mut [M]) -> (i32, i32),
     ) -> bool {
         self.reset(world.awake.as_slice(), world.states);
-        for &id in world.solved_contacts.as_slice() {
-            let Some(contact) = world.contacts.get(id as usize) else { continue };
-            if !self.connect(contact.bodies(), world.states, world.sims, waking_allowed) {
-                return false;
-            }
-        }
-        for &id in world.active_joints.as_slice() {
-            let Some(j) = world.joints.get(id as usize) else { continue };
-            let pair = joint(j, world.states, world.sims);
-            if !self.connect(pair, world.states, world.sims, waking_allowed) {
-                return false;
-            }
+        if !world.links(joint, |pair, link| self.connect(pair, link, waking_allowed)) {
+            return false;
         }
         for &id in world.awake.as_slice() {
             let i = id as usize;
@@ -217,6 +251,7 @@ impl BodyIslands {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Contact;
 
     #[derive(Clone, Copy)]
     struct State(u32);
@@ -274,6 +309,77 @@ mod tests {
         assert_eq!(islands.parent(2), 0);
     }
 
+    #[derive(Clone, Copy)]
+    struct Rope(i32, i32);
+
+    impl PhysicsJoint for Rope {
+        fn alive(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_step_in_which_nobody_can_sleep_needs_no_islands() {
+        let mut seed = 7_u32;
+        let mut random = |end: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % end
+        };
+        let (mut short, mut long) = (0, 0);
+        for _ in 0..500 {
+            let states: Vec<_> = (0..12)
+                .map(|_| {
+                    let kind = [DYNAMIC, DYNAMIC, DYNAMIC, KINEMATIC, 0][random(5) as usize];
+                    State(ALIVE | kind | if kind != 0 && random(16) != 0 { AWAKE } else { 0 })
+                })
+                .collect();
+            let times: Vec<_> = (0..12).map(|_| random(40) as f32 * 0.01).collect();
+            let mut pair = || (random(12) as i32, random(12) as i32);
+            let contacts: Blocks<Contact> = (0..8)
+                .map(|_| {
+                    let (body_a, body_b) = pair();
+                    Contact { body_a, body_b, flags: TOUCHING, ..Contact::default() }
+                })
+                .collect();
+            let joints = [pair(), pair()].map(|(a, b)| Rope(a, b));
+            let run = |search: bool| {
+                let (mut states, mut times) = (states.clone(), times.clone());
+                let [mut awake, mut solved, mut active] = [(); 3].map(|()| PhysicsBuffer::default());
+                awake.list(12, |i| states[i].0 & AWAKE != 0);
+                solved.list(8, |_| true);
+                active.list(2, |_| true);
+                let mut world = IslandWorld {
+                    awake: &mut awake,
+                    states: &mut states[..],
+                    sims: &mut times[..],
+                    contacts: &contacts,
+                    solved_contacts: &mut solved,
+                    contact_mask: TOUCHING,
+                    joints: &joints,
+                    active_joints: &mut active,
+                };
+                let ends = |rope: &Rope, _: &[State], _: &mut [f32]| (rope.0, rope.1);
+                let count = if search {
+                    Some(BodyIslands::default().sleep_world(world, 0.5, |_, _, _| panic!("Nobody rested so long"), ends))
+                } else {
+                    world.count_if_all_stay_awake(ends)
+                };
+                count.map(|count| (count, states.iter().map(|state| state.0).collect::<Vec<_>>(), times))
+            };
+            match run(false) {
+                Some(quick) => {
+                    assert_eq!(Some(quick), run(true));
+                    short += 1;
+                }
+                None => {
+                    assert!(states.iter().any(|state| state.0 & (AWAKE | DYNAMIC) == DYNAMIC));
+                    long += 1;
+                }
+            }
+        }
+        assert!(short > 50 && long > 50, "{short} {long}");
+    }
+
     #[test]
     fn moving_platform_and_island_sleep() {
         let mut states = [State(DYNAMIC | AWAKE), State(DYNAMIC), State(KINEMATIC | AWAKE), State(DYNAMIC | AWAKE)];
@@ -281,9 +387,9 @@ mod tests {
         let mut islands = BodyIslands::default();
         let bodies = [0, 1, 2, 3];
         islands.reset(&bodies, &states);
-        assert!(!islands.connect((0, 1), &states, &mut times, false));
-        assert!(islands.connect((0, 1), &states, &mut times, true));
-        assert!(islands.connect((2, 0), &states, &mut times, true));
+        assert!(!islands.connect((0, 1), link((0, 1), &states, &mut times), false));
+        assert!(islands.connect((0, 1), link((0, 1), &states, &mut times), true));
+        assert!(islands.connect((2, 0), link((2, 0), &states, &mut times), true));
         assert_eq!(times[0], 0.0);
         islands.least[0] = times[0];
         islands.least[3] = times[3];

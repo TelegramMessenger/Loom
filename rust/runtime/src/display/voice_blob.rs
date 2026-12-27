@@ -1,0 +1,411 @@
+use super::{Rgba, Shell, Step, motion::FRAME, scene::Pen};
+use crate::{
+    model::{Frame, Value},
+    session::EvaluatedProperty,
+    values::{Result, Values},
+};
+use loom_motion::{Curve, CurveKind, TimingCurve};
+use std::{
+    f64::consts::{PI, TAU},
+    fmt::Write,
+};
+
+type Point = [f64; 2];
+type Points = [Point; 8];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Voice {
+    ranges: [Point; 3],
+    level: f64,
+    animated: bool,
+}
+
+impl Voice {
+    pub(super) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
+        let property = |key| {
+            props
+                .iter()
+                .rev()
+                .find(|p| p.key == key && p.action.is_none())
+                .map(|p| p.value)
+        };
+        let number = |v| values.double(v).filter(|n| n.is_finite());
+        let mut ranges = [[0., 0.], [0.7, 0.8], [0.8, 0.9]];
+        if let Some(Value::List(items)) = property(158)
+            && items.count == 3
+        {
+            for (slot, pair) in ranges.iter_mut().zip(values.list(items)?) {
+                if let Value::List(parts) = *pair {
+                    let parts = values.list(parts)?;
+                    let low = parts.first().copied().and_then(number);
+                    let high = parts.get(1).copied().and_then(number);
+                    *slot = [low.unwrap_or(slot[0]), high.or(low).unwrap_or(slot[1])];
+                }
+            }
+        }
+        let limit = property(32)
+            .and_then(number)
+            .filter(|v| *v > 0.)
+            .unwrap_or(1.);
+        let level = (property(30).and_then(number).unwrap_or(0.) / limit).clamp(0., 1.);
+        Ok(Self {
+            ranges,
+            level,
+            animated: property(143).map_or(Ok(true), |v| values.truth(v))?,
+        })
+    }
+}
+
+struct Random(u64);
+impl Random {
+    fn next(&mut self, n: u32) -> f64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        f64::from((self.0.wrapping_mul(2685821657736338717) >> 32) as u32 % n)
+    }
+
+    fn points(&mut self, size: Point) -> Points {
+        let angle = TAU / 8.;
+        let low = 1. / 1.1;
+        let start = angle * self.next(100) / 100.;
+        std::array::from_fn(|i| {
+            let radius = (low + self.next(1000) / 1000. * (1. - low)) / 2.;
+            let jitter = angle * 0.1;
+            let step = angle + angle * (jitter * self.next(100) / 100. - jitter * 0.5);
+            let a = start + i as f64 * step;
+            [a.sin() * radius * size[0], a.cos() * radius * size[1]]
+        })
+    }
+}
+
+fn mix(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+#[derive(Default)]
+struct Wave {
+    from: Option<Points>,
+    to: Option<Points>,
+    begin: f64,
+    duration: f64,
+    speed: f64,
+}
+
+impl Wave {
+    fn points(&self, now: f64) -> Option<Points> {
+        let a = self.from?;
+        let Some(b) = self.to else { return Some(a) };
+        let t = TimingCurve::new([0., 0., 0.58, 1.]).value((now - self.begin) / self.duration);
+        Some(std::array::from_fn(|i| {
+            [mix(a[i][0], b[i][0], t), mix(a[i][1], b[i][1], t)]
+        }))
+    }
+    fn cycle(&mut self, size: Point, random: &mut Random, now: f64) {
+        if self.from.is_none() {
+            self.from = Some(random.points(size));
+        }
+        self.to = Some(random.points(size));
+        self.begin = now;
+        self.duration = 1. / (1.5 + 5.5 * self.speed);
+        self.speed = 0.;
+    }
+}
+
+pub(super) struct Motion {
+    random: Random,
+    waves: [Wave; 2],
+    ranges: [Point; 3],
+    size: Point,
+    heard: f64,
+    value: f64,
+    target: f64,
+    since: f64,
+    spring: Option<f64>,
+    moving: bool,
+    pub(super) drawn: bool,
+}
+
+impl Motion {
+    pub(super) fn new(serial: u64) -> Self {
+        Self {
+            random: Random(serial.wrapping_mul(0x9e3779b97f4a7c15) | 1),
+            waves: Default::default(),
+            ranges: Default::default(),
+            size: [0.; 2],
+            heard: 0.,
+            value: 0.,
+            target: 0.,
+            since: 0.,
+            spring: None,
+            moving: false,
+            drawn: false,
+        }
+    }
+
+    fn level(&self, time: f64) -> f64 {
+        let k = 0.9f64.powf((time - self.since).max(0.) * 60.);
+        self.value * k + self.target * (1. - k)
+    }
+
+    fn spread(&self, time: f64) -> f64 {
+        let Some(start) = self.spring else { return 1. };
+        let (mass, stiffness, damping, spring_duration) = if self.moving {
+            (5., 900., 88., Curve::stiff(5., 900., 88., 0.).duration)
+        } else {
+            (3., 1000., 500., 0.5)
+        };
+        let t = Curve::new(
+            CurveKind::Spring {
+                mass,
+                stiffness,
+                damping,
+                spring_duration,
+            },
+            0.6,
+            0.,
+        )
+        .progress(time - start);
+        if self.moving {
+            mix(0.1, 1., t)
+        } else {
+            mix(1., 0.1, t)
+        }
+    }
+
+    pub(super) fn sample(&mut self, voice: Voice, frame: Frame, now: f64, still: bool) -> Sample {
+        if self.ranges != voice.ranges {
+            let seed = self.random.0;
+            *self = Self::new(0);
+            self.random.0 = seed;
+            self.ranges = voice.ranges;
+        }
+        self.drawn = true;
+        let size = [frame.width, frame.height];
+        let resized = self.size != size;
+        self.size = size;
+        let moves = voice.animated && !still;
+        let changed = moves != self.moving;
+        if self.heard != voice.level {
+            self.heard = voice.level;
+            for w in &mut self.waves {
+                w.speed = w.speed.max(voice.level);
+            }
+            if self.moving {
+                self.value = self.level(now);
+                self.target = voice.level;
+                self.since = now;
+            }
+        }
+        if changed {
+            self.spring = Some(now);
+            self.moving = moves;
+            self.value = self.level(now);
+            self.target = if moves { self.heard } else { self.value };
+            self.since = now;
+        }
+        if still {
+            self.spring = (!voice.animated).then_some(f64::NEG_INFINITY);
+        }
+        for (i, w) in self.waves.iter_mut().enumerate() {
+            let [low, high] = voice.ranges[2 - i];
+            if low <= 0. && high <= 0. {
+                continue;
+            }
+            if changed && !moves {
+                w.from = w.points(now);
+                w.to = None;
+            }
+            if moves && (changed || resized) {
+                w.from = w.points(now);
+                w.cycle(size, &mut self.random, now);
+            }
+            if still && voice.animated && (resized || w.from.is_none()) {
+                *w = Wave::default();
+                w.cycle(size, &mut self.random, now);
+                w.from = w.to.take();
+            }
+            while w.to.is_some() && now >= w.begin + w.duration {
+                let end = w.begin + w.duration;
+                let next = if now - end > w.duration { now } else { end };
+                w.from = w.to;
+                w.cycle(size, &mut self.random, next);
+                if w.begin + w.duration <= w.begin {
+                    break;
+                }
+            }
+        }
+        let level = if still { 0. } else { self.level(now) };
+        let spread = self.spread(now);
+        let delta = (self.value - self.target).abs();
+        let settling = moves
+            && delta > 0.0005
+            && now < self.since + (0.001 / delta).ln() / (60. * 0.9f64.ln());
+        let bouncing = self.spring.is_some_and(|s| now < s + 0.6);
+        let mut moving = false;
+        let shapes = std::array::from_fn(|i| {
+            let [low, high] = voice.ranges[2 - i];
+            if low <= 0. && high <= 0. {
+                return None;
+            }
+            let scale = mix(low, high, level);
+            moving |= low != high && settling;
+            if i == 2 {
+                return (scale > 0.).then_some((scale, None));
+            }
+            let w = &self.waves[i];
+            let visible = mix(low, high, self.target) > 0.;
+            moving |= visible && (w.to.is_some() || bouncing && w.from.is_some());
+            if scale > 0. && (still || visible || settling) {
+                Some((scale * spread, Some(w.points(now)?)))
+            } else {
+                None
+            }
+        });
+        Sample {
+            shapes,
+            moving: !still && moving,
+        }
+    }
+}
+
+pub(super) struct Sample {
+    shapes: [Option<(f64, Option<Points>)>; 3],
+    moving: bool,
+}
+
+impl Sample {
+    pub(super) fn draw(self, frame: Frame, color: Rgba, pen: &mut Pen<'_>) {
+        if self.moving {
+            pen.again(FRAME);
+        }
+        for (i, shape) in self.shapes.into_iter().enumerate() {
+            let Some((scale, points)) = shape else {
+                continue;
+            };
+            if !scale.is_finite() || scale <= 0. || scale > 1e6 {
+                continue;
+            }
+            let Some(points) = points else {
+                let width = frame.width * scale;
+                let height = frame.height * scale;
+                let frame = Frame {
+                    x: frame.x + (frame.width - width) * 0.5,
+                    y: frame.y + (frame.height - width) * 0.5,
+                    width,
+                    height,
+                };
+                pen.put(Step::Fill {
+                    shell: Shell {
+                        frame,
+                        radii: [width.min(height) / 2.; 4],
+                        smooth: false,
+                    },
+                    color,
+                });
+                continue;
+            };
+            let mut fill = color;
+            fill[3] *= if i == 0 { 0.15 } else { 0.3 };
+            let path = pen.store_path(outline(&points, scale, frame));
+            pen.put(Step::Path {
+                frame,
+                path,
+                fits: false,
+                fill: Some(fill),
+                stroke: None,
+                even_odd: false,
+            });
+        }
+    }
+}
+
+fn outline(points: &Points, scale: f64, frame: Frame) -> String {
+    let angle = TAU / 8.;
+    let smooth = (4. / 3.) * (angle / 4.).tan() / (angle / 2.).sin() / 2.;
+    let place = |p: Point| {
+        [
+            frame.width * 0.5 + p[0] * scale,
+            frame.height * 0.5 + p[1] * scale,
+        ]
+    };
+    let controls = |i: usize| {
+        let prev = points[(i + 7) % 8];
+        let p = points[i];
+        let next = points[(i + 1) % 8];
+        let raw = (prev[1] - next[1]).atan2(next[0] - prev[0]);
+        let a = if raw < 0. { -raw } else { TAU - raw };
+        let handle = |q: Point, angle: f64| {
+            let dx = q[0] - p[0];
+            let dy = q[1] - p[1];
+            let len = smooth * (dx * dx + dy * dy).sqrt();
+            place([p[0] + len * angle.cos(), p[1] + len * angle.sin()])
+        };
+        (handle(prev, a + PI), handle(next, a))
+    };
+    let [x, y] = place(points[0]);
+    let mut path = format!("M{x} {y}");
+    let (first, mut out) = controls(0);
+    for i in 1..=8 {
+        let (end, after) = if i == 8 { (first, out) } else { controls(i) };
+        let [x, y] = place(points[i % 8]);
+        let _ = write!(path, "C{} {} {} {} {x} {y}", out[0], out[1], end[0], end[1]);
+        out = after;
+    }
+    path.push('Z');
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const FRAME64: Frame = Frame {
+        x: 0.,
+        y: 0.,
+        width: 64.,
+        height: 64.,
+    };
+    fn voice() -> Voice {
+        Voice {
+            ranges: [[0., 0.], [0.7, 0.8], [0.8, 0.9]],
+            level: 0.5,
+            animated: true,
+        }
+    }
+
+    #[test]
+    fn voice_blob_initial_spring_and_pause() {
+        let mut model = Motion::new(1);
+        let initial = model.sample(voice(), FRAME64, 0., false);
+        assert!(initial.moving);
+        assert!(initial.shapes[2].is_none());
+        assert_eq!(initial.shapes[0].unwrap().0, 0.8 * 0.1);
+        assert_eq!(
+            initial.shapes,
+            model.sample(voice(), FRAME64, 0., false).shapes
+        );
+        let second = model.sample(voice(), FRAME64, 0.6, false);
+        assert_ne!(second.shapes[0], initial.shapes[0]);
+        assert!(second.shapes[0].unwrap().0 > 0.84);
+        let off = Voice {
+            animated: false,
+            ..voice()
+        };
+        assert!(model.sample(off, FRAME64, 0.6, false).moving);
+        assert!(!model.sample(off, FRAME64, 1.3, false).moving);
+    }
+
+    #[test]
+    fn voice_blob_reduced_motion_uses_still_outlines() {
+        let mut model = Motion::new(2);
+        let first = model.sample(voice(), FRAME64, 0., true);
+        assert!(!first.moving);
+        assert_eq!(first.shapes[0].unwrap().0, 0.8);
+        assert_eq!(
+            first.shapes,
+            model.sample(voice(), FRAME64, 5., true).shapes
+        );
+        let other = Motion::new(3).sample(voice(), FRAME64, 0., true);
+        assert_ne!(first.shapes, other.shapes);
+    }
+}

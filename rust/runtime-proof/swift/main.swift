@@ -11,16 +11,12 @@ import LoomUI
 #if LOOM_PIXEL_PROOF
 import CLoomHost
 #endif
-
 struct Step: Codable {
     var op: String
-    var index: Int? = nil
-    var source: String? = nil
-    var args: Int? = nil
+    var index: Int? = nil, source: String? = nil, args: Int? = nil
 }
 struct Script: Codable {
-    var name: String
-    var scenario: String
+    var name: String, scenario: String
     var steps: [Step]
 }
 struct Symbol: Codable {
@@ -29,10 +25,8 @@ struct Symbol: Codable {
 }
 struct Plan: Codable {
     var version = 1
-    var scripts: [Script]
-    var functions: [Symbol]
+    var scripts: [Script], functions: [Symbol]
 }
-
 func proofScenarios(_ page: URL) throws -> LoomScenarioFile {
     let json = page.deletingPathExtension().appendingPathExtension("mock.json")
     let loom = page.deletingPathExtension().appendingPathExtension("mock.loom")
@@ -41,7 +35,6 @@ func proofScenarios(_ page: URL) throws -> LoomScenarioFile {
     }
     return try LoomScenarioFile.load(beside: page)
 }
-
 func prepare(_ page: URL, into dir: URL, tools: LoomDeveloperTools) throws {
     let fm = FileManager.default, registry = try tools.fixtureRegistry(for: page)
     let document = try page.pathExtension == "loomb" ? Document(data: Data(contentsOf: page), limits: .bundled) :
@@ -96,7 +89,6 @@ func prepare(_ page: URL, into dir: URL, tools: LoomDeveloperTools) throws {
     encoder.outputFormatting = [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]
     try encoder.encode(Plan(scripts: scripts, functions: functions)).write(to: dir.appendingPathComponent("script.json"))
 }
-
 final class SceneFrames {
     var scenes = [ObjectIdentifier: SceneDriver3D]()
     func pixels(for element: Element) -> [UInt8]? { scenes[ObjectIdentifier(element)]?.pixels }
@@ -121,7 +113,6 @@ final class SceneFrames {
         }
     }
 }
-
 func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     let file = dir.appendingPathComponent("page.loomb"), data = try Data(contentsOf: file)
     let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: dir.appendingPathComponent("script.json")))
@@ -133,7 +124,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     let mode = CommandLine.arguments[1]
     let project = mode == "project" || mode == "drawing-hosts", pixels = mode == "pixels"
     let core = project || mode == "core"
-    let hosts = project ? try FileHandle(forWritingTo: URL(fileURLWithPath: CommandLine.arguments[3])) : nil
+    let hosts = project || (pixels && CommandLine.arguments.count == 5) ? try FileHandle(forWritingTo: URL(fileURLWithPath: CommandLine.arguments[pixels ? 4 : 3])) : nil
     defer { try? hosts?.close() }
     var step = 0
     for script in plan.scripts {
@@ -161,8 +152,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         document.symbols = symbols
         let queries = LoomStandardLibrary.environmentQueries
-        var extraCalls: [Value] = []
-        var overlayReplies: [String: [[Value]]] = [:]
+        var extraCalls: [Value] = [], overlayReplies: [String: [[Value]]] = [:]
         if project {
             for name in document.functions {
                 if ["effects.fly", "effects.play"].contains(name), scenario.libraries[name] == nil {
@@ -199,6 +189,16 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         defer { LoomStandardLibrary.environmentQueries = queries }
         let screen = try tools.openFixture(document, scenario: scenario, registry: registry)
+        if pixels, hosts != nil, let live = screen.runtime.libraries {
+            let traced = LoomLibraries().merged(with: live)
+            for name in document.functions where name.hasPrefix("g3d.") && live.function(name, kind: .action) != nil {
+                traced.implementAction(name) { args, call in
+                    extraCalls.append(.list([.string(name), .string("action"), .list(args), .bool(false), .null, .null]))
+                    live.callAction(name, args, call)
+                }
+            }
+            screen.runtime.libraries = traced
+        }
         clock = { [weak test = screen.test] in test?.seconds ?? 0 }
         if mode == "drawing-hosts" { screen.runtime.publishViewSize(screen.test.size(for: document)) }
         let frame = SceneFrames()
@@ -364,7 +364,7 @@ do {
     #if LOOM_PIXEL_PROOF
     let borrowedFonts = args[0] == "pixels" && loom_ink_begin()
     defer { if borrowedFonts { loom_ink_end() } }
-    if args[0] == "pixels" { try PixelCapture.install(args.last) }
+    if args[0] == "pixels" { try PixelCapture.install(args.dropFirst(2).first) }
     #endif
     switch (args[0], args.count) {
     case ("strings",2):
@@ -406,7 +406,7 @@ do {
             try JSONSerialization.data(withJSONObject: mock, options: [.sortedKeys]).write(to: folder.appendingPathComponent(scene.name + ".mock.json"))
         }
     case ("prepare",3): try prepare(URL(fileURLWithPath: args[1]), into: URL(fileURLWithPath: args[2]), tools: tools)
-    case ("record",2), ("bench",2), ("core",2), ("project",3), ("drawing-hosts",3), ("pixels",3): try replay(URL(fileURLWithPath: args[1]), bench: args[0] == "bench", tools: tools)
+    case ("record",2), ("bench",2), ("core",2), ("project",3), ("drawing-hosts",3), ("pixels",3), ("pixels",4): try replay(URL(fileURLWithPath: args[1]), bench: args[0] == "bench", tools: tools)
     default: throw LoomToolError("invalid recorder arguments")
     }
 } catch {

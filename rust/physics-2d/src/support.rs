@@ -14,6 +14,7 @@ pub(crate) mod collide_result {
     pub const APPROACHING: u8 = 8;
     pub const COVERED: u8 = 16;
     pub const ON_STATIC: u8 = 32;
+    pub const CHANGED: u8 = 64;
 }
 
 #[derive(Clone, Copy)]
@@ -29,7 +30,7 @@ impl Bodies<'_> {
         let xf = pose.unwrap_or_else(|| sim.transform());
         let corners = self.polygons.first(shape);
         let direction = inv_rotate(xf.q, along);
-        let turn = state.w * dt;
+        let turn = state.w() * dt;
         let distance = |i: usize| {
             let v = if s.count as usize > LANES { self.polygon(shape).v.get(i) } else { corners.corner(i) };
             let x = v.x - turn * (v.y - sim.local_center.y);
@@ -37,7 +38,7 @@ impl Bodies<'_> {
             x * direction.x + y * direction.y
         };
         let top = (1..s.count as usize).fold(distance(0), |top, i| max(top, distance(i)));
-        top + s.radius + dot(xf.p - from + dt * state.v, along)
+        top + s.radius + dot(xf.p - from + dt * state.v(), along)
     }
 
     fn face(&self, shape: i32, toward: V2) -> V2 {

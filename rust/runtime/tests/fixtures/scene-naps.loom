@@ -1,0 +1,49 @@
+state items = range(120)
+state on = false
+state picked = -1
+state tall = -1
+state tint = "accent"
+state side = "leftToRight"
+state beats = false
+state gone = -1
+
+on all() { on = !on }
+on pick(i) { picked = i }
+on grow(i) { tall = i }
+on jump(i) { withAnimation(0.4) { tall = i } }
+on drop() { items = slice(items, 1) }
+on hide(i) { gone = i }
+on paint() { tint = tint == "accent" ? "red" : "accent" }
+on turn() { side = side == "leftToRight" ? "rightToLeft" : "leftToRight" }
+on beat() { beats = !beats }
+
+VStack(spacing: 0) {
+    ScrollView { VStack(spacing: 0) { List(spacing: 0) {
+        for k in range(8) key k {
+            if k == 0 || k == 5 { HStack { Text("part \(k)").padding(4) }.background(on ? tint : "surface").opacity(on ? 0.6 : 1).animation(0.5).sticky() }
+            else { HStack { Text("short \(k)") }.opacity(on ? 0.7 : 1).animation(0.3).frame(height: 24) }
+        }
+    }; List {
+        for i in items key i {
+            if i % 9 == 0 { HStack { Text("day \(i)").padding(4) }.background(on ? tint : "card").opacity(picked == i ? 0.3 : 1).animation(0.6).sticky() }
+            HStack(spacing: 6) {
+                Text("row \(i)")
+                if i % 11 == 0 { Rect().fill(on ? tint : "green").frame(width: 20, height: 20).animation(duration: 0.7, curve: "linear") }
+                if i % 11 == 1 { HStack { Text("fades"); Text("a") }.opacity(on || picked == i ? 0.2 : 1).animation(0.5) }
+                if i % 11 == 2 { HStack { Text("slides") }.offset(x: on ? 30 : 4, y: picked == i ? -70 : 0).scale(on ? 1.4 : 1).animation(0.8) }
+                if i % 11 == 3 { HStack { Text("turns") }.rotation(on ? 80 : 5).cornerRadius(on ? 9 : 2).background(tint).border("separator", width: on ? 3 : 1).animation(["spring": 0.5, "bounce": 0.3]) }
+                if i % 11 == 4 { HStack { Text("beats") }.keyframes(scale: [1, 1.5, 1], duration: 0.6, repeat: beats).animation(0.3) }
+                if i % 11 == 5 { HStack { Text("shadow") }.shadow(on ? 30 : 6).blur(picked == i ? 4 : 0).animation(0.6) }
+                if i % 11 == 6 { ScrollView(.horizontal) { HStack { for k in range(6) { HStack { Text("t\(k)") }.padding(3).opacity(on ? 0.5 : 1).animation(0.4) } } }.frame(width: 60, height: 24) }
+                if i % 11 == 6 { ScrollView(.horizontal) { List(.horizontal, spacing: 2) { for k in range(9) key k { HStack { Text("w\(k)") }.frame(width: on ? 50 : 32, height: 20).animation(0.5) } } }.frame(width: 90, height: 24) }
+                if i % 11 == 2 { VStack { HStack { Text("mid") }.offset(x: 9).layoutDirection("leftToRight").animation(0.5) }.fillWidth() }
+                if i % 11 == 5 { HStack { Text("pulse") }.keyframes(opacity: [1, 0.3, 1], duration: 0.3) }
+                if i == 14 { ZStack { HStack { Text("falls") }.frame(width: 20, height: 12).opacity(on ? 0.5 : 1).animation(0.4).body(.dynamic, velocity: [9, 21]) }.frame(width: 60, height: 36).physics() }
+                if i % 11 == 7 { HStack { Text("deep") }.rotation3D(on ? 45 : 20, axis: "y", perspective: 120).animation(0.4) }
+                if i % 11 == 8 { HStack { HStack { Text("inner") }.opacity(on ? 0.4 : 1).animation(0.9) }.opacity(picked == i ? 0 : 1).animation(0.2) }
+                if i % 11 == 9 { HStack { Text("masked") }.mask { Circle().fill("black").frame(width: on ? 30 : 20, height: 20).animation(0.5) } }
+                if i % 11 == 10 { Rect().fill("orange").frame(width: on ? 80 : 20, height: picked == i ? 0 : 14).animation(0.6) }
+            }.padding(5).background(i % 2 == 0 ? "card" : "surface").hidden(gone == i).frame(height: tall == i ? 90 : 40).animation(0.3)
+        }
+    } } }.contentInsets(top: 30, bottom: 10).fillWidth().fillHeight()
+}.background("background").layoutDirection(side)

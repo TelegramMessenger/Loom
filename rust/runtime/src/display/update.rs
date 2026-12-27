@@ -89,6 +89,10 @@ impl Updates {
         }
     }
 
+    pub fn is_quiet(&self) -> bool {
+        self.now.is_none() && self.left.is_empty() && self.shifts.is_empty() && self.slides.is_empty()
+    }
+
     pub fn slide(&self, e: u32) -> [f64; 2] {
         self.slides.get(&e).map_or([0.0; 2], |slide| slide.shown)
     }

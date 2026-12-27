@@ -251,6 +251,15 @@ impl Rect {
     }
 
     pub fn contains(&self, other: Self) -> bool {
-        self.union(other) == *self
+        if cfg!(target_vendor = "apple") {
+            other.is_null()
+                || !self.is_null()
+                    && other.min_x() >= self.min_x()
+                    && other.min_y() >= self.min_y()
+                    && other.max_x() <= self.max_x()
+                    && other.max_y() <= self.max_y()
+        } else {
+            self.union(other) == *self
+        }
     }
 }

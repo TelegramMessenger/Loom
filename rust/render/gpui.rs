@@ -34,6 +34,8 @@ pub use desktop_page::{DesktopMeasurer, NativePage};
 mod cut;
 #[path = "exit_groups.rs"]
 mod exit_groups;
+#[path = "swap_groups.rs"]
+mod swap_groups;
 
 #[path = "rings.rs"]
 mod rings;
@@ -72,6 +74,7 @@ pub fn with_page_scene<'a, T>(
 #[derive(Default)]
 pub struct Presenter {
     exits: exit_groups::Groups,
+    swaps: swap_groups::Groups,
     #[cfg(feature = "capture")]
     retried_media: Vec<loom_render::runtime::DisplayLayer>,
     stage: Stage,
@@ -140,6 +143,8 @@ impl Presenter {
         super::expect_single_frame();
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
+        batch.previous = Some(&self.exits);
+        batch.former = Some(&self.swaps);
         let compiled = match list {
             Input::Commands(commands) | Input::Composed(_, commands) => {
                 batch.list = commands;
@@ -154,8 +159,11 @@ impl Presenter {
         {
             self.retried_media = batch.retried_media;
         }
+        let (sources, swapped) = (batch.sources, batch.swapped);
         let committed = compiled.map(|()| {
             let next = super::end();
+            self.exits.commit(list, &next, sources);
+            self.swaps.commit(next.frame.clone(), swapped);
             let same_environment = self.last.is_some_and(|(previous, stamp)| {
                 previous == surface
                     && stamp.session == revision.session
@@ -170,11 +178,11 @@ impl Presenter {
                 self.blocks = Default::default();
             }
             let blocks = std::rc::Rc::get_mut(&mut self.blocks).unwrap();
-            blocks.replace(next.items().iter().filter_map(|item| match item.shape {
+            let shown = next.items().iter().filter_map(|item| match item.shape {
                 Shape::Text(handle, ..) => Some(handle),
                 _ => None,
-            }));
-            self.exits.commit(list, &next, batch.sources);
+            });
+            blocks.replace(shown.chain(self.swaps.texts()));
             self.scene = Some(next);
             self.last = Some((surface, revision));
             changed
@@ -250,7 +258,11 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
+    previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
+    lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
+    former: Option<&'a swap_groups::Groups>,
+    swapped: Vec<swap_groups::Drawn>,
     #[cfg(feature = "capture")]
     retrying: bool,
     #[cfg(feature = "capture")]
@@ -270,7 +282,11 @@ impl<'a> Batch<'a> {
         Self {
             #[cfg(feature = "capture")]
             retrying: false,
+            previous: None,
             sources: Vec::new(),
+            lenses: Vec::new(),
+            former: None,
+            swapped: Vec::new(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),
             runtime: None,

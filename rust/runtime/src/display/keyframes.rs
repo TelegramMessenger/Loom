@@ -382,12 +382,43 @@ impl ExitOpacity {
     }
 }
 
+pub(super) struct ExitScale {
+    track: Playing,
+    initial: f64,
+    center: [f64; 2],
+}
+
+impl ExitScale {
+    pub(super) fn capture(track: Playing, time: f64, center: [f64; 2]) -> Option<Self> {
+        if !center.iter().all(|v| v.is_finite()) || track.has(|c| matches!(c, Channel::ScaleX | Channel::ScaleY)) {
+            return None;
+        }
+        let initial = track.value(Channel::Scale, track.progress(time)?)?;
+        (initial > 0.).then_some(Self { track, initial, center })
+    }
+
+    pub(super) fn sample(&self, time: f64) -> Option<(f64, [f64; 2])> {
+        let scale = self.track.value(Channel::Scale, self.track.progress(time)?)?;
+        let factor = scale / self.initial;
+        (factor.is_finite() && factor >= 0.).then_some((factor, self.center))
+    }
+}
+
 #[test]
 fn departing_opacity_continues_from_the_captured_phase() {
+    let playing = departure_track(Channel::Opacity);
+    let fade = ExitOpacity::capture(playing, 11.).unwrap();
+    assert_eq!(fade.factor(11.), 1.);
+    assert_eq!(fade.factor(11.5), 0.5);
+    assert_eq!(fade.factor(12.5), 1.5);
+}
+
+#[cfg(test)]
+fn departure_track(channel: Channel) -> Playing {
     let options = KeyframeOptions { duration: 2., repeat_count: 3., ..Default::default() };
     let track = Arc::new(Keyframes {
         numbers: vec![Numbers {
-            channel: Channel::Opacity,
+            channel,
             values: vec![1., 0.],
             segments: Segments::new(2, &options, None),
         }],
@@ -400,9 +431,16 @@ fn departing_opacity_continues_from_the_captured_phase() {
         is_partial: false,
         only_numbers: true,
     });
-    let playing = Playing::new(&track, 10., 0.);
-    let fade = ExitOpacity::capture(playing, 11.).unwrap();
-    assert_eq!(fade.factor(11.), 1.);
-    assert_eq!(fade.factor(11.5), 0.5);
-    assert_eq!(fade.factor(12.5), 1.5);
+    Playing::new(&track, 10., 0.)
+}
+
+#[test]
+fn departing_scale_keeps_the_original_pivot_and_clock() {
+    let center = [49.5, 33.];
+    let track = departure_track(Channel::Scale);
+    assert!(ExitScale::capture(track.clone(), 11., [f64::NAN, 0.]).is_none());
+    let zoom = ExitScale::capture(track, 11., center).unwrap();
+    assert_eq!(zoom.sample(11.), Some((1., center)));
+    assert_eq!(zoom.sample(11.5), Some((0.5, center)));
+    assert_eq!(zoom.sample(12.5), Some((1.5, center)));
 }

@@ -13,8 +13,9 @@ use crate::pair_map::{PairMap, pair_key};
 use crate::physics_buffer::empty;
 use crate::polygons::Polygons;
 use crate::quad_tree::QuadTree;
+use crate::shared_state::SharedState;
 use crate::touches::{Contacts, Touch};
-use crate::types::{BodySim, BodyState, Contact, Shape, shape_flags};
+use crate::types::{BodySim, Contact, Shape, shape_flags};
 use crate::world::{Bodies, World, should_collide};
 
 const SHAPES: usize = 32;
@@ -43,7 +44,7 @@ struct Update {
 
 #[derive(Debug)]
 pub(crate) struct Contacting {
-    pub states: Vec<BodyState>,
+    pub states: Vec<SharedState>,
     pub sims: Vec<BodySim>,
     pub shapes: Vec<Shape>,
     pub polygons: Polygons,
@@ -58,6 +59,7 @@ pub(crate) struct Contacting {
     uses_quads: bool,
     searches: Vec<Mutex<Search>>,
     updates: Vec<Mutex<Update>>,
+    growing_tree: Mutex<BoxTree>,
     pub sweeps: Vec<AtomicU32>,
 }
 
@@ -79,6 +81,7 @@ impl Default for Contacting {
             uses_quads: false,
             searches: Vec::new(),
             updates: Vec::new(),
+            growing_tree: Mutex::default(),
             sweeps: Vec::new(),
         }
     }
@@ -155,7 +158,7 @@ impl Work for Contacting {
     fn parts(&self, task: u32) -> (Range<usize>, bool) {
         let parts = match task {
             SEARCH => self.moves.len().div_ceil(SHAPES),
-            UPDATE => self.contacts.len().div_ceil(BLOCK),
+            UPDATE => 1 + self.contacts.len().div_ceil(BLOCK),
             _ => self.fast.len().div_ceil(SWEEPS),
         };
         (0..parts, true)
@@ -164,7 +167,8 @@ impl Work for Contacting {
     fn run(&self, task: u32, part: usize) {
         match task {
             SEARCH => self.search(part, &mut self.searches[part].lock().unwrap_or_else(PoisonError::into_inner)),
-            UPDATE => self.update(&mut self.updates[part].lock().unwrap_or_else(PoisonError::into_inner)),
+            UPDATE if part == 0 => self.growing_tree.lock().unwrap_or_else(PoisonError::into_inner).rebuild(),
+            UPDATE => self.update(&mut self.updates[part - 1].lock().unwrap_or_else(PoisonError::into_inner)),
             _ => {
                 for (&body, sweep) in self.fast.iter().zip(&self.sweeps).skip(part * SWEEPS).take(SWEEPS) {
                     sweep.store(self.sweep(body).to_bits(), Ordering::Relaxed);
@@ -212,7 +216,7 @@ impl World {
         }
     }
 
-    pub(crate) fn update_contacts(&mut self) {
+    pub(crate) fn update_contacts_and_tree(&mut self) {
         let workers = if self.contacts.len() < MANY_CONTACTS { 1 } else { self.def.workers as usize };
         let blocks = self.contacts.len().div_ceil(BLOCK);
         let work = self.lend();
@@ -220,8 +224,11 @@ impl World {
             work.updates.resize_with(blocks, Mutex::default);
         }
         work.swap_blocks();
-        Shift::run(&mut self.contacting, workers, blocks, |shift| shift.stage(UPDATE));
-        Shift::work_mut(&mut self.contacting).swap_blocks();
+        swap(&mut work.dynamic_tree, open(&mut work.growing_tree));
+        Shift::run(&mut self.contacting, workers, blocks + 1, |shift| shift.stage(UPDATE));
+        let work = Shift::work_mut(&mut self.contacting);
+        work.swap_blocks();
+        swap(&mut work.dynamic_tree, open(&mut work.growing_tree));
         self.lend();
         let work = Shift::work_mut(&mut self.contacting);
         self.results.clear();

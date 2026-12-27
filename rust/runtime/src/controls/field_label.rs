@@ -170,6 +170,10 @@ impl FieldLines {
         })
     }
 
+    pub fn single_line(self) -> bool {
+        !self.multiline
+    }
+
     pub fn text_field(self) -> bool {
         self.kind == Kind::TextField
     }
@@ -218,6 +222,45 @@ pub struct DotMetrics {
     pub diameter: f64,
     pub kern: f64,
     pub rise: f64,
+}
+
+fn field_alignment(stored: Align, natural: bool, rtl: bool, multiline: bool) -> Align {
+    let resolved = match stored {
+        Align::Start if rtl && !natural => Align::End,
+        Align::End if rtl && !natural => Align::Start,
+        align => align,
+    };
+    if multiline || rtl && resolved == Align::End {
+        resolved
+    } else {
+        Align::Start
+    }
+}
+
+#[test]
+fn field_direction_flips_explicit_edges_before_placing_the_caret() {
+    assert_eq!(
+        field_alignment(Align::Start, false, true, false),
+        Align::End
+    );
+    assert_eq!(
+        field_alignment(Align::End, false, true, false),
+        Align::Start
+    );
+    assert_eq!(
+        field_alignment(Align::Start, true, true, false),
+        Align::Start
+    );
+    assert_eq!(field_alignment(Align::End, true, true, false), Align::End);
+    assert_eq!(
+        field_alignment(Align::End, false, false, false),
+        Align::Start
+    );
+    assert_eq!(field_alignment(Align::End, false, false, true), Align::End);
+    assert_eq!(
+        field_alignment(Align::Center, false, true, true),
+        Align::Center
+    );
 }
 
 pub struct FieldLabel {
@@ -355,11 +398,7 @@ impl FieldLabel {
                 aligns_by_writing_direction: false,
             },
         );
-        let mut align = if limit > 1 || rtl && paint.align == Align::End {
-            paint.align
-        } else {
-            Align::Start
-        };
+        let mut align = field_alignment(paint.align, paint.natural, rtl, limit > 1);
         if populated {
             area = Frame {
                 width: layer.frame.width,

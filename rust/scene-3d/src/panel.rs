@@ -186,6 +186,7 @@ pub struct PanelView {
     pub placement: Placement,
     pub frame: [f64; 4],
     pub pixels: Option<[usize; 2]>,
+    pub scale: f64,
 }
 impl PanelView {
     pub fn hit(&self, point: [f64; 2]) -> Option<([f64; 2], f64)> {
@@ -285,6 +286,7 @@ impl PagePanels {
                 placement,
                 frame,
                 pixels: None,
+                scale: 1.,
             });
         }
         let backing = layout.layout.scale;
@@ -316,6 +318,7 @@ impl PagePanels {
             }
             left -= bytes;
             view.pixels = Some([px as usize, py as usize]);
+            view.scale = scale;
             let Some(img) = self.pictures.get(&view.id) else {
                 continue;
             };

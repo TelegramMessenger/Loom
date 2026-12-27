@@ -19,6 +19,15 @@ pub(super) struct Live {
 }
 
 impl SceneHost for World {
+    fn action(&self, name: &str, args: &[Value], values: loom_runtime::values::Values<'_>) {
+        if let Ok(mut world) = self.0.lock()
+            && world.document.world_action(values, name, args)
+        {
+            world.moved = true;
+            world.lively = true;
+        }
+    }
+
     fn advance(&self, now: f64) -> Result<Option<f64>> {
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
         let dt = world.clock.tick(now);
@@ -43,6 +52,9 @@ impl LibraryHost for World {
             name,
             "g3d.time"
                 | "g3d.position"
+                | "g3d.body"
+                | "g3d.vehicle"
+                | "g3d.velocity"
                 | "g3d.hit"
                 | "g3d.pick"
                 | "g3d.joints"
@@ -54,6 +66,32 @@ impl LibraryHost for World {
         }
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
         match world.document.world_query(call.values(), name, args) {
+            Some(GameAnswer::Vehicle {
+                speed,
+                wheels,
+                contacts,
+                steer,
+            }) => call.answer(Input::Record(&[
+                ("speed", Input::Double(speed)),
+                ("wheels", Input::Int(wheels as i64)),
+                ("contacts", Input::Int(contacts as i64)),
+                ("steer", Input::Double(steer)),
+            ])),
+            Some(GameAnswer::Body(b)) => {
+                let number = |n| Input::Double(f64::from(n));
+                call.answer(Input::Record(&[
+                    ("position", Input::List(&b.position.map(number))),
+                    ("center", Input::List(&b.center.map(number))),
+                    ("rotation", Input::List(&b.rotation.map(number))),
+                    ("velocity", Input::List(&b.velocity.map(number))),
+                    ("spin", Input::List(&b.spin.map(number))),
+                    ("forward", Input::List(&b.forward.map(number))),
+                    ("up", Input::List(&b.up.map(number))),
+                    ("right", Input::List(&b.right.map(number))),
+                    ("mass", number(b.mass)),
+                    ("awake", Input::Bool(b.awake)),
+                ]))
+            }
             Some(GameAnswer::Path(path)) => {
                 let points: Vec<_> = path.into_iter().map(|p| p.map(Input::Double)).collect();
                 let items: Vec<_> = points.iter().map(|p| Input::List(p)).collect();

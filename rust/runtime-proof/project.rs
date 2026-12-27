@@ -416,6 +416,7 @@ struct PureReplies<'a> {
     reader: &'a Reader<'a>,
     scripts: std::sync::Mutex<BTreeMap<&'a str, std::collections::VecDeque<(usize, Input<'a>)>>>,
     clock: std::sync::atomic::AtomicU64,
+    physics: std::sync::atomic::AtomicU64,
 }
 
 impl PureReplies<'_> {
@@ -445,6 +446,10 @@ impl loom_runtime::host::PureHost for PureReplies<'_> {
                 compare_value(self.reader, id, values, value).map_err(|_| Error::InvalidReference)?;
             }
             return Ok(Some(answer));
+        }
+        if name == "p2d.time" && args.is_empty() {
+            let time = f64::from_bits(self.physics.load(std::sync::atomic::Ordering::Relaxed));
+            return Ok(Some(if time.is_finite() { Input::Double(time) } else { Input::Null }));
         }
         if name == "time.media" && args.is_empty() {
             let time = self.clock.load(std::sync::atomic::Ordering::Relaxed);
@@ -734,6 +739,7 @@ impl Report {
                 reader: &reader,
                 scripts: Default::default(),
                 clock: Default::default(),
+                physics: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()),
             };
             for &id in calls {
                 let Input::List(
@@ -772,6 +778,11 @@ impl Report {
                     });
                 }
                 let policy = tail.first();
+                if capture.is_some() && kind == Kind::Pure && *name == "p2d.time" && args.is_empty()
+                    && matches!(value, Input::Null) && matches!(policy, None | Some(Input::Null))
+                {
+                    continue;
+                }
                 if kind == Kind::Pure && (matches!(policy, Some(Input::Text("sequence"))) ||
                     (*name == "time.media" && matches!(policy, None | Some(Input::Null)))) {
                     let Item::List(call) = &nodes[id].item else { unreachable!() };
@@ -835,6 +846,16 @@ impl Report {
                                 host.advance(s, &reader, end * 1000.0, &pure)?;
                                 if capture.is_some() {
                                     let prior = s.effects().len();
+                                    if let Some(ticks) = display.drawing().and_then(|scene| scene.physics_ticks(end)) {
+                                        pure.physics.store(ticks.time.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                                        let doc = s.document();
+                                        if doc.handlers.iter().any(|h| doc.constants.string(h.name) == Some("fixedTick")) {
+                                            for _ in 0..ticks.count {
+                                                s.step(&[Event::Handler("fixedTick", &[Input::Double(ticks.interval)])])
+                                                    .map_err(|e| format!("physics tick: {e:?}"))?;
+                                            }
+                                        }
+                                    }
                                     s.advance_scene(end).map_err(|e| format!("scene clock: {e:?}"))?;
                                     host.collect_from(s, &reader, prior)?;
                                 }
@@ -910,6 +931,8 @@ impl Report {
                         if slides.display(&mut page, stage, size, grid, &mut display) {
                             display.append_field_labels(&page, s).map_err(|e| format!("field labels: {e:?}"))?;
                         }
+                        let seconds = display.drawing().and_then(|scene| scene.physics_ticks(stage.time)).map(|ticks| ticks.time).unwrap_or(f64::NAN);
+                        pure.physics.store(seconds.to_bits(), std::sync::atomic::Ordering::Relaxed);
                         if !display.is_complete() {
                             return Err("incomplete runtime display".into());
                         }

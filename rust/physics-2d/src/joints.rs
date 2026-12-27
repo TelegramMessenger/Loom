@@ -497,7 +497,7 @@ impl World {
         self.active_joints.clear();
         for (i, j) in self.joints.iter_mut().enumerate() {
             let (a, b) = (j.body_a as usize, j.body_b as usize);
-            if !j.alive || (self.states[a].flags | self.states[b].flags) & AWAKE == 0 {
+            if !j.alive || (self.states[a].flags() | self.states[b].flags()) & AWAKE == 0 {
                 continue;
             }
             self.active_joints.push(i as i32);

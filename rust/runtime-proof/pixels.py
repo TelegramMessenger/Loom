@@ -240,16 +240,18 @@ def page(row, swift, rust, timeout, corpus, store=None):
         if original["status"] != "unavailable":
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]
-        if not stale_move and "MissingReply(" not in original["error"]:
+        drawing = "host arguments g3d." in original["error"] or "unrecorded host call g3d." in original["error"]
+        if not stale_move and not drawing and "MissingReply(" not in original["error"]:
             return original
         del sizes[start:]
-        mode = "project" if stale_move else "drawing-hosts"
+        mode = "project" if stale_move else "pixels" if drawing else "drawing-hosts"
         try:
             with tempfile.TemporaryDirectory() as folder:
                 hosts = Path(folder) / "hosts"
                 hosts.touch()
                 events = source
-                with capture([swift, mode, bundle, hosts], timeout, environment) as stream:
+                command = [swift, mode, bundle, str(scale), hosts] if drawing else [swift, mode, bundle, hosts]
+                with capture(command, timeout, environment) as stream:
                     if stale_move:
                         events = Path(folder) / "steps.gz"
                         with gzip.open(events, "wb", compresslevel=1) as output:

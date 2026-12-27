@@ -495,6 +495,60 @@ fn display_preserves_mirrored_zero_and_directional_text_alignment() {
 }
 
 #[test]
+fn hosted_padding_insets_both_the_requested_size_and_the_current_placement() {
+    use loom_render::{Kind, page_paint::PagePaint};
+    use loom_runtime::layout::{box_model::Insets, style::LayoutStyle, tree::bit};
+
+    let mut page = PageLayout::default();
+    let tree = &mut page.layout.tree;
+    let element = tree.create(Kind::Media, LayoutStyle {
+        padding: Insets { leading: 4., top: 8., trailing: 6., bottom: 12. },
+        ..Default::default()
+    });
+    tree.put(element, Frame { x: 1., y: 3., width: 90., height: 70. });
+    let frame = Frame { x: 5., y: 10., width: 100., height: 95. };
+    let layer = DisplayLayer { element, instance: 0, frame, clip: frame, opacity: 1., ops: 0 };
+    let (shown, requested) = PagePaint::media_geometry(&page, &layer).unwrap();
+    assert_eq!(shown, Frame { x: 9., y: 18., width: 90., height: 75. });
+    assert_eq!(requested, Size { width: 80., height: 50. });
+    page.layout.tree.nodes[element as usize].bits |= bit::RTL;
+    let (rtl, size) = PagePaint::media_geometry(&page, &layer).unwrap();
+    assert_eq!(rtl, Frame { x: 11., ..shown });
+    assert_eq!(size, requested);
+}
+
+#[test]
+fn hosted_resize_requests_the_destination_while_the_picture_is_moving() {
+    use loom_render::page_paint::PagePaint;
+    use loom_runtime::{display::Stage, model::SlotId, session::{Event, Input}};
+
+    let hex = "4c4f4f4d060009000668656967687404726f7773056375727665086475726174696f6e066c696e656172056368696c640a746f704c656164696e6706726573697a650102030400010103a80a0002010100010003fc070101000001021700051d0005020a0003bc050b01002b0008000505049a9999999999d93f3000050600020003020005070a0003bc050b0003a80a0100010108000000070000";
+    let data: Vec<u8> = (0..hex.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i+2], 16).unwrap())
+        .collect();
+    let doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 350., height: 660. };
+    let mut display = Display::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    page.display_at(Stage::at(0.), size, Grid::default(), &mut display);
+    session.step(&[Event::Set(SlotId(0), Input::Int(510))]).unwrap();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let paint = PagePaint::new(&session);
+    for time in [0.2, 0.3, 0.7] {
+        page.display_at(Stage::at(time), size, Grid::default(), &mut display);
+        let (layer, _) = paint.presented_media(&page, &display).next().unwrap().unwrap();
+        let (frame, requested) = PagePaint::media_geometry(&page, &layer).unwrap();
+        assert_eq!(frame, layer.frame);
+        assert_eq!(requested, Size { width: 350., height: 510. });
+        if time == 0.3 {
+            assert!(layer.frame.height > 510. && layer.frame.height < 660., "{:?}", layer.frame);
+        }
+    }
+}
+
+#[test]
 fn entering_media_only_asks_for_visible_frames() {
     use loom_render::page_paint::PagePaint;
     use loom_runtime::{display::Stage, model::SlotId, session::{Event, Input}};
@@ -984,5 +1038,264 @@ Scene3D(shadows: false) {
         assert_eq!(number(1), time);
         assert_eq!(number(0), if ticks == 0. { 0. } else { 2. });
         scenes.prepare_frame(&frame, 1., true).unwrap();
+    }
+}
+
+#[test]
+fn textured_panel_uses_its_own_bounds_and_draws_into_the_world() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::{PanelTexture, ScenePictures};
+    use loom_runtime::{
+        display::{Display, Grid, Step},
+        page::{Page, Surface},
+    };
+    let source = r##"Scene3D(camera: .ortho(size: 4, position: [0,0,10]), shadows: false) {
+        Panel3D(.texture, width: 2, depth: .front) {
+            VStack { Text("Inside") }.frame(width: 80, height: 32).background("#ff0000")
+        }
+    }.frame(width: 128, height: 128)"##;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface {
+        viewport: Size {
+            width: 128.,
+            height: 128.,
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let mut scenes = ScenePictures::default();
+    let mut called = 0;
+    scenes.prepare_panels(&snapshot, 1., true, |instance, backing| {
+        called += 1;
+        let panel = Display::panel(snapshot.layout, instance, Grid {factor:1.,backing}).unwrap();
+        assert_eq!(panel.surface().unwrap().0, Size {width:80.,height:32.});
+        let commands = &panel.drawing().unwrap().commands;
+        assert!(commands.iter().any(|c| matches!(c.step, Step::Fill { shell, .. } if shell.frame.x == 0. && shell.frame.y == 0. && shell.frame.width == 80.)));
+        assert!(commands.iter().any(|c| matches!(c.step, Step::Content(loom_runtime::display::Op::Text { .. }))));
+        Ok(Some(PanelTexture::new(1,1,vec![255,0,0,255]).unwrap()))
+    }).unwrap();
+    assert_eq!(called, 1);
+    let image = &scenes.images()[0];
+    let center = 4 * (image.width * (image.height / 2) + image.width / 2);
+    assert!(image.pixels[center] > 0);
+    assert_eq!(&image.pixels[center + 1..center + 4], &[0, 0, 255]);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn testSectionsFollowTheVisibleItems() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::{display::Step, page::{Page, Surface}};
+    let source = r##"
+state items = [["id": 1, "count": 60, "color": "#3478F6"], ["id": 2, "count": 30, "color": "#FF9500"], ["id": 3, "count": 10, "color": "#34C759"], ["id": 4, "count": 0, "color": "#FF2D55"]]
+state picked = ""
+ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).color(.text).tint(.white).frame(width: 300, height: 200).id("c").onChange { picked = newValue } }
+"##;
+    let libraries = Libraries::standard();
+    for (count, expected) in [(60, vec!["60%", "30%", "10%"]), (5, vec![])] {
+        let input = if count == 5 {
+            source.replace(": 60,", ": 5,").replace(": 30,", ": 0,").replace(": 10,", ": 0,")
+        } else {
+            source.to_owned()
+        };
+        let bytes = loom_compiler::compile(
+            &input,
+            &Options {
+                trust: loom_compiler::Trust::App,
+                prelude: None,
+                libraries: &libraries,
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            },
+        ).unwrap().document.encoded().unwrap();
+        let surface = Surface {
+            viewport: Size { width: 300., height: 200. },
+            reduces_motion: true,
+            ..Surface::default()
+        };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        let labels = scene.commands.iter().find_map(|cmd| cmd.pie_labels(snapshot.layout, scene)).unwrap();
+        assert_eq!(labels.text, "1.2 GB");
+        assert_eq!(labels.percentages.iter().map(|label| label.0.as_str()).collect::<Vec<_>>(), expected);
+        let mut fills = Vec::new();
+        let mut strokes = 0;
+        for command in &scene.commands {
+            if let Step::Path { frame, fill, stroke, .. } = &command.step {
+                assert_eq!((frame.x, frame.y, frame.width, frame.height), (50., 0., 200., 200.));
+                fills.extend(*fill);
+                strokes += usize::from(stroke.is_some());
+            }
+        }
+        let sections = if count == 5 { 1 } else { 3 };
+        assert_eq!(strokes, sections * 3);
+        assert_eq!(fills.len(), sections * 8);
+        assert_ne!(fills.first(), fills.get(2));
+    }
+}
+
+#[test]
+fn scene_body_query_reads_the_current_simulation() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let libraries = Libraries::standard();
+    let source = r#"
+import g3d
+state height = 0
+state speed = 0
+state oriented = false
+state missing = false
+on key(code, down) {
+    if down {
+        g3d.gravity(0, 0, 0)
+        g3d.setVelocity("ball", 0, 4, 0)
+        g3d.push("ball", 0, 1, 0)
+    } else {
+        g3d.reset()
+    }
+}
+on tick(dt) {
+    let b = g3d.body("ball")
+    height = b.position[1]
+    speed = b.velocity[1]
+    oriented = b.forward[2] == -1 && b.up[1] == 1 && b.right[0] == 1 && b.rotation[3] == 1 && b.awake && b.mass > 0
+    missing = g3d.body("wall") == nil
+}
+Scene3D(gravity: [0,-10,0]) {
+    Mesh(.sphere).position([0, 2, 0]).body3d(.dynamic).id("ball")
+    Mesh(.box).id("wall")
+}.frame(width: 64, height: 64)
+"#;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface {
+        viewport: Size {
+            width: 64.,
+            height: 64.,
+        },
+        ..Surface::default()
+    };
+    let bindings = [
+        ("g3d.setVelocity", 4),
+        ("g3d.gravity", 3),
+        ("g3d.push", 4),
+        ("g3d.reset", 0),
+    ]
+    .map(|(name, arity)| loom_runtime::host::NamedBinding {
+        name,
+        kind: loom_runtime::host::Kind::Action,
+        access: Trust::App,
+        min_arguments: arity,
+        max_arguments: arity,
+        replies: &[],
+    });
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &bindings, surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes
+        .prepare_frame(&page.snapshot().unwrap(), 1., true)
+        .unwrap();
+    let frame = page
+        .step(&[], &[], Surface { now: 1. / 30., ..surface }, &mut Lines)
+        .unwrap();
+    let state = frame.session.state();
+    let values = frame.session.values();
+    assert!((1.98..2.).contains(&values.double(state[0]).unwrap()));
+    assert!((-0.34..-0.33).contains(&values.double(state[1]).unwrap()));
+    assert!(values.truth(state[2]).unwrap());
+    assert!(values.truth(state[3]).unwrap());
+    use loom_runtime::session::{Event, Input};
+    for (down, now, expected) in [(true, 1. / 30., 5.), (false, 2. / 30., 0.)] {
+        let frame = page
+            .step(
+                &[Event::Handler("key", &[Input::Text("up"), Input::Bool(down)])],
+                &[],
+                Surface { now, ..surface },
+                &mut Lines,
+            )
+            .unwrap();
+        assert_eq!(frame.session.effects().len(), if down { 3 } else { 1 });
+        scenes.prepare_frame(&frame, 1., true).unwrap();
+        let next = page
+            .step(&[], &[], Surface { now: now + 1. / 30., ..surface }, &mut Lines)
+            .unwrap();
+        let values = next.session.values();
+        let state = next.session.state();
+        assert_eq!(values.double(state[1]), Some(expected));
+        if down {
+            assert!(values.double(state[0]).unwrap() > 2.);
+        } else {
+            assert_eq!(values.double(state[0]), Some(2.));
+        }
+    }
+}
+
+#[test]
+fn nested_pager_returns_to_the_selection_after_a_raw_scroll() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::layout::tree::Kind;
+    for (container, expected) in [("Pager(selection: $page)", 0.), ("ScrollView(.horizontal)", 240.)] {
+        let source = format!(r#"
+state page = 0
+VStack {{
+    {container} {{
+        Text("A").frame(width: 320, height: 80)
+        Text("B").frame(width: 320, height: 80)
+    }}.frame(width: 320, height: 80)
+}}
+"#);
+        let bytes = loom_compiler::compile(
+            &source,
+            &Options {
+                trust: loom_compiler::Trust::App,
+                prelude: None,
+                libraries: &Libraries::standard(),
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            },
+        ).unwrap().document.encoded().unwrap();
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size { width: 320., height: 160. };
+        page.show(&mut session, &mut Lines, size).unwrap();
+        let element = page.layout.tree.nodes.iter().position(|n| n.kind == Kind::HScroll).unwrap() as u32;
+        assert!(page.scroll_by(element, 240.));
+        page.show(&mut session, &mut Lines, size).unwrap();
+        assert_eq!(page.layout.offset(element).x, expected, "{container}");
     }
 }

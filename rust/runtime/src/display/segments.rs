@@ -15,6 +15,7 @@ use crate::values::{Result, Values};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SegmentTitles {
     pub labels: Vec<String>,
+    pub glass: Option<String>,
     pub icons: Vec<Vec<String>>,
     pub compact: bool,
     pub overlapping: bool,
@@ -28,6 +29,8 @@ pub struct SegmentTitles {
 impl SegmentTitles {
     pub(crate) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
         let mut output = Self::default();
+        let mut disabled = false;
+        let mut opacity = 1.;
         for p in props.iter().filter(|p| p.action.is_none()) {
             let v = input(values, p.value)?;
             match p.key {
@@ -78,10 +81,14 @@ impl SegmentTitles {
                 98 => output.compact = v.truthy(),
                 193 => output.position = v.double().filter(|p| p.is_finite()),
                 224 => output.overlapping = v.truthy(),
+                22 => opacity = v.double().unwrap_or(1.),
+                58 => disabled = v.truthy(),
                 260 => output.fit = v.truthy(),
+                261 => output.glass = v.text().filter(|name| !name.is_empty()).map(str::to_owned),
                 _ => {}
             }
         }
+        if disabled || opacity < 1. { output.glass = None; }
         output.fit |= output.icons.iter().any(|icons| !icons.is_empty());
         Ok(output)
     }

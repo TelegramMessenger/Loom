@@ -60,6 +60,9 @@ pub(crate) fn levels(color: Color) -> Level {
     color.map(|value| {
         let below = if value < 255.0 { value } else { 255.0 };
         let inside = if below >= 0.0 { below } else { 0.0 };
+        if cfg!(target_arch = "aarch64") {
+            return inside.round() as i32 as u8;
+        }
         let near = inside + WHOLE;
         (near + if inside - (near - WHOLE) >= 0.5 { 1.0 } else { 0.0 }).to_bits() as u8
     })

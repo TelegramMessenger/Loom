@@ -4,7 +4,7 @@ use crate::desktop::{glass, window};
 impl Painter<'_> {
     pub(super) fn lens(
         &self,
-        batch: &Batch<'_>,
+        batch: &mut Batch<'_>,
         canvas: Canvas,
         range: std::ops::Range<usize>,
         style: GlassStyle,
@@ -31,7 +31,7 @@ impl Painter<'_> {
                 Step::Path { frame, path, .. } => Some((
                     self.anchors.frame(range.start + index, frame),
                     0.,
-                    Some(self.scene.paths.get(path as usize)?.as_ref()),
+                    Some(self.scene.paths.get(path as usize)?),
                 )),
                 _ => None,
             })
@@ -50,17 +50,18 @@ impl Painter<'_> {
         } else {
             self.scene.glass_tint(style)
         };
-        let Some(bytes) = loom_render::scene_lens::program_with_path(
+        let lens = super::super::exit_groups::Lens {
             style,
             tint,
             frame,
-            radius * canvas.t.magnitude(),
+            radius: radius * canvas.t.magnitude(),
             viewport,
             scale,
-            window::loom_host_active(),
-            canvas.alpha,
-            path,
-        ) else {
+            active: window::loom_host_active(),
+            alpha: canvas.alpha,
+            path: path.cloned(),
+        };
+        let Some(bytes) = lens.program(1.) else {
             return false;
         };
         if style.clip && path.is_none() {
@@ -71,7 +72,15 @@ impl Painter<'_> {
                 frame.height as f32,
             );
         }
+        let capture = batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty();
+        let start = capture.then(|| stage(|s| s.frame.items.len()));
         let drawn = glass::loom_glass(bytes.as_slice().into());
+        if let Some(index) = start
+            && drawn
+            && stage(|s| s.frame.items.len()) > index
+        {
+            batch.lenses.push((index, std::rc::Rc::new(lens)));
+        }
         if style.clip && path.is_none() {
             super::host::loom_clip_pop();
         }

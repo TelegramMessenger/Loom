@@ -105,7 +105,7 @@ impl Log<'_> {
     }
 }
 
-fn replay_layers(log: &mut Log, images: &[Image], canvas: Canvas) -> Vec<u8> {
+fn replay_layers(log: &mut Log, images: &[Image], canvas: Canvas) -> Vec<Canvas> {
     let mut stack = vec![canvas];
     while !log.0.is_empty() {
         let command = log.number() as usize;
@@ -174,10 +174,10 @@ fn replay_layers(log: &mut Log, images: &[Image], canvas: Canvas) -> Vec<u8> {
             (command, _) => panic!("command {command}"),
         }
     }
-    stack.iter().flat_map(Canvas::bytes).copied().collect()
+    stack
 }
 
-fn replay_ink(log: &mut Log, images: &[Image], canvas: Canvas) -> Vec<u8> {
+fn replay_ink(log: &mut Log, images: &[Image], canvas: Canvas) -> Ink {
     let [left, top, right, bottom] = log.take().map(|edge: f64| edge as i64);
     let mut ink = Ink::new(canvas, &Area { columns: left..right, rows: top..bottom });
     while !log.0.is_empty() {
@@ -206,10 +206,21 @@ fn replay_ink(log: &mut Log, images: &[Image], canvas: Canvas) -> Vec<u8> {
                 let (inverse, edge) = (log.place(), log.round());
                 ink.clip_mask(&images[log.number() as usize], frame, [left, bottom], &edge, &inverse);
             }
+            15 => {
+                let [left, top] = log.take().map(|edge: f64| edge as i64);
+                ink.composite(&images[log.number() as usize], left, top);
+            }
+            16 => {
+                let (frame, [left, upper, _, _]) = (log.take(), log.take());
+                let (inverse, edge) = (log.place(), log.round());
+                let image = images[log.number() as usize];
+                let look = Look { image, corner: [left, upper], size: edge.size, is_nearest: false, tint: None };
+                ink.draw_image(&look, frame, &inverse, &edge);
+            }
             command => panic!("command {command}"),
         }
     }
-    ink.canvas().bytes().to_vec()
+    ink
 }
 
 struct Watch {
@@ -324,15 +335,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             kind @ (5 | 6) => {
                 let [left, top, width, height] = input.numbers();
                 let (log, images, expected) = (input.doubles(), input.images(), input.bytes());
-                let blank = Canvas::new(left, top, width as usize, height as usize).ok_or("canvas")?;
-                let (name, pixels) = if kind == 5 {
-                    ("layers", watch.time(|| replay_layers(&mut Log(&log), &images, blank.clone())))
-                } else {
-                    ("drawing commands", watch.time(|| replay_ink(&mut Log(&log), &images, blank.clone())))
+                let blank = || Canvas::new(left, top, width as usize, height as usize).expect("canvas");
+                let (note, empty) = (format!("{left} {top} {width} {height} {log:?}"), vec![0; expected.len()]);
+                let mut check = |name, pixels: &[u8]| {
+                    tallies.entry(name).or_default().check(index, Some(&empty), pixels, expected, &note);
                 };
-                let note = format!("{left} {top} {width} {height} {log:?}");
-                let empty = vec![0; expected.len()];
-                tallies.entry(name).or_default().check(index, Some(&empty), &pixels, expected, &note);
+                if kind == 5 {
+                    let stack = watch.time(|| replay_layers(&mut Log(&log), &images, blank()));
+                    check("layers", &stack.iter().flat_map(Canvas::bytes).copied().collect::<Vec<u8>>());
+                } else {
+                    check(
+                        "drawing commands",
+                        watch.time(|| replay_ink(&mut Log(&log), &images, blank())).canvas().bytes(),
+                    );
+                }
             }
             kind => return Err(format!("kind {kind}").into()),
         }

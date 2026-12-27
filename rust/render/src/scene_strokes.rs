@@ -356,7 +356,7 @@ impl AnchoredPaths {
 
 pub fn path_offset(kind: Option<crate::Kind>, fits: bool, frame: &mut Frame) -> [f64; 2] {
     use crate::Kind;
-    if !fits && matches!(kind, Some(Kind::Spinner | Kind::InfiniteProgress | Kind::RadialProgress)) {
+    if !fits && matches!(kind, Some(Kind::Spinner | Kind::InfiniteProgress | Kind::RadialProgress | Kind::VoiceBlob | Kind::PieChart)) {
         [std::mem::take(&mut frame.x), std::mem::take(&mut frame.y)]
     } else {
         [0.; 2]

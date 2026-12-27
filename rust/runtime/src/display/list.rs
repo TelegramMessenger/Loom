@@ -175,6 +175,16 @@ pub struct Display {
 }
 
 impl Display {
+    pub fn panel(layout: &PageLayout, instance: usize, grid: Grid) -> Option<Self> {
+        let root = layout.element(instance)?;
+        let (size, drawing) = layout.panel_scene(root, grid)?;
+        Some(Self {
+            drawing: Some(Box::new(drawing)),
+            shown: Some(([0; 5], size, grid)),
+            ..Self::default()
+        })
+    }
+
     pub fn drawing(&self) -> Option<&super::Scene> {
         self.drawing.as_deref()
     }
@@ -220,6 +230,10 @@ pub(super) fn crossing(a: Frame, b: Frame) -> Frame {
     let (x, width) = crossing_axis(a.x, a.width, b.x, b.width);
     let (y, height) = crossing_axis(a.y, a.height, b.y, b.height);
     Frame { x, y, width, height }
+}
+
+fn pads(kind: Kind) -> bool {
+    matches!(kind, Kind::Divider | Kind::Image | Kind::Svg)
 }
 
 fn layer_clip(frame: Frame) -> Frame {
@@ -330,13 +344,13 @@ fn beyond(value: f64) -> f32 {
     (value + value.abs() * 1e-6 + 0.01) as f32
 }
 
-fn around(frame: Frame) -> [f32; 4] {
+pub(super) fn around(frame: Frame) -> [f32; 4] {
     let (right, bottom) = (frame.x + frame.width, frame.y + frame.height);
     let sides = [below(frame.x), below(frame.y), beyond(right), beyond(bottom)];
     if sides.iter().any(|side| side.is_nan()) { EVERYWHERE } else { sides }
 }
 
-fn joined(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub(super) fn joined(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
@@ -354,12 +368,12 @@ fn moved(reach: [f32; 4], by: [f64; 2]) -> [f32; 4] {
     if sides.iter().any(|side| side.is_nan()) { EVERYWHERE } else { sides }
 }
 
-fn widened([left, top, right, bottom]: [f32; 4], by: f64) -> [f32; 4] {
+pub(super) fn widened([left, top, right, bottom]: [f32; 4], by: f64) -> [f32; 4] {
     let by = by as f32;
     [left - by, top - by, right + by, bottom + by]
 }
 
-fn framed(reach: [f32; 4]) -> Frame {
+pub(super) fn framed(reach: [f32; 4]) -> Frame {
     let [x, y, right, bottom] = reach.map(f64::from);
     Frame { x, y, width: right - x, height: bottom - y }
 }
@@ -367,6 +381,8 @@ fn framed(reach: [f32; 4]) -> Frame {
 #[derive(Clone, Copy)]
 pub(crate) struct Reach {
     pub(super) sides: [f32; 4],
+    pub(super) spill: f32,
+    pub(super) nap: u32,
     seen: u32,
     layered: bool,
     ordered: bool,
@@ -375,13 +391,15 @@ pub(crate) struct Reach {
 impl Reach {
     pub(crate) const UNKNOWN: Self = Self {
         sides: NOWHERE,
+        spill: f32::INFINITY,
+        nap: NIL,
         seen: NIL,
         layered: false,
         ordered: false,
     };
 
     pub(crate) fn forget_seen(&mut self) {
-        self.seen = NIL;
+        (self.seen, self.nap) = (NIL, NIL);
     }
 }
 
@@ -454,13 +472,13 @@ impl PageLayout {
         if flights {
             into.shown = None;
         }
-        let flat = self.write_display(viewport, grid, into, true) | self.text_morphs.tick(stage);
+        let flat = self.write_display(viewport, grid, into, true) | self.text_morphs.tick(stage) | self.image_fades.tick(stage);
         self.matching.end();
         let transformed_container = self.poses.keys().any(|&e| {
             let node = self.layout.tree.n(e);
             node.kids.count != 0 && self.posed(e, node.frame).is_some()
         });
-        if self.outline.is_none() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
+        if self.outline.is_none() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
             let node = self.layout.tree.n(layer.element);
             let paint = &self.paints[layer.element as usize];
             matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
@@ -631,7 +649,11 @@ impl PageLayout {
             return;
         }
         let inside = [left >= x && right <= across, top >= y && bottom <= down];
-        if leaf || inside == [false; 2] || !scope.keeps || transparent && scope.chosen.is_some() {
+        if leaf
+            || inside == [false; 2]
+            || !scope.keeps
+            || transparent && (scope.chosen.is_some() || self.has_inside(e, scope.pinned))
+        {
             return self.write_element(e, scope, grid, into);
         }
         let first = into.layers.len();
@@ -771,7 +793,7 @@ impl PageLayout {
                 into.places.push(Place {
                     at: place,
                     clipper: scope.clipper,
-                    insets: matches!(kind, Kind::Divider | Kind::Image | Kind::Svg),
+                    insets: pads(kind),
                 });
             }
         }
@@ -793,11 +815,9 @@ impl PageLayout {
         if empty(next) {
             return;
         }
-        let pin = if into.presenting && self.layout.tree.is_lazy(e) {
-            self.pinned_views(e)
-        } else {
-            None
-        };
+        let sticks = into.presenting && self.layout.tree.is_lazy(e) && self.has_headers(e);
+        let pin = if sticks { self.pinned_views(e) } else { None };
+        into.breaks += usize::from(sticks);
         let mut inner = Scope {
             pinned: match &pin {
                 Some((views, _)) => views,
@@ -875,7 +895,6 @@ impl PageLayout {
         }
         into.order.truncate(first);
         if let Some((views, dy)) = &pin {
-            into.breaks += 1;
             inner.pinned = &[];
             inner.local[1] += dy;
             inner.exact &= is_dyadic(*dy);
@@ -893,6 +912,15 @@ impl PageLayout {
         }
     }
 
+    pub(super) fn has_inside(&self, e: u32, pinned: &[u32]) -> bool {
+        let tree = &self.layout.tree;
+        let Some(mut at) = pinned.first().map(|&view| tree.n(view).parent) else { return false };
+        while at != NIL && at != e && tree.n(at).kind.transparent() {
+            at = tree.n(at).parent;
+        }
+        at == e
+    }
+
     pub(super) fn reaches_into(&mut self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
         let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
         self.reaches_view(e, [x, y, x + clip.width, y + clip.height])
@@ -903,7 +931,7 @@ impl PageLayout {
         !(right < x || bottom < y || left > across || top > down)
     }
 
-    fn flies(&self) -> bool {
+    pub(super) fn flies(&self) -> bool {
         self.matching.watches() || self.entrances.moves() || !self.row_flights.is_empty()
     }
 
@@ -964,14 +992,20 @@ impl PageLayout {
             around(frame)
         };
         let (mut roams, mut ordered) = (false, false);
+        let mut still = if hidden || transparent { NOWHERE } else { joined(sides, around(frame)) };
+        let mut far = false;
         let layered = count > MANY && self.is_layered(e);
         if !hidden && !scrolls && !(self.paints[e as usize].clips && self.clips_children(e, kind)) {
             let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
             for at in 0..count {
                 let child = self.layout.tree.children(e)[at];
-                let inner = self.reached(child, depth + 1).sides;
+                let Reach { sides: inner, spill, .. } = *self.reached(child, depth + 1);
                 roams |= self.layout.tree.n(child).has(bit::ROAMS);
                 sides = joined(sides, moved(inner, by));
+                far |= spill == f32::INFINITY;
+                if inner != NOWHERE && spill.is_finite() {
+                    still = joined(still, moved(widened(inner, f64::from(spill)), by));
+                }
             }
             ordered = count > MANY && self.is_ordered(e);
         }
@@ -985,9 +1019,14 @@ impl PageLayout {
                 sides = joined(sides, around(pose.bounds(framed(sides))));
             }
         }
+        let spill = match (roams, far) {
+            (false, _) => 0.0,
+            (true, true) => f32::INFINITY,
+            (true, false) => self.spill(e, sides, still),
+        };
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        self.reaches[e as usize] = Reach { sides, layered, ordered, seen: NIL };
+        self.reaches[e as usize] = Reach { sides, spill, layered, ordered, seen: NIL, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {
@@ -1113,3 +1152,7 @@ impl PageLayout {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "list_moves.rs"]
+mod moves_tests;

@@ -41,6 +41,7 @@ pub(in crate::display) struct Config {
     hz: i64,
     substeps: i32,
     time_scale: f64,
+    tick_hz: f64,
     limit: usize,
 }
 
@@ -56,6 +57,7 @@ impl Config {
             paused: flag(f, "paused", false)?,
             hz: number(f, "hz", 120., 30., 240.)?.round() as i64,
             substeps: number(f, "substeps", 4., 1., 8.)? as i32,
+            tick_hz: f.input("tickHz")?.double().unwrap_or(60.),
             time_scale: f
                 .input("timeScale")?
                 .double()
@@ -162,13 +164,32 @@ impl Body {
 }
 
 #[derive(Default)]
-pub(super) struct Simulations(Map<InstanceId, Box<Simulation>>);
+pub(super) struct Simulations {
+    worlds: Map<InstanceId, Box<Simulation>>,
+    first: Option<InstanceId>,
+    primary: Option<InstanceId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhysicsTicks {
+    pub time: f64,
+    pub interval: f64,
+    pub count: usize,
+}
+
+impl super::Scene {
+    pub fn physics_ticks(&self, now: f64) -> Option<PhysicsTicks> {
+        let sim = self.simulations.worlds.get(&self.simulations.primary?)?;
+        Some(sim.ticks(now))
+    }
+}
 
 struct Simulation {
     config: Config,
     size: [f64; 2],
     world: World,
     clock: FixedClock,
+    tick_every: i64,
     time: f64,
     members: Map<InstanceId, Member>,
     drawn: bool,
@@ -195,12 +216,13 @@ impl Simulations {
         trust: Trust,
         time: f64,
     ) {
-        if !time.is_finite() || self.0.len() >= 16 && !self.0.contains_key(&id) {
+        if !time.is_finite() || self.worlds.len() >= 16 && !self.worlds.contains_key(&id) {
             return;
         }
         let size = [frame.width, frame.height];
+        self.first.get_or_insert(id);
         let sim = self
-            .0
+            .worlds
             .entry(id)
             .or_insert_with(|| Box::new(Simulation::new(config, size, trust, time)));
         if sim.config != config || sim.size != size || time < sim.time {
@@ -226,7 +248,7 @@ impl Simulations {
         position: V2,
         angle: f32,
     ) -> Option<Transform> {
-        let sim = self.0.get_mut(&world)?;
+        let sim = self.worlds.get_mut(&world)?;
         let size = [frame.width, frame.height];
         if sim
             .members
@@ -262,7 +284,8 @@ impl Simulations {
 
     pub(super) fn finish(&mut self) -> bool {
         let mut moving = false;
-        self.0.retain(|_, sim| {
+        self.primary = self.first.take();
+        self.worlds.retain(|_, sim| {
             if !std::mem::take(&mut sim.drawn) {
                 return false;
             }
@@ -285,6 +308,22 @@ impl Simulations {
 }
 
 impl Simulation {
+    fn ticks(&self, now: f64) -> PhysicsTicks {
+        let mut clock = self.clock.clone();
+        let due = if self.config.paused || !now.is_finite() || now <= self.time {
+            0
+        } else {
+            clock.advance(now - self.time)
+        };
+        PhysicsTicks {
+            time: (clock.time() * 10_000.).round() / 10_000.,
+            interval: self.tick_every as f64 / clock.hz() as f64,
+            count: (clock.steps() - due..clock.steps())
+                .filter(|tick| tick % self.tick_every == 0)
+                .count(),
+        }
+    }
+
     fn new(config: Config, size: [f64; 2], trust: Trust, time: f64) -> Self {
         let (limit, joint_limit) = match trust {
             Trust::Untrusted => (200, 100),
@@ -333,6 +372,14 @@ impl Simulation {
             config,
             size,
             world,
+            tick_every: FixedClock::ticks_every(
+                config.hz,
+                config.tick_hz.min(match trust {
+                    Trust::App => 60.,
+                    Trust::User => 30.,
+                    Trust::Untrusted => 15.,
+                }),
+            ),
             clock,
             time,
             members: Map::default(),
@@ -454,6 +501,7 @@ mod tests {
             paused: false,
             hz: 120,
             substeps: 4,
+            tick_hz: 30.,
             time_scale: 1.,
             limit: 4000,
         }
@@ -486,6 +534,27 @@ mod tests {
     }
 
     #[test]
+    fn physics_ticks_report_the_clock_without_consuming_world_steps() {
+        let mut worlds = Simulations::default();
+        sample(&mut worlds, config(), 0.);
+        worlds.finish();
+        let first = worlds.worlds[&WORLD].ticks(1. / 60.);
+        assert_eq!(
+            first,
+            PhysicsTicks {
+                time: 0.0167,
+                interval: 1. / 30.,
+                count: 1
+            }
+        );
+        assert_eq!(worlds.worlds[&WORLD].ticks(1. / 60.), first);
+        sample(&mut worlds, config(), 1. / 60.);
+        worlds.finish();
+        assert_eq!(worlds.worlds[&WORLD].ticks(1. / 30.).count, 0);
+        assert_eq!(worlds.worlds[&WORLD].ticks(1. / 20.).count, 1);
+    }
+
+    #[test]
     fn a_body_only_moves_on_new_ticks_and_the_container_releases_it() {
         let mut worlds = Simulations::default();
         let first = sample(&mut worlds, config(), 0.);
@@ -498,7 +567,7 @@ mod tests {
         assert_eq!(first, sample(&mut worlds, config(), 0.));
         assert!(worlds.finish());
         assert!(!worlds.finish());
-        assert!(worlds.0.is_empty());
+        assert!(worlds.worlds.is_empty());
         let paused = Config {
             paused: true,
             ..config()
@@ -540,7 +609,7 @@ mod tests {
                 .place(WORLD, ITEM, moving(), Some(spring), FRAME, V2::ZERO, 0.)
                 .is_some()
         );
-        assert_eq!(worlds.0[&WORLD].joints, 1);
+        assert_eq!(worlds.worlds[&WORLD].joints, 1);
         assert!(
             worlds
                 .place(WORLD, InstanceId(3), moving(), None, FRAME, V2::ZERO, 0.)
@@ -558,10 +627,10 @@ mod tests {
             1. / 60.,
         );
         assert!(!worlds.finish());
-        assert_eq!(worlds.0[&WORLD].joints, 0);
+        assert_eq!(worlds.worlds[&WORLD].joints, 0);
         for i in 1..=17 {
             worlds.begin(InstanceId(i), FRAME, config(), Trust::App, 0.);
         }
-        assert_eq!(worlds.0.len(), 16);
+        assert_eq!(worlds.worlds.len(), 16);
     }
 }

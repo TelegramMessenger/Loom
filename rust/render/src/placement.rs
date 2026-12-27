@@ -1,12 +1,12 @@
 #[path = "checkmark.rs"]
 mod checkmark;
-pub use checkmark::checkbox_size;
 use crate::{
     Frame,
     geometry::Affine,
     list::{BoxShape, Command, DisplayList, Error, Layer, Picture, frame_ok},
     runtime::Size,
 };
+pub use checkmark::checkbox_size;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Placement {
@@ -223,6 +223,47 @@ impl ImageDrawing {
         self.pictures.clear();
         self.commands.clear();
         self.layers.clear();
+        self.append(bitmap, mode, source, place, scale, viewport)
+    }
+
+    pub(crate) fn crossfade(
+        &mut self,
+        progress: f32,
+        mut paint: impl FnMut(&mut Self, bool) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.pictures.clear();
+        self.commands.clear();
+        self.layers.clear();
+        if progress < 1. {
+            paint(self, true)?;
+        }
+        let before = self.commands.len() as u32;
+        if progress > 0. {
+            paint(self, false)?;
+        }
+        if progress > 0. && progress < 1. && !self.commands.is_empty() {
+            self.commands.insert(
+                0,
+                Command::Group {
+                    layer: self.layers.len() as u32,
+                    children: self.commands.len() as u32,
+                },
+            );
+            self.layers.push(Layer::CrossFade { before, progress });
+        }
+        self.list().validate()
+    }
+
+    pub(crate) fn append(
+        &mut self,
+        bitmap: Picture,
+        mode: Placement,
+        source: Size,
+        place: Affine,
+        scale: f64,
+        viewport: Option<Affine>,
+    ) -> Result<(), Error> {
+        let start = self.commands.len();
         let shape = bitmap.shape;
         let sliced = matches!(mode, Placement::Slice(_)) && source.width > 0.;
         mode.parts(
@@ -249,12 +290,12 @@ impl ImageDrawing {
                 });
             },
         )?;
-        if sliced && !self.commands.is_empty() {
+        if sliced && self.commands.len() > start {
             self.commands.insert(
-                0,
+                start,
                 Command::Group {
-                    layer: 0,
-                    children: self.commands.len() as u32,
+                    layer: self.layers.len() as u32,
+                    children: (self.commands.len() - start) as u32,
                 },
             );
             self.layers.push(if shape.radii == [0.; 4] {
@@ -272,5 +313,63 @@ impl ImageDrawing {
             layers: &self.layers,
             ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fade_keeps_both_nine_slice_clips_intact_and_releases_the_old_image() {
+        let mut drawing = ImageDrawing::default();
+        let frame = Frame {
+            x: 4.,
+            y: 7.,
+            width: 32.,
+            height: 48.,
+        };
+        let paint = |drawing: &mut ImageDrawing, old| {
+            drawing.append(
+                Picture {
+                    handle: if old { 1 } else { 2 },
+                    time: 0.,
+                    shape: BoxShape {
+                        frame,
+                        ..Default::default()
+                    },
+                    image: frame,
+                    tint: None,
+                    opacity: 1.,
+                    grows: 0.,
+                },
+                Placement::Slice([3.; 4]),
+                Size {
+                    width: 16.,
+                    height: 16.,
+                },
+                Affine::IDENTITY,
+                2.,
+                None,
+            )
+        };
+        drawing.crossfade(0., paint).unwrap();
+        assert!(drawing.pictures.iter().all(|p| p.handle == 1));
+        drawing.crossfade(0.5, paint).unwrap();
+        assert!(matches!(
+            drawing.layers.as_slice(),
+            [
+                Layer::Clip(_),
+                Layer::Clip(_),
+                Layer::CrossFade {
+                    before: 10,
+                    progress: 0.5
+                }
+            ]
+        ));
+        assert_eq!(drawing.pictures.len(), 18);
+        drawing.crossfade(1., paint).unwrap();
+        assert_eq!(drawing.pictures.len(), 9);
+        assert!(drawing.pictures.iter().all(|p| p.handle == 2));
     }
 }

@@ -1,7 +1,7 @@
 mod below;
 mod flat;
 mod lens;
-mod panel;
+pub(super) mod panel;
 mod sprite;
 mod still;
 mod stretch;

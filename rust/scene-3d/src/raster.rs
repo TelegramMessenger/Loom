@@ -102,7 +102,7 @@ impl Picture {
         }
         self.bindings[slot] = mesh;
     }
-    fn update_slot(
+    pub(crate) fn update_slot(
         &mut self,
         slot: usize,
         node: Option<(Id, &super::Placed)>,
@@ -194,6 +194,11 @@ impl Picture {
     }
 }
 
+pub(crate) fn unpack_normal(packed: u32) -> [f32; 3] {
+    let [x, y, z, _] = packed.to_le_bytes();
+    [x, y, z].map(|n| (n as i8) as f32 / 127.)
+}
+
 pub fn generated_mesh(
     source: loom_terrain_particles::Mesh,
     trust: Trust,
@@ -205,14 +210,11 @@ pub fn generated_mesh(
     let vertices = source
         .vertices
         .into_iter()
-        .map(|v| {
-            let [x, y, z, _] = v.normal.to_le_bytes();
-            raster::Vertex {
-                position: v.position,
-                normal: [x, y, z].map(|n| (n as i8) as f32 / 127.),
-                color: v.color,
-                uv: [0.; 2],
-            }
+        .map(|v| raster::Vertex {
+            position: v.position,
+            normal: unpack_normal(v.normal),
+            color: v.color,
+            uv: [0.; 2],
         })
         .collect();
     Mesh::new(vertices, source.indices)

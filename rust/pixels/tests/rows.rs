@@ -252,6 +252,19 @@ fn rows_of_a_rect_share_the_edges() {
 }
 
 #[test]
+fn a_small_fill_blends_fractional_edges_inside_the_clip() {
+    let page = Page { width: 4, height: 3, bytes_per_row: 20, is_opaque: false };
+    let clip = Clip { columns: 1..3, rows: 0..3, mask: None, is_crisp: false };
+    let mut program = vec![0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 0.5];
+    program.extend(places(&IDENTITY));
+    program.extend(Form::Rect([0.25, 0.5, 2.5, 2.0]).numbers(&IDENTITY));
+    let mut pixels = [0, 0, 255, 255].repeat(15);
+    draw(&mut pixels, &page, &program, &[], Some(&clip)).unwrap();
+    let red = [0, 32, 24, 0, 0, 0, 64, 48, 0, 0, 0, 32, 24, 0, 0];
+    assert_eq!(pixels, red.map(|r| [r, 0, 255 - r, 255]).as_flattened());
+}
+
+#[test]
 fn turned_and_reflected_shapes_match_the_sample_grid() {
     let place = |a, b, c, d, tx, ty| Place { a, b, c, d, tx, ty };
     let upright = [IDENTITY, place(-1.5, 0.0, 0.0, 0.75, 10.25, 0.5), place(0.5, 0.0, 0.0, -2.0, 0.25, 8.75)];

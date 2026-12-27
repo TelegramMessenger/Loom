@@ -203,7 +203,7 @@ fn blend(a: Rgba, b: Rgba, mode: Blend, t: f64) -> Rgba {
     })
 }
 
-fn shaded(c: Rgba, factor: f64) -> Rgba {
+pub(super) fn shaded(c: Rgba, factor: f64) -> Rgba {
     let high = c[0].max(c[1]).max(c[2]);
     if high <= 0.0 {
         return c;

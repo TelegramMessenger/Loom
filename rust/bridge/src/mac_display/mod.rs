@@ -132,6 +132,28 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     )
 }
 
+fn wallpaper_axis(
+    size: [f64; 2],
+    direction: [f64; 2],
+    stops: &mut [[f64; 5]],
+) -> Option<([f64; 2], [f64; 2])> {
+    let [first, last] = stops else { return None };
+    let [x, y] = [size[0] * direction[0], size[1] * direction[1]];
+    let span = x.abs() + y.abs();
+    let norm = x * x + y * y;
+    if !(norm > 0. && last[0] > first[0]) {
+        return None;
+    }
+    let point = |at: f64| {
+        let offset = (at - 0.5) * span;
+        [0.5 + x * offset / norm, 0.5 + y * offset / norm]
+    };
+    let axis = (point(first[0]), point(last[0]));
+    first[0] = 0.;
+    last[0] = 1.;
+    Some(axis)
+}
+
 fn font_weight(name: &str, fallback: f64) -> f64 {
     match name {
         "regular" => 0.,
@@ -307,6 +329,7 @@ impl Presenter {
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
         let mut clip_fill = None;
+        let mut clip_borders = std::collections::HashSet::new();
         let mut toggle_shadow = None;
         let page = PagePaint::new(s.session);
         let glass: HashMap<usize, usize> = scene
@@ -320,7 +343,7 @@ impl Presenter {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
-            if i < painted {
+            if i < painted || clip_borders.remove(&i) {
                 continue;
             }
             let mut panel = None;
@@ -355,6 +378,7 @@ impl Presenter {
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(panel?.frame);
+                    node.resource = s.resources;
                 }
                 Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
                     style.control(shell.frame, item.kind);
@@ -407,11 +431,16 @@ impl Presenter {
                         match source.shape {
                             GradientShape::Linear { angle } => {
                                 let (dy, dx) = (angle - 90.).to_radians().sin_cos();
-                                let half = (dx.abs() * w + dy.abs() * h) / 2.;
-                                let (x, y) = (half * dx / w, half * dy / h);
-                                Shape::Axial {
-                                    start: [0.5 - x, 0.5 - y],
-                                    end: [0.5 + x, 0.5 + y],
+                                if s.layout.has_wallpaper(cmd.element) {
+                                    let (start, end) = wallpaper_axis([w, h], [dx, dy], &mut node.stops)?;
+                                    Shape::Axial { start, end }
+                                } else {
+                                    let half = (dx.abs() * w + dy.abs() * h) / 2.;
+                                    let (x, y) = (half * dx / w, half * dy / h);
+                                    Shape::Axial {
+                                        start: [0.5 - x, 0.5 - y],
+                                        end: [0.5 + x, 0.5 + y],
+                                    }
                                 }
                             }
                             GradientShape::Radial {
@@ -498,6 +527,14 @@ impl Presenter {
                     }
                     style.kind = if uniform { 28 } else { 1 };
                     style.shell(shell);
+                    if uniform && item.kind == Kind::SearchField as u8
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Control { kind: Kind::SearchField, frame } if frame == shell.frame)
+                        })
+                    {
+                        style.flags |= 4;
+                    }
                     style.flags |= u32::from(hard) << 1;
                     style.color = color;
                 }
@@ -564,6 +601,17 @@ impl Presenter {
                             if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
                                 style.flags |= 2 | u32::from(hard) << 2;
                                 style.color = color;
+                                let edge = stop as usize;
+                                if shell.radii.iter().all(|&r| r == shell.radii[0])
+                                    && let Some(next) = scene.commands.get(edge)
+                                    && next.instance == cmd.instance
+                                    && let Step::Border { shell: panel, stroke } = next.step
+                                    && panel == shell && stroke.dash.count == 0 && stroke.trim.is_none()
+                                {
+                                    style.args[0] = metrics.stroke(stroke.width);
+                                    style.args[1..5].copy_from_slice(&stroke.color);
+                                    clip_borders.insert(edge);
+                                }
                             }
                         }
                         Effect::Composite(_) => {
@@ -892,9 +940,35 @@ impl Presenter {
                         }
                     }
                 }
-                Step::Pattern { .. } => {
-                    self.reason = format!("Unsupported wallpaper pattern at element {}", cmd.element);
-                    return None;
+                Step::Pattern { shell, pattern, frame } => {
+                    let pattern = scene.patterns.get(pattern as usize)?;
+                    let Some(size) = pattern.size else {
+                        self.reason = format!("Missing wallpaper image size at element {}", cmd.element);
+                        return None;
+                    };
+                    let tiles = pattern.tiles(size, frame);
+                    if tiles.is_empty() {
+                        self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
+                        return None;
+                    }
+                    style.kind = 42;
+                    style.shell(shell);
+                    style.args[0] = pattern.opacity;
+                    style.args[1] = f64::from(pattern.blends);
+                    style.args[2] = f64::from(cmd.element);
+                    style.args[5] = scale;
+                    node.resource = s.resources;
+                    if let Some(name) = &pattern.name {
+                        node.name = name.to_string();
+                    }
+                    for tile in tiles {
+                        node.operands.extend([
+                            tile.x - shell.frame.x,
+                            tile.y - shell.frame.y,
+                            tile.width,
+                            tile.height,
+                        ]);
+                    }
                 }
             }
             if !style
@@ -908,10 +982,8 @@ impl Presenter {
             {
                 return None;
             }
-            if matches!(style.kind, 9..=13) {
-                style.args[5] = scale;
-            }
             if matches!(style.kind, 9..=13 | 40) {
+                style.args[5] = scale;
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let mut hasher = DefaultHasher::new();
                 crate::page::host::element(s.session, cmd.instance).hash(&mut hasher);
@@ -1074,4 +1146,20 @@ fn mac_moving_mask_geometry_and_limits() {
     assert_eq!(style.moving_mask(bounds, &MaskOperand::Shimmer), Some(()));
     assert_eq!(style.radii, [0., 0.15, 0.3, 1.6]);
     assert_eq!(style.args, [-0.6, -0.3, 0., 1., 1.3, 1.6]);
+}
+
+#[test]
+fn wallpaper_axis_preserves_the_ramp_beyond_the_clip() {
+    let mut stops = [[-0.375, 1., 0., 0., 1.], [1.375, 0., 1., 0., 1.]];
+    assert_eq!(
+        wallpaper_axis([400., 700.], [1., 0.], &mut stops),
+        Some(([-0.375, 0.5], [1.375, 0.5]))
+    );
+    assert_eq!(stops, [[0., 1., 0., 0., 1.], [1., 0., 1., 0., 1.]]);
+    assert_eq!(
+        wallpaper_axis([400., 200.], [0.5, -1.], &mut stops),
+        Some(([0., 1.], [1., 0.]))
+    );
+    assert_eq!(wallpaper_axis([0.; 2], [1., 0.], &mut stops), None);
+    assert_eq!(wallpaper_axis([10.; 2], [1., 0.], &mut []), None);
 }

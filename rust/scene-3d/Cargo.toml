@@ -6,6 +6,7 @@ rust-version = "1.96"
 publish = false
 
 [dependencies]
+loom-physics = { path = "../physics" }
 loom-shader-program = { path = "../shader-program" }
 loom-wire-bytes = { path = "../wire-bytes" }
 loom-raster-3d = { path = "../raster-3d" }

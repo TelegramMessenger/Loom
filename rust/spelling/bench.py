@@ -105,7 +105,7 @@ def main() -> int:
     args = parser.parse_args()
 
     out = args.out.resolve()
-    swift_sources = resolve_swift_sources(root, args.swift_sources)
+    swift_sources = resolve_swift_sources(root, out, args.swift_sources)
     swift_program, rust_program = build_programs(crate, root, out, swift_sources)
 
     heavy_dir = args.fixtures.resolve() if args.fixtures else out / "heavy"

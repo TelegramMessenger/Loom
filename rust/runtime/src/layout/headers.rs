@@ -155,6 +155,10 @@ impl PageLayout {
         Some((row as u32, (y.min(end - span.end) - origin).max(0.0)))
     }
 
+    pub(crate) fn has_headers(&self, rows: u32) -> bool {
+        self.facts.get(&self.identity(rows)).is_some_and(|learned| !learned.facts.sticky.is_empty())
+    }
+
     pub(crate) fn pinned_views(&self, rows: u32) -> Option<(Vec<u32>, f64)> {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         if facts.sticky.is_empty() {

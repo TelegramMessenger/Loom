@@ -96,6 +96,7 @@ pub(crate) fn library_answer(
 }
 
 pub trait SceneHost: LibraryHost {
+    fn action(&self, _name: &str, _args: &[Value], _values: Values<'_>) {}
     fn advance(&self, now: f64) -> Result<Option<f64>>;
 }
 

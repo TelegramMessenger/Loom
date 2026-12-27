@@ -114,7 +114,8 @@ impl NativePage {
         let scale = snapshot.layout.layout.scale;
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
             let (layer, slot) = entry.map_err(|e| format!("hosted slot: {e:?}"))?;
-            let frame = layer.frame;
+            let (frame, requested) = PagePaint::media_geometry(snapshot.layout, &layer)
+                .map_err(|e| format!("hosted size: {e:?}"))?;
             if slot.source.is_empty()
                 || bound(&slot.source)
                 || frame.width == 0.
@@ -136,8 +137,8 @@ impl NativePage {
                         source: slot.source.to_string(),
                         mode: mode.to_string(),
                         current,
-                        width: frame.width,
-                        height: frame.height,
+                        width: requested.width,
+                        height: requested.height,
                         picture,
                         sinks: departure.sinks,
                     };
@@ -148,8 +149,8 @@ impl NativePage {
             let image = pictures.slot(
                 &slot.source,
                 mode,
-                frame.width,
-                frame.height,
+                requested.width,
+                requested.height,
                 scale,
                 snapshot.seconds,
                 current,
@@ -355,9 +356,10 @@ impl NativePage {
                 .map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
             self.labels.finish();
         }
+        let mut panel_resource = None;
         self.scenes
-            .prepare(snapshot, &mut self.resources.scene_pictures)
-            .map_err(|e| ("3D scene picture".into(), e))?;
+            .prepare(strict, snapshot, &mut self.resources.scene_pictures, &mut panel_resource)
+            .map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
         }

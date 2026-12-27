@@ -1,3 +1,5 @@
+#[path = "pie_labels.rs"]
+mod pie_labels;
 #[path = "time_fills.rs"]
 mod time_fills;
 use loom_runtime::{

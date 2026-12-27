@@ -103,7 +103,7 @@ final class Scenes {
     private var pointer: CGPoint?
     let gameKeys: LoomGameKeys
     private let handlers: Set<String>
-
+    private var capturing: Bool { GlassHost.capturing || screen.clock.usesRecordedTime }
     private let materials: [String: LoomShaderProgram]
 
     init(_ screen: Screen) {
@@ -171,7 +171,7 @@ final class Scenes {
         guard width >= 1, height >= 1, width.isFinite, height.isFinite else { return }
         let fit = min(1, Self.longestSide / max(width, height))
         panels?.paint(in: scene.driver, backing: canvas.scale)
-        if GlassHost.capturing { scene.driver.finishTerrain(within: Self.terrainPatience) }
+        if capturing { scene.driver.finishTerrain(within: Self.terrainPatience) }
         if scene.draw(width: max(1, Int((width * fit).rounded())), height: max(1, Int((height * fit).rounded())), screen: screen, size: bounds.size, scale: canvas.scale) {
             let image = scene.image ?? loom_image_create()
             scene.image = image
@@ -192,7 +192,7 @@ final class Scenes {
                 scene.rest()
                 continue
             }
-            let rate = GlassHost.capturing ? Self.frameRates[0] : Self.frameRate(drawMs: Self.drawTime(scene.driver))
+            let rate = capturing ? Self.frameRates[0] : Self.frameRate(drawMs: Self.drawTime(scene.driver))
             guard rate != scene.rate else { continue }
             scene.rest()
             scene.rate = rate

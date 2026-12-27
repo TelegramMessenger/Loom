@@ -3,6 +3,8 @@ use loom_game::{NavShape, Point};
 
 #[derive(Debug, PartialEq)]
 pub enum GameAnswer {
+    Body(BodyState),
+    Vehicle { speed: f64, wheels: usize, contacts: usize, steer: f64 },
     Path(Vec<[f64; 3]>),
     Point([f64; 3]),
     Grid(GridAnswer),
@@ -263,6 +265,53 @@ impl DocumentScene {
             .map(GameAnswer::Grid)
     }
 
+    pub(super) fn resolve_body_targets(&mut self) {
+        for c in self.driver.scene.bodies().constraints.specs.values_mut().flatten() {
+            c.key = self.grid_sources.names.first(&c.target).map(|(_, key)| key);
+        }
+        for spec in self.driver.scene.bodies().wheels.values_mut() {
+            spec.chassis = self.grid_sources.names.first(&spec.name).map(|(_, key)| key);
+        }
+    }
+    pub fn world_action(&mut self, values: Values<'_>, name: &str, args: &[Value]) -> bool {
+        let vector = |start: usize| -> Option<V> {
+            let n = |i: usize| number(values, *args.get(start + i)?);
+            Some([n(0)?, n(1)?, n(2)?])
+        };
+        match name {
+            "g3d.gravity" => {
+                let Some(gravity) = vector(0) else { return false };
+                self.driver.deformables.set_gravity(gravity);
+                self.driver.scene.bodies().gravity = gravity;
+                true
+            }
+            "g3d.reset" => {
+                self.driver.scene.reset_bodies();
+                self.driver.deformables.reset();
+                true
+            }
+            "g3d.wake" => {
+                self.driver.scene.bodies().wake();
+                self.driver.deformables.wake();
+                true
+            }
+            _ => {
+                let Some(Value::String(id)) = args.first() else { return false };
+                let Ok(id) = values.string(*id) else { return false };
+                let Some((_,key)) = self.grid_sources.names.first(id) else { return false };
+                let v = if name == "g3d.drive" {
+                    let arg = |i: usize| args.get(i).and_then(|v| number(values, *v));
+                    let Some(throttle) = arg(1) else { return false };
+                    [throttle, arg(2).unwrap_or(0.), arg(3).unwrap_or(0.)]
+                } else {
+                    let Some(v) = vector(1) else { return false };
+                    v
+                };
+                self.driver.scene.bodies().command(key, name, v)
+            }
+        }
+    }
+
     pub fn world_query(
         &mut self,
         values: Values<'_>,
@@ -335,6 +384,13 @@ impl DocumentScene {
             "g3d.time" => Some(GameAnswer::Time(
                 (self.driver.time * 10000.).round() / 10000.,
             )),
+            "g3d.velocity" => Some(GameAnswer::Point(rounded(snapshot.body(named(0)?)?.velocity))),
+            "g3d.vehicle" => {
+                let (speed, wheels, contacts, steer) = snapshot.vehicle(named(0)?)?;
+                let [speed, steer, _] = rounded([speed, steer, 0.]);
+                Some(GameAnswer::Vehicle { speed, wheels, contacts, steer })
+            }
+            "g3d.body" => snapshot.body(named(0)?).map(GameAnswer::Body),
             "g3d.position" => Some(GameAnswer::Point(rounded(xyz(snapshot
                 .get(named(0)?)?
                 .world[3])))),

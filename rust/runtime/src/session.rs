@@ -1508,8 +1508,19 @@ impl<'a> Session<'a> {
                 self.compact_at = next.arena.compaction_threshold();
                 next.arena.forget_moves();
             }
+            let previous = if self.projecting { self.frame.effects.len() } else { 0 };
             self.frame = next;
             self.revision = revision;
+            for effect in self.frame.effects.iter().skip(previous) {
+                if let Effect::Action { function, args } = effect
+                    && let Some(id) = self.document.functions.get(*function as usize)
+                    && let Some(name) = self.document.constants.string(*id)
+                    && name.starts_with("g3d.")
+                    && let Some(scene) = self.hosts.scene()?
+                {
+                    scene.action(name, args, self.values());
+                }
+            }
             return Ok(());
         }
     }

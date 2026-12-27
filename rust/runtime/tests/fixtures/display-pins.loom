@@ -1,0 +1,19 @@
+state days = range(60)
+state few = range(9)
+
+on drop() { days = slice(days, 1) }
+
+VStack(spacing: 0) {
+    ScrollView { List(spacing: 0) {
+        for i in days key i {
+            if i % 7 == 0 { HStack { Text("day \(i)").padding(6) }.frame(width: 200).background("card").sticky() }
+            HStack { Text("message \(i)"); Circle().fill("green").frame(width: 12, height: 12) }.padding(5).background("surface").frame(height: 40)
+        }
+    } }.contentInsets(top: 50, bottom: 20).fillWidth().frame(height: 300)
+    ScrollView { List(spacing: 0) {
+        for i in few key i {
+            if i == 0 || i == 4 { HStack { Text("head \(i)").padding(4) }.fillWidth().background("card").sticky() }
+            else { HStack { Text("row \(i)"); Text("b") }.padding(5).background("surface").frame(height: 24) }
+        }
+    }; Rect().fill("red").frame(width: 50, height: 500) }.contentInsets(top: 120, bottom: 20).fillWidth().frame(height: 380)
+}

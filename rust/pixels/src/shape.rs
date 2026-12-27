@@ -277,7 +277,16 @@ impl Row {
     }
 }
 
+pub(crate) fn overlap(at: usize, low: f64, high: f64) -> f64 {
+    let at = at as f64;
+    most(0.0, least(at + 1.0, high) - most(at, low))
+}
+
 impl Shape {
+    pub fn rect(&self) -> Option<[f64; 4]> {
+        (self.is_upright && matches!(self.kind, Kind::Rect) && self.hole.is_none()).then_some(self.frame)
+    }
+
     pub fn new(kind: Kind, bounds: &Bounds, transform: &Place, inverse: Place, frame: [f64; 4]) -> Option<Self> {
         let determinant = transform.a * transform.d - transform.b * transform.c;
         let is_sane = |low: f64, high: f64| low.abs() <= 1e9 && (high - low).abs() <= 1e9;
@@ -329,10 +338,7 @@ impl Shape {
         if self.is_upright {
             match self.kind {
                 Kind::Rect => {
-                    row.widths.extend(columns.clone().map(|x| {
-                        let x = x as f64;
-                        most(0.0, least(x + 1.0, self.frame[2]) - most(x, self.frame[0]))
-                    }));
+                    row.widths.extend(columns.clone().map(|x| overlap(x, self.frame[0], self.frame[2])));
                     walk(&mut row.whole, count, |index| row.widths[index] == 1.0);
                 }
                 Kind::Ellipse | Kind::Rounded(_) => {
@@ -350,8 +356,7 @@ impl Shape {
     pub fn fill(&self, row: &mut Row, columns: &Range<usize>, y: usize) {
         match &self.kind {
             Kind::Rect if self.is_upright => {
-                let top = y as f64;
-                let height = most(0.0, least(top + 1.0, self.frame[3]) - most(top, self.frame[1]));
+                let height = overlap(y, self.frame[1], self.frame[3]);
                 if height != row.height {
                     row.height = height;
                     row.solid = if height == 1.0 { row.whole.clone() } else { 0..0 };

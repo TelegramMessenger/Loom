@@ -77,3 +77,49 @@ impl Span {
         self.start as usize..self.end as usize
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Hash, Tail};
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn number(&mut self, limit: usize) -> usize {
+            (self.next() as usize) % limit
+        }
+
+        fn word(&mut self, letters: &[u16], limit: usize) -> Vec<u16> {
+            let len = self.number(limit);
+            (0..len)
+                .map(|_| letters[self.number(letters.len())])
+                .collect()
+        }
+    }
+
+    #[test]
+    fn rolling_hash_is_the_hash_of_the_whole_word() {
+        let mut dice = Dice(0x5EED);
+        let alphabet: Vec<u16> = "abжé'".encode_utf16().collect();
+        for _ in 0..500 {
+            let word = dice.word(&alphabet, 12);
+            let end = dice.word(&alphabet, 6);
+            let cut = dice.number(word.len() + 1);
+            let mut hash = Hash::of(&word);
+            for &letter in word[cut..].iter().rev() {
+                hash.remove(letter);
+            }
+            assert_eq!(hash.0, Hash::of(&word[..cut]).0);
+            let mut joined = word[..cut].to_vec();
+            joined.extend_from_slice(&end);
+            assert_eq!(hash.followed_by(Tail::of(&end)).0, Hash::of(&joined).0);
+        }
+    }
+}

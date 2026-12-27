@@ -157,7 +157,7 @@ impl World {
         if cast.skips_separating && fraction == 0.0 && approach >= -1e-5 * length(cast.translation) {
             return None;
         }
-        let velocity = if sim.is_static() { V2::ZERO } else { self.states[shape.body as usize].v };
+        let velocity = if sim.is_static() { V2::ZERO } else { self.states[shape.body as usize].v() };
         Some(CastHit { fraction, normal, body: shape.body, velocity, one_way })
     }
 }

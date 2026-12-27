@@ -124,6 +124,7 @@ pub(super) struct Bound {
     pub(super) content: u64,
     font: u64,
     new_for_drawing: bool,
+    dynamic_layer: bool,
 }
 
 pub struct TextItem<'a> {
@@ -189,7 +190,9 @@ pub struct PageLayout {
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
+    pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
+    pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
@@ -249,7 +252,9 @@ impl Default for PageLayout {
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
+            image_fades: Default::default(),
             text_morphs: Default::default(),
+            watched: Default::default(),
             entrances: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
@@ -346,7 +351,7 @@ fn describe(
     let mut pointer_color = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
-    let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::Segments);
+    let mut has_effects = matches!(kind, Kind::PieChart | Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::VoiceBlob | Kind::Segments);
     let mut font = WordHasher::default();
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
@@ -593,6 +598,39 @@ pub(crate) fn is_field(kind: Kind) -> bool {
 
 fn writes_text(kind: Kind) -> bool {
     matches!(kind, Kind::Text | Kind::TextField)
+}
+
+fn watched(
+    kind: Kind,
+    props: &[EvaluatedProperty],
+    values: Values<'_>,
+    next: &Described,
+) -> Result<Option<crate::display::Watched>> {
+    use crate::display::Watched;
+    let style = match last(props, &[149]) {
+        Some(value) if value != Value::Null => values.text(value)?,
+        _ => return Ok(None),
+    };
+    if style.is_empty() {
+        return Ok(None);
+    }
+    Ok(match kind {
+        Kind::Text if style == "textMorph" || last(props, &[131]).is_some_and(|v| v != Value::Null) => None,
+        Kind::Text => Some(Watched::Text {
+            style: style.into(),
+            text: content(values, kind, props)?.0.into(),
+        }),
+        Kind::Image | Kind::Scroll | Kind::HScroll | Kind::List | Kind::HList => None,
+        _ if kind.transparent() => None,
+        _ => Some(Watched::Children {
+            style: style.into(),
+            animation: next
+                .effects
+                .as_ref()
+                .and_then(|effects| effects.motions.as_ref())
+                .map_or(0., |motions| motions.duration),
+        }),
+    })
 }
 
 fn content(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Result<(String, Value)> {
@@ -990,6 +1028,10 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(crate) fn dynamic_layer(&self, element: u32) -> bool {
+        self.bound.get(element as usize).is_some_and(|b| b.dynamic_layer)
+    }
+
     pub(super) fn create(&mut self, instance: &Instance) -> u32 {
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
         let e = self.layout.tree.create_default(kind);
@@ -1000,6 +1042,7 @@ impl PageLayout {
             content: 0,
             font: 0,
             new_for_drawing: self.entrances.observes(),
+            dynamic_layer: false,
         };
         if e as usize == self.bound.len() {
             self.bound.push(bound);
@@ -1038,7 +1081,11 @@ impl PageLayout {
                 self.row_flights.retain(|row| row.element() != e);
             }
             self.matching.forget(e);
+            self.image_fades.forget(e);
             self.text_morphs.forget(e);
+            if !self.watched.is_empty() {
+                self.watched.remove(&e);
+            }
             self.entrances.forget(e);
             if !self.layout.legends.is_empty() {
                 self.layout.legends.remove(&e);
@@ -1082,10 +1129,20 @@ impl PageLayout {
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
         let next = describe(index, session, &mut self.theme, &mut self.const_inks, kind, props, &self.limits)?;
+        let document = session.document();
+        self.bound[e as usize].dynamic_layer = document.tree.node(instance.node)
+            .and_then(|node| node.properties.slice(&document.tree.properties))
+            .is_some_and(|properties| properties.iter().any(|p| {
+                p.key == 199 || (matches!(p.key, 17 | 21..=23 | 44..=47 | 174)
+                    && matches!(p.value, crate::model::PropertyValue::Expression(_)))
+            }));
         let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         self.matching.name(e, id);
         self.entrances.style(e, transition);
+        if kind == Kind::Image {
+            self.image_fades.update(e, session.values(), last(props, &[127]), last(props, &[IMAGE]))?;
+        }
         if kind == Kind::Text {
             if matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph") {
                 let (text, _) = content(session.values(), kind, props)?;
@@ -1095,6 +1152,8 @@ impl PageLayout {
                 self.text_morphs.forget(e);
             }
         }
+        let watched = watched(kind, props, session.values(), &next)?;
+        self.watch(e, watched);
         if std::mem::take(&mut self.bound[e as usize].new_for_drawing) {
             if let (Some(index), Some(parent)) = (instance.row_index, instance.parent)
                 && let Some(list) = session.instances().get(parent as usize)
@@ -1322,6 +1381,10 @@ impl PageLayout {
             let furthest = (tree.content(e).width - width).max(0.0);
             let x = (offset.x + distance).max(0.0).min(furthest);
             tree.own_scroll(e).offset.x = x;
+            if x != offset.x && tree.is_pager(e) {
+                tree.invalidate(e);
+                self.laid = None;
+            }
             return x != offset.x;
         }
         let furthest = tree.max_offset(e);

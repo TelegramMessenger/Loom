@@ -40,10 +40,9 @@ final class SpellingSuggestionTests: XCTestCase {
     }
 
     func testOnlyAFewPartsAreCorrected() throws {
-        let dictionary = try SpellingSamples.english(), suggester = SpellingSuggester(dictionary)
+        let dictionary = try SpellingSamples.english()
         XCTAssertEqual(dictionary.suggestions(for: "wrold-hello-helllo").first, "world-hello-hello")
-        XCTAssertEqual(suggester.suggestions(Array(Array(repeating: "wrold", count: 20).joined(separator: "-").utf16), limit: 8), [])
-        XCTAssertGreaterThan(suggester.left, 0)
+        XCTAssertEqual(dictionary.suggestions(for: Array(repeating: "wrold", count: 20).joined(separator: "-"), limit: 8), [])
         XCTAssertEqual(dictionary.suggestions(for: "wrold--helllo"), [])
     }
 

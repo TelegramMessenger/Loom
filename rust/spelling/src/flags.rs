@@ -196,10 +196,9 @@ impl<'a> FlagSets<'a> {
                 let mut len = 0;
                 let mut spilled = false;
                 for part in bytes.split(|&byte| byte == b',') {
-                    let Some(value) = number(part).filter(|&v| v <= LARGEST) else {
+                    let Some(flag) = numbered(part) else {
                         continue;
                     };
-                    let flag = if value == 0 { ZERO } else { value as u16 };
                     if spilled {
                         heap.push(flag);
                     } else if len < stack.len() {
@@ -218,15 +217,16 @@ impl<'a> FlagSets<'a> {
     }
 
     pub(crate) fn flag(&self, bytes: &[u8]) -> u16 {
-        let mut stack = [0u16; 16];
-        let mut heap = Vec::new();
-        let len = self.parse_into(bytes, &mut stack, &mut heap);
-        if len == usize::MAX {
-            heap.first().copied().unwrap_or(0)
-        } else if len > 0 {
-            stack[0]
-        } else {
-            0
+        match self.kind {
+            Kind::Byte => bytes.first().map_or(0, |&byte| u16::from(byte)),
+            Kind::Long => bytes
+                .first_chunk()
+                .map_or(0, |&pair| u16::from_be_bytes(pair)),
+            Kind::Letter => Encoding::Utf8.letters(bytes).first().copied().unwrap_or(0),
+            Kind::Number => bytes
+                .split(|&byte| byte == b',')
+                .find_map(numbered)
+                .unwrap_or(0),
         }
     }
 
@@ -434,6 +434,11 @@ pub(crate) fn number(bytes: &[u8]) -> Option<usize> {
     value
 }
 
+fn numbered(bytes: &[u8]) -> Option<u16> {
+    let value = number(bytes).filter(|&value| value <= LARGEST)?;
+    Some(if value == 0 { ZERO } else { value as u16 })
+}
+
 #[inline(always)]
 fn listed<'a>(store: &'a [u16], ends: &[u32], set: u32) -> &'a [u16] {
     match set.checked_sub(1) {
@@ -504,4 +509,78 @@ impl FlagTable {
 #[inline(always)]
 fn bit(flag: u16) -> u64 {
     1 << (flag & 63)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FlagSets, FlagTable, Kind, ZERO};
+    use std::collections::BTreeSet;
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn number(&mut self, limit: usize) -> usize {
+            (self.next() as usize) % limit
+        }
+    }
+
+    #[test]
+    fn a_single_flag_is_the_first_of_a_value() {
+        let mut sets = FlagSets::new();
+        assert_eq!(sets.flag(b"zyxwvutsrqponmlkji"), u16::from(b'z'));
+        assert_eq!(sets.flag(b"\0b"), 0);
+        assert_eq!(sets.flag(b""), 0);
+        sets.kind = Kind::Long;
+        assert_eq!(sets.flag(b"zyxw"), 0x7A79);
+        assert_eq!(sets.flag(b"z"), 0);
+        sets.kind = Kind::Letter;
+        assert_eq!(sets.flag("яz".as_bytes()), 0x44F);
+        sets.kind = Kind::Number;
+        assert_eq!(sets.flag(b"x,0,7"), ZERO);
+        assert_eq!(sets.flag(b"70000,12"), 12);
+    }
+
+    #[test]
+    fn flags_of_a_set() {
+        let mut dice = Dice(0xF1A6);
+        let mut sets = FlagSets::new();
+        let lists: Vec<Vec<u16>> = (0..300)
+            .map(|_| {
+                let len = dice.number(9);
+                (0..len).map(|_| (dice.number(200) * 32) as u16).collect()
+            })
+            .collect();
+        let numbers: Vec<u32> = lists
+            .iter()
+            .map(|list| {
+                let mut filtered: Vec<u16> = list.iter().copied().filter(|&f| f != 0).collect();
+                sets.insert_slice(&mut filtered)
+            })
+            .collect();
+        let table = FlagTable::new(sets);
+        for (list, number) in lists.iter().zip(numbers) {
+            let expected: Vec<u16> = list
+                .iter()
+                .copied()
+                .filter(|&f| f != 0)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            assert_eq!(table.flags(number), expected.as_slice());
+            for flag in (0..6_400u16).step_by(32) {
+                assert_eq!(
+                    table.contains(number, flag),
+                    flag != 0 && list.contains(&flag)
+                );
+            }
+            assert!(!table.contains(number, 64 * 100 + 33));
+        }
+    }
 }

@@ -1,3 +1,5 @@
+pub(crate) mod rigid;
+pub use rigid::BodyState;
 use super::*;
 use loom_motion::{Curve, CurveKind, Preset};
 const NONE: usize = usize::MAX;
@@ -181,6 +183,9 @@ struct Tween {
 }
 #[derive(Default)]
 struct Tables {
+    bodies: rigid::Bodies,
+    driven: std::collections::HashMap<Id, Matrix>,
+    physics_awake: bool,
     authored: std::collections::HashMap<u64, Id>,
     keys: Vec<Option<u64>>,
     tags: Vec<Option<u32>>,
@@ -223,6 +228,9 @@ pub struct Snapshot<'a> {
     pub rejected: usize,
 }
 impl Snapshot<'_> {
+    pub(crate) fn colliders(&self) -> Vec<loom_physics::deformables::ParticleCollider> {
+        self.data.bodies.colliders()
+    }
     pub fn surface(&self, id: Id) -> Option<Surface> {
         self.data
             .surfaces
@@ -344,6 +352,9 @@ impl Snapshot<'_> {
     }
 }
 impl Scene {
+    pub(crate) fn bodies(&mut self) -> &mut rigid::Bodies {
+        &mut self.data.bodies
+    }
     pub(crate) fn is_panel(&self, id: Id) -> bool {
         self.data.panels.iter().any(|p| p.0 == id)
     }
@@ -458,6 +469,11 @@ impl Scene {
         }
         d.advance(time);
         d.update(time as f32);
+        if d.bodies.present() {
+            let mut bodies = std::mem::take(&mut d.bodies);
+            bodies.advance(d, self.trust, dt, time as f32);
+            d.bodies = bodies;
+        }
         if !d.navigation_faces.is_empty() {
             d.navigation_dirty |= d.changed.iter().any(|i| d.navigation_faces.contains_key(i));
         }
@@ -482,7 +498,7 @@ impl Tables {
             changed: &self.changed,
             added: &self.added,
             removed: &self.removed,
-            moving: !self.movements.is_empty(),
+            moving: self.physics_awake || !self.movements.is_empty(),
             tweening: !self.tweens.is_empty(),
             rejected,
         }
@@ -901,7 +917,10 @@ impl Tables {
                     self.movements[l.motion].1.apply(n.pose, time)
                 };
                 let local = pose.matrix();
-                let world = if p == NONE {
+                let id = Id { index: k as u32, generation: l.generation };
+                let world = if let Some(world) = self.driven.get(&id) {
+                    *world
+                } else if p == NONE {
                     local
                 } else {
                     multiply(self.placed[p].world, local)

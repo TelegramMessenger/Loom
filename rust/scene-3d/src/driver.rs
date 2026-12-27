@@ -2,6 +2,7 @@ use super::*;
 use loom_raster_3d::Light;
 pub struct Driver {
     pub scene: Scene,
+    pub(crate) deformables: document::soft_scene::Deformables,
     pub(crate) materials: std::collections::HashMap<u64, document::material::MaterialProgram>,
     pub raster_size: Option<[usize; 2]>,
     pub(crate) sprites: std::collections::HashMap<u64, document::shaders::Sprites>,
@@ -42,6 +43,7 @@ impl Driver {
     pub const MAX_SCENES: usize = 4;
     pub fn new(trust: Trust) -> Self {
         Self {
+            deformables: Default::default(),
             materials: Default::default(),
             sprites: Default::default(),
             raster_size: None,
@@ -196,6 +198,7 @@ impl Driver {
         self.phases
             .advance(self.time, self.wind, c.gust, c.atmosphere.velocity);
         self.picture.sync(&snapshot);
+        let deforming = self.deformables.paint(&snapshot, &mut self.picture, self.trust, step);
         let sprites_active = self.picture.animating_sprites(&snapshot);
         let picture = &mut self.picture.scene;
         let view = &mut picture.view;
@@ -260,7 +263,8 @@ impl Driver {
             self.trust,
             self.wind.map(|v| v * self.phases.gust as f32),
         );
-        let lively = particles_active
+        let lively = deforming
+            || particles_active
             || snapshot.moving
             || snapshot.tweening
             || !self.camera.settled
