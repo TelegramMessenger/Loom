@@ -87,9 +87,12 @@ def main():
 
     profile = folder / "telegram/profile"
     strings = cache / "strings"
-    if profile.exists():
-        with strings.open("wb") as output:
-            subprocess.run([args.swift, "strings", profile / "Localizable.strings"], stdout=output, check=True)
+    if profile.exists() and (not args.prepared or not strings.is_file()):
+        with tempfile.TemporaryDirectory(dir=cache) as scratch:
+            pending_strings = Path(scratch) / "strings"
+            with pending_strings.open("wb") as output:
+                subprocess.run([args.swift, "strings", profile / "Localizable.strings"], stdout=output, check=True)
+            pending_strings.replace(strings)
 
     def check(row):
         directory = cache / Path(row["bundle"]).name
