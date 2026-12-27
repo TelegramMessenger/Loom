@@ -531,7 +531,7 @@ open class LoomNavigationHost: LoomScreenHost {
                     guard let self else { return .rejected }
                     if main { return self.perform(key) }
                     guard self.acceptsNavigationKey else { return .rejected }
-                    return self.invokeEmbeddedBack(self.controller.escapeKeyAction())
+                    return self.invokeEmbeddedBack(key == .pointerBack ? .rejected : self.controller.escapeKeyAction())
                 }
             }
         }
@@ -584,6 +584,7 @@ open class LoomNavigationHost: LoomScreenHost {
         case .submit: return returnKeyAction()
         case .back, .commandBack: return backKeyAction()
         case .next: return nextKeyAction()
+        case .pointerBack: return keyRoute.back({ .rejected }, goBack: { back() })
         }
     }
 

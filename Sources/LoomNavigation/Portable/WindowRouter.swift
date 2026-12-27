@@ -74,6 +74,8 @@ public final class LoomWindowRouter {
         for code in Self.codes(code) { keys[code]?.removeAll { ($0.owner == nil || $0.owner === owner) && $0.modifiers == modifiers } }
     }
 
+    public func hasKey(_ code: UInt16, atLeast priority: HandlerPriority) -> Bool { keys[code]?.contains { $0.owner != nil && $0.priority >= priority && $0.modifiers == nil } == true }
+
     public func setShortcut(_ command: String, with owner: AnyObject, priority: HandlerPriority, _ action: @escaping (LoomInputEvent?) -> KeyHandlerResult) {
         Self.insert(handler(owner, priority, nil, action), into: &shortcuts[command, default: []])
     }

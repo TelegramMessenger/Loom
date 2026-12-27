@@ -60,6 +60,11 @@ class ScreenTestCase: XCTestCase {
         return screen
     }
 
+    func take() -> [String] {
+        defer { events = [] }
+        return events
+    }
+
     func open(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
         let screen = try make(source, state, size: size, rightToLeft: rightToLeft, trust: trust, held: held)
         screen.frame(size ?? self.size, scale: 1, time: 0)
@@ -82,6 +87,15 @@ class DesktopTextTestCase: ScreenTestCase {
     override class func setUp() {
         super.setUp()
         prepareDesktopText()
+    }
+}
+
+class TypesetterTestCase: XCTestCase {
+    var type: Typesetter!
+
+    override func setUpWithError() throws {
+        prepareDesktopText()
+        type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
     }
 }
 
@@ -205,6 +219,13 @@ class HostedEditorTestCase: OpenStageTestCase {
         editor = LoomTypesetEditor(attributes: attributes)
         editor.caretBlinkInterval = 0
         editor.attach(to: view)
+    }
+}
+
+extension PaintStage {
+    func element(_ id: String) throws -> Element {
+        func search(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(search).first }
+        return try XCTUnwrap(session.runtime.root.flatMap(search))
     }
 }
 

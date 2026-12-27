@@ -2,7 +2,7 @@ import LoomCore
 import XCTest
 @testable import LoomUI
 
-private final class SampledPlanLayer: LoomSampledLayer {
+final class SampledPlanLayer: LoomSampledLayer {
     var frame = CGRect.zero
     var bounds = CGRect.zero
     var isHidden = false

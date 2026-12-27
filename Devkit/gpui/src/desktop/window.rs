@@ -4,7 +4,7 @@ use super::webkit;
 use gpui::{
     App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Platform, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    NavigationDirection, ParentElement, Platform, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions, Pixels, Point, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
@@ -498,7 +498,8 @@ fn button(b: MouseButton) -> u32 {
         MouseButton::Left => 0,
         MouseButton::Right => 1,
         MouseButton::Middle => 2,
-        MouseButton::Navigate(_) => 3,
+        MouseButton::Navigate(NavigationDirection::Back) => 3,
+        MouseButton::Navigate(NavigationDirection::Forward) => 4,
     }
 }
 
@@ -1950,6 +1951,18 @@ mod tests {
         assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
         TEST_COVERED.set(None);
         forget();
+    }
+
+    #[test]
+    fn the_back_and_forward_buttons_of_a_mouse_are_two_buttons() {
+        use gpui::NavigationDirection::{Back, Forward};
+        assert_eq!([MouseButton::Navigate(Back), MouseButton::Navigate(Forward)].map(button), [3, 4]);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_bracket_and_alt_left_reach_the_screen() {
+        assert_eq!(received(&["ctrl-[", "alt-left"]), [vec![Received::Key("[", 18)], vec![Received::Key("left", 4)]]);
     }
 
     fn received(strokes: &[&'static str]) -> Vec<Vec<Received>> {
