@@ -140,9 +140,9 @@ public final class LoomSplit {
     private var trailingQueued: TrailingRequest?
     private var lastPaneAvailableWidth: CGFloat = 0
     private var lastPaneMaxX: CGFloat = 0
-    private var lastTrailingOccupied: CGFloat = 0
     private weak var lastLayoutPane: LoomSplitPane?
-    private var lastLayoutLeading: CGFloat = 0
+    private var columnEdges = LoomSplitEdges()
+    private var sidebarSlide: LoomSplitSlide?
     private var lastLayoutOverlay = false
     private var inLayout = false
     let host = Host()
@@ -342,17 +342,16 @@ public final class LoomSplit {
         modes.next(width: frame.width - fixedWidth(collapsed: false), state: state, canChange: canChangeState, collapses: mustMinimisize, single: collapseToSingle, planner: planner)
     }
 
-    public var nextLayout: LoomSplitState { mode.state }
-
     public func needFullsize() { changeSize(minimize: false) }
 
     public func needMinimisize() { changeSize(minimize: true) }
 
     private func changeSize(minimize: Bool) {
-        SplitInteractionPolicy.transition(minimize: minimize, prepare: {
-            mustMinimisize = $0
-            isAutoMinimisize = false
-        }, next: nextLayout, current: state, notice: { forceNotice = $0 }, setState: { state = $0 })
+        mustMinimisize = minimize
+        isAutoMinimisize = false
+        let next = minimize ? .minimisize : mode.state, stays = state == next
+        state = next
+        forceNotice = minimize || stays
         needsLayout = true
     }
 
@@ -362,23 +361,16 @@ public final class LoomSplit {
     }
 
     public func updateSidebarLayout(animated: Bool, _ update: () -> Void) {
-        let paneViews = sidebarViews
-        let positions = paneViews.map { Host.movingPosition($0) ?? Host.position($0) }
-        let singlePane = state == .single ? lastLayoutPane?.splitPaneView : nil
-        let singlePosition = singlePane.flatMap(Host.movingPosition)
-        let singleOrigin = singlePane.flatMap(Host.position)
-        let oldLeading = lastLayoutLeading
+        let frames = entries.map { (ObjectIdentifier($0), placedView($0)?.frame ?? $0.rect) }
+        sidebarSlide = animated && animationsVisible && !inLiveResize && !Host.reducesMotion ? LoomSplitSlide(frames: Dictionary(uniqueKeysWithValues: frames), size: frame.size, edges: shownEdges) : nil
         update()
+        needsLayout = true
         layoutSubtreeIfNeeded()
-        guard SplitInteractionPolicy.slides(animated: animated, visible: window?.isVisible == true, resizing: inLiveResize,
-                                            reduced: Host.reducesMotion) else { return }
-        for (paneView, previous) in zip(paneViews, positions) {
-            if let previous, paneView.superview === view { host.slide(paneView, from: previous, metrics) }
-        }
-        if let singlePane, let position = Host.position(singlePane),
-           let previous = SplitInteractionPolicy.previous(single: state == .single, origin: singleOrigin, presentation: singlePosition,
-                                                           oldLeading: oldLeading, leading: lastLayoutLeading, position: position) {
-            host.slide(singlePane, from: previous, metrics)
+        if let slide = sidebarSlide, slide.edges != columnEdges || entries.contains(where: { slide.frames[ObjectIdentifier($0)] != $0.rect }) {
+            host.beginHandleLiveResize(in: view)
+            runClock()
+        } else {
+            sidebarSlide = nil
         }
     }
 
@@ -389,6 +381,9 @@ public final class LoomSplit {
         if forceNotice {
             forceNotice = false
             delegate?.splitViewDidNeedSwapToLayout(state: state)
+        }
+        if let slide = sidebarSlide, slide.size != frame.size || inLiveResize || handleDrag.isDown || Set(slide.frames.keys) != Set(entries.map(ObjectIdentifier.init)) {
+            sidebarSlide = nil
         }
 
         let accessory = sidebarAccessory?.pane
@@ -417,9 +412,8 @@ public final class LoomSplit {
                 trailingLayoutWidth = trailing.dimension("width")
                 updateTrailingShown(target: trailing.dimension("target"))
                 reserved = trailingShown
-                lastTrailingOccupied = layout.occupied
                 lastLayoutPane = pane
-                lastLayoutLeading = layout.leading
+                columnEdges = LoomSplitEdges(leading: layout.leading, trailing: layout.occupied)
                 lastLayoutOverlay = overlay
                 lastPaneMaxX = layout.end
                 applySlots(pane, reserved: reserved, overlay: overlay, relayout: paneView.frame.size == rect.size)
@@ -465,7 +459,7 @@ public final class LoomSplit {
             }
             let grab = CGPoint(x: arguments[2].asFiniteDouble ?? 0, y: arguments[3].asFiniteDouble ?? 0)
             if arguments[1].isTruthy {
-                host.endHandleLiveResize()
+                if sidebarSlide == nil { host.endHandleLiveResize() }
                 handleDrag.begin(at: CGPoint(x: handleFrame.minX + grab.x, y: handleFrame.minY + grab.y))
             }
             handleDragged(to: handleDrag.point(movedBy: CGPoint(x: arguments[4].asFiniteDouble ?? 0, y: arguments[5].asFiniteDouble ?? 0)))
@@ -494,7 +488,7 @@ public final class LoomSplit {
     private func handleUp() {
         guard handleDrag.end() else { return }
         delegate?.splitViewDidEndResize()
-        host.endHandleLiveResize()
+        if sidebarSlide == nil { host.endHandleLiveResize() }
         render()
     }
 
@@ -588,7 +582,7 @@ public final class LoomSplit {
 
     private var now: TimeInterval { clockNow?() ?? LoomHostClock.now }
 
-    var isAnimating: Bool { showTween != nil || replacementTween != nil }
+    var isAnimating: Bool { showTween != nil || replacementTween != nil || sidebarSlide != nil }
     private(set) var clock: LoomFrameClock?
 
     private func runClock() {
@@ -598,16 +592,27 @@ public final class LoomSplit {
     }
 
     func stepAnimations() {
-        let time = now
-        if let tween = showTween {
-            tween.step(time)
-        }
-        if let tween = replacementTween {
-            tween.step(time)
-        }
-        if !isAnimating {
+        guard isAnimating else {
             clock = nil
+            if !handleDrag.isDown { host.endHandleLiveResize(windowResizes: inLiveResize) }
+            return
         }
+        let time = now
+        showTween?.step(time)
+        replacementTween?.step(time)
+        if let tween = sidebarSlide?.tween {
+            tween.step(time)
+        } else if sidebarSlide?.isDrawn == true {
+            let tween = LoomSplitTween(duration: metrics.dimension("slide"), from: 0, to: 1, curve: LoomTimingCurve(metrics, "sidebarCurve"), start: time, update: { [weak self] value in
+                self?.sidebarSlide?.progress = value
+                self?.applyTrailingShown()
+            }, completion: { [weak self] in
+                self?.sidebarSlide = nil
+                self?.needsLayout = true
+            })
+            sidebarSlide?.tween = tween
+        }
+        sidebarSlide?.isDrawn = true
     }
 
     private func updateTrailingShown(target: CGFloat) {
@@ -615,7 +620,7 @@ public final class LoomSplit {
                                                              clear: { trailingAnimatesChange = false }, current: trailingTarget,
                                                              setTarget: { trailingTarget = $0 }, visible: animationsVisible) else { return }
         if animate {
-            showTween = LoomSplitTween(duration: metrics.dimension("slide"), from: trailingShown, to: target, curve: LoomSplitBezier(metrics, "slideCurve"), start: now, update: { [weak self] value in
+            showTween = LoomSplitTween(duration: metrics.dimension("slide"), from: trailingShown, to: target, curve: LoomTimingCurve(metrics, "slideCurve"), start: now, update: { [weak self] value in
                 guard let self else { return }
                 self.trailingShown = value
                 self.applyTrailingShown()
@@ -643,7 +648,8 @@ public final class LoomSplit {
     }
 
     private func applySlots(_ pane: LoomSplitPane, reserved: CGFloat, overlay: Bool, relayout: Bool) {
-        let slots = planner.evaluate("slots", [.double(lastLayoutLeading), .double(lastTrailingOccupied),
+        let edges = shownEdges
+        let slots = planner.evaluate("slots", [.double(edges.leading), .double(edges.trailing),
             .double(reserved), .bool(overlay), .bool(rightToLeft)])
         if !trailingSuspended {
             _ = trailingOwner?.splitTrailingHost(reservedWidth: slots["host"]?.asFiniteDouble.map { CGFloat($0) })
@@ -656,7 +662,7 @@ public final class LoomSplit {
             backdropFrame = nil
             return
         }
-        let layout = planner.evaluate("backdrop", [.bool(rightToLeft), .double(lastLayoutLeading), .double(lastPaneMaxX),
+        let layout = planner.evaluate("backdrop", [.bool(rightToLeft), .double(shownEdges.leading), .double(shownPaneMaxX),
             .double(bounds.width), .double(bounds.height), .double(shown), .double(trailingLayoutWidth)])
         backdropFrame = layout.frame("rect")
         backdropOpacity = layout.dimension("opacity")
@@ -680,22 +686,23 @@ public final class LoomSplit {
             return
         }
         pane.splitPaneSetOverlayMode(overlay)
+        let edges = shownEdges
         let insets = pane.splitPaneInsets
         let navigation: LoomView?
-        if !overlay, let owner = trailingOwner, let navigationHost = owner.splitTrailingHost(reservedWidth: reserved + lastTrailingOccupied) {
+        if !overlay, let owner = trailingOwner, let navigationHost = owner.splitTrailingHost(reservedWidth: reserved + edges.trailing) {
             navigation = navigationHost
         } else {
             _ = trailingOwner?.splitTrailingHost(reservedWidth: nil)
             navigation = nil
         }
         let hostBounds = navigation?.bounds ?? bounds
-        let rect = planner.evaluate("trailingFrame", [.double(lastLayoutLeading), .double(lastPaneMaxX), .double(lastTrailingOccupied),
+        let rect = planner.evaluate("trailingFrame", [.double(edges.leading), .double(shownPaneMaxX), .double(edges.trailing),
             .double(reserved), .double(trailingLayoutWidth), .bool(rightToLeft), .bool(navigation == nil), .double(hostBounds.width),
             .double(hostBounds.height), .double(Double(trailingOwner?.splitOwnerNavigationMinY ?? 0)), .double(insets.left), .double(insets.top),
             .double(insets.right), .double(insets.bottom)]).frame("rect")
         if mountTrailing(pane, in: navigation, frame: rect) {
             if animationsVisible {
-                replacementTween = LoomSplitTween(duration: metrics.dimension("replace"), from: 0, to: 1, curve: LoomSplitBezier(metrics, "replaceCurve"), start: now, update: { [weak self] progress in
+                replacementTween = LoomSplitTween(duration: metrics.dimension("replace"), from: 0, to: 1, curve: LoomTimingCurve(metrics, "replaceCurve"), start: now, update: { [weak self] progress in
                     guard let self else { return }
                     self.trailingReplacementProgress = progress
                     self.layoutTrailingReplacement()
@@ -772,11 +779,13 @@ extension LoomSplit {
         return pane.splitPaneSlot
     }
 
+    private func placedView(_ entry: Entry) -> LoomPlatformView? {
+        entry.pane.flatMap { $0.splitPaneIsLoaded && $0.splitPaneView.superview === view ? $0.splitPaneView : nil }
+    }
+
     func placeSlots() {
         for entry in mounted {
-            guard let pane = entry.pane, pane.splitPaneIsLoaded else { continue }
-            let paneView = pane.splitPaneView
-            if paneView.superview === view { place(paneView, entry.rect) }
+            if let paneView = placedView(entry) { place(paneView, sidebarSlide?.rect(ObjectIdentifier(entry), to: entry.rect) ?? entry.rect) }
         }
         if let trailingSlot, host.trailingContainer.superview?.isDescendant(of: view) == true { place(host.trailingContainer, trailingSlot) }
     }
@@ -786,12 +795,9 @@ extension LoomSplit {
         return pane.splitPaneView.superview === host.trailingContainer
     }
 
-    var sidebarViews: [LoomPlatformView] {
-        entries.dropLast().compactMap { entry -> LoomPlatformView? in
-            guard let pane = entry.pane, pane.splitPaneIsLoaded else { return nil }
-            return pane.splitPaneView
-        }
-    }
+    private var shownEdges: LoomSplitEdges { sidebarSlide?.edges(to: columnEdges) ?? columnEdges }
+
+    private var shownPaneMaxX: CGFloat { lastPaneMaxX + columnEdges.trailing - shownEdges.trailing }
 
     var resizeCursor: LoomSplitCursor {
         let point = sidebarResizePoint(CGPoint(x: handleFrame.midX, y: handleFrame.midY))
@@ -854,10 +860,10 @@ extension LoomSplit {
         var explicitRightToLeft: Bool?
         var endResize: (() -> Void)?
 
-        func endHandleLiveResize() {
+        func endHandleLiveResize(windowResizes: Bool = false) {
             let end = endResize
             endResize = nil
-            end?()
+            if !windowResizes { end?() }
         }
 
         static func layout(_ view: LoomPlatformView) { view.layoutSubtreeIfNeeded() }
