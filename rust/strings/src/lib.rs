@@ -37,7 +37,11 @@ pub fn canonical(text: &str) -> Cow<'_, str> {
     if text.is_ascii() || text.chars().all(stands_alone) { Cow::Borrowed(text) } else { Cow::Owned(composed(text)) }
 }
 
+#[inline]
 pub fn equal(a: &str, b: &str) -> bool {
+    if a.as_ptr() == b.as_ptr() {
+        return a.len() == b.len();
+    }
     match difference(a, b) {
         None => a.len() == b.len(),
         Some(place) => plain_order(a, b, place).is_none() && composed_order(a, b, place).0.is_eq(),
@@ -68,15 +72,16 @@ pub fn order(a: &str, b: &str) -> Ordering {
 fn difference(a: &str, b: &str) -> Option<usize> {
     let length = a.len().min(b.len());
     let (a, b) = (&a.as_bytes()[..length], &b.as_bytes()[..length]);
+    if length < 8 {
+        return a.iter().zip(b).position(|(a, b)| a != b);
+    }
     let differs = |(a, b): (&[u8; 64], &[u8; 64])| a.iter().zip(b).fold(0, |bits, (a, b)| bits | (a ^ b)) != 0;
     let blocks = a.as_chunks().0.iter().zip(b.as_chunks().0);
     let mut place = { blocks }.position(differs).unwrap_or(length / 64) * 64;
     let word = |text: &[u8], place: usize| text[place..].first_chunk().map(|bytes| u64::from_le_bytes(*bytes));
     while place < length {
-        let start = place.min(length.saturating_sub(8));
-        let (Some(x), Some(y)) = (word(a, start), word(b, start)) else {
-            return a.iter().zip(b).position(|(a, b)| a != b);
-        };
+        let start = place.min(length - 8);
+        let (x, y) = (word(a, start)?, word(b, start)?);
         if x != y {
             return Some(start + (x ^ y).trailing_zeros() as usize / 8);
         }

@@ -16,6 +16,20 @@ fn check(a: &str, b: &str, same: bool, before: bool, after: bool) {
 }
 
 #[test]
+fn equality_of_views_into_one_text() {
+    let text = format!("{}e\u{301}\u{e9}", "x".repeat(128));
+    let (prefix, tail) = text.split_at(128);
+    assert!(equal(prefix, &text[..128]));
+    assert!(equal(tail, &text[128..]));
+    for shorter in [&text[..0], prefix, &text[..129]] {
+        assert!(!equal(shorter, &text));
+        assert!(!equal(&text, shorter));
+    }
+    assert!(equal(&tail[..3], &tail[3..]));
+    assert!(!equal(&prefix[..2], &tail[3..]));
+}
+
+#[test]
 fn both_forms_of_a_letter_are_one() {
     for (a, b) in [
         ("\u{e9}", "e\u{301}"),
