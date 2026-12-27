@@ -22,7 +22,11 @@ struct Placed {
 }
 
 impl Edit {
-    fn between(instances: &[Instance], list: &rows::List, id: InstanceId, window: rows::Window) -> Self {
+    fn between(frame: &FrameState, list: &rows::List, id: InstanceId, window: rows::Window) -> Self {
+        let mut reused = match &frame.rearranged {
+            Some(previous) if previous.lists == [id] => frame.reused.as_slice(),
+            _ => &[],
+        };
         let mut edit = Self {
             list: list.instance,
             id,
@@ -33,16 +37,20 @@ impl Edit {
         };
         let mut wanted = window.indices().peekable();
         let mut at = list.instance as usize + 1;
-        while let Some(row) = instances.get(at).filter(|row| row.parent == Some(list.instance)) {
+        while let Some(row) = frame.instances.get(at).filter(|row| row.parent == Some(list.instance)) {
+            let index = row.row_index.unwrap_or_default();
             let start = at;
             at += 1;
-            while instances
-                .get(at)
-                .is_some_and(|i| i.parent.is_some_and(|p| p > list.instance))
+            if let Some((range, rest)) = reused.split_first()
+                && range.start as usize == at
             {
-                at += 1;
+                at = range.end as usize;
+                reused = rest;
+            } else {
+                while frame.instances.get(at).is_some_and(|i| i.parent.is_some_and(|p| p > list.instance)) {
+                    at += 1;
+                }
             }
-            let index = row.row_index.unwrap_or_default();
             while let Some(new) = wanted.next_if(|&new| new < index) {
                 edit.added.push((start as u32, new));
             }
@@ -500,7 +508,7 @@ impl Session<'_> {
             let window = rows::Window::checked(list.count, range.clone(), retained)?;
             budget.charge(window.range.len() + window.retained.len())?;
             edits = Vec::with_capacity(1);
-            edits.push(Edit::between(&self.frame.instances, list, id, window));
+            edits.push(Edit::between(&self.frame, list, id, window));
         } else {
             let mut windows = HashMap::new();
             for event in events {
@@ -526,7 +534,7 @@ impl Session<'_> {
                 }
                 let list = &self.frame.lists[&id];
                 budget.charge(window.range.len() + window.retained.len())?;
-                edits.push(Edit::between(&self.frame.instances, list, id, window));
+                edits.push(Edit::between(&self.frame, list, id, window));
             }
         }
         let count = self.frame.instances.len();

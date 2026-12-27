@@ -508,6 +508,13 @@ fn pinned_and_measured_rows_survive_outside_the_visible_range_in_logical_order()
     assert_eq!(indices(&p), [39, 40]);
     assert_eq!(p.instances()[2].identity, header);
     assert_eq!(p.retained_rows(id), Some([].as_slice()));
+    let child = p.instances()[5].identity;
+    p.step(&[Event::RowsWith(id, 38..41, &[0])]).unwrap();
+    assert_eq!(p.reused_instances(), &[7..8, 9..10]);
+    p.step(&[Event::RowsWith(id, 39..41, &[0])]).unwrap();
+    assert_eq!(indices(&p), [0, 39, 40]);
+    assert_eq!(p.reused_instances(), &[3..4, 5..6, 7..8]);
+    assert_eq!(p.instances()[7].identity, child);
 }
 
 #[test]
