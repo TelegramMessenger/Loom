@@ -1,0 +1,23 @@
+SET UTF-8
+FLAG long
+TRY esianrtolcdugmphbyfvkwz
+NOSPLITSUGS
+FORBIDDENWORD Ff
+NOSUGGEST Ns
+AF 3
+AF AaBb
+AF Cc
+AF AaNs
+
+PFX Pp Y 1
+PFX Pp 0 pro .
+
+SFX Aa Y 2
+SFX Aa 0 or/2 [bcdfghjklmnpqrstvwxz]
+SFX Aa a er/2 a
+
+SFX Bb Y 1
+SFX Bb 0 ing .
+
+SFX Cc Y 1
+SFX Cc 0 s .

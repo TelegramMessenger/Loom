@@ -1,0 +1,16 @@
+SET UTF-8
+LANG tr_TR
+TRY aeiıoöuübcçdfgğhjklmnprsştvyz
+KEY qwertyuıopğü|asdfghjklşi|zxcvbnmöç
+MAP 5
+MAP iİıI
+MAP oöOÖ
+MAP uüUÜ
+MAP cçCÇ
+MAP sşSŞ
+SFX A Y 2
+SFX A 0 lar [aıou]
+SFX A 0 ler [eiöü]
+SFX B Y 2
+SFX B 0 ın [aı]
+SFX B 0 in [ei]

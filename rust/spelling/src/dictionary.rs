@@ -1,0 +1,331 @@
+use crate::{
+    encoding::unescaped,
+    flags::{
+        self, FlagTable, HIDDEN, PLAIN_FORBIDDEN, PLAIN_HIDDEN, PLAIN_KNOWN, PLAIN_SKIP, number,
+    },
+    letters::Shape,
+    rules::{LARGEST_TABLE, MARK, Reading, Rules, is_end, is_space},
+    words::{
+        SET_COMPOUND_FIRST, SET_COMPOUND_LAST, SET_HAS_PREFIX, SET_HAS_SUFFIX, WordList,
+        WordProfile, Words,
+    },
+};
+
+pub(crate) const LONGEST_WORD: usize = 128;
+pub(crate) const LARGEST_AFFIX_FILE: usize = 16 << 20;
+const LARGEST_WORD_FILE: usize = 32 << 20;
+
+pub(crate) struct Hints {
+    pub(crate) profile: WordProfile,
+    pub(crate) compound_suffix_inner: bool,
+    pub(crate) compound_prefix_inner: bool,
+    pub(crate) compound_prefix_first: bool,
+    pub(crate) compound_suffix_last: bool,
+    pub(crate) max_suffix_effort: usize,
+}
+
+pub struct Dictionary {
+    pub(crate) rules: Rules,
+    pub(crate) words: Words,
+    pub(crate) flags: FlagTable,
+    pub(crate) hints: Hints,
+}
+
+impl Dictionary {
+    pub fn read(affixes: &[u8], words: &[u8]) -> Option<Self> {
+        if affixes.len() > LARGEST_AFFIX_FILE || words.len() > LARGEST_WORD_FILE {
+            return None;
+        }
+        let mut reading = Reading::new(affixes)?;
+        let mut at = if words.starts_with(&MARK) { 3 } else { 0 };
+        while at < words.len() && is_end(words[at]) {
+            at += 1;
+        }
+        let first_end = words[at..]
+            .iter()
+            .position(|&byte| is_end(byte))
+            .map_or(words.len(), |offset| at + offset);
+        let first = &words[at..first_end];
+        if first
+            .iter()
+            .all(|&byte| byte.is_ascii_digit() || is_space(byte))
+            || number(first).is_some() && first.contains(&b'#')
+        {
+            at = first_end;
+        }
+        let (mut list, mut word) = (WordList::new(words.len()), Vec::with_capacity(LONGEST_WORD));
+        let no_ignored = reading.rules.ignored.is_empty();
+        while at < words.len() {
+            at = add(words, at, no_ignored, &mut reading, &mut list, &mut word) + 1;
+        }
+        let mut rules = reading.rules;
+        let mut flags = FlagTable::new(reading.sets);
+        let mut suffix_bits = [0u64; 1024];
+        let mut prefix_bits = [0u64; 1024];
+        rules.suffixes.mark_flags(&mut suffix_bits);
+        rules.prefixes.mark_flags(&mut prefix_bits);
+        let mut set_props = vec![0u8; flags.set_count()];
+        for set in 1..set_props.len() as u32 {
+            let mut props = 0u8;
+            let mut is_forbidden = false;
+            let mut is_skip = false;
+            let mut is_hidden = false;
+            for &flag in flags.flags(set) {
+                if flag == rules.forbidden {
+                    is_forbidden = true;
+                }
+                if flag == rules.needs_affix
+                    || flag == rules.only_in_compound
+                    || (rules.forbids_warned && flag == rules.warned)
+                {
+                    is_skip = true;
+                }
+                if flag == HIDDEN {
+                    is_hidden = true;
+                }
+                let word_idx = (flag >> 6) as usize;
+                let bit_mask = 1u64 << (flag & 63);
+                if suffix_bits[word_idx] & bit_mask != 0 {
+                    props |= SET_HAS_SUFFIX;
+                }
+                if prefix_bits[word_idx] & bit_mask != 0 {
+                    props |= SET_HAS_PREFIX;
+                }
+                if (rules.compound != 0 && flag == rules.compound)
+                    || (rules.compound_first != 0 && flag == rules.compound_first)
+                {
+                    props |= SET_COMPOUND_FIRST;
+                }
+                if (rules.compound != 0 && flag == rules.compound)
+                    || (rules.compound_last != 0 && flag == rules.compound_last)
+                {
+                    props |= SET_COMPOUND_LAST;
+                }
+            }
+            let state = if is_forbidden {
+                PLAIN_FORBIDDEN
+            } else if is_skip {
+                PLAIN_SKIP
+            } else if is_hidden {
+                PLAIN_HIDDEN
+            } else {
+                PLAIN_KNOWN
+            };
+            flags.set_plain_state(set, state);
+            set_props[set as usize] = props;
+        }
+        let (words, profile) = Words::new(list, rules.letters, &flags, &set_props);
+        let compound_suffix_inner = rules.suffixes.any_next_has(&flags, rules.compound_permit);
+        let compound_prefix_inner = rules.prefixes.any_next_has(&flags, rules.compound_permit);
+        let compound_prefix_first = !rules.prefixes.affixes.is_empty()
+            && (compound_suffix_inner
+                || profile.compound_word_has_prefix
+                || rules.prefixes.any_next_has(&flags, rules.compound)
+                || rules.prefixes.any_next_has(&flags, rules.compound_first));
+        let compound_suffix_last = !rules.suffixes.affixes.is_empty()
+            && (compound_prefix_inner
+                || profile.compound_word_has_suffix
+                || rules.suffixes.any_next_has(&flags, rules.compound)
+                || rules.suffixes.any_next_has(&flags, rules.compound_last));
+        let homonyms = profile.max_homonyms.max(1);
+        let max_suffix_effort = rules.suffixes.init_suffix_effort(homonyms);
+        let hints = Hints {
+            profile,
+            compound_suffix_inner,
+            compound_prefix_inner,
+            compound_prefix_first,
+            compound_suffix_last,
+            max_suffix_effort,
+        };
+        Some(Self {
+            rules,
+            words,
+            flags,
+            hints,
+        })
+    }
+
+    pub fn word_count(&self) -> usize {
+        self.words.len()
+    }
+}
+
+fn add<'a>(
+    source: &'a [u8],
+    start: usize,
+    no_ignored: bool,
+    reading: &mut Reading<'a>,
+    words: &mut WordList,
+    word: &mut Vec<u16>,
+) -> usize {
+    let mut at = start;
+    let mut slash = None;
+    let mut is_escaped = false;
+    let mut high_bits = 0u8;
+    let mut has_upper = false;
+    while at < source.len() {
+        let byte = source[at];
+        if byte > 0x2F && byte != 0x5C {
+            high_bits |= byte;
+            if byte <= b'Z' {
+                has_upper = true;
+            }
+            at += 1;
+            continue;
+        }
+        if is_end(byte) || byte == b'\t' {
+            break;
+        }
+        if byte == b' ' {
+            let next = source[at..]
+                .iter()
+                .position(|&byte| byte != b' ')
+                .map_or(source.len(), |offset| at + offset);
+            if is_field(&source[next..]) {
+                break;
+            }
+            at = next;
+            continue;
+        }
+        if byte == b'\\' {
+            is_escaped = true;
+            at += 1;
+            continue;
+        }
+        if byte == b'/' && at > start && source[at - 1] != b'\\' {
+            slash = Some(at);
+            at += 1;
+            while at < source.len() {
+                let flag_byte = source[at];
+                if is_end(flag_byte) || flag_byte == b'\t' || flag_byte == b' ' {
+                    break;
+                }
+                at += 1;
+            }
+            break;
+        }
+        at += 1;
+    }
+    let end = at;
+    while at < source.len() && !is_end(source[at]) {
+        at += 1;
+    }
+    let mut last = slash.unwrap_or(end);
+    while last > start && source[last - 1] == b' ' {
+        last -= 1;
+    }
+    if last == start {
+        return at;
+    }
+    let slice = &source[start..last];
+    if !is_escaped && high_bits < 0x80 && no_ignored {
+        if slice.len() > LONGEST_WORD {
+            return at;
+        }
+        let set = match slash {
+            Some(slash) => reading.sets.set(&source[slash + 1..end]),
+            None => flags::NONE,
+        };
+        let hidden = reading.sets.is_hidden(set);
+        let lower_table = reading.rules.letters.lower_table();
+        if !has_upper && end == at {
+            words.push_bytes(slice, set, hidden, lower_table);
+            return at;
+        }
+        word.clear();
+        word.extend(slice.iter().map(|&byte| u16::from(byte)));
+        words.push_bytes(slice, set, hidden, lower_table);
+        if end < at {
+            for field in source[end..at].split(|&byte| is_space(byte)) {
+                if let Some(sound) = field.strip_prefix(b"ph:") {
+                    learn(&reading.encoding.letters(sound), word, &mut reading.rules);
+                }
+            }
+        }
+        if has_upper {
+            let letters = reading.rules.letters;
+            let is_cased = match letters.shape(word) {
+                Shape::Mixed | Shape::MixedTitle => true,
+                Shape::Upper => set != flags::NONE,
+                Shape::Lower | Shape::Title => false,
+            };
+            if is_cased
+                && (reading.rules.forbidden == 0
+                    || reading
+                        .sets
+                        .flags(set)
+                        .binary_search(&reading.rules.forbidden)
+                        .is_err())
+            {
+                let hidden_set = reading.sets.adding(HIDDEN, set);
+                words.push(
+                    &letters.title(&letters.lowered(word)),
+                    hidden_set,
+                    true,
+                    letters,
+                );
+            }
+        }
+        return at;
+    }
+    if no_ignored && slice.len() > LONGEST_WORD * 8 {
+        return at;
+    }
+    if is_escaped {
+        reading.read(&unescaped(slice), word);
+    } else {
+        reading.read(slice, word);
+    }
+    if word.is_empty() || word.len() > LONGEST_WORD {
+        return at;
+    }
+    let set = match slash {
+        Some(slash) => reading.sets.set(&source[slash + 1..end]),
+        None => flags::NONE,
+    };
+    let letters = reading.rules.letters;
+    let hidden = reading.sets.is_hidden(set);
+    words.push(word, set, hidden, letters);
+    if end < at {
+        for field in source[end..at].split(|&byte| is_space(byte)) {
+            if let Some(sound) = field.strip_prefix(b"ph:") {
+                learn(&reading.encoding.letters(sound), word, &mut reading.rules);
+            }
+        }
+    }
+    let is_cased = match letters.shape(word) {
+        Shape::Mixed | Shape::MixedTitle => true,
+        Shape::Upper => set != flags::NONE,
+        Shape::Lower | Shape::Title => false,
+    };
+    if is_cased && !reading.sets.flags(set).contains(&reading.rules.forbidden) {
+        let hidden_set = reading.sets.adding(HIDDEN, set);
+        words.push(
+            &letters.title(&letters.lowered(word)),
+            hidden_set,
+            true,
+            letters,
+        );
+    }
+    at
+}
+
+fn learn(sound: &[u16], word: &[u16], rules: &mut Rules) {
+    if sound.is_empty() || rules.replacements.len() >= LARGEST_TABLE {
+        return;
+    }
+    let arrow = sound.windows(2).position(|pair| pair == [0x2D, 0x3E]);
+    match (arrow, sound) {
+        (Some(arrow), _) if arrow > 0 => {
+            rules.add_replacement(&sound[..arrow], &sound[arrow + 2..]);
+        }
+        (_, [start @ .., _, 0x2A]) if !start.is_empty() && word.len() > 1 => {
+            rules.add_replacement(start, &word[..word.len() - 1]);
+        }
+        _ => rules.add_replacement(sound, word),
+    }
+}
+
+fn is_field(text: &[u8]) -> bool {
+    matches!(text, [b'a'..=b'z', b'a'..=b'z', b':', byte, ..] if !is_end(*byte))
+}

@@ -1,0 +1,10 @@
+SET ISO8859-1
+TRY esianrtolcdugmphbyfvkwzיאפüחß
+REP 2
+REP e י
+REP o פ
+PFX P Y 1
+PFX P 0 prי .
+SFX S Y 2
+SFX S 0 s [יאפü]
+SFX S 0 es [^יאפü]

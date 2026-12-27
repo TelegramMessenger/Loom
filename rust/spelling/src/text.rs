@@ -1,4 +1,4 @@
-use crate::letters::{is_digit, is_letter, is_upper};
+use crate::letters::{composed, is_digit, is_letter, is_upper};
 use std::ops::Range;
 
 const LONGEST_RUN: usize = 256;
@@ -55,8 +55,59 @@ impl Script {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word {
     pub range: Range<usize>,
+    pub letters: Vec<u16>,
     pub script: Script,
     pub parts: Vec<Word>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finished {
+    pub word: Word,
+    pub starts_sentence: bool,
+}
+
+pub fn surroundings(letters: &[u16], range: Range<usize>) -> Range<usize> {
+    let mut start = range.start.min(letters.len());
+    let mut end = range.end.clamp(start, letters.len());
+    let first = start.saturating_sub(LONGEST_RUN + 1);
+    let last = end.saturating_add(LONGEST_RUN + 1).min(letters.len());
+    while start > first && !is_space(letters[start - 1]) {
+        start -= 1;
+    }
+    while end < last && !is_space(letters[end]) {
+        end += 1;
+    }
+    start..end
+}
+
+pub fn finished(letters: &[u16]) -> Option<Finished> {
+    if !letters.last().copied().is_some_and(is_space) {
+        return None;
+    }
+    let end = letters.len() - 1;
+    let mut start = end;
+    while start > 0 && !is_space(letters[start - 1]) {
+        if end - start >= LONGEST_RUN {
+            return None;
+        }
+        start -= 1;
+    }
+    let word = words(letters, start..end).pop()?;
+    if !word.parts.is_empty()
+        || !letters[start..word.range.start].iter().copied().all(opens)
+        || !letters[word.range.end..end].iter().copied().all(closes)
+    {
+        return None;
+    }
+    let before = letters[..start]
+        .iter()
+        .rev()
+        .copied()
+        .find(|&letter| !is_space(letter) && !is_quote(letter) && !matches!(letter, 0x29 | 0x5D));
+    Some(Finished {
+        word,
+        starts_sentence: before.is_none_or(ends_sentence),
+    })
 }
 
 pub fn words(letters: &[u16], range: Range<usize>) -> Vec<Word> {
@@ -92,6 +143,27 @@ pub(crate) fn is_space(letter: u16) -> bool {
             | 0x205F
             | 0x3000
     )
+}
+
+fn is_quote(letter: u16) -> bool {
+    matches!(
+        letter,
+        0x22 | 0x27 | 0xAB | 0xBB | 0x2018..=0x201F | 0x2039 | 0x203A
+    )
+}
+
+fn ends_sentence(letter: u16) -> bool {
+    matches!(letter, 0x2E | 0x21 | 0x3F | 0x2026)
+}
+
+fn opens(letter: u16) -> bool {
+    is_quote(letter) || matches!(letter, 0x28 | 0x5B | 0x2013 | 0x2014)
+}
+
+fn closes(letter: u16) -> bool {
+    is_quote(letter)
+        || ends_sentence(letter)
+        || matches!(letter, 0x2C | 0x3A | 0x3B | 0x29 | 0x5D)
 }
 
 fn is_address(run: &[u16]) -> bool {
@@ -164,22 +236,28 @@ fn gather(letters: &[u16], run: Range<usize>, result: &mut Vec<Word>) {
         for part in letters[start..at].split(|&letter| is_hyphen(letter)) {
             let end = first + part.len();
             if !part.is_empty() {
-                parts.push(Word {
-                    range: first..end,
-                    script,
-                    parts: Vec::new(),
-                });
+                parts.push(word(letters, first..end, script, Vec::new()));
             }
             first = end + 1;
         }
         if parts.len() < 2 {
             parts.clear();
         }
-        result.push(Word {
-            range: start..at,
-            script,
-            parts,
-        });
+        result.push(word(letters, start..at, script, parts));
+    }
+}
+
+fn word(letters: &[u16], range: Range<usize>, script: Script, parts: Vec<Word>) -> Word {
+    let shown = letters[range.clone()].iter().filter_map(|&letter| match letter {
+        0xAD => None,
+        0x2011 => Some(0x2D),
+        _ => Some(letter),
+    });
+    Word {
+        letters: composed(shown),
+        range,
+        script,
+        parts,
     }
 }
 

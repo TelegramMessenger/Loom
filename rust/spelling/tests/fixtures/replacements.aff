@@ -1,0 +1,24 @@
+SET UTF-8
+TRY esianrtolcdugmphbyfvkwzßäöü'
+KEY qwertyuiop|asdfghjkl|zxcvbnm
+CHECKSHARPS
+KEEPCASE K
+COMPOUNDFLAG c
+MAXNGRAMSUGS 6
+ICONV 3
+ICONV ’ '
+ICONV _ae_ ä
+ICONV ~ 0
+OCONV 1
+OCONV ' ’
+REP 6
+REP f ph
+REP ^klo$ klo_ren
+REP shun$ tion
+REP ^vr fr
+REP zz ss
+REP x ks
+MAP 3
+MAP aáä(ae)
+MAP oóö(oe)
+MAP sß(ss)

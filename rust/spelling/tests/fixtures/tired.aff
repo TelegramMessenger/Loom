@@ -1,0 +1,331 @@
+SET UTF-8
+TRY kmz
+COMPOUNDMIN 1
+COMPOUNDFLAG c
+CHECKCOMPOUNDREP
+REP 80
+REP k 0k
+REP k 1k
+REP k 2k
+REP k 3k
+REP k 4k
+REP k 5k
+REP k 6k
+REP k 7k
+REP k 8k
+REP k 9k
+REP k 10k
+REP k 11k
+REP k 12k
+REP k 13k
+REP k 14k
+REP k 15k
+REP k 16k
+REP k 17k
+REP k 18k
+REP k 19k
+REP k 20k
+REP k 21k
+REP k 22k
+REP k 23k
+REP k 24k
+REP k 25k
+REP k 26k
+REP k 27k
+REP k 28k
+REP k 29k
+REP k 30k
+REP k 31k
+REP k 32k
+REP k 33k
+REP k 34k
+REP k 35k
+REP k 36k
+REP k 37k
+REP k 38k
+REP k 39k
+REP k 40k
+REP k 41k
+REP k 42k
+REP k 43k
+REP k 44k
+REP k 45k
+REP k 46k
+REP k 47k
+REP k 48k
+REP k 49k
+REP k 50k
+REP k 51k
+REP k 52k
+REP k 53k
+REP k 54k
+REP k 55k
+REP k 56k
+REP k 57k
+REP k 58k
+REP k 59k
+REP k 60k
+REP k 61k
+REP k 62k
+REP k 63k
+REP k 64k
+REP k 65k
+REP k 66k
+REP k 67k
+REP k 68k
+REP k 69k
+REP k 70k
+REP k 71k
+REP k 72k
+REP k 73k
+REP k 74k
+REP k 75k
+REP k 76k
+REP k 77k
+REP k 78k
+REP k 79k
+COMPOUNDRULE 2
+COMPOUNDRULE k*m*k*m*k*m*z
+COMPOUNDRULE m*k*m*k*z
+SFX A Y 120
+SFX A 0 k/AB [k0]
+SFX A 0 k/AB [k1]
+SFX A 0 k/AB [k2]
+SFX A 0 k/AB [k3]
+SFX A 0 k/AB [k4]
+SFX A 0 k/AB [k5]
+SFX A 0 k/AB [k6]
+SFX A 0 k/AB [k7]
+SFX A 0 k/AB [k8]
+SFX A 0 k/AB [k9]
+SFX A 0 k/AB [k10]
+SFX A 0 k/AB [k11]
+SFX A 0 k/AB [k12]
+SFX A 0 k/AB [k13]
+SFX A 0 k/AB [k14]
+SFX A 0 k/AB [k15]
+SFX A 0 k/AB [k16]
+SFX A 0 k/AB [k17]
+SFX A 0 k/AB [k18]
+SFX A 0 k/AB [k19]
+SFX A 0 k/AB [k20]
+SFX A 0 k/AB [k21]
+SFX A 0 k/AB [k22]
+SFX A 0 k/AB [k23]
+SFX A 0 k/AB [k24]
+SFX A 0 k/AB [k25]
+SFX A 0 k/AB [k26]
+SFX A 0 k/AB [k27]
+SFX A 0 k/AB [k28]
+SFX A 0 k/AB [k29]
+SFX A 0 k/AB [k30]
+SFX A 0 k/AB [k31]
+SFX A 0 k/AB [k32]
+SFX A 0 k/AB [k33]
+SFX A 0 k/AB [k34]
+SFX A 0 k/AB [k35]
+SFX A 0 k/AB [k36]
+SFX A 0 k/AB [k37]
+SFX A 0 k/AB [k38]
+SFX A 0 k/AB [k39]
+SFX A 0 k/AB [k40]
+SFX A 0 k/AB [k41]
+SFX A 0 k/AB [k42]
+SFX A 0 k/AB [k43]
+SFX A 0 k/AB [k44]
+SFX A 0 k/AB [k45]
+SFX A 0 k/AB [k46]
+SFX A 0 k/AB [k47]
+SFX A 0 k/AB [k48]
+SFX A 0 k/AB [k49]
+SFX A 0 k/AB [k50]
+SFX A 0 k/AB [k51]
+SFX A 0 k/AB [k52]
+SFX A 0 k/AB [k53]
+SFX A 0 k/AB [k54]
+SFX A 0 k/AB [k55]
+SFX A 0 k/AB [k56]
+SFX A 0 k/AB [k57]
+SFX A 0 k/AB [k58]
+SFX A 0 k/AB [k59]
+SFX A 0 k/AB [k60]
+SFX A 0 k/AB [k61]
+SFX A 0 k/AB [k62]
+SFX A 0 k/AB [k63]
+SFX A 0 k/AB [k64]
+SFX A 0 k/AB [k65]
+SFX A 0 k/AB [k66]
+SFX A 0 k/AB [k67]
+SFX A 0 k/AB [k68]
+SFX A 0 k/AB [k69]
+SFX A 0 k/AB [k70]
+SFX A 0 k/AB [k71]
+SFX A 0 k/AB [k72]
+SFX A 0 k/AB [k73]
+SFX A 0 k/AB [k74]
+SFX A 0 k/AB [k75]
+SFX A 0 k/AB [k76]
+SFX A 0 k/AB [k77]
+SFX A 0 k/AB [k78]
+SFX A 0 k/AB [k79]
+SFX A 0 k/AB [k80]
+SFX A 0 k/AB [k81]
+SFX A 0 k/AB [k82]
+SFX A 0 k/AB [k83]
+SFX A 0 k/AB [k84]
+SFX A 0 k/AB [k85]
+SFX A 0 k/AB [k86]
+SFX A 0 k/AB [k87]
+SFX A 0 k/AB [k88]
+SFX A 0 k/AB [k89]
+SFX A 0 k/AB [k90]
+SFX A 0 k/AB [k91]
+SFX A 0 k/AB [k92]
+SFX A 0 k/AB [k93]
+SFX A 0 k/AB [k94]
+SFX A 0 k/AB [k95]
+SFX A 0 k/AB [k96]
+SFX A 0 k/AB [k97]
+SFX A 0 k/AB [k98]
+SFX A 0 k/AB [k99]
+SFX A 0 k/AB [k100]
+SFX A 0 k/AB [k101]
+SFX A 0 k/AB [k102]
+SFX A 0 k/AB [k103]
+SFX A 0 k/AB [k104]
+SFX A 0 k/AB [k105]
+SFX A 0 k/AB [k106]
+SFX A 0 k/AB [k107]
+SFX A 0 k/AB [k108]
+SFX A 0 k/AB [k109]
+SFX A 0 k/AB [k110]
+SFX A 0 k/AB [k111]
+SFX A 0 k/AB [k112]
+SFX A 0 k/AB [k113]
+SFX A 0 k/AB [k114]
+SFX A 0 k/AB [k115]
+SFX A 0 k/AB [k116]
+SFX A 0 k/AB [k117]
+SFX A 0 k/AB [k118]
+SFX A 0 k/AB [k119]
+SFX B Y 120
+SFX B 0 k/BA [k0]
+SFX B 0 k/BA [k1]
+SFX B 0 k/BA [k2]
+SFX B 0 k/BA [k3]
+SFX B 0 k/BA [k4]
+SFX B 0 k/BA [k5]
+SFX B 0 k/BA [k6]
+SFX B 0 k/BA [k7]
+SFX B 0 k/BA [k8]
+SFX B 0 k/BA [k9]
+SFX B 0 k/BA [k10]
+SFX B 0 k/BA [k11]
+SFX B 0 k/BA [k12]
+SFX B 0 k/BA [k13]
+SFX B 0 k/BA [k14]
+SFX B 0 k/BA [k15]
+SFX B 0 k/BA [k16]
+SFX B 0 k/BA [k17]
+SFX B 0 k/BA [k18]
+SFX B 0 k/BA [k19]
+SFX B 0 k/BA [k20]
+SFX B 0 k/BA [k21]
+SFX B 0 k/BA [k22]
+SFX B 0 k/BA [k23]
+SFX B 0 k/BA [k24]
+SFX B 0 k/BA [k25]
+SFX B 0 k/BA [k26]
+SFX B 0 k/BA [k27]
+SFX B 0 k/BA [k28]
+SFX B 0 k/BA [k29]
+SFX B 0 k/BA [k30]
+SFX B 0 k/BA [k31]
+SFX B 0 k/BA [k32]
+SFX B 0 k/BA [k33]
+SFX B 0 k/BA [k34]
+SFX B 0 k/BA [k35]
+SFX B 0 k/BA [k36]
+SFX B 0 k/BA [k37]
+SFX B 0 k/BA [k38]
+SFX B 0 k/BA [k39]
+SFX B 0 k/BA [k40]
+SFX B 0 k/BA [k41]
+SFX B 0 k/BA [k42]
+SFX B 0 k/BA [k43]
+SFX B 0 k/BA [k44]
+SFX B 0 k/BA [k45]
+SFX B 0 k/BA [k46]
+SFX B 0 k/BA [k47]
+SFX B 0 k/BA [k48]
+SFX B 0 k/BA [k49]
+SFX B 0 k/BA [k50]
+SFX B 0 k/BA [k51]
+SFX B 0 k/BA [k52]
+SFX B 0 k/BA [k53]
+SFX B 0 k/BA [k54]
+SFX B 0 k/BA [k55]
+SFX B 0 k/BA [k56]
+SFX B 0 k/BA [k57]
+SFX B 0 k/BA [k58]
+SFX B 0 k/BA [k59]
+SFX B 0 k/BA [k60]
+SFX B 0 k/BA [k61]
+SFX B 0 k/BA [k62]
+SFX B 0 k/BA [k63]
+SFX B 0 k/BA [k64]
+SFX B 0 k/BA [k65]
+SFX B 0 k/BA [k66]
+SFX B 0 k/BA [k67]
+SFX B 0 k/BA [k68]
+SFX B 0 k/BA [k69]
+SFX B 0 k/BA [k70]
+SFX B 0 k/BA [k71]
+SFX B 0 k/BA [k72]
+SFX B 0 k/BA [k73]
+SFX B 0 k/BA [k74]
+SFX B 0 k/BA [k75]
+SFX B 0 k/BA [k76]
+SFX B 0 k/BA [k77]
+SFX B 0 k/BA [k78]
+SFX B 0 k/BA [k79]
+SFX B 0 k/BA [k80]
+SFX B 0 k/BA [k81]
+SFX B 0 k/BA [k82]
+SFX B 0 k/BA [k83]
+SFX B 0 k/BA [k84]
+SFX B 0 k/BA [k85]
+SFX B 0 k/BA [k86]
+SFX B 0 k/BA [k87]
+SFX B 0 k/BA [k88]
+SFX B 0 k/BA [k89]
+SFX B 0 k/BA [k90]
+SFX B 0 k/BA [k91]
+SFX B 0 k/BA [k92]
+SFX B 0 k/BA [k93]
+SFX B 0 k/BA [k94]
+SFX B 0 k/BA [k95]
+SFX B 0 k/BA [k96]
+SFX B 0 k/BA [k97]
+SFX B 0 k/BA [k98]
+SFX B 0 k/BA [k99]
+SFX B 0 k/BA [k100]
+SFX B 0 k/BA [k101]
+SFX B 0 k/BA [k102]
+SFX B 0 k/BA [k103]
+SFX B 0 k/BA [k104]
+SFX B 0 k/BA [k105]
+SFX B 0 k/BA [k106]
+SFX B 0 k/BA [k107]
+SFX B 0 k/BA [k108]
+SFX B 0 k/BA [k109]
+SFX B 0 k/BA [k110]
+SFX B 0 k/BA [k111]
+SFX B 0 k/BA [k112]
+SFX B 0 k/BA [k113]
+SFX B 0 k/BA [k114]
+SFX B 0 k/BA [k115]
+SFX B 0 k/BA [k116]
+SFX B 0 k/BA [k117]
+SFX B 0 k/BA [k118]
+SFX B 0 k/BA [k119]
