@@ -34,7 +34,7 @@ pub struct IconMark {
 #[derive(Default)]
 struct Outline {
     verbs: Vec<u8>,
-    points: Vec<f32>,
+    points: Vec<f64>,
     parts: Vec<(TableRange, TableRange)>,
 }
 
@@ -54,8 +54,7 @@ impl Outline {
 
     fn put<const COUNT: usize>(&mut self, verb: u8, points: [[f64; 2]; COUNT]) {
         self.verbs.push(verb);
-        self.points
-            .extend(points.as_flattened().iter().map(|&v| v as f32));
+        self.points.extend(points.as_flattened());
     }
 
     fn magnifier() -> Self {
@@ -200,7 +199,11 @@ impl IconMark {
 
     pub fn draw<R>(self, paint: impl FnOnce(DisplayList<'_>) -> R) -> R {
         let outline = self.icon.outline();
-        let fit = self.frame.width / self.icon.side();
+        let (Frame { x, y, .. }, fit) = (self.frame, self.frame.width / self.icon.side());
+        let points = outline.points.chunks_exact(2);
+        let placed: Vec<_> = points
+            .flat_map(|point| [(point[0] * fit + x) as f32, (point[1] * fit + y) as f32])
+            .collect();
         let style = match self.icon {
             SearchIcon::Magnifier => PathStyle::Stroke {
                 width: (LINE_WIDTH * fit) as f32,
@@ -214,13 +217,7 @@ impl IconMark {
         let path = |&(verbs, coordinates): &(TableRange, TableRange)| Path {
             verbs,
             coordinates,
-            transform: Affine {
-                a: fit,
-                d: fit,
-                tx: self.frame.x,
-                ty: self.frame.y,
-                ..Affine::IDENTITY
-            },
+            transform: Affine::IDENTITY,
             style,
             color: self.color,
             gradient: None,
@@ -230,7 +227,7 @@ impl IconMark {
             commands: &[Command::Path(0), Command::Path(1)][..paths.len()],
             paths: &paths,
             verbs: &outline.verbs,
-            coordinates: &outline.points,
+            coordinates: &placed,
             ..Default::default()
         })
     }
@@ -311,6 +308,33 @@ mod tests {
                 path.style,
                 PathStyle::Stroke { width: 3., cap: 1, join: 1, .. }
             ));
+        }
+    }
+
+    #[test]
+    fn points_are_rounded_once_after_they_are_placed() {
+        for step in 0..32 {
+            let frame = Frame {
+                x: step as f64 * 3.7,
+                y: step as f64 * 0.9,
+                width: 13.,
+                height: 13.,
+            };
+            let mark = IconMark {
+                icon: SearchIcon::Magnifier,
+                frame,
+                color: 0x112233ff,
+            };
+            mark.draw(|list| {
+                let circle = list.paths[0].coordinates.slice(list.coordinates).unwrap();
+                let ends = circle[2..].chunks_exact(6).map(|cubic| [cubic[4], cubic[5]]);
+                assert_eq!(ends.len(), 8);
+                for (i, end) in ends.enumerate() {
+                    let angle = i as f64 * FRAC_PI_4 + FRAC_PI_4;
+                    let place = |turn: f64, at: f64| ((8.5 + turn * 4.5) * (13. / 20.) + at) as f32;
+                    assert_eq!(end, [place(angle.cos(), frame.x), place(angle.sin(), frame.y)]);
+                }
+            });
         }
     }
 }
