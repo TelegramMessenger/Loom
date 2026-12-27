@@ -62,6 +62,8 @@ pub struct ControlPage {
     has_text_actions: bool,
     read: Option<(u64, [u64; 3])>,
     scrolls: Vec<Scrolled>,
+    lists: Vec<u32>,
+    pins: Vec<(u32, u32)>,
     paths: Vec<Ridden>,
     pub(crate) reduces_motion: bool,
     pub(crate) row_dirty: bool,
@@ -346,11 +348,13 @@ fn read_properties(
 impl ControlPage {
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
         page.follow_page();
+        self.unpin();
         if (self.keeps(session, page) || self.is_untouched(session, page))
             && self.follow_scrolls(&page.layout.tree)
         {
             self.follow_paths(page);
             self.follow_values(session)?;
+            self.pin_headers(page)?;
             self.revision = session.revision();
             self.read = Some((self.revision, page.shape()));
             self.ready = true;
@@ -376,6 +380,7 @@ impl ControlPage {
         self.z.clear();
         self.rows.clear();
         self.scrolls.clear();
+        self.lists.clear();
         let tree = &page.layout.tree;
         if page.element(instances.len()).is_some() || page.element(0) != Some(page.root()) {
             return Err(Error::InvalidReference);
@@ -409,6 +414,9 @@ impl ControlPage {
                 transparent: n.kind.transparent(),
                 ..Default::default()
             };
+            if tree.is_lazy(e) {
+                self.lists.push(e);
+            }
             let mut focus = FocusNode::default();
             let mut target = Target {
                 identity: item.identity,
@@ -419,7 +427,7 @@ impl ControlPage {
                     Element::List | Element::HList | Element::Scroll | Element::HScroll
                 ),
                 is_media: n.kind == Element::Media,
-                is_color_picker: n.kind == Element::ColorPicker,
+                is_picker: matches!(n.kind, Element::ColorPicker | Element::TimePicker),
                 is_cursor_field: matches!(
                     n.kind,
                     Element::TextField | Element::SearchField | Element::TokenField | Element::KeyEntry
@@ -472,6 +480,8 @@ impl ControlPage {
                 &mut self.cursors,
                 &mut self.tooltips,
             )?);
+            target.is_shut_field = target.control.disabled
+                && matches!(n.kind, Element::TextField | Element::SearchField | Element::TokenField);
             target.takes_text = n.kind == Element::Text && !target.control.disabled
                 || occluder.map_or(Ok(false), |id| super::links::is_named(session.values(), props, id))?;
             target.is_text = n.kind == Element::Text;
@@ -630,9 +640,40 @@ impl ControlPage {
             root.hover_questions = Some(hover_questions);
         }
         self.has_text_actions = has_text_actions;
+        self.pin_headers(page)?;
         self.read = Some((session.revision(), page.shape()));
         self.ready = true;
         Ok(())
+    }
+
+    fn pin_headers(&mut self, page: &PageLayout) -> Result<()> {
+        for at in 0..self.lists.len() {
+            let list = self.lists[at];
+            let Some((views, shift)) = page.pinned_views(list) else { continue };
+            for view in views {
+                let (mut child, mut shift) = (view, Some(shift));
+                while child != list {
+                    self.pin(self.by_element[child as usize], shift.take())?;
+                    child = page.layout.tree.n(child).parent;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn unpin(&mut self) {
+        while let Some((parent, index)) = self.pins.pop() {
+            let node = &mut self.nodes[parent as usize];
+            node.pinned_children = match node.pinned_children {
+                TableRange { count: 1, .. } => TableRange::default(),
+                TableRange { start, count } => TableRange { start: start + 1, count: count - 1 },
+            };
+            node.children.count += 1;
+            let start = node.children.start as usize;
+            let edges = &mut self.edges[start + index as usize..start + node.children.count as usize];
+            edges[edges.len() - 1].pinned_shift = None;
+            edges.rotate_right(1);
+        }
     }
 
     pub(crate) fn keeps(&self, session: &Session<'_>, page: &PageLayout) -> bool {
@@ -821,25 +862,25 @@ impl ControlPage {
         if !self.ready || !shift.is_finite() {
             return Err(Error::InvalidReference);
         }
-        let parent = self
-            .nodes
-            .get(row as usize)
-            .and_then(|n| n.parent)
-            .ok_or(Error::InvalidReference)?;
+        self.pin(row, Some(shift))
+    }
+
+    fn pin(&mut self, child: u32, shift: Option<f64>) -> Result<()> {
+        let parent = self.nodes.get(child as usize).and_then(|n| n.parent).ok_or(Error::InvalidReference)?;
         let node = &mut self.nodes[parent as usize];
+        if node.pinned_children.slice(&self.edges).is_some_and(|edges| edges.iter().any(|e| e.child == child)) {
+            return Ok(());
+        }
         let start = node.children.start as usize;
         let end = start + node.children.count as usize;
         let edges = &mut self.edges[start..end];
-        let index = edges
-            .iter()
-            .position(|e| e.child == row)
-            .ok_or(Error::InvalidReference)?;
-        edges[index].pinned_shift = Some(shift);
+        let index = edges.iter().position(|e| e.child == child).ok_or(Error::InvalidReference)?;
+        edges[index].pinned_shift = shift;
         edges[index..].rotate_left(1);
         node.children.count -= 1;
         node.pinned_children.start = (end - 1) as u32;
         node.pinned_children.count += 1;
-        self.read = None;
+        self.pins.push((parent, index as u32));
         Ok(())
     }
 
@@ -1135,6 +1176,40 @@ impl ControlPage {
             child = parent;
         }
         Some(frame)
+    }
+
+    pub(crate) fn spoken_frame(
+        &self,
+        instance: u32,
+        identity: crate::identity::InstanceId,
+        slide: (u32, f64),
+        viewport: crate::model::Frame,
+        clipped: bool,
+    ) -> Option<crate::model::Frame> {
+        let index = if self.targets.get(instance as usize).is_some_and(|t| t.identity == identity) {
+            instance
+        } else {
+            self.targets.iter().position(|t| t.identity == identity)? as u32
+        };
+        let mut frame = self.drawn_frame(index)?;
+        let mut visible = frame;
+        let mut parent = self.nodes.get(index as usize)?.parent;
+        while let Some(id) = parent {
+            let node = self.nodes.get(id as usize)?;
+            if node.hidden || node.invisible {
+                return None;
+            }
+            if id == slide.0 {
+                frame.y -= slide.1;
+                visible.y -= slide.1;
+            }
+            if node.scroll_offset.is_some() || node.clips && !node.transparent {
+                visible = super::popover::clipped_anchor(visible, self.drawn_frame(id)?)?;
+            }
+            parent = node.parent;
+        }
+        visible = super::popover::clipped_anchor(visible, viewport)?;
+        Some(if clipped { visible } else { frame })
     }
 
     pub fn answers(&self, instance: u32) -> bool {

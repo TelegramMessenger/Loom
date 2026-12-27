@@ -22,7 +22,7 @@ extension LoomLayerScrollMotion {
     }
 
     func blendPacedStep(_ e: Element, from before: CGFloat, by dy: CGFloat?) {
-        guard let view, !view.rustDeferredLayout, let clock = view.frameClock, let layer = e.renderObject as? ScrollLayer,
+        guard let view, !view.rustScrollSurface, let clock = view.frameClock, let layer = e.renderObject as? ScrollLayer,
               LoomScrollGlideTimingPlan.shouldBlendPacedStep(
                 glideOwned: glide.owned, rateDivisor: clock.rateDivisor, framePeriod: clock.framePeriod,
                 hasGlideTrack: layer.glideTrack != nil, overscrollY: e.overscrollY) else { return }
@@ -36,15 +36,14 @@ extension LoomLayerScrollMotion {
 
     func glideFrames(at t: TimeInterval) -> LoomGlideFrames {
         if glide.now != nil { return LoomGlideFrames(phase: t, period: LoomGlidePlan.replayFramePeriod) }
-        let rate = view?.screenRate ?? LoomView.mainScreenRate
-        let period = 1 / Double(max(1, rate))
+        let rate = view?.screenRate ?? LoomView.mainScreenRate, period = loomRustControls ? loom_glide_period(Double(rate)) : 1 / Double(max(1, rate))
         guard let clock = view?.frameClock, clock.frameTarget > 0 else { return LoomGlideFrames(phase: t, period: period) }
         return LoomGlideFrames(phase: clock.frameTarget, period: period)
     }
 
     func tickGlide() -> Bool {
         guard glide.owned else { return false }
-        let deferred = view?.rustDeferredLayout == true
+        let deferred = view?.rustScrollSurface == true
         let layer = deferred && !glide.issued ? nil : glide.element?.renderObject as? ScrollLayer
         guard let e = glide.element, e.rendered, deferred || layer != nil else {
             LoomGlideTrace.log("stop reason=element-gone")
@@ -59,26 +58,20 @@ extension LoomLayerScrollMotion {
             return false
         }
         let maxY = e.maxScrollOffset
-        let moved = e.scrollOffset.y - glide.lastModel
-        rebaseGlide(e, layer, by: moved)
+        rebaseGlide(e, layer)
         if glide.releaseAfterImpact {
             stopGlide(touching: false, reason: "edge-moved-during-impact")
             return true
         }
         if let until = glide.projectedUntil, layer?.glideTrack != nil,
            LoomScrollGlideTimingPlan.shouldRefreshLookahead(now: t, projectionInterval: LoomLayerScrolling.projectionInterval, reachFraction: glide.reachFraction, projectedUntil: until) {
-            glide.issued = false
-            glide.reason = "lookahead"
+            (glide.issued, glide.reason) = (false, "lookahead")
         }
         if glide.reachFraction < 1, layer?.glideTrack != nil {
             glide.reachFraction = min(1, glide.reachFraction + LoomLayerScrolling.glideRampStep)
-            glide.issued = false
-            glide.reason = "ramp"
+            (glide.issued, glide.reason) = (false, "ramp")
         }
-        guard let plan = glide.plan else {
-            finishGlideStream()
-            return false
-        }
+        guard let plan = glide.plan else { finishGlideStream(); return false }
         lastInput = LoomHostClock.now
         let tick = plan.tick(at: t, current: e.scrollOffset.y, limit: maxY, prepare: !glide.based)
         if tick?.done ?? (t >= plan.finish) {
@@ -109,8 +102,7 @@ extension LoomLayerScrollMotion {
             layer.syncIndicatorGlide()
         }
         if LoomGlideTrace.enabled, let view, let layer {
-            let o = view.glideShown(e)
-            let readAt = LoomHostClock.now
+            let o = view.glideShown(e), readAt = LoomHostClock.now
             let frameOffset = layer.glideTrack.map {
                 $0.offset(at: layer.content.convertTime(t, from: nil)) + $0.position - layer.content.position.y
             } ?? o.model
@@ -123,25 +115,21 @@ extension LoomLayerScrollMotion {
         let horizon = time + LoomLayerScrolling.projectionInterval * glide.reachFraction
         glide.projectedUntil = glide.projectsLazyRows && plan.finish > horizon && abs(plan.offset(at: horizon) - plan.rest) > 0.5 ? horizon : nil
         let join = min(max(time, plan.anchorTime), glide.projectedUntil ?? plan.finish)
-        let old = layer.glideTrack
-        let start = old == nil ? time : max(time, join)
+        let old = layer.glideTrack, start = old == nil ? time : max(time, join)
         let sampled = plan.samples(from: start, until: glide.projectedUntil)
-        var times = sampled.times.map { layer.content.convertTime($0, from: nil) }
-        var offsets = sampled.offsets
+        var times = sampled.times.map { layer.content.convertTime($0, from: nil) }, offsets = sampled.offsets
         if let old, start > time, let end = times.first {
             let begin = layer.content.convertTime(time, from: nil)
             let prefix = [begin] + old.times.filter { $0 > begin && $0 < end }
             times = prefix + times
             offsets = prefix.map { old.offset(at: $0) + old.position - layer.content.position.y } + offsets
         }
-        glide.base = e.scrollOffset.y - layer.glideLead
-        glide.based = true
+        (glide.base, glide.based) = (e.scrollOffset.y - layer.glideLead, true)
         layer.issueGlide(LoomGlideTrack(times: times, offsets: offsets, position: layer.content.position.y), screenRate: view?.screenRate ?? 60)
         if LoomGlideTrace.enabled, let view {
             LoomGlideTrace.log("issue reason=\(glide.reason) oldEnd=\(glide.issuedEnd.map { LoomGlideTrace.f($0) } ?? "-") newEnd=\(LoomGlideTrace.f(plan.rest)) shown=\(LoomGlideTrace.f(view.glideShown(e).shown)) model=\(LoomGlideTrace.f(e.scrollOffset.y)) position=\(LoomGlideTrace.f(layer.content.position.y)) samples=\(times.count) span=\(String(format: "%.3f", (times.last ?? 0) - (times.first ?? 0)))")
         }
-        glide.issued = true
-        glide.issuedEnd = plan.rest
+        (glide.issued, glide.issuedEnd) = (true, plan.rest)
         glide.noteIssue()
     }
 
@@ -165,12 +153,10 @@ extension LoomLayerScrollMotion {
 
     func rebaseGlide(_ e: Element, _ layer: ScrollLayer?, by delta: CGFloat? = nil) {
         guard glide.owned, glide.element === e, !glide.settingModel else { return }
-        let moved = delta ?? (e.scrollOffset.y - glide.lastModel)
-        let maxY = e.maxScrollOffset
+        let moved = delta ?? (loomRustControls ? loom_glide_shift(e.scrollPosition, glide.lastModel) : e.scrollOffset.y - glide.lastModel), maxY = e.maxScrollOffset
         guard LoomScrollGlideTimingPlan.needsRebase(delta: moved, maxY: maxY, lastMaxY: glide.lastMaxY) else { return }
         glide.base += moved
-        glide.lastModel = e.scrollOffset.y
-        glide.lastMaxY = maxY
+        (glide.lastModel, glide.lastMaxY) = (e.scrollPosition, maxY)
         glide.noteShift(moved)
         guard let plan = glide.plan else { return }
         let shifted = plan.translated(by: moved, maxY: maxY)
@@ -183,19 +169,13 @@ extension LoomLayerScrollMotion {
                 oldBounceTime: plan.bounceTime, newBounceTime: shifted.bounceTime, oldRest: plan.rest,
                 newRest: shifted.rest, moved: moved, isBouncing: plan.isBouncing(at: now),
                 projectsLazyRows: glide.projectsLazyRows) {
-            case .releaseAfterImpact:
-                glide.releaseAfterImpact = true
+            case .releaseAfterImpact: glide.releaseAfterImpact = true
             case .reissueAtEdge:
                 glide.reason = "edge"
                 issueGlide(shifted, on: e, layer, at: now)
-            case .invalidateEdge:
-                glide.reason = "edge"
-                glide.issued = false
-            case .invalidateRebase:
-                glide.reason = "rebase"
-                glide.issued = false
-            case .none:
-                break
+            case .invalidateEdge: (glide.reason, glide.issued) = ("edge", false)
+            case .invalidateRebase: (glide.reason, glide.issued) = ("rebase", false)
+            case .none: break
             }
         }
     }
@@ -206,13 +186,13 @@ extension LoomLayerScrollMotion {
             if tick?.position ?? (prepare || e.scrollOffset.y != y || e.overscrollY != 0) {
                 e.scrollOffset.y = y
                 place(e, y, force: true)
-                inner = e.scrollOffset.y - y
+                inner = loomRustControls ? loom_glide_shift(e.scrollPosition, y) : e.scrollOffset.y - y
             }
         } else {
             place(e, y)
         }
         movedUnderPointer = e
-        if view?.rustDeferredLayout != true { (e.renderObject as? ScrollLayer)?.flashIndicator() }
+        if view?.rustScrollSurface != true { (e.renderObject as? ScrollLayer)?.flashIndicator() }
         return inner
     }
 
@@ -223,11 +203,10 @@ extension LoomLayerScrollMotion {
             LoomGlideTrace.log("stop reason=\(reason()) touching=\(touching) at=\(LoomGlideTrace.f(glide.plan?.offset(at: glideTime) ?? e.scrollOffset.y)) model=\(LoomGlideTrace.f(o.model)) shown=\(LoomGlideTrace.f(o.shown))")
         }
         let element = glide.element, previous = glide.lastModel
-        let layer = view?.rustDeferredLayout == true && !glide.issued ? nil : element?.renderObject as? ScrollLayer
+        let layer = view?.rustScrollSurface == true && !glide.issued ? nil : element?.renderObject as? ScrollLayer
         glide.release()
-        guard let e = element, e.rendered, layer != nil || view?.rustDeferredLayout == true else { return }
-        let s = state(e)
-        let now = sampleTime ?? glide.now?() ?? LoomHostClock.now
+        guard let e = element, e.rendered, layer != nil || view?.rustScrollSurface == true else { return }
+        let s = state(e), now = sampleTime ?? glide.now?() ?? LoomHostClock.now
         let y = layer.flatMap { layer in layer.glideTrack.map { $0.offset(at: layer.content.convertTime(now, from: nil)) + (e.scrollOffset.y - previous) } } ?? e.scrollOffset.y
         let maxY = e.maxScrollOffset
         LoomFrameCommit.frame(bracket: true) {
@@ -243,10 +222,7 @@ extension LoomLayerScrollMotion {
 
     private func finishGlideStream() {
         LoomGlideTrace.log("stream.end model=\(glide.element.map { LoomGlideTrace.f($0.scrollOffset.y) } ?? "-")")
-        guard let e = glide.element else {
-            glide.release()
-            return
-        }
+        guard let e = glide.element else { glide.release(); return }
         let s = state(e)
         glide.release()
         latched = nil

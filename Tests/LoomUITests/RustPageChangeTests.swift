@@ -69,6 +69,11 @@ final class RustPageChangeTests: XCTestCase {
             let (view, _) = try makeHostedView("Rect().id(\"trial\")", state: [:], size: CGSize(width: 80, height: 60))
             XCTAssertEqual(view.rustPage?.isLive, true)
             XCTAssertEqual(view.renderPasses, 0)
+            let (label, _) = try makeHostedView("Text(\"hello\")", state: [:], size: view.bounds.size)
+            XCTAssertEqual(label.rustPage?.isLive, true)
+            XCTAssertEqual(label.layoutMeasures, 0)
+            label.wakeSwiftLayout()
+            XCTAssertGreaterThan(label.layoutMeasures, 0)
             XCTAssertNotNil(view.element(id: "trial")); XCTAssertTrue(view.rustDeferredLayout)
             view.wakeSwiftLayout()
             XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains("\t\(#function)\tlayout."))
@@ -110,6 +115,23 @@ final class RustPageChangeTests: XCTestCase {
                 XCTAssertEqual(view.tooltipRegions.map(\.rect.minY), [0, 40, 80])
                 XCTAssertTrue(view.rustDeferredLayout)
             }
+        }
+    }
+
+    func testDropOnScrolledRustRowLeavesSwiftRowsAsleep() throws {
+        try withRustUI {
+            let (view, window) = try makeHostedView(Self.fixture("rust-page-drop-rows"), state: [:], size: CGSize(width: 200, height: 120))
+            view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 200, animated: false)
+            flush(view)
+            XCTAssertTrue(view.registeredDraggedTypes.contains(.fileURL))
+            let drag = ShieldDraggingInfo(files: ["/tmp/row.txt"], location: view.convert(CGPoint(x: 45, y: 20), to: nil), window: window)
+            XCTAssertEqual(view.draggingEntered(drag), .copy)
+            XCTAssertEqual(view.runtime.value(of: "over"), .int(5))
+            XCTAssertTrue(view.performDragOperation(drag))
+            XCTAssertEqual(view.runtime.value(of: "dropped"), .list([.int(5), .string("/tmp/row.txt")]))
+            XCTAssertEqual(view.runtime.value(of: "over"), .int(-1))
+            XCTAssertTrue(view.rustDeferredLayout)
+            XCTAssertEqual(realizedCount(in: view), 0)
         }
     }
 
@@ -643,6 +665,16 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertTrue(art.sublayers?.first === picture, "\(step): the layer of the host is empty")
             let above = Array(sequence(first: picture as CALayer, next: \.superlayer))
             XCTAssertEqual(above.contains { $0 === view.layer } && above.allSatisfy { $0.opacity > 0 && !$0.isHidden }, shown, step)
+        }
+    }
+
+    func testHostedMediaDoesNotRequestSwiftDrawing() throws {
+        try withTrialLog { url in
+            try withHostedPicture { view, check in
+                XCTAssertEqual(view.rustPage?.isLive, true)
+                check(true, "opened")
+                XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("\tdraw.piece.media"))
+            }
         }
     }
 
