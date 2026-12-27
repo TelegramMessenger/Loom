@@ -1,9 +1,4 @@
-use crate::{
-    BAND, Frame, Instance, Matrix, Scene,
-    geometry::Edge,
-    lane::{X, average},
-    math::transform,
-};
+use crate::{BAND, Frame, Instance, Matrix, Scene, geometry::Edge, math::transform};
 use std::ops::Range;
 
 type Basis = [[f64; 4]; 4];
@@ -12,6 +7,10 @@ const MAX_COORDINATE: f32 = 4096.;
 const DEPTH_MARGIN: f64 = 0.0001;
 const AXIS_MARGIN: f64 = 0.0002;
 const EDGE_SLOTS: usize = 2048;
+const STAMP_SHIFT: u32 = 14;
+const STAMP_STEP: u32 = 1 << STAMP_SHIFT;
+const SLOT_INDEX_MASK: u32 = STAMP_STEP - 1;
+const X64: [f64; 4] = [0.375, 0.875, 0.125, 0.625];
 
 fn inverse_basis(view: Matrix) -> Option<Basis> {
     let mut a = view.map(|col| col.map(f64::from));
@@ -51,7 +50,8 @@ pub(crate) struct Layers {
     exceptions: Vec<Exception>,
     points: Vec<Point>,
     pending: Vec<[u32; 2]>,
-    slots: Vec<u32>,
+    slots: Option<Box<[u32; EDGE_SLOTS]>>,
+    stamp: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -131,7 +131,7 @@ impl Layers {
             + self.exceptions.capacity() * size_of::<Exception>()
             + self.points.capacity() * size_of::<Point>()
             + self.pending.capacity() * 8
-            + self.slots.capacity() * 4
+            + usize::from(self.slots.is_some()) * EDGE_SLOTS * 4
     }
 
     pub fn clear(&mut self) {
@@ -163,7 +163,10 @@ impl Layers {
             return false;
         };
         self.basis = b;
-        self.slots.resize(EDGE_SLOTS, 0);
+        if self.slots.is_none() {
+            self.slots = Some(Box::new([0; EDGE_SLOTS]));
+            self.stamp = 0;
+        }
         true
     }
 
@@ -228,12 +231,23 @@ impl Layers {
 
         self.pending.clear();
         self.pending.reserve(obj.mesh.indices().len());
-        self.slots.fill(0);
+        let slots = self.slots.get_or_insert_with(|| Box::new([0; EDGE_SLOTS]));
+        let stamp = self.stamp.wrapping_add(STAMP_STEP);
+        if stamp == 0 {
+            slots.fill(0);
+            self.stamp = STAMP_STEP;
+        } else {
+            self.stamp = stamp;
+        }
+        let stamp = self.stamp;
         let exceptions = self.exceptions.len();
         let edges = self.edges.len();
         let row = |y: f64| ((y * 256.) as i32 + 31).max(0) as usize / 64;
+        let points = &self.points;
+        let pending = &mut self.pending;
+        let shift = u32::BITS - EDGE_SLOTS.trailing_zeros();
         for &[a, b, c] in obj.mesh.indices().as_chunks::<3>().0 {
-            let [p, q, r] = [a, c, b].map(|i| self.points[i as usize]);
+            let [p, q, r] = [a, c, b].map(|i| points[i as usize]);
             let [x, y] = p.xy;
             let [u, v] = q.xy;
             let [s, t] = r.xy;
@@ -261,28 +275,28 @@ impl Layers {
                 continue;
             }
             for [i, j] in [[a, c], [c, b], [b, a]] {
-                let key = (self.points[i as usize].key ^ self.points[j as usize].key)
-                    >> (u32::BITS - EDGE_SLOTS.trailing_zeros());
-                let slot = &mut self.slots[key as usize & (EDGE_SLOTS - 1)];
-                if *slot != 0 {
-                    let link = &mut self.pending[*slot as usize - 1];
+                let key = ((points[i as usize].key ^ points[j as usize].key) >> shift) as usize;
+                let slot = &mut slots[key];
+                let entry = *slot;
+                if (entry & !SLOT_INDEX_MASK) == stamp {
+                    let link = &mut pending[(entry & SLOT_INDEX_MASK) as usize - 1];
                     if *link == [j, i]
-                        || (self.points[link[0] as usize].xy == self.points[j as usize].xy
-                            && self.points[link[1] as usize].xy == self.points[i as usize].xy)
+                        || (points[link[0] as usize].xy == points[j as usize].xy
+                            && points[link[1] as usize].xy == points[i as usize].xy)
                     {
                         *link = [0, 0];
                         *slot = 0;
                         continue;
                     }
                 }
-                self.pending.push([i, j]);
-                *slot = self.pending.len() as u32;
+                pending.push([i, j]);
+                *slot = stamp | (pending.len() as u32);
             }
         }
         if depth_error >= DEPTH_MARGIN {
             return false;
         }
-        for &[i, j] in &self.pending {
+        for &[i, j] in pending.iter() {
             if i == j {
                 continue;
             }
@@ -352,7 +366,7 @@ impl Layers {
 pub(crate) struct Events {
     rows: Vec<Vec<i32>>,
     pair: Vec<[i32; 2]>,
-    colors: Vec<u32>,
+    colors: Vec<[u8; 4]>,
 }
 
 impl Events {
@@ -364,16 +378,42 @@ impl Events {
     }
     pub fn paint(&mut self, frame: &Frame, ids: &[u32], top: usize, pixels: &mut [[u8; 4]]) {
         let width = frame.width;
+        let lines = pixels.len() / width;
         let start = top * 4;
-        let end = start + pixels.len() / width * 4;
+        let end = start + lines * 4;
+        let clear = frame.clear.to_le_bytes();
+        let mut active_lo = end;
+        let mut active_hi = start;
+        for &id in ids {
+            let l = &frame.layers.layers[id as usize];
+            active_lo = active_lo.min(l.rows.start.max(start));
+            active_hi = active_hi.max(l.rows.end.min(end));
+        }
+        if active_lo >= active_hi {
+            pixels.fill(clear);
+            return;
+        }
+        let y_lo = (active_lo - start) / 4;
+        let y_hi = (active_hi - start).div_ceil(4);
+        if y_lo > 0 {
+            pixels[..y_lo * width].fill(clear);
+        }
+        if y_hi < lines {
+            pixels[y_hi * width..].fill(clear);
+        }
+        let s_lo = start + y_lo * 4;
+        let s_hi = start + y_hi * 4;
+        let active_sub = s_hi - s_lo;
         self.rows.resize_with(BAND * 4, Vec::new);
         self.pair.resize(BAND * 4, [-1; 2]);
-        self.colors.resize(width * BAND * 4, frame.clear);
-        self.colors[..pixels.len() * 4].fill(frame.clear);
+        self.colors.resize(width * BAND * 4, clear);
+        let colors = &mut self.colors[..active_sub * width];
+        colors.fill(clear);
+        let width_f = width as u32 as f64;
         let at = |s: usize| s as u32 as f64 * 0.25 + 0.125;
         let whole = |x: f64| {
             let x = if x > 0. { x } else { 0. };
-            let x = if x < width as u32 as f64 { x } else { width as u32 as f64 };
+            let x = if x < width_f { x } else { width_f };
             const ONE: f64 = 4_503_599_627_370_496.;
             let rounded = x + ONE;
             rounded.to_bits() as i32 + i32::from(rounded - ONE < x)
@@ -381,42 +421,44 @@ impl Events {
         for &id in ids {
             let l = &frame.layers.layers[id as usize];
             for edge in &frame.layers.edges[l.edges.clone()] {
-                let first = edge.rows.start.max(start);
-                let last = edge.rows.end.min(end);
+                let first = edge.rows.start.max(s_lo);
+                let last = edge.rows.end.min(s_hi);
                 if first >= last {
                     continue;
                 }
                 let side = edge.right as usize;
-                for (s, pair) in (first..last).zip(&mut self.pair[first - start..last - start]) {
-                    let x = whole(edge.start + edge.slope * at(s) - X[s % 4] as f64);
+                for (s, pair) in (first..last).zip(&mut self.pair[first - s_lo..last - s_lo]) {
+                    let x = whole(edge.start + edge.slope * at(s) - X64[s & 3]);
                     if pair[side] < 0 {
                         pair[side] = x;
                     } else {
-                        self.rows[s - start].push(x * 2 + edge.right);
+                        self.rows[s - s_lo].push(x * 2 + edge.right);
                     }
                 }
             }
             for tri in &frame.layers.exceptions[l.exceptions.clone()] {
-                for s in tri.rows.start.max(start)..tri.rows.end.min(end) {
+                for s in tri.rows.start.max(s_lo)..tri.rows.end.min(s_hi) {
                     let mut left = 0.;
-                    let mut right = width as f64;
+                    let mut right = width_f;
                     for e in tri.edges {
-                        e.clip(at(s), X[s % 4] as f64, &mut left, &mut right);
+                        e.clip(at(s), X64[s & 3], &mut left, &mut right);
                     }
                     let a = whole(left);
                     let b = whole(right);
                     if a < b {
-                        self.rows[s - start].extend([a * 2, b * 2 + 1]);
+                        self.rows[s - s_lo].extend([a * 2, b * 2 + 1]);
                     }
                 }
             }
-            for s in l.rows.start.max(start)..l.rows.end.min(end) {
-                let row = s - start;
+            let color = l.color.to_le_bytes();
+            for s in l.rows.start.max(s_lo)..l.rows.end.min(s_hi) {
+                let row = s - s_lo;
                 let events = &mut self.rows[row];
                 let [a, b] = std::mem::replace(&mut self.pair[row], [-1; 2]);
+                let base = row * width;
                 if events.is_empty() {
                     if a >= 0 && a < b {
-                        self.colors[row * width + a as usize..row * width + b as usize].fill(l.color);
+                        colors[base + a as usize..base + b as usize].fill(color);
                     }
                     continue;
                 }
@@ -436,18 +478,26 @@ impl Events {
                     }
                     level += 1 - 2 * (event & 1);
                     if level == 0 {
-                        self.colors[row * width + first..row * width + x].fill(l.color);
+                        colors[base + first..base + x].fill(color);
                     }
                 }
                 events.clear();
             }
         }
-        for (line, block) in pixels.chunks_exact_mut(width).zip(self.colors.chunks_exact(width * 4)) {
+        for (line, block) in pixels[y_lo * width..y_hi * width]
+            .chunks_exact_mut(width)
+            .zip(colors.chunks_exact(width * 4))
+        {
             let (a, rest) = block.split_at(width);
             let (b, rest) = rest.split_at(width);
             let (c, d) = rest.split_at(width);
-            for ((((pixel, &a), &b), &c), &d) in line.iter_mut().zip(a).zip(b).zip(c).zip(d) {
-                *pixel = average([a, b, c, d]).to_le_bytes();
+            let out = line.as_flattened_mut();
+            let a = a.as_flattened();
+            let b = b.as_flattened();
+            let c = c.as_flattened();
+            let d = d.as_flattened();
+            for ((((dst, &a), &b), &c), &d) in out.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+                *dst = ((u16::from(a) + u16::from(b) + u16::from(c) + u16::from(d) + 2) >> 2) as u8;
             }
         }
     }

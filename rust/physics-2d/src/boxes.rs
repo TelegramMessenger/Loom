@@ -51,18 +51,43 @@ fn vectors(of: impl Fn(usize) -> V2) -> V2W {
 impl Boxes {
     #[inline(always)]
     fn gather<'a>(of: impl Fn(usize) -> &'a Corners) -> Self {
-        let four = [of(0), of(1), of(2), of(3)];
-        let (x, y) = (transpose(four.map(|c| c.x)), transpose(four.map(|c| c.y)));
-        let (nx, ny) = (transpose(four.map(|c| c.nx)), transpose(four.map(|c| c.ny)));
+        let [c0, c1, c2, c3] = [of(0), of(1), of(2), of(3)];
+        let x = transpose([c0.x, c1.x, c2.x, c3.x]);
+        let y = transpose([c0.y, c1.y, c2.y, c3.y]);
+        let nx = transpose([c0.nx, c1.nx, c2.nx, c3.nx]);
+        let ny = transpose([c0.ny, c1.ny, c2.ny, c3.ny]);
         Self {
-            corners: [0, 1, 2, 3].map(|i| V2W { x: x[i], y: y[i] }),
-            normals: [0, 1, 2, 3].map(|i| V2W { x: nx[i], y: ny[i] }),
+            corners: [
+                V2W { x: x[0], y: y[0] },
+                V2W { x: x[1], y: y[1] },
+                V2W { x: x[2], y: y[2] },
+                V2W { x: x[3], y: y[3] },
+            ],
+            normals: [
+                V2W { x: nx[0], y: ny[0] },
+                V2W { x: nx[1], y: ny[1] },
+                V2W { x: nx[2], y: ny[2] },
+                V2W { x: nx[3], y: ny[3] },
+            ],
         }
     }
 
     #[inline(always)]
     fn placed(&self, p: V2W, q: V2W) -> Self {
-        Self { corners: self.corners.map(|v| p + q.rotate(v)), normals: self.normals.map(|n| q.rotate(n)) }
+        Self {
+            corners: [
+                p + q.rotate(self.corners[0]),
+                p + q.rotate(self.corners[1]),
+                p + q.rotate(self.corners[2]),
+                p + q.rotate(self.corners[3]),
+            ],
+            normals: [
+                q.rotate(self.normals[0]),
+                q.rotate(self.normals[1]),
+                q.rotate(self.normals[2]),
+                q.rotate(self.normals[3]),
+            ],
+        }
     }
 
     #[inline(always)]
@@ -95,8 +120,8 @@ impl Boxes {
     #[inline(always)]
     fn facing(&self, normal: V2W) -> Edge {
         let mut best = self.edge(0);
-        let mut least = F4::splat(f32::INFINITY);
-        for i in 0..CORNERS {
+        let mut least = normal.dot(self.normals[0]);
+        for i in 1..CORNERS {
             let along = normal.dot(self.normals[i]);
             let better = M4::above(least, along);
             (best, least) = (Edge::pick(better, self.edge(i), best), better.pick(along, least));
@@ -118,7 +143,12 @@ impl Edge {
 
     #[inline(always)]
     fn second(&self) -> [u32; LANES] {
-        self.first.map(|i| (i + 1) % CORNERS as u32)
+        [
+            (self.first[0] + 1) & 3,
+            (self.first[1] + 1) & 3,
+            (self.first[2] + 1) & 3,
+            (self.first[3] + 1) & 3,
+        ]
     }
 }
 
@@ -127,20 +157,58 @@ fn ids(a: [u32; LANES], b: [u32; LANES]) -> [u32; LANES] {
     [a[0] << 8 | b[0], a[1] << 8 | b[1], a[2] << 8 | b[2], a[3] << 8 | b[3]]
 }
 
-pub(crate) fn collide_boxes(pairs: &[BoxPair; LANES]) -> BoxContacts {
-    let (center_a, center_b) = (vectors(|i| pairs[i][0].1.c), vectors(|i| pairs[i][1].1.c));
-    let (qa, qb) = (vectors(|i| pairs[i][0].1.q), vectors(|i| pairs[i][1].1.q));
-    let pa = center_a - qa.rotate(vectors(|i| pairs[i][0].1.local_center));
-    let pb = center_b - qb.rotate(vectors(|i| pairs[i][1].1.local_center));
+#[repr(C, align(16))]
+struct BoxInputs {
+    center_a: V2W,
+    center_b: V2W,
+    qa: V2W,
+    qb: V2W,
+    local_a: V2W,
+    local_b: V2W,
+    a: Boxes,
+    b: Boxes,
+}
+
+#[inline(never)]
+fn gather_box_inputs(pairs: &[BoxPair; LANES]) -> BoxInputs {
+    BoxInputs {
+        center_a: vectors(|i| pairs[i][0].1.c),
+        center_b: vectors(|i| pairs[i][1].1.c),
+        qa: vectors(|i| pairs[i][0].1.q),
+        qb: vectors(|i| pairs[i][1].1.q),
+        local_a: vectors(|i| pairs[i][0].1.local_center),
+        local_b: vectors(|i| pairs[i][1].1.local_center),
+        a: Boxes::gather(|i| pairs[i][0].0),
+        b: Boxes::gather(|i| pairs[i][1].0),
+    }
+}
+
+#[inline(never)]
+fn collide_boxes_wide(inputs: &BoxInputs) -> BoxContacts {
+    let center_a = inputs.center_a;
+    let center_b = inputs.center_b;
+    let qa = inputs.qa;
+    let qb = inputs.qb;
+    let pa = center_a - qa.rotate(inputs.local_a);
+    let pb = center_b - qb.rotate(inputs.local_b);
     let q = V2W { x: qa.x * qb.x + qa.y * qb.y, y: qa.x * qb.y - qa.y * qb.x };
-    let a = Boxes::gather(|i| pairs[i][0].0);
-    let b = Boxes::gather(|i| pairs[i][1].0).placed(qa.rotate_back(pb - pa), q);
+    let a = &inputs.a;
+    let b = inputs.b.placed(qa.rotate_back(pb - pa), q);
     let (edge_a, sep_a) = a.farthest(&b);
-    let (edge_b, sep_b) = b.farthest(&a);
+    let (edge_b, sep_b) = b.farthest(a);
     let reach = F4::splat(SPECULATIVE_DISTANCE);
     let (gap_a, gap_b) = (M4::above(sep_a, reach), M4::above(sep_b, reach));
-    let gap_face = gap_a.pick_bits(edge_a.first, edge_b.first.map(|i| i + FACES_OF_B));
-    let gap_face = gap_a.either(gap_b).pick_bits(gap_face.map(|face| face + 1), [0; LANES]);
+    let eb_face = [
+        edge_b.first[0] + FACES_OF_B,
+        edge_b.first[1] + FACES_OF_B,
+        edge_b.first[2] + FACES_OF_B,
+        edge_b.first[3] + FACES_OF_B,
+    ];
+    let gap_face = gap_a.pick_bits(edge_a.first, eb_face);
+    let gap_face = gap_a.either(gap_b).pick_bits(
+        [gap_face[0] + 1, gap_face[1] + 1, gap_face[2] + 1, gap_face[3] + 1],
+        [0; LANES],
+    );
     let flip = M4::above(sep_b, F4::splat(FLUSH_TOLERANCE) + sep_a);
     let e1 = Edge::pick(flip, edge_b, edge_a);
     let e2 = Edge::pick(flip, a.facing(e1.normal), b.facing(e1.normal));
@@ -167,9 +235,14 @@ pub(crate) fn collide_boxes(pairs: &[BoxPair; LANES]) -> BoxContacts {
     BoxContacts {
         normal: qa.rotate(V2W::pick(flip, V2W { x: -normal.x, y: -normal.y }, normal)),
         gap_face,
-        near: points.map(|point| M4::at_most(point.separation, reach)),
+        near: [M4::at_most(points[0].separation, reach), M4::at_most(points[1].separation, reach)],
         points,
     }
+}
+
+pub(crate) fn collide_boxes(pairs: &[BoxPair; LANES]) -> BoxContacts {
+    let inputs = gather_box_inputs(pairs);
+    collide_boxes_wide(&inputs)
 }
 
 impl BoxContacts {

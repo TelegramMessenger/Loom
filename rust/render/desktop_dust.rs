@@ -3,12 +3,125 @@ use loom_render::{
     geometry::{Affine, Edges},
     runtime::{Display, Rgba, Speck, packed},
 };
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    hash::{BuildHasherDefault, Hasher},
+};
 
 const SIDE: f64 = 10. / 9.;
 const MAX_SPECKS: usize = 6001;
 const MAX_STREAMS: usize = 32;
 const MAX_TOTAL_SEEDS: usize = 16_384;
+const MAX_CLOUD_ENTRIES: usize = 128;
+const MAX_CLOUD_SPECKS: usize = 32_768;
+
+#[derive(Default)]
+struct DustHash(u64);
+
+impl Hasher for DustHash {
+    fn finish(&self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^ (h >> 33)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for chunk in bytes.chunks_exact(8) {
+            let w = u64::from_le_bytes([
+                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+            ]);
+            h = (h ^ w).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        let rem = bytes.chunks_exact(8).remainder();
+        if !rem.is_empty() {
+            let mut w = 0u64;
+            for (i, &b) in rem.iter().enumerate() {
+                w |= u64::from(b) << (i * 8);
+            }
+            h = (h ^ w).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0 ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(u64::from(value));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct CloudKey {
+    stream: u64,
+    width: u64,
+    height: u64,
+    rate: u64,
+    time: u64,
+    color_a: u64,
+    opacity: u64,
+    rgb: u32,
+}
+
+#[derive(Clone, Copy)]
+struct LocalSpeck {
+    lx: f64,
+    ly: f64,
+    color: u32,
+}
+
+#[derive(Default)]
+struct CloudCache {
+    index: HashMap<CloudKey, (u32, u32), BuildHasherDefault<DustHash>>,
+    specks: Vec<LocalSpeck>,
+}
+
+impl CloudCache {
+    fn emit(&self, key: &CloudKey, word: Frame, dots: &mut Vec<LoomSpeck>) -> Option<usize> {
+        let &(start, count) = self.index.get(key)?;
+        let start = start as usize;
+        let cached = &self.specks[start..start + count as usize];
+        dots.reserve(cached.len());
+        let wx = word.x;
+        let wy = word.y;
+        for &speck in cached {
+            let x = wx + speck.lx;
+            let y = wy + speck.ly;
+            dots.push(LoomSpeck {
+                x: x as f32,
+                y: y as f32,
+                w: ((x + SIDE) - x) as f32,
+                h: ((y + SIDE) - y) as f32,
+                color: speck.color,
+            });
+        }
+        Some(cached.len())
+    }
+
+    fn begin_insert(&mut self, needed: usize) -> usize {
+        if self.index.len() >= MAX_CLOUD_ENTRIES
+            || self.specks.len() + needed > MAX_CLOUD_SPECKS
+        {
+            self.index.clear();
+            self.specks.clear();
+        }
+        self.specks.reserve(needed.min(MAX_CLOUD_SPECKS));
+        self.specks.len()
+    }
+
+    fn finish_insert(&mut self, key: CloudKey, start: usize) {
+        let count = self.specks.len() - start;
+        if count <= MAX_CLOUD_SPECKS {
+            self.index.insert(key, (start as u32, count as u32));
+        } else {
+            self.specks.truncate(start);
+        }
+    }
+}
 
 struct Random(u64);
 
@@ -48,23 +161,19 @@ impl Seed {
         let angle = random.unit() * std::f64::consts::TAU;
         let vel = (random.unit() * 2. - 1.) * 10.;
         let base_alpha = random.unit() + 0.5;
+        let (sin, cos) = angle.sin_cos();
         Self {
             u0,
             u1,
             vel,
             base_alpha,
-            sin: angle,
-            cos: f64::NAN,
+            sin,
+            cos,
         }
     }
 
-    #[inline]
-    fn unit_vector(&mut self) -> (f64, f64) {
-        if self.cos.is_nan() {
-            let (sin, cos) = self.sin.sin_cos();
-            self.sin = sin;
-            self.cos = cos;
-        }
+    #[inline(always)]
+    fn unit_vector(&self) -> (f64, f64) {
         (self.sin, self.cos)
     }
 }
@@ -172,6 +281,7 @@ impl SeedCache {
 
 thread_local! {
     static SEEDS: RefCell<SeedCache> = RefCell::new(SeedCache::default());
+    static CLOUDS: RefCell<CloudCache> = RefCell::new(CloudCache::default());
 }
 
 #[inline]
@@ -257,7 +367,22 @@ fn emit_identity_inside(
     if last.saturating_sub(first) > MAX_SPECKS as i64 {
         return Err(Error::Limit);
     }
+    let key = CloudKey {
+        stream,
+        width: word.width.to_bits(),
+        height: word.height.to_bits(),
+        rate: rate.to_bits(),
+        time: time.to_bits(),
+        color_a: color_a.to_bits(),
+        opacity: opacity.to_bits(),
+        rgb,
+    };
+    if let Some(emitted) = CLOUDS.with_borrow(|cache| cache.emit(&key, word, dots)) {
+        return Ok(emitted);
+    }
     let from = first + 1;
+    let count = (last - first) as usize;
+    dots.reserve(count);
     let span_w = word.width - 4.;
     let span_h = word.height - 4.;
     let word_right = word.x + word.width;
@@ -266,47 +391,66 @@ fn emit_identity_inside(
     let base_x = word.x + 2.;
     let base_y = word.y + 2.;
     let half_side = SIDE / 2.;
-    let mut run_slice = |slice: &mut [Seed], start_num: i64| {
-        let mut number = start_num;
-        for seed in slice.iter_mut() {
-            let age = time - number as f64 / births;
-            number += 1;
-            let alpha = (seed.base_alpha + twinkle(age)).min(1.);
-            if alpha <= 0. {
-                continue;
+    CLOUDS.with_borrow_mut(|clouds| {
+        let start = clouds.begin_insert(count);
+        let mut run_slice = |slice: &mut [Seed], start_num: i64| {
+            let mut number = start_num;
+            for seed in slice.iter() {
+                let age = time - number as f64 / births;
+                number += 1;
+                let alpha = (seed.base_alpha + twinkle(age)).min(1.);
+                if alpha <= 0. {
+                    continue;
+                }
+                let left = base_x + seed.u0 * span_w;
+                let top = base_y + seed.u1 * span_h;
+                let travel = seed.vel * age;
+                let (sin, cos) = seed.unit_vector();
+                let x = left + cos * travel - half_side;
+                let y = top + sin * travel - half_side;
+                if x >= word.x && y >= word.y && x + SIDE <= word_right && y + SIDE <= word_bottom {
+                    let ink = rgb | u32::from((color_a * (alpha * opacity) * 255.).round() as u8);
+                    dots.push(LoomSpeck {
+                        x: x as f32,
+                        y: y as f32,
+                        w: ((x + SIDE) - x) as f32,
+                        h: ((y + SIDE) - y) as f32,
+                        color: ink,
+                    });
+                    clouds.specks.push(LocalSpeck {
+                        lx: x - word.x,
+                        ly: y - word.y,
+                        color: ink,
+                    });
+                }
             }
-            let left = base_x + seed.u0 * span_w;
-            let top = base_y + seed.u1 * span_h;
-            let travel = seed.vel * age;
-            let (sin, cos) = seed.unit_vector();
-            let x = left + cos * travel - half_side;
-            let y = top + sin * travel - half_side;
-            if x >= word.x && y >= word.y && x + SIDE <= word_right && y + SIDE <= word_bottom {
-                let ink = rgb | u32::from((color_a * (alpha * opacity) * 255.).round() as u8);
-                dots.push(LoomSpeck {
-                    x: x as f32,
-                    y: y as f32,
-                    w: ((x + SIDE) - x) as f32,
-                    h: ((y + SIDE) - y) as f32,
-                    color: ink,
-                });
-            }
-        }
-        Ok::<(), Error>(())
-    };
-    if stream >= 1 && stream <= MAX_STREAMS as u64 {
-        SEEDS.with_borrow_mut(|cache| {
-            let (seeds, offset, count) = cache.prepare(stream, from, last);
-            for_each_seed_slice(seeds, offset, count, from, |slice, start_num| {
-                run_slice(slice, start_num)
+            Ok::<(), Error>(())
+        };
+        let res = if stream >= 1 && stream <= MAX_STREAMS as u64 {
+            SEEDS.with_borrow_mut(|cache| {
+                let (seeds, offset, count) = cache.prepare(stream, from, last);
+                for_each_seed_slice(seeds, offset, count, from, |slice, start_num| {
+                    run_slice(slice, start_num)
+                })
             })
-        })?;
-    } else {
-        for number in from..=last {
-            let mut seed = Seed::new(stream, number);
-            run_slice(std::slice::from_mut(&mut seed), number)?;
+        } else {
+            let mut err = Ok(());
+            for number in from..=last {
+                let mut seed = Seed::new(stream, number);
+                if let Err(e) = run_slice(std::slice::from_mut(&mut seed), number) {
+                    err = Err(e);
+                    break;
+                }
+            }
+            err
+        };
+        if res.is_ok() {
+            clouds.finish_insert(key, start);
+        } else {
+            clouds.specks.truncate(start);
         }
-    }
+        res
+    })?;
     Ok(dots.len() - before)
 }
 
@@ -648,6 +792,38 @@ mod tests {
             })
             .unwrap();
             assert_eq!(got, reference(word, stream, 0.35, time));
+        }
+    }
+
+    #[test]
+    fn cached_dust_cloud_matches_reference_across_shifts_and_times() {
+        let base = Frame { x: 18., y: 40., width: 96., height: 18. };
+        let shifted = Frame { x: 18., y: 212., width: 96., height: 18. };
+        let rgb = 0x11223300u32;
+        for (word, time) in [(base, 0.0), (base, 0.0), (shifted, 0.0), (shifted, 0.25)] {
+            let mut dots = Vec::new();
+            emit_identity_inside(word, 1, 0.35, time, rgb, 1.0, 0.85, &mut dots).unwrap();
+            let expected: Vec<_> = reference(word, 1, 0.35, time)
+                .into_iter()
+                .map(|(xb, yb, ab)| {
+                    let x = f64::from_bits(xb);
+                    let y = f64::from_bits(yb);
+                    let alpha = f64::from_bits(ab);
+                    let ink = rgb | u32::from((1.0 * (alpha * 0.85) * 255.).round() as u8);
+                    (
+                        (x as f32).to_bits(),
+                        (y as f32).to_bits(),
+                        (((x + SIDE) - x) as f32).to_bits(),
+                        (((y + SIDE) - y) as f32).to_bits(),
+                        ink,
+                    )
+                })
+                .collect();
+            let actual: Vec<_> = dots
+                .into_iter()
+                .map(|d| (d.x.to_bits(), d.y.to_bits(), d.w.to_bits(), d.h.to_bits(), d.color))
+                .collect();
+            assert_eq!(actual, expected);
         }
     }
 }

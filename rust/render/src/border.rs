@@ -7,8 +7,14 @@ use crate::{
 
 impl BoxShape {
     pub fn needs_contour(self) -> bool {
+        let [tl, tr, br, bl] = self.radii.map(f64::from);
         let limit = self.frame.width.min(self.frame.height) / 2. + 0.001;
-        self.radii.iter().any(|&r| f64::from(r) > limit)
+        let wide = [tl, tr, br, bl].into_iter().any(|r| r > limit);
+        let fits = tl + tr <= self.frame.width + 0.001
+            && bl + br <= self.frame.width + 0.001
+            && tl + bl <= self.frame.height + 0.001
+            && tr + br <= self.frame.height + 0.001;
+        wide && fits
     }
 }
 
@@ -355,4 +361,10 @@ fn asymmetric_corners_keep_the_short_edge_in_a_clip() {
     assert!(!strip(3., false).needs_contour());
     assert!(!strip(1.5009, true).needs_contour());
     assert!(strip(1.5011, true).needs_contour());
+    let narrow = BoxShape {
+        frame: Frame { x: 40., y: 492.5, width: 0.5, height: 3. },
+        radii: [1.5; 4],
+        smooth: false,
+    };
+    assert!(!narrow.needs_contour());
 }

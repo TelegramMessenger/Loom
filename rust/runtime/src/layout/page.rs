@@ -1120,6 +1120,14 @@ impl PageLayout {
     }
 
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
+        self.sync_with_bounds(session, true)
+    }
+
+    pub(super) fn sync_rows(&mut self, session: &Session<'_>) -> Result<()> {
+        self.sync_with_bounds(session, false)
+    }
+
+    fn sync_with_bounds(&mut self, session: &Session<'_>, bounds: bool) -> Result<()> {
         self.game_queries = session.game_queries();
         self.physics_trust = session.trust();
         self.physics_heard = session.heard();
@@ -1164,7 +1172,11 @@ impl PageLayout {
         if moved && news.is_none() && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
-        self.layout.tree.begin_marks();
+        if bounds {
+            self.layout.tree.begin_marks();
+        } else {
+            self.layout.tree.begin_unbounded_marks();
+        }
         let joined = match news {
             Some(news) => {
                 self.follow(session, news)?;

@@ -2,6 +2,7 @@ mod appearance;
 mod view_size;
 mod changes;
 mod edits;
+mod kept_elements;
 mod kept_rows;
 pub(crate) use kept_rows::Kept;
 mod list_ops;
@@ -399,7 +400,7 @@ pub struct Session<'a> {
     spare: Tables,
     revision: u64,
     next_identity: u64,
-    row_plans: kept_rows::RowPlans,
+    plans: kept_rows::Plans,
 }
 
 enum Rebuilt {
@@ -772,6 +773,9 @@ impl Turn<'_, '_> {
             locals.to_mut().resize(node.locals as usize, Value::Null);
         }
         let id = self.add(index, node.kind, parent, scope, None)?;
+        if self.keep_element(id, scope)? {
+            return Ok(());
+        }
         let start = self.state.properties.len() as u32;
         let props = node
             .properties
@@ -1244,7 +1248,7 @@ impl<'a> Session<'a> {
             frame,
             spare: Tables::default(),
             revision: 1,
-            row_plans: Default::default(),
+            plans: Default::default(),
         })
     }
 
@@ -1980,9 +1984,9 @@ impl<'a> Session<'a> {
         let values = prior.unwrap_or_else(|| turn.values());
         turn.ids = Identities::resume(self.next_identity, self.instances(), values)?;
         turn.state.reads.clear();
-        turn.before = (prior.is_none() && turn.state.orders.is_empty()).then_some(kept_rows::Before {
-            frame: &self.frame,
-            plans: &self.row_plans,
+        turn.before = (prior.is_none() && turn.state.orders.is_empty()).then(|| {
+            let written = &turn.state.written;
+            self.plans.before(&self.document, &self.frame, written)
         });
         turn.build(self.document.root, None, &[], 0)?;
         turn.changes(&self.frame, prior)?;

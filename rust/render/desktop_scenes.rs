@@ -61,7 +61,7 @@ impl DesktopScenes {
                     scale,
                     capture,
                     |instance, backing| {
-                        texture(snapshot, instance, backing, capture, missing).map(Some)
+                        texture(snapshot, instance, [scale, backing], capture, missing).map(Some)
                     },
                     |name| {
                         pictures
@@ -118,7 +118,7 @@ impl Drop for PanelStage {
 fn texture(
     snapshot: &Snapshot<'_, '_>,
     instance: usize,
-    backing: f64,
+    [scale, backing]: [f64; 2],
     capture: bool,
     missing: &mut Option<String>,
 ) -> Result<PanelTexture, Error> {
@@ -151,7 +151,10 @@ fn texture(
             error
         })?;
     let prepared = page.resources.scene(&inner, Prepared::default());
-    let mut stage = PanelStage(Stage::default());
+    let mut stage = PanelStage(Stage {
+        scale: scale as f32,
+        ..Stage::default()
+    });
     swap(&mut stage.0);
     panel::loom_panel_begin(size.width as f32, size.height as f32);
     let mut batch = Batch::new(DisplayList::default(), false);
@@ -550,4 +553,57 @@ fn glyph_atlas(spec: &ShaderGlyphAtlas, raw_scale: f64) -> Option<GlyphAtlas> {
         by_glyph,
         ordered,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::{media::tests::exclusive, stage::runtime_render::DesktopMeasurer};
+    use loom_render::{
+        list::Trust,
+        runtime::{Page, PageSurface, Size},
+    };
+
+    #[test]
+    fn panel_texture_uses_page_scale_for_radial_gradients() {
+        let _guard = exclusive();
+        let hex = "4c4f4f4d0600130006636f6c6f72730573746f707304747970650923303030303030363609233030303030303238092330303030303030300672616469616c046b696e640570616e656c046d6f646505776964746807746578747572650663616d65726107736861646f7773046361736508706f736974696f6e0473697a65056f7274686f05030102030108020a0b020d0e030f10110000000000031200034b000800060305040505050606030300047b14ae47e17ad43f04c3f5285c8fc2e53f05070a000384010b0003840100020002a30008010509a5000802050c03040100180004a2000803080405120603030003000314030801a500020a000380020b000380020101020000070000";
+        let data: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let mut measure = DesktopMeasurer::new(2.);
+        let surface = PageSurface {
+            viewport: Size { width: 128., height: 128. },
+            grid: Grid { factor: 1., backing: 2. },
+            ..PageSurface::default()
+        };
+        let page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let instance = (0..snapshot.session.instances().len())
+            .find(|&i| {
+                Display::panel(snapshot.layout, i, Grid { factor: 1., backing: 2. })
+                    .and_then(|d| d.drawing().map(|s| !s.commands.iter().any(|c| matches!(c.step, Step::Control { kind: Kind::Scene3D, .. }))))
+                    == Some(true)
+            })
+            .unwrap();
+        let mut missing = None;
+        let at_page_scale = texture(&snapshot, instance, [2., 2.], true, &mut missing).unwrap();
+        let at_unit_scale = texture(&snapshot, instance, [1., 2.], true, &mut missing).unwrap();
+        assert_eq!([at_page_scale.width(), at_page_scale.height()], [132, 132]);
+        assert_ne!(at_page_scale.rgba(), at_unit_scale.rgba());
+        let mut scenes = DesktopScenes::default();
+        let mut pictures = super::super::resources::NamedPictures::default();
+        let (mut handles, mut effects) = (Vec::new(), Vec::new());
+        scenes
+            .prepare(true, &snapshot, &mut pictures, &mut handles, &mut effects, &mut missing)
+            .unwrap();
+        assert_eq!(handles.len(), 1);
+        let prepared = scenes.frames.images()[0].pixels.clone();
+        let mut expected = loom_render::scene_pictures::ScenePictures::default();
+        expected
+            .prepare_panels(&snapshot, 2., true, |_, _| Ok(Some(at_page_scale.clone())))
+            .unwrap();
+        assert_eq!(&*prepared, &*expected.images()[0].pixels);
+    }
 }

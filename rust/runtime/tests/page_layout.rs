@@ -447,3 +447,15 @@ fn a_chat_opens_with_the_rows_in_sight_and_builds_the_rest_in_the_next_frame() {
         }
     }
 }
+
+#[test]
+fn settling_lazy_rows_invalidates_without_layout_boundaries_like_swift() {
+    let raw = bytes("4c4f4f4d04000400056974656d733d3031323334353637383930313233343536373839303132333435363738393031323334353637383930313233343536373839303132333435363738392006626f74746f6d000101062803000302030403060308030a030c030e03100312031403160318031a031c031e03200322032403260328032a032c032e03300332033403360338033a033c033e03400342034403460348034a034c034e00030101000102000300050202000a0200061100020a00038c030b000370000300010001020010000227010028010101010d00010100030001020c000255000503100003020103000003010003000a0003000b0003f80a0200040500000700");
+    let document = decode(&raw, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut Cells::default(), Size { width: 400.0, height: 700.0 }).unwrap();
+    let scroll = scroll_of(&page, &session);
+    assert_eq!(page.layout.content(scroll), Size { width: 400.0, height: 10064.0 });
+    assert_eq!(page.layout.offset(scroll).y, 9420.0);
+}

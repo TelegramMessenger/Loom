@@ -827,7 +827,7 @@ impl PageLayout {
                 self.scratch.asked = batch;
                 step_result?;
                 self.learn(session)?;
-                self.sync(session)?;
+                self.sync_rows(session)?;
                 self.build_revealed(session)?;
                 self.fill_pins(viewport, 1, &held, &mut pins, &mut pool);
                 self.layout(session, host, viewport)?;

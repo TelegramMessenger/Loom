@@ -86,7 +86,12 @@ impl F4 {
 impl M4 {
     #[inline(always)]
     fn of(at: [bool; LANES]) -> Self {
-        Self(at.map(|at| if at { u32::MAX } else { 0 }))
+        Self([
+            if at[0] { u32::MAX } else { 0 },
+            if at[1] { u32::MAX } else { 0 },
+            if at[2] { u32::MAX } else { 0 },
+            if at[3] { u32::MAX } else { 0 },
+        ])
     }
 
     #[inline(always)]
@@ -101,7 +106,12 @@ impl M4 {
 
     #[inline(always)]
     pub fn any_bit(flags: [u32; LANES], bits: u32) -> Self {
-        Self::of(flags.map(|flags| flags & bits != 0))
+        Self::of([
+            flags[0] & bits != 0,
+            flags[1] & bits != 0,
+            flags[2] & bits != 0,
+            flags[3] & bits != 0,
+        ])
     }
 
     #[inline(always)]
@@ -123,13 +133,22 @@ impl M4 {
 
     #[inline(always)]
     pub fn pick_bits(self, yes: [u32; LANES], no: [u32; LANES]) -> [u32; LANES] {
-        let lane = |i: usize| no[i] ^ ((no[i] ^ yes[i]) & self.0[i]);
-        [lane(0), lane(1), lane(2), lane(3)]
+        [
+            if self.0[0] != 0 { yes[0] } else { no[0] },
+            if self.0[1] != 0 { yes[1] } else { no[1] },
+            if self.0[2] != 0 { yes[2] } else { no[2] },
+            if self.0[3] != 0 { yes[3] } else { no[3] },
+        ]
     }
 
     #[inline(always)]
     pub fn pick(self, yes: F4, no: F4) -> F4 {
-        F4(self.pick_bits(yes.0.map(f32::to_bits), no.0.map(f32::to_bits)).map(f32::from_bits))
+        F4([
+            if self.0[0] != 0 { yes.0[0] } else { no.0[0] },
+            if self.0[1] != 0 { yes.0[1] } else { no.0[1] },
+            if self.0[2] != 0 { yes.0[2] } else { no.0[2] },
+            if self.0[3] != 0 { yes.0[3] } else { no.0[3] },
+        ])
     }
 }
 
@@ -246,9 +265,13 @@ pub fn nmad(a: F4, b: F4, c: F4) -> F4 {
 
 #[inline(always)]
 pub fn transpose(rows: [F4; LANES]) -> [F4; LANES] {
-    let [a, b, c, d] = rows.map(|row| row.0);
-    let column = |i: usize| F4([a[i], b[i], c[i], d[i]]);
-    [column(0), column(1), column(2), column(3)]
+    let [F4(a), F4(b), F4(c), F4(d)] = rows;
+    [
+        F4([a[0], b[0], c[0], d[0]]),
+        F4([a[1], b[1], c[1], d[1]]),
+        F4([a[2], b[2], c[2], d[2]]),
+        F4([a[3], b[3], c[3], d[3]]),
+    ]
 }
 
 pub trait Lanes:

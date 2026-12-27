@@ -1023,13 +1023,14 @@ impl PageLayout {
         let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
-        let linear_slider = !hidden
-            && !transparent
-            && self
-                .effects
-                .get(&e)
-                .and_then(|fx| fx.slider.as_ref())
-                .is_some_and(super::slider::Slider::is_linear);
+        let initial_effects = if hidden || transparent {
+            None
+        } else {
+            self.effects.get(&e).map(std::sync::Arc::as_ref)
+        };
+        let linear_slider = initial_effects
+            .and_then(|fx| fx.slider.as_ref())
+            .is_some_and(super::slider::Slider::is_linear);
         let mut sides = if hidden || transparent || empty(frame) && !linear_slider {
             NOWHERE
         } else if linear_slider && empty(frame) {
@@ -1045,7 +1046,7 @@ impl PageLayout {
         if !hidden
             && !scrolls
             && kind != Kind::Scene3D
-            && !(self.paints[e as usize].clips && self.clips_children(e, kind))
+            && !(self.paints[e as usize].clips && self.clips_children_with(e, kind, initial_effects))
         {
             let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
             for at in 0..count {
@@ -1060,13 +1061,17 @@ impl PageLayout {
             }
             ordered = count > MANY && self.is_ordered(e);
         }
-        let effects = self.effects.get(&e);
+        let effects = if hidden {
+            None
+        } else {
+            self.effects.get(&e).map(std::sync::Arc::as_ref)
+        };
         roams |= !hidden && (self.movers.covers(e) || effects.is_some_and(|effects| effects.roams()));
         if !roams && !transparent && sides != NOWHERE {
             if let Some(effects) = effects {
                 sides = widened(sides, effects.spread());
             }
-            if let Some(pose) = self.posed(e, frame) {
+            if !self.poses.is_empty() && let Some(pose) = self.posed(e, frame) {
                 sides = joined(sides, around(pose.bounds(framed(sides))));
             }
         }

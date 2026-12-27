@@ -34,6 +34,7 @@ impl Machine<'_, '_> {
         &mut self,
         f: ExprId,
         argument: Option<i64>,
+        start: usize,
         depth: usize,
     ) -> Result<Value> {
         let index = (f.0 as usize ^ argument.unwrap_or(0) as usize) % PLACES;
@@ -61,7 +62,7 @@ impl Machine<'_, '_> {
         let reads = self.reads.len();
         let external = self.budget.calls.external;
         let shape = self.arena.last_shape();
-        let result = self.run(f, argument.map(Value::Int).as_slice(), depth)?;
+        let result = self.run_from(f, start, depth, 0, usize::MAX, 0)?;
         let work = work - self.budget.expression;
         let reads = &self.reads[reads..];
         if !self.budget.enforced

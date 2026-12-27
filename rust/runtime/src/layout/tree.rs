@@ -362,6 +362,7 @@ pub struct Tree {
     scratch: Vec<u32>,
     shape: u64,
     pub(crate) has_reached: bool,
+    no_bounds: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1132,6 +1133,15 @@ impl Tree {
     }
 
     pub fn begin_marks(&mut self) {
+        self.begin_marks_with(true);
+    }
+
+    pub(super) fn begin_unbounded_marks(&mut self) {
+        self.begin_marks_with(false);
+    }
+
+    fn begin_marks_with(&mut self, bounds: bool) {
+        self.no_bounds = !bounds;
         if self.epoch >= u32::MAX >> 1 {
             self.epoch = 0;
             self.accepted = Accepted::default();
@@ -1144,7 +1154,7 @@ impl Tree {
 
     pub fn mark(&mut self, e: u32, layout: bool, parent_change: ParentChange) {
         let full = self.epoch << 1 | 1;
-        if layout && self.boundaries.len() < BOUNDARY_LIMIT {
+        if layout && !self.no_bounds && self.boundaries.len() < BOUNDARY_LIMIT {
             self.mark_layout(e, full, parent_change != ParentChange::None);
             self.m(e).bits |= bit::NEEDS;
             return;
@@ -1273,6 +1283,7 @@ impl Tree {
     }
 
     pub fn end_marks(&mut self) {
+        self.no_bounds = false;
         self.accepted = Accepted::default();
         if self.boundaries.len() > BOUNDARY_LIMIT {
             for boundary in std::mem::take(&mut self.boundaries) {

@@ -56,6 +56,7 @@ pub(super) struct Source {
     id: u64,
     items: Range<usize>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
+    saved: Option<Rc<Recorded>>,
 }
 
 #[derive(Default)]
@@ -119,9 +120,65 @@ pub(super) fn walk(
             fades.push((item(range.start)?..item(range.end)?, track.clone()));
         }
         let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
-        batch.sources.push(Source { lenses, joined, id: source.id, items: start..end, fades });
+        batch.sources.push(Source { lenses, joined, id: source.id, items: start..end, fades, saved: None });
     }
     Ok(())
+}
+
+pub(super) fn preserve(sources: &mut [Source]) {
+    if !sources.iter().any(|source| source.saved.is_none()) {
+        return;
+    }
+    let mut local = Recorded::default();
+    let mut saved = Vec::new();
+    stage(|s| {
+        for (slot, source) in sources.iter().enumerate() {
+            if source.saved.is_some() {
+                continue;
+            }
+            let Some(items) = s.frame.items.get(source.items.clone()) else {
+                continue;
+            };
+            let start = local.items.len();
+            let stops = local.stops.len();
+            let mut ok = true;
+            for item in items {
+                match copy_shape(&item.shape, &s.frame, &mut local, 0, Default::default()) {
+                    Ok(shape) => local.items.push(Item {
+                        clip: item.clip,
+                        shape,
+                        curve: item.curve,
+                    }),
+                    Err(_) => {
+                        local.items.truncate(start);
+                        local.stops.truncate(stops);
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                saved.push((slot, start..local.items.len(), source.items.start));
+            }
+        }
+    });
+    if saved.is_empty() {
+        return;
+    }
+    let frame = Rc::new(local);
+    for (slot, range, old_start) in saved {
+        let source = &mut sources[slot];
+        let delta = range.start as isize - old_start as isize;
+        let shift = |at: usize| (at as isize + delta) as usize;
+        source.items = range;
+        for (fade, _) in &mut source.fades {
+            *fade = shift(fade.start)..shift(fade.end);
+        }
+        for (at, _) in &mut source.lenses {
+            *at = shift(*at);
+        }
+        source.saved = Some(frame.clone());
+    }
 }
 
 pub(super) fn clipped(
@@ -158,8 +215,10 @@ impl Groups {
             self.previous
                 .retain(|(src, _)| scene.exits.samples.iter().any(|s| s.id == src.id));
             if let Some(recorded) = &next.frame {
-                self.previous
-                    .extend(sources.into_iter().map(|src| (src, recorded.clone())));
+                self.previous.extend(sources.into_iter().map(|mut src| {
+                    let frame = src.saved.take().unwrap_or_else(|| recorded.clone());
+                    (src, frame)
+                }));
             }
         } else {
             self.previous.clear();
@@ -213,7 +272,20 @@ impl Groups {
                 let frosted = items.iter().any(|i| matches!(i.shape, Shape::Backdrop(_)));
                 let masks = mask_parts(items);
                 let direct = pose.scale == 1. || frosted || items.iter().any(|i| matches!(i.shape, Shape::Blend(..)));
-                let scales = transformed && source.items.clone().zip(items).all(|(index, i)| match i.shape {
+                let reaches_corner = transformed && batch.depth != 0 && {
+                    let scale = stage(|s| f64::from(s.scale));
+                    let moved = Frame {
+                        x: rect.x * pose.scale + x,
+                        y: rect.y * pose.scale + y,
+                        width: rect.width * pose.scale,
+                        height: rect.height * pose.scale,
+                    };
+                    let area = loom_render::geometry::Edges::frame(moved).device(scale, false);
+                    batch.clips[..batch.depth].iter().any(|clip| clip.reaches(area))
+                };
+                let scales = transformed
+                    && !reaches_corner
+                    && source.items.clone().zip(items).all(|(index, i)| match i.shape {
                     Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) => true,
                     Shape::Glass(_) => lens(index).is_some(),
                     ref shape => direct && shifts(shape),
@@ -299,6 +371,15 @@ impl Groups {
                 }
                 let scale = pose.scale as f32;
                 if transformed {
+                    if batch.depth != 0 {
+                        let scale = stage(|s| f64::from(s.scale));
+                        for clip in &batch.clips[..batch.depth] {
+                            let shape = clip.points(scale);
+                            let [x, y, w, h] = super::placement(shape.frame);
+                            let [a, b, c, d] = shape.radii;
+                            soft::loom_turn_clip(x, y, w, h, a, b, c, d);
+                        }
+                    }
                     soft::loom_turn_end(scale, 0., 0., scale, x as f32, y as f32, pose.opacity as f32);
                 }
                 if blur && !soft::loom_blur_end(pose.blur_radius as f32) {
@@ -578,5 +659,29 @@ mod tests {
         assert_eq!(stops[1].1.a, 64. / 255.);
         let Shape::Quad(_, _, _, _, border) = quad else { panic!() };
         assert_eq!(border.a, 102. / 255.);
+    }
+
+    #[test]
+    fn preserve_keeps_exit_items_when_stage_frame_is_mutated() {
+        use super::super::super::{STAGE, begin, loom_quad, reset};
+        use crate::desktop::media::tests::exclusive;
+        let _guard = exclusive();
+        reset();
+        begin(super::super::rect(0., 0., 100., 100.), 1.);
+        loom_quad(10., 10., 20., 20., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+        let mut sources = vec![Source {
+            lenses: Vec::new(),
+            joined: Vec::new(),
+            id: 7,
+            items: 0..1,
+            fades: Vec::new(),
+            saved: None,
+        }];
+        preserve(&mut sources);
+        STAGE.with_borrow_mut(|s| s.frame.items.clear());
+        let saved = sources[0].saved.as_ref().unwrap();
+        assert_eq!(sources[0].items, 0..1);
+        assert_eq!(saved.items.len(), 1);
+        reset();
     }
 }

@@ -36,6 +36,7 @@ struct Style {
     strike: bool,
     kern: f32,
     attachment: Option<f32>,
+    raw_flags: u32,
 }
 
 #[derive(PartialEq)]
@@ -421,12 +422,39 @@ struct State {
     recent: FastMap<u64, Rc<Block>>,
     recent_order: VecDeque<u64>,
     features: FastMap<u32, Vec<String>>,
+    feature_cache: FastMap<u64, FontFeatures>,
     blocks: FastMap<u32, Rc<Block>>,
     #[cfg(feature = "desktop")]
     retained: FastMap<u32, batch::Lease>,
     sources: FastMap<u64, Vec<u32>>,
     texts: FastMap<u64, u32>,
     next: u32,
+    generation: u64,
+}
+
+impl State {
+    fn cached_features(&mut self, flags: u32, kern: f32) -> FontFeatures {
+        let tnum = flags & 8 != 0;
+        let has_kern = kern != 0.;
+        let set = flags >> 16;
+        if !tnum && !has_kern && set == 0 {
+            return FontFeatures::default();
+        }
+        let key = u64::from(tnum) | (u64::from(has_kern) << 1) | (u64::from(set) << 2);
+        if let Some(cached) = self.feature_cache.get(&key) {
+            return cached.clone();
+        }
+        let features = [("tnum", 1, tnum), ("liga", 0, has_kern), ("clig", 0, has_kern)];
+        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
+        let named = self.features.get(&set).into_iter().flatten().map(|tag| (tag.as_str(), 1));
+        let built = FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))));
+        self.feature_cache.insert(key, built.clone());
+        built
+    }
+}
+
+pub(in crate::desktop) fn generation() -> u64 {
+    STATE.with_borrow(|s| s.generation)
 }
 
 thread_local! {
@@ -446,6 +474,7 @@ pub fn install(system: Rc<WindowTextSystem>) {
             s.cluster_order.clear();
             s.recent.clear();
             s.recent_order.clear();
+            s.generation = s.generation.wrapping_add(1);
         }
         s.system = Some(system);
     });
@@ -544,7 +573,16 @@ pub fn count() -> u32 {
 
 pub fn reset() {
     STATE.with_borrow_mut(|s| {
-        *s = State { system: s.system.take(), platform: s.platform.take(), features: std::mem::take(&mut s.features), next: s.next, ..State::default() };
+        let generation = s.generation.wrapping_add(1);
+        *s = State {
+            system: s.system.take(),
+            platform: s.platform.take(),
+            features: std::mem::take(&mut s.features),
+            feature_cache: std::mem::take(&mut s.feature_cache),
+            next: s.next,
+            generation,
+            ..State::default()
+        };
     });
 }
 
@@ -2225,6 +2263,38 @@ pub(super) fn shared_family(family: &str) -> SharedString {
     }
 }
 
+fn text_style_with_state(
+    s: &mut State,
+    family: &str,
+    size: f32,
+    weight: f32,
+    flags: u32,
+    color: u32,
+    gap: f32,
+    kern: f32,
+) -> Style {
+    let kern = finite(kern);
+    let mut face: Font = font(shared_family(family));
+    face.weight = FontWeight(finite(weight).clamp(100., 900.));
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    registered::select(&mut face);
+    if flags & 1 != 0 {
+        face.style = FontStyle::Italic;
+    }
+    face.features = s.cached_features(flags, kern);
+    Style {
+        font: face,
+        size: finite(size).clamp(1., 400.),
+        color: rgba(color).into(),
+        gap: finite(gap).max(0.),
+        underline: flags & 2 != 0,
+        strike: flags & 4 != 0,
+        kern,
+        attachment: None,
+        raw_flags: flags & 0xffff_000f,
+    }
+}
+
 fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap: f32, kern: f32) -> Style {
     let kern = finite(kern);
     Style {
@@ -2236,6 +2306,7 @@ fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap:
         strike: flags & 4 != 0,
         kern,
         attachment: None,
+        raw_flags: flags & 0xffff_000f,
     }
 }
 
@@ -2248,12 +2319,7 @@ pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32
         face.style = FontStyle::Italic;
     }
     if flags & 8 != 0 || (flags >> 16) != 0 || kern != 0. {
-        face.features = STATE.with_borrow(|s| {
-            let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
-            let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
-            let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
-            FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
-        });
+        face.features = STATE.with_borrow_mut(|s| s.cached_features(flags, kern));
     }
     face
 }
@@ -2313,17 +2379,14 @@ fn push_attachment(text: &str, size: f32, width: f32, gap: f32) {
             strike: false,
             kern: 0.,
             attachment: Some(finite(width).max(0.)),
+            raw_flags: 0,
         },
     );
 }
 
-#[ffi_export]
-pub fn loom_text_end() -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
-    STATE.with_borrow_mut(|s| {
-        let Some(system) = s.system.clone() else { return 0 };
-        let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
-        let key = text_key(&s.text, &s.spans, &base);
+fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_miss: Option<u64>) -> u32 {
+    let key = known_miss.unwrap_or_else(|| text_key(&s.text, &s.spans, &base));
+    if known_miss.is_none() {
         let newest = s.texts.get(&key).and_then(|id| s.blocks.get(id)).or_else(|| s.recent.get(&key));
         let same = newest.and_then(|block| match &block.source {
             Storage::Saved(source) if source.text == s.text && source.spans == s.spans && source.base == base => Some((block.clone(), source.clone())),
@@ -2338,38 +2401,48 @@ pub fn loom_text_end() -> u32 {
             block.source = Storage::Saved(source);
             return store(s, Rc::new(block));
         }
-        let shaper = Shaper::new(&system, &s.text, &s.spans);
-        let first_end = s.rows.first().map(|r| r.range.end).filter(|&end| end < s.text.len());
-        let last_start = s.rows.last().map(|r| r.range.start).unwrap_or(0);
-        let best = first_end.zip(source_key(&s.text, &base)).and_then(|(first_end, key)| {
-            let ids = s.sources.get(&key)?;
-            let mut found: Option<(&Rc<Block>, usize)> = None;
-            for id in ids.iter().rev() {
-                let Some(candidate) = s.blocks.get(id) else { continue };
-                let Some(source) = candidate.source.as_ref() else { continue };
-                if source.base != base || source.text.len() <= first_end {
-                    continue;
-                }
-                let unchanged = shaper.unchanged(source);
-                if unchanged > first_end && found.is_none_or(|(_, best)| unchanged > best) {
-                    found = Some((candidate, unchanged));
-                    if unchanged >= last_start {
-                        break;
-                    }
+    }
+    let shaper = Shaper::new(&system, &s.text, &s.spans);
+    let first_end = s.rows.first().map(|r| r.range.end).filter(|&end| end < s.text.len());
+    let last_start = s.rows.last().map(|r| r.range.start).unwrap_or(0);
+    let best = first_end.zip(source_key(&s.text, &base)).and_then(|(first_end, key)| {
+        let ids = s.sources.get(&key)?;
+        let mut found: Option<(&Rc<Block>, usize)> = None;
+        for id in ids.iter().rev() {
+            let Some(candidate) = s.blocks.get(id) else { continue };
+            let Some(source) = candidate.source.as_ref() else { continue };
+            if source.base != base || source.text.len() <= first_end {
+                continue;
+            }
+            let unchanged = shaper.unchanged(source);
+            if unchanged > first_end && found.is_none_or(|(_, best)| unchanged > best) {
+                found = Some((candidate, unchanged));
+                if unchanged >= last_start {
+                    break;
                 }
             }
-            found
-        });
-        let (known, kept) = best.map_or((None, 0), |(candidate, unchanged)| (Some(&**candidate), unchanged));
-        let mut block = shaper.block_with_kept(&s.rows, &base, known, kept);
-        block.source = Storage::Saved(Rc::new(Source {
-            key,
-            order: shaper.order,
-            text: std::mem::take(&mut s.text),
-            spans: std::mem::take(&mut s.spans),
-            base,
-        }));
-        store(s, Rc::new(block))
+        }
+        found
+    });
+    let (known, kept) = best.map_or((None, 0), |(candidate, unchanged)| (Some(&**candidate), unchanged));
+    let mut block = shaper.block_with_kept(&s.rows, &base, known, kept);
+    block.source = Storage::Saved(Rc::new(Source {
+        key,
+        order: shaper.order,
+        text: std::mem::take(&mut s.text),
+        spans: std::mem::take(&mut s.spans),
+        base,
+    }));
+    store(s, Rc::new(block))
+}
+
+#[ffi_export]
+pub fn loom_text_end() -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
+    STATE.with_borrow_mut(|s| {
+        let Some(system) = s.system.clone() else { return 0 };
+        let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
+        finish_block(s, system, base, None)
     })
 }
 
@@ -2559,11 +2632,13 @@ pub fn loom_text_features(set: u32, tags: char_p::Ref<'_>) {
     let tags = tags.to_str().split(',').map(str::to_owned).collect();
     STATE.with_borrow_mut(|s| {
         s.features.insert(set, tags);
+        s.feature_cache.clear();
         s.face_metrics.clear();
         s.cluster_cache.clear();
         s.cluster_order.clear();
         s.recent.clear();
         s.recent_order.clear();
+        s.generation = s.generation.wrapping_add(1);
     });
 }
 
@@ -2730,7 +2805,7 @@ pub mod tests {
     fn style(weight: f32, kern: f32) -> Style {
         let mut font = font(".SystemUIFont");
         font.weight = FontWeight(weight);
-        Style { font, size: 13., color: rgba(255).into(), gap: 0., underline: false, strike: false, kern, attachment: None }
+        Style { font, size: 13., color: rgba(255).into(), gap: 0., underline: false, strike: false, kern, attachment: None, raw_flags: 0 }
     }
 
     fn rows(text: &str, width: usize) -> Vec<Row> {
@@ -3620,6 +3695,7 @@ pub mod tests {
             strike: false,
             kern,
             attachment: None,
+            raw_flags: 0,
         };
         let width = layout.width.into();
         let segment = Segment { x: 5., width, start: 0, len, rtl, text: SharedString::default(), layout: Some(Arc::new(layout)), styles: vec![(len, style)], gaps: vec![], clusters: OnceCell::new() };
@@ -4395,7 +4471,7 @@ pub mod tests {
         let make_style = |family: &str, size: f32, weight: f32, gap: f32, kern: f32| {
             let mut f = font(SharedString::from(family.to_owned()));
             f.weight = FontWeight(weight);
-            Style { font: f, size, color: rgba(255).into(), gap, underline: false, strike: false, kern, attachment: None }
+            Style { font: f, size, color: rgba(255).into(), gap, underline: false, strike: false, kern, attachment: None, raw_flags: 0 }
         };
         let reference = |shaper: &Shaper<'_>, row: &Row| {
             let rtl = shaper.opens_right_to_left(row.range.start);

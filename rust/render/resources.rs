@@ -99,22 +99,7 @@ impl ShapedText {
             }
         }
 
-        text::loom_text_begin();
-        for span in spans {
-            text::batch::push(substring(source, span.bytes)?, span);
-        }
-        text::batch::base(base);
-        for row in rows {
-            let cut = row.cut.unwrap_or_default();
-            text::loom_text_line(
-                row.bytes.start,
-                end(row.bytes)?,
-                row.cut.is_some(),
-                cut.start,
-                end(cut)?,
-            );
-        }
-        let handle = text::loom_text_end();
+        let handle = text::batch::prepare(source, base, spans, rows);
         if handle == 0 {
             return Err(Error::Resource);
         }

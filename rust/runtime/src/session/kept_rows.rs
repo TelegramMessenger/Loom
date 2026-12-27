@@ -16,12 +16,28 @@ pub(super) struct RowPlan {
     checks: HashMap<NodeId, Checks>,
 }
 
-pub(super) type RowPlans = RefCell<HashMap<NodeId, Arc<RowPlan>>>;
+#[derive(Default)]
+pub(super) struct Plans {
+    rows: RefCell<HashMap<NodeId, Arc<RowPlan>>>,
+    pub elements: RefCell<kept_elements::Elements>,
+    compared: RefCell<Vec<(Value, Value, bool)>>,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Before<'a> {
     pub frame: &'a FrameState,
-    pub plans: &'a RowPlans,
+    pub plans: &'a Plans,
+}
+
+impl Plans {
+    pub(super) fn before<'a>(&'a self, doc: &Document<'_>, frame: &'a FrameState, written: &[SlotId]) -> Before<'a> {
+        self.compared.borrow_mut().clear();
+        let mut elements = self.elements.borrow_mut();
+        if elements.look(doc, frame, written).is_none() {
+            elements.needs.clear();
+        }
+        Before { frame, plans: self }
+    }
 }
 
 #[derive(Default)]
@@ -121,7 +137,7 @@ pub(crate) struct Kept {
     pub(crate) lists: bool,
 }
 
-struct Checked {
+pub(super) struct Checked {
     instance: u32,
     source: PropertyValue,
     property: usize,
@@ -138,12 +154,12 @@ fn span(items: &[Instance], of: fn(&Instance) -> TableRange) -> Range<usize> {
 
 impl<'a> Turn<'a, '_> {
     fn row_plan(&self, before: Before<'_>, id: NodeId) -> Result<Arc<RowPlan>> {
-        if let Some(plan) = before.plans.borrow().get(&id) {
+        if let Some(plan) = before.plans.rows.borrow().get(&id) {
             return Ok(plan.clone());
         }
         let node = self.doc.tree.node(id).ok_or(Error::InvalidReference)?;
         let plan = Arc::new(RowPlan::new(self.doc, node)?);
-        before.plans.borrow_mut().insert(id, plan.clone());
+        before.plans.rows.borrow_mut().insert(id, plan.clone());
         Ok(plan)
     }
 
@@ -168,10 +184,9 @@ impl<'a> Turn<'a, '_> {
         {
             return Ok(false);
         }
-        let mut remaining = crate::values::STRING_BYTES;
         let mut moved = None;
         for (at, (&a, &b)) in known.iter().zip(scope).enumerate() {
-            if identical(self.values(), a, b, &mut remaining) == Some(true) {
+            if self.same_local(before, at, a, b) {
                 continue;
             }
             if at != plan.ordinal || !plan.shifts {
@@ -184,9 +199,27 @@ impl<'a> Turn<'a, '_> {
             self.state.arena.rewind(mark);
             return Ok(false);
         };
-        self.copy_row(old, from..to, row, moved, checked)?;
+        self.copy_row(old, from..to, row, moved.as_slice(), checked)?;
         self.ids.skip(from, to);
         Ok(true)
+    }
+
+    pub(super) fn same_local(&self, before: Before<'_>, at: usize, old: Value, new: Value) -> bool {
+        let mut compared = before.plans.compared.borrow_mut();
+        if let Some(&(a, b, same)) = compared.get(at)
+            && (a, b) == (old, new)
+        {
+            return same;
+        }
+        let mut remaining = crate::values::STRING_BYTES;
+        let same = identical(self.values(), old, new, &mut remaining) == Some(true);
+        if matches!(new, Value::List(_) | Value::Record(_)) {
+            if compared.len() <= at {
+                compared.resize(at + 1, (Value::Null, Value::Null, true));
+            }
+            compared[at] = (old, new, same);
+        }
+        same
     }
 
     fn check_row(
@@ -278,12 +311,12 @@ impl<'a> Turn<'a, '_> {
         Ok(Some(checked))
     }
 
-    fn copy_row(
+    pub(super) fn copy_row(
         &mut self,
         old: &FrameState,
         rows: Range<usize>,
         row: u32,
-        moved: Option<(usize, Value)>,
+        moved: &[(usize, Value)],
         checked: Vec<Checked>,
     ) -> Result<()> {
         let inner = &old.instances[rows.start + 1..rows.end];
@@ -291,7 +324,8 @@ impl<'a> Turn<'a, '_> {
         if self.state.instances.len() + inner.len() > 100_000 + self.state.leaving {
             return Err(Error::Limit("element count"));
         }
-        let (properties, locals) = (span(inner, |i| i.properties), span(inner, |i| i.locals));
+        let properties = span(&old.instances[rows.clone()], |i| i.properties);
+        let locals = span(inner, |i| i.locals);
         let property_shift = self.state.properties.len() as i64 - properties.start as i64;
         let local_shift = self.state.locals.len() as i64 - locals.start as i64;
         let instance_shift = i64::from(row) - rows.start as i64;
@@ -301,12 +335,13 @@ impl<'a> Turn<'a, '_> {
         };
         self.state.properties.extend_from_slice(&old.properties[properties.clone()]);
         self.state.locals.extend_from_slice(&old.locals[locals]);
+        self.state.instances[row as usize].properties = shifted(old.instances[rows.start].properties, property_shift);
         for instance in inner {
             let locals = shifted(instance.locals, local_shift);
-            if let Some((at, value)) = moved
-                && at < locals.count as usize
-            {
-                self.state.locals[locals.start as usize + at] = value;
+            for &(at, value) in moved {
+                if at < locals.count as usize {
+                    self.state.locals[locals.start as usize + at] = value;
+                }
             }
             self.state.instances.push(Instance {
                 parent: instance.parent.map(|parent| (i64::from(parent) + instance_shift) as u32),

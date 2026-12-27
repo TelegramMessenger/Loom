@@ -96,6 +96,40 @@ impl Budget {
             .ok_or(Error::Limit("instruction limit"))?;
         self.charge(n)
     }
+
+    fn slice(&self) -> usize {
+        if !self.enforced {
+            return self.expression;
+        }
+        let work = self.work.saturating_sub(self.action_floor.unwrap_or(0));
+        let to_tick = self.work.wrapping_sub(1) % 256;
+        self.expression.min(work).min(to_tick)
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.expression -= n;
+        self.work = self.work.saturating_sub(n);
+    }
+
+    #[cold]
+    fn step_slow(&mut self, spent: usize, extra: usize) -> Result<usize> {
+        self.consume(spent);
+        self.instruction(extra)?;
+        Ok(self.slice())
+    }
+}
+
+#[inline(always)]
+fn numbers(op: u8, a: Value, b: Value) -> Option<Value> {
+    use loom_numbers::{BinaryOp, Number, binary, doubles, integers};
+    let op = *BinaryOp::ALL.get(usize::from(op))?;
+    Some(match (a, b) {
+        (Value::Double(a), Value::Double(b)) => doubles(op, a, b).into(),
+        (Value::Int(a), Value::Int(b)) => integers(op, a, b).into(),
+        (Value::Int(a), Value::Double(b)) => binary(op, Number::Int(a), Number::Double(b)).into(),
+        (Value::Double(a), Value::Int(b)) => binary(op, Number::Double(a), Number::Int(b)).into(),
+        _ => return None,
+    })
 }
 
 pub(crate) struct Machine<'a, 'input> {
@@ -141,8 +175,7 @@ impl Machine<'_, '_> {
         &mut self,
         code: &[Instruction],
         pc: &mut usize,
-        base: usize,
-        locals: &[Value],
+        locals: std::ops::Range<usize>,
         op: u8,
         start: usize,
     ) -> Result<()> {
@@ -165,7 +198,7 @@ impl Machine<'_, '_> {
             let argc = end - *pc;
             if argc != arity as usize
                 || !env.handles(next)
-                || start - base + calls.len() + argc > 256
+                || start - locals.end + calls.len() + argc > 256
             {
                 break;
             }
@@ -181,7 +214,7 @@ impl Machine<'_, '_> {
                             .get(slot.0 as usize)
                             .ok_or(Error::InvalidReference)?
                     }
-                    Local(i) => locals.get(i as usize).copied().unwrap_or(Value::Null),
+                    Local(i) => self.local(&locals, i),
                     _ => return Err(Error::InvalidReference),
                 });
             }
@@ -268,16 +301,6 @@ impl Machine<'_, '_> {
         })
     }
 
-    fn literal(&mut self, value: Value) -> Result<Value> {
-        let nodes = self.values().consumed(value)?;
-        self.budget.instruction(nodes >> 4)?;
-        Ok(if nodes > crate::values::VALUE_NODES {
-            Value::Null
-        } else {
-            value
-        })
-    }
-
     fn value_cost(&self, value: Value, full: bool) -> Result<usize> {
         let n = match value {
             Value::List(items) => items.count as usize,
@@ -297,8 +320,20 @@ impl Machine<'_, '_> {
         Ok(if full { n } else { n >> 4 })
     }
 
+    #[inline]
+    fn local(&self, locals: &std::ops::Range<usize>, index: u8) -> Value {
+        let at = locals.start + index as usize;
+        if at < locals.end {
+            self.stack.get(at).copied().unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        }
+    }
+
     fn run(&mut self, expr: ExprId, outer: &[Value], depth: usize) -> Result<Value> {
-        self.run_from(expr, outer, depth, 0, usize::MAX, 0)
+        let first = self.stack.len();
+        self.stack.extend_from_slice(outer);
+        self.run_from(expr, first, depth, 0, usize::MAX, 0)
     }
 
     pub(crate) fn eval_prefix(
@@ -313,8 +348,8 @@ impl Machine<'_, '_> {
             100_000
         };
         self.stack.clear();
-        let result = self.run_from(expr, locals, 0, 0, stop, 0);
-        result.map(|_| ())
+        self.stack.extend_from_slice(locals);
+        self.run_from(expr, 0, 0, 0, stop, 0).map(|_| ())
     }
 
     pub(crate) fn eval_resume(
@@ -330,8 +365,9 @@ impl Machine<'_, '_> {
             100_000
         };
         self.stack.clear();
+        self.stack.extend_from_slice(locals);
         self.stack.extend_from_slice(held);
-        let result = self.run_from(expr, locals, 0, start, usize::MAX, held.len());
+        let result = self.run_from(expr, 0, 0, start, usize::MAX, held.len());
         self.stack.clear();
         result
     }
@@ -339,7 +375,7 @@ impl Machine<'_, '_> {
     fn run_from(
         &mut self,
         expr: ExprId,
-        outer: &[Value],
+        first: usize,
         mut depth: usize,
         start: usize,
         stop: usize,
@@ -355,17 +391,24 @@ impl Machine<'_, '_> {
         let mut code = range
             .slice(&program.instructions)
             .ok_or(Error::InvalidReference)?;
-        let base = self.stack.len() - held;
-        let mut locals = std::borrow::Cow::Borrowed(outer);
+        if stop < code.len() {
+            code = &code[..stop];
+        }
+        let mut base = self.stack.len() - held;
+        let mut stack_limit = base + 256;
         let mut frame = false;
         let mut returns = 0usize;
         let mut pc = start;
+        let mut slice = self.budget.slice();
+        let mut left = slice;
         while let Some(instr) = code.get(pc) {
-            if pc >= stop {
-                return Ok(Value::Null);
+            if left == 0 {
+                slice = self.budget.step_slow(slice, 1)?;
+                left = slice;
+            } else {
+                left -= 1;
             }
-            self.budget.instruction(1)?;
-            if self.stack.len() - base > 256 {
+            if self.stack.len() > stack_limit {
                 return Err(Error::Limit("stack limit"));
             }
             pc += 1;
@@ -378,7 +421,7 @@ impl Machine<'_, '_> {
                         .get(id.0 as usize)
                         .ok_or(Error::InvalidReference)?
                 }
-                Local(id) => locals.get(id as usize).copied().unwrap_or(Value::Null),
+                Local(id) => self.local(&(first..base), id),
                 Field(id) => {
                     let v = self.pop(base);
                     match v {
@@ -386,14 +429,18 @@ impl Machine<'_, '_> {
                             self.arena.lookup_record_field(&doc.constants, rec_id, id)?
                         }
                         Value::String(_) => {
+                            self.budget.consume(slice - left);
                             self.budget.instruction(self.value_cost(v, false)?)?;
                             let field = doc.constants.string(id).ok_or(Error::InvalidReference)?;
-                            match field {
+                            let out = match field {
                                 "upper" => self.text_builtin(2, &[v])?,
                                 "lower" => self.text_builtin(3, &[v])?,
                                 "count" => self.text_builtin(0, &[v])?,
                                 _ => self.values().lookup(v, field)?,
-                            }
+                            };
+                            slice = self.budget.slice();
+                            left = slice;
+                            out
                         }
                         _ => {
                             let field = doc.constants.string(id).ok_or(Error::InvalidReference)?;
@@ -415,7 +462,13 @@ impl Machine<'_, '_> {
                                 .unwrap_or(Value::Null)
                         }
                         Value::Record(_) => v.lookup(source, &v.text(index)?)?,
-                        Value::String(id) => self.text_index(source, id, index)?,
+                        Value::String(id) => {
+                            self.budget.consume(slice - left);
+                            let out = self.text_index(source, id, index)?;
+                            slice = self.budget.slice();
+                            left = slice;
+                            out
+                        }
                         _ => Value::Null,
                     }
                 }
@@ -427,17 +480,50 @@ impl Machine<'_, '_> {
                     }
                 }
                 Binary(op) => {
-                    let b = self.pop(base);
-                    let a = self.pop(base);
-                    if (5..=10).contains(&op)
-                        || (op == 0
-                            && !matches!(a, Value::String(_))
-                            && !matches!(b, Value::String(_)))
-                    {
-                        self.budget
-                            .instruction(self.value_cost(a, false)? + self.value_cost(b, false)?)?;
+                    if self.stack.len() >= base + 2 {
+                        let b = self.stack.pop().unwrap();
+                        let top = self.stack.last_mut().unwrap();
+                        if let Some(value) = numbers(op, *top, b) {
+                            *top = value;
+                            continue;
+                        }
+                        let a = self.stack.pop().unwrap();
+                        if (5..=10).contains(&op)
+                            || (op == 0
+                                && !matches!(a, Value::String(_))
+                                && !matches!(b, Value::String(_)))
+                        {
+                            let extra = self.value_cost(a, false)? + self.value_cost(b, false)?;
+                            if extra <= left {
+                                left -= extra;
+                            } else {
+                                slice = self.budget.step_slow(slice - left, extra)?;
+                                left = slice;
+                            }
+                        }
+                        binary(&doc.constants, self.arena, op, a, b)?
+                    } else {
+                        let b = self.pop(base);
+                        let a = self.pop(base);
+                        if let Some(value) = numbers(op, a, b) {
+                            self.stack.push(value);
+                            continue;
+                        }
+                        if (5..=10).contains(&op)
+                            || (op == 0
+                                && !matches!(a, Value::String(_))
+                                && !matches!(b, Value::String(_)))
+                        {
+                            let extra = self.value_cost(a, false)? + self.value_cost(b, false)?;
+                            if extra <= left {
+                                left -= extra;
+                            } else {
+                                slice = self.budget.step_slow(slice - left, extra)?;
+                                left = slice;
+                            }
+                        }
+                        binary(&doc.constants, self.arena, op, a, b)?
                     }
-                    binary(&doc.constants, self.arena, op, a, b)?
                 }
                 Jump(target) => {
                     pc = target as usize;
@@ -464,15 +550,23 @@ impl Machine<'_, '_> {
                     }
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let args = &self.stack[start..];
-                    self.budget
-                        .instruction(builtins::cost(self.values(), op, args)?)?;
+                    let cost = builtins::cost(self.values(), op, args)?;
+                    if cost <= left {
+                        left -= cost;
+                    } else {
+                        slice = self.budget.step_slow(slice - left, cost)?;
+                        left = slice;
+                    }
                     if self
                         .hosts
                         .environment
                         .as_ref()
                         .is_some_and(|env| env.handles(op))
                     {
-                        self.environment_calls(code, &mut pc, base, &locals, op, start)?;
+                        self.budget.consume(slice - left);
+                        self.environment_calls(code, &mut pc, first..base, op, start)?;
+                        slice = self.budget.slice();
+                        left = slice;
                         continue;
                     }
                     let value = match self.hosts.environment.as_deref() {
@@ -488,9 +582,27 @@ impl Machine<'_, '_> {
                     let args = &self.stack[start..];
                     let value = if matches!(instr, List(_)) {
                         let list = self.arena.list(args)?;
-                        self.literal(list)?
+                        let nodes = self.values().consumed(list)?;
+                        let extra = nodes >> 4;
+                        if extra <= left {
+                            left -= extra;
+                        } else {
+                            slice = self.budget.step_slow(slice - left, extra)?;
+                            left = slice;
+                        }
+                        if nodes > crate::values::VALUE_NODES {
+                            Value::Null
+                        } else {
+                            list
+                        }
                     } else if let Some(text) = builtins::join(self.values(), args, "")? {
-                        self.budget.instruction(text.len() >> 5)?;
+                        let extra = text.len() >> 5;
+                        if extra <= left {
+                            left -= extra;
+                        } else {
+                            slice = self.budget.step_slow(slice - left, extra)?;
+                            left = slice;
+                        }
                         self.arena.string(text)?
                     } else {
                         Value::Null
@@ -498,19 +610,32 @@ impl Machine<'_, '_> {
                     self.stack.truncate(start);
                     value
                 }
-                Record(keys) => {
-                    let keys = keys
+                Record(source) => {
+                    let keys = source
                         .slice(&program.literal_keys)
                         .ok_or(Error::InvalidReference)?;
                     let start = base.max(self.stack.len().saturating_sub(keys.len()));
                     let args = &self.stack[start..];
-                    let value = self.arena.record(
-                        &doc.constants,
-                        &keys[keys.len() - args.len()..],
-                        args,
-                    )?;
+                    let value = if args.len() == keys.len() {
+                        self.arena.literal_record(&doc.constants, source, keys, args)?
+                    } else {
+                        let keys = &keys[keys.len() - args.len()..];
+                        self.arena.record(&doc.constants, keys, args)?
+                    };
                     self.stack.truncate(start);
-                    self.literal(value)?
+                    let nodes = self.values().consumed(value)?;
+                    let extra = nodes >> 4;
+                    if extra <= left {
+                        left -= extra;
+                    } else {
+                        slice = self.budget.step_slow(slice - left, extra)?;
+                        left = slice;
+                    }
+                    if nodes > crate::values::VALUE_NODES {
+                        Value::Null
+                    } else {
+                        value
+                    }
                 }
                 Host(f, n) => {
                     self.budget.calls.external += 1;
@@ -523,7 +648,7 @@ impl Machine<'_, '_> {
                 }
                 Apply(f, n) => {
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
-                    let tail = pc == code.len();
+                    let tail = pc == code.len() && stop == usize::MAX;
                     if (tail && depth / DEPTH_UNIT >= TAIL_DEPTH)
                         || (!tail && depth % DEPTH_UNIT >= CALL_DEPTH)
                     {
@@ -535,45 +660,32 @@ impl Machine<'_, '_> {
                             .get(f.0 as usize)
                             .and_then(|r| r.slice(&program.instructions))
                             .ok_or(Error::InvalidReference)?;
-                        let args = match &mut locals {
-                            std::borrow::Cow::Borrowed(_) => {
-                                locals = std::borrow::Cow::Owned(Vec::with_capacity(
-                                    self.stack.len() - start,
-                                ));
-                                locals.to_mut()
-                            }
-                            std::borrow::Cow::Owned(v) => v,
-                        };
-                        args.clear();
-                        args.extend_from_slice(&self.stack[start..]);
+                        let count = self.stack.len() - start;
+                        self.stack.copy_within(start.., first);
+                        base = first + count;
                         self.stack.truncate(base);
                         frame = true;
                         pc = 0;
                         if let Some(Frame(size)) = code.first() {
-                            args.resize(args.len().max(*size as usize), Value::Null);
+                            base = first + count.max(*size as usize);
+                            self.stack.resize(base, Value::Null);
                             pc = 1;
                         }
+                        stack_limit = base + 256;
                         returns += 1;
                         depth += DEPTH_UNIT;
                         continue;
                     } else {
+                        self.budget.consume(slice - left);
                         let value = match self.stack[start..] {
-                            [] => self.apply(f, None, depth + 1)?,
-                            [Value::Int(n)] => {
-                                self.stack.truncate(start);
-                                self.apply(f, Some(n), depth + 1)?
-                            }
-                            [a, b] => {
-                                self.stack.truncate(start);
-                                self.run(f, &[a, b], depth + 1)?
-                            }
-                            _ => {
-                                let args = self.stack[start..].to_vec();
-                                self.stack.truncate(start);
-                                self.run(f, &args, depth + 1)?
-                            }
+                            [] => self.apply(f, None, start, depth + 1)?,
+                            [Value::Int(n)] => self.apply(f, Some(n), start, depth + 1)?,
+                            _ => self.run_from(f, start, depth + 1, 0, usize::MAX, 0)?,
                         };
+                        self.stack.truncate(start);
                         self.budget.instruction(1 + self.value_cost(value, true)?)?;
+                        slice = self.budget.slice();
+                        left = slice;
                         value
                     }
                 }
@@ -588,19 +700,29 @@ impl Machine<'_, '_> {
                         self.stack.push(Value::Null);
                         continue;
                     }
-                    let mut scope = locals.to_vec();
-                    scope.resize(offset as usize, Value::Null);
-                    self.each(op, f, source, initial, scope, depth + 1)?
+                    self.budget.consume(slice - left);
+                    let value =
+                        self.each(op, f, source, initial, first..base, offset as usize, depth + 1)?;
+                    slice = self.budget.slice();
+                    left = slice;
+                    value
                 }
                 Frame(size) => {
                     frame = true;
-                    let n = locals.len().max(size as usize);
-                    locals.to_mut().resize(n, Value::Null);
+                    let more = (first + size as usize).saturating_sub(base);
+                    if self.stack.len() == base {
+                        self.stack.resize(base + more, Value::Null);
+                    } else {
+                        self.stack.splice(base..base, std::iter::repeat_n(Value::Null, more));
+                    }
+                    base += more;
+                    stack_limit = base + 256;
                     continue;
                 }
                 Store(index) => {
                     let v = self.pop(base);
-                    if frame && let Some(slot) = locals.to_mut().get_mut(index as usize) {
+                    let at = first + index as usize;
+                    if frame && at < base && let Some(slot) = self.stack.get_mut(at) {
                         *slot = v;
                     }
                     continue;
@@ -608,8 +730,13 @@ impl Machine<'_, '_> {
             };
             self.stack.push(out);
         }
+        self.budget.consume(slice - left);
+        if pc >= stop {
+            self.stack.drain(first..base);
+            return Ok(Value::Null);
+        }
         let v = self.pop(base);
-        self.stack.truncate(base);
+        self.stack.truncate(first);
         if returns > 0 {
             self.budget
                 .instruction(returns * (1 + self.value_cost(v, true)?))?;
@@ -623,7 +750,8 @@ impl Machine<'_, '_> {
         f: ExprId,
         source: Value,
         initial: Value,
-        mut scope: Vec<Value>,
+        locals: std::ops::Range<usize>,
+        offset: usize,
         depth: usize,
     ) -> Result<Value> {
         use Value::*;
@@ -640,19 +768,22 @@ impl Machine<'_, '_> {
         let mut hits = 0;
         let mut out = Vec::new();
         let mut best = None;
-        let base = scope.len();
+        let start = self.stack.len();
+        let shown = locals.start..locals.end.min(locals.start + offset);
         for i in 0..count {
             self.budget.instruction(1)?;
             let List(range) = source else {
                 return Err(Error::InvalidReference);
             };
             let item = self.values().list(range)?[i];
-            scope.truncate(base);
+            self.stack.extend_from_within(shown.clone());
+            self.stack.resize(start + offset, Null);
             if op == 11 {
-                scope.push(acc);
+                self.stack.push(acc);
             }
-            scope.extend_from_slice(&[item, Int(i as i64)]);
-            let result = self.run(f, &scope, depth)?;
+            self.stack.push(item);
+            self.stack.push(Int(i as i64));
+            let result = self.run_from(f, start, depth, 0, usize::MAX, 0)?;
             let v = self.values();
             match op {
                 0 | 3 => out.push(result),
@@ -772,5 +903,59 @@ mod limits {
         budget.expression = 4;
         budget.instruction(4).unwrap();
         assert_eq!(budget.instruction(1), Err(Error::Limit("instruction limit")));
+    }
+
+    #[test]
+    fn tight_jump_loops_still_stop_at_exact_instruction_work_and_time_limits() {
+        use crate::document::{Instruction::Jump, Program};
+        use crate::host::Hosts;
+        use crate::model::{NodeId, NodeTable, StringId, TableRange};
+        let doc = Document {
+            title: StringId(0),
+            constants: crate::binary::Constants::default(),
+            slots: vec![],
+            functions: vec![],
+            program: Program {
+                instructions: vec![Jump(0)],
+                expressions: vec![TableRange { start: 0, count: 1 }],
+                ..Default::default()
+            },
+            tree: NodeTable::default(),
+            root: NodeId(0),
+            handlers: vec![],
+            sources: vec![],
+            meta: None,
+        };
+        let hosts = Hosts::resolve(&doc, &[]).unwrap();
+        let mut run = |budget: &mut Budget, trust: Trust| {
+            let mut m = Machine {
+                document: &doc,
+                arena: &mut Arena::default(),
+                trust,
+                hosts: &hosts,
+                slots: &[],
+                budget,
+                reads: &mut vec![],
+                stack: &mut vec![],
+            };
+            m.run(ExprId(0), &[], 0)
+        };
+        let mut budget = Budget::for_trust(Trust::App);
+        budget.expression = 17;
+        assert_eq!(run(&mut budget, Trust::App), Err(Error::Limit("instruction limit")));
+        assert_eq!(budget.expression, 0);
+
+        let mut budget = Budget::frame();
+        budget.expression = 5000;
+        budget.work = 300;
+        budget.action_floor = Some(250);
+        assert_eq!(run(&mut budget, Trust::Untrusted), Err(Error::Limit("action work")));
+        assert_eq!(budget.work, 249);
+
+        let mut budget = Budget::frame();
+        budget.expression = 5000;
+        budget.deadline = Some(Instant::now() - Duration::from_secs(1));
+        assert_eq!(run(&mut budget, Trust::Untrusted), Err(Error::Limit("evaluation time")));
+        assert_eq!(budget.expression, 5000 - 256);
     }
 }

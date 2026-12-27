@@ -91,20 +91,20 @@ fn repeated_calls_still_spend_the_work_and_arena_space_of_the_first_call() {
     };
     let mark = m.arena.mark();
     m.budget.expression = 260;
-    let first = m.apply(ExprId(2), None, 1).unwrap();
+    let first = m.apply(ExprId(2), None, 0, 1).unwrap();
     assert_eq!(m.budget.expression, 130);
-    assert_eq!(m.apply(ExprId(2), None, 1).unwrap(), first);
+    assert_eq!(m.apply(ExprId(2), None, 0, 1).unwrap(), first);
     assert_eq!(m.budget.expression, 0);
     m.budget.expression = 129;
     assert_eq!(
-        m.apply(ExprId(2), None, 1),
+        m.apply(ExprId(2), None, 0, 1),
         Err(Error::Limit("instruction limit"))
     );
     assert_eq!(m.arena.used_bytes(), 2 * size_of::<Value>());
     m.arena.rewind(mark);
     m.arena.list(&[Value::Int(11)]).unwrap();
     m.budget.expression = 130;
-    let Value::List(items) = m.apply(ExprId(2), None, 1).unwrap() else {
+    let Value::List(items) = m.apply(ExprId(2), None, 0, 1).unwrap() else {
         panic!()
     };
     assert_eq!(m.values().list(items).unwrap(), [Value::Int(7)]);
@@ -113,7 +113,7 @@ fn repeated_calls_still_spend_the_work_and_arena_space_of_the_first_call() {
         .unwrap();
     m.budget.expression = 130;
     assert_eq!(
-        m.apply(ExprId(2), None, 1),
+        m.apply(ExprId(2), None, 0, 1),
         Err(Error::Limit("value arena"))
     );
 }
@@ -133,9 +133,9 @@ fn a_shallower_result_cannot_bypass_the_call_limit() {
         stack: &mut vec![],
     };
     m.budget.expression = 1000;
-    assert_eq!(m.apply(ExprId(1), None, CALL_DEPTH - 1), Ok(Value::Int(7)));
+    assert_eq!(m.apply(ExprId(1), None, 0, CALL_DEPTH - 1), Ok(Value::Int(7)));
     m.reads.clear();
-    assert_ne!(m.apply(ExprId(1), None, CALL_DEPTH).unwrap(), Value::Int(7));
+    assert_ne!(m.apply(ExprId(1), None, 0, CALL_DEPTH).unwrap(), Value::Int(7));
     assert!(m.reads.is_empty());
 }
 

@@ -36,6 +36,17 @@ fn plain(encoded: &str) -> String {
         .unwrap_or_else(|| encoded.to_owned())
 }
 
+fn step_name(bytes: &[u8]) -> Option<String> {
+    let line = std::str::from_utf8(bytes).ok()?.lines().next()?;
+    let mut fields = line.splitn(4, '\t');
+    let (_, Some("-"), Some("step"), Some(value)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return None;
+    };
+    Some(plain(value))
+}
+
 fn packet_size(stream: &mut impl Read) -> Result<usize> {
     let mut length = [0; 4];
     stream.read_exact(&mut length).map_err(|e| e.to_string())?;
@@ -902,6 +913,14 @@ impl Report {
                                 }
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
+                            "observe"
+                                if capture.is_some()
+                                    && step_name(&text).as_deref() == Some("scrollIfPresent") =>
+                            {
+                                if let Some(e) = scrollable(&page, page.root(), size, 0.0, 0.0, true) {
+                                    page.follow_scroll(e, 240.0);
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -1176,5 +1195,17 @@ impl<'a> Resources<'a> {
             Some(host) => env.with_fact_host(locale::OPCODES, host),
             None => env,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_name;
+
+    #[test]
+    fn step_name_decodes_scroll_if_present_from_transcript_header() {
+        let packet = b"57\t-\tstep\tsc2Nyb2xsSWZQcmVzZW50\n57\t@0\tkind\tsroot\n";
+        assert_eq!(step_name(packet).as_deref(), Some("scrollIfPresent"));
+        assert_eq!(step_name(b"57\t@0\tkind\tsroot\n"), None);
     }
 }

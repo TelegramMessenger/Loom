@@ -1059,3 +1059,86 @@ fn moving_masked_fill_uses_a_mask_group() {
     assert!(snapshot.layout.moves(element));
     assert!(grouped(snapshot.layout, element));
 }
+
+#[test]
+fn fractional_picture_content_draws_through_a_turned_layer() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, Op, Scene, Step};
+    use loom_render::list::{BoxShape, Command as DrawCommand, Picture};
+    use loom_render::runtime::PageLayout;
+    struct PictureRef {
+        layout: PageLayout,
+        pictures: [Picture; 1],
+    }
+    impl loom_render::runtime::Bindings for PictureRef {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(&self.layout)
+        }
+        fn placed_picture(&self, _layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
+            Ok(Some(DisplayList {
+                commands: &[DrawCommand::Picture(0)],
+                pictures: &self.pictures,
+                ..Default::default()
+            }))
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let pixels = [255u8; 16];
+    let decoded = resources::DecodedPicture::rgba(2, 2, &pixels).unwrap();
+    let handle = decoded.handle().unwrap();
+    let uses_turn = |fractional: bool| {
+        let mut layout = PageLayout::default();
+        let element = layout.layout.tree.create_default(loom_render::Kind::Image);
+        let frame = Frame { x: 4., y: 4., width: 20., height: 20. };
+        layout.layout.tree.nodes[element as usize].frame = frame;
+        if fractional {
+            let mut style = layout.layout.tree.style(element).clone();
+            style.set_flag(1 << 2, true);
+            layout.layout.tree.set_style(element, style);
+        }
+        let resources = PictureRef {
+            layout,
+            pictures: [Picture {
+                handle,
+                time: 0.,
+                shape: BoxShape { frame, ..Default::default() },
+                image: frame,
+                tint: None,
+                opacity: 1.,
+                grows: 1.,
+            }],
+        };
+        let mut scene = Scene::default();
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Transform(loom_render::drawing::Affine::moved(0.41, 1.12)),
+                end: 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Content(Op::Picture { frame, radius: 0. }),
+        });
+        let display = Display::default();
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built.items().iter().any(|item| matches!(item.shape, Shape::Turned(..)))
+    };
+    assert!(!uses_turn(false));
+    assert!(uses_turn(true));
+}

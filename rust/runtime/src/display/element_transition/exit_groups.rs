@@ -384,10 +384,9 @@ impl ExitGroups {
                     _ => at + 1,
                 };
                 if let Step::Group {
-                    effect: Effect::Clip(shell),
+                    effect: Effect::Clip(_),
                     ..
                 } = command.step
-                    && shell.radii == [0.; 4]
                     && start + 1 < at
                     && at <= end
                     && pending.len() < LIMIT

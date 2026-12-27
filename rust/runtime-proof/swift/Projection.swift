@@ -11,6 +11,15 @@ func bits(_ x: Double) -> String {
 
 func string(_ s: String) -> String { "s" + Data(s.utf8).base64EncodedString() }
 func list(_ fields: [String]) -> String { "[" + fields.joined(separator: ",") + "]" }
+func overlap(_ a: CGRect, _ b: CGRect) -> CGRect? {
+    #if canImport(CoreGraphics)
+    return a.intersects(b) ? a.intersection(b) : nil
+    #else
+    let x = max(a.minX, b.minX), y = max(a.minY, b.minY)
+    let width = min(a.maxX, b.maxX) - x, height = min(a.maxY, b.maxY) - y
+    return width > 0 && height > 0 ? CGRect(x: x, y: y, width: width, height: height) : nil
+    #endif
+}
 func rect(_ r: CGRect) -> String { list([r.origin.x, r.origin.y, r.width, r.height].map { bits($0) }) }
 func value(_ v: Value) -> String {
     switch v {
@@ -208,7 +217,7 @@ struct Snapshot {
         func display(_ e: Element, _ clip: CGRect) {
             guard !e.style.hidden, !e.isInactiveAlternative else { return }
             let r = LoomFocusTraversal.absoluteFrame(e), path = paths[ObjectIdentifier(e)]!
-            if !e.kind.isTransparent, !r.isEmpty, r.intersects(clip) {
+            if !e.kind.isTransparent, !r.isEmpty, overlap(r, clip) != nil {
                 row(path,"display.\(ordinal)",list([string(String(describing: e.kind)),rect(r),rect(clip),bits(e.style.opacity)]))
                 ordinal += 1
                 if let pixels = scenePixels(e) { row(path, "paint.scenePixels", "b" + Data(pixels).base64EncodedString()) }
@@ -223,8 +232,8 @@ struct Snapshot {
                     row(path,"paint." + key,value(v))
                 }
             }
-            let next = e.style.clip || e.kind.isScroll ? clip.intersection(r) : clip
-            if !next.isEmpty { for c in paintChildren(e, lifted: lifted) { display(c, next) } }
+            let next = e.style.clip || e.kind.isScroll ? overlap(clip, r) : clip
+            if let next, !next.isEmpty { for c in paintChildren(e, lifted: lifted) { display(c, next) } }
         }
         display(runtime.root, CGRect(origin: .zero, size: screen.test.size(for: runtime.document)))
         let reader = Reader(hasAdjustables: runtime.hasAdjustables)

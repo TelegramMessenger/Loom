@@ -1,5 +1,60 @@
 use super::{Error, TableRange, resources};
 use resources::{Face, Paragraphs, Row, Span};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    hash::{BuildHasherDefault, Hasher},
+    rc::Rc,
+};
+
+const HARD: u8 = 1;
+const WHITESPACE: u8 = 2;
+const BLANK: u8 = 4;
+const TAB: u8 = 8;
+const ALLOWED: u8 = 16;
+
+const MAX_CLUSTER_ENTRIES: usize = 512;
+const MAX_CLUSTER_KEY_BYTES: usize = 16_384;
+const MAX_CLUSTER_STORAGE: usize = 1 << 20;
+
+#[derive(Default)]
+struct IdentityHash(u64);
+
+impl Hasher for IdentityHash {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 = hash_bytes(bytes);
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut state = 0xcbf2_9ce4_8422_2325_u64;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let word = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        state = (state ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut word = 0u64;
+        for (i, &b) in rem.iter().enumerate() {
+            word |= u64::from(b) << (i * 8);
+        }
+        state = (state ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    state ^= state >> 33;
+    state = state.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    state ^ (state >> 33)
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Cut {
@@ -10,14 +65,140 @@ pub(super) enum Cut {
     Balance,
 }
 
+#[derive(Clone, Copy)]
 struct Cluster {
-    end: u32,
     advance: f64,
-    hard: bool,
-    whitespace: bool,
-    blank: bool,
-    tab: bool,
-    allowed: bool,
+    end: u32,
+    flags: u8,
+}
+
+impl Cluster {
+    #[inline(always)]
+    fn hard(self) -> bool {
+        self.flags & HARD != 0
+    }
+
+    #[inline(always)]
+    fn whitespace(self) -> bool {
+        self.flags & WHITESPACE != 0
+    }
+
+    #[inline(always)]
+    fn blank(self) -> bool {
+        self.flags & BLANK != 0
+    }
+
+    #[inline(always)]
+    fn tab(self) -> bool {
+        self.flags & TAB != 0
+    }
+
+    #[inline(always)]
+    fn allowed(self) -> bool {
+        self.flags & ALLOWED != 0
+    }
+}
+
+struct CachedClusters {
+    key_start: u32,
+    key_len: u32,
+    next: u32,
+    clusters: Rc<[Cluster]>,
+}
+
+#[derive(Default)]
+struct ClusterCache {
+    generation: u64,
+    heads: HashMap<u64, u32, BuildHasherDefault<IdentityHash>>,
+    items: Vec<CachedClusters>,
+    key_bytes: Vec<u8>,
+    scratch: Vec<u8>,
+}
+
+impl ClusterCache {
+    fn sync(&mut self, generation: u64) {
+        if self.generation != generation {
+            self.clear();
+            self.generation = generation;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.heads.clear();
+        self.items.clear();
+        self.key_bytes.clear();
+    }
+
+    fn encode(&mut self, text: &str, spans: &[Span<'_>]) -> Option<u64> {
+        let est = 8 + text.len() + spans.len() * 32;
+        if est > MAX_CLUSTER_KEY_BYTES {
+            return None;
+        }
+        self.scratch.clear();
+        self.scratch.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        self.scratch.extend_from_slice(text.as_bytes());
+        self.scratch.extend_from_slice(&(spans.len() as u32).to_le_bytes());
+        for span in spans {
+            let family = span.face.family.as_bytes();
+            if self.scratch.len() + 36 + family.len() > MAX_CLUSTER_KEY_BYTES {
+                return None;
+            }
+            self.scratch.extend_from_slice(&span.bytes.start.to_le_bytes());
+            self.scratch.extend_from_slice(&span.bytes.count.to_le_bytes());
+            self.scratch.extend_from_slice(&(family.len() as u32).to_le_bytes());
+            self.scratch.extend_from_slice(family);
+            self.scratch.extend_from_slice(&span.face.size.to_bits().to_le_bytes());
+            self.scratch.extend_from_slice(&span.face.weight.to_bits().to_le_bytes());
+            self.scratch.extend_from_slice(&(span.face.flags & !6).to_le_bytes());
+            self.scratch.extend_from_slice(&span.gap.to_bits().to_le_bytes());
+            self.scratch.extend_from_slice(&span.kern.to_bits().to_le_bytes());
+            let (has_att, att) = match span.attachment {
+                Some(w) => (1u8, w.to_bits()),
+                None => (0u8, 0u32),
+            };
+            self.scratch.push(has_att);
+            self.scratch.extend_from_slice(&att.to_le_bytes());
+        }
+        Some(hash_bytes(&self.scratch))
+    }
+
+    fn lookup(&self, hash: u64) -> Option<Rc<[Cluster]>> {
+        let mut index = *self.heads.get(&hash)?;
+        let needle = self.scratch.as_slice();
+        while index != u32::MAX {
+            let item = &self.items[index as usize];
+            let start = item.key_start as usize;
+            let end = start + item.key_len as usize;
+            if &self.key_bytes[start..end] == needle {
+                return Some(item.clusters.clone());
+            }
+            index = item.next;
+        }
+        None
+    }
+
+    fn insert(&mut self, hash: u64, clusters: Rc<[Cluster]>) {
+        if self.items.len() >= MAX_CLUSTER_ENTRIES
+            || self.key_bytes.len() + self.scratch.len() > MAX_CLUSTER_STORAGE
+        {
+            self.clear();
+        }
+        let key_start = self.key_bytes.len() as u32;
+        let key_len = self.scratch.len() as u32;
+        self.key_bytes.extend_from_slice(&self.scratch);
+        let index = self.items.len() as u32;
+        let next = self.heads.insert(hash, index).unwrap_or(u32::MAX);
+        self.items.push(CachedClusters {
+            key_start,
+            key_len,
+            next,
+            clusters,
+        });
+    }
+}
+
+thread_local! {
+    static CLUSTERS: RefCell<ClusterCache> = RefCell::new(ClusterCache::default());
 }
 
 fn range(start: u32, end: u32) -> TableRange {
@@ -27,7 +208,16 @@ fn range(start: u32, end: u32) -> TableRange {
     }
 }
 
-fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Vec<Cluster>, Error> {
+fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Rc<[Cluster]>, Error> {
+    let generation = crate::desktop::text::generation();
+    let cached = CLUSTERS.with_borrow_mut(|table| {
+        table.sync(generation);
+        let hash = table.encode(text, spans)?;
+        Some((hash, table.lookup(hash)))
+    });
+    if let Some((_, Some(hit))) = cached {
+        return Ok(hit);
+    }
     let breaks = resources::line_breaks_rc(text)?;
     let mut result = Vec::new();
     let mut end_idx = 0usize;
@@ -53,11 +243,7 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
                 result.push(Cluster {
                     end: bytes.start + bytes.count,
                     advance: f64::from(advance) + f64::from(first.gap),
-                    hard: false,
-                    whitespace: false,
-                    blank: false,
-                    tab: false,
-                    allowed: breaks.get(end_idx) == Some(&utf16),
+                    flags: if breaks.get(end_idx) == Some(&utf16) { ALLOWED } else { 0 },
                 });
             }
             continue;
@@ -73,16 +259,16 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
         let mut gap_idx = 0usize;
         for c in shaped.iter() {
             let start = offset;
-            let (hard, whitespace, blank, tab) = if c.length == 1
+            let mut flags = if c.length == 1
                 && let Some(&b) = part_bytes.get(offset)
                 && b < 0x80
             {
                 offset += 1;
                 match b {
-                    b' ' => (false, true, true, false),
-                    b'\t' => (false, true, true, true),
-                    b'\n' | b'\r' | 0x0b | 0x0c => (true, true, true, false),
-                    _ => (false, false, false, false),
+                    b' ' => WHITESPACE | BLANK,
+                    b'\t' => WHITESPACE | BLANK | TAB,
+                    b'\n' | b'\r' | 0x0b | 0x0c => HARD | WHITESPACE | BLANK,
+                    _ => 0,
                 }
             } else {
                 let mut units = 0;
@@ -96,14 +282,22 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
                 }
                 let piece = &part[start..offset];
                 let whitespace = piece.chars().all(char::is_whitespace);
-                (
-                    piece.contains([
-                        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-                    ]),
-                    whitespace,
-                    whitespace && !piece.contains(['\u{a0}', '\u{2007}', '\u{202f}']),
-                    piece == "\t",
-                )
+                let mut f = 0u8;
+                if piece.contains([
+                    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+                ]) {
+                    f |= HARD;
+                }
+                if whitespace {
+                    f |= WHITESPACE;
+                    if !piece.contains(['\u{a0}', '\u{2007}', '\u{202f}']) {
+                        f |= BLANK;
+                    }
+                }
+                if piece == "\t" {
+                    f |= TAB;
+                }
+                f
             };
             let end = bytes.start + offset as u32;
             utf16 += c.length;
@@ -119,25 +313,34 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
                     break;
                 }
             }
+            if breaks.get(end_idx) == Some(&utf16) {
+                flags |= ALLOWED;
+            }
             result.push(Cluster {
                 end,
                 advance,
-                hard,
-                whitespace,
-                blank,
-                tab,
-                allowed: breaks.get(end_idx) == Some(&utf16),
+                flags,
             });
         }
         if offset != part.len() {
             return Err(Error::Resource);
         }
     }
-    Ok(result)
+    let out: Rc<[Cluster]> = Rc::from(result);
+    if let Some((hash, None)) = cached {
+        let now = crate::desktop::text::generation();
+        if now == generation {
+            CLUSTERS.with_borrow_mut(|table| {
+                table.sync(now);
+                table.insert(hash, out.clone());
+            });
+        }
+    }
+    Ok(out)
 }
 
 fn advance(x: f64, cluster: &Cluster) -> f64 {
-    let start = if cluster.tab {
+    let start = if cluster.tab() {
         x.max(((x / 28.).floor() + 1.).min(12.) * 28.)
     } else {
         x
@@ -150,15 +353,15 @@ fn next(cs: &[Cluster], start: usize, width: f64) -> usize {
     let mut last_break = start;
     let mut hanging = false;
     for (i, c) in cs.iter().enumerate().skip(start) {
-        if c.hard {
+        if c.hard() {
             return i + 1;
         }
         x = advance(x, c);
         if x > width {
-            if hanging && (!c.whitespace || c.tab) {
+            if hanging && (!c.whitespace() || c.tab()) {
                 return i;
             }
-            if !hanging && !c.blank {
+            if !hanging && !c.blank() {
                 return if last_break > start {
                     last_break
                 } else {
@@ -167,7 +370,7 @@ fn next(cs: &[Cluster], start: usize, width: f64) -> usize {
             }
             hanging = true;
         }
-        if c.allowed {
+        if c.allowed() {
             last_break = i + 1;
         }
     }
@@ -184,7 +387,7 @@ fn held(line: &[Cluster]) -> f64 {
     let mut held = 0_f64;
     for cluster in line {
         x = advance(x, cluster);
-        if !cluster.blank {
+        if !cluster.blank() {
             held = held.max(x);
         }
     }
@@ -259,7 +462,7 @@ pub(super) fn rows(
             let paragraph = if matches!(cut, Cut::End | Cut::Balance) {
                 cs[start..]
                     .iter()
-                    .position(|c| c.hard)
+                    .position(|c| c.hard())
                     .map(|i| start + i)
                     .filter(|&i| i + 1 < cs.len())
             } else {
@@ -269,7 +472,7 @@ pub(super) fn rows(
                 let mut fitted = cs[start].end;
                 let mut x = 0.0;
                 for cluster in &cs[start..] {
-                    if cluster.hard {
+                    if cluster.hard() {
                         break;
                     }
                     x = advance(x, cluster);
@@ -293,7 +496,7 @@ pub(super) fn rows(
                         left -= cs[head].advance;
                         head += 1;
                     }
-                    while head > start && cs[head - 1].whitespace {
+                    while head > start && cs[head - 1].whitespace() {
                         head -= 1;
                     }
                 }
@@ -303,7 +506,7 @@ pub(super) fn rows(
                         tail -= 1;
                         left -= cs[tail].advance;
                     }
-                    while tail < stop && cs[tail].whitespace {
+                    while tail < stop && cs[tail].whitespace() {
                         tail += 1;
                     }
                 }
@@ -767,7 +970,7 @@ mod tests {
                 .sum::<f64>();
             let mut from = 0;
             let mut visible = mark;
-            for cluster in clusters(&mut cache, source, &[span, colored]).unwrap() {
+            for cluster in clusters(&mut cache, source, &[span, colored]).unwrap().iter() {
                 if cluster.end <= hidden.start || from >= hidden.start + hidden.count {
                     visible += cluster.advance;
                 }

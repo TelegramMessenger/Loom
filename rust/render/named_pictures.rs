@@ -77,12 +77,23 @@ fn slot_picture(
     HostPicture::default()
 }
 
+const SYMBOL_LIMIT: usize = 256;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct SymbolKey {
+    name: String,
+    points: u32,
+    weight: u32,
+    scale: u32,
+    fills: bool,
+}
+
 #[derive(Default)]
 pub struct NamedPictures {
     session: u64,
     pub proof_appearance: Option<bool>,
     catalog: std::collections::HashMap<(bool, String), HostPicture>,
-    symbols: Vec<u32>,
+    symbols: std::collections::HashMap<SymbolKey, Option<symbol::SymbolImage>>,
     owned: Vec<still::DerivedImage>,
     slot_images: Vec<still::DerivedImage>,
     samples: Samples,
@@ -127,8 +138,8 @@ impl NamedPictures {
             .unwrap_or(false)
         {
             self.begin_slots();
-            for id in self.symbols.drain(..) {
-                symbol::loom_image_symbol_close(id);
+            for symbol in self.symbols.drain().filter_map(|(_, symbol)| symbol) {
+                symbol::loom_image_symbol_close(symbol.id);
             }
             for image in self.owned.drain(..) {
                 still::loom_image_close_derived(image);
@@ -171,6 +182,36 @@ impl NamedPictures {
         }
     }
 
+    pub(super) fn symbol_image(
+        &mut self,
+        name: &str,
+        raw: char_p::Ref<'_>,
+        points: f32,
+        weight: f32,
+        scale: f32,
+        fills: bool,
+    ) -> Option<symbol::SymbolImage> {
+        let key = SymbolKey {
+            name: name.to_owned(),
+            points: (points + 0.).to_bits(),
+            weight: (weight + 0.).to_bits(),
+            scale: (scale + 0.).to_bits(),
+            fills,
+        };
+        if let Some(&known) = self.symbols.get(&key) {
+            return known;
+        }
+        if self.symbols.len() >= SYMBOL_LIMIT {
+            for symbol in self.symbols.drain().filter_map(|(_, symbol)| symbol) {
+                symbol::loom_image_symbol_close(symbol.id);
+            }
+        }
+        let made = symbol::loom_image_symbol(raw, points, weight, scale, fills);
+        let found = (made.id != 0).then_some(made);
+        self.symbols.insert(key, found);
+        found
+    }
+
     pub fn natural(&mut self, name: &str, symbol: Option<(f64, f32)>) -> Option<Size> {
         let plain = !name.is_empty()
             && name
@@ -189,20 +230,12 @@ impl NamedPictures {
             });
         }
         let named = char_p::Box::try_from(name.to_owned()).ok().filter(|_| name.len() <= 128)?;
-        let made = symbol::loom_image_symbol(
-            named.as_ref(),
-            ((points * 2.).round() / 2.).max(1.) as f32,
-            weight,
-            1.,
-            false,
-        );
-        (made.id != 0).then(|| {
-            symbol::loom_image_symbol_close(made.id);
-            Size {
+        let points = ((points * 2.).round() / 2.).max(1.) as f32;
+        self.symbol_image(name, named.as_ref(), points, weight, 1., false)
+            .map(|made| Size {
                 width: made.w.into(),
                 height: made.h.into(),
-            }
-        })
+            })
     }
 
     fn art(&mut self, name: &str) -> Option<Size> {
@@ -510,5 +543,27 @@ mod tests {
         assert_eq!((asset.size.width * 2.).fract(), 0.);
         assert_eq!((asset.size.height * 2.).fract(), 0.);
         assert_eq!(request.placement, loom_render::placement::Placement::Stretch);
+    }
+
+    #[test]
+    fn repeated_symbols_reuse_one_handle_per_look() {
+        let _guard = super::super::tests::exclusive();
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        let mut first = request();
+        first.name = "play.fill".into();
+        let mut second = request();
+        second.name = "play.fill".into();
+        let one = images.resolve(&mut first, 1., None).unwrap().unwrap();
+        let two = images.resolve(&mut second, 1., None).unwrap().unwrap();
+        assert_eq!(one.handle, two.handle);
+        assert_eq!(images.symbols.len(), 1);
+        let mut retina = request();
+        retina.name = "play.fill".into();
+        let hi = images.resolve(&mut retina, 2., None).unwrap().unwrap();
+        assert_ne!(one.handle, hi.handle);
+        assert_eq!(images.symbols.len(), 2);
+        images.release();
+        assert!(images.symbols.is_empty());
     }
 }

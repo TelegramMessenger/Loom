@@ -147,8 +147,10 @@ impl Groups {
                     unbound: swap.unbound,
                 },
                 Side::Items(items) => {
-                    let Some(record) = frame.clone() else {
-                        continue;
+                    let record = match frame.clone() {
+                        Some(record) => record,
+                        None if items.is_empty() => Rc::new(Recorded::default()),
+                        None => continue,
                     };
                     Picture {
                         record,
@@ -235,20 +237,6 @@ impl Picture {
         })
     }
 
-    #[cfg(feature = "capture")]
-    fn has_no_children(&self) -> bool {
-        self.bounds.width <= 0.
-            || self.bounds.height <= 0.
-            || self.items.is_empty()
-            || (self.background
-                && (self.items.len() <= 1
-                    || !self
-                        .record
-                        .items
-                        .get(self.items.start)
-                        .is_some_and(|item| matches!(item.shape, Shape::Quad(..)))))
-    }
-
     fn freeze(&mut self, batch: &mut Batch<'_>) -> Result<(), Error> {
         if self.frozen.is_some() {
             return Ok(());
@@ -286,14 +274,13 @@ impl Picture {
         &self,
         batch: &mut Batch<'_>,
         origin: [f64; 2],
-        bounds: super::Frame,
         shift: [f64; 2],
         alpha: f64,
     ) -> Result<(), Error> {
         let Some(image) = self
             .frozen
             .as_ref()
-            .filter(|_| bounds.width > 0. && bounds.height > 0.)
+            .filter(|_| self.bounds.width > 0. && self.bounds.height > 0.)
         else {
             return self.replay(batch, origin, shift, alpha);
         };
@@ -304,10 +291,10 @@ impl Picture {
         }
         super::media::loom_snapshot_paint(
             image.handle()?,
-            (bounds.x + shift[0]) as f32,
-            (bounds.y + shift[1]) as f32,
-            bounds.width as f32,
-            bounds.height as f32,
+            (origin[0] - self.origin[0] + self.bounds.x + shift[0]) as f32,
+            (origin[1] - self.origin[1] + self.bounds.y + shift[1]) as f32,
+            self.bounds.width as f32,
+            self.bounds.height as f32,
             alpha as f32,
         );
         Ok(())
@@ -477,7 +464,7 @@ pub(super) fn draw<'a>(
     let settled = batch.marks.found.len();
     let is_new = batch.former.is_some_and(|groups| groups.is_new(swap));
     #[cfg(feature = "capture")]
-    if is_new && !old.unbound.is_empty() && old.has_no_children() {
+    if is_new && swap.snapshot.is_some() && !old.unbound.is_empty() {
         batch.swapped_media.extend(old.unbound.iter().cloned());
     }
     let progress = motion.progress;
@@ -490,7 +477,7 @@ pub(super) fn draw<'a>(
             old.freeze(batch)?;
         }
         if progress <= 0. {
-            return old.paint(batch, origin, bounds, [0.; 2], 1.);
+            return old.paint(batch, origin, [0.; 2], 1.);
         }
         if let Some(card) = card {
             let frame = card.frame;
@@ -528,7 +515,7 @@ pub(super) fn draw<'a>(
         }
         let poses = motion.movement.poses(progress, swap.size);
         if motion.movement == SwapMove::Fade && layer::loom_fade_begin() {
-            old.paint(batch, origin, bounds, [0.; 2], 1.)?;
+            old.paint(batch, origin, [0.; 2], 1.)?;
             if layer::loom_fade_begin() {
                 body(batch, [0.; 2], 1., 1.)?;
                 if layer::loom_cross_end(progress as f32) {
@@ -545,7 +532,7 @@ pub(super) fn draw<'a>(
                 if side == 1 {
                     body(batch, offset, alpha, 1.)
                 } else {
-                    old.paint(batch, origin, bounds, turn(offset), alpha)
+                    old.paint(batch, origin, turn(offset), alpha)
                 }
             })?;
         }
@@ -735,5 +722,125 @@ mod tests {
         draw(&mut third, &running, std::iter::empty(), [0., 0.], bounds, |v| v, None, |_, _, _, _| Ok(())).unwrap();
         assert!(third.swapped_media.is_empty());
         let _ = super::super::super::end();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_non_empty_swap_reports_its_old_unbound_media_once_on_swap_start() {
+        let mut groups = Groups::default();
+        let bounds = super::super::Frame { x: 0., y: 0., width: 40., height: 40. };
+        let base_swap = Swap {
+            range: Default::default(),
+            id: 9,
+            turn: 1,
+            base: [0., 0.],
+            size: [40., 40.],
+            motion: None,
+            snapshot: Some((bounds, false)),
+            live: false,
+        };
+        let quad = || Item {
+            clip: Bounds { origin: point(px(0.), px(0.)), size: size(px(4.), px(4.)) },
+            shape: Shape::Quad(
+                Bounds { origin: point(px(0.), px(0.)), size: size(px(4.), px(4.)) },
+                Default::default(),
+                Fill::Solid(gpui::black()),
+                Default::default(),
+                gpui::black(),
+            ),
+            curve: Default::default(),
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(40.)) }, 1.);
+        let mut batch = Batch::new(Default::default(), false);
+        batch.former = Some(&groups);
+        draw(&mut batch, &base_swap, std::iter::empty(), [0., 0.], bounds, |v| v, None, |batch, _, _, _| {
+            super::super::super::stage(|s| s.frame.items.push(quad()));
+            batch.swap_media.push("premiumScene:dataRain".into());
+            Ok(())
+        }).unwrap();
+        assert!(batch.swapped_media.is_empty());
+        let first = super::super::super::end();
+        groups.commit(first.frame.clone(), batch.swapped);
+
+        let running = Swap {
+            turn: 2,
+            motion: Some(loom_render::drawing::SwapMotion {
+                movement: SwapMove::Fade,
+                progress: 0.,
+            }),
+            ..base_swap
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(40.)) }, 1.);
+        let mut second = Batch::new(Default::default(), false);
+        second.former = Some(&groups);
+        draw(&mut second, &running, std::iter::empty(), [0., 0.], bounds, |v| v, None, |_, _, _, _| Ok(())).unwrap();
+        assert_eq!(second.swapped_media, ["premiumScene:dataRain"]);
+        let mid = super::super::super::end();
+        groups.commit(mid.frame.clone(), second.swapped);
+
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(40.)) }, 1.);
+        let mut third = Batch::new(Default::default(), false);
+        third.former = Some(&groups);
+        draw(&mut third, &running, std::iter::empty(), [0., 0.], bounds, |v| v, None, |_, _, _, _| Ok(())).unwrap();
+        assert!(third.swapped_media.is_empty());
+        let _ = super::super::super::end();
+    }
+
+    #[test]
+    fn a_frozen_swap_keeps_its_original_bounds_when_the_container_resizes() {
+        let _guard = super::super::media::tests::exclusive();
+        let mut groups = Groups::default();
+        let old_bounds = super::super::Frame { x: 0., y: 0., width: 40., height: 30. };
+        let new_bounds = super::super::Frame { x: 0., y: 0., width: 30., height: 50. };
+        let base_swap = Swap {
+            range: Default::default(),
+            id: 11,
+            turn: 1,
+            base: [0., 0.],
+            size: [40., 30.],
+            motion: None,
+            snapshot: Some((old_bounds, false)),
+            live: false,
+        };
+        let quad = || Item {
+            clip: Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(20.)) },
+            shape: Shape::Quad(
+                Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(20.)) },
+                Default::default(),
+                Fill::Solid(gpui::white()),
+                Default::default(),
+                gpui::white(),
+            ),
+            curve: Default::default(),
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(60.), px(60.)) }, 1.);
+        let mut batch = Batch::new(Default::default(), false);
+        batch.former = Some(&groups);
+        draw(&mut batch, &base_swap, std::iter::empty(), [0., 0.], old_bounds, |v| v, None, |_, _, _, _| {
+            super::super::super::stage(|s| s.frame.items.push(quad()));
+            Ok(())
+        }).unwrap();
+        let first = super::super::super::end();
+        groups.commit(first.frame.clone(), batch.swapped);
+
+        let resized = Swap {
+            turn: 2,
+            size: [30., 50.],
+            motion: Some(loom_render::drawing::SwapMotion {
+                movement: SwapMove::Fade,
+                progress: 0.,
+            }),
+            snapshot: Some((new_bounds, false)),
+            ..base_swap
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(60.), px(60.)) }, 1.);
+        let mut second = Batch::new(Default::default(), false);
+        second.former = Some(&groups);
+        draw(&mut second, &resized, std::iter::empty(), [0., 0.], new_bounds, |v| v, None, |_, _, _, _| Ok(())).unwrap();
+        let painted = super::super::super::end();
+        let frame = painted.frame.as_ref().unwrap();
+        let Shape::Quad(drawn, ..) = frame.items[0].shape else { panic!("expected frozen quad") };
+        assert_eq!(f32::from(drawn.size.width), 40.);
+        assert_eq!(f32::from(drawn.size.height), 20.);
     }
 }

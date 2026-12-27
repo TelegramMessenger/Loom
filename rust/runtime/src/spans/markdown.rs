@@ -352,12 +352,14 @@ fn overlay(
     let mut code = None;
     let mut background = None;
     let mut mono_key = None;
+    let mut mono_is_true = false;
     if let Record(inner_id) = inner {
         let v = Values {
             constants: c,
             arena: a,
         };
         let (keys, values) = v.record(inner_id)?;
+        let mut all_kept = !keys.is_empty();
         for (&key, &val) in keys.iter().zip(values) {
             match v.string(key)? {
                 "weight" if val != Null => weight = Some((key, val)),
@@ -366,10 +368,26 @@ fn overlay(
                 "strike" if val == Bool(true) => strike = Some(key),
                 "spoiler" if val == Bool(true) => spoiler = Some(key),
                 "code" if val == Bool(true) => code = Some(key),
-                "mono" => mono_key = Some(key),
+                "mono" => {
+                    mono_key = Some(key);
+                    mono_is_true = val == Bool(true);
+                    if !mono_is_true {
+                        all_kept = false;
+                    }
+                }
                 "background" if val != Null => background = Some((key, val)),
-                _ => {}
+                _ => all_kept = false,
             }
+        }
+        if code.is_none() && (mono_key.is_some() || background.is_some()) {
+            all_kept = false;
+        }
+        if base == Null
+            && all_kept
+            && (code.is_none() || mono_is_true)
+            && !(weight.is_some() && ink != Null && link.is_none())
+        {
+            return Ok(inner);
         }
     }
     let mono_id = if code.is_some() {
@@ -465,6 +483,15 @@ fn overlay(
             .unwrap_or("")
             .cmp(v.string(*kb).unwrap_or(""))
     });
+    if entries.len() <= 16 {
+        let mut keys = [StringId(0); 16];
+        let mut values = [Null; 16];
+        for (i, &(k, val)) in entries.iter().enumerate() {
+            keys[i] = k;
+            values[i] = val;
+        }
+        return a.record_ordered(c, &keys[..entries.len()], &values[..entries.len()]);
+    }
     let keys: Vec<StringId> = entries.iter().map(|&(k, _)| k).collect();
     let values: Vec<Value> = entries.iter().map(|&(_, val)| val).collect();
     a.record_ordered(c, &keys, &values)

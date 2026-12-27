@@ -1,4 +1,4 @@
-use crate::desktop::runtime_render::resources::{Face, Span};
+use crate::desktop::runtime_render::resources::{Face, Row as RenderRow, Span};
 
 fn style(face: Face<'_>, gap: f32, kern: f32) -> super::Style {
     let family = face.family.split('\0').next().unwrap_or("");
@@ -13,24 +13,212 @@ fn style(face: Face<'_>, gap: f32, kern: f32) -> super::Style {
     )
 }
 
-pub(in crate::desktop) fn push(text: &str, span: &Span<'_>) {
-    let replaced;
-    let plain = if text.contains('\0') {
-        replaced = text.replace('\0', " ");
-        replaced.as_str()
-    } else {
-        text
-    };
+fn raw_text_key(source: &str, spans: &[Span<'_>], base: Face<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = super::FastHash::default();
+    source.hash(&mut hasher);
+    for span in spans {
+        let end = (span.bytes.start + span.bytes.count) as usize;
+        if span.attachment.is_some() {
+            let size = super::finite(span.face.size).clamp(1., 400.);
+            let gpui::Hsla { h, s, l, a } = gpui::Hsla::from(gpui::rgba(0));
+            (end, [size, 400., h, s, l, a].map(super::f32_key)).hash(&mut hasher);
+        } else {
+            let size = super::finite(span.face.size).clamp(1., 400.);
+            let weight = super::finite(span.face.weight).clamp(100., 900.);
+            let gpui::Hsla { h, s, l, a } = gpui::Hsla::from(gpui::rgba(span.face.color));
+            (end, [size, weight, h, s, l, a].map(super::f32_key)).hash(&mut hasher);
+        }
+    }
+    let size = super::finite(base.size).clamp(1., 400.);
+    let weight = super::finite(base.weight).clamp(100., 900.);
+    let gpui::Hsla { h, s, l, a } = gpui::Hsla::from(gpui::rgba(base.color));
+    (source.len(), [size, weight, h, s, l, a].map(super::f32_key)).hash(&mut hasher);
+    hasher.finish()
+}
+
+fn style_matches_face(style: &super::Style, face: Face<'_>, gap: f32, kern: f32) -> bool {
+    let family = face.family.split('\0').next().unwrap_or("");
+    let expected_kern = super::finite(kern);
+    style.attachment.is_none()
+        && style.raw_flags == (face.flags & 0xffff_000f)
+        && style.size == super::finite(face.size).clamp(1., 400.)
+        && style.font.weight.0 == super::finite(face.weight).clamp(100., 900.)
+        && style.color == gpui::Hsla::from(gpui::rgba(face.color))
+        && style.gap == super::finite(gap).max(0.)
+        && style.kern == expected_kern
+        && style.underline == (face.flags & 2 != 0)
+        && style.strike == (face.flags & 4 != 0)
+        && style.font.style == if face.flags & 1 != 0 { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal }
+        && style.font.family.as_ref() == family
+}
+
+fn style_matches_span(style: &super::Style, span: &Span<'_>) -> bool {
     if let Some(width) = span.attachment {
-        super::push_attachment(plain, span.face.size, width, span.gap);
+        style.attachment == Some(super::finite(width).max(0.))
+            && style.size == super::finite(span.face.size).clamp(1., 400.)
+            && style.gap == super::finite(span.gap).max(0.)
+            && style.color == gpui::Hsla::from(gpui::rgba(0))
+            && style.kern == 0.
+            && !style.underline
+            && !style.strike
+            && style.raw_flags == 0
+            && style.font.family.as_ref() == ".SystemUIFont"
     } else {
-        super::push(plain, style(span.face, span.gap, span.kern));
+        style_matches_face(style, span.face, span.gap, span.kern)
     }
 }
 
-pub(in crate::desktop) fn base(face: Face<'_>) {
-    let base = style(face, 0., 0.);
-    super::STATE.with_borrow_mut(|state| state.base = Some(base));
+pub(in crate::desktop) fn prepare(
+    source: &str,
+    base: Face<'_>,
+    spans: &[Span<'_>],
+    rows: &[RenderRow],
+) -> u32 {
+    let _stage = crate::desktop::stages::enter(crate::desktop::stages::Stage::Shaping);
+    super::STATE.with_borrow_mut(|s| {
+        let Some(system) = s.system.clone() else {
+            return 0;
+        };
+        let mut known_miss = None;
+        if !source.contains('\0') {
+            let key = raw_text_key(source, spans, base);
+            let newest = s
+                .texts
+                .get(&key)
+                .and_then(|id| s.blocks.get(id))
+                .or_else(|| s.recent.get(&key));
+            if newest.is_none() {
+                known_miss = Some(key);
+            }
+            let matched = newest.and_then(|block| match &block.source {
+                super::Storage::Saved(saved)
+                    if saved.text == source
+                        && saved.spans.len() == spans.len()
+                        && style_matches_face(&saved.base, base, 0., 0.)
+                        && saved.spans.iter().zip(spans.iter()).all(|(a, b)| {
+                            a.range.start == b.bytes.start as usize
+                                && a.range.end == (b.bytes.start + b.bytes.count) as usize
+                                && style_matches_span(&a.style, b)
+                        }) =>
+                {
+                    Some((block.clone(), saved.clone()))
+                }
+                _ => None,
+            });
+            if let Some((known, saved)) = matched {
+                let rows_same = known.lines.len() == rows.len()
+                    && known.lines.iter().zip(rows.iter()).all(|(line, row)| {
+                        let start = row.bytes.start as usize;
+                        let end = start + row.bytes.count as usize;
+                        let cut = row
+                            .cut
+                            .map(|c| c.start as usize..(c.start + c.count) as usize);
+                        line.row.range.start == start
+                            && line.row.range.end == end
+                            && line.row.cut == cut
+                    });
+                if rows_same {
+                    return super::store(s, known);
+                }
+                s.rows.clear();
+                s.rows.reserve(rows.len());
+                for row in rows {
+                    let start = row.bytes.start as usize;
+                    let end = start + row.bytes.count as usize;
+                    let cut = row
+                        .cut
+                        .map(|c| c.start as usize..(c.start + c.count) as usize);
+                    s.rows.push(super::Row {
+                        range: start..end,
+                        cut,
+                    });
+                }
+                let shaper = super::Shaper {
+                    system: &system,
+                    text: &saved.text,
+                    spans: &saved.spans,
+                    order: saved.order.clone(),
+                    has_tabs: saved.text.contains('\t'),
+                };
+                let mut block = shaper.block_with_kept(&s.rows, &saved.base, Some(&known), usize::MAX);
+                block.source = super::Storage::Saved(saved);
+                return super::store(s, std::rc::Rc::new(block));
+            }
+        }
+        s.text.clear();
+        s.spans.clear();
+        s.base = None;
+        s.rows.clear();
+        s.text.reserve(source.len());
+        s.spans.reserve(spans.len());
+        s.rows.reserve(rows.len());
+        let has_nul = source.contains('\0');
+        for span in spans {
+            let start_in_src = span.bytes.start as usize;
+            let end_in_src = start_in_src + span.bytes.count as usize;
+            let piece = &source[start_in_src..end_in_src];
+            let style = if let Some(width) = span.attachment {
+                super::Style {
+                    font: gpui::font(".SystemUIFont"),
+                    size: super::finite(span.face.size).clamp(1., 400.),
+                    color: gpui::rgba(0).into(),
+                    gap: super::finite(span.gap).max(0.),
+                    underline: false,
+                    strike: false,
+                    kern: 0.,
+                    attachment: Some(super::finite(width).max(0.)),
+                    raw_flags: 0,
+                }
+            } else {
+                let family = span.face.family.split('\0').next().unwrap_or("");
+                super::text_style_with_state(
+                    s,
+                    family,
+                    span.face.size,
+                    span.face.weight,
+                    span.face.flags,
+                    span.face.color,
+                    span.gap,
+                    span.kern,
+                )
+            };
+            let start = s.text.len();
+            if has_nul && piece.contains('\0') {
+                s.text.push_str(&piece.replace('\0', " "));
+            } else {
+                s.text.push_str(piece);
+            }
+            let end = s.text.len();
+            s.spans.push(super::Span {
+                range: start..end,
+                style,
+            });
+        }
+        let base_family = base.family.split('\0').next().unwrap_or("");
+        let base_style = super::text_style_with_state(
+            s,
+            base_family,
+            base.size,
+            base.weight,
+            base.flags,
+            base.color,
+            0.,
+            0.,
+        );
+        for row in rows {
+            let start = row.bytes.start as usize;
+            let end = start + row.bytes.count as usize;
+            let cut = row
+                .cut
+                .map(|c| c.start as usize..(c.start + c.count) as usize);
+            s.rows.push(super::Row {
+                range: start..end,
+                cut,
+            });
+        }
+        super::finish_block(s, system, base_style, known_miss)
+    })
 }
 
 fn hash_single_clusters(source: &str, family: &str, size: u32, weight: u32, flags: u32, kern: u32) -> u64 {

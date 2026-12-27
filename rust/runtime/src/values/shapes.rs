@@ -1,0 +1,272 @@
+use super::*;
+
+const RECENT: usize = 8;
+const PLACES: usize = 64;
+const WIDTH: usize = 32;
+
+#[derive(Default)]
+pub(super) struct Shapes {
+    recent: [TableRange; RECENT],
+    next: usize,
+    literals: Vec<Option<Literal>>,
+    merges: Vec<Option<Merge>>,
+}
+
+struct Literal {
+    source: TableRange,
+    shape: TableRange,
+    order: [u8; WIDTH],
+}
+
+struct Merge {
+    left: Vec<StringId>,
+    right: Vec<StringId>,
+    keys: Vec<StringId>,
+    from: Vec<u8>,
+}
+
+impl Shapes {
+    pub(super) fn learn(&mut self, shape: TableRange) {
+        self.recent[self.next] = shape;
+        self.next = (self.next + 1) % RECENT;
+    }
+}
+
+impl Arena {
+    pub(super) fn recent_shape(&self, keys: &[StringId]) -> Option<TableRange> {
+        if keys.is_empty() {
+            return None;
+        }
+        let last = self.records.last().map(|&(shape, _)| shape);
+        last.into_iter()
+            .chain(self.shapes.recent)
+            .find(|shape| shape.count as usize == keys.len() && shape.slice(&self.keys) == Some(keys))
+    }
+
+    pub(crate) fn literal_record(
+        &mut self,
+        constants: &Constants<'_>,
+        source: TableRange,
+        keys: &[StringId],
+        values: &[Value],
+    ) -> Result<Value> {
+        let place = source.start as usize % PLACES;
+        if let Some(Some(known)) = self.shapes.literals.get(place)
+            && known.source == source
+            && values.len() == keys.len()
+            && known.shape.count as usize == keys.len()
+            && let Some(shape) = known.shape.slice(&self.keys)
+            && shape.iter().zip(&known.order).all(|(&key, &at)| key == keys[at as usize])
+        {
+            let (shape, order) = (known.shape, known.order);
+            return self.arranged(shape, order[..keys.len()].iter().map(|&at| values[at as usize]));
+        }
+        let record = self.record(constants, keys, values)?;
+        if (1..=WIDTH).contains(&keys.len())
+            && let Some(&(shape, _)) = self.records.last()
+            && shape.count as usize == keys.len()
+            && let Some(names) = shape.slice(&self.keys)
+        {
+            let mut order = [0; WIDTH];
+            for (to, name) in order.iter_mut().zip(names) {
+                let Some(at) = keys.iter().position(|key| key == name) else {
+                    return Ok(record);
+                };
+                *to = at as u8;
+            }
+            if self.shapes.literals.is_empty() {
+                self.shapes.literals.resize_with(PLACES, || None);
+            }
+            self.shapes.literals[place] = Some(Literal { source, shape, order });
+        }
+        Ok(record)
+    }
+
+    fn arranged(
+        &mut self,
+        shape: TableRange,
+        items: impl ExactSizeIterator<Item = Value>,
+    ) -> Result<Value> {
+        self.charge(size_of::<(TableRange, TableRange)>() + items.len() * size_of::<Value>())?;
+        let values = TableRange {
+            start: self.items.len() as u32,
+            count: shape.count,
+        };
+        room(&mut self.items, items.len());
+        self.items.extend(items);
+        let id = DYNAMIC | self.records.len() as u32;
+        room(&mut self.records, 1);
+        self.records.push((shape, values));
+        Ok(Value::Record(id))
+    }
+
+    pub(crate) fn merged(
+        &mut self,
+        constants: &Constants<'_>,
+        left: u32,
+        right: u32,
+    ) -> Result<Option<Value>> {
+        let view = Values {
+            constants,
+            arena: self,
+        };
+        let ((left, first), (right, second)) = (view.record(left)?, view.record(right)?);
+        let known = self.shapes.merges.get(Self::merge_place(left, right));
+        let Some(Some(known)) = known.filter(|_| !left.is_empty() && !right.is_empty()) else {
+            return Ok(None);
+        };
+        if known.left != left || known.right != right {
+            return Ok(None);
+        }
+        let mut items = [Value::Null; WIDTH];
+        for (item, &from) in items.iter_mut().zip(&known.from) {
+            let from = from as usize;
+            *item = if from < WIDTH { first[from] } else { second[from - WIDTH] };
+        }
+        let items = &items[..known.from.len()];
+        if let Some(shape) = self.recent_shape(&known.keys) {
+            return self.shaped(shape, items).map(Some);
+        }
+        let keys = known.keys.clone();
+        self.record_ordered(constants, &keys, items).map(Some)
+    }
+
+    fn merge_place(left: &[StringId], right: &[StringId]) -> usize {
+        let first = |keys: &[StringId]| keys.first().map_or(0, |key| key.0 as usize);
+        (left.len() * 7 + right.len() * 31 + first(left) + first(right) * 3) % PLACES
+    }
+
+    pub(crate) fn learn_merge(
+        &mut self,
+        constants: &Constants<'_>,
+        left: u32,
+        right: u32,
+        result: Value,
+    ) -> Result<()> {
+        let Value::Record(result) = result else {
+            return Ok(());
+        };
+        let view = Values {
+            constants,
+            arena: self,
+        };
+        let (left, right) = (view.record(left)?.0, view.record(right)?.0);
+        let keys = view.record(result)?.0;
+        if left.is_empty()
+            || right.is_empty()
+            || left.len().max(right.len()).max(keys.len()) > WIDTH
+            || left.iter().chain(right).chain(keys).any(|key| key.0 >= DYNAMIC)
+            || !right.iter().all(|key| keys.contains(key))
+        {
+            return Ok(());
+        }
+        let mut from = Vec::with_capacity(keys.len());
+        for key in keys {
+            let found = right.iter().position(|k| k == key).map(|at| at + WIDTH);
+            let Some(at) = found.or_else(|| left.iter().position(|k| k == key)) else {
+                return Ok(());
+            };
+            from.push(at as u8);
+        }
+        let place = Self::merge_place(left, right);
+        let merge = Merge {
+            left: left.to_vec(),
+            right: right.to_vec(),
+            keys: keys.to_vec(),
+            from,
+        };
+        if self.shapes.merges.is_empty() {
+            self.shapes.merges.resize_with(PLACES, || None);
+        }
+        self.shapes.merges[place] = Some(merge);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn numbered(arena: &mut Arena, constants: &Constants<'_>, keys: &[u32], from: i64) -> Value {
+        let keys: Vec<_> = keys.iter().map(|&key| StringId(key)).collect();
+        let values: Vec<_> = (0..keys.len() as i64).map(|i| Value::Int(from + i)).collect();
+        arena.record(constants, &keys, &values).unwrap()
+    }
+
+    fn fields(arena: &Arena, constants: &Constants<'_>, record: Value) -> Vec<(String, Value)> {
+        let Value::Record(id) = record else { panic!() };
+        let view = Values { constants, arena };
+        let (keys, values) = view.record(id).unwrap();
+        let names = keys.iter().map(|&key| view.string(key).unwrap().to_owned());
+        names.zip(values.iter().copied()).collect()
+    }
+
+    #[test]
+    fn records_made_in_turn_share_their_two_shapes() {
+        let constants = Constants::of_texts(&["a", "b", "c"]);
+        let mut arena = Arena::default();
+        for i in 0..20 {
+            numbered(&mut arena, &constants, &[0, 1], i);
+            numbered(&mut arena, &constants, &[1, 2], i);
+        }
+        assert_eq!(arena.keys.len(), 4);
+    }
+
+    #[test]
+    fn a_literal_keeps_its_order_across_rewinds() {
+        let constants = Constants::of_texts(&["a", "b", "c"]);
+        let mut arena = Arena::default();
+        let source = TableRange { start: 5, count: 3 };
+        let keys = [2, 0, 1].map(StringId);
+        let mark = arena.mark();
+        for i in 0..6 {
+            if i % 2 == 0 {
+                arena.rewind(mark);
+                numbered(&mut arena, &constants, &[1, 2, 0], 50);
+            }
+            let values = [Value::Int(i), Value::Int(i + 10), Value::Int(i + 20)];
+            let record = arena.literal_record(&constants, source, &keys, &values).unwrap();
+            let expected = [("a", i + 10), ("b", i + 20), ("c", i)];
+            let expected = expected.map(|(name, n)| (name.to_owned(), Value::Int(n)));
+            assert_eq!(fields(&arena, &constants, record), expected);
+        }
+    }
+
+    #[test]
+    fn a_literal_with_a_name_twice_keeps_the_last_value() {
+        let constants = Constants::of_texts(&["a", "b"]);
+        let mut arena = Arena::default();
+        let source = TableRange { start: 0, count: 3 };
+        for i in 0..4 {
+            let values = [Value::Int(i), Value::Int(i + 1), Value::Int(i + 2)];
+            let keys = [0, 1, 0].map(StringId);
+            let record = arena.literal_record(&constants, source, &keys, &values).unwrap();
+            let expected = [("a", i + 2), ("b", i + 1)].map(|(name, n)| (name.to_owned(), Value::Int(n)));
+            assert_eq!(fields(&arena, &constants, record), expected);
+        }
+    }
+
+    #[test]
+    fn a_known_merge_gives_what_the_first_one_gave() {
+        let constants = Constants::of_texts(&["a", "b", "c", "d", "b"]);
+        let mut arena = Arena::default();
+        for right in [&[1u32, 3][..], &[3, 0], &[4, 3]] {
+            for i in 0..4 {
+                let left = numbered(&mut arena, &constants, &[0, 1, 2], i);
+                let other = numbered(&mut arena, &constants, right, i + 100);
+                let (Value::Record(l), Value::Record(r)) = (left, other) else { panic!() };
+                let known = arena.merged(&constants, l, r).unwrap();
+                assert_eq!(known.is_some(), i > 0 && !right.contains(&4));
+                let call = |arena: &mut Arena| {
+                    crate::builtins::call(&constants, arena, 68, &[left, other])
+                };
+                let slow = call(&mut arena).unwrap();
+                if let Some(known) = known {
+                    let known = fields(&arena, &constants, known);
+                    assert_eq!(known, fields(&arena, &constants, slow));
+                }
+                arena.learn_merge(&constants, l, r, slow).unwrap();
+            }
+        }
+    }
+}

@@ -46,6 +46,11 @@ pub struct Constants<'a> {
 }
 
 impl<'a> Constants<'a> {
+    #[cfg(test)]
+    pub(crate) fn of_texts(texts: &[&'a str]) -> Self {
+        Self { strings: texts.to_vec(), ..Self::default() }
+    }
+
     pub fn string(&self, id: StringId) -> Option<&str> {
         if let Some((text, ends)) = &self.owned_strings {
             let index = id.0 as usize;
@@ -118,6 +123,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) version: u16,
     pub(crate) profile: DecodeProfile,
     pub(crate) constants: Constants<'a>,
+    pending: Vec<Value>,
     pub(crate) values_left: usize,
     pub(crate) instructions_left: usize,
 }
@@ -185,6 +191,7 @@ impl<'a> Reader<'a> {
             version: 0,
             profile,
             constants: Constants::default(),
+            pending: Vec::new(),
             values_left: 1 << 20,
             instructions_left: 1 << 20,
         };
@@ -268,12 +275,16 @@ impl<'a> Reader<'a> {
     }
 
     fn values(&mut self, count: u32, depth: usize) -> Result<TableRange> {
-        let mut values = Vec::new();
+        let base = self.pending.len();
         for _ in 0..count {
-            values.push(self.value(depth)?);
+            let value = self.value(depth)?;
+            self.pending.push(value);
         }
         let start = self.constants.values.len() as u32;
-        self.constants.values.extend(values);
+        self.constants
+            .values
+            .extend_from_slice(&self.pending[base..]);
+        self.pending.truncate(base);
         Ok(TableRange { start, count })
     }
 
@@ -401,6 +412,7 @@ mod tests {
             version: 4,
             profile: DecodeProfile::Standard,
             constants: Constants::default(),
+            pending: Vec::new(),
             values_left: 1 << 20,
             instructions_left: 1 << 20,
         }
@@ -427,6 +439,33 @@ mod tests {
         let (keys, values) = r.constants.record(id).unwrap();
         assert_eq!(keys, &[StringId(0)]);
         assert_eq!(values, &[Value::Int(2)]);
+    }
+
+    #[test]
+    fn nested_constants_keep_siblings_and_charge_each_value_in_wire_order() {
+        let bytes = [6, 3, 3, 2, 8, 0, 6, 1, 2, 3, 1];
+        for (budget, offset) in [0, 2, 4, 6, 8, 9, 11].into_iter().enumerate() {
+            let mut r = reader(&bytes);
+            r.constants.keys.push(StringId(0));
+            r.constants.shapes.push(TableRange { start: 0, count: 1 });
+            r.values_left = budget;
+            let value = r.value(0);
+            assert_eq!(r.position, offset);
+            assert_eq!(r.values_left, 0);
+            if budget < 6 {
+                assert_eq!(value.unwrap_err(), r.error("too many constant values"));
+                continue;
+            }
+            let child = TableRange { start: 0, count: 1 };
+            assert_eq!(r.constants.list(child).unwrap(), &[Value::Bool(true)]);
+            assert_eq!(r.constants.record(0).unwrap().1, &[Value::List(child)]);
+            let parent = TableRange { start: 2, count: 3 };
+            assert_eq!(value.unwrap(), Value::List(parent));
+            assert_eq!(
+                r.constants.list(parent).unwrap(),
+                &[Value::Int(1), Value::Record(0), Value::Int(-1)]
+            );
+        }
     }
 
     #[test]

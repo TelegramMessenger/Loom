@@ -187,7 +187,7 @@ impl PageLayout {
             session.step(&[Event::RowsWith(identity, range, &retained)])?;
             self.note(session);
             self.learn(session)?;
-            self.sync(session)?;
+            self.sync_rows(session)?;
             self.flights.built = true;
             let made = self.live(identity).and_then(|e| built_row(&self.layout.tree, e, row));
             return Ok(made.map(|e| self.identity(e)));

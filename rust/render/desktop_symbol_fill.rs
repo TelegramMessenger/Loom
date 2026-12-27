@@ -1,4 +1,4 @@
-use super::{Error, HostPicture, ImageRequest, NamedPictures, Snapshot, symbol};
+use super::{Error, HostPicture, ImageRequest, NamedPictures, Snapshot};
 use loom_render::{
     Frame,
     geometry::Affine,
@@ -49,17 +49,17 @@ impl NamedPictures {
         } else {
             frame.width.min(frame.height) * 0.8
         };
-        let made = symbol::loom_image_symbol(
+        let points = ((points * 2.).round() / 2.).max(1.) as f32;
+        let Some(made) = self.symbol_image(
+            request.name.as_ref(),
             name,
-            ((points * 2.).round() / 2.).max(1.) as f32,
+            points,
             font_weight.unwrap_or(400.),
             scale as f32,
             fills,
-        );
-        if made.id == 0 {
+        ) else {
             return Ok(HostPicture::default());
-        }
-        self.symbols.push(made.id);
+        };
         let (w, h) = (f64::from(made.w), f64::from(made.h));
         let width = (w * scale).ceil() / scale;
         let height = (h * scale).ceil() / scale;

@@ -4,6 +4,7 @@ use crate::number;
 use std::borrow::Cow;
 
 use crate::session::{Amounts, same_bytes};
+mod shapes;
 mod sweep;
 pub(crate) use sweep::Sweep;
 
@@ -162,6 +163,7 @@ pub(crate) struct Arena {
     copies: Copies,
     pub(crate) rewinds: u64,
     orders: KnownOrders,
+    shapes: shapes::Shapes,
     field_cache: Vec<[FieldSlot; FIELD_CACHE_WAYS]>,
     pub(crate) pending: Vec<Value>,
     moved: Vec<u32>,
@@ -710,6 +712,9 @@ impl Arena {
         if keys.len() != items.len() || keys.len() > COLLECTION_LIMIT {
             return Err(Error::InvalidReference);
         }
+        if let Some(shape) = self.recent_shape(keys) {
+            return self.shaped(shape, items);
+        }
         let view = Values {
             constants,
             arena: self,
@@ -726,6 +731,7 @@ impl Arena {
             count: keys.len() as u32,
         };
         self.keys.extend_from_slice(keys);
+        self.shapes.learn(shape);
         self.shaped(shape, items)
     }
 
