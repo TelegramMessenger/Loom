@@ -260,10 +260,10 @@ public final class TextBlock {
     private var fillsWidth: Bool { layout.fillsWidth }
 
     fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?] = [], layout: TextLayout, shaper: HostTextShaper) {
-        self.layout = layout
-        smooth = key.smooth
-        secret = key.secret
+        (self.layout, smooth, secret) = (layout, key.smooth, key.secret)
         quotes = layout.boxes.map { QuoteBox(frame: $0.frame, quote: key.quotes[$0.quote].quote, title: titles[$0.quote]) }
+        let borrowed = loom_ink_begin()
+        defer { if borrowed { loom_ink_end() } }
         loom_text_begin()
         for span in key.spans {
             if let width = span.attachment {
@@ -288,7 +288,7 @@ public final class TextBlock {
             loom_text_line(UInt32(bytes.lowerBound), UInt32(bytes.upperBound), cut != nil, UInt32(cut?.lowerBound ?? 0), UInt32(cut?.upperBound ?? 0))
         }
         let id = loom_text_end()
-        self.id = id
+        self.id = borrowed ? 0 : id
         mirrored = layout.bounds.indices.map { loom_text_right_to_left(id, UInt32($0)) }
         widths = layout.bounds.indices.map { Double(loom_text_line_width(id, UInt32($0))) }
         guard key.spans.contains(where: \.legacyStrike) else { return }

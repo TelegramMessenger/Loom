@@ -1502,7 +1502,9 @@ pub fn loom_host_cut(x: u32, y: u32, width: u32, height: u32) {
 #[cfg(feature = "capture")]
 pub(super) fn capture_context() -> gpui::TestAppContext {
     let loaded = CAPTURE_FONTS.with(|fonts| fonts.get().is_some());
-    let fonts = CAPTURE_FONTS.with(|fonts| fonts.get_or_init(gpui_platform::current_text_system).clone());
+    let fonts = CAPTURE_FONTS.with(|fonts| {
+        fonts.get_or_init(|| text::platform().unwrap_or_else(gpui_platform::current_text_system)).clone()
+    });
     text::install_platform(fonts.clone());
     let cx = gpui::TestAppContext::builder().with_text_system(fonts).with_renderer_factory(gpui_platform::current_headless_renderer).build();
     if !loaded || cfg!(target_os = "macos") {
@@ -1939,6 +1941,17 @@ mod tests {
 
     thread_local! {
         static RECEIVED: RefCell<Vec<Received>> = RefCell::default();
+    }
+
+    #[test]
+    fn capture_uses_the_font_platform_that_measured_the_initial_document() {
+        std::thread::spawn(|| {
+            assert!(text::loom_ink_begin());
+            let measured = text::platform().unwrap();
+            let _cx = capture_context();
+            assert!(std::sync::Arc::ptr_eq(&measured, &text::platform().unwrap()));
+            text::loom_ink_end();
+        }).join().unwrap();
     }
 
     #[test]

@@ -472,6 +472,9 @@ impl PageLayout {
         into.rests = into.rests.saturating_sub(1);
         let known = same && into.turn == self.turn && into.pictures == self.pictures;
         let keeps = records && known && !into.overflow;
+        if keeps {
+            into.discard_field_labels(|e| self.layout.tree.nodes.get(e as usize).map(|node| node.kind));
+        }
         into.turn_over(keeps);
         into.renumbered = into.shown.is_none_or(|(old, ..)| old[1] != stamp[1]);
         into.shown = shown;

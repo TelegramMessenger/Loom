@@ -369,6 +369,32 @@ impl FieldLabel {
 }
 
 impl Display {
+    pub(crate) fn discard_field_labels(&mut self, mut kind: impl FnMut(u32) -> Option<Kind>) {
+        let mut start = 0;
+        let mut write = 0;
+        for i in 0..self.layers.len() {
+            let end = self
+                .layers
+                .get(i + 1)
+                .map_or(self.ops.len(), |next| next.ops as usize);
+            let layer = &mut self.layers[i];
+            let label = start < end
+                && matches!(self.ops[end - 1], Op::Text { .. })
+                && matches!(
+                    kind(layer.element),
+                    Some(Kind::TextField | Kind::SearchField | Kind::TokenField)
+                );
+            let keep = end - usize::from(label);
+            if write != start {
+                self.ops.copy_within(start..keep, write);
+            }
+            layer.ops = write as u32;
+            write += keep - start;
+            start = end;
+        }
+        self.ops.truncate(write);
+    }
+
     pub fn append_field_labels(
         &mut self,
         layout: &PageLayout,
@@ -434,6 +460,48 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recycled_layers_keep_ordinary_text_and_rebuild_only_the_field_labels() {
+        let mut display = Display::default();
+        let frame = Frame::default();
+        let label = Op::Text {
+            frame,
+            color: [1.; 4],
+            align: Align::Center,
+        };
+        let fill = Op::Fill {
+            frame,
+            color: [0.; 4],
+            radius: 4.,
+            ellipse: false,
+        };
+        for (element, ops) in [0, 2, 2, 3, 4].into_iter().enumerate() {
+            display.layers.push(DisplayLayer {
+                element: element as u32,
+                instance: element as u32,
+                frame,
+                clip: frame,
+                opacity: 1.,
+                ops,
+            });
+        }
+        display.ops.extend([fill, label, label, label, fill, label]);
+        let kinds = [
+            Kind::SearchField,
+            Kind::TextField,
+            Kind::Text,
+            Kind::TokenField,
+            Kind::TextField,
+        ];
+        display.discard_field_labels(|e| Some(kinds[e as usize]));
+        assert_eq!(display.ops, [fill, label, fill]);
+        assert_eq!(display.ops(0), [fill]);
+        assert!(display.ops(1).is_empty());
+        assert_eq!(display.ops(2), [label]);
+        assert!(display.ops(3).is_empty());
+        assert_eq!(display.ops(4), [fill]);
+    }
 
     #[test]
     fn wrapped_lines_and_neutral_paragraphs_inherit_the_first_strong_letter() {

@@ -3,7 +3,11 @@ import os
 import re
 import statistics
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
 
 parser = argparse.ArgumentParser(description="Run the Swift and the Rust glass benchmarks alternately on one core and print the medians.")
 parser.add_argument("out", type=Path, help="directory for build products")
@@ -17,7 +21,8 @@ crate = Path(__file__).resolve().parent
 sources = crate.parents[1] / "Sources"
 env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swiftc = os.environ.get("SWIFTC", "swiftc")
-flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules"), "-swift-version", "5", "-package-name", "loom", "-enable-testing"]
+flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules"), "-swift-version", "5", "-package-name", "loom", "-enable-testing", *swift_bridge.include(out / "target")]
+bridge = swift_bridge.build(out / "target", [swiftc, *flags])
 chain = ["LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes"]
 objects = []
 for name in chain:
@@ -34,7 +39,7 @@ if not core.exists() or core.stat().st_mtime < max(p.stat().st_mtime for p in co
                     "-emit-module-path", out / "LoomCore.swiftmodule", *core_sources, "-o", core], check=True, cwd=out)
 swift_program = out / "swift-bench"
 (out / "main.swift").write_text((crate / "bench.swift").read_text())
-subprocess.run([swiftc, *flags, "-I", out, out / "main.swift", *objects, core, "-o", swift_program], check=True, cwd=out)
+subprocess.run([swiftc, *flags, "-I", out, out / "main.swift", *objects, core, *bridge, "-o", swift_program], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "bench"], env=env, check=True)
 rust_program = out / "target" / "release" / "examples" / "bench"
 

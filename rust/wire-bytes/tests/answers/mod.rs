@@ -1,6 +1,7 @@
 use loom_wire_bytes::json::{Number, NumberMode, Scanner, ValueStart};
 use loom_wire_bytes::{
-    adler32, crc32, decode_base64, decode_zstandard, inflate_raw, inflate_zlib, sha256, xxhash64,
+    ROOM, adler32, crc32, decode_base64, decode_zstandard, decode_zstandard_into, inflate_raw,
+    inflate_raw_into, inflate_zlib, inflate_zlib_into, sha256, xxhash64,
 };
 
 struct Walker<'a> {
@@ -84,12 +85,27 @@ fn walk(bytes: &[u8], options: i64) -> Option<Vec<u8>> {
     walker.scanner.is_at_end().then_some(walker.output)
 }
 
+fn both_ways(
+    unpack: fn(&[u8], usize) -> Option<Vec<u8>>,
+    unpack_into: fn(&[u8], &mut [u8]) -> Option<()>,
+    bytes: &[u8],
+    expected: usize,
+) -> Option<Vec<u8>> {
+    let found = unpack(bytes, expected);
+    if expected < 1 << 24 {
+        let mut buffer = vec![0xFF; expected + ROOM];
+        let filled = unpack_into(bytes, &mut buffer).map(|()| &buffer[..expected]);
+        assert_eq!(filled, found.as_deref());
+    }
+    found
+}
+
 pub fn answer(kind: u8, option: i64, bytes: &[u8]) -> Option<Vec<u8>> {
     let size = usize::try_from(option);
     match kind {
-        b'z' => inflate_zlib(bytes, size.ok()?),
-        b'r' => inflate_raw(bytes, size.ok()?),
-        b's' => decode_zstandard(bytes, size.ok()?),
+        b'z' => both_ways(inflate_zlib, inflate_zlib_into, bytes, size.ok()?),
+        b'r' => both_ways(inflate_raw, inflate_raw_into, bytes, size.ok()?),
+        b's' => both_ways(decode_zstandard, decode_zstandard_into, bytes, size.ok()?),
         b'b' => decode_base64(bytes),
         b't' => std::str::from_utf8(bytes)
             .ok()

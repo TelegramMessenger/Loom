@@ -13,6 +13,9 @@ import sys
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Make Tiled maps of many shapes with a program, parse each with Swift and Rust in turns on one core, print the medians.")
 parser.add_argument("out", type=Path, help="directory for build products and the map files")
 parser.add_argument("--runs", type=int, default=3, help="rounds of Swift and Rust in turns")
@@ -30,10 +33,10 @@ env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swiftc = os.environ.get("SWIFTC", "swiftc")
 swift_program = out / "swift-bench"
 rust_program = out / "target" / "release" / "examples" / "tiled_bench"
-flags = [swiftc, "-O", "-j", "6", "-package-name", "Loom", "-I", out, "-module-cache-path", str(out / "modules")]
+flags = [swiftc, "-O", "-j", "6", "-package-name", "Loom", "-I", out, *swift_bridge.include(out / "target"), "-module-cache-path", str(out / "modules")]
 if sys.platform == "darwin":
     flags += ["-Xfrontend", "-solver-expression-time-threshold=60", "-Xfrontend", "-solver-scope-threshold=100000000", "-Xfrontend", "-solver-memory-threshold=4000000000"]
-objects = []
+objects = swift_bridge.build(out / "target", flags)
 modules = ["LoomSIMD", "LoomWireBytes", "LoomGame"]
 if sys.platform != "darwin":
     modules.insert(0, "LoomPortableSIMD")
