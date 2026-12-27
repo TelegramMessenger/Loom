@@ -920,8 +920,6 @@ impl<'doc> Page<'doc> {
         }
         if changed {
             self.present_with_field(surface, host, false, None, captured)?;
-        }
-        if changed {
             self.leave_unseen_focus(host)?;
         }
         Ok(())
@@ -935,11 +933,8 @@ impl<'doc> Page<'doc> {
         }
         state.controls.set_focus(None);
         let captured = state.controls.capture_instances(self.session.instances());
-        catch_unwind(AssertUnwindSafe(|| self.present(self.surface, host, false))).unwrap_or(Err(Error::PageFault))?;
-        if let Some(state) = &mut self.interaction {
-            state.controls.rebind_instances(captured, self.session.instances());
-        }
-        Ok(())
+        catch_unwind(AssertUnwindSafe(|| self.present_with_field(self.surface, host, false, None, Some(captured))))
+            .unwrap_or(Err(Error::PageFault))
     }
 
     fn present(
