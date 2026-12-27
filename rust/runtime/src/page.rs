@@ -600,12 +600,7 @@ impl<'doc> Page<'doc> {
                 self.layout.redraw();
             }
             self.pager_turns.clear();
-            self.present(self.surface, host, false)?;
-            if let Some(state) = &mut self.interaction {
-                state
-                    .controls
-                    .rebind_instances(captured, self.session.instances());
-            }
+            self.present_with_field(self.surface, host, false, None, Some(captured))?;
             Ok(true)
         }))
         .unwrap_or(Err(Error::PageFault));
