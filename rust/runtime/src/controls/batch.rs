@@ -8,6 +8,7 @@ use super::{
     links::LinkPress,
     pointer::PointerPress,
     scroll::{ScrollPosition, Scroller, ScrollerPress},
+    tooltip::TooltipState,
     tracking::{SliderInput, Tracking},
     wheel::{Phase, ScrollOutcome, ScrollRoute},
     widgets::{Control, Kind},
@@ -302,6 +303,23 @@ pub enum Input<'a> {
     Detached(u32),
 }
 
+impl Input<'_> {
+    fn closes_tooltip(&self) -> bool {
+        matches!(
+            self,
+            Self::Field(_)
+                | Self::ContextMenu { .. }
+                | Self::Press { .. }
+                | Self::ClickPress { .. }
+                | Self::DragBegin { .. }
+                | Self::PressHandlerBegin { .. }
+                | Self::Wheel { .. }
+                | Self::Traverse { .. }
+                | Self::Key(_)
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TimedInput<'a> {
     pub time: f64,
@@ -494,6 +512,7 @@ pub struct Controls {
     pub focus: Option<u32>,
     pub(crate) focus_is_removed: bool,
     pub(crate) pending_field: Option<usize>,
+    pub(crate) tips: Option<TooltipState>,
     changes: Vec<Change>,
 }
 
@@ -503,6 +522,7 @@ impl Target {
             | (u8::from(self.hover_color) << 1)
             | (u8::from(self.state_content) << 2)
             | (u8::from(self.scrub_hover) << 3)
+            | (u8::from(self.tooltip.is_some()) << 6)
     }
 }
 
@@ -605,6 +625,11 @@ impl Controls {
             is_held |= matches!(input.event, Input::MovePress { .. });
             let rolls = matches!(input.event, Input::Wheel { .. });
             self.links.follow(&input.event);
+            if let Some(tips) = &mut self.tips
+                && input.event.closes_tooltip()
+            {
+                tips.dismiss();
+            }
             if !rolls && intercept(&mut self.walk, scene, input, &mut self.links, &mut self.changes) {
                 continue;
             }
@@ -664,7 +689,7 @@ impl Controls {
                 }
                 Input::Press { point } | Input::ClickPress { point, .. } => {
                     self.cancel_tracking(scene);
-                    if self.press_bar(scene, point) {
+                    if self.press_bar(scene, point, input.time) {
                         continue;
                     }
                     let clicks = if let Input::ClickPress { clicks, .. } = input.event {
@@ -1115,7 +1140,7 @@ impl Controls {
                     content_changed,
                 } => {
                     let relights = content_changed || !is_held || self.presses_view(scene);
-                    self.hover(scene, point, leave_local, content_changed, relights);
+                    self.hover(scene, point, leave_local, content_changed, relights, input.time);
                 }
                 Input::Finger {
                     event,
@@ -1565,7 +1590,7 @@ impl Controls {
         matches!(&self.press, Some(p) if matches!(p.tracking, Tracking::Bar(..)))
     }
 
-    fn press_bar(&mut self, scene: &mut Scene<'_>, point: Point) -> bool {
+    fn press_bar(&mut self, scene: &mut Scene<'_>, point: Point, time: f64) -> bool {
         let Some((instance, y, mut s, bar)) = scene.bar_at(&mut self.walk, point) else {
             return false;
         };
@@ -1587,7 +1612,7 @@ impl Controls {
         });
         self.drag = None;
         self.move_bar(scene, instance, s);
-        self.hover(scene, point, None, false, true);
+        self.hover(scene, point, None, false, true, time);
         true
     }
 
@@ -2097,14 +2122,16 @@ impl Controls {
         })
     }
 
-    fn hover(&mut self, scene: &Scene<'_>, p: Point, leave: Option<Point>, content: bool, relights: bool) {
+    fn hover(&mut self, scene: &Scene<'_>, p: Point, leave: Option<Point>, content: bool, relights: bool, time: f64) {
         use super::pointer::{HoverCandidate, HoverTargets};
         let questions = scene
             .targets
             .get(scene.root as usize)
             .and_then(|t| t.hover_questions)
             .unwrap_or(u8::MAX);
-        let mut targets = HoverTargets::new(questions);
+        let rests = self.press.is_none() && self.drag.as_ref().is_none_or(|drag| !drag.active);
+        let asks_tips = self.tips.is_some() && rests;
+        let mut targets = HoverTargets::new(if asks_tips { questions } else { questions & !64 });
         if !targets.complete() && !self.holds_bar() {
             self.walk.first(&scene.tree, scene.root, p, |hit| {
                 if let Some(t) = scene.targets.get(hit.instance as usize) {
@@ -2117,6 +2144,7 @@ impl Controls {
                         color: t.hover_color,
                         content: t.state_content,
                         scrub: t.scrub_hover && t.control.kind == Kind::Slider,
+                        tooltip: t.tooltip.is_some(),
                         ..Default::default()
                     });
                 }
@@ -2130,6 +2158,13 @@ impl Controls {
                 point: h.local,
             })
         };
+        if let Some(tips) = &mut self.tips {
+            let target = hit_for(6).map(|h| {
+                let place = super::page::absolute_frame(&*scene.tree.nodes, scene.tree.edges, scene.tree.poses, h.instance);
+                (scene.targets[h.instance as usize].identity, place)
+            });
+            tips.aim(target, Some(p), time);
+        }
         let color = hit_for(1).map(|h| h.instance);
         if relights && color != self.hover_color {
             self.hover_color = color;
