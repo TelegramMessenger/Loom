@@ -33,11 +33,6 @@ impl Token {
 pub(crate) const OPEN: &str = "\u{1}";
 pub(crate) const CLOSE: &str = "\u{2}";
 
-const SYMBOLS: &[&str] = &[
-    "...", "&&", "||", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "??", "?.", "->", "{", "}", "(", ")", "[", "]",
-    ",", ":", ".", "=", "+", "-", "*", "/", "%", "<", ">", "!", "?", "$",
-];
-
 pub struct Lexer<'a> {
     source: &'a str,
     columns: Vec<(u32, u32)>,
@@ -455,21 +450,46 @@ impl<'a> Lexer<'a> {
             token.interpolations = interpolations;
             Ok(token)
         } else {
-            let matched = SYMBOLS.iter().copied().find(|symbol| {
-                let mut k = self.i;
-                symbol.chars().all(|ch| {
-                    let mut buffer = [0; 4];
-                    let found = self.is(k, ch.encode_utf8(&mut buffer));
-                    k += 1;
-                    found
-                })
-            });
-            let Some(matched) = matched else {
-                return Err(self.error(format!("unexpected character '{c}'"), loc));
+            let matched = match c {
+                "." if self.is(self.i + 1, ".") && self.is(self.i + 2, ".") => "...",
+                "&" if self.is(self.i + 1, "&") => "&&",
+                "|" if self.is(self.i + 1, "|") => "||",
+                "=" if self.is(self.i + 1, ">") => "=>",
+                "=" if self.is(self.i + 1, "=") => "==",
+                "!" if self.is(self.i + 1, "=") => "!=",
+                "<" if self.is(self.i + 1, "=") => "<=",
+                ">" if self.is(self.i + 1, "=") => ">=",
+                "+" if self.is(self.i + 1, "=") => "+=",
+                "-" if self.is(self.i + 1, "=") => "-=",
+                "*" if self.is(self.i + 1, "=") => "*=",
+                "?" if self.is(self.i + 1, "?") => "??",
+                "?" if self.is(self.i + 1, ".") => "?.",
+                "-" if self.is(self.i + 1, ">") => "->",
+                "{" => "{",
+                "}" => "}",
+                "(" => "(",
+                ")" => ")",
+                "[" => "[",
+                "]" => "]",
+                "," => ",",
+                ":" => ":",
+                "." => ".",
+                "=" => "=",
+                "+" => "+",
+                "-" => "-",
+                "*" => "*",
+                "/" => "/",
+                "%" => "%",
+                "<" => "<",
+                ">" => ">",
+                "!" => "!",
+                "?" => "?",
+                "$" => "$",
+                _ => return Err(self.error(format!("unexpected character '{c}'"), loc)),
             };
-            for _ in 0..matched.len() {
-                self.advance();
-            }
+            self.i += matched.len();
+            self.u16 += matched.len() as u64;
+            self.col += matched.len() as u32;
             Ok(Token::new(TokenKind::Symbol(matched), loc, self.u16))
         }
     }

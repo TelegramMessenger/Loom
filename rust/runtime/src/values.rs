@@ -25,8 +25,27 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+const KNOWN_ORDERS: usize = 16;
+
+struct KnownOrder {
+    names: Vec<Box<str>>,
+    order: Vec<usize>,
+    used: u64,
+}
+
+#[derive(Default)]
+struct KnownOrders {
+    known: Vec<KnownOrder>,
+    seen: [u64; KNOWN_ORDERS],
+    next: usize,
+    clock: u64,
+    keys: Vec<StringId>,
+    items: Vec<Value>,
+}
+
 #[derive(Default)]
 pub(crate) struct Arena {
+    orders: KnownOrders,
     pub(crate) app: bool,
     pub(crate) string_field: Option<(StringId, u8, Value)>,
     pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
@@ -166,6 +185,74 @@ impl Arena {
         }
         let (keys, values): (Vec<_>, Vec<_>) = fields.into_values().unzip();
         self.record_ordered(constants, &keys, &values)
+    }
+
+    pub(crate) fn record_named<'s>(
+        &mut self,
+        constants: &Constants<'_>,
+        keys: &[StringId],
+        values: &[Value],
+        names: impl ExactSizeIterator<Item = &'s str> + Clone,
+    ) -> Result<Value> {
+        let found = self.orders.known.iter_mut().find(|known| {
+            known.names.len() == names.len()
+                && known.names.iter().map(|name| &**name).eq(names.clone())
+        });
+        let Some(known) = found else {
+            let made = self.record(constants, keys, values)?;
+            self.learn_order(names);
+            return Ok(made);
+        };
+        self.orders.clock += 1;
+        known.used = self.orders.clock;
+        if known.order.len() != keys.len() {
+            return self.record(constants, keys, values);
+        }
+        let mut ordered = std::mem::take(&mut self.orders.keys);
+        let mut items = std::mem::take(&mut self.orders.items);
+        ordered.clear();
+        ordered.extend(known.order.iter().map(|&at| keys[at]));
+        items.clear();
+        items.extend(known.order.iter().map(|&at| values[at]));
+        let made = self.record_ordered(constants, &ordered, &items);
+        self.orders.keys = ordered;
+        self.orders.items = items;
+        made
+    }
+
+    fn learn_order<'s>(&mut self, names: impl ExactSizeIterator<Item = &'s str> + Clone) {
+        let mut mark = 0xcbf2_9ce4_8422_2325u64;
+        for name in names.clone() {
+            for &byte in name.as_bytes().iter().chain(&[0xff]) {
+                mark = (mark ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        let orders = &mut self.orders;
+        if !orders.seen.contains(&mark) {
+            orders.seen[orders.next] = mark;
+            orders.next = (orders.next + 1) % KNOWN_ORDERS;
+            return;
+        }
+        let names: Vec<&str> = names.collect();
+        let mut order: Vec<usize> = (0..names.len()).collect();
+        order.sort_by(|&a, &b| names[a].cmp(names[b]));
+        if !names.iter().all(|name| name.is_ascii())
+            || order
+                .windows(2)
+                .any(|pair| names[pair[0]] == names[pair[1]])
+        {
+            order.clear();
+        }
+        let learnt = KnownOrder {
+            names: names.iter().map(|&name| name.into()).collect(),
+            order,
+            used: orders.clock,
+        };
+        if orders.known.len() < KNOWN_ORDERS {
+            orders.known.push(learnt);
+        } else if let Some(oldest) = orders.known.iter_mut().min_by_key(|known| known.used) {
+            *oldest = learnt;
+        }
     }
 
     pub(crate) fn shared_shape<'s>(
@@ -574,6 +661,151 @@ impl Arena {
 mod tests {
     use super::*;
     use crate::session::Input;
+
+    fn snapshot(a: &Arena) -> String {
+        format!(
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{}",
+            a.text, a.ends, a.items, a.keys, a.records, a.bytes
+        )
+    }
+
+    fn import(a: &mut Arena, forget: bool, names: &[&str], at: usize) -> Result<Value> {
+        if forget {
+            a.orders = Default::default();
+        }
+        let fields: Vec<(&str, Input)> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (*name, Input::Int((at * 10 + i) as i64)))
+            .collect();
+        Input::Record(&fields).value(&Constants::default(), a)
+    }
+
+    fn pick(seed: &mut u64, below: usize) -> usize {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed % below as u64) as usize
+    }
+
+    #[test]
+    fn records_with_known_keys_are_built_as_the_sorting_way_builds_them() {
+        let pool = [
+            "id", "hue", "tags", "bounce", "premium", "a", "b", "Id", "é", "e\u{301}", "", "zz",
+            "id",
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let (mut fast, mut slow) = (Arena::default(), Arena::default());
+        let mut names: Vec<&str> = pool[..5].to_vec();
+        for at in 0..4000 {
+            if pick(&mut seed, 10) == 0 {
+                let count = pick(&mut seed, 7);
+                names = (0..count)
+                    .map(|_| pool[pick(&mut seed, pool.len())])
+                    .collect();
+            }
+            let a = import(&mut fast, false, &names, at);
+            let b = import(&mut slow, true, &names, at);
+            assert_eq!(a, b, "record {at} {names:?}");
+            assert_eq!(snapshot(&fast), snapshot(&slow), "record {at} {names:?}");
+        }
+    }
+
+    #[test]
+    fn a_thousand_equal_records_then_a_missing_an_extra_and_an_empty_one() {
+        let base = ["premium", "id", "tags", "hue"];
+        let shapes: [&[&str]; 5] = [
+            &base,
+            &base[..3],
+            &["premium", "id", "tags", "hue", "extra"],
+            &[],
+            &["id", "premium", "tags", "hue"],
+        ];
+        let (mut fast, mut slow) = (Arena::default(), Arena::default());
+        for at in 0..1000 {
+            assert_eq!(
+                import(&mut fast, false, &base, at),
+                import(&mut slow, true, &base, at)
+            );
+        }
+        for (at, shape) in shapes.iter().enumerate() {
+            for again in 0..3 {
+                assert_eq!(
+                    import(&mut fast, false, shape, at + again),
+                    import(&mut slow, true, shape, at + again)
+                );
+                assert_eq!(snapshot(&fast), snapshot(&slow), "{shape:?}");
+            }
+        }
+        assert_eq!(
+            import(&mut fast, false, &base, 1),
+            import(&mut slow, true, &base, 1)
+        );
+        assert_eq!(snapshot(&fast), snapshot(&slow));
+    }
+
+    #[test]
+    fn rows_of_several_kinds_in_turns_keep_their_orders() {
+        let kinds: [&[&str]; 11] = [
+            &["b", "a"],
+            &["premium", "id", "tags"],
+            &["id", "hue"],
+            &["z", "y", "x", "w"],
+            &["é", "a"],
+            &["twice", "a", "twice"],
+            &["weight", "text"],
+            &["text", "bold"],
+            &["text", "italic"],
+            &["text", "code"],
+            &["text", "link"],
+        ];
+        for turns in 1..=kinds.len() {
+            for first in 0..kinds.len() {
+                let (mut fast, mut slow) = (Arena::default(), Arena::default());
+                for at in 0..60 {
+                    let shape = kinds[(first + at % turns) % kinds.len()];
+                    assert_eq!(
+                        import(&mut fast, false, shape, at),
+                        import(&mut slow, true, shape, at)
+                    );
+                    assert_eq!(snapshot(&fast), snapshot(&slow), "{turns} {first} {at}");
+                }
+                assert_eq!(fast.orders.known.len(), turns, "{turns} {first}");
+            }
+        }
+        let names: Vec<String> = (0..=KNOWN_ORDERS).map(|i| format!("kind{i}")).collect();
+        let (mut fast, mut slow) = (Arena::default(), Arena::default());
+        for at in 0..60 {
+            let shape = ["text", names[at % names.len()].as_str()];
+            assert_eq!(
+                import(&mut fast, false, &shape, at),
+                import(&mut slow, true, &shape, at)
+            );
+            assert_eq!(snapshot(&fast), snapshot(&slow), "{at}");
+        }
+        assert!(fast.orders.known.is_empty());
+    }
+
+    #[test]
+    fn the_arena_limit_refuses_the_same_record_whichever_way_the_record_is_built() {
+        let names = ["id", "hue", "tags", "bounce", "premium"];
+        let (mut fast, mut slow) = (Arena::default(), Arena::default());
+        for arena in [&mut fast, &mut slow] {
+            arena.bytes = arena.limit() - 5000;
+        }
+        let mut refused = None;
+        for at in 0..400 {
+            let a = import(&mut fast, false, &names, at);
+            let b = import(&mut slow, true, &names, at);
+            assert_eq!(a, b, "record {at}");
+            assert_eq!(snapshot(&fast), snapshot(&slow));
+            if a.is_err() {
+                refused = Some(at);
+                break;
+            }
+        }
+        assert!(refused.is_some_and(|at| at > 0));
+    }
 
     #[test]
     fn composed_keys_and_text_match_without_changing_link_bytes() {

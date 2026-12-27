@@ -167,6 +167,7 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(super) slider: Option<super::slider::Slider>,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
     pub wallpaper: Option<Wallpaper>,
@@ -708,6 +709,9 @@ impl Effects {
         limits: &MotionLimits,
     ) -> Result<Option<Self>> {
         let mut found = Self::default();
+        if matches!(kind, Kind::Slider | Kind::Progress) {
+            found.slider = super::slider::Slider::read(values, props, kind)?;
+        }
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut matrix = None;
         let mut spin = None;
@@ -898,5 +902,9 @@ impl Effects {
 
     pub(crate) fn spread(&self) -> f64 {
         60.0 + 3.0 * self.blur + self.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
+    }
+
+    pub(crate) fn roams(&self) -> bool {
+        self.motions.is_some() || self.matrix.is_some() || self.replicas.is_some_and(|r| r.count > 1)
     }
 }

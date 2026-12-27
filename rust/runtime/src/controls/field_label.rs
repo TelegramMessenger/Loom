@@ -1,0 +1,219 @@
+use super::field_style::{FieldHost, FieldStyle};
+use crate::display::{Display, DisplayLayer, Op, Rgba};
+use crate::layout::{
+    box_model::Size,
+    page::PageLayout,
+    style::Align,
+    tree::{Kind, NIL, bit},
+};
+use crate::model::{Frame, Value};
+use crate::session::Session;
+use crate::values::{Error, Result};
+
+const LINE_LIMIT: u16 = 27;
+const PLACEHOLDER: u16 = 33;
+const DISABLED: u16 = 58;
+const SECURE: u16 = 63;
+const PLACEHOLDER_LINES: u16 = 151;
+const PREFIX: u16 = 166;
+const SUFFIX: u16 = 175;
+const SECRET_FIELD: u16 = 241;
+const SECRET_TEXT: u16 = 244;
+
+fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
+    if !multiple_lines && text.contains('\n') {
+        text.replace("\r\n", " ").replace('\n', " ").into()
+    } else {
+        text.into()
+    }
+}
+
+pub struct FieldLabel {
+    pub text: String,
+    pub frame: Frame,
+    pub color: Rgba,
+    pub align: Align,
+}
+
+impl FieldLabel {
+    pub fn read(
+        layout: &PageLayout,
+        session: &Session<'_>,
+        layer: &DisplayLayer,
+    ) -> Result<Option<Self>> {
+        let node = layout
+            .layout
+            .tree
+            .nodes
+            .get(layer.element as usize)
+            .ok_or(Error::InvalidReference)?;
+        if node.kind != Kind::TextField {
+            return Ok(None);
+        }
+        let instance = session
+            .instances()
+            .get(layer.instance as usize)
+            .ok_or(Error::InvalidReference)?;
+        if layout.element(layer.instance as usize) != Some(layer.element) {
+            return Err(Error::InvalidReference);
+        }
+        let props = instance
+            .properties
+            .slice(session.properties())
+            .ok_or(Error::InvalidReference)?;
+        let values = session.values();
+        let get = |key| {
+            props
+                .iter()
+                .rev()
+                .find(|p| p.key == key && p.action.is_none())
+                .map_or(Value::Null, |p| p.value)
+        };
+        let host_field = match get(SECRET_FIELD) {
+            Value::String(id) => !values.string(id)?.is_empty(),
+            Value::Null | Value::Bool(false) => false,
+            _ => return Ok(None),
+        };
+        if (!host_field && values.truth(get(SECURE))?) || values.truth(get(SECRET_TEXT))? {
+            return Ok(None);
+        }
+        let text = |key| match get(key) {
+            Value::String(id) => values.string(id),
+            _ => Ok(""),
+        };
+        let bound = if host_field {
+            String::new()
+        } else {
+            layout.content(session, layer.instance)?.0
+        };
+        let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
+        let prefix = affix(if host_field { "" } else { text(PREFIX)? }, limit > 1);
+        let hint = prefix.is_empty() && bound.is_empty();
+        let label = if hint {
+            text(PLACEHOLDER)?.to_owned()
+        } else {
+            let mut label = prefix.into_owned();
+            label.push_str(&bound);
+            label.push_str(&affix(text(SUFFIX)?, limit > 1));
+            label
+        };
+        if label.is_empty() {
+            return Ok(None);
+        }
+        let paint = layout.paint(layer.element);
+        let rtl = layout.layout.tree.n(layer.element).has(bit::RTL);
+        let style = FieldStyle {
+            kind: Kind::TextField,
+            rtl,
+            align: paint.align,
+            line_limit: limit,
+            placeholder_lines: values.integer(get(PLACEHOLDER_LINES)).unwrap_or(1),
+            has_placeholder: hint,
+            leading_padding: layout.layout.tree.style(layer.element).padding.leading,
+        };
+        let area = style.plain_area(
+            Size {
+                width: layer.frame.width,
+                height: layer.frame.height,
+            },
+            FieldHost {
+                text_field_inset: 8.,
+                hosts_text_fields: false,
+                aligns_by_writing_direction: false,
+            },
+        );
+        let mut color = if hint {
+            layout.theme.color(paint.tint, "secondary")
+        } else {
+            let mut foreground = paint.foreground;
+            let mut parent = node.parent;
+            while foreground.is_none() && parent != NIL {
+                foreground = layout.paint(parent).foreground;
+                parent = layout.layout.tree.n(parent).parent;
+            }
+            layout.theme.color(foreground, "text")
+        };
+        if !hint && values.truth(get(DISABLED))? {
+            color[3] *= 0.5;
+        }
+        Ok(Some(Self {
+            text: label,
+            color,
+            frame: Frame {
+                x: layer.frame.x + area.x,
+                y: layer.frame.y + area.y,
+                ..area
+            },
+            align: if limit > 1 {
+                paint.align
+            } else if rtl && paint.align == Align::End {
+                Align::End
+            } else {
+                Align::Start
+            },
+        }))
+    }
+}
+
+impl Display {
+    pub fn append_field_labels(
+        &mut self,
+        layout: &PageLayout,
+        session: &Session<'_>,
+    ) -> Result<()> {
+        if !self.is_complete() {
+            return Err(Error::Limit("display layers"));
+        }
+        let mut end = self.ops.len();
+        for layer in self.layers.iter().rev() {
+            let start = layer.ops as usize;
+            if start > end {
+                return Err(Error::InvalidReference);
+            }
+            end = start;
+        }
+        if end != 0 {
+            return Err(Error::InvalidReference);
+        }
+        let mut additions = Vec::new();
+        for (i, layer) in self.layers.iter().enumerate() {
+            if layer.opacity > 0.
+                && !self.ops(i).iter().any(|op| matches!(op, Op::Text { .. }))
+                && let Some(label) = FieldLabel::read(layout, session, layer)?
+            {
+                additions.push((
+                    i,
+                    Op::Text {
+                        frame: label.frame,
+                        color: label.color,
+                        align: label.align,
+                    },
+                ));
+            }
+        }
+        if additions.is_empty() {
+            return Ok(());
+        }
+        let count = self
+            .ops
+            .len()
+            .checked_add(additions.len())
+            .ok_or(Error::Limit("field ops"))?;
+        u32::try_from(count).map_err(|_| Error::Limit("field ops"))?;
+        let mut write = count;
+        let mut end = self.ops.len();
+        self.ops.resize(count, additions[0].1);
+        for (i, layer) in self.layers.iter_mut().enumerate().rev() {
+            if additions.last().is_some_and(|(at, _)| *at == i) {
+                write -= 1;
+                self.ops[write] = additions.pop().unwrap().1;
+            }
+            let start = layer.ops as usize;
+            write -= end - start;
+            self.ops.copy_within(start..end, write);
+            layer.ops = write as u32;
+            end = start;
+        }
+        Ok(())
+    }
+}

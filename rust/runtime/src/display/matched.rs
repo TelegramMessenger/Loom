@@ -80,6 +80,9 @@ impl Matches {
     pub fn named(&self, e: u32) -> bool {
         self.clock.is_some() && self.ids.contains_key(&e)
     }
+    pub fn watches(&self) -> bool {
+        self.clock.is_some() && !self.ids.is_empty()
+    }
     pub fn transform(&self, e: u32) -> Option<Affine> {
         self.sampled.get(&e).copied()
     }

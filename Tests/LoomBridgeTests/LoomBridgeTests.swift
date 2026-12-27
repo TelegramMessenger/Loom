@@ -51,4 +51,39 @@ final class LoomBridgeTests: XCTestCase {
             XCTAssertEqual(try? ask(text).numbers().count, index * 2)
         }
     }
+
+    private func radial(_ kind: UInt32, _ model: inout [Double], at time: Double = 0, glyph: Double = 0) -> UInt32 {
+        loom_radial_change(kind, time, glyph, 0.5, LOOM_RADIAL_ANIMATED, &model, model.count)
+    }
+
+    func testARadialModelOfAnotherSizeOrWithAnUnknownGlyphIsRefused() {
+        let size = MemoryLayout<LoomRadialModel>.size / MemoryLayout<Double>.size
+        for length in [0, 1, size - 1, size + 1] {
+            var model = [Double](repeating: 7, count: length)
+            XCTAssertEqual(radial(LOOM_RADIAL_START, &model), LOOM_BRIDGE_REFUSED)
+            XCTAssertEqual(model, Array(repeating: 7, count: length))
+        }
+        var model = [Double](repeating: 0, count: size)
+        XCTAssertEqual(radial(LOOM_RADIAL_START, &model), LOOM_BRIDGE_DONE)
+        let made = model
+        for (kind, glyph) in [(9, 0), (LOOM_RADIAL_SET, -1), (LOOM_RADIAL_SET, 0.5), (LOOM_RADIAL_SET, .nan), (LOOM_RADIAL_SET, .infinity)] {
+            XCTAssertEqual(radial(kind, &model, glyph: glyph), LOOM_BRIDGE_REFUSED)
+            XCTAssertEqual(model, made)
+        }
+    }
+
+    func testRadialFramesFitTheirStructAndTakeAnyTime() {
+        var model = [Double](repeating: 0, count: MemoryLayout<LoomRadialModel>.size / MemoryLayout<Double>.size)
+        XCTAssertEqual([radial(LOOM_RADIAL_START, &model), radial(LOOM_RADIAL_SET, &model, at: 1, glyph: 1)], [LOOM_BRIDGE_DONE, LOOM_BRIDGE_DONE])
+        let size = MemoryLayout<LoomRadialFrame>.size / MemoryLayout<Double>.size
+        for (kind, length, answer) in [(LOOM_RADIAL_LATER, size, LOOM_BRIDGE_DONE), (LOOM_RADIAL_LATER, size - 1, LOOM_BRIDGE_REFUSED), (LOOM_RADIAL_TO_THE_END, 7 * size, LOOM_BRIDGE_DONE), (LOOM_RADIAL_TO_THE_END, size, LOOM_BRIDGE_REFUSED), (9, size, LOOM_BRIDGE_REFUSED)] {
+            for time in [1.1, .nan, .infinity, -.infinity] {
+                var frames = [Double](repeating: 7, count: length)
+                let state = loom_radial_frames(kind, time, model, model.count, &frames, length)
+                if time == 1.1 { XCTAssertEqual(state, answer) }
+                XCTAssertNotEqual(state, LOOM_BRIDGE_FAILED)
+                if state == LOOM_BRIDGE_DONE { XCTAssertEqual(frames[0], 1) }
+            }
+        }
+    }
 }

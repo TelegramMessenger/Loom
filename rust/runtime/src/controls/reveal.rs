@@ -81,6 +81,7 @@ pub struct Side {
 
 #[derive(Clone, Copy, Default)]
 pub struct Offer {
+    pub pills: bool,
     pub edge: Option<f64>,
     pub drag: bool,
     pub leading: Side,
@@ -121,6 +122,7 @@ impl Offer {
             match values.string(key)? {
                 "leading" => offer.leading = side()?,
                 "trailing" => offer.trailing = side()?,
+                "style" => offer.pills = matches!(value, Value::String(id) if values.string(id)? == "pills"),
                 "edge" => offer.edge = values.double(value),
                 "drag" => offer.drag = values.truth(value)?,
                 _ => (),
@@ -205,6 +207,7 @@ pub struct Snapshot<'a> {
 }
 
 impl<'a> Snapshot<'a> {
+    pub fn pills(&self) -> bool { self.offer.pills }
     fn at(
         session: &'a crate::session::Session<'_>,
         instance: u32,

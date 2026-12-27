@@ -10,6 +10,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 loom-ascii-3d = { path = "../ascii-3d" }
+loom-motion = { path = "../motion" }
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-spelling = { path = "../spelling" }
 loom-runtime = { path = "../runtime" }

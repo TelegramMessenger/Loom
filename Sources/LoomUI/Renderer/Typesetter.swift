@@ -590,8 +590,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     var recorded: [TextBlock]?
     private struct PieceKey: Hashable {
         let id: UInt32
-        let from: Int
-        let to: Int
+        let from, to: Int
     }
     private var pieces: [PieceKey: (piece: LoomTextPiece, stamp: Int)] = [:]
     private(set) var layouts: [Key: TextLayout] = [:]
@@ -611,6 +610,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
     private(set) var secretTexts: [ObjectIdentifier: SecretText] = [:]
     private var frame = 0
+    private var surfaceSession = loom_image_session()
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 
     public init(palette: Palette, images: Images) {
@@ -623,11 +623,16 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func sweep() {
-        if !pieces.isEmpty {
-            for (key, entry) in pieces where entry.stamp + 2 < frame {
-                loom_text_free(entry.piece.id)
-                pieces[key] = nil
-            }
+        let session = loom_image_session()
+        if surfaceSession != session {
+            surfaceSession = session
+            blocks.removeAll()
+            pieces.removeAll()
+            generation += 1
+        }
+        for (key, entry) in pieces where entry.stamp + 2 < frame {
+            loom_text_free(entry.piece.id)
+            pieces[key] = nil
         }
         for (key, (element, names)) in waiting where !names.allSatisfy(images.loading) {
             element.invalidateLayout()
@@ -639,8 +644,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         (olderSplits, splits, splitLength) = (splits, [:], 0)
         (olderStarts, starts) = (starts, [:])
         (olderStreamLayouts, streamLayouts) = (streamLayouts, [:])
-        let stale = blocks.compactMap { key, block in block.stamp + (block.lines > 24 ? 8 : 128) > frame ? nil : key }
-        for key in stale { blocks[key] = nil }
+        for (key, block) in blocks where block.stamp + (block.lines > 24 ? 8 : 128) <= frame { blocks[key] = nil }
         for (key, layout) in layouts where layout.stamp + (layout.bounds.count > 24 ? 8 : 32) <= frame { layouts[key] = nil }
     }
 
@@ -681,13 +685,9 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return made
     }
 
-    fileprivate func streamLayout(for key: StreamLayoutKey) -> StreamLayout? {
-        streamLayouts[key] ?? olderStreamLayouts[key]
-    }
+    fileprivate func streamLayout(for key: StreamLayoutKey) -> StreamLayout? { streamLayouts[key] ?? olderStreamLayouts[key] }
 
-    fileprivate func keepStreamLayout(_ layout: StreamLayout, for key: StreamLayoutKey) {
-        streamLayouts[key] = layout
-    }
+    fileprivate func keepStreamLayout(_ layout: StreamLayout, for key: StreamLayoutKey) { streamLayouts[key] = layout }
 
     fileprivate func split(_ spans: [Span], keeps: Bool = true) -> Split {
         let mark = spans.hashValue

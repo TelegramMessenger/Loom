@@ -1,4 +1,5 @@
 #import "CLoomMacDisplay.h"
+#import "ScenePicture.h"
 #import <AppKit/AppKit.h>
 #import <CoreImage/CoreImage.h>
 
@@ -16,17 +17,22 @@ typedef struct { size_t width, height; double center[4]; uint32_t sliced; } Bitm
 extern BitmapInfo loom_ca_bitmap_info(uint64_t,uint64_t,uint32_t) __attribute__((weak_import));
 extern bool loom_picture_read(uint64_t,uint8_t *,size_t) __attribute__((weak_import));
 
+static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = CGImageCreate(width,height,8,32,width*4,space,kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,provider,NULL,false,kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    return image;
+}
+
 static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element) {
     if (!handle || !loom_ca_bitmap_info || !loom_picture_read) return nil;
     BitmapInfo b = loom_ca_bitmap_info(handle,page,element);
     if (!b.width || !b.height || b.width > SIZE_MAX / 4 / b.height) return nil;
     NSMutableData *data = [NSMutableData dataWithLength:b.width * b.height * 4];
     if (!loom_picture_read(handle,data.mutableBytes,data.length)) return nil;
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGImageRef image = CGImageCreate(b.width,b.height,8,32,b.width*4,space,kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,provider,NULL,false,kCGRenderingIntentDefault);
-    CGColorSpaceRelease(space);
-    CGDataProviderRelease(provider);
+    CGImageRef image = bgraImage(data,b.width,b.height);
     if (!image) return nil;
     CALayer *layer = CALayer.layer;
     layer.contents = (__bridge id)image;
@@ -224,6 +230,26 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 [colors addObject:(__bridge id)[NSColor colorWithSRGBRed:v[1] green:v[2] blue:v[3] alpha:v[4]].CGColor];
                 [locations addObject:@(v[0])];
             }
+            if (s->args[4] > 1 && total == 2) {
+                CGColorSpaceRef device = CGColorSpaceCreateDeviceRGB();
+                CGColorRef a = CGColorCreateCopyByMatchingToColorSpace(device,kCGRenderingIntentDefault,(__bridge CGColorRef)colors[0],NULL);
+                CGColorRef b = CGColorCreateCopyByMatchingToColorSpace(device,kCGRenderingIntentDefault,(__bridge CGColorRef)colors[1],NULL);
+                if (a && b && CGColorGetNumberOfComponents(a) == 4 && CGColorGetNumberOfComponents(b) == 4) {
+                    const CGFloat *from = CGColorGetComponents(a), *to = CGColorGetComponents(b);
+                    [colors removeAllObjects];
+                    [locations removeAllObjects];
+                    for (NSUInteger i = 0; i < (NSUInteger)s->args[4]; ++i) {
+                        CGFloat f = i / (s->args[4]-1), components[4];
+                        for (NSUInteger k = 0; k < 4; ++k) components[k] = from[k] + (to[k]-from[k])*f;
+                        CGColorRef sample = CGColorCreate(device,components);
+                        [colors addObject:CFBridgingRelease(sample)];
+                        [locations addObject:@(stops[0][0]+(stops[1][0]-stops[0][0])*f)];
+                    }
+                }
+                if (a) CGColorRelease(a);
+                if (b) CGColorRelease(b);
+                CGColorSpaceRelease(device);
+            }
             gradient.colors = colors;
             gradient.locations = locations;
             gradient.startPoint = CGPointMake(s->args[0],s->args[1]);
@@ -245,6 +271,22 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 gradient.cornerRadius = 0;
                 gradient.mask = mask;
             }
+            break;
+        }
+        case 22: {
+            CGImageRef image = bgraImage([NSData dataWithBytes:bytes length:length],(size_t)s->args[0],(size_t)s->args[1]);
+            if (!image) return false;
+            CALayer *picture = layer.sublayers.firstObject ?: CALayer.layer;
+            picture.frame = CGRectMake(s->args[2],s->args[3],s->args[4],s->args[5]);
+            picture.contents = (__bridge id)image;
+            CGImageRelease(image);
+            if (!picture.superlayer) [layer addSublayer:picture];
+            CAShapeLayer *mask = (CAShapeLayer *)layer.mask ?: CAShapeLayer.layer;
+            mask.frame = bounds;
+            CGPathRef path = shape(bounds,s->radii,0);
+            mask.path = path;
+            CGPathRelease(path);
+            layer.mask = mask;
             break;
         }
         case 20: case 21: {
@@ -297,6 +339,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.mask = mask;
             break;
         }
+        case 32: return displayScenePicture(layer,bytes,length,s->args[0],s->args[1]);
         case 18: {
             CALayer *mask = display->_prepared[key];
             mask.frame = bounds;

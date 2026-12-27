@@ -168,6 +168,29 @@ fn solid_batches_validate_every_layer_and_operation() {
     display.ops.resize(32, fill([1.; 4]));
     let solid = |d: &Display| Input::from(d).validated_solid_clip();
     assert_eq!(solid(&display), Ok(Some(frame)));
+    let picture = loom_render::list::Picture {
+        handle: 1,
+        time: 0.,
+        shape: loom_render::list::BoxShape {
+            frame,
+            ..Default::default()
+        },
+        image: frame,
+        tint: None,
+        opacity: 1.,
+        grows: 0.,
+    };
+    let binding = loom_render::bindings::Prepared {
+        hosted_pictures: &[(layer.instance, picture)],
+        ..Default::default()
+    };
+    let bound = RuntimeFrame {
+        display: &display,
+        resources: &binding,
+    };
+    assert_eq!(bound.hosted_picture(layer.instance).unwrap().handle, 1);
+    assert!(bound.hosted_picture(layer.instance + 1).is_none());
+    assert_eq!(Input::Runtime(bound).validated_solid_clip(), Ok(None));
     display.layers[1].clip.x = 1.;
     assert_eq!(solid(&display), Ok(None));
     display.layers[1].clip.x = 0.;
@@ -630,6 +653,9 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
             assert!(r.inner.width > 0.);
             assert_eq!(r.origin(r.inner.height), [r.inner.x, r.inner.y]);
             let pos = r.origin(16.);
+            out.background(loom_render::page_text::TextBackground {
+                frame: r.inner, radius: 2., color: 0x123456ff,
+            })?;
             count += 1;
             out.line(TextLine {
                 block: r.instance,
@@ -663,6 +689,9 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
             {
                 let runs = frame.resources.text(layer, rect, color, align).unwrap();
                 assert_eq!(runs.len(), 1);
+                let backgrounds = frame.resources.text_backgrounds(layer).unwrap();
+                assert_eq!(backgrounds.len(), 1);
+                assert_eq!(backgrounds[0].color, 0x123456ff);
                 assert_eq!(runs[0].block, layer.instance);
                 assert!(frame.resources.attachments(layer).unwrap().is_empty());
                 seen += 1;

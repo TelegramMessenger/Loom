@@ -194,6 +194,10 @@ impl Rows {
                 let hinted = hint(at);
                 match waiting.pop(keys[at]) {
                     Some(old) if hinted <= 0.0 => self.heights[old],
+                    Some(old) if self.heights[old] != hinted => {
+                        self.placed = false;
+                        hinted
+                    }
                     _ => hinted,
                 }
             })
@@ -412,5 +416,23 @@ impl Rows {
             return None;
         }
         Some(self.offsets.partition_point(|&offset| offset <= y).saturating_sub(1))
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+
+    #[test]
+    fn replacing_a_realized_height_with_a_hint_requires_measurement() {
+        let mut rows = Rows::default();
+        rows.elements = vec![3, 4];
+        rows.heights = vec![82.0, 10.0];
+        rows.offsets = vec![0.0, 82.0];
+        rows.valid = true;
+        rows.placed = true;
+        rows.follow(&[1, 2], &[1, 2], 2, Some(Edit {start: 0, old_end: 1, new_end: 1}), |_| 81.0);
+        assert!(!rows.placed);
+        assert_eq!(rows.heights, [81.0, 10.0]);
     }
 }

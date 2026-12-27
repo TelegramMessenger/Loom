@@ -36,7 +36,7 @@ pub(super) fn read(path: &Path, limit: u64) -> Result<String, String> {
     Ok(text)
 }
 
-fn source_identifier(path: &Path) -> std::borrow::Cow<'_, str> {
+pub(super) fn source_identifier(path: &Path) -> std::borrow::Cow<'_, str> {
     let id = path.to_string_lossy();
     if !cfg!(windows) {
         return id;
@@ -92,6 +92,29 @@ fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<Modul
     Ok(ModuleSource { id: source_identifier(&file).into_owned(), text })
 }
 
+pub(super) fn module_root(root: &Path) -> &Path {
+    root.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "Loom")).unwrap_or(root)
+}
+
+pub(super) fn resolve_import(module_root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
+    let asset = Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "tmj" | "json" | "ase" | "aseprite"));
+    if !(asset || name.starts_with("./") || name.starts_with("../")) {
+        return Err("expected a relative .loom module path or a built-in loom: module".into());
+    }
+    resolve_file(module_root, name, importer)
+}
+
+pub(super) fn resource(root: &Path, name: &str) -> Option<String> {
+    let file = root.join(name).canonicalize().ok()?;
+    if !file.starts_with(root) || !file.is_file() {
+        return None;
+    }
+    read(&file, (8 << 20) + 1).ok()
+}
+
 fn files(dir: &Path, extension: &str) -> io::Result<Vec<std::path::PathBuf>> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -110,7 +133,7 @@ pub struct Profile {
     pub performance_checks: bool,
     pub(super) libraries: Libraries,
     pub(super) prelude: Option<Prelude>,
-    host: HashMap<String, ModuleSource>,
+    pub(super) host: HashMap<String, ModuleSource>,
 }
 
 #[derive(Default)]
@@ -189,20 +212,12 @@ impl Profile {
         let path = Path::new(input).canonicalize().map_err(|_| unreadable())?;
         let root = path.parent().ok_or_else(unreadable)?;
         let source = read(&path, 16 << 20).map_err(|_| unreadable())?;
-        let module_root =
-            root.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "Loom")).unwrap_or(root);
-        let resolve = |name: &str, importer: Option<&str>| -> Result<ModuleSource, String> {
+        let module_root = module_root(root);
+        let resolve = |name: &str, importer: Option<&str>| {
             if let Some(module) = self.host.get(name) {
                 return Ok(module.clone());
             }
-            let asset = Path::new(name)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "tmj" | "json" | "ase" | "aseprite"));
-            if !(asset || name.starts_with("./") || name.starts_with("../")) {
-                return Err("expected a relative .loom module path or a built-in loom: module".into());
-            }
-            resolve_file(module_root, name, importer)
+            resolve_import(module_root, name, importer)
         };
         let source_id = source_identifier(&path);
         let options = Options {
@@ -216,14 +231,9 @@ impl Profile {
         };
 
         let mut out = Output::default();
-        let resources = |name: &str| {
-            let file = root.join(name).canonicalize().ok()?;
-            if !file.starts_with(root) || !file.is_file() {
-                return None;
-            }
-            read(&file, (8 << 20) + 1).ok()
-        };
-        match crate::codegen::compile(&source, &options, self.performance_checks, None, Some(&resources), None, source_map) {
+        let resources = |name: &str| resource(root, name);
+        let capture = source_map.map_or(crate::codegen::Capture::Document, crate::codegen::Capture::SourceMap);
+        match crate::codegen::compile(&source, &options, self.performance_checks, None, Some(&resources), None, capture) {
             Ok(mut result) => {
                 for warning in &result.warnings {
                     out.stderr += &format!("{}:{warning} (warning)\n", warning.file.as_deref().unwrap_or(input));

@@ -28,9 +28,17 @@ func serveLocale() throws {
         for shift in stride(from: 0, to: 32, by: 8) { data.append(UInt8(truncatingIfNeeded: batch.count >> shift)) }
         for query in batch {
             guard case let .list(fields) = query, let number = fields.first?.asInt, let opcode = UInt8(exactly: number),
-                  let fn = Builtin(rawValue: opcode), fields.count <= 256,
-                  let row = try LoomLocaleFormatters.nativeFields(fn, arguments: fields.dropFirst().map(argument)) else {
-                throw LoomToolError("invalid locale query")
+                  let fn = Builtin(rawValue: opcode), fields.count <= 256 else {
+                throw LoomToolError("invalid native query")
+            }
+            let args = try fields.dropFirst().map(argument)
+            let row: [Value]
+            if fn == .symbolAvailable {
+                row = [.bool(args.first?.asString.map(LoomSymbolAvailability.isAvailable) ?? false)]
+            } else if let result = LoomLocaleFormatters.nativeFields(fn, arguments: args) {
+                row = result
+            } else {
+                throw LoomToolError("unsupported native query")
             }
             coreValue(.list(row), into: &data)
             guard data.count <= 16 << 20 else { throw LoomToolError("locale reply limit") }

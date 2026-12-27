@@ -147,7 +147,7 @@ pub fn loom_thumbnail_cancel(id: u32) {
 }
 
 #[ffi_export]
-pub fn loom_picture_read(mut bytes: c_slice::Mut<'_, u8>) -> bool {
+pub fn loom_shell_picture_read(mut bytes: c_slice::Mut<'_, u8>) -> bool {
     let pixels = PIXELS.take();
     let fits = pixels.len() == bytes.len();
     if fits {
@@ -342,9 +342,9 @@ mod tests {
     fn pixels_are_read_once_and_only_whole() {
         assert_eq!(hold(Some(Picture { width: 1, height: 1, pixels: vec![1, 2, 3, 4] })), LoomShellPicture { width: 1, height: 1 });
         let mut pixels = [0; 4];
-        assert!(loom_picture_read(pixels.as_mut_slice().into()) && pixels == [1, 2, 3, 4]);
-        assert!(!loom_picture_read(pixels.as_mut_slice().into()));
+        assert!(loom_shell_picture_read(pixels.as_mut_slice().into()) && pixels == [1, 2, 3, 4]);
+        assert!(!loom_shell_picture_read(pixels.as_mut_slice().into()));
         hold(Some(Picture { width: 1, height: 1, pixels: vec![1, 2, 3, 4] }));
-        assert!(!loom_picture_read([0; 3].as_mut_slice().into()));
+        assert!(!loom_shell_picture_read([0; 3].as_mut_slice().into()));
     }
 }

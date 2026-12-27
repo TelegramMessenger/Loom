@@ -1,10 +1,12 @@
 use super::frame::Writer;
-use loom_runtime::{layout::page::TextItem, page::Snapshot};
+use loom_runtime::{
+    layout::page::TextItem, page::Snapshot, session::EvaluatedProperty, values::Values,
+};
 use std::collections::BTreeSet;
 
 #[derive(PartialOrd, Ord, PartialEq, Eq)]
 enum Request {
-    Text(u32, i64, u64, String),
+    Text(u32, i64, u64, String, Option<Vec<u8>>),
     Image(String),
 }
 
@@ -13,6 +15,18 @@ pub(super) struct Requests {
     items: BTreeSet<Request>,
     bytes: usize,
     full: bool,
+}
+
+fn write_style(w: &mut Writer, values: Values<'_>, props: &[EvaluatedProperty]) -> Option<()> {
+    let metrics = props.iter().filter(|p| {
+        p.action.is_none() && matches!(p.key, 24..=27 | 53 | 67 | 125 | 139 | 172 | 256 | 271)
+    });
+    w.count(metrics.clone().count())?;
+    for p in metrics {
+        w.put(&p.key.to_le_bytes())?;
+        w.value(values, p.value, 0)?;
+    }
+    Some(())
 }
 
 impl Requests {
@@ -27,15 +41,39 @@ impl Requests {
         }
     }
 
-    pub(super) fn text(&mut self, item: TextItem<'_>, width: f64) {
-        self.add(item.text.len(), || {
-            Request::Text(
-                item.instance,
-                item.line_limit,
-                width.to_bits(),
-                item.text.to_owned(),
-            )
-        });
+    pub(super) fn text(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        style: Option<(Values<'_>, &[EvaluatedProperty])>,
+    ) {
+        if self.full {
+            return;
+        }
+        let style = if let Some((values, props)) = style {
+            let mut w = Writer(Vec::new());
+            if write_style(&mut w, values, props).is_none() {
+                self.full = true;
+                return;
+            }
+            Some(w.0)
+        } else {
+            None
+        };
+        self.add(
+            item.text
+                .len()
+                .saturating_add(style.as_ref().map_or(0, Vec::len)),
+            || {
+                Request::Text(
+                    item.instance,
+                    item.line_limit,
+                    width.to_bits(),
+                    item.text.to_owned(),
+                    style,
+                )
+            },
+        );
     }
 
     pub(super) fn image(&mut self, name: &str) {
@@ -52,26 +90,22 @@ impl Requests {
         let s = snapshot.session;
         for item in &self.items {
             match item {
-                Request::Text(id, lines, width, text) => {
+                Request::Text(id, lines, width, text, style) => {
                     w.byte(0)?;
                     w.u32(*id)?;
                     w.string(text)?;
                     w.put(&lines.to_le_bytes())?;
                     w.put(&width.to_le_bytes())?;
+                    if let Some(style) = style {
+                        w.put(style)?;
+                        continue;
+                    }
                     let props = s
                         .instances()
                         .get(*id as usize)?
                         .properties
                         .slice(s.properties())?;
-                    let metrics = props.iter().filter(|p| {
-                        p.action.is_none()
-                            && matches!(p.key, 24..=27 | 53 | 67 | 125 | 139 | 172 | 256 | 271)
-                    });
-                    w.count(metrics.clone().count())?;
-                    for p in metrics {
-                        w.put(&p.key.to_le_bytes())?;
-                        w.value(s.values(), p.value, 0)?;
-                    }
+                    write_style(&mut w, s.values(), props)?;
                 }
                 Request::Image(name) => {
                     w.byte(1)?;

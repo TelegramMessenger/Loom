@@ -10,6 +10,7 @@ mod extent;
 pub mod glass;
 pub mod inline;
 pub mod list;
+pub mod page_font;
 pub mod page_images;
 pub mod page_paint;
 pub mod page_text;
@@ -25,3 +26,8 @@ pub mod vector;
 pub mod picture;
 pub mod picture_layer;
 pub mod scene_drawing;
+pub mod scene_pictures;
+
+mod scene_masks;
+mod scene_content;
+mod scene_strokes;

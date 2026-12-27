@@ -1,10 +1,18 @@
 import argparse
 from collections import defaultdict
+from functools import cache
 import gzip
 import json
 from pathlib import Path
 import re
 import struct
+
+
+@cache
+def property_names():
+    source = Path(__file__).resolve().parents[1] / "compiler/src/document.rs"
+    table = source.read_text().split("prop_keys! {", 1)[1].split("}", 1)[0]
+    return {int(key): name for name, key in re.findall(r'= "([^"]+)" => (\d+)', table)}
 
 
 def projected_op(bundle, outcome, scale):
@@ -46,15 +54,29 @@ def cause(outcome, bundle, scale):
     match = re.search(r"frame (\d+): ([^\n]+)", message)
     if match:
         kind = match[2].rstrip('"')
+        prop = re.fullmatch(r"missing display property (\d+) on element \d+", kind)
+        if prop:
+            key = int(prop[1])
+            kind = f"missing display property {property_names().get(key, key)}"
         if kind.startswith("picture "):
-            kind = "named picture" if not kind.startswith("picture placement:") else "picture placement"
+            name = kind.removeprefix("picture ").removesuffix(": Resource")
+            prefix, separator, _ = name.partition(":")
+            if name.startswith("placement:"):
+                kind = "picture placement"
+            elif separator and prefix in ("theme", "peer", "photo"):
+                kind = f"named picture ({prefix}:)"
+            elif name.startswith("icon."):
+                kind = "named picture (icon.)"
+            else:
+                kind = "named picture"
         if kind.startswith("hosted slot "):
             kind = "hosted slot"
         return int(match[1]), kind
     diagnostic = message.split("Error: ")[-1].strip('"')
     if diagnostic.startswith("Rust emitted no frame") or diagnostic.startswith("incomplete Rust pixel stream"):
         diagnostic = "Rust capture without a complete frame"
-    return 0, diagnostic
+    checkpoint = re.search(r"at checkpoint (\d+)", message)
+    return int(checkpoint[1]) if checkpoint else 0, diagnostic
 
 
 def write_causes(rows, output):

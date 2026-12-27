@@ -229,7 +229,7 @@ pub(in crate::desktop) fn levels(source: &str, out: &mut Vec<super::LoomTextLeve
 pub(in crate::desktop) fn metrics(face: Face<'_>) -> super::LoomTextFace {
     let family = face.family.split('\0').next().unwrap_or("");
     let mut made = super::measure_face(family, face.size, face.weight, face.flags);
-    if family == ".SystemUIFont" {
+    if !cfg!(target_os = "macos") && family == ".SystemUIFont" {
         made.ascent = (f64::from(face.size) * 1950. / 2048.) as f32;
         made.descent = (f64::from(face.size) * 494. / 2048.) as f32;
     }

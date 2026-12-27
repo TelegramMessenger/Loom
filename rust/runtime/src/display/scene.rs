@@ -121,6 +121,8 @@ pub struct Scene {
 }
 
 impl Scene {
+    pub fn frame_time(&self) -> Option<f64> { self.drawn.is_finite().then_some(self.drawn) }
+
     pub fn is_complete(&self) -> bool {
         !self.overflow
     }
@@ -550,6 +552,10 @@ impl PageLayout {
         self.effects.get(&element)?.mask.as_ref()
     }
 
+    pub fn has_wallpaper(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.wallpaper.is_some())
+    }
+
     pub fn gradient_paint(&self, element: u32) -> Option<(&Shades, &super::Theme)> {
         Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
     }
@@ -604,15 +610,16 @@ impl Traversal<'_> {
     }
 
     fn reaches_into(&mut self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
-        match self {
+        let is_near = match self {
             Self::Layout(page) => page.reaches_into(e, clip, origin),
             Self::Displayed(page) => {
-                if !page.layout.tree.n(e).has(crate::layout::tree::bit::REACHED) { return true }
+                if !page.layout.tree.n(e).has(bit::REACHED) { return true }
                 let [left, top, right, bottom] = page.reaches[e as usize].map(f64::from);
                 let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
                 !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
             }
-        }
+        };
+        is_near || self.layout.tree.n(e).has(bit::ROAMS)
     }
 
     fn moved(&mut self, e: u32, kind: Kind, own: Frame, stage: Option<Stage>, wake: &mut Option<f64>) -> Option<Shown> {
@@ -667,6 +674,14 @@ impl Traversal<'_> {
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
+        if let Some(row) = self.row_flight(e) {
+            row.buttons(frame, |clip,shell,color| {
+                let level = pen.into.open.len();
+                pen.open(Effect::Clip(Shell {frame: clip,radii:[0.;4],smooth:false}));
+                pen.put(Step::Fill {shell,color});
+                pen.close(level);
+            });
+        }
         let first = pen.into.commands.len();
         let first_glass = pen.into.glass.len();
         let first_band = pen.into.moving_masks.len();
@@ -689,6 +704,7 @@ impl Traversal<'_> {
             Some(travel) => Some(pose.map_or(travel, |p| p.then(travel))),
             None => pose,
         };
+        let pose = self.row_flight(e).map(|r| Affine::moved(r.offset(),0.)).map_or(pose,|shift|Some(pose.map_or(shift,|t|t.then(shift))));
         if let Some(pose) = pose {
             match pose.inverse() {
                 Some(back) => clip = back.bounds(clip),
@@ -753,7 +769,7 @@ impl Traversal<'_> {
         }
         let mut next = if clips { crossing(clip, frame) } else { clip };
         let mut mask_scope = scope;
-        if !leaf && !empty(next) {
+        if kind != Kind::Scene3D && !leaf && !empty(next) {
             if let Some(copies) = effects.and_then(|e| e.replicas).filter(|r| r.count > 1) {
                 pen.open(Effect::Replicate { copies, frame });
                 next = all_source();
@@ -1091,6 +1107,9 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider) {
+            return slider.draw(super::list::inset(frame, self.insets(e)), grid, paint, &self.theme, pen);
+        }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(op) => pen.put(Step::Content(op)),
             None => pen.put(Step::Control { kind, frame }),

@@ -21,15 +21,39 @@ pub struct PageImages {
     revision: Option<(Revision, Affine)>,
     instances: Vec<(u32, Option<usize>)>,
     drawings: Vec<ImageDrawing>,
+    inline: Option<Vec<ImageRequest<'static>>>,
+    assets: Vec<Option<ImageAsset>>,
 }
 
 impl PageImages {
+    pub fn resolve_inline(
+        requests: Vec<ImageRequest<'static>>,
+        prepare: impl FnOnce(&mut Self) -> Result<(), Error>,
+    ) -> Result<Vec<Option<ImageAsset>>, Error> {
+        let mut batch = Self {
+            inline: Some(requests),
+            ..Default::default()
+        };
+        prepare(&mut batch)?;
+        Ok(batch.assets)
+    }
+
     pub fn prepare(
         &mut self,
         snapshot: &Snapshot<'_, '_>,
         parent: Affine,
         mut resolve: impl FnMut(&ImageRequest<'_>) -> Result<Option<ImageAsset>, Error>,
     ) -> Result<bool, Error> {
+        if let Some(requests) = &self.inline {
+            if requests.len() > MAX_COMMANDS {
+                return Err(Error::Limit);
+            }
+            self.assets.clear();
+            for request in requests {
+                self.assets.push(resolve(request)?);
+            }
+            return Ok(true);
+        }
         let stamp = (Revision::from(snapshot), parent);
         if self.revision == Some(stamp) {
             return Ok(false);
@@ -47,6 +71,11 @@ impl PageImages {
                 return Ok(());
             }
             let request = page.image(snapshot.layout, layer, op)?;
+            let frame = request.shape.frame;
+            if frame.width <= 0. || frame.height <= 0. {
+                self.instances.push((layer.instance, None));
+                return Ok(());
+            }
             if let Some(asset) = resolve(&request)? {
                 let slot = used;
                 used += 1;

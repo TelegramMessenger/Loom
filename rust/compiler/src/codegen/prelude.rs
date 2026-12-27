@@ -75,7 +75,12 @@ impl Prelude {
                 if sections.len() >= 256 {
                     return Err(error("too many prelude families", None));
                 }
-                sections.push(Section::new(&format!("prelude/{}", name.trim_end())));
+                let previous = &mut sections.last_mut().unwrap().source;
+                if previous.ends_with('\n') {
+                    previous.pop();
+                }
+                let name = name.strip_suffix('\n').unwrap_or(name);
+                sections.push(Section::new(&format!("prelude/{name}")));
                 continue;
             }
             if let Some(name) = declaration(line) {
@@ -118,11 +123,11 @@ impl Prelude {
         Ok(Self { sections, owners, declarations, modules: Default::default() })
     }
 
-    pub(super) fn resolve(&self, source: &str, modules: &[String]) -> Result<FileAst> {
+    fn selection<'a>(&self, texts: impl IntoIterator<Item = &'a str>) -> (Vec<bool>, Vec<bool>) {
         let mut pending = vec![0];
         let mut queue = Vec::new();
         let mut reached = vec![false; self.declarations.len()];
-        for text in std::iter::once(source).chain(modules.iter().map(String::as_str)) {
+        for text in texts {
             for &index in words(text).filter_map(|word| self.owners.get(word)) {
                 if !reached[index] {
                     reached[index] = true;
@@ -145,6 +150,23 @@ impl Prelude {
                 selected[id] = true;
                 pending.extend(&self.sections[id].dependencies);
             }
+        }
+        (selected, reached)
+    }
+
+    pub fn families_referencing<'a>(&self, texts: impl IntoIterator<Item = &'a str>) -> Vec<(&str, &str)> {
+        let (selected, _) = self.selection(texts);
+        self.sections.iter().zip(selected).skip(1).filter_map(|(section, active)| {
+            active.then(|| (section.name.strip_prefix("prelude/").unwrap(), section.source.as_str()))
+        }).collect()
+    }
+
+    pub(super) fn resolve(&self, source: &str, modules: &[String], families: Option<&mut Vec<String>>) -> Result<FileAst> {
+        let (selected, reached) = self.selection(std::iter::once(source).chain(modules.iter().map(String::as_str)));
+        if let Some(families) = families {
+            families.extend(self.sections.iter().zip(&selected).skip(1).filter_map(|(section, active)| {
+                active.then(|| section.name["prelude/".len()..].to_owned())
+            }));
         }
         let mut result = FileAst::default();
         for (id, active) in selected.into_iter().enumerate() {

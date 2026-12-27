@@ -872,7 +872,9 @@ impl Report {
                     self.record(0, state.err());
                     let s = session.as_ref().ok_or("missing session")?;
                     if let Some(capture) = capture {
-                        page.display_at(loom_runtime::display::Stage::at(host.now / 1000.0), size, loom_runtime::display::Grid { factor: 1., backing: scale }, &mut display);
+                        if page.display_at(loom_runtime::display::Stage::at(host.now / 1000.0), size, loom_runtime::display::Grid { factor: 1., backing: scale }, &mut display) {
+                            display.append_field_labels(&page, s).map_err(|e| format!("field labels: {e:?}"))?;
+                        }
                         if !display.is_complete() {
                             return Err("incomplete runtime display".into());
                         }

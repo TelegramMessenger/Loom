@@ -98,6 +98,7 @@ impl Session<'_> {
         viewport: Size,
     ) -> Result<()> {
         self.project(|session| {
+            session.publish_view_size(viewport)?;
             layout.show(session, host, viewport)?;
             if session.has_appearance {
                 for _ in 0..4 {

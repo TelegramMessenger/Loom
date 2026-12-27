@@ -17,6 +17,20 @@ pub(super) fn weight(name: &str) -> Option<f32> {
     })
 }
 
+pub(super) fn style(name: &str) -> Option<(f32, f32)> {
+    Some(match name {
+        "largeTitle" => (26., 700.),
+        "title" => (20., 600.),
+        "title2" => (17., 600.),
+        "headline" => (15., 600.),
+        "body" => (13., 400.),
+        "callout" | "subheadline" => (12., 400.),
+        "caption" => (11., 400.),
+        "footnote" => (10., 400.),
+        _ => return None,
+    })
+}
+
 pub(super) fn monospaced() -> &'static str {
     if cfg!(target_os = "windows") {
         "Consolas"
@@ -34,15 +48,23 @@ fn named(value: Value, values: loom_render::text::Values<'_>) -> Result<&str, Er
     }
 }
 
+pub(super) struct Inline {
+    pub span: usize,
+    pub emoji: bool,
+    pub request: loom_render::page_paint::ImageRequest<'static>,
+}
+
 pub(super) fn spans<'a>(
     request: &TextRequest<'a>,
     base: resources::Face<'a>,
     whole: TableRange,
     theme: &mut loom_render::runtime::Theme,
+    inline: &mut Vec<Inline>,
+    highlights: &mut Vec<super::desktop_highlights::Highlight>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
-    let values = request.values;
-    let mut result = Vec::new();
+    let values = request.span_values;
+    let mut result: Vec<resources::Span> = Vec::new();
     let prop = |key| {
         request
             .properties
@@ -51,7 +73,8 @@ pub(super) fn spans<'a>(
             .find(|p| p.key == key && p.action.is_none())
             .map_or(Value::Null, |p| p.value)
     };
-    let base_kern = values
+    let base_kern = request
+        .values
         .double(prop(271))
         .filter(|x| x.is_finite())
         .unwrap_or(0.)
@@ -60,12 +83,19 @@ pub(super) fn spans<'a>(
         let mut face = base;
         let mut kern = base_kern;
         let mut ink = "";
+        let mut background = "";
+        let mut padding = 4.;
+        let mut decorated = false;
+        let mut concealed = false;
         let mut link = false;
         let mut mono = false;
         let mut rounded = false;
         let mut code = false;
         let mut name = "";
         let mut size = None;
+        let mut role = None;
+        let mut run_weight = None;
+        let (mut image, mut emoji) = ("", "");
         match attrs {
             Value::Null | Value::String(_) => {}
             Value::Record(id) => {
@@ -76,6 +106,9 @@ pub(super) fn spans<'a>(
                     }
                     match values.string(key).map_err(|_| Error::Index)? {
                         "text" => {}
+                        "image" => image = named(value, values)?,
+                        "emoji" => emoji = named(value, values)?,
+                        "style" => role = style(named(value, values)?),
                         "name" => name = named(value, values)?,
                         "kern" => {
                             if let Some(n) = values.double(value).filter(|n| n.is_finite()) {
@@ -92,8 +125,19 @@ pub(super) fn spans<'a>(
                         "rounded" => rounded = values.truth(value).map_err(|_| Error::Index)?,
                         "code" => code = values.truth(value).map_err(|_| Error::Index)?,
                         "color" => ink = named(value, values)?,
+                        "background" => background = named(value, values)?,
+                        "backgroundPadding" => {
+                            padding = values.double(value).unwrap_or(4.).clamp(0., 16.)
+                        }
+                        shape @ ("pill" | "badge" | "block")
+                            if values.truth(value).map_err(|_| Error::Index)? =>
+                        {
+                            decorated = true;
+                            missing("span", shape)?;
+                        }
                         "link" => link = !named(value, values)?.is_empty(),
                         "spoiler" if values.truth(value).map_err(|_| Error::Index)? => {
+                            concealed = true;
                             missing("span", "spoiler")?;
                             face.color &= 0xffffff00;
                         }
@@ -101,8 +145,10 @@ pub(super) fn spans<'a>(
                             let Value::String(id) = value else {
                                 return Err(Error::Resource);
                             };
-                            face.weight = weight(values.string(id).map_err(|_| Error::Index)?)
-                                .ok_or(Error::Resource)?;
+                            run_weight = Some(
+                                weight(values.string(id).map_err(|_| Error::Index)?)
+                                    .unwrap_or(400.),
+                            );
                         }
                         attr @ ("italic" | "strike" | "underline") => {
                             if values.truth(value).map_err(|_| Error::Resource)? {
@@ -119,6 +165,11 @@ pub(super) fn spans<'a>(
             }
             _ => return Err(Error::Resource),
         }
+        if let Some((size, weight)) = role {
+            face.size = size;
+            face.weight = weight;
+        }
+        face.weight = run_weight.unwrap_or(face.weight);
         if mono {
             face.family = monospaced();
             face.flags &= !8;
@@ -144,6 +195,7 @@ pub(super) fn spans<'a>(
         if !ink.is_empty() || link {
             if ink.is_empty() {
                 if let Value::Record(id) = prop(67) {
+                    let values = request.values;
                     let (keys, fields) = values.record(id).map_err(|_| Error::Index)?;
                     for (&k, &v) in keys.iter().zip(fields) {
                         if values.string(k).map_err(|_| Error::Index)? == "linkColor" {
@@ -164,10 +216,59 @@ pub(super) fn spans<'a>(
                 face.color &= 0xffffff00;
             }
         }
+        if !image.is_empty() || !emoji.is_empty() {
+            let is_emoji = image.is_empty();
+            let points = f64::from(face.size);
+            inline.push(Inline {
+                span: result.len(),
+                emoji: is_emoji,
+                request: loom_render::page_paint::ImageRequest {
+                    identity: request.identity,
+                    name: (if is_emoji { emoji } else { image }).to_owned().into(),
+                    shape: loom_render::list::BoxShape {
+                        frame: loom_render::Frame {
+                            width: points,
+                            height: points,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    placement: Default::default(),
+                    sampling: Default::default(),
+                    mode: "fit".into(),
+                    tint_rgba: None,
+                    accent_rgba: face.color,
+                    current_rgba: face.color,
+                    tint: Value::Null,
+                    symbol: Value::Null,
+                    grayscale: false,
+                    original_colors: is_emoji,
+                },
+            });
+        }
+        let mut gap = 0.;
+        if !background.is_empty() && !decorated && !concealed {
+            let token = theme.ink(background, false);
+            let color = loom_render::runtime::packed(theme.color(token, "surface"), 1.);
+            if color & 255 != 0 {
+                let metrics = face.metrics()?;
+                gap = padding as f32;
+                if let Some(previous) = result.last_mut() {
+                    previous.gap += gap;
+                }
+                highlights.push(super::desktop_highlights::Highlight {
+                    bytes: range,
+                    color,
+                    padding,
+                    ascent: metrics.ascent.into(),
+                    descent: metrics.descent.into(),
+                });
+            }
+        }
         result.push(resources::Span {
             bytes: range,
             face,
-            gap: 0.,
+            gap,
             kern,
             attachment: None,
         });

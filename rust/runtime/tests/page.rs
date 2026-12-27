@@ -483,3 +483,42 @@ fn a_page_releases_host_binding_names_after_open() {
     };
     assert!(!page.snapshot().unwrap().display.layers.is_empty());
 }
+
+fn view_size_document() -> Vec<u8> {
+    let hex = "4c4f4f4d0600080004776964650474616c6c0b54776f20636f6c756d6e730a4f6e6520636f6c756d6e07636f6c756d6e730b68656967687453746174650a7769647468537461746501020607000201030002030000010701000003a0060609080600050307070005040001030002000100300005050000000008000502050100";
+    (0..hex.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn testADocumentFollowsTheSizeOfItsWindow() {
+    let data = view_size_document();
+    let mut host = Host::default();
+    let mut surface = surface();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    for (width, height, label) in [
+        (300.5, 200., "One column"),
+        (640., 480.75, "Two columns"),
+        (640., 300., "Two columns"),
+    ] {
+        surface.viewport = Size { width, height };
+        let frame = page.step(&[], &[], surface, &mut host).unwrap();
+        assert_eq!(frame.session.state(), &[Value::Int(width as i64), Value::Int(height as i64)]);
+        assert_eq!(frame.access.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), [label]);
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn testAFrameOfTheSameSizeKeepsAChangedState() {
+    use loom_runtime::{model::SlotId, session::Input};
+    let data = view_size_document();
+    let mut host = Host::default();
+    let surface = Surface { viewport: Size { width: 300., height: 200. }, ..surface() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let change = Event::Set(SlotId(0), Input::Int(500));
+    let frame = page.step(&[change], &[], surface, &mut host).unwrap();
+    assert_eq!(frame.session.state(), &[Value::Int(500), Value::Int(200)]);
+}

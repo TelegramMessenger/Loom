@@ -39,6 +39,10 @@ public final class P3World {
     private var snapLen = 0
     var scratchOut = [UInt8](repeating: 0, count: 1024)
     var snapDirty = true
+    private(set) var snapshotCount = 0
+    private var totalsStale = false
+    private var awakeStale = false
+    private var commandedAt: [Int] = []
     var inspectCache: P3WorldInspection?
 
     private var snapFlags: UInt32 = 0
@@ -127,6 +131,26 @@ public final class P3World {
         inspectCache = nil
     }
 
+    private func queueBody(_ command: UInt8, _ body: Int32, _ vector: V3? = nil, wakesOthers: Bool = false, _ encode: (inout P3WireWriter) -> Void = { _ in }) {
+        pending.u8(command)
+        pending.i32(body)
+        if let vector { pending.v3(vector) }
+        encode(&pending)
+        pendingCount &+= 1
+        inspectCache = nil
+        totalsStale = true
+        if wakesOthers { awakeStale = true }
+        guard body >= 0, Int(body) < snapBodySlots else { return }
+        if commandedAt.count < snapBodySlots {
+            commandedAt.append(contentsOf: repeatElement(-1, count: snapBodySlots - commandedAt.count))
+        }
+        commandedAt[Int(body)] = snapshotCount
+    }
+
+    private func isStale(_ body: Int32) -> Bool {
+        body >= 0 && Int(body) < commandedAt.count && commandedAt[Int(body)] == snapshotCount
+    }
+
     func execScratch(_ encode: (inout P3WireWriter) -> Void) -> Int {
         encode(&pending)
         pendingCount &+= 1
@@ -135,6 +159,25 @@ public final class P3World {
         pending.resetForBatch()
         pendingCount = 0
         return len
+    }
+
+    private func createdId(_ len: Int) -> Int32 {
+        guard len >= 8 else { return -1 }
+        var r = P3WireReader(scratchOut, start: 4, end: len)
+        let id = r.i32()
+        if let err = r.optionalString() { snapLastAdmissionError = err }
+        return id
+    }
+
+    private func askNumber(_ question: UInt8, _ id: Int32, _ other: Int32? = nil) -> Float {
+        let len = execScratch { w in
+            w.u8(question)
+            w.i32(id)
+            if let other { w.i32(other) }
+        }
+        guard len >= 8 else { return 0 }
+        var r = P3WireReader(scratchOut, start: 4, end: len)
+        return r.f32()
     }
 
     private func execSnap(_ encode: (inout P3WireWriter) -> Void) -> Int {
@@ -149,7 +192,7 @@ public final class P3World {
     }
 
     private func ensureSnapshot() {
-        guard snapDirty else { return }
+        guard snapDirty || totalsStale else { return }
         let len = execSnap { w in
             w.u8(P3WireOp.getSnapshot)
             w.u32(P3WireOp.snapAll)
@@ -159,6 +202,9 @@ public final class P3World {
 
     private func parseSnapshotHeader(len: Int) {
         snapDirty = false
+        totalsStale = false
+        awakeStale = false
+        snapshotCount += 1
         eventsDecoded = false
         touchingDecoded = false
         guard len >= 4 else {
@@ -280,7 +326,7 @@ public final class P3World {
     }
 
     @inline(__always) private func bodyOffset(_ body: Int32) -> Int? {
-        ensureSnapshot()
+        if snapDirty || isStale(body) { ensureSnapshot() }
         guard body >= 0, Int(body) < snapBodySlots, (snapFlags & P3WireOp.snapBodies) != 0 else { return nil }
         let off = snapBodiesOffset + Int(body) * Self.bodyRecordStride
         return off + Self.bodyRecordStride <= snapLen ? off : nil
@@ -323,7 +369,7 @@ public final class P3World {
     }
 
     public var jointCount: Int {
-        ensureSnapshot()
+        if snapDirty { ensureSnapshot() }
         return snapJointCount
     }
 
@@ -374,11 +420,7 @@ public final class P3World {
             w.u8(P3WireOp.createBody)
             w.bodyDef(d)
         }
-        guard len >= 8 else { return -1 }
-        var r = P3WireReader(scratchOut, start: 4, end: len)
-        let id = r.i32()
-        if let err = r.optionalString() { snapLastAdmissionError = err }
-        return id
+        return createdId(len)
     }
 
     public func isValid(_ body: Int32) -> Bool {
@@ -439,6 +481,7 @@ public final class P3World {
     }
 
     public func isAwake(_ body: Int32) -> Bool {
+        if awakeStale { ensureSnapshot() }
         guard let off = bodyOffset(body) else { return false }
         return (p3ReadU8(snapBuf, at: off) & 2) != 0
     }
@@ -457,32 +500,17 @@ public final class P3World {
     }
 
     public func setLinearVelocity(_ body: Int32, _ v: V3) {
-        queueVoid { w in
-            w.u8(P3WireOp.setLinearVelocity)
-            w.i32(body)
-            w.v3(v)
-        }
+        queueBody(P3WireOp.setLinearVelocity, body, v, wakesOthers: true)
     }
 
     public func setAngularVelocity(_ body: Int32, _ wv: V3) {
-        queueVoid { w in
-            w.u8(P3WireOp.setAngularVelocity)
-            w.i32(body)
-            w.v3(wv)
-        }
+        queueBody(P3WireOp.setAngularVelocity, body, wv, wakesOthers: true)
     }
 
     public func applyLinearImpulse(_ body: Int32, _ impulse: V3, at point: V3? = nil) {
-        queueVoid { w in
-            w.u8(P3WireOp.applyLinearImpulse)
-            w.i32(body)
-            w.v3(impulse)
-            if let p = point {
-                w.bool(true)
-                w.v3(p)
-            } else {
-                w.bool(false)
-            }
+        queueBody(P3WireOp.applyLinearImpulse, body, impulse) { w in
+            w.bool(point != nil)
+            if let point { w.v3(point) }
         }
     }
 
@@ -501,33 +529,18 @@ public final class P3World {
     }
 
     public func applyAngularImpulse(_ body: Int32, _ impulse: V3) {
-        queueVoid { w in
-            w.u8(P3WireOp.applyAngularImpulse)
-            w.i32(body)
-            w.v3(impulse)
-        }
+        queueBody(P3WireOp.applyAngularImpulse, body, impulse)
     }
 
     public func applyForce(_ body: Int32, _ force: V3, at point: V3? = nil) {
-        queueVoid { w in
-            w.u8(P3WireOp.applyForce)
-            w.i32(body)
-            w.v3(force)
-            if let p = point {
-                w.bool(true)
-                w.v3(p)
-            } else {
-                w.bool(false)
-            }
+        queueBody(P3WireOp.applyForce, body, force) { w in
+            w.bool(point != nil)
+            if let point { w.v3(point) }
         }
     }
 
     public func applyTorque(_ body: Int32, _ torque: V3) {
-        queueVoid { w in
-            w.u8(P3WireOp.applyTorque)
-            w.i32(body)
-            w.v3(torque)
-        }
+        queueBody(P3WireOp.applyTorque, body, torque)
     }
 
     public func setTransform(_ body: Int32, position: V3, rotation: Quat) {
@@ -540,17 +553,11 @@ public final class P3World {
     }
 
     public func wake(_ body: Int32) {
-        queueVoid { w in
-            w.u8(P3WireOp.wake)
-            w.i32(body)
-        }
+        queueBody(P3WireOp.wake, body)
     }
 
     public func sleep(_ body: Int32) {
-        queueVoid { w in
-            w.u8(P3WireOp.sleep)
-            w.i32(body)
-        }
+        queueBody(P3WireOp.sleep, body)
     }
 
     public func setMass(_ body: Int32, mass: Float?, inertia: V3?) {
@@ -576,10 +583,7 @@ public final class P3World {
             w.geometry(geometry)
             w.shapeDef(d)
         }
-        guard len >= 8 else { return -1 }
-        var r = P3WireReader(scratchOut, start: 4, end: len)
-        let id = r.i32()
-        if let err = r.optionalString() { snapLastAdmissionError = err }
+        let id = createdId(len)
         if id >= 0 { heightfieldLinks[id] = nil }
         return id
     }
@@ -703,15 +707,14 @@ public final class P3World {
     @discardableResult
     public func createJoint(_ d: P3JointDef) -> Int32 {
         invalidateInspect()
-        snapDirty = true
+        totalsStale = true
+        awakeStale = true
         let len = execScratch { w in
             w.u8(P3WireOp.createJoint)
             w.jointDef(d)
         }
-        guard len >= 8 else { return -1 }
-        var r = P3WireReader(scratchOut, start: 4, end: len)
-        let id = r.i32()
-        if let err = r.optionalString() { snapLastAdmissionError = err }
+        let id = createdId(len)
+        if id >= 0 { snapJointCount += 1 }
         return id
     }
 
@@ -736,13 +739,7 @@ public final class P3World {
         if kind == P3JointType.hinge.rawValue {
             return p3ReadF32(snapBuf, at: off + 5)
         }
-        let len = execScratch { w in
-            w.u8(P3WireOp.hingeAngle)
-            w.i32(j)
-        }
-        guard len >= 8 else { return 0 }
-        var r = P3WireReader(scratchOut, start: 4, end: len)
-        return r.f32()
+        return askNumber(P3WireOp.hingeAngle, j)
     }
 
     public func jointImpulse(_ id: Int32) -> Float {
@@ -756,17 +753,11 @@ public final class P3World {
         if kind == P3JointType.slider.rawValue {
             return p3ReadF32(snapBuf, at: off + 5)
         }
-        let len = execScratch { w in
-            w.u8(P3WireOp.sliderTranslation)
-            w.i32(j)
-        }
-        guard len >= 8 else { return 0 }
-        var r = P3WireReader(scratchOut, start: 4, end: len)
-        return r.f32()
+        return askNumber(P3WireOp.sliderTranslation, j)
     }
 
     public func contactImpulse(_ event: P3ContactEvent) -> Float {
-        if !snapDirty {
+        if !snapDirty && !totalsStale {
             ensureEventsDecoded()
             for i in cachedBeginEvents.indices {
                 let e = cachedBeginEvents[i]
@@ -775,14 +766,7 @@ public final class P3World {
                 }
             }
         }
-        let len = execScratch { w in
-            w.u8(P3WireOp.contactImpulse)
-            w.i32(event.shapeA)
-            w.i32(event.shapeB)
-        }
-        guard len >= 8 else { return 0 }
-        var r = P3WireReader(scratchOut, start: 4, end: len)
-        return r.f32()
+        return askNumber(P3WireOp.contactImpulse, event.shapeA, event.shapeB)
     }
 
     public func visitContactImpulses(_ visit: (Int32, Int32, Float) -> Void) {
@@ -848,7 +832,7 @@ public final class P3World {
         }
         let start = watchdog.enabled ? DispatchTime.now().uptimeNanoseconds : 0
         let clampedSubsteps = UInt32(max(1, min(substeps, 16)))
-        if snapIsSleeping && !snapDirty && pendingCount == 0 {
+        if snapIsSleeping && !snapDirty && !totalsStale && pendingCount == 0 {
             let len = execScratch { w in
                 w.u8(P3WireOp.step)
                 w.f32(dt)

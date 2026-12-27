@@ -37,7 +37,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         drawsRustPage = false
         guard Self.rustDrawing else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
-              !document.uses(.secretField, .secretText, .secretFormat, .preventsCapture) else { return fallback("protected surface") }
+              !document.uses(.secretField, .secretText) else { return fallback("protected surface") }
         guard canvas.t == .translation(canvas.t.tx, canvas.t.ty), canvas.alpha == 1, canvas.fade == 1,
               canvas.blend == nil, !canvas.isInlineImage else { return fallback("canvas transform or blend") }
         let page: DisplayPage

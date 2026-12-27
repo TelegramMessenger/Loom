@@ -36,8 +36,10 @@ struct Node {
     identity: u64,
     instance: u32,
     children: Vec<u64>,
+    rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
     path: Vec<[f64; 7]>,
+    pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
 }
 
 type Key = (u64, u32, u32);
@@ -51,6 +53,7 @@ struct Presenter {
     stamp: Option<(u64, u64, u64, u64)>,
     next: u64,
     previous: Tree,
+    pictures: loom_render::scene_pictures::ScenePictures,
     scene: Scene,
     reason: String,
 }
@@ -63,10 +66,17 @@ type Sink =
     extern "C" fn(usize, u32, u64, u64, u32, &Style, *const u8, usize, *const u64, usize) -> bool;
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
-    let (bytes, length) = if event == 2 && !node.stops.is_empty() {
+    let (bytes, length) = if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
+        (rgb.as_ptr(), rgb.len())
+    } else if let Some(image) = node.pixels.as_ref().filter(|_| event == 2) {
+        (image.bgra.as_ptr(), image.bgra.len())
+    } else if event == 2 && !node.stops.is_empty() {
         (node.stops.as_ptr().cast(), node.stops.len() * size_of::<[f64; 5]>())
     } else if event == 2 && matches!(node.style.kind, 20 | 21) {
-        (node.path.as_ptr().cast(), node.path.len() * size_of::<[f64; 7]>())
+        (
+            node.path.as_ptr().cast(),
+            node.path.len() * size_of::<[f64; 7]>(),
+        )
     } else {
         (node.name.as_ptr(), node.name.len())
     };
@@ -84,18 +94,75 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     )
 }
 
+fn font_weight(name: &str, fallback: f64) -> f64 {
+    match name {
+        "regular" => 0.,
+        "medium" => 0.23,
+        "semibold" => 0.3,
+        "bold" => 0.4,
+        "heavy" => 0.56,
+        "light" => -0.4,
+        _ => fallback,
+    }
+}
+
+fn apply_uniform_span(
+    style: &mut Style,
+    spans: Value,
+    values: loom_runtime::values::Values<'_>,
+    theme: &loom_runtime::display::Theme,
+) {
+    let Value::List(range) = spans else { return };
+    let Ok([Value::Record(record)]) = values.list(range) else {
+        return;
+    };
+    let Ok((keys, fields)) = values.record(*record) else {
+        return;
+    };
+    for (&key, &field) in keys.iter().zip(fields) {
+        match (values.string(key), field) {
+            (Ok("color"), Value::String(id)) => {
+                if let Some(color) = values
+                    .string(id)
+                    .ok()
+                    .and_then(|name| theme.resolve_color(name))
+                {
+                    style.color = color;
+                }
+            }
+            (Ok("size"), value) => {
+                if let Some(size) = values.double(value).filter(|n| n.is_finite()) {
+                    style.args[0] = size.clamp(1., 200.);
+                }
+            }
+            (Ok("weight"), Value::String(id)) => {
+                style.args[1] = font_weight(values.string(id).unwrap_or(""), style.args[1]);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
     use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, Path, QUAD};
     let path = Path::parse(data.as_bytes())?;
     let mut rows = Vec::with_capacity(path.verbs.len());
     let mut points = path.points.iter();
     for verb in path.verbs {
-        let count = match verb { MOVE | LINE => 1, QUAD => 2, CUBIC => 3, CLOSE => 0, _ => return None };
+        let count = match verb {
+            MOVE | LINE => 1,
+            QUAD => 2,
+            CUBIC => 3,
+            CLOSE => 0,
+            _ => return None,
+        };
         let mut row = [0.; 7];
         row[0] = f64::from(verb);
         for point in row[1..1 + count * 2].chunks_exact_mut(2) {
             let xy = points.next()?;
-            if !xy.iter().all(|x| x.is_finite()) { return None; }
+            if !xy.iter().all(|x| x.is_finite()) {
+                return None;
+            }
             point.copy_from_slice(xy);
         }
         rows.push(row);
@@ -104,7 +171,12 @@ fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
 }
 
 impl Presenter {
-    fn collect(&mut self, s: Snapshot<'_, '_>, scale: f64) -> Option<Tree> {
+    fn collect(
+        &mut self,
+        s: Snapshot<'_, '_>,
+        scale: f64,
+        command: &mut Option<(usize, u32, u32)>,
+    ) -> Option<Tree> {
         let scene = if let Some(scene) = s.display.drawing() {
             scene
         } else if s.layout.display_scene(s.display, &mut self.scene) {
@@ -125,6 +197,10 @@ impl Presenter {
             self.reason = format!("Missing display operands {properties:#x} at element {element}");
             return None;
         }
+        if self.pictures.prepare(&s, scale).is_err() {
+            self.reason = "3D scene picture unavailable".into();
+            return None;
+        }
         let (size, _) = s.display.surface()?;
         let canvas = Frame {
             x: 0.,
@@ -139,6 +215,7 @@ impl Presenter {
         let mut stencil_starts = HashMap::new();
         let page = PagePaint::new(s.session);
         for (i, cmd) in scene.commands.iter().enumerate() {
+            *command = Some((i, cmd.element, cmd.instance));
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
@@ -153,10 +230,50 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
-                Step::Shade { shell, .. } => {
-                    use loom_runtime::display::Shape;
-                    let (gradient, theme) = s.layout.gradient_paint(cmd.element)?;
-                    let (kind, start, end) = match gradient.shape {
+                Step::Shade { shell, gradient } => {
+                    use loom_runtime::display::{GradientShape, Shape};
+                    let source = scene.gradients.get(gradient as usize)?;
+                    let shape = if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
+                        node.stops = paint
+                            .stops
+                            .iter()
+                            .map(|&(position, ink)| {
+                                let [r, g, b, a] = theme.color(ink, "clear");
+                                [position, r, g, b, a]
+                            })
+                            .collect();
+                        paint.shape
+                    } else {
+                        node.stops = source
+                            .stops
+                            .slice(&scene.stops)?
+                            .iter()
+                            .map(|&(at, [r, g, b, a])| [at, r, g, b, a])
+                            .collect();
+                        let (w, h) = (shell.frame.width, shell.frame.height);
+                        match source.shape {
+                            GradientShape::Linear { angle } => {
+                                let (dy, dx) = (angle - 90.).to_radians().sin_cos();
+                                let half = (dx.abs() * w + dy.abs() * h) / 2.;
+                                let (x, y) = (half * dx / w, half * dy / h);
+                                Shape::Axial {
+                                    start: [0.5 - x, 0.5 - y],
+                                    end: [0.5 + x, 0.5 + y],
+                                }
+                            }
+                            GradientShape::Radial {
+                                center: [x, y],
+                                radius: [rx, ry],
+                            } => Shape::Radial {
+                                start: [x / w, y / h],
+                                end: [(x + rx) / w, (y + ry) / h],
+                            },
+                            GradientShape::Conic { center, angle } => {
+                                Shape::Conic { center, angle }
+                            }
+                        }
+                    };
+                    let (kind, start, end) = match shape {
                         Shape::Axial { start, end } => (15, start, end),
                         Shape::Radial { start, end } => (16, start, end),
                         Shape::Conic { center, angle } => (
@@ -166,16 +283,35 @@ impl Presenter {
                         ),
                     };
                     style.kind = kind;
+                    if kind == 15 && s.layout.has_wallpaper(cmd.element) {
+                        style.args[4] = 9.;
+                    }
                     style.shell(shell);
                     style.args[..4].copy_from_slice(&[start[0], start[1], end[0], end[1]]);
-                    node.stops = gradient
-                        .stops
-                        .iter()
-                        .map(|&(location, ink)| {
-                            let [r, g, b, a] = theme.color(ink, "clear");
-                            [location, r, g, b, a]
-                        })
-                        .collect();
+                }
+                Step::Pixels {
+                    shell,
+                    picture,
+                    frame,
+                } => {
+                    let image = scene.pixels.get(picture as usize)?;
+                    let expected = (image.width as usize)
+                        .checked_mul(image.height as usize)?
+                        .checked_mul(4)?;
+                    if expected == 0 || expected != image.bgra.len() {
+                        return None;
+                    }
+                    style.kind = 22;
+                    style.shell(shell);
+                    style.args = [
+                        f64::from(image.width),
+                        f64::from(image.height),
+                        frame.x - shell.frame.x,
+                        frame.y - shell.frame.y,
+                        frame.width,
+                        frame.height,
+                    ];
+                    node.pixels = Some(image.clone());
                 }
                 Step::Fill { shell, color } => {
                     style.kind = 1;
@@ -245,10 +381,19 @@ impl Presenter {
                                 style.rect(bounds);
                                 stencil_starts.insert(tree.nodes.len(), stencil as usize);
                             } else if let Some(loom_runtime::display::MaskOperand::Path {
-                                data, even_odd, outline, stroke, cap, join,
-                            }) = self.scene.masks.get(operand as usize) {
+                                data,
+                                even_odd,
+                                outline,
+                                stroke,
+                                cap,
+                                join,
+                            }) = scene.masks.get(operand as usize)
+                            {
                                 if !outline.is_empty() {
-                                    self.reason = format!("Unsupported outlined path mask at element {}", cmd.element);
+                                    self.reason = format!(
+                                        "Unsupported outlined path mask at element {}",
+                                        cmd.element
+                                    );
                                     return None;
                                 }
                                 style.kind = 21;
@@ -333,7 +478,8 @@ impl Presenter {
                                 (frame.width - pad.horizontal()).max(0.),
                                 (frame.height - pad.vertical()).max(0.),
                             ];
-                            node.name = s.layout.content(s.session, cmd.instance).ok()?.0;
+                            let (label, spans) = s.layout.content(s.session, cmd.instance).ok()?;
+                            node.name = label;
                             let props = item.properties.slice(s.session.properties())?;
                             let values = s.session.values();
                             let last = |key| {
@@ -373,15 +519,8 @@ impl Presenter {
                                 .filter(|v| v.is_finite())
                                 .unwrap_or(base)
                                 .clamp(1., 200.);
-                            style.args[1] = match text(26) {
-                                "regular" => 0.,
-                                "medium" => 0.23,
-                                "semibold" => 0.3,
-                                "bold" => 0.4,
-                                "heavy" => 0.56,
-                                "light" => -0.4,
-                                _ => weight,
-                            };
+                            style.args[1] = font_weight(text(26), weight);
+                            apply_uniform_span(style, spans, values, &s.layout.theme);
                         }
                         Op::Fill {
                             frame,
@@ -429,6 +568,13 @@ impl Presenter {
                         }
                     }
                 }
+                Step::Control { kind: loom_runtime::layout::tree::Kind::Scene3D, frame } => {
+                    let picture = self.pictures.images().iter().find(|p| p.instance == cmd.instance)?;
+                    style.kind = 32;
+                    style.rect(frame);
+                    style.args[..2].copy_from_slice(&[picture.width as f64,picture.height as f64]);
+                    node.rgba = Some(picture.pixels.clone());
+                }
                 Step::Control { kind, frame } => {
                     if kind == loom_runtime::layout::tree::Kind::Media {
                         let layer = loom_render::runtime::DisplayLayer {
@@ -448,19 +594,27 @@ impl Presenter {
                     style.flags = kind as u32;
                     node.resource = s.resources;
                 }
-                Step::Path { path, frame, fits, fill, even_odd, stroke } => {
-                    let data = self.scene.paths.get(path as usize)?;
+                Step::Path {
+                    path,
+                    frame,
+                    fits,
+                    fill,
+                    even_odd,
+                    stroke,
+                } => {
+                    let data = scene.paths.get(path as usize)?;
                     node.path = mac_path(data)?;
                     style.kind = 20;
                     style.rect(frame);
-                    style.flags = u32::from(fits) | u32::from(even_odd) << 1 | u32::from(fill.is_some()) << 2;
+                    style.flags =
+                        u32::from(fits) | u32::from(even_odd) << 1 | u32::from(fill.is_some()) << 2;
                     style.color = fill.unwrap_or_default();
                     if let Some(line) = stroke {
                         style.flags |= 8 | (line.cap as u32) << 4 | (line.join as u32) << 6;
                         style.radii = line.color;
                         let [start, end] = line.trim.unwrap_or([0., 1.]);
                         style.args = [line.width, start, end, line.phase, 0., 0.];
-                        for &dash in line.dash.slice(&self.scene.dashes)? {
+                        for &dash in line.dash.slice(&scene.dashes)? {
                             node.path.push([5., dash, 0., 0., 0., 0., 0.]);
                         }
                     }
@@ -468,7 +622,6 @@ impl Presenter {
                 step => {
                     let kind = match step {
                         Step::Backdrop { .. } => "backdrop",
-                        Step::Pixels { .. } => "wallpaper gradient",
                         Step::Pattern { .. } => "wallpaper pattern",
                         Step::Shader { .. } => "shader",
                         _ => "drawing command",
@@ -521,21 +674,25 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
     state.reason.clear();
+    let mut command = None;
     let snapshot = with_page_snapshot(page, |s| {
         let stamp = (s.session_id, s.revision, s.resources, scale.to_bits());
         if Some(stamp) == state.stamp {
             return Some((stamp, None));
         }
-        Some((stamp, Some(state.collect(s, scale)?)))
-    })?;
-    let Some((stamp, next)) = snapshot else {
-        if !state.reason.is_empty() {
-            let failure = Node {
-                name: std::mem::take(&mut state.reason),
-                ..Node::default()
-            };
-            send(sink, ctx, 7, 0, &failure);
-        }
+        Some((stamp, Some(state.collect(s, scale, &mut command)?)))
+    });
+    let Some(Some((stamp, next))) = snapshot else {
+        let name = if !state.reason.is_empty() {
+            std::mem::take(&mut state.reason)
+        } else if let Some((index, element, instance)) = command {
+            format!("Invalid display operands in command {index} at element {element}, instance {instance}")
+        } else if snapshot.is_none() {
+            "Rust page snapshot unavailable".into()
+        } else {
+            "Display surface unavailable".into()
+        };
+        send(sink, ctx, 7, 0, &Node { name, ..Node::default() });
         return None;
     };
     let Some(next) = next else { return Some(0) };
@@ -552,7 +709,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         if *id != 0
             && before.is_none_or(|o| {
                 o.style != n.style
+                    || o.pixels != n.pixels
                     || o.path != n.path
+                    || o.rgba != n.rgba
                     || o.stops != n.stops
                     || o.name != n.name
                     || o.resource != n.resource

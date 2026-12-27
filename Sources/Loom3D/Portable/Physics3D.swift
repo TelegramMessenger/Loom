@@ -687,14 +687,14 @@ final class ScenePhysics {
     func follow(_ h: Float) {
         for n in live where n.follows && n.body >= 0 {
             let target = docPose(n)
-            let cur = world.transform(n.body)
+            let cur = world.transform(n.body), linear = world.linearVelocity(n.body), angular = world.angularVelocity(n.body)
             let v = (target.p - cur.p) / h
             var dq = target.q * cur.q.conjugate
             if dq.real < 0 { dq = simd_quatf(vector: -dq.vector) }
             let angle = dq.angle
             let w = angle > 1e-6 ? dq.axis * (angle / h) : F3(0, 0, 0)
-            if v != world.linearVelocity(n.body) { world.setLinearVelocity(n.body, v) }
-            if w != world.angularVelocity(n.body) { world.setAngularVelocity(n.body, w) }
+            if v != linear { world.setLinearVelocity(n.body, v) }
+            if w != angular { world.setAngularVelocity(n.body, w) }
         }
     }
 

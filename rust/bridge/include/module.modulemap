@@ -3,6 +3,7 @@ module CLoomBridge {
     header "loom_ascii_3d.h"
     header "loom_physics.h"
     header "loom_picture.h"
+    header "loom_radial.h"
     header "loom_spelling.h"
     header "loom_page.h"
     export *

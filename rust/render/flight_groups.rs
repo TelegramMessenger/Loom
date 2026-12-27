@@ -13,8 +13,8 @@ pub(super) fn paint(
     if groups.is_empty() {
         return plain_layers(batch, frame, range, alpha, parent);
     }
-    let end = range.start.checked_add(range.count).ok_or(Error::Index)?;
-    let mut emit = |a, b| {
+    let count = range.start.checked_add(range.count).ok_or(Error::Index)?;
+    let mut emit = |a, b, opacity, transform| {
         plain_layers(
             batch,
             frame,
@@ -22,35 +22,43 @@ pub(super) fn paint(
                 start: a,
                 count: b - a,
             },
-            alpha,
-            parent,
+            opacity,
+            transform,
         )
     };
-    draw(groups, 0, groups.len(), range.start, end, parent, &mut emit)
+    draw(
+        groups,
+        0..groups.len(),
+        range.start..count,
+        alpha,
+        parent,
+        &mut emit,
+    )
 }
 
 fn draw(
     groups: &[FlightGroup],
-    mut index: usize,
-    stop: usize,
-    mut from: u32,
-    end: u32,
+    indices: std::ops::Range<usize>,
+    range: std::ops::Range<u32>,
+    alpha: f64,
     parent: Option<Affine>,
-    emit: &mut impl FnMut(u32, u32) -> Result<(), Error>,
+    emit: &mut impl FnMut(u32, u32, f64, Option<Affine>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    while index < stop && from < end {
+    let mut index = indices.start;
+    let mut from = range.start;
+    while index < indices.end && from < range.end {
         let group = groups[index];
-        if group.start >= end {
+        if group.start >= range.end {
             break;
         }
-        let last = end.min(group.start + group.count);
+        let last = range.end.min(group.start + group.count);
         if from < group.start {
-            emit(from, group.start)?;
+            emit(from, group.start, alpha, parent)?;
         }
         let first = from.max(group.start);
         if first < last && group.opacity > 0.001 {
             let t = group.transform;
-            let mut matrix = Affine {
+            let local = Affine {
                 a: t.a,
                 b: t.b,
                 c: t.c,
@@ -58,49 +66,61 @@ fn draw(
                 tx: t.tx,
                 ty: t.ty,
             };
-            if let Some(p) = parent {
-                let d = p.a * p.d - p.b * p.c;
-                if d != 0. {
-                    let inverse = Affine {
-                        a: p.d / d,
-                        b: -p.b / d,
-                        c: -p.c / d,
-                        d: p.a / d,
-                        tx: (p.c * p.ty - p.d * p.tx) / d,
-                        ty: (p.b * p.tx - p.a * p.ty) / d,
-                    };
-                    matrix = inverse.then(matrix).then(p);
-                }
-            }
-            let turn = matrix != Affine::IDENTITY || group.opacity < 1.;
-            if turn && !host::soft::loom_turn_begin() {
-                return Err(Error::Effect);
-            }
+            let transform = if local == Affine::IDENTITY {
+                parent
+            } else {
+                Some(parent.map_or(local, |p| local.then(p)))
+            };
             if group.blur > 0. {
                 host::soft::loom_blur_begin();
             }
-            let body = draw(groups, index + 1, group.next, first, last, parent, emit);
+            let result = draw(
+                groups,
+                index + 1..group.next,
+                first..last,
+                alpha * group.opacity,
+                transform,
+                emit,
+            );
             let blurred = group.blur <= 0. || host::soft::loom_blur_end(group.blur as f32);
-            let turned = !turn
-                || host::soft::loom_turn_end(
-                    matrix.a as f32,
-                    matrix.b as f32,
-                    matrix.c as f32,
-                    matrix.d as f32,
-                    matrix.tx as f32,
-                    matrix.ty as f32,
-                    group.opacity as f32,
-                );
-            body?;
-            if !turned || !blurred {
+            result?;
+            if !blurred {
                 return Err(Error::Effect);
             }
         }
         from = from.max(last);
         index = group.next;
     }
-    if from < end {
-        emit(from, end)?;
+    if from < range.end {
+        emit(from, range.end, alpha, parent)?;
     }
     Ok(())
 }
+
+impl Batch<'_> {
+    pub(crate) fn direct_translation(
+        &self,
+        transform: Affine,
+        children: &[super::Command],
+        opacity: f64,
+    ) -> bool {
+        if opacity != 1.
+            || transform.a != 1.
+            || transform.b != 0.
+            || transform.c != 0.
+            || transform.d != 1.
+        {
+            return false;
+        }
+        let scale = super::stage(|stage| f64::from(stage.scale));
+        (transform.tx * scale).fract() == 0.
+            && (transform.ty * scale).fract() == 0.
+            && children
+                .iter()
+                .all(|c| matches!(c, super::Command::Quad(_) | super::Command::Shadow(_)))
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+#[path = "translation_tests.rs"]
+mod translation_tests;

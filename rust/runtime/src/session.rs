@@ -1,4 +1,5 @@
 mod appearance;
+mod view_size;
 mod changes;
 mod edits;
 mod list_ops;
@@ -129,7 +130,12 @@ impl Input<'_> {
                     };
                     keys.push(key);
                 }
-                arena.record(constants, &keys, &values)?
+                arena.record_named(
+                    constants,
+                    &keys,
+                    &values,
+                    fields.iter().map(|&(name, _)| name),
+                )?
             }
         })
     }
@@ -230,6 +236,7 @@ struct FrameState {
 }
 
 pub struct Session<'a> {
+    published_size: Option<crate::layout::box_model::Size>,
     has_appearance: bool,
     appeared: Option<(u64, u64, usize, usize)>,
     compact_at: usize,
@@ -1015,6 +1022,7 @@ impl<'a> Session<'a> {
                 .iter()
                 .any(|p| matches!(p.key, 267 | 268)),
             appeared: None,
+            published_size: None,
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
             environment_revision: 1,

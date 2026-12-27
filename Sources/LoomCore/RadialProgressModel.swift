@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomGeometry
 
 public enum RadialProgressFlowCache {
@@ -43,183 +44,117 @@ public struct RadialState: Equatable {
     }
 }
 
+extension LoomRadialTrack {
+    public var end: Double { start + delay + duration }
+    fileprivate var shown: LoomRadialTrack? { curve == 0 ? nil : self }
+}
+
+public struct RadialProgressRing {
+    public let alpha: CGFloat
+    public let displayedProgress: CGFloat
+    public let targetProgress: CGFloat
+    public let progressTrack: LoomRadialTrack?
+    public let alphaTrack: LoomRadialTrack?
+}
+
 public struct RadialProgressModel {
-    public var diameter: CGFloat = 40
-    public var lineWidth: CGFloat = 2
-    public var twist = true
-    public var clockwise = true
-    public var hasCancelIcon = false
-    public var finishRingFadeOnUpdate = false
-    public var scale: CGFloat = 2
-
-    public var state = RadialState(glyph: .none, progress: 0, force: false)
-    public var ring = RadialProgressRingMotion()
-    public var morph: CGFloat = 0
-    public var morphTrack: RadialProgressTrack?
-    public var swapFrom: RadialGlyph?
-    public var swapFromMorph: CGFloat?
-    public var swapTrack: RadialProgressTrack?
-    public var swapScales = true
-    public var flowValue: CGFloat = 0
-    public var flowTrack: RadialProgressTrack?
-    public var flow: RadialProgressFlowPath?
-
-    public var rotating = false
-    public var rotationBegin: Double = 0
-    public var rotationFrom: CGFloat = 0
-    public var rotationPhase: CGFloat = 0
-    public var rotationStart: Double?
-
-    public init() {}
-
-    public static let morphDuration = 0.3, swapDuration = 0.22, flowDuration = 0.4
     public static let rotationSpeed = CGFloat.pi
+    private static let start = RadialProgressModel(LoomRadialModel())
 
-    public var innerRadius: CGFloat { RadialProgressGlyphGeometry.ringInnerRadius(diameter: diameter, lineWidth: lineWidth, twist: twist) }
+    private var numbers: LoomRadialModel
+    private var icons = ["", "", ""]
+
+    public init() { self = Self.start }
+
+    private init(_ empty: LoomRadialModel) {
+        numbers = empty
+        _ = change(LOOM_RADIAL_START)
+    }
+
+    public var diameter: CGFloat { get { numbers.diameter } set { numbers.diameter = newValue } }
+    public var lineWidth: CGFloat { get { numbers.line_width } set { numbers.line_width = newValue } }
+    public var twist: Bool { get { numbers.twist != 0 } set { numbers.twist = newValue ? 1 : 0 } }
+    public var clockwise: Bool { get { numbers.clockwise != 0 } set { numbers.clockwise = newValue ? 1 : 0 } }
+    public var hasCancelIcon: Bool { get { numbers.has_cancel_icon != 0 } set { numbers.has_cancel_icon = newValue ? 1 : 0 } }
+    public var finishRingFadeOnUpdate: Bool { get { numbers.finishes_ring_fade != 0 } set { numbers.finishes_ring_fade = newValue ? 1 : 0 } }
+    public var scale: CGFloat { get { numbers.scale } set { numbers.scale = newValue } }
+
+    public var state: RadialState { RadialState(glyph: glyph(numbers.glyph), progress: numbers.progress, force: numbers.force != 0) }
+    public var ring: RadialProgressRing {
+        RadialProgressRing(alpha: numbers.ring_alpha, displayedProgress: numbers.ring_progress, targetProgress: numbers.ring_target, progressTrack: numbers.progress_track.shown, alphaTrack: numbers.alpha_track.shown)
+    }
+    public var morphTrack: LoomRadialTrack? { numbers.morph_track.shown }
+    public var swapTrack: LoomRadialTrack? { numbers.swap_track.shown }
+    public var flowTrack: LoomRadialTrack? { numbers.flow_track.shown }
+    public var isAnimating: Bool { ring.progressTrack != nil || ring.alphaTrack != nil || morphTrack != nil || swapTrack != nil || flowTrack != nil }
+    public var rotating: Bool { numbers.rotates != 0 }
+    public var horizon: Double { numbers.horizon }
+
     public var ringCenter: LoomPoint { RadialProgressGlyphGeometry.ringCenter(diameter: diameter, scale: scale) }
     public var ringRadius: CGFloat { RadialProgressGlyphGeometry.ringPathDiameter(diameter: diameter, lineWidth: lineWidth, twist: twist) / 2 }
+    public func flowPath() -> RadialProgressFlowPath { RadialProgressFlowCache.path(diameter: diameter, center: ringCenter, radius: ringRadius) }
 
-    public mutating func flowPath() -> RadialProgressFlowPath {
-        if let f = flow, f.diameter == diameter, f.radius == ringRadius { return f }
-        let f = RadialProgressFlowCache.path(diameter: diameter, center: ringCenter, radius: ringRadius)
-        flow = f
-        return f
-    }
+    private static let firstIcon = 6.0
 
-    public func morphValue(_ g: RadialGlyph) -> CGFloat? {
-        guard !hasCancelIcon else { return nil }
-        switch g {
-        case .remote: return 0
-        case .fetching: return 1
-        default: return nil
+    fileprivate func glyph(_ number: Double) -> RadialGlyph {
+        switch number {
+        case 1: return .remote
+        case 2: return .fetching
+        case 3: return .impossible
+        case 4: return .play
+        case 5: return .success
+        case Self.firstIcon...: return .icon(icons[Int(number - Self.firstIcon)])
+        default: return .none
         }
     }
 
-    public var canFlow: Bool { diameter >= 24 && !hasCancelIcon && clockwise }
-    public var isFlowing: Bool { flowTrack != nil || flowValue > 0 }
-    public var isFlowingIn: Bool { (flowTrack?.to ?? 0) >= 1 }
-    public var isAnimating: Bool { ring.isAnimating || morphTrack != nil || swapTrack != nil || flowTrack != nil }
-
-    public func sameKind(_ a: RadialGlyph, _ b: RadialGlyph) -> Bool { a == b }
-
-    public mutating func set(_ new: RadialState, animated requested: Bool, at time: Double, reduceMotion: Bool) {
-        let previous = state.glyph
-        state = new
-        advance(to: time)
-        let kindChanged = !sameKind(previous, new.glyph)
-        let animated = requested && kindChanged
-        let reduce = animated && reduceMotion
-        let restingArrow = previous == .remote && morphTrack == nil && swapTrack == nil && morph == 0 && ring.alpha == 0
-        if animated, !reduce, canFlow, new.glyph == .fetching, isFlowing || restingArrow {
-            let remaining = 1 - flowValue
-            let path = flowPath()
-            let endSlope = RadialProgressModel.rotationSpeed * path.radius * CGFloat(RadialProgressModel.flowDuration) / max(1, path.entryDistance)
-            let curve: RadialProgressCurve = flowValue == 0 ? .hermite(1.2, min(2, endSlope)) : .easeOut
-            flowTrack = RadialProgressTrack(from: flowValue, to: 1, start: time, delay: 0, duration: RadialProgressModel.flowDuration * Double(max(0.35, remaining)), curve: curve)
-        } else if animated, !reduce, isFlowing, new.glyph == .remote {
-            flowTrack = RadialProgressTrack(from: flowValue, to: 0, start: time, delay: 0, duration: RadialProgressModel.flowDuration * Double(max(0.35, flowValue)), curve: .easeOut)
-        } else if kindChanged {
-            flowTrack = nil
-            flowValue = 0
-        }
-        if animated, !reduce, swapTrack == nil, morphValue(previous) != nil, let to = morphValue(new.glyph) {
-            morphTrack = RadialProgressTrack(from: morph, to: to, start: time, delay: 0, duration: RadialProgressModel.morphDuration * Double(max(0.35, abs(to - morph))), curve: .easeOut)
-        } else if animated {
-            swapFromMorph = morphValue(previous) != nil && swapTrack == nil ? morph : nil
-            morphTrack = nil
-            morph = morphValue(new.glyph) ?? (new.glyph.isFetching ? 1 : 0)
-            swapFrom = previous
-            swapScales = !reduce
-            swapTrack = RadialProgressTrack(from: 0, to: 1, start: time, delay: 0, duration: RadialProgressModel.swapDuration, curve: .easeOut)
-        } else if kindChanged {
-            morphTrack = nil
-            swapFrom = nil
-            swapFromMorph = nil
-            swapTrack = nil
-            morph = morphValue(new.glyph) ?? (new.glyph.isFetching ? 1 : 0)
-        }
-        if new.glyph.isFetching {
-            let target = twist ? max(new.progress, 0.05) : new.progress
-            if new.glyph == .fetching && isFlowingIn {
-                ring.targetProgress = target
-            } else {
-                ring.setFetching(target, force: new.force, entering: !previous.isFetching, clockwise: clockwise, animated: animated, preserveFadeIn: !finishRingFadeOnUpdate, at: time)
-                rotate(true, at: time)
-            }
-        } else if ring.setIdle(returningToRemote: new.glyph == .remote, animated: animated, at: time) {
-            rotate(false, at: time)
+    private mutating func number(_ glyph: RadialGlyph) -> Double {
+        switch glyph {
+        case .none: return 0
+        case .remote: return 1
+        case .fetching: return 2
+        case .impossible: return 3
+        case .play: return 4
+        case .success: return 5
+        case let .icon(name):
+            let place = icons.firstIndex(of: name) ?? icons.indices.first { ![numbers.glyph, numbers.swap_from].contains(Self.firstIcon + Double($0)) } ?? 0
+            icons[place] = name
+            return Self.firstIcon + Double(place)
         }
     }
 
-    public mutating func rotate(_ on: Bool, at time: Double, explicit: Bool = false) {
-        if on {
-            if rotationStart == nil { rotationStart = time }
-        } else {
-            rotationStart = nil
-            rotationPhase = 0
-        }
-        if on, twist {
-            guard !rotating else { return }
-            rotating = true
-            rotationBegin = time
-            rotationFrom = rotationPhase
-        } else if !on {
-            rotating = false
+    private mutating func change(_ kind: UInt32, at time: Double = 0, glyph: Double = 0, progress: CGFloat = 0, flags: UInt32 = 0) -> Bool {
+        withUnsafeMutableBytes(of: &numbers) {
+            let model = $0.bindMemory(to: Double.self)
+            return loom_radial_change(kind, time, glyph, progress, flags, model.baseAddress!, model.count) == LOOM_BRIDGE_DONE
         }
     }
 
-    public mutating func completeFlow(at time: Double) {
-        let path = flowPath()
-        flowValue = 0
-        ring.completeFlow(from: path.handoffProgress, at: time)
-        rotate(false, at: time)
-        rotationPhase = path.entryAngle + .pi / 2
-        rotate(true, at: time)
+    public mutating func set(_ new: RadialState, animated: Bool, at time: Double, reduceMotion: Bool) {
+        let flags = (new.force ? LOOM_RADIAL_FORCE : 0) | (animated ? LOOM_RADIAL_ANIMATED : 0) | (reduceMotion ? LOOM_RADIAL_REDUCED : 0)
+        if !change(LOOM_RADIAL_SET, at: time, glyph: number(new.glyph), progress: new.progress, flags: flags) { self = RadialProgressModel() }
     }
 
     public mutating func advance(to time: Double) {
-        if let a = flowTrack {
-            flowValue = a.value(at: time)
-            if a.isFinished(at: time) {
-                flowTrack = nil
-                if a.to >= 1, state.glyph == .fetching {
-                    completeFlow(at: a.end)
-                } else {
-                    flowValue = 0
+        if !change(LOOM_RADIAL_ADVANCE, at: time) { self = RadialProgressModel() }
+    }
+
+    fileprivate func read<Answer>(_ kind: UInt32, at time: Double, most count: Int = 1, _ use: (UnsafeMutableBufferPointer<LoomRadialFrame>) -> Answer) -> Answer {
+        withUnsafeTemporaryAllocation(of: LoomRadialFrame.self, capacity: count) { frames in
+            let isDone = frames.withMemoryRebound(to: Double.self) { output in
+                withUnsafeBytes(of: numbers) {
+                    let model = $0.bindMemory(to: Double.self)
+                    return loom_radial_frames(kind, time, model.baseAddress!, model.count, output.baseAddress!, output.count) == LOOM_BRIDGE_DONE
                 }
             }
-        }
-        if let end = ring.advance(to: time) {
-            rotate(false, at: end)
-        }
-        if let a = morphTrack {
-            morph = a.value(at: time)
-            if a.isFinished(at: time) { morphTrack = nil }
-        }
-        if let a = swapTrack, a.isFinished(at: time) {
-            swapTrack = nil
-            swapFrom = nil
-            swapFromMorph = nil
+            if !isDone { frames.initialize(repeating: LoomRadialFrame()) }
+            return use(frames)
         }
     }
 
-    public var horizon: Double {
-        [ring.progressTrack?.end, ring.alphaTrack?.end, morphTrack?.end, swapTrack?.end, flowTrack.map { $0.end + 0.3 }].compactMap { $0 }.max() ?? 0
-    }
-
-    public func frame(at time: Double) -> RadialFrame {
-        var model = self
-        model.advance(to: time)
-        return RadialFrame(model, at: time)
-    }
-
+    public func frame(at time: Double) -> RadialFrame { read(LOOM_RADIAL_LATER, at: time) { RadialFrame($0[0], glyph: glyph) } }
     public func frames(from time: Double) -> [RadialFrame] {
-        let ends = [flowTrack?.end, ring.progressTrack?.end, ring.alphaTrack?.end, morphTrack?.end, swapTrack?.end, horizon].compactMap { $0 }.filter { $0 > time }
-        var model = self
-        return [RadialFrame(model, at: time)] + Set(ends).sorted().map { end in
-            model.advance(to: end)
-            return RadialFrame(model, at: end)
-        }
+        read(LOOM_RADIAL_TO_THE_END, at: time, most: 7) { $0.prefix { $0.is_shown != 0 }.map { RadialFrame($0, glyph: glyph) } }
     }
 }
 
@@ -276,58 +211,30 @@ public enum RadialRingPicture: Equatable {
     }
 }
 
+@dynamicMemberLookup
 public struct RadialFrame {
     public enum Content: Hashable {
         case glyph(RadialGlyph)
         case morph(CGFloat, stem: Bool)
     }
-    public var ringAlpha: CGFloat
-    public var progress: CGFloat
-    public var content: Content
-    public var alpha: CGFloat = 1
-    public var scale: CGFloat = 1
-    public var old: Content?
-    public var oldAlpha: CGFloat = 0
-    public var oldScale: CGFloat = 1
-    public var flow: CGFloat?
-    public var rotating: Bool
-    public var rotationBegin: Double
-    public var rotationFrom: CGFloat
-    public var time: Double
 
-    public init(_ m: RadialProgressModel, at time: Double) {
-        self.time = time
-        ringAlpha = m.ring.alpha
-        progress = m.ring.displayedProgress
-        rotating = m.rotating
-        rotationBegin = m.rotationBegin
-        rotationFrom = m.rotationFrom
-        if let from = m.swapFrom, let a = m.swapTrack {
-            let t = a.value(at: time)
-            old = m.swapFromMorph.map { .morph($0, stem: true) } ?? .glyph(from)
-            oldAlpha = 1 - t
-            oldScale = m.swapScales ? 1 - 0.4 * t : 1
-            content = .glyph(m.state.glyph)
-            alpha = t
-            scale = m.swapScales ? 0.6 + 0.4 * t : 1
-        } else if m.isFlowing {
-            content = .morph(m.morph, stem: false)
-            flow = m.flowValue
-        } else if m.morphTrack != nil {
-            content = .morph(m.morph, stem: true)
-        } else {
-            content = .glyph(m.state.glyph)
-        }
+    public let time: Double
+    public let rotating: Bool
+    public let rotationBegin: Double
+    public let rotationFrom: CGFloat
+    public let ring: RadialRingKey
+    public let body: RadialBodyKey
+    private let drawn: RadialBodyKey
+
+    public init(_ m: RadialProgressModel, at time: Double) { self = m.read(LOOM_RADIAL_AS_IT_IS, at: time) { RadialFrame($0[0], glyph: m.glyph) } }
+
+    fileprivate init(_ frame: LoomRadialFrame, glyph: (Double) -> RadialGlyph) {
+        (time, rotating, rotationBegin, rotationFrom) = (frame.time, frame.rotates != 0, frame.rotation_begin, frame.rotation_from)
+        ring = RadialRingKey(alpha: frame.ring_alpha, progress: frame.ring_progress)
+        (body, drawn) = (RadialBodyKey(frame.body, glyph: glyph), RadialBodyKey(frame.drawn, glyph: glyph))
     }
 
-    public var body: RadialBodyKey {
-        if let o = old {
-            if alpha <= 0.001 { return RadialBodyKey(content: o, alpha: oldAlpha, scale: oldScale, old: nil, oldAlpha: 0, oldScale: 1, flow: nil).resting }
-            if oldAlpha <= 0.001 { return RadialBodyKey(content: content, alpha: alpha, scale: scale, old: nil, oldAlpha: 0, oldScale: 1, flow: nil).resting }
-        }
-        return RadialBodyKey(content: content, alpha: alpha, scale: scale, old: old, oldAlpha: oldAlpha, oldScale: oldScale, flow: flow)
-    }
-    public var ring: RadialRingKey { RadialRingKey(alpha: ringAlpha > 0.001 ? min(1, ringAlpha) : 0, progress: ringAlpha > 0.001 ? progress : 0) }
+    public subscript<Part>(dynamicMember part: KeyPath<RadialBodyKey, Part>) -> Part { drawn[keyPath: part] }
 }
 
 public struct RadialBodyKey: Hashable {
@@ -338,10 +245,13 @@ public struct RadialBodyKey: Hashable {
     public var oldAlpha: CGFloat
     public var oldScale: CGFloat
     public var flow: CGFloat?
+}
 
-    public var resting: RadialBodyKey {
-        guard alpha < 1 || scale != 1 else { return RadialBodyKey(content: content, alpha: 1, scale: 1, old: nil, oldAlpha: 0, oldScale: 1, flow: nil) }
-        return RadialBodyKey(content: .glyph(.none), alpha: 0, scale: 1, old: content, oldAlpha: alpha, oldScale: scale, flow: nil)
+private extension RadialBodyKey {
+    init(_ body: LoomRadialBody, glyph: (Double) -> RadialGlyph) {
+        func content(_ kind: Double, _ value: Double) -> RadialFrame.Content { kind < 0 ? .morph(value, stem: kind == -2) : .glyph(glyph(kind)) }
+        self.init(content: content(body.content, body.value), alpha: body.alpha, scale: body.scale, old: body.old == -3 ? nil : content(body.old, body.old_value),
+                  oldAlpha: body.old_alpha, oldScale: body.old_scale, flow: body.has_flow == 0 ? nil : body.flow)
     }
 }
 

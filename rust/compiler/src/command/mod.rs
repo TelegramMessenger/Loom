@@ -1,5 +1,6 @@
 pub mod driver;
 mod profile;
+mod screen;
 
 use std::{fs, io::Write, path::Path};
 

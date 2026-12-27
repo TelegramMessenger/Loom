@@ -7,7 +7,7 @@ use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::layout::style::flag;
 use loom_runtime::layout::tree::NIL;
-use loom_runtime::model::{Frame, Trust};
+use loom_runtime::model::{Frame, SlotId, Trust};
 use loom_runtime::session::{Event, Input, Session};
 use std::collections::BTreeMap;
 
@@ -202,4 +202,42 @@ fn the_scene_shows_the_moving_values_and_rests_after_them() {
     assert!(changed && wake.is_some() && width > 40.0 && width < 100.0 && faded);
     assert_eq!(draw(&mut page, &mut session, 1.6), (true, None, 100.0, false));
     assert_eq!(draw(&mut page, &mut session, 1.7), (false, None, 100.0, false));
+}
+
+#[test]
+fn what_lies_outside_the_window_moves_too() {
+    let text = include_str!("fixtures/motion-parts.txt");
+    let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let window = Size { width: 300.0, height: 20.0 };
+    let draw = |page: &mut PageLayout, session: &mut Session<'_>| {
+        page.show(session, &mut Cells, window).unwrap();
+        page.scene_at(Stage::at(1.0), window, Grid::default(), &mut Scene::default());
+    };
+    draw(&mut page, &mut session);
+    session.step(&[Event::Handler("size", &[Input::Int(2)])]).unwrap();
+    draw(&mut page, &mut session);
+    let mut elements = BTreeMap::new();
+    visit(&page, &session, page.root(), &mut elements);
+    let below = elements["anchored"];
+    assert!(page.layout.tree.n(below).frame.y > window.height);
+    let (shown, _) = page.shown(below, &Stage::at(1.05));
+    assert!(shown.frame.width > 30.0 && shown.frame.width < 70.0);
+}
+
+#[test]
+fn a_matched_element_travels_from_a_place_outside_the_window() {
+    let data = bytes(include_str!("fixtures/matched-places.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut list) = (PageLayout::default(), Display::default());
+    let window = Size { width: 300.0, height: 200.0 };
+    let mut draw = |page: &mut PageLayout, session: &mut Session<'_>, time: f64| {
+        page.show(session, &mut Cells, window).unwrap();
+        page.display_at(Stage::at(time), window, Grid::default(), &mut list);
+        page.has_entrances()
+    };
+    assert!(!draw(&mut page, &mut session, 1.0));
+    session.step(&[Event::Set(SlotId(0), Input::Bool(false))]).unwrap();
+    assert!(draw(&mut page, &mut session, 1.1));
 }

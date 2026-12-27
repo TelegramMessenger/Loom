@@ -379,7 +379,7 @@ fn admits(value: &Value, depth: isize, top: bool, nodes: &mut isize, remaining: 
     }
 }
 
-fn write_string(text: &str, out: &mut String) {
+pub(crate) fn write_string(text: &str, out: &mut String) {
     out.push('"');
     for c in text.chars() {
         match c {

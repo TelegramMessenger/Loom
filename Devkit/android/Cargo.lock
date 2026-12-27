@@ -1803,6 +1803,7 @@ dependencies = [
  "cosmic-text",
  "jni 0.22.5",
  "log",
+ "loom-bridge",
  "ndk",
  "pollster 0.4.0",
  "raw-window-handle",
@@ -1811,6 +1812,135 @@ dependencies = [
  "tiny-skia",
  "wgpu",
 ]
+
+[[package]]
+name = "loom-animation-clock"
+version = "0.1.0"
+
+[[package]]
+name = "loom-bridge"
+version = "0.1.0"
+dependencies = [
+ "loom-motion",
+ "loom-physics-ffi",
+ "loom-render",
+ "loom-runtime",
+ "loom-spelling",
+ "loom-vectors",
+]
+
+[[package]]
+name = "loom-charts"
+version = "0.1.0"
+
+[[package]]
+name = "loom-game"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+ "loom-wire-bytes",
+]
+
+[[package]]
+name = "loom-model-payload"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
+
+[[package]]
+name = "loom-motion"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
+
+[[package]]
+name = "loom-physics"
+version = "0.1.0"
+
+[[package]]
+name = "loom-physics-ffi"
+version = "0.1.0"
+dependencies = [
+ "loom-physics",
+]
+
+[[package]]
+name = "loom-pixels"
+version = "0.1.0"
+
+[[package]]
+name = "loom-raster-3d"
+version = "0.1.0"
+
+[[package]]
+name = "loom-regex"
+version = "0.1.0"
+
+[[package]]
+name = "loom-render"
+version = "0.1.0"
+dependencies = [
+ "loom-pixels",
+ "loom-raster-3d",
+ "loom-runtime",
+ "loom-scene-3d",
+ "loom-vectors",
+]
+
+[[package]]
+name = "loom-runtime"
+version = "0.1.0"
+dependencies = [
+ "loom-animation-clock",
+ "loom-charts",
+ "loom-motion",
+ "loom-regex",
+ "loom-strings",
+ "loom-text-tools",
+ "loom-vectors",
+ "loom-wire-bytes",
+]
+
+[[package]]
+name = "loom-scene-3d"
+version = "0.1.0"
+dependencies = [
+ "loom-game",
+ "loom-model-payload",
+ "loom-motion",
+ "loom-raster-3d",
+ "loom-runtime",
+ "loom-terrain-particles",
+]
+
+[[package]]
+name = "loom-spelling"
+version = "0.1.0"
+
+[[package]]
+name = "loom-strings"
+version = "0.1.0"
+
+[[package]]
+name = "loom-terrain-particles"
+version = "0.1.0"
+
+[[package]]
+name = "loom-text-tools"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
+
+[[package]]
+name = "loom-vectors"
+version = "0.1.0"
+
+[[package]]
+name = "loom-wire-bytes"
+version = "0.1.0"
 
 [[package]]
 name = "loom_media"
@@ -1845,6 +1975,8 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "loom-bridge",
+ "loom-render",
  "loom_media",
  "lyon_path",
  "raw-window-handle",

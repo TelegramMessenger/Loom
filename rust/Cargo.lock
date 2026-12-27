@@ -38,6 +38,7 @@ name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
  "loom-ascii-3d",
+ "loom-motion",
  "loom-physics-ffi",
  "loom-render",
  "loom-runtime",
@@ -65,6 +66,7 @@ dependencies = [
  "loom-game",
  "loom-regex",
  "loom-shader-program",
+ "loom-strings",
  "loom-svg",
  "loom-tiled-import",
  "loom-vectors",
@@ -138,7 +140,10 @@ name = "loom-render"
 version = "0.1.0"
 dependencies = [
  "loom-pixels",
+ "loom-raster-3d",
  "loom-runtime",
+ "loom-scene-3d",
+ "loom-vectors",
 ]
 
 [[package]]

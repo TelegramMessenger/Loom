@@ -72,7 +72,7 @@ impl Entrances {
 }
 
 impl PageLayout {
-    pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() }
+    pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
 
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
         self.entrances.edits.clear();

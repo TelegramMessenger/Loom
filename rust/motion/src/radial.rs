@@ -29,6 +29,27 @@ impl Glyph {
         }
     }
 
+    pub fn from_number(number: f64) -> Option<Self> {
+        let known = [Self::None, Self::Remote, Self::Fetching, Self::Impossible, Self::Play, Self::Success];
+        let whole = number as u32;
+        if f64::from(whole) != number {
+            return None;
+        }
+        Some(known.get(whole as usize).copied().unwrap_or_else(|| Self::Icon(whole - known.len() as u32)))
+    }
+
+    pub fn number(self) -> f64 {
+        match self {
+            Self::None => 0.0,
+            Self::Remote => 1.0,
+            Self::Fetching => 2.0,
+            Self::Impossible => 3.0,
+            Self::Play => 4.0,
+            Self::Success => 5.0,
+            Self::Icon(index) => 6.0 + f64::from(index),
+        }
+    }
+
     pub fn is_fetching(self) -> bool {
         matches!(self, Self::Fetching | Self::Impossible)
     }
@@ -107,7 +128,115 @@ fn track(from: f64, to: f64, start: f64, duration: f64, curve: RingCurve) -> Opt
     Some(RingTrack { from, to, start, delay: 0.0, duration, curve })
 }
 
+fn split(value: Option<f64>) -> [f64; 2] {
+    [f64::from(value.is_some()), value.unwrap_or(0.0)]
+}
+
+fn joined([is_some, value]: [f64; 2]) -> Option<f64> {
+    (is_some != 0.0).then_some(value)
+}
+
 impl RadialProgress {
+    pub const NUMBERS: usize = 32 + 5 * RingTrack::NUMBERS;
+
+    #[inline]
+    pub fn from_numbers(numbers: &[f64; Self::NUMBERS]) -> Option<Self> {
+        let (head, tracks) = numbers.split_first_chunk::<32>()?;
+        let ([progress_track, alpha_track, morph_track, swap_track, flow_track], []) = tracks.as_chunks() else {
+            return None;
+        };
+        let &[diameter, line_width, twist, clockwise, has_cancel_icon, finishes_ring_fade, scale, ref rest @ ..] = head;
+        let &[glyph, progress, force, alpha, shown, target, morph, swap_from, ref rest @ ..] = rest;
+        let &[has_swap_morph, swap_morph, swap_scales, flow_value, ref rest @ ..] = rest;
+        let &[has_flow, flow_diameter, radius, stem_length, entry_distance, entry_angle, ref rest @ ..] = rest;
+        let &[is_rotating, rotation_begin, rotation_from, rotation_phase, has_start, start, _] = rest;
+        let ring = RingMotion::restored(
+            [alpha, shown, target],
+            RingTrack::from_numbers(progress_track)?,
+            RingTrack::from_numbers(alpha_track)?,
+        );
+        let flow = FlowMeasure { diameter: flow_diameter, radius, stem_length, entry_distance, entry_angle };
+        Some(Self {
+            diameter,
+            line_width,
+            twist: twist != 0.0,
+            clockwise: clockwise != 0.0,
+            has_cancel_icon: has_cancel_icon != 0.0,
+            finishes_ring_fade: finishes_ring_fade != 0.0,
+            scale,
+            state: RadialState { glyph: Glyph::from_number(glyph)?, progress, force: force != 0.0 },
+            ring,
+            morph,
+            morph_track: RingTrack::from_numbers(morph_track)?,
+            swap_from: if swap_from == -1.0 { None } else { Some(Glyph::from_number(swap_from)?) },
+            swap_from_morph: joined([has_swap_morph, swap_morph]),
+            swap_track: RingTrack::from_numbers(swap_track)?,
+            swap_scales: swap_scales != 0.0,
+            flow_value,
+            flow_track: RingTrack::from_numbers(flow_track)?,
+            flow: (has_flow != 0.0).then_some(flow),
+            is_rotating: is_rotating != 0.0,
+            rotation_begin,
+            rotation_from,
+            rotation_phase,
+            rotation_start: joined([has_start, start]),
+        })
+    }
+
+    pub fn numbers(&self) -> [f64; Self::NUMBERS] {
+        let mut numbers = [0.0; Self::NUMBERS];
+        let (head, tracks) = numbers.split_at_mut(32);
+        let [has_swap_morph, swap_morph] = split(self.swap_from_morph);
+        let [has_start, start] = split(self.rotation_start);
+        let none = FlowMeasure { diameter: 0.0, radius: 0.0, stem_length: 0.0, entry_distance: 0.0, entry_angle: 0.0 };
+        let flow = self.flow.unwrap_or(none);
+        head.copy_from_slice(&[
+            self.diameter,
+            self.line_width,
+            f64::from(self.twist),
+            f64::from(self.clockwise),
+            f64::from(self.has_cancel_icon),
+            f64::from(self.finishes_ring_fade),
+            self.scale,
+            self.state.glyph.number(),
+            self.state.progress,
+            f64::from(self.state.force),
+            self.ring.alpha(),
+            self.ring.shown_progress(),
+            self.ring.target_progress,
+            self.morph,
+            self.swap_from.map_or(-1.0, Glyph::number),
+            has_swap_morph,
+            swap_morph,
+            f64::from(self.swap_scales),
+            self.flow_value,
+            f64::from(self.flow.is_some()),
+            flow.diameter,
+            flow.radius,
+            flow.stem_length,
+            flow.entry_distance,
+            flow.entry_angle,
+            f64::from(self.is_rotating),
+            self.rotation_begin,
+            self.rotation_from,
+            self.rotation_phase,
+            has_start,
+            start,
+            self.horizon(),
+        ]);
+        let shown = [
+            self.ring.progress_track(),
+            self.ring.alpha_track(),
+            self.morph_track(),
+            self.swap_track(),
+            self.flow_track(),
+        ];
+        for (place, track) in tracks.as_chunks_mut().0.iter_mut().zip(shown) {
+            *place = RingTrack::numbers(track);
+        }
+        numbers
+    }
+
     pub fn state(&self) -> &RadialState {
         &self.state
     }
@@ -477,7 +606,25 @@ pub struct BodyKey {
     pub flow: Option<f64>,
 }
 
+impl Content {
+    fn numbers(content: Option<Self>) -> [f64; 2] {
+        match content {
+            Some(Self::Glyph(glyph)) => [glyph.number(), 0.0],
+            Some(Self::Morph { value, stem: false }) => [-1.0, value],
+            Some(Self::Morph { value, stem: true }) => [-2.0, value],
+            None => [-3.0, 0.0],
+        }
+    }
+}
+
 impl BodyKey {
+    fn numbers(&self) -> [f64; 10] {
+        let [content, value] = Content::numbers(Some(self.content));
+        let [old, old_value] = Content::numbers(self.old);
+        let [has_flow, flow] = split(self.flow);
+        [content, value, self.alpha, self.scale, old, old_value, self.old_alpha, self.old_scale, has_flow, flow]
+    }
+
     const fn single(content: Content, alpha: f64, scale: f64) -> Self {
         Self { content, alpha, scale, old: None, old_alpha: 0.0, old_scale: 1.0, flow: None }
     }
@@ -503,6 +650,25 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub const NUMBERS: usize = 27;
+
+    pub fn numbers(&self) -> [f64; Self::NUMBERS] {
+        let ring = self.ring();
+        let mut numbers = [0.0; Self::NUMBERS];
+        numbers[..7].copy_from_slice(&[
+            1.0,
+            self.time,
+            f64::from(self.is_rotating),
+            self.rotation_begin,
+            self.rotation_from,
+            ring.alpha,
+            ring.progress,
+        ]);
+        numbers[7..17].copy_from_slice(&self.body.numbers());
+        numbers[17..].copy_from_slice(&self.shown_body().numbers());
+        numbers
+    }
+
     pub fn new(model: &RadialProgress, time: f64) -> Self {
         let glyph = Content::Glyph(model.state.glyph);
         let body = if let (Some(from), Some(track)) = (model.swap_from, model.swap_track) {

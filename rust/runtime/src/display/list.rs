@@ -224,15 +224,16 @@ impl PageLayout {
     pub fn display_at(&mut self, stage: super::Stage, viewport: Size, grid: Grid, into: &mut Display) -> bool {
         let mut drawing = into.drawing.take();
         let mut entrance_wake = None;
+        self.tick_rows(stage.time);
         self.matching.begin(stage, viewport, grid);
         self.begin_entrances(Some(stage), viewport, grid, &mut entrance_wake);
-        let flights = self.has_entrances() || !into.flights.is_empty();
+        let flights = self.has_entrances() || !self.row_flights.is_empty() || !into.flights.is_empty();
         if flights {
             into.shown = None;
         }
         let flat = self.display(viewport, grid, into);
         self.matching.end();
-        if self.effects.is_empty() {
+        if self.effects.is_empty() && !into.layers.iter().any(|layer| matches!(self.layout.tree.n(layer.element).kind, Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)) {
             return flat || drawing.is_some();
         }
         let scene = drawing.get_or_insert_with(Default::default);
@@ -284,7 +285,7 @@ impl PageLayout {
 
     fn show_element(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
         let entrance = self.entrances.pose(e);
-        if entrance.is_some() || self.matching.named(e) {
+        if entrance.is_some() || self.matching.named(e) || self.row_flight(e).is_some() {
             let mut frame = self.layout.tree.n(e).frame;
             for by in into.above.iter().rev() {
                 frame.x += by[0];
@@ -294,7 +295,17 @@ impl PageLayout {
                 let curve = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
                 self.matching.sample(e, frame, curve);
             }
-            let matched = self.matching.transform(e);
+            let mut matched = self.matching.transform(e);
+            if let Some(swipe) = self.row_flight(e) {
+                let instance = self.instance_of(e);
+                swipe.buttons(frame, |clip,shell,color| {
+                    if into.layers.len() >= MAX_LAYERS { into.overflow=true; return; }
+                    into.layers.push(DisplayLayer {element:e,instance,frame:shell.frame,clip:crossing(scope.clip,clip),opacity:1.,ops:into.ops.len() as u32});
+                    into.ops.push(Op::Fill {frame:shell.frame,color,radius:shell.radii[0],ellipse:false});
+                });
+                let shift=super::Affine::moved(swipe.offset(),0.);
+                matched=Some(matched.map_or(shift,|t|t.then(shift)));
+            }
             if entrance.is_none() && matched.is_none() {
                 return self.show_body(e, scope, grid, into);
             }
@@ -326,7 +337,12 @@ impl PageLayout {
             into.overflow = true;
             return;
         }
-        if !leaf && scope.skips && !self.entrances.affects_reach(e) && !self.reaches_into(e, scope.clip, scope.origin) {
+        if !leaf
+            && scope.skips
+            && !self.entrances.affects_reach(e)
+            && !self.reaches_into(e, scope.clip, scope.origin)
+            && !(self.matching.watches() && self.layout.tree.n(e).has(bit::ROAMS))
+        {
             return;
         }
         let mut frame = own;
@@ -340,7 +356,7 @@ impl PageLayout {
             }
         }
         let clip = scope.clip;
-        let paint = self.paints[e as usize];
+        let paint = &self.paints[e as usize];
         let foreground = paint.foreground.or(scope.ink);
         let transparent = kind.transparent();
         if !transparent && !empty(frame) && !empty(crossing(frame, clip)) {
@@ -352,7 +368,7 @@ impl PageLayout {
                 opacity: paint.opacity,
                 ops: into.ops.len() as u32,
             });
-            self.draw(e, kind, &paint, frame, foreground, grid, &mut into.ops);
+            self.draw(e, kind, paint, frame, foreground, grid, &mut into.ops);
         }
         if leaf {
             return;
@@ -413,7 +429,9 @@ impl PageLayout {
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
         let mut reach = if transparent || empty(frame) { NOWHERE } else { around(frame) };
-        if self.layout.tree.style(e).has(flag::HIDDEN) {
+        let mut roams = false;
+        let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
+        if hidden {
             reach = NOWHERE;
         } else if depth >= MAX_DEPTH {
             return EVERYWHERE;
@@ -423,9 +441,11 @@ impl PageLayout {
                 let child = self.layout.tree.children(e)[at];
                 let inner = self.reach(child, depth + 1);
                 reach = joined(reach, moved(inner, by));
+                roams |= self.layout.tree.n(child).has(bit::ROAMS);
             }
         }
-        if !transparent && reach != NOWHERE {
+        roams |= !hidden && (self.movers.covers(e) || self.effects.get(&e).is_some_and(|effects| effects.roams()));
+        if !roams && !transparent && reach != NOWHERE {
             if let Some(effects) = self.effects.get(&e) {
                 reach = widened(reach, effects.spread());
             }
@@ -433,17 +453,8 @@ impl PageLayout {
                 reach = joined(reach, around(pose.bounds(framed(reach))));
             }
         }
-        let drawn_apart = |effects: &std::sync::Arc<super::effects::Effects>| {
-            effects.motions.is_some()
-                || effects.matrix.is_some()
-                || effects.replicas.is_some_and(|r| r.count > 1)
-        };
-        if (self.movers.covers(e) || self.effects.get(&e).is_some_and(drawn_apart))
-            && !self.layout.tree.style(e).has(flag::HIDDEN)
-        {
-            reach = EVERYWHERE;
-        }
-        self.layout.tree.m(e).bits |= bit::REACHED;
+        let node = self.layout.tree.m(e);
+        node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
         self.reaches[e as usize] = reach;
         reach
     }
@@ -519,6 +530,7 @@ impl PageLayout {
         }
     }
 
+    #[inline(always)]
     pub(super) fn content_op(
         &self,
         e: u32,

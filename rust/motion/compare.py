@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 
 GRAPHICS = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"
+LAST_SWIFT = "bafc8765e105830cbe12506c0305a81c8ddf7950"
+GONE = ["LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomCore/RadialProgressModel"]
 PARTS = ["swipe", "momentum", "band", "gesture", "glide", "keyframes", "radial", "linear", "press", "fire"]
 WHOLE = ["LoomGeometry/LoomGeometry", "LoomGeometry/CoreGraphicsBridge", "LoomGeometry/Transform3D", "LoomGeometry/PixelPivot",
          "LoomGeometry/RippleGeometry", "LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomGeometry/RadialProgressGeometry",
@@ -59,13 +61,19 @@ def without_modules(text):
     return re.sub(r"^(@_exported )?import Loom\w+\n", "", text, flags=re.M)
 
 
+def source(name):
+    if name not in GONE:
+        return (sources / f"{name}.swift").read_text()
+    return subprocess.run(["git", "show", f"{LAST_SWIFT}:Sources/{name}.swift"], cwd=crate, text=True, capture_output=True, check=True).stdout
+
+
 def build():
     folder = swift_program.parent
     folder.mkdir(parents=True, exist_ok=True)
     files = []
     for name in WHOLE:
         files.append(folder / f"{name.replace('/', '-')}.swift")
-        files[-1].write_text(GRAPHICS + without_modules((sources / f"{name}.swift").read_text()))
+        files[-1].write_text(GRAPHICS + without_modules(source(name)))
     cut = GRAPHICS + "import Foundation\n\n"
     for owner, name, starts in CUT:
         text = (sources / f"{name}.swift").read_text()

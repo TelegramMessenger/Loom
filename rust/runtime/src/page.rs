@@ -411,6 +411,9 @@ impl<'doc> Page<'doc> {
                 )?;
                 let mut changed = before != session.revision();
                 for &change in changes {
+                    if let Change::RowSwipe(gesture) = change {
+                        changed |= self.layout.track_row(gesture,session,host,surface.reduces_motion)?;
+                    }
                     if let Change::Scroll { instance, .. } = change {
                         let e = self
                             .layout
@@ -543,8 +546,10 @@ impl<'doc> Page<'doc> {
             },
         )?;
         self.pager_turns.extend(moved.turns);
-        self.layout
-            .display_at(crate::display::Stage { reduces_motion: surface.reduces_motion, ..crate::display::Stage::at(surface.now) }, surface.viewport, surface.grid, &mut self.display);
+        if self.layout
+            .display_at(crate::display::Stage { reduces_motion: surface.reduces_motion, ..crate::display::Stage::at(surface.now) }, surface.viewport, surface.grid, &mut self.display) {
+            self.display.append_field_labels(&self.layout, &self.session)?;
+        }
         if !self.display.is_complete() {
             return Err(Error::Limit("display layers"));
         }

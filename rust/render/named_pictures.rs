@@ -1,3 +1,5 @@
+#[path = "proof_pictures.rs"]
+mod proof_pictures;
 use super::{loom_image_session, runtime_samples::Samples, still, symbol};
 use loom_render::{
     geometry::Affine,
@@ -18,6 +20,8 @@ pub struct HostPicture {
     pub height: f64,
     pub ticket: u64,
     pub template: bool,
+    pub has_tint: bool,
+    pub fallback_tint: u32,
 }
 
 type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32) -> HostPicture;
@@ -31,6 +35,8 @@ pub fn loom_host_page_image_source(source: Option<Resolve>) {
 #[derive(Default)]
 pub struct NamedPictures {
     session: u64,
+    pub proof_appearance: Option<bool>,
+    catalog: std::collections::HashMap<String, HostPicture>,
     symbols: Vec<u32>,
     owned: Vec<still::DerivedImage>,
     samples: Samples,
@@ -61,6 +67,7 @@ impl NamedPictures {
         let revision = Revision::from(page);
         if self.revision != Some(revision) {
             self.release();
+            self.catalog.clear();
             self.session = loom_image_session();
             self.samples.begin_frame();
             self.missing.clear();
@@ -104,6 +111,16 @@ impl NamedPictures {
                 ticket: image.ticket,
             });
         }
+        if image.id == 0 && let Some(dark) = self.proof_appearance {
+            let name = request.name.as_ref();
+            image = *self.catalog.entry(name.to_owned()).or_insert_with(|| {
+                let picture = proof_pictures::picture(name, dark).unwrap_or_default();
+                if picture.ticket != 0 {
+                    self.owned.push(still::DerivedImage { id: picture.id, ticket: picture.ticket });
+                }
+                picture
+            });
+        }
         if image.id == 0
             && let Some(name) = name.as_ref()
         {
@@ -121,7 +138,7 @@ impl NamedPictures {
                     width: made.w.into(),
                     height: made.h.into(),
                     template: true,
-                    ticket: 0,
+                    ..Default::default()
                 };
             }
         }
@@ -135,7 +152,7 @@ impl NamedPictures {
         }
         let tint = request.tint_rgba.or_else(|| {
             (image.template && !request.original_colors).then_some(request.accent_rgba)
-        });
+        }).or(image.has_tint.then_some(image.fallback_tint));
         let mut id = image.id;
         if request.grayscale && tint.is_none() {
             id = self.samples.gray(id).unwrap_or(id);

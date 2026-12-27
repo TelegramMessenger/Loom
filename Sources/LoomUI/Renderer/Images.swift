@@ -108,6 +108,7 @@ public final class Images {
 
     private(set) var generation = 0
     private var iconSet: LoomIconCatalog?
+    @_spi(PixelProof) public var proofCatalogDark: Bool?
     private var themed: ((String) -> ThemePicture?)?
     private var themePictures: [String: (picture: OwnedDerivedImage, scale: Double)?] = [:]
     private var named: ((String) -> NamedPicture?)?
@@ -120,6 +121,14 @@ public final class Images {
     private let session = loom_image_session()
 
     public init(icons: URL?, media: URL?) throws {
+        #if DEBUG && (os(Linux) || os(Windows))
+        loom_host_page_image_source { name, mode, width, height, scale, current in
+            guard let screen = RenderWindows.current.screen else { return LoomPageImage() }
+            return screen.images.pageImage(String(cString: name), mode: String(cString: mode),
+                                           size: CGSize(width: width, height: height), scale: scale,
+                                           current: Ink(rgba: current), painter: screen.painter)
+        }
+        #endif
         let isSet = icons?.pathExtension.lowercased() == "lvt"
         iconSet = isSet ? try icons.map(LoomIconCatalog.init(file:)) : nil
         let folder = isSet ? nil : icons
@@ -334,14 +343,21 @@ public final class Images {
     }
 
     private func themePicture(_ name: String) -> Art? {
-        guard let themed, !name.isEmpty, lookup(name) == nil else { return nil }
+        guard !name.isEmpty, lookup(name) == nil, themed != nil || proofCatalogDark != nil else { return nil }
         let known: (picture: OwnedDerivedImage, scale: Double)?
         if let made = themePictures[name] {
             known = made
         } else {
             themePictures[name] = .some(nil)
             asking(name, true)
-            known = themed(name).flatMap { source in OwnedDerivedImage(source.pixels, width: UInt32(source.width)).map { ($0, source.scale) } }
+            let entry = proofCatalogDark.map { loom_proof_catalog_picture(name, $0) }
+            if let entry, entry.id != 0, let picture = OwnedDerivedImage(owning: LoomDerivedImage(id: entry.id, ticket: entry.ticket)) {
+                known = (picture, Double(loom_image_width(entry.id)) / entry.width)
+            } else {
+                known = themed?(name).flatMap { source in
+                    OwnedDerivedImage(source.pixels, width: UInt32(source.width)).map { ($0, source.scale) }
+                }
+            }
             guard themePictures[name] != nil else { return nil }
             themePictures[name] = .some(known)
         }
@@ -421,6 +437,32 @@ public final class Images {
         hostMode = Images.hostMode(mode)
         defer { hostMode = "fill" }
         return host?(name, size)
+    }
+
+    func pageImage(_ name: String, mode: String, size: CGSize, scale: Double, current: Ink, painter: Painter) -> LoomPageImage {
+        func borrowed(_ picture: HostPicture, template: Bool) -> LoomPageImage {
+            let size = picture.size
+            guard size.width > 0, size.height > 0 else { return LoomPageImage() }
+            return LoomPageImage(id: picture.id, width: size.width, height: size.height, ticket: 0, is_template: template, has_tint: false, fallback_tint: 0)
+        }
+        if let picture = hosted(name, size, mode: mode) { return borrowed(picture, template: false) }
+        switch art(name) {
+        case let .bitmap(id, scale)?:
+            return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
+        case let .vector(vector, icon)?:
+            guard let natural = self.size(name), natural.width > 0, natural.height > 0 else { return LoomPageImage() }
+            let factor = min(max(size.width / natural.width, size.height / natural.height) * scale,
+                             PictureFrame.side / max(natural.width, natural.height),
+                             sqrt(PictureFrame.pixels / (natural.width * natural.height)))
+            guard factor.isFinite, factor > 0 else { return LoomPageImage() }
+            let width = max(1, Int((natural.width * factor).rounded())), height = max(1, Int((natural.height * factor).rounded()))
+            guard let pixels = vector.pixels(width: width, height: height, current: current) else { return LoomPageImage() }
+            guard icon.base == nil, icon.mirror != true, icon.flip != true else { return LoomPageImage() }
+            let tint = icon.tint.map { painter.palette.ink($0, "text").packed }
+            let made = loom_image_derived_made(pixels, pixels.count, UInt32(width))
+            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil, fallback_tint: tint ?? 0)
+        case nil: return LoomPageImage()
+        }
     }
 
     func picture(_ name: String) -> UInt32? { lookup(name).map(open) }
