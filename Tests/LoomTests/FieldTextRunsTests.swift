@@ -36,7 +36,7 @@ final class FieldTextRunsTests: XCTestCase {
     }
 
     func testWordsBeginWhereTheCaretStopsGoingBackByWords() {
-        let text = "  don't stop, v2.0 👍 я_1\nта же"
+        let text = "  don't stop, v2.0 👍 я_1\nта же1️⃣"
         let made = LoomFieldTextRuns(text, lineStarts: [0]), edit = LoomTextEdit(text, multiline: true)
         var stops: [Int] = [], at = edit.length
         while at > 0 {
@@ -45,7 +45,7 @@ final class FieldTextRunsTests: XCTestCase {
         }
         let starts = made.runs.indices.flatMap { run in made.runs[run].words.compactMap { made.offset(of: .init(run: run, character: Int($0)))?.offset } }
         XCTAssertEqual(starts, stops.filter { $0 > 0 })
-        XCTAssertEqual(starts, [2, 8, 14, 19, 22, 26, 29])
+        XCTAssertEqual(starts, [2, 8, 14, 19, 22, 26, 29, 31])
     }
 
     func testABreakEndsItsRunAndTheCaretBeforeItStaysOnItsLine() {

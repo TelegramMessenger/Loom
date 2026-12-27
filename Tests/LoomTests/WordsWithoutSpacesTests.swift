@@ -21,7 +21,7 @@ final class WordsWithoutSpacesTests: XCTestCase {
         ["ဒီ", "နေ့"],
         ["iPhone", "手机", "壳"],
         ["iPhone", "ケース"],
-        ["今天", "_", "明天"],
+        ["今天", "_", "明天"], ["今天", "1️⃣", "明天"], ["адыгэ", "#️⃣👍🏽", "12"],
         ["第", "3", "章"],
         ["don't", "今天"],
         ["𠮷", "野家"],
@@ -172,6 +172,7 @@ final class WordsWithoutSpacesTests: XCTestCase {
         let edit = LoomTextEdit("don't  公园散步，。")
         XCTAssertEqual([2, 5, 6, 8, 9].map(edit.doubleClicked(at:)), [0..<5, 5..<7, 5..<7, 7..<9, 9..<11])
         XCTAssertEqual([11, 12, 13].map(edit.doubleClicked(at:)), [nil, nil, nil])
+        XCTAssertNil(LoomTextEdit("Shore1️⃣").doubleClicked(at: 5))
         XCTAssertNil(LoomTextEdit("今天\n", multiline: true).doubleClicked(at: 2))
     }
 }

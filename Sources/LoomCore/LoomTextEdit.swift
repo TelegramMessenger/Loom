@@ -114,7 +114,7 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     public static func isWord<Text: BidirectionalCollection<Character>>(_ characters: Text, _ at: Text.Index) -> Bool {
         let c = characters[at]
-        if c.isLetter || c.isNumber || c == "_" { return true }
+        if isLetter(c) || isNumber(c) || c == "_" { return true }
         let next = characters.index(after: at)
         guard joinsWords(c), at > characters.startIndex else { return false }
         let before = characters[characters.index(before: at)]
@@ -123,9 +123,9 @@ public struct LoomTextEdit: Equatable, Sendable {
         let after = characters[next]
         switch c {
         case "\"", "\u{5F4}": return isHebrew(before) && isHebrew(after)
-        case ",", ";", "\u{66B}", "\u{66C}": return before.isNumber && after.isNumber
-        case "\u{AD}", "\u{B7}": return before.isLetter && after.isLetter
-        default: return before.isNumber && after.isNumber || before.isLetter && after.isLetter
+        case ",", ";", "\u{66B}", "\u{66C}": return isNumber(before) && isNumber(after)
+        case "\u{AD}", "\u{B7}": return isLetter(before) && isLetter(after)
+        default: return isNumber(before) && isNumber(after) || isLetter(before) && isLetter(after)
         }
     }
 
@@ -137,7 +137,15 @@ public struct LoomTextEdit: Equatable, Sendable {
         c.unicodeScalars.first.map { (0x5D0...0x5F2).contains($0.value) || (0xFB1D...0xFB4F).contains($0.value) } ?? false
     }
 
-    public static func isEmoji(_ c: Character) -> Bool { c.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value > 0x7F && $0.properties.isEmoji && c.unicodeScalars.count > 1 } }
+    private static func isLetter(_ c: Character) -> Bool { c.isLetter && !hasEmojiStyle(c) }
+    private static func isNumber(_ c: Character) -> Bool { c.isNumber && !hasEmojiStyle(c) }
+
+    private static func hasEmojiStyle(_ c: Character) -> Bool {
+        guard c.utf8.count > 3, let base = c.unicodeScalars.first, base.properties.isEmoji else { return false }
+        return base.isASCII ? c.unicodeScalars.contains("\u{20E3}") : c.unicodeScalars.dropFirst().first == "\u{FE0F}"
+    }
+
+    public static func isEmoji(_ c: Character) -> Bool { c.utf8.count > 1 && (c.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value > 0x7F && $0.properties.isEmoji && c.unicodeScalars.count > 1 } || hasEmojiStyle(c)) }
 
     public static func wordKind<Text: BidirectionalCollection<Character>>(_ characters: Text, _ at: Text.Index) -> Int { isWord(characters, at) ? 1 : isEmoji(characters[at]) ? 2 : 0 }
 
@@ -342,13 +350,10 @@ public struct LoomTextEdit: Equatable, Sendable {
         splice(target, insert)
         let start = target.lowerBound, end = start + insert.utf16.count
         marked = start..<end
+        (anchor, caret) = (end, end)
         if let selected {
-            let from = snapped(min(end, start + max(0, selected.lowerBound)))
-            anchor = max(start, from)
+            anchor = max(start, snapped(min(end, start + max(0, selected.lowerBound))))
             caret = max(anchor, snapped(min(end, start + max(0, selected.upperBound))))
-        } else {
-            anchor = end
-            caret = end
         }
         if insert.isEmpty { finish() }
     }
@@ -462,16 +467,8 @@ public struct LoomTextEdit: Equatable, Sendable {
             restore(origin)
             return
         }
-        let old: Snapshot
-        if let pendingUndo {
-            old = pendingUndo
-            future.removeAll(keepingCapacity: true)
-            if undo.count == Self.undoLimit { undo.removeFirst() }
-        } else if let last = undo.popLast() {
-            old = last
-        } else {
-            return
-        }
+        if let pendingUndo { recordCommit(pendingUndo) }
+        guard let old = undo.popLast() else { return }
         future.append(snapshot)
         restore(old)
         if groupStart != nil { groupStart = old }
