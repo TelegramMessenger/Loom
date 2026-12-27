@@ -198,6 +198,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public weak var parent: Screen?
     private(set) weak var hostElement: Element?
     private var layoutOriginAtPaint = CGPoint.zero
+    var lastInputPath: [Screen]?
     var hoveredChild: Screen?
     var hoveredHolders: [Screen] = []
     var childPointer = CGPoint.zero
@@ -681,7 +682,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if child.awaitsPictures { child.finishPictures() }
         }
         forgetDrawnSecrets()
-        tooltips.follow(inside)
+        let places = (runtime.changeCount, session.engine.moveCount, painter.moves || scrolling)
+        if places != drawnPlaces || places.2 {
+            rootScreen.stirred = true
+            tooltips.follow(inside)
+        }
+        drawnPlaces = places
         drawnPointer = pointerLook
         if parent == nil { closeStaleMenu() }
         if parent == nil, let tip = tooltip { painter.paint(tooltip: tip.text, at: tip.at, in: size, tip.palette, on: canvas) }
@@ -699,13 +705,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             child.releaseKeys()
         }
         nestedBefore = [:]
-        let places = (runtime.changeCount, session.engine.moveCount, painter.moves || scrolling)
-        if places != drawnPlaces || places.2 { rootScreen.stirred = true }
-        drawnPlaces = places
         let rowsChanged = hoveredRows != session.rowGeneration || landed
         hoveredRows = session.rowGeneration
         landed = false
-        let gone = underPointer.filter { !isNested($0) }
+        let gone = screensToExit.filter { !isNested($0) }
         if !gone.isEmpty {
             forget(gone)
             gone.forEach { $0.exit() }
@@ -722,7 +725,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let drawsAgainSoon = swiping || scrolling || !slides.isEmpty || [wake, painter.paced].contains { $0.map { $0 <= 1.0 / 30 } == true }
             if cursorChecks.isDue(at: p, time: time, drawsAgainSoon: drawsAgainSoon) {
                 if pointer != nil { shownCursor = .some(cursor(at: p)) }
-                if stirred, pressedChild == nil, restsUnderPointer, top.painter.menu == nil { lookAgain(at: p) }
+                if stirred, pressedChild == nil, restsUnderPointer, !top.showsMenu, !isUnderMenu { lookAgain(at: p) }
             }
         }
         if parent == nil, pointer != nil || hoveredChild != nil { RenderWindows.current.show(cursor: pointerCursorKind) }
@@ -1049,7 +1052,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return name.isEmpty ? nil : CursorName.kind(name)
     }
 
-    private var pointerLook: PointerLook { PointerLook(painter, at: pointer, tooltip: tooltips.current(in: runtime.root)?.at) }
+    private var pointerLook: PointerLook { PointerLook(painter, at: pointer, tooltip: tooltips.current(in: runtime.root)) }
 
     var pointerChangesPicture: Bool {
         guard pointerLook == drawnPointer, (clock.next ?? .infinity) >= (drawnDue ?? .infinity) else { return true }

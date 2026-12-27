@@ -30,7 +30,14 @@ extension Screen {
 
     var underPointer: [Screen] { [hoveredChild].compactMap { $0 } + hoveredHolders }
 
+    var screensToExit: [Screen] {
+        guard let lastInputPath else { return underPointer }
+        let current = underPointer
+        return current + lastInputPath.filter { old in !current.contains { $0 === old } }
+    }
+
     func forget(_ screens: [Screen]) {
+        lastInputPath?.removeAll { old in screens.contains { $0 === old } }
         if screens.contains(where: { $0 === hoveredChild }) { hoveredChild = nil }
         hoveredHolders.removeAll { holder in screens.contains { $0 === holder } }
     }
@@ -38,30 +45,40 @@ extension Screen {
     func holders(of child: Screen) -> [Screen] { sequence(first: child) { $0.holdingScreen?() }.dropFirst().filter(isNested) }
 
     func enterChild(_ child: Screen, at p: CGPoint) {
-        let front = hoveredChild, holders = holders(of: child)
+        let front = lastInputPath == nil ? hoveredChild : lastInputPath?.first
+        let holders = holders(of: child), changed = hoveredChild !== child || front !== child
         exitChildren(at: p) { screen in screen !== child && !holders.contains { $0 === screen } }
-        if front !== child { hover(nil, leavingAt: p) }
+        if changed { hover(nil, leavingAt: p) }
         (hoveredChild, hoveredHolders, childPointer) = (child, holders, p)
         if let front, holders.contains(where: { $0 === front }) { front.stopInput(at: front.local(p), whileScrolling: holdsWheel(front, at: p)) }
     }
 
-    func hoverAround(_ p: CGPoint, cause: LoomHoverHandler.Cause = .move) {
+    func hoverAround(_ p: CGPoint, cause: LoomHoverHandler.Cause? = .move) {
         for holder in hoveredHolders { holder.hover(holder.local(p), cause: cause, redraws: false) }
     }
 
     func lookAgain(at p: CGPoint?) {
         stirred = false
-        let child = p.flatMap { self.child($0) }, front = hoveredChild, reached = child.map { [$0] + holders(of: $0) } ?? []
-        for screen in underPointer {
-            let at = reached.contains { $0 === screen } ? p.map(screen.local) : nil
-            if screen === front { screen.lookAgain(at: at) } else { screen.hover(at, cause: nil, redraws: false) }
+        let child = p.flatMap { self.child($0) }, holders = child.map(self.holders) ?? []
+        if child !== hoveredChild || !holders.elementsEqual(hoveredHolders, by: ===) {
+            let previous = underPointer
+            if lastInputPath == nil { lastInputPath = previous }
+            for old in previous where old !== child && (old === hoveredChild || !holders.contains(where: { $0 === old })) {
+                old.lookAgain(at: nil)
+            }
+            (hoveredChild, hoveredHolders) = (child, holders)
+        }
+        if let child, let p {
+            childPointer = p
+            child.lookAgain(at: child.local(p))
+            hoverAround(p, cause: nil)
         }
         hover(child == nil ? p : nil, cause: nil, redraws: false)
     }
 
     private var aimsTooltip: Bool { tooltips.isAimed || hoveredChild?.aimsTooltip == true }
 
-    private var isUnderMenu: Bool {
+    var isUnderMenu: Bool {
         #if LOOM_PORTABLE
         LoomMenuPresenter.isShown && hostingView.map(LoomMenuWindow.holds) != true
         #else
@@ -85,7 +102,8 @@ extension Screen {
     }
 
     func exitChildren(at point: CGPoint?, where leaves: (Screen) -> Bool = { _ in true }) {
-        let left = underPointer.filter(leaves)
+        let left = screensToExit.filter(leaves)
+        lastInputPath = nil
         forget(left)
         for child in left {
             if let point, let host = child.hostElement, LoomLazyAnchor.isAttached(host, in: runtime) {

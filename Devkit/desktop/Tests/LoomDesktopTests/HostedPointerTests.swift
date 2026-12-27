@@ -405,6 +405,23 @@ final class HostedPointerTests: HostedStageTestCase {
         }
     }
 
+    func testThePointerRestsAsAnotherHostedViewTakesThePlaceOfTheFirst() throws {
+        let page = try show("""
+        state gap = 80
+        VStack(spacing: 0) { Rect().frame(width: 400, height: gap); Media("a").frame(width: 400, height: 80); Media("b").frame(width: 400, height: 80); Spacer() }
+        """, Dictionary(uniqueKeysWithValues: ["a", "b"].map { ($0, "Rect().fillWidth().fillHeight().tooltip(\"\($0)\").hoverColor(.red).onHover { emit(\"hover\", hovering) }") }))
+        XCTAssertEqual(rest(50, 110), ["a"])
+        heard = []
+        page.runtime.set("gap", .int(0))
+        draw(4, step: 0.5)
+        XCTAssertEqual(tips, ["b"])
+        XCTAssertEqual(stage.screen.tooltip?.text, "b")
+        XCTAssertNil((hosted["a"]?.surface as? Screen)?.highlighted)
+        XCTAssertNotNil((hosted["b"]?.surface as? Screen)?.highlighted)
+        XCTAssertEqual(heard, [])
+        XCTAssertEqual(move(51, 110), ["a hover false", "b hover true"])
+    }
+
     func testTheTooltipOfARemovedViewIsNotPaintedAgain() throws {
         let page = try show("""
         state shown = true

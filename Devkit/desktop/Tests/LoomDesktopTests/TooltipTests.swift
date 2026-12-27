@@ -105,6 +105,22 @@ final class TooltipTests: ScreenTestCase {
         XCTAssertEqual(screen.tooltip?.text, "Second")
     }
 
+    func testChangingOnlyTheTooltipTextRequestsAnotherFrame() throws {
+        let screen = try open("""
+        state covered = false
+        ZStack { Rect().tooltip("First"); if covered { Rect().tooltip("Second") } }.frame(width: 200, height: 200)
+        """)
+        screen.move(CGPoint(x: 100, y: 100), held: false)
+        pass(screen, 1.1)
+        XCTAssertEqual(screen.tooltip?.text, "First")
+        screen.runtime.set("covered", .bool(true))
+        pass(screen, 0.1)
+        XCTAssertEqual(screen.tooltip?.text, "Second")
+        XCTAssertTrue(screen.awaitsFrame)
+        pass(screen, 0.1)
+        XCTAssertFalse(screen.awaitsFrame)
+    }
+
     func testAPressHidesATooltipUntilThePointerLeaves() throws {
         let screen = try buttons(), p = CGPoint(x: 20, y: 20)
         screen.move(p, held: false)
