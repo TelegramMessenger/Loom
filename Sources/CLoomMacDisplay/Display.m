@@ -252,6 +252,32 @@ static const uint32_t rowPinned = 43;
 static NSUInteger frameDepth;
 static BOOL beganFrame;
 
+@interface LoomMacImagePaint : NSObject {
+@public
+    CGImageRef _image;
+    CGFloat _scale;
+    CALayerContentsGravity _gravity;
+    BOOL _clips, _antialiased;
+    CGRect _center;
+}
+@end
+@implementation LoomMacImagePaint
+- (void)dealloc { if (_image) CGImageRelease(_image); }
+@end
+
+id LoomMacPaint(LoomMacLayerPaint paint) { return [paint copy]; }
+
+id LoomMacPaintImage(CGImageRef image, CGFloat scale, CALayerContentsGravity gravity, BOOL clips, CGRect center, BOOL antialiased) {
+    LoomMacImagePaint *p = [LoomMacImagePaint new];
+    p->_image = image ? CGImageRetain(image) : NULL;
+    p->_scale = scale;
+    p->_gravity = gravity;
+    p->_clips = clips;
+    p->_center = center;
+    p->_antialiased = antialiased;
+    return p;
+}
+
 @implementation LoomMacDisplay {
     uint64_t _handle, _presentingPage;
     BOOL _enabled;
@@ -259,7 +285,7 @@ static BOOL beganFrame;
     CALayer *_lowerRoot;
     CALayer *_upperRoot;
     NSMutableDictionary<NSNumber *,CALayer *> *_layers;
-    NSMutableDictionary<NSNumber *,CALayer *> *_prepared;
+    NSMutableDictionary<NSNumber *,id> *_prepared;
     NSMutableDictionary<NSNumber *,CALayer *> *_preparedSources;
     NSMutableDictionary<NSNumber *,CALayer *> *_inputs;
     NSString *_fallbackReason;
@@ -398,38 +424,46 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             BOOL mask = s->kind == 18;
             if (!mask && s->kind != shaderGroup && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
-            NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-            CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,name,frame) : nil;
-            if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
-                content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
-            }
-            if (!content && mask && display.maskImage && loom_ca_bitmap_info) {
-                __block CALayer *prepared = nil;
-                uint64_t page = display->_presentingPage;
-                uint32_t element = (uint32_t)s->args[0];
-                CGFloat scale = s->args[1];
-                display.maskImage(name, ^(CGImageRef image) {
-                    BitmapInfo b = loom_ca_bitmap_info(0,page,element,CGImageGetWidth(image),CGImageGetHeight(image));
-                    if (b.width && b.height) prepared = imageLayer(image,b,scale);
-                });
-                content = prepared;
-            }
-            if (!content && mask) return missingPicture(display,key,name,YES);
-            if (!content && s->kind == LoomMacResourcePicture) {
-                if (length) return missingPicture(display,key,name,NO);
-                content = CALayer.layer;
+            id prepared = !mask && display.resourceContent ? display.resourceContent(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,frame) : nil;
+            CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
+            NSString *name = nil;
+            if (!prepared) {
+                name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+                content = !mask && display.resourceLayer ? display.resourceLayer(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,name,frame) : nil;
+                if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
+                    content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
+                }
+                if (!content && mask && display.maskImage && loom_ca_bitmap_info) {
+                    __block CALayer *maskPrepared = nil;
+                    uint64_t page = display->_presentingPage;
+                    uint32_t element = (uint32_t)s->args[0];
+                    CGFloat scale = s->args[1];
+                    display.maskImage(name, ^(CGImageRef image) {
+                        BitmapInfo b = loom_ca_bitmap_info(0,page,element,CGImageGetWidth(image),CGImageGetHeight(image));
+                        if (b.width && b.height) maskPrepared = imageLayer(image,b,scale);
+                    });
+                    content = maskPrepared;
+                }
+                if (!content && mask) return missingPicture(display,key,name,YES);
+                if (!content && s->kind == LoomMacResourcePicture) {
+                    if (length) return missingPicture(display,key,name,NO);
+                    content = CALayer.layer;
+                }
+                prepared = content;
             }
             if (content && s->kind == shaderGroup) {
                 CALayer *source = display.shaderSource ? display.shaderSource(content) : nil;
                 if (!source || source == content) {
+                    if (!name) name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
                     display->_fallbackReason = [NSString stringWithFormat:@"Missing shader input for %@",name];
                     return false;
                 }
                 if (!display->_preparedSources) display->_preparedSources = NSMutableDictionary.dictionary;
                 display->_preparedSources[key] = source;
             }
-            if (content) display->_prepared[key] = content;
-            if (!content && s->kind != LoomMacResourceText) {
+            if (prepared) display->_prepared[key] = prepared;
+            if (!prepared && s->kind != LoomMacResourceText) {
+                if (!name) name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
                 display->_fallbackReason = [NSString stringWithFormat:@"Missing Mac resource %u for instance %u (%@)",s->kind,instance,name];
                 return false;
             }
@@ -947,7 +981,31 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.filters = @[filter]; break;
         }
         default: {
-            CALayer *content = display->_prepared[key];
+            id prepared = display->_prepared[key];
+            if (prepared && ![prepared isKindOfClass:CALayer.class]) {
+                if (layer.sublayers.count) layer.sublayers = nil;
+                if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
+                    LoomMacImagePaint *p = prepared;
+                    CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? (kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge) : 0;
+                    if (layer.edgeAntialiasingMask != edges) layer.edgeAntialiasingMask = edges;
+                    if (layer.contentsScale != p->_scale) layer.contentsScale = p->_scale;
+                    if (layer.contentsGravity != p->_gravity) layer.contentsGravity = p->_gravity;
+                    if (layer.masksToBounds != p->_clips) layer.masksToBounds = p->_clips;
+                    if (!CGRectEqualToRect(layer.contentsCenter, p->_center)) layer.contentsCenter = p->_center;
+                    layer.contents = (__bridge id)p->_image;
+                } else {
+                    ((LoomMacLayerPaint)prepared)(layer);
+                }
+                layer.cornerRadius = s->radii[0];
+                if (s->radii[0] > 0) layer.masksToBounds = YES;
+                break;
+            }
+            if (layer.contents) {
+                layer.contents = nil;
+                layer.contentsGravity = kCAGravityResize;
+                layer.contentsCenter = CGRectMake(0, 0, 1, 1);
+            }
+            CALayer *content = prepared;
             if (!content) {
                 CATextLayer *text = CATextLayer.layer;
                 text.contentsScale = s->args[5];

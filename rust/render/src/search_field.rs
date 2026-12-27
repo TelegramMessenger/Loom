@@ -5,6 +5,7 @@ use crate::{
     page_paint::ImageRequest,
     page_text::TextRequest,
     runtime::{Align, DisplayLayer, Snapshot, packed},
+    search_icon::{IconMark, SearchIcon},
 };
 use loom_runtime::{
     controls::{
@@ -71,9 +72,12 @@ impl SearchField {
         }))
     }
 
-    pub fn clip(frame: Frame, rtl: bool, images: &[Picture]) -> Frame {
-        let [clear, _] = images else {
-            return frame;
+    pub fn clip(frame: Frame, rtl: bool, images: &[Picture], icons: &[IconMark]) -> Frame {
+        let drawn = icons.iter().find(|mark| mark.icon == SearchIcon::Clear);
+        let clear = match (drawn, images) {
+            (Some(mark), _) => mark.frame,
+            (None, [clear, rest @ ..]) if rest.len() + icons.len() == 1 => clear.image,
+            _ => return frame,
         };
         let layout = Layout {
             size: Point {
@@ -81,8 +85,8 @@ impl SearchField {
                 y: frame.height,
             },
             clear_size: Point {
-                x: clear.image.width,
-                y: clear.image.height,
+                x: clear.width,
+                y: clear.height,
             },
             left: true,
             ..Default::default()
@@ -125,6 +129,7 @@ impl SearchField {
             inline_emoji: false,
             original_colors: true,
             asked: None,
+            optional: true,
         }
     }
 
@@ -144,9 +149,7 @@ impl SearchField {
         assets: &[Option<ImageAsset>],
         output: &mut crate::page_text::TextOutput<'_>,
     ) -> Result<[f64; 2], Error> {
-        let Some(search) = assets.first().and_then(Option::as_ref) else {
-            return Err(Error::Resource);
-        };
+        let search = assets.first().and_then(Option::as_ref);
         let clear = assets.get(1).and_then(Option::as_ref);
         let layout = Layout {
             size: Point {
@@ -157,43 +160,28 @@ impl SearchField {
                 x: size[0].ceil() + 4.,
                 y: size[1].ceil(),
             },
-            image_size: Point {
-                x: search.size.width,
-                y: search.size.height,
-            },
-            clear_size: clear.map_or_else(Point::default, |c| Point {
-                x: c.size.width,
-                y: c.size.height,
-            }),
+            image_size: SearchIcon::Magnifier.size(search),
+            clear_size: SearchIcon::Clear.size(clear),
             left: self.model.shows_text(),
             ..Default::default()
         };
-        let mut draw = |asset: &ImageAsset, mut frame: Frame| {
+        let mut draw = |asset, icon: SearchIcon, color, mut frame: Frame| {
             if self.rtl {
                 frame.x = self.frame.width - frame.x - frame.width;
             }
             frame.x += self.frame.x;
             frame.y += self.frame.y;
-            output.attachment(Picture {
-                handle: asset.handle,
-                time: asset.time,
-                shape: BoxShape {
-                    frame,
-                    ..Default::default()
-                },
-                image: frame,
-                tint: asset.tint,
-                opacity: 1.,
-                grows: asset.grows,
-            })
+            icon.place(asset, frame, color, output)
         };
         if self.model.clear() {
-            draw(clear.ok_or(Error::Resource)?, layout.clear(scale))?;
+            draw(clear, SearchIcon::Clear, self.gray, layout.clear(scale))?;
         }
         let holder = layout.holder();
         let icon = layout.icon();
         draw(
             search,
+            SearchIcon::Magnifier,
+            self.tint.unwrap_or(self.gray),
             Frame {
                 x: holder.x + icon.x,
                 y: holder.y + icon.y,
@@ -243,9 +231,9 @@ mod tests {
             grows: 0.,
         };
         let icons = [picture(13.), picture(12.)];
-        assert_eq!(SearchField::clip(bounds, false, &icons[..1]), bounds);
-        let left = SearchField::clip(bounds, false, &icons);
-        let right = SearchField::clip(bounds, true, &icons);
+        assert_eq!(SearchField::clip(bounds, false, &icons[..1], &[]), bounds);
+        let left = SearchField::clip(bounds, false, &icons, &[]);
+        let right = SearchField::clip(bounds, true, &icons, &[]);
         assert_eq!(
             left,
             Frame {

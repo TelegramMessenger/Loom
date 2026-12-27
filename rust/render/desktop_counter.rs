@@ -39,6 +39,14 @@ fn property<'a>(request: &TextRequest<'a>, key: u16) -> Value {
         .map_or(Value::Null, |p| p.value)
 }
 
+pub(super) fn is_on(request: &TextRequest<'_>) -> Result<bool, Error> {
+    match property(request, 131) {
+        Value::String(id) => request.values.string(id).map(|mode| !mode.is_empty()),
+        other => request.values.truth(other),
+    }
+    .map_err(|_| Error::Index)
+}
+
 fn single(text: &str, face: Face<'_>, kern: f32) -> Result<ShapedText, Error> {
     let bytes = TableRange {
         start: 0,
@@ -69,17 +77,7 @@ impl Counters {
     }
 
     pub(super) fn tracked(request: &TextRequest<'_>) -> Result<bool, Error> {
-        let mode = property(request, 131);
-        Ok(request.text.len() <= 4800
-            && request.spans == Value::Null
-            && match mode {
-                Value::String(id) => !request
-                    .values
-                    .string(id)
-                    .map_err(|_| Error::Index)?
-                    .is_empty(),
-                other => request.values.truth(other).map_err(|_| Error::Index)?,
-            })
+        Ok(request.text.len() <= 4800 && request.spans == Value::Null && is_on(request)?)
     }
 
     fn line(

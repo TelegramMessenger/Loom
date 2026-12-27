@@ -72,21 +72,12 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
         _ => ".SystemUIFont",
     };
     let mut flags = desktop_text::feature_flags(request)?;
-    let mut counter = false;
     for p in request.properties.iter().filter(|p| p.action.is_none()) {
-        if p.key == 131 {
-            counter = match p.value {
-                Value::String(id) => {
-                    !request.values.string(id).map_err(|_| Error::Index)?.is_empty()
-                }
-                _ => request.values.truth(p.value).map_err(|_| Error::Index)?,
-            };
-        }
         if matches!(p.key, 54 | 55) && request.values.truth(p.value).map_err(|_| Error::Index)? {
             flags |= if p.key == 54 { 4 } else { 2 };
         }
     }
-    if font.digits || (counter && font.monospaced != Some(true)) {
+    if font.digits || (font.monospaced != Some(true) && desktop_counter::is_on(request)?) {
         flags |= 8;
     }
     Ok(resources::Face {

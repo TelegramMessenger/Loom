@@ -115,17 +115,23 @@ pub fn parse(text: &str, bold: bool) -> Markdown<'_> {
 }
 
 pub fn parse_marked(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
-    if bold
-        && let [b'*', b'*', _, .., b'*', b'*'] = text.as_bytes()
-        && let Some((body, units)) = single_bold_run(&text[2..text.len() - 2], search)
-    {
+    if let Some((body, units)) = single_bold(text, bold, search) {
         return Markdown { text: Cow::Borrowed(body), bold: std::iter::once(0..units).collect(), links: Vec::new() };
     }
     parse_marked_text(text, bold, search)
 }
 
+#[inline]
+pub fn single_bold(text: &str, bold: bool, search: MarkdownSearch) -> Option<(&str, usize)> {
+    if bold && let [b'*', b'*', _, .., b'*', b'*'] = text.as_bytes() {
+        single_bold_run(&text[2..text.len() - 2], search)
+    } else {
+        None
+    }
+}
+
 #[inline(never)]
-fn parse_marked_text(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
+pub fn parse_marked_text(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
     let mut writer = Writer { finds_bold: bold, search, ..Writer::default() };
     let mut start = 0;
     each_mark(text.as_bytes(), &[], |mark| {
@@ -215,15 +221,17 @@ impl<'a> Writer<'a> {
     }
 
     fn write_escaped(&mut self, piece: &str) {
-        if let Some(next) = piece.chars().next() {
-            self.end_stars(Some(next));
+        if !piece.is_empty() {
+            if self.stars != 0 {
+                self.end_stars(piece.chars().next());
+            }
             self.append(piece);
         }
     }
 
     fn append(&mut self, piece: &str) {
         self.text.push_str(piece);
-        self.units += length(piece);
+        self.units += if piece.is_ascii() { piece.len() } else { length(piece) };
     }
 
     fn end_bold(&mut self, start: usize) {
@@ -255,7 +263,10 @@ impl<'a> Writer<'a> {
             let is_bold = self.bold_from.is_some() == markers.is_multiple_of(2);
             self.bold_from = is_bold.then_some(self.units);
         }
-        self.append(&"**"[..left]);
+        if left != 0 {
+            self.text.push_str(&"**"[..left]);
+            self.units += left;
+        }
     }
 
     fn finish(mut self) -> Markdown<'a> {

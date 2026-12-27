@@ -7,7 +7,7 @@ enum P2Command: UInt32 {
     case applyImpulse, applyAngularImpulse, applyForce, applyTorque
     case wake, sleep, restartTurns, setTarget, setAnchor, setMotorSpeed
     case setIsland, events, ray, point, region, shapeCast, boxCast, contactImpulse, contactImpulses
-    case shape, body, joint, outline, profile, counts
+    case shape, body, joint, jointImpulse, jointForce, outline, profile, counts
     case setProfiling, updatePairs, sleepIslands, island
 }
 

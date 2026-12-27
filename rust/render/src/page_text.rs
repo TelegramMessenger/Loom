@@ -5,16 +5,23 @@ use crate::{
     Frame, TableRange,
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
     runtime::{Align, DisplayLayer, Op, Rgba},
+    search_icon::IconMark,
 };
 use loom_runtime::{
     identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
 
-pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, frame: Frame, images: &[Picture]) -> Option<Frame> {
+pub fn field_clip(
+    layout: &crate::runtime::PageLayout,
+    layer: &DisplayLayer,
+    frame: Frame,
+    images: &[Picture],
+    icons: &[IconMark],
+) -> Option<Frame> {
     use loom_runtime::layout::tree::{Kind, bit};
     match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
-        Kind::SearchField if !images.is_empty() => Some(crate::search_field::SearchField::clip(
-            layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), images,
+        Kind::SearchField if images.len() + icons.len() > 0 => Some(crate::search_field::SearchField::clip(
+            layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), images, icons,
         )),
         Kind::TextField | Kind::SearchField | Kind::TokenField => Some(frame),
         _ => None,
@@ -206,6 +213,7 @@ pub struct TextOutput<'a> {
     turns: &'a mut Vec<TurnedLine>,
     body: TextBody,
     pictures: &'a mut Vec<Picture>,
+    icons: &'a mut Vec<IconMark>,
 }
 
 fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
@@ -330,6 +338,17 @@ impl TextOutput<'_> {
         self.pictures.push(picture);
         Ok(())
     }
+
+    pub fn icon(&mut self, icon: IconMark) -> Result<(), Error> {
+        if !icon.valid() {
+            return Err(Error::Geometry);
+        }
+        if self.icons.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.icons.push(icon);
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -338,6 +357,7 @@ struct Entry {
     lines: TableRange,
     turns: TableRange,
     pictures: TableRange,
+    icons: TableRange,
     backgrounds: TableRange,
     spoilers: TableRange,
     quote: Option<QuoteBox>,
@@ -353,6 +373,7 @@ pub struct PageText {
     lines: Vec<TextLine>,
     turns: Vec<TurnedLine>,
     pictures: Vec<Picture>,
+    icons: Vec<IconMark>,
     font_slots: Vec<u16>,
 }
 
@@ -371,6 +392,7 @@ pub struct TextLayer<'a> {
     pub lines: &'a [TextLine],
     pub turns: &'a [TurnedLine],
     pub attachments: &'a [Picture],
+    pub icons: &'a [IconMark],
     pub backgrounds: &'a [TextBackground],
     pub spoilers: &'a [Frame],
     pub quote: Option<QuoteBox>,
@@ -431,6 +453,7 @@ impl PageText {
         self.lines.clear();
         self.turns.clear();
         self.pictures.clear();
+        self.icons.clear();
         self.font_slots.clear();
         let mut fonts = Vec::with_capacity(8);
         let session_revision = s.session.revision();
@@ -468,7 +491,17 @@ impl PageText {
             .map_err(|_| Error::Resource)?
             {
                 let empty = TableRange { start: 0, count: 0 };
-                self.entries.push(Entry { instance: layer.instance, lines: empty, turns: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None, clip: None });
+                self.entries.push(Entry {
+                    instance: layer.instance,
+                    lines: empty,
+                    turns: empty,
+                    pictures: empty,
+                    icons: empty,
+                    backgrounds: empty,
+                    spoilers: empty,
+                    quote: None,
+                    clip: None,
+                });
                 return Ok(());
             }
             let node = s.layout.layout.tree.n(layer.element);
@@ -480,6 +513,7 @@ impl PageText {
             let lines = self.lines.len();
             let turns = self.turns.len();
             let pictures = self.pictures.len();
+            let icons = self.icons.len();
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
             let mut quote = None;
@@ -539,12 +573,14 @@ impl PageText {
                     turns: &mut self.turns,
                     body: TextBody::default(),
                     pictures: &mut self.pictures,
+                    icons: &mut self.icons,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
                         instance: layer.instance,
                         lines: appended(lines, self.lines.len())?, turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
+                        icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
                         quote,
@@ -573,6 +609,7 @@ impl PageText {
                         lines: appended(lines, self.lines.len())?,
                 turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
+                        icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
                         quote,
@@ -658,6 +695,7 @@ impl PageText {
                     turns: &mut self.turns,
                     body: TextBody::default(),
                             pictures: &mut self.pictures,
+                            icons: &mut self.icons,
                         },
                     )
                 })??;
@@ -667,6 +705,7 @@ impl PageText {
                 lines: appended(lines, self.lines.len())?,
                 turns: appended(turns, self.turns.len())?,
                 pictures: appended(pictures, self.pictures.len())?,
+                icons: appended(icons, self.icons.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
                 spoilers: appended(spoilers, self.spoilers.len())?,
                 quote,
@@ -697,6 +736,7 @@ impl PageText {
             lines: entry.lines.slice(&self.lines).ok_or(Error::Index)?,
             turns: entry.turns.slice(&self.turns).ok_or(Error::Index)?,
             attachments: entry.pictures.slice(&self.pictures).ok_or(Error::Index)?,
+            icons: entry.icons.slice(&self.icons).ok_or(Error::Index)?,
             backgrounds: entry
                 .backgrounds
                 .slice(&self.backgrounds)
@@ -726,6 +766,9 @@ impl PageText {
             .pictures
             .slice(&self.pictures)
             .ok_or(Error::Index)
+    }
+    pub fn icons(&self, layer: &DisplayLayer) -> Result<&[IconMark], Error> {
+        self.entry(layer)?.icons.slice(&self.icons).ok_or(Error::Index)
     }
 }
 

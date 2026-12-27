@@ -116,6 +116,7 @@ impl PageImages {
                     inline_emoji: false,
                     original_colors: false,
                     asked: None,
+                    optional: false,
                 };
                 self.arts.push(resolve(&mut request, None)?);
             }
@@ -146,6 +147,7 @@ impl PageImages {
                         inline_emoji: false,
                         original_colors: true,
                         asked: None,
+                        optional: false,
                     };
                     if let Some(asset) = resolve(&mut request, None)? {
                         self.masks.insert(operand, asset);
@@ -194,6 +196,7 @@ impl PageImages {
                         inline_emoji: false,
                         original_colors: false,
                         asked: None,
+                        optional: false,
                     };
                     if let Some(asset) = resolve(&mut request, None)? {
                         self.segment_icons.insert((command.element, index), asset);

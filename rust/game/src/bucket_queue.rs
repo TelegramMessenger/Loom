@@ -22,6 +22,7 @@ pub(crate) struct BucketQueue {
     heads: Vec<u32>,
     waiting: usize,
     current: u32,
+    per_unit: f32,
 }
 
 impl Default for BucketQueue {
@@ -35,6 +36,7 @@ impl Default for BucketQueue {
             heads: vec![NONE; RING],
             waiting: 0,
             current: 0,
+            per_unit: 0.0,
         }
     }
 }
@@ -53,13 +55,20 @@ impl BucketQueue {
         self.held = NOTHING;
         self.sorted.clear();
         self.late.clear();
-        self.far.clear();
-        self.free = NONE;
         if self.waiting > 0 {
-            self.heads.fill(NONE);
+            if self.far.len() < RING / 16 {
+                for item in &self.far {
+                    self.heads[(item.score * self.per_unit) as usize % RING] = NONE;
+                }
+            } else {
+                self.heads.fill(NONE);
+            }
             self.waiting = 0;
         }
+        self.far.clear();
+        self.free = NONE;
         self.current = (score * per_unit) as u32;
+        self.per_unit = per_unit;
     }
 
     #[inline]

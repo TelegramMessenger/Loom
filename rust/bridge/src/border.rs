@@ -1203,11 +1203,16 @@ extern "C" fn loom_grid_path_find(
     blocked: *const u8,
     length: usize,
     question: LoomGridQuestion,
+    cells: *mut i32,
+    capacity: usize,
 ) -> LoomGridPath {
     guard(LoomGridPath::default(), || {
-        lend(blocked, length, |blocked| {
-            grid_path::find_path(id, blocked, &question)
-        })
+        let mut found = LoomGridPath::default();
+        fill(blocked, length, cells, capacity, |blocked, cells| {
+            found = grid_path::find_path(id, blocked, &question, cells);
+            true
+        });
+        found
     })
 }
 
@@ -1965,9 +1970,13 @@ extern "C" fn loom_physics_2d_run(
     answer: *mut u32,
     length: usize,
 ) -> u32 {
-    fill(commands, count, answer, length, |commands, answer| {
-        physics_2d::run(id, commands, answer)
-    })
+    change(
+        (commands, count),
+        (no_input(), 0),
+        (no_input(), 0),
+        (answer, length),
+        |commands, _, _, answer| physics_2d::run(id, commands, answer),
+    )
 }
 
 numbers!(LoomPhysicsBody);

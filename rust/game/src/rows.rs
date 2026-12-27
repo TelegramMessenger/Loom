@@ -1,4 +1,4 @@
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Rows {
     columns: u32,
     factor: u64,
@@ -7,6 +7,10 @@ pub(crate) struct Rows {
 impl Rows {
     pub(crate) fn new(columns: usize) -> Self {
         Self { columns: columns as u32, factor: (1u64 << 63).div_ceil(columns as u64) }
+    }
+
+    pub(crate) fn columns(self) -> usize {
+        self.columns as usize
     }
 
     #[inline(always)]

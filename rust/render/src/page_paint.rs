@@ -40,6 +40,7 @@ pub struct ImageRequest<'a> {
     pub inline_emoji: bool,
     pub original_colors: bool,
     pub asked: Option<[f64; 2]>,
+    pub optional: bool,
 }
 
 pub struct PagePaint<'a> {
@@ -172,6 +173,7 @@ impl<'a> PagePaint<'a> {
             inline_emoji: false,
             original_colors: self.text(last(props, 282))? == "original",
             asked: layout.asked_size(layer.element),
+            optional: false,
         })
     }
 

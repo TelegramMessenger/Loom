@@ -334,6 +334,7 @@ impl World {
         self.states.get(body as usize).map_or(0.0, SharedState::w)
     }
 
+    #[inline]
     pub fn is_awake(&self, body: i32) -> bool {
         self.states.get(body as usize).is_some_and(|s| s.flags() & AWAKE != 0)
     }
