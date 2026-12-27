@@ -3,6 +3,49 @@ use super::{
     field::FieldError,
 };
 
+use super::Point;
+use crate::model::Frame;
+
+#[derive(Clone, Copy, Debug)]
+pub struct CodeCells {
+    count: u8,
+    origin: Point,
+}
+
+impl CodeCells {
+    const SIDE: f64 = 40.;
+    const GAP: f64 = 8.;
+    const INSET: f64 = 10.;
+
+    pub fn new(frame: Frame, count: u8) -> Self {
+        let width = f64::from(count) * Self::SIDE
+            + f64::from(count.saturating_sub(1)) * Self::GAP
+            + 2. * Self::INSET;
+        Self {
+            count,
+            origin: Point {
+                x: frame.x + ((frame.width - width) / 2.).round() + Self::INSET,
+                y: frame.y + ((frame.height - Self::SIDE) / 2.).round(),
+            },
+        }
+    }
+
+    pub fn frames(self) -> impl Iterator<Item = Frame> {
+        (0..self.count).map(move |i| Frame {
+            x: self.origin.x + f64::from(i) * (Self::SIDE + Self::GAP),
+            y: self.origin.y,
+            width: Self::SIDE,
+            height: Self::SIDE,
+        })
+    }
+
+    pub fn index(self, point: Point) -> Option<usize> {
+        self.frames().position(|f| {
+            (f.x..f.x + f.width).contains(&point.x) && (f.y..f.y + f.height).contains(&point.y)
+        })
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct CodeEntry {
     digits: Vec<Option<u8>>,
@@ -137,6 +180,33 @@ mod tests {
     use super::*;
     use crate::controls::{characters::AsciiCharacters, field::Grapheme};
     use std::borrow::Cow;
+
+    #[test]
+    fn code_cells_center_the_whole_row_and_exclude_gaps() {
+        let frame = |x, y, width, height| Frame {
+            x,
+            y,
+            width,
+            height,
+        };
+        let cells = CodeCells::new(frame(0., 0., 300., 61.), 5);
+        assert_eq!(cells.frames().next(), Some(frame(34., 11., 40., 40.)));
+        assert_eq!(cells.frames().last(), Some(frame(226., 11., 40., 40.)));
+        let single = frame(0., 0., 60., 40.);
+        assert_eq!(
+            CodeCells::new(single, 1).frames().next(),
+            Some(frame(10., 0., 40., 40.))
+        );
+        let hit = |x, y| cells.index(Point { x, y });
+        assert_eq!(hit(34., 11.), Some(0));
+        assert_eq!(hit(74., 11.), None);
+        assert_eq!(hit(265., 50.), Some(4));
+        assert_eq!(hit(34., 51.), None);
+        assert_eq!(
+            CodeCells::new(single, 0).index(Point { x: 30., y: 20. }),
+            None
+        );
+    }
 
     fn entry(code: &str, focus: Option<usize>) -> CodeEntry {
         let mut entry = CodeEntry::default();

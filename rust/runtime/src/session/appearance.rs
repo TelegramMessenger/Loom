@@ -97,15 +97,24 @@ impl Session<'_> {
         host: &mut impl TextHost,
         viewport: Size,
     ) -> Result<()> {
+        self.project(|session| session.publish_view_size(viewport))?;
+        self.arrange(layout, host, viewport)
+    }
+
+    pub fn arrange(
+        &mut self,
+        layout: &mut PageLayout,
+        host: &mut impl TextHost,
+        proposal: Size,
+    ) -> Result<()> {
         self.project(|session| {
-            session.publish_view_size(viewport)?;
-            layout.show(session, host, viewport)?;
+            layout.show(session, host, proposal)?;
             if session.has_appearance {
                 for _ in 0..4 {
                     if !session.run_appearance_handlers(layout)? {
                         break;
                     }
-                    layout.show(session, host, viewport)?;
+                    layout.show(session, host, proposal)?;
                 }
             }
             Ok(())

@@ -5,7 +5,7 @@ import struct
 import tempfile
 import unittest
 
-from picture_requests import requests
+from picture_requests import frame_requests, requests
 
 
 class PictureRequestsTests(unittest.TestCase):
@@ -13,6 +13,13 @@ class PictureRequestsTests(unittest.TestCase):
         rect = b",".join(b"d" + struct.pack(">d", n).hex().encode() for n in (0, 0, width, height))
         return (b"0\t" + path + b"\tdisplay.2\t[saW1hZ2U=,[" + rect + b"],n]\n" +
                 b"0\t" + path + b"\tpaint.image\ts" + base64.b64encode(name.encode()) + b"\n")
+
+    def test_text_supplies_the_picture_only_when_image_is_empty(self):
+        text = b"0\t@1\tpaint.text\ts" + base64.b64encode(b"fallback") + b"\n"
+        for name in ("", "explicit"):
+            image = self.image(b"@1", name, 12, 14)
+            for frame in (text + image, image + text):
+                self.assertEqual(list(frame_requests(frame)), [(name or "fallback", 12, 14)])
 
     def test_preserves_sizes_and_scales_by_instance_across_steps(self):
         with tempfile.TemporaryDirectory() as temp:

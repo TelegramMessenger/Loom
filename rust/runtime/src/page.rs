@@ -70,6 +70,7 @@ pub enum AccessAction {
 
 pub struct Snapshot<'s, 'doc> {
     pub session_id: u64,
+    pub seconds: f64,
     pub moves_on: bool,
     pub pager_turns: &'s [Turn],
     pub resources: u64,
@@ -216,6 +217,7 @@ impl<'doc> Page<'doc> {
         }
         Ok(Snapshot {
             session_id: self.session_id,
+            seconds: self.surface.now,
             moves_on: self.layout.is_moving() || self.layout.has_entrances() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,

@@ -1,0 +1,626 @@
+0-20|https://telegram.org
+4-36|see http://example.com/a/b?c=d&e=f#g now
+0-32|http://example.com/a/b?c=d&e=f#g
+0-24|HTTPS://Example.Com/Path
+0-29|ftp://files.example.com/a.zip
+0-33|tg://resolve?domain=durov&start=1
+0-23|http://localhost:8080/x
+0-13 14-27|https://a.com https://b.com
+0-13|https://a.com
+0-13|https://b.com
+6-30|смотриhttps://example.com/путь
+0-24|https://example.com/путь
+0-25|https://example.com/文档/👍
+0-15|https://例え.jp/a
+|https://
+|https:// example
+0-12|telegram.org
+5-15|open t.me/durov please
+0-10|t.me/durov
+0-11 16-27|EXAMPLE.COM and Example.com
+0-11|EXAMPLE.COM
+0-11|Example.com
+0-18|example.com:8080/x
+0-11|example.com:soon
+0-11|example.com
+0-20|my_files.example.com
+0-18|пример.рф/страница
+0-9|例え.jp/ページ
+0-6|日本語.jp
+0-10|𐓘𐓻𐓣.com
+2-13|詳見example.com
+2-12|詳見𐓘𐓻𐓣.com
+0-25|www.example.unknownzone/a
+0-14|my_example.com
+0-11|Example.Com
+7-18|wait...example.com
+0-11|example.com...
+|report.pdf README.md script.sh user.name
+|version 1.2.3 costs 4.50
+|the end.It was late, at 10.am
+1-12|-example.com
+|example-.com
+0-9|bücher.de
+0-10|bücher.de
+0-9|café.com
+0-5|が.jp
+1-12|̈example.com
+|example.̈com
+|cafe️.com
+|slack://bücher.de
+0-25|first.last+tag@bücher.de
+6-25|Go to https://example.com.
+0-19|https://example.com
+0-21 23-44|https://example.com/a, https://example.com/b!
+0-21|https://example.com/a
+0-21|https://example.com/b
+1-22|(https://example.com/a)
+5-51|(see https://en.wikipedia.org/wiki/Swift_(language))
+0-46|https://en.wikipedia.org/wiki/Swift_(language)
+1-12|[example.com]
+1-22|"https://example.com/a"
+1-14|«example.com/a»
+0-13|example.com/a
+1-22|<https://example.com/a>
+0-21|https://example.com/a…
+3-19|详见 example.com/docs，请查看
+0-16|example.com/docs
+1-22|‘https://example.com/a’
+0-24|https://example.com/page
+0-16|example.com/page
+|!).
+0-18|person@example.com
+|http://
+|FTP://
+|tg://
+|https://[
+0-18|https://[::1]/path
+0-13|https://例え.jp
+0-17|https://localhost
+10-29|https://؟ https://example.com
+|tc://?domain=Alice.ton
+|MyWallet.ToN
+|TG://?id=AbC
+|tC://?domain=Alice
+|before.ton
+|tc://?domain=Alice.ton&endpoint=localhost:8080
+|tG://?domain=Bob.ToN&v=2
+|after.ton
+|tc://?id=a)b
+|tc://?id=abc after.ton
+|tc://?id=abc
+|other.ton
+|www.
+|x.tonx
+|b[a-zA-Z0-9.-]+.(?i:ton)b
+|.ton
+|.ToN
+|.ton-
+|.tonx
+|send it to --wallet.ton
+|wallet.ton
+9-40|write to first.last+tag@mail.example.com.
+0-31|first.last+tag@mail.example.com
+0-23|mailto:john@example.com
+2-18|詳見john@example.com
+0-16|john@example.com
+0-15|john@𐓘𐓻𐓣.com
+0-19|john#tag@𐓘𐓻𐓣.com
+0-39|mailto:john%23tag@𐓘𐓻𐓣.com?subject=hi.
+0-39|mailto:john%23tag@𐓘𐓻𐓣.com?subject=hi
+0-16|John@Example.Com
+|john@example
+0-24|вася@example.unknownzone
+0-34|mailto:john@example.com?subject=hi.
+0-34|mailto:john@example.com?subject=hi
+|@example.com
+5-24|john@https://example.com
+0-16|josé@example.com
+0-17|josé@example.com
+0-17|éric@example.com
+0-16|सीता@example.com
+0-21|ậ.sales@example.com
+0-21|jet.li+é@example.com
+0-26|café.com+news@example.com
+0-41|mailto:josé%23tag@example.com?subject=hi
+|) @friend #news
+|@friend
+0-15|bob@example.com
+|mailto:ͅbob@example.com
+|mailto:josé#tag@example.com
+|slack://josé@example.com
+0-6|jet.li+e
+9-32|write to jet.li+news@example.com.
+0-23|jet.li+news@example.com
+0-30|example.com%tag&co@example.org
+2-25|詳見jet.li+news@example.com
+0-11 12-35|example.com,jet.li+news@example.com
+0-11|example.com+soon
+0-11|example.com+john@example
+0-28|example.com#john@example.org
+0-20|john#tag@example.com
+0-40|mailto:john%23tag@example.com?subject=hi.
+0-40|mailto:john%23tag@example.com?subject=hi
+0-26|mailto:%23john@example.com
+|mailto:john#tag@example.com?subject=hi.test
+32-56|MAILTO:john.com#tag@example.com https://example.com/#tag
+0-24|https://example.com/#tag
+|mailto:#tag@example.com
+0-12|قسم١بريد.com
+0-10|مثال١٢.com
+0-18|नमस्ते२घर.com/docs
+0-5|例２.jp
+0-12|abc𝟙def.com
+0-9|bar٢́.com
+0-15|user@مثال١٢.com
+0-32|mailto:user@مثال١٢.com?subject=x
+0-19|foo२bar@example.com
+0-23|jet.li+२tag@example.org
+0-26|mailto:foo२bar@example.com
+0-11|example.com:80١
+0-11|example.com:١٢
+|http١://example.com
+|slack://مثال١٢.com
+3-14|詳見١example.com
+|١.٢.٣
+|example.com١
+0-7|bar.com
+0-15|bar@example.com
+0-40|mailto:alice@example.com,bob@example.org
+0-56|mailto:alice@example.com,bob@example.org?subject=One,Two
+0-81|MAILTO:a@x.com,b+news@y.org,josé%23tag@z.net?cc=c@x.com,d@y.org&subject=Hi%20all
+0-58|mailto:a@x.com,b@y.org?body=See(https%3A%2F%2Fexample.com)
+0-14|mailto:a@x.com
+1-8|,b@y.org
+0-7 8-15|a@x.com,b@y.org
+0-7|a@x.com
+0-7|b@y.org
+2-9|, b@y.org
+2-9|,,b@y.org
+1-12|,b#tag@y.org
+0-11|b#tag@y.org
+1-15|,mailto:b@y.org
+0-14|mailto:b@y.org
+1-14|,https://z.net
+0-13|https://z.net
+|slack://a@x.com,b@y.org
+1-14|[https://z.net]
+1-14|(https://z.net)
+1-14|{https://z.net}
+1-14|,HTTPS://z.net
+0-13|HTTPS://z.net
+0-35|https://x.com/?next=a,https://y.org
+|mailto:
+0-7|a@x.com,
+0-7|b@y.org?subject=Hi
+8-24|xmailto:john@example.com
+10-26|notmailto:john@example.com
+8-24|1mailto:john@example.com
+1-24|(mailto:john@example.com)
+|mailto:john#tag@example.com
+0-19|https://example.org
+|slack://open?x&example.com
+|mongodb://a.com:27017,b.com:27017/db
+|javascript://example.com
+12-33 36-47|👍🏽 привет https://example.com/a и example.org
+0-11|example.org
+0-21|https://example.org/b
+0-21|https://example.net/c
+6-29 57-83|Check https://t.me/alice/#tag and @bob #swift /start and https://example.com/@carol
+|@bob
+0-26|https://example.com/@carol
+0-23|https://t.me/alice/#tag
+|😊 #𠮷野家 #東京𠮷! /𠮷 #café😄 @alice𠮷
+|@alice
+6-27 34-50|Site: https://example.com/a, mail john@example.com!
+|Site: 
+|Wallet: tc://?domain=Alice
+|tc://?domain=Alice
+6-24|Wiki: http://localhost/x
+0-18|http://localhost/x
+3-16|:) tg://settings
+0-13|tg://settings
+26-44|From: Anna, re: the wiki: http://localhost/x
+7-20|cc:a/b tg://settings
+|Wiki: a/b, note: c//d
+6-31|Open: tg://resolve?domain=durov
+|Open: 
+0-25|tg://resolve?domain=durov
+4-30|see https://telegram.org/a?b=c
+|one. Two, e.g. this
+|@durov #tag
+0-4|a.to
+|a. ton
+0-12|tg://resolve
+|tg:/?a
+|://
+|.to
+0-9|https://a(
+0-9|https://a)
+0-6|a.com/
+|@a.com
+0-5|a.com+
+0-5|a.com+@
+|see site.RU now
+|see site.Google now
+|see site.internationalcom now
+28-59 63-70 78-90|👨‍👩‍👧 é #тег😀 @name, 𝒳 https://example.com/путь/😀?q=1 é site.рф /go 中文 a.b@mail.org 
+|.split(separator: 
+29-48|(slack://open?x=example.com)(https://example.org)
+39-58|[mongodb://a.com:27017,b.com:27017/db][https://example.org]
+62-81|{javascript://example.com/path(https://embedded.example.org)}{https://example.org}
+11-22|(https://)(example.org)
+|slack://open?redirect=https://embedded.example.org
+|javascript://example.com(path)
+0-11|a.com:12345
+0-5|a.com:123456
+0-7|a.com:1
+0-5|a.com:
+0-5|a.com:80a
+|www.unknown
+0-13|www.a.unknown
+0-7|WWW.a.b
+|ww.a.unknown
+|wwww.a.b
+0-5|a.com׃
+0-14|https://a.com/׃
+0-15|https://a.com/x׃ b
+|a.b@c
+0-6|_a@b.c
+1-6|%a@b.c
+0-13|mailto:%a@b.c
+0-18|mailto:a@b.c,d@e.f,g
+0-15 16-29|mailto:a@b.c?x=(https://d.com
+0-14 15-28|mailto:a@b.c?x,https://d.com
+8-13|xmailto:a@b.c
+8-13|1mailto:a@b.c
+|https://(a.com
+0-10|https://[a
+|https://-a
+|a..com
+8-13|a...com b.com
+1-6|.a.com.
+1-6|-a.com-
+|a-.com
+0-5|a.com-
+0-4|a.рф
+|a.РФ
+0-5|a.COM
+|a.De
+1-6|(a.com)
+1-6|(a.com
+0-5|a.com)
+0-18|https://a.com/(b)c)
+0-18|https://a.com/(b[c)d]
+0-17|https://a.com/{x}
+0-7|a.com/a…
+0-7|a.com/a’
+0-7|a.com#x
+0-7|a.com?x
+0-8|a#b@c.de
+0-8|a+b@c.de
+1-7|.a@b.de
+|a.@b.de
+0-6|a@b.de.
+2-8|a@b@c.de
+0-16|пример.рф:8080/я
+2-7|中文a.com
+1-7|a中文.com
+0-5|例え.jp
+0-6|á.com
+1-6|́a.com
+|a.coḿ
+0-6|𐓘.com
+1-7|a𐓘.com
+0-7|a_b.com
+0-8|a.b_c.de
+0-8|http://a
+0-8|HTTP://a
+|hhttp://a
+|1http://a
+0-7|ftp://a
+0-6|tg://a
+|tgs://a
+3-8|://a.com
+10-14|a://b.com c.de
+8-13|x://b/c)d.com
+10-15|}".]@<0#x,b1.de
+10-16|"ไทย…שלום…ไทย.de{.рф׃
+2-7|がa.com;
+17-30|👍🏽0.मराठी0मराठीhttps://…(.zz
+0-20|https://https://x://…
+6-14|<b1[٣ b1.de.de
+10-29|b1www..рф@https://मराठी/.com_!
+1-12|…tg://mailto:
+8-14|).com_( tg://0…
+2-20|’’ftp://שלום.comשלום"!x://
+0-9|0ü.de.com
+0-24|ftp://www.が׃(example٣日本’
+12-18|ü,٣が(👍🏽!@tg://́
+6-18|.com[#xexample.org
+4-17|www.tg://https://);%20+«tg://
+8-29|<(<.org+tg://http://.deftp://
+3-20|́;]ftp://www.👍🏽が_
+2-15|{;ftp://http://
+0-17|tg://ftp://пример(
+6-14|;«!b1:8080.org
+5-9|.׃?q=1.рф[…ไทยexample
+1-19 23-30|.https://x://mailto:«(.org.com
+0-6|٣日本.рф
+0-15|tg://٣http://が /{
+1-8|.org.com({𐓘👍🏽
+0-17|https://मराठी#x__
+6-20|שלום.)http://http://
+0-5|ß.com’exampleb1пример.mailto:example
+1-16| tg://́x://0@.рф
+0-5|𐓘.рф[;
+0-27|http://mailto:x://.https:// ’.org0
+2-15|𐓘ftp://www..рф 
+16-30|-/ไทยhttps://]׃<https://mailto:׃(
+1-11|[日本.org.org
+11-16|.́https://"𐓘.рф’[+
+13-33|:؟/path/path tg://http://.рфमराठी
+2-6|がß.рф
+4-15|٣が/path.zz.org)ไทย.@mailto:
+4-14|:@,:tg://́?q=1
+18-32|x://_が пример👍🏽tg://x://.orgß
+9-24|.ไทย.👍🏽https://пример@<üשלום
+0-21|ftp://؟www./path́שלום«-ü
+0-23|ftp://𐓘@mailto:0ftp://)#x𐓘
+0-15|http://https://,
+0-12|tg://が:.com).org.日本пример
+0-11|http://b1ßü’(
+14-23|.が.org.org0.-https://ß:…
+0-20|https://मराठीhttp://
+4-31|(.рфftp://examplehttp://a؟/path(
+5-12|.org}ไทย.org 
+14-30|{{.demailto:<.tg://tg://?q=1日本
+0-31|tg://𐓘が…aпримерhttps://;www.́
+7-19|.@. a/؟https://ไทย́’
+0-33|ß.de?q=1üไทย👍🏽ßftp://,.com:8080
+0-10|https://が<
+3-29|.рфhttp://https://日本example𐓘
+6-15|!)ไทยßhttp://日本)]
+0-27|ü.com?q=1/मराठी%20b1ß#x.%20
+11-33| (https://]ü.рф?q=1.org%20ไทย👍🏽
+6-12|मराठी,b1.org!примерmailto:/
+9-22|मराठी👍🏽tg://मराठी.de
+1-34|)tg://tg://׃׃.x://üftp://ßhttps://
+0-5|a.com<𐓘<
+1-7|.de.com
+24-33|٣.;example%20मराठी:8080’http://日本
+0-11|example.com𐓘;::«
+19-25|www..dea:8080:8080 b1.org
+16-21|[_/path{.com(,(…ü.com
+1-7|}ไทย.рф
+13-29|/]}"मराठीwww.tg://ühttp://www.}
+0-8|मराठी.рф日本 …’mailto::8080#x</path
+0-4|٣.de(.deが.org-ü
+0-15|tg://’?q=1मराठी( a/
+2-23|)<https://ftp://example«a
+1-10|,https://́ ́が
+16-35|मराठी:.comпримерhttps://b1example,٣!
+2-10|]/patha.de
+3-10|[ß(tg://؟@
+24-33|https://.de[exampleשלום"http://b1
+0-16|मराठीexample.org"<««
+25-29|+https://.com(<👍🏽/x://«ß.de
+5-21|www..zz.de/path日本x://
+25-35|.orgexamplemailto:www../:tg://[.com!
+15-33|.рф:8080_ «שלוםftp://ftp://@:.org
+8-23|日本 www."http://https:// ׃a٣
+0-30|ftp://שלום%20.́.рфmailto:मराठी
+9-24|שלום’@.(;ftp://a0.comwww.
+4-28|؟.рфtg://👍🏽मराठीпример.com
+13-19|!{https://-ü«が.com
+8-33|/ שלוםa(пример.org/path.рфпример/
+21-31|example%20@![,मराठी日本пример.com
+1-20|{ftp://׃/pathüb1.com
+0-4|ü.de«שלוםü
+0-5|ßü.рф]日本www.
+8-18|[ไทย,#x!मराठीb1.de
+1-9|/ftp://が
+2-24|"/https://www.mailto:.de
+13-18|.!ß"üüßमराठी#x.org
+0-12|http://が%20
+2-20|] ftp://日本пример.com
+4-13|b1@«ftp://ß(/}.рф-
+5-11|.рф׃.рф.org(a𐓘.com0
+11-21|؟日本example https://b1׃.
+5-19|मराठीhttps://ü/path
+1-8|:8080.de,
+5-25|׃👍🏽tg://ไทย.com׃x://a…ß
+1-6|+٣.org
+11-17|…%20ไทย׃𐓘%20.com,пример(
+0-17|http://tg://́@ไทย«ß’,👍🏽
+9-22|example𐓘http://’.com٣.
+1-35| ftp://؟שלום:8080www.http://www..рф«
+0-9|пример.de
+8-13|@exampleが.de,…
+1-7|.zz.org-{
+2-13|𐓘http://׃_’/)[मराठीü_
+3-9|.рф𐓘.org}́. 👍🏽.orghttps://
+10-16 18-23|.de+.com).zz.orgがü.com؟?q=1
+3-14|b1#xexample.рфが+मराठीпример
+5-13|@/ไทยtg://ไทย
+7-22|:80800"http://がftp://
+6-20|;a👍🏽https://׃が-’_
+8-18|𐓘]ßשלוםtg://tg://
+0-5|ß.com
+1-16|[https://http://!׃
+0-7|ftp://a
+0-18|https://が’x://ไทย
+2-16|’.tg://[https://
+0-7|tg://٣٣
+1-6|!日本.рф…
+6-16|примерhttp://[b1},[)ü
+1-6|.zz.рф’
+11-17|.@:8080!+@.日本.org👍🏽пример
+0-12|tg://שלום.de",ftp://;́[
+0-15|https://www..zz[
+9-17|(example/path.com𐓘٣]मराठी👍🏽
+14-20|@:8080mailto:%20.com 
+6-16|👍🏽«"tg://’.zz@׃
+12-38|.comütg:// ßftp://mailto:́/path…пример
+2-24|日本https://ß+tg://0(tg://
+5-12|};日本"ftp://a
+6-14|.org׃:8080.com(שלום/
+5-19|:;.рфhttps://0www.+}]mailto:?q=1
+12-20|׃{.,मराठी@..orgü.org
+1-29|}http://https://…{@;मराठी,ไทย
+7-14|"@मराठीtg://؟ü
+8-19|ไทย)%20-tg://a.zz#x}
+4-13|{b1؟https://٣
+7-19| שלוםがhttps://ß.zz
+1-8|:8080.рф«mailto:(пример’日本«
+1-23|٣http://0ไทยexample[+:@
+1-8|.org.com
+21-28|)#x?q=1.comhttps://].com.org
+0-16|http://मराठी׃üb1
+1-30|@tg://www.tg:///pathü𐓘!{:8080
+1-13|#xexample.com,
+2-11|ß,मराठी.com!mailto:मराठी@example
+1-18|«tg://примерftp:// mailto:https://׃/
+3-29|(がhttps://mailto:.zz+.рф-[üa
+2-10|: ftp://ü0{)http://@.
+2-9|-׃ftp://٣<www..рф#xtg://’
+1-29|’tg://👍🏽:8080?q=1.de𐓘….www.]
+0-7|tg://b1
+7-19|ß}}.рф_http://…٣.рф
+10-23|.org؟שלום׃http://؟@.com
+7-13|が.dea[tg://0
+10-20|.𐓘_#xไทย tg://שלוםa
+0-18|ftp://ftp://@मराठी ßftp://][𐓘
+5-10|}…׃@%20.рф…
+5-15|a👍🏽www.ไทย.рф
+6-16|…@b1’;ftp://שלום}exampleü
+0-11 13-28|https://aが<@ftp://ไทย:[?q=1
+7-45| примерhttp://mailto:ümailto:.de_http://𐓘www.
+0-22|http://がमराठी?q=1?q=1],.com".
+4-15|…?q=1пример.com
+6-14|;@#x,:80800.de<?q=1#xü
+1-6|%20.de𐓘ไทย:пример.zz:-
+6-19|मराठी{http://mailto: tg://;が؟́
+2-39|/ tg://http://٣/path%20примерhttps://[0
+0-5|が.de
+7-34|…}]%20@ftp://𐓘example׃example👍🏽
+2-16|.)ftp://https://
+2-15|.׃http://मराठी-
+8-30|< ]a٣ไทยtg://שלוםexamplemailto:
+4-11|؟.рфtg://日本
+0-36|ftp://examplex://http://ไทยmailto:__«0
+1-25|@tg://https://0ü𐓘www..рф;]
+20-28|,́/.zzhttp://ü)मराठीhttp://a
+1-8|}0𐓘.org;]mailto:’!{
+0-10|aпример.рф]{…«/path
+8-13 13-19|:8080@ß%20.рф日本.org}-_׃
+7-14|’𐓘👍🏽ftp://a
+5-20|👍🏽[ftp://が:[tg://’
+0-7|ไทย.org;"שלוםb1
+4-20|.(<,मराठीexample.orgが
+3-26|@0’tg://׃aпример[#x0ftp://
+1-7|.com.рф<https://@ 𐓘 日本
+16-24|-.’ www.a)?q=1!/path.com
+0-7|ftp://٣<日本ftp://(üb1が
+1-17|.ftp://שלום,ไทย日本:
+7-13|٣;؟].рф𐓘.org
+2-34|.@tg://http://.de;www..рфhttp://が
+14-19|.рфexample…:.%20.рф(.com_b1
+0-7 10-28|ftp://ü);%200मराठी.пример.рф
+1-6|-a.com日本
+0-8 9-16|http://ü)ftp://́«%20ß٣,ü
+4-9|日本𐓘日本.рф%20が)www.٣/path
+5-32|awww.tg://שלום@𐓘שלום_пример.com.
+12-23|}пример+👍🏽tg://0मराठी«..
+6-13|;日本/;[שלום.de
+0-8 12-31|שלום.org׃日本ühttps://пример?q=1ß
+4-16|www.ftp://’/path ׃..zzmailto:_が
+3-8 10-19|?q=1.org؟-ftp://が_«
+0-9 12-26|https://0«….org.deमराठी.рф
+6-30|?q=1!’ftp://x://𐓘.zzß…http://)
+16-22|";मराठीexample#x𐓘.com«;…
+4-9 21-38|-?q=1.org👍🏽-日本www.́https://👍🏽/path
+0-36|https://👍🏽https://a?q=1が.de.zz.рф
+0-8|tg://؟b1«x://#x
+1-6|%20.de%20www.٣.de@
+12-21|tg://@.zz…{)ftp://ไทย
+6-23|0%20{-ftp://example:+𐓘
+3-10|が"ftp://٣
+6-23|日本:<].http://؟.рфa:8080
+1-5| ü.deが0/path٣+/ <
+1-34|/http://exampleпример;𐓘mailto:が٣
+1-11|.de.org?q=1]))}
+0-23|tg://b1%20%20mailto:.рф ́примерไทยhttp://
+19-28|́].рфпример#x:8080;https://٣
+8-13|_exampleが.рф
+1-8|{ftp://́)٣日本a) @👍🏽
+1-21|́http://примерमराठीb1 -
+6-21|.zz#xßtg://x://’؟.org…
+5-19|.org,ftp://0_ไทย.zz…
+1-27|.org.de.deb1שלוםwww.שלום.рф«https://"
+12-28|b1tg://日本"[ http://𐓘/path日本
+1-12|(が.org.de#x}
+20-24|example{mailto:’{"日本ü.рф
+9-23| #x_👍🏽٣ftp://https://
+2-8|!.com.рф«+
+3-12 13-31|が_пример.рф…ftp://؟.déhttp://!
+2-14 20-28|".http://a.com«.org׃שלום.org
+4-12|{] :8080.com"пример
+16-28|मराठीमराठी.рф@@/ไทย.org/path׃
+6-27|!0שלוםftp://́.www..zźtg://
+20-33|:8080{؟?q=1मराठीwww.http://ftp://.
+13-18|ü:👍🏽www.?q=1.ไทยが@
+4-9| .de日本.de,́.com/path"#x
+16-28|:_@.%20"http://]http://मराठी
+12-21|मराठी..com..deü.de.de؟<
+0-27|http://…:8080http:///path𐓘
+0-6|が.com
+0-20|https://www./path.рф: ไทย
+4-12 13-24|@ß@’http://ü«tg://mailto:
+10-25|%20пример)ftp://mailto:-/ @׃!
+2-30|׃-मराठी_मराठी.org?q=1%20٣:8080
+0-9|https://ß{
+1-11|;tg://www./’<#x-
+0-5|日本.de!…؟-日本
+1-14|,tg://ftp://が
+1-13|;http://[awww.}..
+|׃.de
+|www.׃
+|!@,׃👍🏽
+|.рф%20a:8080!+ .zz
+|пример:8080
+|mailto:пример
+|ü.deमराठी{x://http://
+|.mailto:שלום(?q=1👍🏽https://-ü日本«
+|,日本aमराठीa-:मराठी#xtg://(
+|?q=1mailto:.«
+|.www.日本/שלום!
+|.com:).@…example@0
+|?q=1 #xß日本+.рфtg:// 
+|-𐓘_)пример׃0-@.zz
+|שלום]日本.zzwww..zzשלום؟
+|"- mailto:примерü(@👍🏽примерb1
+|www.tg://
+|́.de[a-שלום):👍🏽
+|’_x://
+|https://’<
+|-x://
+|ftp://«.ßがtg://
+|ü0)<0__tg://
+| @.ü𐓘x://
+|b1x://𐓘+.com.𐓘
+|x://ftp://]http://:8080«;x://
+|x://example<
+|«׃.comमराठी؟׃b1(ühttps://
+|+https://. ׃
+|0b1,www.<שלום
+|{.com׃mailto:tg://_👍🏽́ftp://
+|׃٣٣؟example/が:8080awww.
+|.org<0http://}www.[(_
+|/path«.( -[
+|https:///؟ftp://x:// 
+|x://https://tg://":日本ü:_ü«
+|пример[/(a…:8080;?q=10
+|👍🏽٣?q=1@a]
+|.zz]tg://).
+|٣-@が

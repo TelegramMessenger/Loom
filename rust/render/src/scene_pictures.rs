@@ -125,6 +125,7 @@ impl ScenePictures {
                     self.retained.len() - 1
                 });
                 let state = &mut self.retained[i];
+                state.document.driver.raster_size = Some([width, height]);
                 let drawn = state
                     .document
                     .frame(

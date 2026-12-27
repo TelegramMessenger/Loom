@@ -60,6 +60,30 @@ impl SearchField {
         }))
     }
 
+    pub fn clip(frame: Frame, rtl: bool, images: &[Picture]) -> Frame {
+        let [clear, _] = images else {
+            return frame;
+        };
+        let layout = Layout {
+            size: Point {
+                x: frame.width,
+                y: frame.height,
+            },
+            clear_size: Point {
+                x: clear.image.width,
+                y: clear.image.height,
+            },
+            left: true,
+            ..Default::default()
+        };
+        let area = layout.label_area(false, rtl).0;
+        Frame {
+            x: frame.x + area.x,
+            y: frame.y + area.y,
+            ..area
+        }
+    }
+
     pub fn requests(&self, request: &TextRequest<'_>) -> Vec<ImageRequest<'static>> {
         let make = |name: &'static str, side, tint| ImageRequest {
             identity: request.identity,
@@ -167,5 +191,53 @@ impl SearchField {
             self.frame.x + x,
             self.frame.y + (self.frame.height - size[1]) / 2.,
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_clip_reserves_the_measured_clear_icon_at_either_edge() {
+        let bounds = Frame {
+            x: 30.,
+            y: 23.,
+            width: 190.,
+            height: 30.,
+        };
+        let picture = |side| Picture {
+            handle: 1,
+            time: 0.,
+            shape: Default::default(),
+            image: Frame {
+                width: side,
+                height: side,
+                ..Default::default()
+            },
+            tint: None,
+            opacity: 1.,
+            grows: 0.,
+        };
+        let icons = [picture(13.), picture(12.)];
+        assert_eq!(SearchField::clip(bounds, false, &icons[..1]), bounds);
+        let left = SearchField::clip(bounds, false, &icons);
+        let right = SearchField::clip(bounds, true, &icons);
+        assert_eq!(
+            left,
+            Frame {
+                x: 68.,
+                width: 119.,
+                ..bounds
+            }
+        );
+        assert_eq!(
+            right,
+            Frame {
+                x: 63.,
+                width: 119.,
+                ..bounds
+            }
+        );
     }
 }

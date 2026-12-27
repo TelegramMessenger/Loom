@@ -285,7 +285,7 @@ fn repeated_flat_draws_invalidate_on_filters_errors_and_changes() {
 fn material_colors_follow_coverage_and_can_only_resolve_the_requested_band() {
     let mut renderer = Renderer::default();
     let mut near = square(0.25, 0xff00_ff00);
-    near.surface.shader = Some(7..9);
+    near.surface.shader_range = Some(7..9);
     let far = square(0.75, 0xff00_00ff);
     let mut scene = Scene { instances: vec![far, near], ..Default::default() };
     let prepared = renderer.materials(scene.clone(), 17, 19).unwrap();
@@ -303,7 +303,7 @@ fn material_colors_follow_coverage_and_can_only_resolve_the_requested_band() {
     assert!(pixels.as_chunks::<4>().0.iter().all(|&c| c == [0xcc, 0xbb, 0xaa, 0xff]));
     assert!(prepared.resolve(0, 1, &colors, &mut pixels).is_err());
     drop(prepared);
-    scene.instances[1].surface.shader = Some(7..8);
+    scene.instances[1].surface.shader_range = Some(7..8);
     assert!(renderer.materials(scene, 17, 19).is_err());
 }
 

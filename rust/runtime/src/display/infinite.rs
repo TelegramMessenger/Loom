@@ -49,10 +49,16 @@ impl Ring {
             return;
         }
         let data = arc_path(bounds, radius, start, end);
-        let path = pen.store_path(data);
-        pen.put(Step::Path {
+        pen.round_stroke(bounds, data, width, color);
+    }
+}
+
+impl Pen<'_> {
+    pub(super) fn round_stroke(&mut self, frame: Frame, data: String, width: f64, color: Rgba) {
+        let path = self.store_path(data);
+        self.put(Step::Path {
             path,
-            frame: bounds,
+            frame,
             fits: false,
             fill: None,
             even_odd: false,

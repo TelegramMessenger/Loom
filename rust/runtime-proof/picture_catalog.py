@@ -1,6 +1,7 @@
 """Freeze shared and page-specific host images for the two pixel recorders."""
 
 import argparse
+import filecmp
 from collections import defaultdict
 import json
 import os
@@ -60,9 +61,13 @@ def prepare(root, shared, packets, rows):
                     raise ValueError("picture outside the packet directory")
                 pictures[scale, mode, key.hex()].add(path)
             for (scale, mode, key), paths in pictures.items():
-                if len(paths) != 1:
-                    raise ValueError(f"conflicting host images for bundle {bundle} at {scale}x, {mode}, {key}")
-                source, = paths
+                source, *alternatives = sorted(paths)
+                if source not in sources:
+                    validate(source)
+                for other in alternatives:
+                    validate(other)
+                    if not filecmp.cmp(source, other, shallow=False):
+                        raise ValueError(f"conflicting host images for bundle {bundle} at {scale}x, {mode}, {key}")
                 dest = staged / "bundles" / bundle / str(scale)
                 if not dest.exists():
                     for variant in ("day", "night"):
@@ -72,7 +77,6 @@ def prepare(root, shared, packets, rows):
                 if source in sources:
                     os.link(sources[source], image)
                 else:
-                    validate(source)
                     shutil.copyfile(source, image)
                     sources[source] = image
         staged.rename(root)

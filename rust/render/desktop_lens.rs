@@ -23,17 +23,22 @@ impl Painter<'_> {
         let Some((size, _)) = self.frame.display.surface() else {
             return false;
         };
-        let Some(shell) =
-            self.scene.commands[range]
-                .iter()
-                .find_map(|command| match command.step {
-                    Step::Fill { shell, .. } => Some(shell),
-                    _ => None,
-                })
+        let Some((bounds, radius, path)) = self.scene.commands[range.clone()]
+            .iter()
+            .enumerate()
+            .find_map(|(index, command)| match command.step {
+                Step::Fill { shell, .. } => Some((shell.frame, shell.radii[0], None)),
+                Step::Path { frame, path, .. } => Some((
+                    self.anchors.frame(range.start + index, frame),
+                    0.,
+                    Some(self.scene.paths.get(path as usize)?.as_ref()),
+                )),
+                _ => None,
+            })
         else {
             return false;
         };
-        let frame = canvas.t.bounds(shell.frame);
+        let frame = canvas.t.bounds(bounds);
         let viewport = Frame {
             width: size.width,
             height: size.height,
@@ -45,19 +50,20 @@ impl Painter<'_> {
         } else {
             self.scene.glass_tint(style)
         };
-        let Some(bytes) = loom_render::scene_lens::program(
+        let Some(bytes) = loom_render::scene_lens::program_with_path(
             style,
             tint,
             frame,
-            shell.radii[0] * canvas.t.magnitude(),
+            radius * canvas.t.magnitude(),
             viewport,
             scale,
             window::loom_host_active(),
             canvas.alpha,
+            path,
         ) else {
             return false;
         };
-        if style.clip {
+        if style.clip && path.is_none() {
             super::host::loom_clip_push(
                 frame.x as f32,
                 frame.y as f32,
@@ -66,7 +72,7 @@ impl Painter<'_> {
             );
         }
         let drawn = glass::loom_glass(bytes.as_slice().into());
-        if style.clip {
+        if style.clip && path.is_none() {
             super::host::loom_clip_pop();
         }
         drawn

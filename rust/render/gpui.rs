@@ -28,7 +28,7 @@ use loom_render::clip::RoundedRect;
 mod desktop_page;
 pub(crate) use desktop_page::DesktopPage;
 #[cfg(feature = "capture")]
-pub use desktop_page::NativePage;
+pub use desktop_page::{DesktopMeasurer, NativePage};
 
 #[path = "cut.rs"]
 mod cut;
@@ -133,14 +133,16 @@ impl Presenter {
         glass::set_window_effects(surface.effects);
         super::swap(&mut self.stage);
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
+        let mut batch = Batch::new(DisplayList::default(), surface.effects);
         let compiled = match list {
-            Input::Commands(commands) => Batch::new(commands, surface.effects).submit(),
-            Input::Composed(frame, commands) => {
-                let mut batch = Batch::new(commands, surface.effects);
-                batch.runtime = Some(frame);
+            Input::Commands(commands) | Input::Composed(_, commands) => {
+                batch.list = commands;
+                if let Input::Composed(frame, _) = list {
+                    batch.runtime = Some(frame);
+                }
                 batch.submit()
             }
-            Input::Runtime(frame) => runtime_batch::submit(frame, surface.effects, solid_clip),
+            Input::Runtime(frame) => runtime_batch::submit(frame, &mut batch, solid_clip),
         };
         let committed = compiled.map(|()| {
             let next = super::end();
@@ -242,6 +244,7 @@ struct Batch<'a> {
     effects: bool,
     remaining: usize,
     hosted_depth: usize,
+    labels: Vec<resources::ShapedText>,
     clips: [RoundedRect; MAX_GROUP_DEPTH],
     depth: usize,
 }
@@ -254,12 +257,13 @@ impl<'a> Batch<'a> {
             effects,
             remaining: MAX_COMMANDS * 2,
             hosted_depth: 0,
+            labels: Vec::new(),
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
             depth: 0,
         }
     }
 
-    fn submit(mut self) -> Result<(), Error> {
+    fn submit(&mut self) -> Result<(), Error> {
         let commands = self.list.commands;
         if commands.len() >= 32
             && commands.iter().all(|cmd| {

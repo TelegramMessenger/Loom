@@ -1,3 +1,4 @@
+mod desktop;
 use crate::builtins::color::{Adjustment, Blend, Color};
 use std::collections::HashMap;
 

@@ -11,7 +11,7 @@ pub(crate) struct Picture {
     pub scene: raster::Scene,
     meshes: HashMap<Resource, Vec<raster::Instance>>,
     trust: Trust,
-    slots: Vec<usize>,
+    pub(crate) slots: Vec<usize>,
     textures: HashMap<String, raster::Texture>,
     bindings: Vec<Option<Resource>>,
     users: HashMap<Resource, Vec<usize>>,

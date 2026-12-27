@@ -166,7 +166,7 @@ impl Layout {
             .or_else(|| slots.len().checked_sub(1))
     }
 
-    fn selection(&self, offset: f64, position: f64) -> Option<Frame> {
+    pub(crate) fn selection(&self, offset: f64, position: f64) -> Option<Frame> {
         let last = self.count().checked_sub(1)?;
         let clamped = swift_min(swift_max(position, 0.), last as f64);
         let lower = clamped.floor() as usize;

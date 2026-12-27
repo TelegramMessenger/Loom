@@ -56,6 +56,9 @@ pub trait Bindings {
     fn text_spoilers(&self, _layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
         Ok(&[])
     }
+    fn text_quote(&self, _layer: &DisplayLayer) -> Result<Option<crate::page_text::QuoteBox>, Error> {
+        Ok(None)
+    }
     fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
         Ok(&[])
     }

@@ -19,7 +19,10 @@ impl Renderer {
         Self::area(&scene, width, height)?;
         if scene.view.ascii
             || scene.view.linear
-            || scene.instances.iter().any(|i| i.surface.shader.is_some() && i.surface.coverage != Coverage::Opaque)
+            || scene
+                .instances
+                .iter()
+                .any(|i| i.surface.shader_range.is_some() && i.surface.coverage != Coverage::Opaque)
         {
             return Err(Error::InvalidMesh);
         }
@@ -31,7 +34,7 @@ impl Renderer {
         }
         frame.animates_clouds = scene.view.clouds_moving && frame.light.clouds.is_some() && frame.receives_sun(&scene);
         let mut shaders = vec![0; frame.first_panel.min(frame.first_blend)];
-        let mut ranges: Vec<_> = frame.surfaces.iter().map(|s| s.shader.clone()).collect();
+        let mut ranges: Vec<_> = frame.surfaces.iter().map(|s| s.shader_range.clone()).collect();
         for (t, slot) in frame.triangles.iter().zip(&mut shaders) {
             if let Some(range) = &mut ranges[t.surface as usize] {
                 *slot = range.next().and_then(|id| id.checked_add(1)).ok_or(Error::InvalidMesh)?;

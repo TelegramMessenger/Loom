@@ -285,6 +285,7 @@ pub(crate) struct Frame {
     pub(super) flat_color: Option<u32>,
     discarded: usize,
     pub surfaces: Vec<Surface>,
+    pub samples: Vec<Option<crate::shader::Samples>>,
     pub bands: Vec<Vec<u32>>,
     references: usize,
     cache: GeometryCache,
@@ -386,6 +387,7 @@ impl Frame {
             && scene.instances.iter().all(|i| {
                 i.mesh.0.model.is_none()
                     && i.surface.shader.is_none()
+                    && i.surface.shader_range.is_none()
                     && i.surface.glyph.is_none()
                     && i.surface.coverage == Coverage::Opaque
                     && !i.mesh.indices().is_empty()
@@ -406,6 +408,7 @@ impl Frame {
             && scene.instances.iter().all(|i| {
                 let s = &i.surface;
                 s.kind <= 1
+                    && s.shader.is_none()
                     && s.glyph.is_none()
                     && s.coverage == Coverage::Opaque
                     && s.texture.is_none()
@@ -494,7 +497,7 @@ impl Frame {
             && view.light.clouds.is_none()
             && self.cards.cards.is_empty()
             && scene.instances.len() > 1
-            && scene.instances.iter().all(|i| i.mesh.0.model.is_some() && i.surface.shader.is_none());
+            && scene.instances.iter().all(|i| i.mesh.0.model.is_some() && i.surface.shader_range.is_none());
         self.vertices.clear();
         self.triangles.clear();
         self.surfaces.clear();
@@ -553,6 +556,7 @@ impl Frame {
                 }
             }
         }
+        self.prepare_shaders();
         self.first_panel = self.triangles.len();
         self.add_panels(scene)?;
         self.first_emission = self.triangles.len();

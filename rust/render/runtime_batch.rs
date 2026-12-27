@@ -7,11 +7,11 @@ use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectang
 
 pub(super) fn submit(
     frame: RuntimeFrame<'_>,
-    effects: bool,
+    batch: &mut Batch<'_>,
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
     if let Some(scene) = frame.display.drawing() {
-        return super::scene_batch::submit(frame, scene, effects);
+        return super::scene_batch::page(batch, frame, scene, Affine::IDENTITY, 1.);
     }
     let display = frame.display;
     if let Some(clip) = solid_clip {
@@ -26,9 +26,8 @@ pub(super) fn submit(
         );
         return Ok(());
     }
-    let mut batch = Batch::new(DisplayList::default(), effects);
     layers(
-        &mut batch,
+        batch,
         frame,
         super::TableRange {
             start: 0,
@@ -229,6 +228,32 @@ pub(super) fn draw(
                 color,
                 align,
             } => {
+                if let Some(quote) = resources.text_quote(layer)? {
+                    batch.spend(3)?;
+                    let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {
+                        quad(batch, Quad {
+                            shape: BoxShape { frame, radii, smooth: false },
+                            color: super::faded(ink, opacity),
+                            ..Default::default()
+                        })
+                    };
+                    let frame = quote.frame;
+                    backdrop(batch, frame, [3.; 4], quote.fill)?;
+                    if let Some(ink) = quote.header {
+                        let header = super::Frame { height: 22., ..frame };
+                        backdrop(batch, header, [3., 3., 0., 0.], ink)?;
+                    }
+                    let bar = super::Frame { width: 3., ..frame };
+                    if exact.is_some_and(|t| !t.straight()) {
+                        backdrop(batch, bar, [3., 0., 0., 3.], quote.color)?;
+                    } else {
+                        let [x, y, w, h] = placement(exact.map_or(bar, |t| t.bounds(bar)));
+                        host::loom_clip_push(x, y, w, h);
+                        let result = backdrop(batch, frame, [3.; 4], quote.color);
+                        host::loom_clip_pop();
+                        result?;
+                    }
+                }
                 let backgrounds = resources.text_backgrounds(layer)?;
                 batch.spend(backgrounds.len())?;
                 for &background in backgrounds {
@@ -240,14 +265,26 @@ pub(super) fn draw(
                 }
                 let lines = resources.text(layer, frame, color, align)?;
                 batch.spend(lines.len())?;
-                for mut line in lines.iter().copied() {
+                let images = resources.attachments(layer)?;
+                let clip = resources.layout().and_then(|layout| {
+                    loom_render::page_text::field_clip(layout, layer, frame, images)
+                });
+                if let Some(clip) = clip {
+                    let [x, y, width, height] = placement(exact.map_or(clip, |t| t.bounds(clip)));
+                    host::loom_clip_push(x, y, width, height);
+                }
+                let painted = lines.iter().copied().try_for_each(|mut line| {
                     if let Some(t) = exact {
                         line = line.transformed(t)?;
                     } else if !line.valid() {
                         return Err(Error::Geometry);
                     }
-                    batch.text(line, opacity)?;
+                    batch.text(line, opacity)
+                });
+                if clip.is_some() {
+                    host::loom_clip_pop();
                 }
+                painted?;
                 super::desktop_dust::paint(
                     batch,
                     input.display,
@@ -256,7 +293,6 @@ pub(super) fn draw(
                     color,
                     opacity,
                 )?;
-                let images = resources.attachments(layer)?;
                 batch.spend(images.len())?;
                 for mut image in images.iter().copied() {
                     if let Some(t) = exact {

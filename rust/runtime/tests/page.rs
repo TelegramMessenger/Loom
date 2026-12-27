@@ -522,3 +522,18 @@ fn testAFrameOfTheSameSizeKeepsAChangedState() {
     let frame = page.step(&[change], &[], surface, &mut host).unwrap();
     assert_eq!(frame.session.state(), &[Value::Int(500), Value::Int(200)]);
 }
+
+#[test]
+fn a_layout_proposal_preserves_viewport_state_until_a_window_shows_it() {
+    use loom_runtime::{binary::DecodeProfile, document::decode, layout::page::PageLayout, session::Session};
+    let bytes = view_size_document();
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let initial = session.state().to_vec();
+    let proposal = Size { width: 400., height: 300. };
+    let mut layout = PageLayout::default();
+    let mut host = Host::default();
+    session.arrange(&mut layout, &mut host, proposal).unwrap();
+    assert_eq!(session.state(), initial);
+    session.show(&mut layout, &mut host, proposal).unwrap();
+    assert_eq!(session.state(), &[Value::Int(400), Value::Int(300)]);
+}

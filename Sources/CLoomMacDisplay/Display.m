@@ -147,7 +147,6 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 }
             }
             if (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl) return true;
-            if (s->kind == LoomMacResourceText && s->args[2]) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             CALayer *content = display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
             if (!content && s->kind == LoomMacResourcePicture) {
@@ -196,12 +195,20 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 25;
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
     CGColorRef color = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:s->color[3]].CGColor;
     switch (s->kind) {
+        case 28:
+            layer.edgeAntialiasingMask = 0;
+            layer.backgroundColor = color;
+            layer.cornerRadius = s->radii[0];
+            if (@available(macOS 10.15, *)) {
+                layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
+            }
+            break;
         case 1: case 2: {
             CAShapeLayer *ink = (CAShapeLayer *)layer;
             CGPathRef path = shape(bounds,s->radii,s->kind == 2 ? s->args[0]/2 : 0);
@@ -222,6 +229,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         case 4: {
+            layer.backgroundColor = s->flags & 2 ? color : NULL;
             layer.masksToBounds = YES;
             if (s->radii[0]==s->radii[1] && s->radii[0]==s->radii[2] && s->radii[0]==s->radii[3]) {
                 layer.mask = nil;
@@ -276,6 +284,43 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (@available(macOS 10.14, *)) gradient.type = kCAGradientLayerConic;
             }
             clipSurface(layer,bounds,s);
+            break;
+        }
+        case 26: {
+            const double (*stages)[6] = (const double (*)[6])bytes;
+            NSMutableArray *filters = [NSMutableArray array];
+            CIVector *zero = [CIVector vectorWithX:0 Y:0 Z:0 W:0];
+            for (size_t i = 0; i < length / sizeof(*stages); ++i) {
+                const double *v = stages[i];
+                CIFilter *filter;
+                switch ((int)v[0]) {
+                    case 1:
+                        filter = [CIFilter filterWithName:v[1] < 0 ? @"CIMorphologyMinimum" : @"CIMorphologyMaximum"];
+                        [filter setValue:@(fabs(v[1])) forKey:kCIInputRadiusKey];
+                        break;
+                    case 2:
+                        filter = [CIFilter filterWithName:@"CIGaussianBlur"];
+                        [filter setValue:@(v[1]) forKey:kCIInputRadiusKey];
+                        break;
+                    case 3:
+                        filter = [CIFilter filterWithName:@"CIColorMatrix"];
+                        [filter setValue:zero forKey:@"inputRVector"];
+                        [filter setValue:zero forKey:@"inputGVector"];
+                        [filter setValue:zero forKey:@"inputBVector"];
+                        [filter setValue:[CIVector vectorWithX:0 Y:0 Z:0 W:v[1]] forKey:@"inputAVector"];
+                        [filter setValue:[CIVector vectorWithX:v[3] Y:v[4] Z:v[5] W:v[2]] forKey:@"inputBiasVector"];
+                        break;
+                    case 4: filter = [CIFilter filterWithName:@"CIColorClamp"]; break;
+                    default: return false;
+                }
+                if (filter) [filters addObject:filter];
+            }
+            layer.filters = filters;
+            break;
+        }
+        case 27: {
+            NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+            layer.compositingFilter = s->flags ? (id)[CIFilter filterWithName:name] : name;
             break;
         }
         case 24: {

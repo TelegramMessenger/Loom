@@ -12,7 +12,7 @@ import struct
 
 MAX_PACKET = 64 << 20
 IMAGE = re.compile(rb"^\d+\t([^\t]+)\tdisplay\.\d+\t\[(?:saW1hZ2U=|image),\[((?:d[0-9a-f]{16},){3}d[0-9a-f]{16})\]", re.M)
-NAME = re.compile(rb"^\d+\t([^\t]+)\tpaint\.image\ts([A-Za-z0-9+/=]+)$", re.M)
+NAME = re.compile(rb"^\d+\t([^\t]+)\tpaint\.(image|text)\ts([A-Za-z0-9+/=]+)$", re.M)
 
 
 def packet(stream):
@@ -29,7 +29,10 @@ def packet(stream):
 
 
 def frame_requests(frame):
-    names = {match[1]: match[2] for match in NAME.finditer(frame)}
+    names = {}
+    for path, field, value in NAME.findall(frame):
+        if field == b"image" or path not in names:
+            names[path] = value
     for match in IMAGE.finditer(frame):
         encoded = names.get(match[1])
         if not encoded:

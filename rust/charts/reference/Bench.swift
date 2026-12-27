@@ -54,7 +54,7 @@ func bench(_ arguments: [String]) {
         case "none":
             break
         case "data":
-            sum += make().series.reduce(0) { $0 + ($1.blockMaxs.last ?? 0) }
+            sum += make().series.reduce(0) { $0 + ($1.minMax(in: (points - 1) / 64 * 64..<points)?.max ?? 0) }
         case "pie":
             sum += ChartMath.pieSlices(data: data, visible: visible, range: lower...(lower + 0.5)).reduce(0) { $0 + $1.sum }
         case "tooltip":

@@ -167,6 +167,7 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(super) segments: Option<Box<super::SegmentTitles>>,
     pub(super) ring: Option<super::infinite::Ring>,
     pub(super) toggle: Option<super::toggle::Toggle>,
     pub(super) slider: Option<super::slider::Slider>,
@@ -903,6 +904,15 @@ impl Effects {
         }
         if let Some(shadow) = &mut found.shadow {
             shadow.follows_content |= found.path.is_some();
+        }
+        if kind == Kind::Segments {
+            found.segments = Some(Box::new(super::SegmentTitles::read(values, props)?));
+            if found.glass.is_none() && found.backdrop.is_none() {
+                let mut panel = glass(&Fields { values, record: Value::Null }, theme)?;
+                panel.radius = Some(999.);
+                panel.lens = true;
+                found.glass = Some(panel);
+            }
         }
         Ok((found != Self::default()).then_some(found))
     }

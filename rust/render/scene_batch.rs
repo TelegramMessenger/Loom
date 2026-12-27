@@ -1,3 +1,5 @@
+#[path = "segment_titles.rs"]
+mod segment_titles;
 use super::super as host;
 use super::{
     Batch, BoxShape, Command as Draw, DisplayList, Error, Frame, Gradient, GradientPicture, Path,
@@ -91,11 +93,6 @@ struct Trace {
     verbs: Vec<u8>,
     points: Vec<f32>,
     bounds: Frame,
-}
-
-pub(super) fn submit(frame: RuntimeFrame<'_>, scene: &Scene, effects: bool) -> Result<(), Error> {
-    let mut batch = Batch::new(DisplayList::default(), effects);
-    page(&mut batch, frame, scene, Affine::IDENTITY, 1.)
 }
 
 pub(super) fn page(
@@ -668,6 +665,15 @@ impl Painter<'_> {
         let last = last as usize;
         let body = first + 1..last;
         match effect {
+            Effect::Composite(frame) => {
+                let area = canvas.t.bounds(frame);
+                if area.width > 0. && area.height > 0. && grouped(batch, area, true).is_some() {
+                    self.walk(batch, body, canvas)?;
+                    if !host::loom_group_end(1, 1.) {
+                        return Err(Error::Effect);
+                    }
+                }
+            }
             Effect::Clip(shell) => {
                 clipped(batch, canvas, shape(shell), |batch| {
                     self.walk(batch, body, canvas)
@@ -1116,9 +1122,11 @@ impl Painter<'_> {
                         1.,
                     );
                 }
+                if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
                 match self.fields.get(command.instance) {
-                    Some(label) if kind == Kind::TextField => {
-                        self.content(batch, command.element, command.instance, &[label], canvas)
+                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField) => {
+                        let layer = self.layer(command.element, command.instance, frame);
+                        self.draw(batch, &layer, &[label], canvas)
                     }
                     _ => Ok(()),
                 }

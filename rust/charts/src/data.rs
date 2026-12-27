@@ -1,6 +1,6 @@
 use std::ops::Range;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use crate::number::{max, min};
 use crate::spread::{BLOCK, Block, Spread};
@@ -13,6 +13,11 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Debug)]
 pub struct Series {
     name: String,
+    samples: Arc<Samples>,
+}
+
+#[derive(Debug)]
+struct Samples {
     values: Vec<f64>,
     groups: Vec<OnceLock<Vec<Block>>>,
 }
@@ -20,7 +25,7 @@ pub struct Series {
 impl Series {
     pub fn new(name: impl Into<String>, values: Vec<f64>) -> Self {
         let groups = vec![OnceLock::new(); values.len().div_ceil(GROUP * BLOCK)];
-        Self { name: name.into(), values, groups }
+        Self { name: name.into(), samples: Arc::new(Samples { values, groups }) }
     }
 
     pub fn name(&self) -> &str {
@@ -28,15 +33,16 @@ impl Series {
     }
 
     pub fn values(&self) -> &[f64] {
-        &self.values
+        &self.samples.values
     }
 
     #[inline]
     pub(crate) fn block(&self, index: usize) -> Block {
         let group = index / GROUP;
-        let blocks = self.groups[group].get_or_init(|| {
+        let Samples { values, groups } = &*self.samples;
+        let blocks = groups[group].get_or_init(|| {
             let start = group * GROUP * BLOCK;
-            self.values[start..self.values.len().min(start + GROUP * BLOCK)].chunks(BLOCK).map(Block::new).collect()
+            values[start..values.len().min(start + GROUP * BLOCK)].chunks(BLOCK).map(Block::new).collect()
         });
         blocks[index % GROUP]
     }
@@ -53,7 +59,8 @@ impl Series {
     }
 
     pub fn min_max(&self, window: Range<usize>) -> Option<(f64, f64)> {
-        let end = window.end.min(self.values.len());
+        let values = self.values();
+        let end = window.end.min(values.len());
         let mut index = window.start;
         if index >= end {
             return None;
@@ -64,7 +71,7 @@ impl Series {
             spread.add(if next - index == BLOCK {
                 self.block(index / BLOCK).spread
             } else {
-                Spread::signed(&self.values[index..next])
+                Spread::signed(&values[index..next])
             });
             index = next;
         }

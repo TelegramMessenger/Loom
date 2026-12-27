@@ -421,6 +421,8 @@ public final class Images {
         return file.map { mediaFolder.appendingPathComponent($0) }
     }
 
+    @_spi(PixelProof) public var unboundMedia: ((String) -> Void)?
+    @_spi(PixelProof) public var supplementalMedia: ((String, CGSize) -> HostPicture?)?
     public var host: ((String, CGSize) -> HostPicture?)?
     private(set) var hostMode = "fill"
     var hostHandles: (String) -> Bool = { _ in false }
@@ -436,7 +438,7 @@ public final class Images {
     func hosted(_ name: String, _ size: CGSize, mode: String) -> HostPicture? {
         hostMode = Images.hostMode(mode)
         defer { hostMode = "fill" }
-        return host?(name, size)
+        return host?(name, size) ?? supplementalMedia?(name, size)
     }
 
     func pageImage(_ name: String, mode: String, size: CGSize, scale: Double, current: Ink, painter: Painter) -> LoomPageImage {

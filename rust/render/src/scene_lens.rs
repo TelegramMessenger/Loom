@@ -16,6 +16,22 @@ pub fn program(
     active: bool,
     opacity: f64,
 ) -> Option<Vec<u8>> {
+    program_with_path(
+        style, tint, frame, radius, viewport, scale, active, opacity, None,
+    )
+}
+
+pub fn program_with_path(
+    style: GlassStyle,
+    tint: Option<Rgba>,
+    frame: Frame,
+    radius: f64,
+    viewport: Frame,
+    scale: f64,
+    active: bool,
+    opacity: f64,
+    path: Option<&str>,
+) -> Option<Vec<u8>> {
     if !(0.0..=1.0).contains(&opacity)
         || !style.lens
         || frame.width < 1.
@@ -48,7 +64,14 @@ pub fn program(
         ..Recipe::default()
     };
     let rect = Rect::new(frame.x, frame.y, frame.width, frame.height);
-    let radius = radius.clamp(0., frame.width.min(frame.height) / 2.);
+    let path = match path {
+        Some(data) => Some(crate::path_lens::fit(data, rect)?),
+        None => None,
+    };
+    let (rect, radius) = match &path {
+        Some(fit) => (fit.bounds, 0.),
+        None => (rect, radius.clamp(0., frame.width.min(frame.height) / 2.)),
+    };
     let mut scene = recipe.scene(
         "panel",
         Size::new(viewport.width, viewport.height),
@@ -57,9 +80,20 @@ pub fn program(
         1.,
     );
     scene.render_options.target_gamma = 2.2;
+    if style.clip && path.is_some() {
+        use loom_glass::Number;
+        for key in [Number::ShadowOpacity, Number::RingShadowOpacity] {
+            if scene.inputs.numbers.get(key).is_some() {
+                scene.inputs.numbers.set(key, 0.);
+            }
+        }
+    }
     let plan = Plan::new(&scene, 8.)?;
     let mut builder = Builder::new(ProgramFrame::window(plan.root_pixels));
     let mut glass = Glass::new(plan);
+    if let Some(path) = path {
+        glass.shape = crate::path_lens::shape(path, &glass.plan, style.dark, scale)?;
+    }
     glass.opacity = (opacity < 1.).then_some(opacity);
     if !builder.glass(&glass, None) {
         return None;

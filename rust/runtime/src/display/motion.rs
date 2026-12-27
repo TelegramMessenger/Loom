@@ -246,7 +246,11 @@ impl MovingShadow {
     }
 }
 
+#[path = "path_motion.rs"]
+mod path_motion;
+
 pub(crate) struct Motion {
+    path: Option<Box<path_motion::Outline>>,
     paint: u32,
     pub lent: bool,
     shown: Option<Shown>,
@@ -288,6 +292,7 @@ impl Motion {
     pub fn new(shown: &Shown, traits: &Traits) -> Self {
         let Frame { x, y, width, height } = shown.frame;
         Self {
+            path: traits.path.as_ref().map(path_motion::Outline::new),
             paint: 0,
             lent: false,
             shown: None,
@@ -318,6 +323,7 @@ impl Motion {
             || self.border.runs()
             || self.edge.runs()
             || self.blur.runs()
+            || self.path.as_ref().is_some_and(|path| path.running())
             || self.trim.runs()
             || self.shadow.runs()
     }
@@ -416,6 +422,10 @@ impl Movers {
         self.size = size;
     }
 
+    pub fn shown_path(&self, e: u32) -> Option<&Arc<str>> {
+        self.motions.get(&e).filter(|m| m.paint == self.paint)?.path.as_ref()?.shown.as_ref()
+    }
+
     pub fn shown(&self, e: u32) -> Option<Shown> {
         self.motions.get(&e).filter(|motion| motion.paint == self.paint)?.shown
     }
@@ -444,6 +454,7 @@ impl Movers {
 }
 
 pub(crate) struct Traits {
+    path: Option<Arc<str>>,
     pub is_shape: bool,
     pub is_path: bool,
     pub is_svg: bool,
@@ -569,6 +580,7 @@ impl PageLayout {
         let line = effects.map(|effects| &effects.line);
         let has_dash = line.is_some_and(|line| !line.dash.is_empty());
         Traits {
+            path: effects.and_then(|effects| effects.path.clone()),
             is_shape: matches!(kind, Kind::Rect | Kind::Circle | Kind::Divider) || is_path,
             is_path,
             is_svg,
@@ -660,6 +672,12 @@ impl PageLayout {
                 keeps: motion.lent && !lands,
             };
             shown = motion.aim(model, &traits, &by, now);
+            if let Some(data) = traits.path.as_ref() {
+                let path = motion.path.get_or_insert_with(|| path_motion::Outline::new(data));
+                path.aim(data, !effects.original_size, shown.frame, by.dress, by.keeps, now);
+            } else {
+                motion.path = None;
+            }
         }
         let mut wake = motion.runs().then_some(FRAME);
         if stage.reduces_motion {

@@ -1095,7 +1095,7 @@ impl<'a> Session<'a> {
         match &self.hosts.environment {
             Some(env) => theme.with_palette(&env.palette),
             None => theme,
-        }
+        }.with_desktop_defaults()
     }
 
     pub fn trust(&self) -> Trust {

@@ -9,12 +9,28 @@ Build the Swift recorder target loom-runtime-record with LOOM_PORTABLE=1, LOOM_R
 
 Set LOOM_PROOF_LOCALE_HOST to the absolute path to a recorder implementing the locale command to replay platform formatter calls. The native renderer starts that command on demand. Use --timeout SECONDS to set the per-engine deadline at each scale for long scripts.
 
+Run `python3 -B rust/runtime-proof/theme_names.py CORPUS/results.jsonl` to list the icon and theme names in Swift's projected image properties across all recorded steps. This includes names assembled during interactions. Pass `--missing-from DIRECTORY` to list only names without files in both appearances. Give this list to the application's image exporter. A projected property may be clipped or hidden. The inventory alone cannot establish that an image is visible or that a page matches.
+
 Use --picture-catalog DIRECTORY or LOOM_PROOF_PICTURE_CATALOG to supply the same exported app theme bitmaps to both engines. The directory contains day and night variants. Freeze this catalog for the duration of the run and build both recorders with catalog support.
 
 The output path must be new. Each row identifies the source and bundle. Each backing scale has a result. A differing frame records its step and the first differing pixel with both RGBA values or the two dimensions. An unavailable capture records the error. Equality requires both independently launched engines to exit successfully after emitting the expected number of complete frames at both scales. Nonuniform frame counts distinguish a visible drawing from a uniform window. Unrecorded inputs are identified separately in the corpus manifest.
 
 The Swift recorder plays each script on LoomRenderer.Screen and paints it into the desktop host. Rust plays the prepared commands through the runtime-proof session, builds its own Display with the requested backing scale, and sends the display to the gpui presenter. Unbound drawing resources can prevent a Rust capture. The comparison measures the desktop capture path on the machine running both executables.
 
+Each page and scale runs in a fresh pair of processes. The runner sets LOOM_CAPTURE_RETAIN_RESOURCES=1 for both. In a gpui capture build this keeps image and text handles alive while a single screen is being replayed across headless windows. Rebuild the desktop library linked to the Swift recorder when this behavior changes.
+
 Each native frame is LPX1 followed by four little-endian u32 fields giving the zero-based checkpoint, backing scale, physical width and physical height. Exactly width × height × 4 tightly packed RGBA8 bytes follow in top-to-bottom order. The comparator checks every channel, including alpha. PNG metadata and compression do not participate.
 
 Run first_causes.py RESULTS.jsonl FIRST-CAUSES.tsv after a complete comparison. Each recorded page that failed to match contributes once, at the earliest observed failing checkpoint across the two backing scales. Named picture and hosted-slot errors retain their names in RESULTS.jsonl. Pixel differences include the topmost recorded Swift drawing operation whose bounding rectangle contains the sample, when available. This locates the difference in the reference projection. Overlapping operations, transforms and masks can affect which operation produced the final color.
+
+## Hosted media
+
+With a Telegram checkout, the runner supplies Resources/tgs to both captures. Set LOOM_PROOF_SLOT_ROOT to the equivalent directory for a standalone checkout. The generated layout scenarios use the desktop benchmark’s sticker and emoji frames. Both hosts use the recorded clock. An undecodable bundled animation fails the capture.
+
+The fixture host has no account, camera, web browser or attached child view. When the Swift painter exhausts its sources and the empty fixture host has no content, the recorder reports the unbound request. The Rust recorder independently reports its unresolved slots. With LOOM_PROOF_SLOT_AUDIT=1, each request precedes its LPX1 frame as SLT1, a little-endian u32 byte count and the UTF-8 source. The runner compares the multiset at every checkpoint before comparing every RGBA byte. An unmatched request, including a difference in multiplicity, fails capture. Matched empty requests are listed in unboundMedia for completed scales. They prove the fixture’s empty state only. Live content needs a separate run with the host attached.
+
+A visible match requires a nonuniform checkpoint at each backing scale. If a matching scale is uniform and the projection contains drawing operations, the runner repeats the complete pair of scripts over white. Both passes must agree. The additional streams identify themselves with LPXW and use the same frame format as LPX1. The white pass exposes black ink on the headless window's default black surface. The JSON keeps each scale's original result and its whiteHost comparison.
+
+To replay a group, append `--previous FULL.jsonl --cause 'hosted slot'` to the pixels.py invocation. Use an exact first-causes.tsv label and repeat --cause for a union. The previous results select source paths. Each replay uses the local bundles, projection and renderer binaries.
+
+Run `python3 -B rust/runtime-proof/pixel_content.py CORPUS/results.jsonl FULL.jsonl SWIFT_RECORDER OUTPUT` to exercise empty state inputs on uniform pages. OUTPUT must be a new directory. Use OUTPUT/drawing.jsonl for the next comparison. It keeps every manifest row and every original script. For eligible views without authored mocks it adds a scenario with concrete dimensions, text or visibility and records its projection. OUTPUT/content.json lists the supplied inputs. Logic modules with no top-level drawing still require a visible host.

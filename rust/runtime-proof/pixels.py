@@ -1,17 +1,22 @@
 import argparse
+import base64
+import functools
 import gzip
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
 import tempfile
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from first_causes import first_cause, page_name
+from first_causes import first_cause, page_name, visible
+from picture_catalog import catalog_for
 
 
 @contextmanager
@@ -57,8 +62,9 @@ def capture(command, timeout, env, source=None):
                 process.wait(timeout=0.1)
             except subprocess.TimeoutExpired:
                 raise exc
-            errors.seek(0)
-            detail = errors.read(1024).decode(errors="replace").strip()
+            length = errors.seek(0, os.SEEK_END)
+            errors.seek(max(0, length - 4096))
+            detail = errors.read(4096).decode(errors="replace").strip()
             if detail:
                 raise ValueError(f"{exc}: {detail}") from exc
             raise
@@ -79,13 +85,34 @@ def read(stream, count, side, step):
     return data
 
 
-def compare(left, right, steps, scale, sizes):
+def frame_header(stream, side, step):
+    absent = Counter()
+    total = 0
+    magic = read(stream, 4, side, step)
+    while magic == b"SLT1":
+        length, = struct.unpack("<I", read(stream, 4, side, step))
+        total += length + 8
+        if not 0 < length <= 4096 or total > 4 << 20:
+            raise ValueError(f"{side} slot manifest exceeds limit at step {step}")
+        absent[read(stream, length, side, step).decode()] += 1
+        magic = read(stream, 4, side, step)
+    return absent, struct.unpack("<4sIIII", magic + read(stream, 16, side, step))
+
+
+def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
     varied = 0
+    unbound = set()
     for step in range(steps):
         frames = []
         for side, stream in (("Swift", left), ("Rust", right)):
-            magic, index, factor, width, height = struct.unpack("<4sIIII", read(stream, 20, side, step))
-            if magic != b"LPX1" or index != step or factor != scale:
+            absent, (magic, index, factor, width, height) = frame_header(stream, side, step)
+            if side == "Swift":
+                expected = absent
+            elif expected != absent:
+                name = next(iter((expected - absent) or (absent - expected)))
+                raise ValueError(f"hosted slot {name} at step {step}: Swift unbound {expected[name]}, Rust unbound {absent[name]}")
+            unbound.update(absent)
+            if magic != signature or index != step or factor != scale:
                 raise ValueError(f"{side} frame header at step {step}")
             if not (0 < width <= 8192 and 0 < height <= 8192 and width * height <= 16777216):
                 raise ValueError(f"{side} dimensions at step {step}: {width}x{height}")
@@ -114,7 +141,37 @@ def compare(left, right, steps, scale, sizes):
         varied += not solid
     if left.read(1) or right.read(1):
         raise ValueError("extra pixel frames")
-    return dict(status="equal", steps=steps, nonuniformFrames=varied)
+    result = dict(status="equal", steps=steps, nonuniformFrames=varied)
+    if unbound:
+        result["unboundMedia"] = sorted(unbound)
+    return result
+
+
+@functools.lru_cache(maxsize=1)
+def animation_defaults(root):
+    policy = root / "packages/LocalAnimations/Sources/LocalAnimations/LocalAnimatedStickerPolicy.swift"
+    if not policy.is_file():
+        return ""
+    names = []
+    for options, playback in re.findall(r"case\s+([^:]+):\s*return\s+\.(\w+)", policy.read_text()):
+        if playback in ("once", "onceEnd"):
+            names.extend(re.findall(r"\.(\w+)", options))
+    return ",".join(names)
+
+
+def projected_ink(source):
+    containers = (b"spacer", b"vstack", b"hstack", b"zstack", b"group", b"conditional", b"forEach")
+    empty = {b"s" + base64.b64encode(name) for name in containers}
+    operation = re.compile(rb"\tdisplay\.\d+\t\[([^,\]]+)[,\]]")
+    with gzip.open(source, "rb") as stream:
+        while length := stream.read(4):
+            stream.seek(struct.unpack("<I", length)[0], 1)
+            size, = struct.unpack("<I", stream.read(4))
+            if size > 64 << 20:
+                return True
+            if any(op[1] not in empty for op in operation.finditer(stream.read(size))):
+                return True
+    return False
 
 
 def page(row, swift, rust, timeout, corpus):
@@ -129,31 +186,61 @@ def page(row, swift, rust, timeout, corpus):
             raise ValueError("invalid expected frame count")
     except (OSError, ValueError, KeyError) as exc:
         return dict(result, error=str(exc))
-    directory = corpus / "projection" / bundle.name
+    corpus = Path(row.get("corpus", corpus))
+    directory = Path(row.get("projection", corpus / "projection" / bundle.name))
     profile = corpus / "telegram/profile"
     env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
+    env["LOOM_PROOF_SLOT_AUDIT"] = "1"
     if profile.parent in Path(row["page"]).parents or "/Devkit/desktop/fixtures/" in row["page"]:
         env["LOOM_PROOF_PROFILE"] = str(profile)
-        env["LOOM_PROOF_STRINGS"] = str(directory.parent / "strings")
+        env["LOOM_PROOF_STRINGS"] = str(corpus / "projection/strings")
     if (directory / "clusters").is_file():
         env["LOOM_PROOF_CLUSTERS"] = str(directory / "clusters")
-    sizes = []
-    for scale in (1, 2):
+    assets = Path(__file__).resolve().parents[4] / "Resources/tgs"
+    if assets.is_dir():
+        env.setdefault("LOOM_PROOF_SLOT_ROOT", str(assets))
+        env.setdefault("LOOM_PROOF_SLOT_ONCE", animation_defaults(assets.parents[1]))
+    scenarios = Path(__file__).resolve().parents[2] / "Benchmarks/LoomLayoutBench/Scenes/Scenarios"
+    page_path = Path(row["page"])
+    if page_path.parent == corpus / "generated" and (scenarios / page_path.name).is_file():
+        env["LOOM_PROOF_BENCH_PICTURES"] = "1"
+    env.pop("LOOM_PROOF_WHITE_HOST", None)
+    source = directory / "steps.gz"
+
+    def replay(scale, sizes, environment):
+        if catalog := environment.get("LOOM_PROOF_PICTURE_CATALOG"):
+            folder = catalog_for(Path(catalog), bundle, scale)
+            environment = dict(environment, LOOM_PROOF_PICTURE_CATALOG=str(folder))
         try:
             with ExitStack() as stack:
-                source = directory / "steps.gz"
-                right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, env, source))
+                right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, environment, source))
                 if not right.peek(1):
                     raise ValueError("Rust emitted no frame")
-                left = stack.enter_context(capture([swift, "pixels", bundle, str(scale)], timeout, env))
-                outcome = compare(left, right, steps, scale, sizes)
+                left = stack.enter_context(capture([swift, "pixels", bundle, str(scale)], timeout, environment))
+                signature = b"LPXW" if "LOOM_PROOF_WHITE_HOST" in environment else b"LPX1"
+                outcome = compare(left, right, steps, scale, sizes, signature)
                 if outcome["status"] == "different":
                     raise Difference(outcome)
-            result[str(scale)] = outcome
+            return outcome
         except Difference as exc:
-            result[str(scale)] = exc.args[0]
+            return exc.args[0]
         except (OSError, EOFError, ValueError) as exc:
-            result[str(scale)] = dict(status="unavailable", error=str(exc))
+            return dict(status="unavailable", error=str(exc))
+
+    sizes = []
+    for scale in (1, 2):
+        result[str(scale)] = replay(scale, sizes, env)
+    if (all(result[s]["status"] == "equal" for s in ("1", "2"))
+            and any(not result[s]["nonuniformFrames"] for s in ("1", "2"))
+            and projected_ink(source)):
+        light_sizes = []
+        for scale in (1, 2):
+            original = result[str(scale)]
+            light = replay(scale, light_sizes, dict(env, LOOM_PROOF_WHITE_HOST="1"))
+            if light["status"] == "equal":
+                original["whiteHost"] = light
+            else:
+                result[str(scale)] = dict(light, host="white", original=original)
     statuses = {result[s]["status"] for s in ("1", "2")}
     result["status"] = "different" if "different" in statuses else "equal" if statuses == {"equal"} else "unavailable"
     return result
@@ -228,7 +315,7 @@ def main():
             counts[result["status"]] += 1
             if result.get("recorded") is False:
                 unrecorded += 1
-            elif result["status"] == "equal" and all(result[s]["nonuniformFrames"] for s in ("1", "2")):
+            elif result["status"] == "equal" and visible(result):
                 nonuniform += 1
     total = sum(counts.values()) - unrecorded
     print(f'{nonuniform}/{total} recorded pages equal at both scales with nonuniform drawing, '

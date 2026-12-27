@@ -478,3 +478,213 @@ fn testTapsNameTheNodeOrTheGround() {
     assert_eq!(scene.pointer_hit([35., 50.], true).unwrap().0, "left");
     assert_eq!(scene.pointer_hit([65., 50.], true).unwrap().0, "");
 }
+
+#[test]
+fn scene_uploads_packed_and_dynamic_meshes_and_rejects_invalid_indices() {
+    let document = compile(
+        r#"
+state x = 1
+Scene3D(shadows: false) {
+    Mesh(geometry: ["positions": [0,0,0, 1,0,0, 0,1,0]])
+    Mesh(geometry: ["positions": [0,0,0, x,0,0, 0,1,0], "indices": [0,1,2]])
+    Mesh(geometry: ["positions": [0,0,0, x,0,0, 0,1,0], "indices": [0,1,3]])
+}.frame(width: 64, height: 64)
+"#,
+    );
+    assert!(document.windows(11).any(|s| s == b"loom.mesh1:"));
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(frame.picture.instances.len(), 2);
+    for instance in &frame.picture.instances {
+        assert_eq!(instance.mesh.indices(), &[0, 1, 2]);
+        assert_eq!(instance.mesh.vertices()[0].normal, [0., 0., 1.]);
+    }
+}
+
+#[test]
+fn terrain_tiles_keep_their_indices_and_centered_grid() {
+    let document = compile(
+        r##"
+Scene3D(shadows: false) {
+    Terrain(size: [40,40], cell: 0.5, height: .noise(seed: 11, amplitude: 0.8, scale: 3, octaves: 3), colors: [[0,"#304756"],[0.5,"#486b67"],[0.8,"#849475"]])
+}.frame(width: 64, height: 64)
+"##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let mesh = &frame.picture.instances[0].mesh;
+    assert_eq!(mesh.indices().len(), 40 * 40 * 6);
+    let points = mesh.vertices();
+    assert!(
+        points
+            .iter()
+            .any(|p| p.position[0] == -10. && p.position[2] == -10.)
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| p.position[0] == 10. && p.position[2] == 10.)
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| p.position[1] != 0. && p.color != u32::MAX)
+    );
+}
+
+#[test]
+fn scene_particles_use_visible_world_positions_and_frustum_ranking() {
+    let document = compile(
+        r##"
+Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background: "#000000") {
+    Particles3D(count: 20000, area: 0.1, life: 60, size: 1).position([500,0,0])
+    Particles3D(count: 7).visible(false)
+    Particles3D(count: 1, area: 0.1, life: 60, size: 1, lit: false, color: "#ff0000", glyphs: "o").position([1,0,0])
+}.frame(width: 100, height: 100)
+"##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    for delta in [0., 0.02] {
+        let frame = scene
+            .frame_session(
+                &session,
+                1,
+                root,
+                delta,
+                [100.; 2],
+                &mut NoPhysics,
+                &mut Rest,
+            )
+            .unwrap();
+        let cards = &frame.picture.detail.particles;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].code, b'o');
+        assert!(!cards[0].lit);
+        assert!((cards[0].centre[0] - 1.).abs() < 0.1);
+        assert_eq!(cards[0].color[1..], [0., 0.]);
+    }
+}
+
+#[test]
+fn placed_sprite_shader_nodes_composite_in_order_in_each_depth_layer() {
+    let document = compile(
+        r##"
+        shader firstPaint """
+        LOOM_INSTANCE(firstPaint) { return half4(instance.args); }
+        """
+        shader secondPaint """
+        LOOM_INSTANCE(secondPaint) { return half4(half3(instance.args.rgb), half(instance.args.w)); }
+        """
+        shader paintPlace """
+        LOOM_PLACE(paintPlace) {
+            float4 at = u.args[0];
+            return float4x4(float4(u.size.x * at.x, u.size.y * at.y, u.size.y * at.z, at.w),
+                             u.args[1], float4(0), float4(1, 0, 0, 0));
+        }
+        """
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "clear", shadows: false) {
+            Sprites3D("firstPaint", [0.5, 0.5, 0.8, 0], [0.5, 0, 0, 0.5], instances: 1, place: "paintPlace", depth: .back)
+            Sprites3D("secondPaint", [0.5, 0.5, 0.8, 0], [0, 0, 0.5, 0.5], instances: 1, place: "paintPlace", depth: .back)
+            Mesh(.box).size([1, 1, 1]).material(.unlit).color("#00FF00")
+            Sprites3D("firstPaint", [0.5, 0.5, 0.16, 0.1], [0.5, 0, 0, 0.5], instances: 1, place: "paintPlace", depth: .front)
+            Sprites3D("secondPaint", [0.5, 0.5, 0.16, -0.1], [0, 0, 0.5, 0.5], instances: 1, place: "paintPlace", depth: .front)
+            Sprites3D("secondPaint", [-5, -5, 0.2, 0], [1, 1, 1, 1], instances: 1, place: "paintPlace", depth: .front)
+        }.frame(width: 100, height: 100)
+        "##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [100.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let mut renderer = loom_raster_3d::Renderer::default();
+    let pixels = renderer.draw(frame.picture, 100, 100).unwrap().pixels;
+    let pixel = |x: usize, y: usize| {
+        let i = (y * 100 + x) * 4;
+        &pixels[i..i + 4]
+    };
+    assert_eq!(pixel(15, 50), [64, 0, 128, 191]);
+    assert_eq!(pixel(39, 50), [0, 255, 0, 255]);
+    assert_eq!(pixel(50, 50), [64, 64, 128, 255]);
+    assert_eq!(pixel(2, 2), [0, 0, 0, 0]);
+}
+
+#[test]
+fn material_fragments_share_code_but_keep_their_own_arguments() {
+    let document = compile(
+        r##"
+shader painted """
+LOOM_MATERIAL(painted) {
+    return half4(u.args[0].x, 0.25, 0, 1);
+}
+"""
+Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background: "clear", shadows: false) {
+    Mesh(.box).position([-1,0,0]).material(.shader("painted", args: [0.75]))
+    Mesh(.box).position([1,0,0]).material(.shader("painted", args: [0.5]))
+}.frame(width: 64, height: 64)
+"##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let mut renderer = loom_raster_3d::Renderer::default();
+    let pixels = renderer.draw(frame.picture, 64, 64).unwrap().pixels;
+    let left = (32 * 64 + 16) * 4;
+    let right = (32 * 64 + 48) * 4;
+    assert_eq!(&pixels[left..left + 4], [191, 64, 0, 255]);
+    assert_eq!(&pixels[right..right + 4], [128, 64, 0, 255]);
+}

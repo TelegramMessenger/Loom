@@ -2,19 +2,46 @@ use super::{Error, TableRange, desktop_highlights::Shape, resources};
 use loom_render::page_text::TextRequest;
 use loom_render::text::{Value, for_each_run};
 
-pub(super) fn weight(name: &str) -> Option<f32> {
-    Some(match name {
-        "ultraLight" | "ultralight" => 100.,
-        "thin" => 200.,
-        "light" => 300.,
-        "regular" => 400.,
-        "medium" => 500.,
-        "semibold" => 600.,
-        "bold" => 700.,
-        "heavy" => 800.,
-        "black" => 900.,
-        _ => return None,
-    })
+pub(super) use loom_render::page_font::weight;
+
+pub(super) fn feature_flags(request: &TextRequest<'_>) -> Result<u32, Error> {
+    let Some(features) = request.font.features else {
+        return Ok(0);
+    };
+    let mut tags = Vec::new();
+    let mut add = |tag| {
+        if tags.len() < 64 && !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    };
+    let valid = |tag: &&str| tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_alphanumeric());
+    let values = request.values;
+    match features {
+        Value::String(id) => {
+            for tag in values
+                .string(id)
+                .map_err(|_| Error::Index)?
+                .split(',')
+                .map(str::trim)
+                .filter(valid)
+            {
+                add(tag);
+            }
+        }
+        Value::List(range) => {
+            for &value in values.list(range).map_err(|_| Error::Index)? {
+                let tag = named(value, values)?;
+                if valid(&tag) {
+                    add(tag);
+                }
+            }
+        }
+        _ => {}
+    }
+    if tags.is_empty() {
+        return Ok(0);
+    }
+    Ok(crate::desktop::text::batch::feature_set(&tags) << 16)
 }
 
 pub(super) fn style(name: &str) -> Option<(f32, f32)> {
@@ -62,6 +89,7 @@ pub(super) fn spans<'a>(
     inline: &mut Vec<Inline>,
     highlights: &mut Vec<super::desktop_highlights::Highlight>,
     spoilers: &mut Vec<TableRange>,
+    quote: &mut Option<super::desktop_quotes::Quote<'a>>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
     let values = request.span_values;
@@ -80,6 +108,7 @@ pub(super) fn spans<'a>(
         .filter(|x| x.is_finite())
         .unwrap_or(0.)
         .clamp(-100., 100.) as f32;
+    let mut quoted = 0u32;
     let mut append = |range: TableRange, attrs| {
         let mut face = base;
         let mut kern = base_kern;
@@ -136,7 +165,25 @@ pub(super) fn spans<'a>(
                         "pill" => pill = values.truth(value).map_err(|_| Error::Index)?,
                         "badge" => badge = values.truth(value).map_err(|_| Error::Index)?,
                         "block" => block = values.truth(value).map_err(|_| Error::Index)?,
-                        "link" => link = !named(value, values)?.is_empty(),
+                        "link" => {
+                            link = !named(value, values)?.is_empty()
+                                || (matches!(request.spans, Value::Spans(_))
+                                    && !matches!(prop(67), Value::Null | Value::Bool(false)));
+                        }
+                        "quote" => {
+                            if let Some(style) = super::desktop_quotes::Quote::read(
+                                values,
+                                value,
+                                theme,
+                                &mut missing,
+                            )? {
+                                if quote.as_ref().is_some_and(|old| old != &style) {
+                                    missing("quote", "multiple styles")?;
+                                }
+                                *quote = Some(style);
+                                quoted = quoted.checked_add(range.count).ok_or(Error::Limit)?;
+                            }
+                        }
                         "spoiler" => {
                             concealed = values.truth(value).map_err(|_| Error::Index)?;
                         }
@@ -336,6 +383,10 @@ pub(super) fn spans<'a>(
             }
         }
         _ => return Err(Error::Resource),
+    }
+    if quote.is_some() && quoted != whole.count {
+        missing("quote", "partial paragraph")?;
+        *quote = None;
     }
     Ok(result)
 }

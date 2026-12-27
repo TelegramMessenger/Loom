@@ -1,0 +1,22 @@
+state items = range(240)
+state on = false
+state pairs = false
+
+on enter() { on = !on }
+on pair() { pairs = !pairs }
+
+VStack(spacing: 0) {
+    ScrollView { List {
+        for i in items key i {
+            HStack(spacing: 6) {
+                HStack { Text("row \(i)"); Circle().fill("green").frame(width: 12, height: 12) }
+                if on && !pairs { HStack { Text("comes") }.transition(.slide).animation(duration: 0.1, curve: "linear") }
+                if pairs {
+                    if on { HStack { Text("here") }.background("red").matchedGeometry("m\(i)").animation(duration: 0.1, curve: "linear") }
+                    Spacer()
+                    if !on { HStack { Text("there") }.background("red").matchedGeometry("m\(i)").animation(duration: 0.1, curve: "linear") }
+                }
+            }.padding(5).background("card").frame(height: 40)
+        }
+    } }.fillWidth().fillHeight()
+}

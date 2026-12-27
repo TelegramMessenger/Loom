@@ -2500,6 +2500,7 @@ public final class Painter {
             spoil()
             return nil
         }
+        if !name.isEmpty, !rect.isEmpty, isFixture || images.host != nil { images.unboundMedia?(name) }
         Log.missing("media", name)
         placeholder(name, c, rect, radii)
         return nil

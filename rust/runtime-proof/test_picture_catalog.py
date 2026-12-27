@@ -33,6 +33,14 @@ class PictureCatalogTests(unittest.TestCase):
                     self.assertEqual(image.read_bytes()[-2], expected)
         self.assertEqual((self.shared / "day" / self.key).read_bytes(), self.packet)
 
+    def test_same_bitmap_requested_at_two_layout_sizes_has_one_binding(self):
+        data = (self.folder / "host").read_bytes()
+        (self.folder / "second").write_bytes(data)
+        rows = [self.entry, dict(self.entry, file="second")]
+        prepare(self.output, [], self.folder, {"12": rows})
+        catalog = catalog_for(self.output, Path("12"), 1)
+        self.assertEqual((catalog / "day" / self.key).read_bytes(), data)
+
     def test_rejects_conflicting_images_and_truncated_rows_atomically(self):
         (self.folder / "another").write_bytes(self.packet)
         (self.folder / "broken").write_bytes(self.packet[:-1])

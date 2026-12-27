@@ -340,8 +340,9 @@ fn answer(kind: u8, bytes: &[u8]) -> Vec<u8> {
             let (width, height) = (input.u32() as usize, input.u32() as usize);
             let [[a, b], [c, d], [tx, ty]] = std::array::from_fn(|_| input.point());
             let effect = input.effect();
-            output.0.extend_from_slice(input.0);
-            if !effect_pixels::apply(&mut output.0[1..], width, height, &effect, &Transform { a, b, c, d, tx, ty }) {
+            output.0.resize(1 + input.0.len(), 0);
+            let place = Transform { a, b, c, d, tx, ty };
+            if !effect_pixels::apply(input.0, &mut output.0[1..], [width, height], &effect, &place) {
                 return b"!".into();
             }
         }

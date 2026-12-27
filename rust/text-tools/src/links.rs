@@ -38,18 +38,27 @@ const fn sorted<const N: usize>(names: [&str; N]) -> [u64; N] {
 
 pub fn links(text: &[u16]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(mark) = next_mark(text, from) {
-        let after = mark + 1;
-        from = after + word_length(&text[after..]);
-        if from > after {
-            let word = text[..mark].iter().rposition(|&unit| is_break(unit)).map_or(0, |i| i + 1);
-            if text[word..from].iter().any(|&unit| unit >= 0x80 || is(unit, LETTER | SIGN)) {
-                scan(&text[..from], word, &mut found);
-            }
+    for word in words_with_a_mark(text) {
+        if text[word.clone()].iter().any(|&unit| unit >= 0x80 || is(unit, LETTER | SIGN)) {
+            scan(&text[..word.end], word.start, &mut found);
         }
     }
     found
+}
+
+fn words_with_a_mark(text: &[u16]) -> impl Iterator<Item = Range<usize>> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        while let Some(mark) = next_mark(text, from) {
+            let after = mark + 1;
+            from = after + word_length(&text[after..]);
+            if from > after {
+                let start = text[..mark].iter().rposition(|&unit| is_break(unit)).map_or(0, |i| i + 1);
+                return Some(start..from);
+            }
+        }
+        None
+    })
 }
 
 pub fn has_complete_tail(text: &[u16], range: Range<usize>) -> bool {
@@ -514,4 +523,17 @@ fn is_rare_break(unit: u16) -> bool {
     matches!(unit, 0x80..=0xA0 | 0xAB | 0xBB | 0x1680 | 0x2000..=0x200C | 0x200E | 0x200F | 0x201C..=0x201F
         | 0x2028..=0x202F | 0x2039 | 0x203A | 0x205F..=0x2064 | 0x2066..=0x2069 | 0x3000..=0x3020
         | 0xFE30..=0xFE4F | 0xFEFF..=0xFF0F | 0xFF1A..=0xFF20 | 0xFF3B..=0xFF40 | 0xFF5B..=0xFF65)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_words_with_a_dot_a_colon_or_an_at_sign_inside_are_scanned() {
+        let text = "Привет, see you at noon. The page is example.com/a, mail john@example.com or open tg:// and x: now (10:30)!";
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let words = words_with_a_mark(&units).map(|word| String::from_utf16(&units[word]).unwrap());
+        assert_eq!(words.collect::<Vec<_>>(), ["example.com/a,", "john@example.com", "tg://", "(10:30)!"]);
+    }
 }

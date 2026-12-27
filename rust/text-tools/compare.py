@@ -26,13 +26,16 @@ suffix = ".exe" if os.name == "nt" else ""
 swift_program = out / f"swift-reference{suffix}"
 rust_program = out / "target/release/examples" / f"compare{suffix}"
 rng = random.Random(args.seed)
+last_with_swift_links = "1ffcb43a2"
 
 
 def build():
     shutil.copy(crate / "compare.swift", out / "main.swift")
+    link_scanner = subprocess.run(["git", "show", f"{last_with_swift_links}:Sources/LoomCore/LinkScanner.swift"], check=True, capture_output=True, cwd=repo)
+    (out / "LinkScanner.swift").write_bytes(link_scanner.stdout)
     swiftc = [os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-suppress-warnings", "-package-name", "loom", "-module-cache-path", out / "modules"]
-    names = ("Markdown", "MarkdownMarks", "ExactEdits", "LinkScanner", "TextMorphDiff")
-    subprocess.run([*swiftc, *(core / f"{name}.swift" for name in names), "main.swift", "-o", swift_program], check=True, cwd=out)
+    names = ("Markdown", "MarkdownMarks", "ExactEdits", "TextMorphDiff")
+    subprocess.run([*swiftc, *(core / f"{name}.swift" for name in names), "LinkScanner.swift", "main.swift", "-o", swift_program], check=True, cwd=out)
     subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
 

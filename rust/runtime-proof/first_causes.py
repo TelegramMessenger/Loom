@@ -42,6 +42,17 @@ def projected_op(bundle, outcome, scale):
     return top
 
 
+def picture_kind(name):
+    prefix, separator, _ = name.partition(":")
+    if name.startswith("placement:"):
+        return "picture placement"
+    if separator and prefix in ("theme", "peer", "photo", "emoji", "avatar", "sf", "lottie"):
+        return f"named picture ({prefix}:)"
+    if name.startswith("icon."):
+        return "named picture (icon.)"
+    return "named picture"
+
+
 def cause(outcome, bundle, scale):
     if outcome["status"] == "different":
         kind = "viewport dimensions" if "swiftSize" in outcome else "RGBA pixel difference"
@@ -51,6 +62,9 @@ def cause(outcome, bundle, scale):
                 kind += f" within Swift projected {op} bounds"
         return outcome["step"], kind
     message = outcome.get("error", "unknown capture failure")
+    slot = re.search(r"hosted slot .+ at step (\d+): Swift unbound \d+, Rust unbound \d+", message)
+    if slot:
+        return int(slot[1]), "hosted slot"
     match = re.search(r"frame (\d+): ([^\n]+)", message)
     if match:
         kind = match[2].rstrip('"')
@@ -59,29 +73,26 @@ def cause(outcome, bundle, scale):
             key = int(prop[1])
             kind = f"missing display property {property_names().get(key, key)}"
         if kind.startswith("picture "):
-            name = kind.removeprefix("picture ").removesuffix(": Resource")
-            prefix, separator, _ = name.partition(":")
-            if name.startswith("placement:"):
-                kind = "picture placement"
-            elif separator and prefix in ("theme", "peer", "photo"):
-                kind = f"named picture ({prefix}:)"
-            elif name.startswith("icon."):
-                kind = "named picture (icon.)"
-            else:
-                kind = "named picture"
+            kind = picture_kind(kind.removeprefix("picture ").removesuffix(": Resource"))
         if kind.startswith("hosted slot "):
             kind = "hosted slot"
         return int(match[1]), kind
     diagnostic = message.split("Error: ")[-1].strip('"')
     if diagnostic.startswith("Rust emitted no frame") or diagnostic.startswith("incomplete Rust pixel stream"):
-        diagnostic = "Rust capture without a complete frame"
-    checkpoint = re.search(r"at checkpoint (\d+)", message)
+        picture = re.search(r'missing picture "([^"\n]+)"', message)
+        diagnostic = picture_kind(picture[1]) if picture else "Rust capture without a complete frame"
+    checkpoint = re.search(r"at (?:checkpoint|step) (\d+)", message)
     return int(checkpoint[1]) if checkpoint else 0, diagnostic
+
+
+def visible(row):
+    return all(row[s]["nonuniformFrames"] or row[s].get("whiteHost", {}).get("nonuniformFrames", 0)
+               for s in ("1", "2"))
 
 
 def first_cause(row, bundle):
     if row["status"] == "equal":
-        if all(row.get(s, {}).get("nonuniformFrames", 1) > 0 for s in ("1", "2")):
+        if "1" not in row or visible(row):
             return None
         return "uniform frames"
     issues = [cause(row[s], bundle, int(s)) for s in ("1", "2")

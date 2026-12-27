@@ -8,6 +8,7 @@ use loom_render::{
 
 pub struct Measured<'a> {
     block: &'a ShapedText,
+    pub(in crate::desktop) size: Size,
     flow: TextFlow<'a>,
     ascent: f64,
     descent: f64,
@@ -38,6 +39,7 @@ impl ShapedText {
         }
         Ok(Measured {
             block: self,
+            size: Size { width, height },
             flow,
             ascent,
             descent,
@@ -55,9 +57,8 @@ fn alignment(align: Align) -> TextAlignment {
 
 impl Measured<'_> {
     pub fn answer(&self, reusable: bool) -> TextAnswer {
-        let (width, height) = self.flow.size();
         TextAnswer {
-            size: Size { width, height },
+            size: self.size,
             reusable,
         }
     }
@@ -78,7 +79,7 @@ impl Measured<'_> {
         )
     }
     pub fn origin(&self, request: &loom_render::page_text::TextRequest<'_>) -> [f64; 2] {
-        let (width, height) = self.flow.size();
+        let Size { width, height } = self.size;
         let mut origin = request.origin(height);
         let free = (request.inner.width - width).max(0.);
         origin[0] += match request.alignment {

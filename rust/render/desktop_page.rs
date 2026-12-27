@@ -1,5 +1,10 @@
 #[path = "desktop_highlights.rs"]
 mod desktop_highlights;
+#[path = "desktop_measure.rs"]
+mod desktop_measure;
+pub use desktop_measure::DesktopMeasurer;
+#[path = "desktop_quotes.rs"]
+mod desktop_quotes;
 #[path = "desktop_rows.rs"]
 mod desktop_rows;
 #[path = "desktop_text.rs"]
@@ -28,6 +33,7 @@ pub struct NativePage {
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
     pictures: resources::NamedPictures,
+    slots: Vec<(u32, super::Picture)>,
 }
 
 fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
@@ -45,11 +51,23 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
         _ if font.monospaced == Some(true) => desktop_text::monospaced(),
         _ => ".SystemUIFont",
     };
-    let mut flags = if font.digits { 8 } else { 0 };
+    let mut flags = desktop_text::feature_flags(request)?;
+    let mut counter = false;
     for p in request.properties.iter().filter(|p| p.action.is_none()) {
+        if p.key == 131 {
+            counter = match p.value {
+                Value::String(id) => {
+                    !request.values.string(id).map_err(|_| Error::Index)?.is_empty()
+                }
+                _ => request.values.truth(p.value).map_err(|_| Error::Index)?,
+            };
+        }
         if matches!(p.key, 54 | 55) && request.values.truth(p.value).map_err(|_| Error::Index)? {
             flags |= if p.key == 54 { 4 } else { 2 };
         }
+    }
+    if font.digits || (counter && font.monospaced != Some(true)) {
+        flags |= 8;
     }
     Ok(resources::Face {
         family,
@@ -70,36 +88,134 @@ impl NativePage {
         }
     }
 
-    fn prepare(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
+    fn prepare_slots(
+        slots: &mut Vec<(u32, super::Picture)>,
+        pictures: &mut resources::NamedPictures,
+        snapshot: &Snapshot<'_, '_>,
+        mut missing: impl FnMut(&str) -> Result<(), String>,
+        bound: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        use loom_render::{geometry::Affine, placement::Placement, runtime::Size};
+        slots.clear();
+        pictures.begin_slots();
+        let paint = PagePaint::new(snapshot.session);
+        let scale = snapshot.layout.layout.scale;
+        for entry in paint.presented_media(snapshot.layout, snapshot.display) {
+            let (layer, slot) = entry.map_err(|e| format!("hosted slot: {e:?}"))?;
+            let frame = layer.frame;
+            if slot.source.is_empty()
+                || bound(&slot.source)
+                || frame.width == 0.
+                || frame.height == 0.
+            {
+                continue;
+            }
+            let mode = if slot.mode.is_empty() {
+                "fill"
+            } else {
+                &slot.mode
+            };
+            let style = snapshot.layout.paint(layer.element);
+            let current = packed(snapshot.layout.theme.color(style.foreground, "text"), 1.);
+            let image = super::media::named_pictures::slot_picture(
+                &slot.source,
+                mode,
+                frame.width,
+                frame.height,
+                scale,
+                snapshot.seconds,
+                current,
+            );
+            if image.id == 0 {
+                missing(&slot.source)?;
+                continue;
+            }
+            pictures.retain_host_image(image);
+            let placement = Placement::parse(mode).unwrap_or(Placement::Fit);
+            let mut picture = None;
+            let mut count = 0;
+            let mut shape = paint
+                .corners(snapshot.layout, &layer)
+                .map_err(|e| format!("hosted corners: {e:?}"))?;
+            let tinted = slot.source.split(':').skip(2).any(|flag| flag == "tint");
+            let tint = style.tint.shown()
+                .or_else(|| style.foreground.shown().filter(|_| tinted))
+                .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.))
+                .or_else(|| image.template.then_some(current))
+                .or_else(|| image.has_tint.then_some(image.fallback_tint));
+            placement
+                .parts(
+                    Size {
+                        width: image.width,
+                        height: image.height,
+                    },
+                    frame,
+                    Affine::IDENTITY,
+                    scale,
+                    None,
+                    |clip, rect| {
+                        count += 1;
+                        shape.frame = clip;
+                        picture = Some(super::Picture {
+                            handle: image.id,
+                            time: 0.,
+                            shape,
+                            image: rect,
+                            tint,
+                            opacity: 1.,
+                            grows: 0.,
+                        });
+                    },
+                )
+                .map_err(|e| format!("hosted placement: {e:?}"))?;
+            if count != 1 {
+                return Err(format!("hosted placement {}", slot.source));
+            }
+            if let Some(picture) = picture {
+                slots.push((layer.instance, picture));
+            }
+        }
+        slots.sort_unstable_by_key(|p| p.0);
+        Ok(())
+    }
+
+    fn prepare(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        bound: impl Fn(&str) -> bool,
+    ) -> Result<(), Error> {
         self.prepare_resources(snapshot, false)
-            .map_err(|(_, error)| error)
+            .map_err(|(_, error)| error)?;
+        let visible = protection::snapshot(snapshot, self.public.as_ref());
+        Self::prepare_slots(&mut self.slots, &mut self.pictures, &visible, |_| Ok(()), bound)
+            .map_err(|_| Error::Resource)
     }
 
     pub fn proof_scene<'a>(
         &'a mut self,
         snapshot: &Snapshot<'a, '_>,
     ) -> Result<PageScene<'a>, String> {
+        self.proof_scene_with_slots(snapshot, |name| Err(format!("hosted slot {name}")))
+    }
+
+    pub fn proof_scene_with_slots<'a>(
+        &'a mut self,
+        snapshot: &Snapshot<'a, '_>,
+        missing: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<PageScene<'a>, String> {
         self.prepare_resources(snapshot, true)
             .map_err(|(kind, error)| format!("{kind}: {error:?}"))?;
         if self.public.is_some() {
             return Err("protected capture".into());
         }
-        let paint = PagePaint::new(snapshot.session);
-        for layer in snapshot
-            .display
-            .layers
-            .iter()
-            .filter(|layer| layer.opacity > 0.)
-        {
-            if let Some(slot) = paint
-                .media_slot(layer)
-                .map_err(|e| format!("hosted slot: {e:?}"))?
-                && !slot.source.is_empty()
-            {
-                return Err(format!("hosted slot {}", slot.source));
-            }
-        }
-        Ok(self.resources.scene(snapshot, Prepared::default()))
+        Self::prepare_slots(&mut self.slots, &mut self.pictures, snapshot, missing, |_| false)?;
+        Ok(self.resources.scene(
+            snapshot,
+            Prepared {
+                hosted_pictures: &self.slots,
+                ..Default::default()
+            },
+        ))
     }
 
     fn prepare_resources(
@@ -136,14 +252,17 @@ impl NativePage {
 
             self.resources
                 .text
-                .prepare_layers(snapshot, |layer, request, output| {
+                .prepare_layers(snapshot, |layer, field_lines, request, output| {
                     let search = loom_render::search_field::SearchField::read(snapshot, layer, &request)?;
                     match desktop_rows::shape(
                         &mut self.paragraphs,
+                        &mut self.blocks,
                         &request,
                         output,
                         &mut palette,
-                        search.as_ref(), snapshot.layout.layout.scale,
+                        field_lines,
+                        search.as_ref(),
+                        snapshot.layout.layout.scale,
                         |batch| self.pictures.prepare(batch, snapshot),
                         |kind, name| {
                             let message = format!(
@@ -265,22 +384,29 @@ impl DesktopPage {
                 return Ok(());
             }
             self.last = None;
-            self.root.prepare(&snapshot)?;
+            self.root.prepare(&snapshot, |name| {
+                self.empty.iter().any(|s| s == name)
+                    || self.children.iter().any(|(slot, _, _)| slot == name)
+            })?;
             let snapshot = protection::snapshot(&snapshot, self.root.public.as_ref());
             let paint = PagePaint::new(snapshot.session);
             let mut slots = Vec::new();
             let mut active = 0_u64;
-            for layer in snapshot.display.layers.iter().filter(|l| l.opacity > 0.) {
-                if let Some(slot) = paint.media_slot(layer)? {
-                    if let Some(index) = self.children.iter().position(|c| c.0 == slot.source) {
-                        slots.push((layer.instance, index));
-                        active |= 1 << index;
-                    } else if layer.opacity > 0.
-                        && !slot.source.is_empty()
-                        && !self.empty.iter().any(|s| s == slot.source.as_ref())
-                    {
-                        NativePage::report_slot(&mut self.root.reported, &slot.source);
-                    }
+            for entry in paint.presented_media(snapshot.layout, snapshot.display) {
+                let (layer, slot) = entry?;
+                if let Some(index) = self.children.iter().position(|c| c.0 == slot.source) {
+                    slots.push((layer.instance, index));
+                    active |= 1 << index;
+                } else if layer.opacity > 0.
+                    && !slot.source.is_empty()
+                    && self
+                        .root
+                        .slots
+                        .binary_search_by_key(&layer.instance, |p| p.0)
+                        .is_err()
+                    && !self.empty.iter().any(|s| s == slot.source.as_ref())
+                {
+                    NativePage::report_slot(&mut self.root.reported, &slot.source);
                 }
             }
             slots.sort_unstable();
@@ -303,6 +429,7 @@ impl DesktopPage {
                         &snapshot,
                         Prepared {
                             hosted: &hosts,
+                            hosted_pictures: &self.root.slots,
                             ..Default::default()
                         },
                     )
@@ -420,23 +547,28 @@ fn borrow_children(
         return borrow_children(rest, empty, active >> 1, previous, draw);
     }
     loom_bridge::with_page_snapshot(*handle, |snapshot| {
-        page.prepare(&snapshot)?;
+        page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);
-        for layer in snapshot
-            .display
-            .layers
-            .iter()
-            .filter(|layer| layer.opacity > 0.)
-        {
-            if let Some(slot) = paint.media_slot(layer)?
-                && !slot.source.is_empty()
+        for entry in paint.presented_media(snapshot.layout, snapshot.display) {
+            let (layer, slot) = entry?;
+            if !slot.source.is_empty()
+                && page
+                    .slots
+                    .binary_search_by_key(&layer.instance, |p| p.0)
+                    .is_err()
                 && !empty.iter().any(|s| s == slot.source.as_ref())
             {
                 NativePage::report_slot(&mut page.reported, &slot.source);
             }
         }
-        let scene: PageScene<'_> = page.resources.scene(&snapshot, Prepared::default());
+        let scene: PageScene<'_> = page.resources.scene(
+            &snapshot,
+            Prepared {
+                hosted_pictures: &page.slots,
+                ..Default::default()
+            },
+        );
         let mut frames = Vec::with_capacity(previous.len() + 1);
         frames.extend_from_slice(previous);
         frames.push((scene.frame(), scene.revision()));

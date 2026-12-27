@@ -206,3 +206,86 @@ impl PageLayout {
         self.row_flights.iter().find(|r| r.element == e)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        binary::DecodeProfile,
+        display::{Display, Grid, Stage},
+        document::decode,
+        layout::{box_model, engine::TextAnswer, tree::Kind},
+        model::Trust,
+    };
+
+    struct Lines;
+
+    impl TextHost for Lines {
+        fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+            let size = box_model::Size { width: item.text.len() as f64 * 7.25, height: 16.0 };
+            TextAnswer { size, reusable: true }
+        }
+
+        fn image(&mut self, _: &str) -> box_model::Size {
+            box_model::Size::default()
+        }
+    }
+
+    #[test]
+    fn a_swiped_row_is_not_kept_while_the_list_scrolls() {
+        let hex = include_str!("../../tests/fixtures/display-swipes.txt").trim();
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+        let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(byte).collect();
+        let viewport = box_model::Size { width: 420.0, height: 700.0 };
+        let mut pages = [(); 2].map(|_| {
+            let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+            let session = Session::open(document, Trust::App).unwrap();
+            (session, PageLayout::default(), Display::default())
+        });
+        let (mut swiped, mut kept, mut row) = (0, [0; 2], None);
+        for turn in 0..130 {
+            pages[1].2 = Display::default();
+            let time = f64::from(turn) / 60.0;
+            for (session, page, display) in &mut pages {
+                let find = |page: &PageLayout, kind, at: f64| {
+                    let elements = (0..session.instances().len()).filter_map(|i| page.element(i));
+                    let mut found = elements.filter(|&e| page.layout.n(e).kind == kind);
+                    found.find(|&e| page.layout.n(e).frame.y >= at)
+                };
+                if let Some(scroll) = find(page, Kind::Scroll, 0.0) {
+                    page.scroll_by(scroll, 3.0);
+                }
+                if turn == 20 {
+                    let e = find(page, Kind::HStack, 400.0).unwrap();
+                    row = Some((page.instance_of(e), page.identity(e)));
+                }
+                let phase = match turn {
+                    20 => Some((Phase::Began, 0.0)),
+                    21..40 => Some((Phase::Changed, -2.0 * f64::from((turn - 20).min(40 - turn)))),
+                    40 => Some((Phase::Ended, 0.0)),
+                    _ => None,
+                };
+                if let Some((phase, translation)) = phase {
+                    let (instance, identity) = row.unwrap();
+                    let gesture =
+                        Gesture { instance, identity, rtl: false, phase, direction: -1.0, translation, time };
+                    page.track_row(gesture, session, &mut Lines, false).unwrap();
+                }
+                session.show(page, &mut Lines, viewport).unwrap();
+                page.display_at(Stage::at(time), viewport, Grid::default(), display);
+            }
+            let [(.., kept_page, shown), (.., anew)] = &pages;
+            assert_eq!(shown.layers, anew.layers, "{turn}");
+            assert_eq!(shown.ops, anew.ops, "{turn}");
+            let flights = |display: &Display| format!("{:?}", display.flight_groups());
+            assert_eq!(flights(shown), flights(anew), "{turn}");
+            if !kept_page.row_flights.is_empty() {
+                assert_eq!(shown.kept_layers(), 0, "{turn}");
+                swiped += usize::from(!shown.flight_groups().is_empty());
+            } else if shown.kept_layers() > 0 {
+                kept[usize::from(turn > 40)] += 1;
+            }
+        }
+        assert!(swiped > 15 && kept[0] > 10 && kept[1] > 3, "{swiped} {kept:?}");
+    }
+}

@@ -1821,11 +1821,14 @@ version = "0.1.0"
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-charts",
  "loom-motion",
  "loom-physics-ffi",
+ "loom-regex",
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-text-tools",
  "loom-vectors",
 ]
 

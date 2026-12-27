@@ -53,6 +53,21 @@ pub struct FieldBox {
     pub rounding: f64,
 }
 
+pub(super) fn field_top(
+    area: Frame,
+    height: f64,
+    rounding: f64,
+    multiline: bool,
+    margin: f64,
+    scroll: f64,
+) -> f64 {
+    if multiline {
+        margin - scroll
+    } else {
+        area.y + (area.height - height - rounding) / 2.0
+    }
+}
+
 impl FieldBox {
     pub fn place(&self, width: f64, height: f64, line_end_x: f64) -> Placement {
         let area = self.area;
@@ -83,11 +98,14 @@ impl FieldBox {
                     0.0
                 }
                 - self.shift,
-            top: if self.multiline {
-                self.margin - swift_min(overflow, self.scroll)
-            } else {
-                area.y + (area.height - height - self.rounding) / 2.0
-            },
+            top: field_top(
+                area,
+                height,
+                self.rounding,
+                self.multiline,
+                self.margin,
+                swift_min(overflow, self.scroll),
+            ),
             hang,
             text_width,
             overflow,

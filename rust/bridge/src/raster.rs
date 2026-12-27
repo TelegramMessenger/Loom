@@ -274,7 +274,7 @@ impl Input<'_> {
                 return None;
             }
             if reserved == 1 {
-                s.shader = Some(start..end);
+                s.shader_range = Some(start..end);
             }
         }
         if glyph != 0 {
@@ -511,7 +511,11 @@ pub fn draw(
     next.instances.clear();
     next.detail = Details::default();
     let result = parse(words, next).and_then(|(width, height, lanes)| {
-        if scene.instances.iter().any(|i| i.surface.shader.is_some()) {
+        if scene
+            .instances
+            .iter()
+            .any(|i| i.surface.shader_range.is_some())
+        {
             return None;
         }
         renderer.set_lanes(lanes);

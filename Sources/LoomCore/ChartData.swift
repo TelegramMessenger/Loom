@@ -1,4 +1,19 @@
+import CLoomBridge
 import Foundation
+import LoomBridge
+
+struct ChartObject: Equatable {
+    private let kept: LoomBridgeObject?
+    var id: UInt64 { kept?.id ?? 0 }
+
+    init(_ answer: LoomBridgeAnswer?) { kept = answer.flatMap { try? LoomBridgeObject($0) } }
+
+    static func == (_: Self, _: Self) -> Bool { true }
+
+    func fill<Number>(_ numbers: inout [Number], _ work: (UInt64, inout [Number]) -> UInt32) -> Bool {
+        withExtendedLifetime(kept) { work(id, &numbers) } == LOOM_BRIDGE_DONE
+    }
+}
 
 public struct ChartSeries: Equatable {
     public static let blockSize = 64
@@ -8,8 +23,7 @@ public struct ChartSeries: Equatable {
     public let color: ColorRef?
     public let darkColor: ColorRef?
     public let values: [Double]
-    public let blockMins: [Double]
-    public let blockMaxs: [Double]
+    let kept: ChartObject
 
     public init(id: String, name: String, color: ColorRef?, darkColor: ColorRef?, values: [Double]) {
         self.id = id
@@ -17,77 +31,28 @@ public struct ChartSeries: Equatable {
         self.color = color
         self.darkColor = darkColor
         self.values = values
-        if values.count > 256 {
-            let bs = ChartSeries.blockSize
-            let count = (values.count + bs - 1) / bs
-            var mins = [Double](repeating: .infinity, count: count)
-            var maxs = [Double](repeating: -.infinity, count: count)
-            for b in 0..<count {
-                let lo = b * bs
-                let hi = Swift.min(values.count, lo + bs)
-                let spread = ChartSpread(values, in: lo..<hi)
-                mins[b] = spread.low
-                maxs[b] = spread.high
-            }
-            self.blockMins = mins
-            self.blockMaxs = maxs
-        } else {
-            self.blockMins = []
-            self.blockMaxs = []
-        }
+        kept = ChartObject(values.isEmpty ? nil : loom_charts_series(values, values.count))
     }
+
+    public var blockMins: [Double] { blocks.map(\.x) }
+    public var blockMaxs: [Double] { blocks.map(\.y) }
+    private var blocks: [LoomChartPoint] { values.count > 256 ? spreads(values.indices, size: Self.blockSize) : [] }
 
     public func minMax(in window: Range<Int>) -> (min: Double, max: Double)? {
-        let lo = Swift.max(0, window.lowerBound)
-        let hi = Swift.min(values.count, window.upperBound)
-        guard lo < hi else { return nil }
-        var mn = Double.infinity
-        var mx = -Double.infinity
-        func scan(_ range: Range<Int>) {
-            let spread = ChartSpread(values, in: range)
-            if spread.low < mn { mn = spread.low }
-            if spread.high > mx { mx = spread.high }
-        }
-        let bs = ChartSeries.blockSize
-        if !blockMins.isEmpty && hi - lo >= bs * 2 {
-            let firstBlock = (lo + bs - 1) / bs
-            let lastBlock = hi / bs
-            scan(lo..<(firstBlock * bs))
-            for b in firstBlock..<lastBlock {
-                if blockMins[b] < mn { mn = blockMins[b] }
-                if blockMaxs[b] > mx { mx = blockMaxs[b] }
-            }
-            scan((lastBlock * bs)..<hi)
-        } else {
-            scan(lo..<hi)
-        }
-        guard mn.isFinite && mx.isFinite else { return nil }
-        return (mn, mx)
-    }
-}
-
-struct ChartSpread {
-    private(set) var low = Double.infinity
-    private(set) var high = -Double.infinity
-
-    @inline(__always)
-    init(_ values: [Double], in range: Range<Int>) {
-        for value in values[range] {
-            low = value < low ? value : low
-            high = value > high ? value : high
-        }
+        let window = window.clamped(to: values.indices)
+        return spreads(window, size: max(1, window.count)).first.flatMap { $0.x <= $0.y ? ($0.x, $0.y) : nil }
     }
 
-    @inline(__always)
-    func first(_ value: Double, in values: [Double], from start: Int) -> Int {
-        var i = start
-        while values[i] != value { i &+= 1 }
-        return i
+    private func spreads(_ window: Range<Int>, size: Int) -> [LoomChartPoint] {
+        var spreads = [LoomChartPoint](repeating: LoomChartPoint(), count: (window.count + size - 1) / size)
+        _ = kept.fill(&spreads) { loom_charts_spreads($0, window.lowerBound, window.upperBound, size, &$1, $1.count) }
+        return spreads
     }
 }
 
 public struct ChartData: Equatable {
     static let seriesLimit = 256
+    let kept: ChartObject
     public let x: [Double]
     public let series: [ChartSeries]
     public let xMin: Double
@@ -105,6 +70,8 @@ public struct ChartData: Equatable {
         self.x = x
         self.series = series
         self.isSyntheticX = isSyntheticX
+        let ids = series.map(\.kept.id)
+        kept = ChartObject(x.isEmpty || ids.isEmpty ? nil : loom_charts_data(x, x.count, ids, ids.count))
         self.xMin = x.first ?? 0
         self.xMax = x.last ?? 0
         if x.count >= 2, let first = x.first, let last = x.last {

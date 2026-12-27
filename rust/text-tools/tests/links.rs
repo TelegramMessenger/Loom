@@ -70,3 +70,12 @@ fn a_complete_tail_ends_with_its_link() {
     assert!(!has_complete_tail(&text, 0..17));
     assert!(!has_complete_tail(&text, 0..99));
 }
+
+#[test]
+fn the_links_are_those_that_swift_found() {
+    for line in include_str!("links.txt").lines() {
+        let (expected, text) = line.split_once('|').unwrap();
+        let found: Vec<_> = links(&units(text)).iter().map(|link| format!("{}-{}", link.start, link.end)).collect();
+        assert_eq!(found.join(" "), expected, "{text}");
+    }
+}
