@@ -8,7 +8,7 @@ extension LoomTextEditor {
         setSelection(clamp(range), user: true)
     }
 
-    public var caretIsUpstream: Bool { isUpstream(at: head) }
+    public var caretIsUpstream: Bool { isUpstream(at: head) && isSoftLineStart(head) }
 
     func isUpstream(at index: Int) -> Bool {
         upstreamIndex == index && head == index
@@ -70,11 +70,17 @@ extension LoomTextEditor {
         let range = selection
         let rightToLeft = isRightToLeftParagraph(at: head)
         if !extending, range.length > 0 { return LoomWritingDirection.edge(of: range, right: right, rightToLeft: rightToLeft) }
-        guard let line = bidiLine(at: head, upstream: isUpstream(at: head)), line.holdsCaret(at: head) else {
-            return horizontalTarget(forward: right != rightToLeft, extending: true)
+        let upstream = isUpstream(at: head), text = characters, current = line(at: head, upstream: upstream), bidi = current.flatMap(bidiLine).flatMap { $0.holdsCaret(at: head) ? $0 : nil }
+        var target = bidi?.target(from: head, upstream: upstream, right: right, text: text) ?? (index: horizontalTarget(forward: right != rightToLeft, extending: true), upstream: false)
+        if let landed = line(at: target.index, upstream: target.upstream), landed.range != current?.range {
+            if let other = bidiLine(in: landed) {
+                let inward = (right != rightToLeft) != other.rightToLeftBase
+                target = other.step(from: inward ? -.infinity : .infinity, right: inward, text: text) ?? target
+            } else if target.upstream {
+                target = (text.rangeOfComposedCharacterSequence(at: target.index - 1).location, false)
+            }
         }
-        let target = line.target(from: head, right: right, text: characters)
-        if target.upstream { pendingUpstream = true }
+        pendingUpstream = target.upstream
         return target.index
     }
 
@@ -226,7 +232,7 @@ extension LoomTextEditor {
         let whole = lines.line(at: index < length ? index : index - 1), line = whole.rect
         let x: CGFloat
         if let bidi = bidiLine(in: whole), bidi.holdsCaret(at: index) {
-            x = bidi.caret(index)
+            x = upstream ? bidi.caret(index).secondary : bidi.caret(index).primary
         } else if index < length {
             x = line.minX + lines.glyphOrigin(at: index).x
         } else {
