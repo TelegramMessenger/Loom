@@ -51,9 +51,11 @@ extension Screen {
 
     func lookAgain(at p: CGPoint?) {
         stirred = false
-        let child = p.flatMap { self.child($0) }, kept = child === hoveredChild ? p : nil
-        if let hoveredChild { hoveredChild.lookAgain(at: kept.map(hoveredChild.local)) }
-        for holder in hoveredHolders { holder.hover(kept.map(holder.local), cause: nil, redraws: false) }
+        let child = p.flatMap { self.child($0) }, front = hoveredChild, reached = child.map { [$0] + holders(of: $0) } ?? []
+        for screen in underPointer {
+            let at = reached.contains { $0 === screen } ? p.map(screen.local) : nil
+            if screen === front { screen.lookAgain(at: at) } else { screen.hover(at, cause: nil, redraws: false) }
+        }
         hover(child == nil ? p : nil, cause: nil, redraws: false)
     }
 

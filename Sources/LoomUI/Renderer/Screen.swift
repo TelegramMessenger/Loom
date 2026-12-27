@@ -1080,7 +1080,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let p = showBar(barHits) ? nil : point
         if p == nil { (tooltipHit, topHit, found) = (nil, nil, LoomHoverTargets()) }
         found.drop(where: isBusy)
-        if hoverSegments(p, found.segments?.element) { acted = true }
         tooltips.aim(at: tooltipHit.flatMap { !isBusy($0.element) ? $0.element : nil } ?? (showsTooltip ? p.flatMap(hostTooltip) : nil), p)
         painter.hovered = topHit.flatMap { !isBusy($0.element) ? $0.element : nil }
         painter.hoveredChart = found.chart?.element
@@ -1088,6 +1087,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if relights { (painter.hoverColored, painter.hoverContent) = (found.color?.element, found.content?.element) }
         if let cause {
             hoverTextAction(at: p)
+            if hoverSegments(p, found.segments?.element) { acted = true }
             if hoverScrub(found.scrub, at: p) { acted = true }
             #if !LOOM_ANDROID_DEMO
             if scenes?.hover(p) == true { acted = true }

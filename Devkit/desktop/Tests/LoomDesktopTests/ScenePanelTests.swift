@@ -246,7 +246,7 @@ final class ScenePanelTests: ScreenTestCase {
         }
         for (cover, expected) in [("Rect().fill(\"#ffffff\")", []), ("Rect().fill(.clear)", ["tap 20 20"])] {
             events = []
-            let screen = try open(cover)
+            let screen = try make(cover)
             screen.click(CGPoint(x: 100, y: 100))
             XCTAssertEqual(events, expected, cover)
         }
