@@ -31,12 +31,12 @@ swift_reference_commit = "1ffcb43a2"
 
 def build():
     shutil.copy(crate / "compare.swift", out / "main.swift")
-    originals = ("LinkScanner.swift", "Markdown.swift", "MarkdownMarks.swift")
+    originals = ("LinkScanner.swift", "Markdown.swift", "MarkdownMarks.swift", "TextMorphDiff.swift")
     for name in originals:
         source = subprocess.check_output(["git", "show", f"{swift_reference_commit}:Sources/LoomCore/{name}"], cwd=repo)
         (out / name).write_bytes(source)
     swiftc = [os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-suppress-warnings", "-package-name", "loom", "-module-cache-path", out / "modules"]
-    subprocess.run([*swiftc, *originals, core / "ExactEdits.swift", core / "TextMorphDiff.swift", "main.swift", "-o", swift_program], check=True, cwd=out)
+    subprocess.run([*swiftc, *originals, core / "ExactEdits.swift", "main.swift", "-o", swift_program], check=True, cwd=out)
     subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
 

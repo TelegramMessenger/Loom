@@ -46,6 +46,17 @@ fn letters_that_stay_are_paired() {
 }
 
 #[test]
+fn the_shared_word_is_paired_at_40000_cells_but_not_at_40001() {
+    let words = |n: usize, letter: &str| {
+        let mut words = vec![letter; n];
+        words[1] = "x";
+        units(&words.join(" "))
+    };
+    assert_eq!(paired(&words(200, "a"), &words(200, "b")), [(2, 2)]);
+    assert!(paired(&words(181, "a"), &words(221, "b")).is_empty());
+}
+
+#[test]
 fn one_word_in_two_spellings_is_paired_as_far_as_both_go() {
     let (joined, split) = (units("\u{16D68}"), units("\u{16D67}\u{16D67}"));
     assert_eq!(paired(&joined, &split), [(0, 0)]);

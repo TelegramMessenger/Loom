@@ -82,6 +82,15 @@ final class TextMorphStepsTests: XCTestCase {
         XCTAssertTrue(settled.allSatisfy { $0.pose == .rest })
     }
 
+    func testAnInterruptedMorphWithTheSameCountButDifferentLetterPositionsStartsFresh() throws {
+        let first = try morph(text("abc"), text("ab c"), shift: CGPoint(x: 12, y: 0))
+        let old = text("a bc"), new = text("a bcd")
+        XCTAssertEqual(first.new.letters.count, old.letters.count)
+        XCTAssertNotEqual(first.new.letters, old.letters)
+        let next = try morph(old, new, interrupting: first, at: 0.12)
+        XCTAssertEqual(next.steps(at: 0.12), try morph(old, new, at: 0.12).steps(at: 0.12))
+    }
+
     func testTheAnimationOfTheViewMovesTheLetters() throws {
         let curve = LoomCurve(kind: .timing("linear"), duration: 0.4, delay: 0.1)
         let morph = try morph(text("ab"), text("ab c"), shift: CGPoint(x: 10, y: 0), curve: curve)

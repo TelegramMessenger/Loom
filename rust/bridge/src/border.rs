@@ -1037,6 +1037,43 @@ extern "C" fn loom_charts_spreads(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_text_window(
+    old: *const u16,
+    old_count: usize,
+    new: *const u16,
+    new_count: usize,
+    spaces: bool,
+) -> text_tools::LoomTextWindow {
+    guard(text_tools::LoomTextWindow::default(), || {
+        lend(old, old_count, |old| {
+            lend(new, new_count, |new| match (old, new) {
+                (Some(a), Some(b)) => text_tools::window(a, b, spaces),
+                _ => text_tools::LoomTextWindow::default(),
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_pairs(
+    old: *const u16,
+    old_count: usize,
+    new: *const u16,
+    new_count: usize,
+    window: text_tools::LoomTextWindow,
+    whole: bool,
+    matches: *mut u32,
+    count: usize,
+) -> u32 {
+    fill_from_two(
+        (old, old_count),
+        (new, new_count),
+        (matches, count),
+        |a, b, out| text_tools::pairs(a, b, window, whole, out),
+    )
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_text_links(
     text: *const u16,
     length: usize,
