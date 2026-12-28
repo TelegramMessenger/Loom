@@ -445,11 +445,11 @@ package struct LoomRustReader {
         }
     }
 
-    mutating func readLeaf(into style: inout Style) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
+    mutating func readLeaf(into style: inout Style, keepsRounding: Bool = false) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
         guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let own = count() else { return nil }
         for _ in 0 ..< own {
             guard let code = integer(2) else { return nil }
-            guard let key = PropKey(rawValue: UInt16(code)), !(Element.isBoxKey(key) && !(kind == .radialProgress && key == .background)) else {
+            guard let key = PropKey(rawValue: UInt16(code)), !(Element.isBoxKey(key) && !(keepsRounding && key == .cornerRadius) && !(kind == .radialProgress && key == .background)) else {
                 guard skipValue() else { return nil }; continue
             }
             guard let v = value() else { return nil }
@@ -473,7 +473,7 @@ package struct LoomRustReader {
 
     mutating func hostedLeaf(size: CGSize = .zero) -> Element? {
         var style = Style()
-        return readLeaf(into: &style).map { Element.hostedLeaf(kind: $0.kind, style: style, font: $0.font, foreground: $0.foreground, size: size) }
+        return readLeaf(into: &style, keepsRounding: true).map { Element.hostedLeaf(kind: $0.kind, style: style, font: $0.font, foreground: $0.foreground, size: size) }
     }
 
     mutating func rows() -> [LoomElementRow]? {
@@ -908,7 +908,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             if opacity != 1 { chain.append(.slotAncestor(.zstack, .zero, corners: .null, radius: 0, clips: false, opacity: opacity)) }
             for (e, above) in zip(chain, chain.dropFirst()) { e.adoptSlot(e.frame, under: above) }
             ancestors += chain
-            guard let locals = reader.values(), let size = reader.count(), var props = reader.slice(size), let leaf = props.readLeaf(into: &style), leaf.kind == .media else { return false }
+            guard let locals = reader.values(), let size = reader.count(), var props = reader.slice(size), let leaf = props.readLeaf(into: &style, keepsRounding: true), leaf.kind == .media else { return false }
             var former = mediaElements[id]
             if former == nil, let kept = view.renderer.controls.values.first(where: { $0.kind == .media && $0.node == Int32(index) && $0.locals.elementsEqual(locals) }) {
                 former = kept
@@ -1178,7 +1178,14 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             let layer = old?.layer as? LoomLayer ?? (native ? FieldLayer() : LoomLayer()), renderer = view.renderer
             layer.owner = element; layer.bounds.size = frame.size
             renderer.hostMedia(element, layer)
-            if let host = layer.hosted?.layer, host.superlayer !== layer { layer.insertSublayer(host, at: 0) }
+            if let host = layer.hosted?.layer {
+                if host.superlayer !== layer { layer.insertSublayer(host, at: 0) }
+                let corners = LoomCornerRadii(element.style.corners, fallback: element.style.cornerRadius)
+                layer.cornerRadius = min(corners?.uniform ?? element.style.cornerRadius, min(frame.width, frame.height) / 2)
+                layer.setMaskedCorners(corners?.maskedCorners ?? LoomCornerRadii.all)
+                if #available(macOS 10.15, *) { layer.cornerCurve = corners?.continuous == true ? .continuous : .circular }
+                layer.masksToBounds = element.style.clip || layer.cornerRadius > 0
+            }
             if native, layer.hosted == nil, let field = layer as? FieldLayer { return host(element, field) }
             drawn[id] = Drawn(request: owned ?? Array(raw[..<count]), size: frame.size, theme: theme, scale: renderer.scale, elements: [element], renderer: renderer, layer: layer)
             return layer
@@ -1719,11 +1726,12 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
     }
 
     private var jumps: [ObjectIdentifier: (animation: CABasicAnimation, layers: [CALayer])] = [:]
-    func blocksWheel(_ p: CGPoint, paging: Bool) -> Bool { page.map { loom_wheel_blocked($0.id, p.x, p.y, paging) } ?? false }
+    private var slide: LoomPageSlide { slid.map { .init(distance: shown, instance: UInt32($0)) } ?? .init() }
+    func blocksWheel(_ p: CGPoint, paging: Bool) -> Bool { page.map { loom_wheel_blocked($0.id, p.x, p.y, paging, slide) } ?? false }
     private var segmentTarget = LoomSegmentTarget()
     var maximumScrollOffset: CGFloat { CGFloat(segmentTarget.limit) }
     func segments(at p: CGPoint) -> LoomSegmentsWheelTarget? {
-        guard let page else { return nil }; segmentTarget = loom_segment_target(page.id, p.x, p.y)
+        guard let page else { return nil }; segmentTarget = loom_segment_target(page.id, p.x, p.y, slide)
         return segmentTarget.page == 0 ? nil : self
     }
     func scrollWheel(deltaX: CGFloat, deltaY: CGFloat, shift: Bool) -> Bool {
@@ -1735,7 +1743,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
     func wheelTarget(at p: CGPoint, swipeRow: Bool? = nil) -> Element? {
         guard let page else { return nil }
         let point = view.projectedPoint(fromView: p)
-        let target = swipeRow.map { loom_swipe_target(page.id, point.x, point.y, $0) } ?? loom_wheel_handler(page.id, point.x, point.y)
+        let target = swipeRow.map { loom_swipe_target(page.id, point.x, point.y, $0, slide) } ?? loom_wheel_handler(page.id, point.x, point.y, slide)
         guard target != .max else { return nil }
         var found: Element?
         forEachName(where: { UInt32(bitPattern: $0.node) == UInt32(target >> 32) }) { e, name in
@@ -1745,7 +1753,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
     }
     func wheelHit(_ p: CGPoint?, horizontal: Bool, bouncing: Bool) -> Element? {
         guard let page, !places.isEmpty else { return nil }
-        let hit = loom_wheel_hit(page.id, Double(p?.x ?? .nan), Double(p?.y ?? .nan), horizontal, bouncing)
+        let hit = loom_wheel_hit(page.id, Double(p?.x ?? .nan), Double(p?.y ?? .nan), horizontal, bouncing, slide)
         return places.first { $0.instance == hit }?.element
     }
     func rowContent(_ e: Element) -> CGPoint? {
@@ -2535,14 +2543,22 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
     private var changesFromRender: Bool { (view.runtime.pageSession as? LoomRustSession)?.changesFromRender == true && !view.runtime.hasPendingTreeChanges }
     func adoptOpeningFrames() -> Bool {
         guard var reader = answer([.string("openingFrames")], geometry: true, allowsPending: changesFromRender) else { return false }
-        func place(_ element: Element) -> Bool {
-            guard reader.count() == Int(element.node), reader.byte() == element.kind.rawValue,
-                  let direction = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
-            element.adoptRustFrame(frame, direction: direction, choice: choice)
-            if element.hasExtendedStyle { LoomView.notePose(element, LoomView.localPose(element) != nil) }
-            return element.children.allSatisfy(place)
-        }
-        return place(view.runtime.root) && reader.isAtEnd
+        return adoptFrame(view.runtime.root, &reader) && reader.isAtEnd
+    }
+
+    func adoptRowFrames(_ row: Element) -> Bool {
+        let place = row.frame
+        guard !row.style.id.isEmpty, var reader = answer([.string("rowFrames"), .string(row.style.id)], geometry: true, allowsPending: true) else { return false }
+        defer { row.adoptSlot(place, under: row.parent) }
+        return adoptFrame(row, &reader) && reader.isAtEnd
+    }
+
+    private func adoptFrame(_ element: Element, _ reader: inout LoomRustReader) -> Bool {
+        guard reader.count() == Int(element.node), reader.byte() == element.kind.rawValue,
+              let direction = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
+        element.adoptRustFrame(frame, direction: direction, choice: choice)
+        if element.hasExtendedStyle { LoomView.notePose(element, LoomView.localPose(element) != nil) }
+        return element.children.allSatisfy { adoptFrame($0, &reader) }
     }
 
     func frame(of id: String) -> CGRect? {
