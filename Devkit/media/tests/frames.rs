@@ -120,6 +120,26 @@ fn decode_fixtures() {
 }
 
 #[test]
+fn a_vp8_webm_plays() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("sample-vp8.webm");
+    let encoded = std::process::Command::new(ffmpeg_sidecar::paths::ffmpeg_path())
+        .args(["-nostdin", "-v", "error", "-i", "fixtures/sample.mp4"])
+        .args(["-map", "0:v:0", "-an", "-c:v", "libvpx", "-threads", "1"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(encoded.status.success(), "{}", String::from_utf8_lossy(&encoded.stderr));
+
+    let id = loom_media_open_bytes(std::fs::read(path).unwrap().as_slice().into());
+    assert_ne!(id, 0, "FFmpeg-generated VP8 WebM");
+    assert_eq!(loom_media_frame_count(id), 5);
+    assert_eq!(loom_media_duration(id), 1.0);
+    assert_ne!(frame(id, 0.0), frame(id, 0.8));
+    loom_media_close(id);
+}
+
+#[test]
 fn sticker_loops_keep_the_authored_frame_rate() {
     use flate2::{
         Compression,

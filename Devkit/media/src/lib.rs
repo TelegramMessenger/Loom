@@ -154,7 +154,8 @@ impl Media {
             return refusing(Self::lottie(data));
         }
         if data.starts_with(b"\x1aE\xdf\xa3") {
-            return video::decode(data, "matroska", "libvpx-vp9");
+            return video::decode(data, "matroska", "libvpx-vp9")
+                .or_else(|| video::decode(data, "matroska", "libvpx"));
         }
         if matches!(data.get(4..8), Some(b"ftyp" | b"wide" | b"mdat" | b"moov")) {
             return refusing(if heif::is_picture(data) {

@@ -453,7 +453,7 @@ impl Clip {
         while player.next <= index {
             player.pixels = player.frames.next()?;
             player.next += 1;
-            if player.next > index && self.input.decoder == "libvpx-vp9" {
+            if player.next > index && self.input.demuxer == "matroska" {
                 premultiply(&mut player.pixels);
             }
         }
