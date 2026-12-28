@@ -45,7 +45,7 @@ extension LoomTextEditor {
         let before = editState
         guard allowsInputChanges?() != false else { return false }
         if forDeletion, !isEditable || editState != before { return false }
-        let accepted = finishComposition(committed: markedRange, forDeletion: forDeletion)
+        let accepted = finishComposition(committed: markedRange)
         guard composition == nil else { return false }
         discardInputMethodText()
         return accepted && (!forDeletion || isEditable)
@@ -59,7 +59,7 @@ extension LoomTextEditor {
         discardInputMethodText()
     }
 
-    func finishComposition(committed: NSRange?, forDeletion: Bool = false) -> Bool {
+    func finishComposition(committed: NSRange?) -> Bool {
         guard let original = composition else { return false }
         composition = nil
         markedRange = NSRange(location: NSNotFound, length: 0)
@@ -78,18 +78,17 @@ extension LoomTextEditor {
         let replaced = original.text.attributedSubstring(from: NSRange(location: prefix, length: initial.length - prefix - suffix))
         let replacement = lines.text.attributedSubstring(from: changed)
         let hasChanges = !replaced.isEqual(to: replacement)
-        if hasChanges, let shouldChangeText {
+        if hasChanges, shouldChangeText != nil {
             let removed = NSRange(location: prefix, length: replaced.length)
             let composed = (anchor, head)
             mutateText { lines.replace(changed, with: replaced) }
             anchor = original.selection.location
             head = NSMaxRange(original.selection)
-            let before = editState
-            let accepted = shouldChangeText(removed, replacement)
-            if forDeletion, composition != nil { return false }
-            let hostEdited = forDeletion && characterRevision != before.revision
-            guard accepted, !hostEdited, !forDeletion || selection == before.selection else {
-                if mark == nil && !hostEdited { mutateText { lines.setText(original.text) } }
+            let revision = characterRevision
+            let accepted = allowsEdit(removed, with: replacement)
+            guard composition == nil else { return false }
+            guard accepted else {
+                if mark == nil && characterRevision == revision { mutateText { lines.setText(original.text) } }
                 textDidChange()
                 selectionDidChange()
                 return false

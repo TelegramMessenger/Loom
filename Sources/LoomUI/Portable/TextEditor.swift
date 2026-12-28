@@ -385,7 +385,7 @@ public class LoomTextEditor: NSObject {
         return true
     }
 
-    private func allowsEdit(_ range: NSRange, with text: NSAttributedString) -> Bool {
+    final func allowsEdit(_ range: NSRange, with text: NSAttributedString) -> Bool {
         guard let shouldChangeText else { return true }
         let before = editState
         return shouldChangeText(range, text) && isEditable && editState == before

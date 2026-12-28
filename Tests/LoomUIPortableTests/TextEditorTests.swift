@@ -15,6 +15,10 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "new")
         editor.clipboard = NSAttributedString(string: "paste")
         XCTAssertFalse(editor.send("paste:", expecting: .string("new")))
+        editor.setAttributedText(NSAttributedString(string: "old draft"))
+        editor.mark("に", selecting: NSRange(1), replacing: .none)
+        editor.unmark()
+        XCTAssertEqual(editor.string, "new")
         XCTAssertFalse(editor.send("undo:"))
     }
 
