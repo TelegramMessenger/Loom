@@ -5335,6 +5335,7 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
             capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
             if name == "wrapped" && at == 1 {
                 use loom_render::page_text::typing::Typing;
+                let identity = page.focused_identity().unwrap();
                 let layout = page.snapshot().unwrap().layout;
                 let rows = laid_rows(layout);
                 let first = &rows.rows[0];
@@ -5342,7 +5343,7 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                 assert_eq!(end, rows.rows[1].units.start);
                 let rules = Segmented { clusters, words };
                 let mut field = Typing::new(
-                    page.focused_identity().unwrap(),
+                    identity,
                     page.field_edit().unwrap().text(),
                     true,
                     0,
