@@ -16,6 +16,11 @@ final class TooltipTests: ScreenTestCase {
         return screen
     }
 
+    private func pass(_ screen: Screen, _ seconds: Double) {
+        time += seconds
+        screen.frame(size, scale: 1, time: time)
+    }
+
     func testATooltipShowsAfterThePointerRests() throws {
         let screen = try buttons()
         screen.frame(size, scale: 1, time: 0.8)

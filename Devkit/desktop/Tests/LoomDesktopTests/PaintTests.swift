@@ -107,7 +107,7 @@ final class PaintTests: ScreenTestCase {
     }
 
     func testOnlyTheFrameOfAChildlessElementTakesTheClick() throws {
-        let screen = try make("""
+        let screen = try open("""
         state shown = false
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading) {
@@ -117,7 +117,6 @@ final class PaintTests: ScreenTestCase {
             if shown { Rect().frame(width: 200, height: 200).onTap { emit("cover") } }
         }.frame(width: 200, height: 200)
         """)
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(click(screen, 70, 10), ["outside"])
         XCTAssertEqual(click(screen, 50, 10), [])
         XCTAssertEqual(click(screen, 30, 30), ["around"])
