@@ -877,7 +877,7 @@ fn quotes_do_not_pile_up_while_a_text_is_prepared_again_and_again() {
     for resources in 1..4 {
         let snapshot = page.step(&[], &[], Surface { resources, ..surface }, &mut Lines).unwrap();
         assert!(rows.prepare(&snapshot, |request, output| {
-            let quote = QuoteBox { frame: request.inner, fill: 0, bar: QuoteBar::new([0.; 4], None, None), header: None };
+            let quote = QuoteBox { frame: request.inner, fill: [0.; 4], bar: QuoteBar::new([0.; 4], None, None), header: None };
             (0..MAX_COMMANDS / 2).try_for_each(|_| output.quote(quote))
         }).unwrap());
     }
@@ -9189,3 +9189,324 @@ ChartLegend(
     assert!(!page.snapshot().unwrap().moves_on);
 }
 
+#[test]
+fn percent_chart_local_pie_zoom_and_paged_preview_match_swift() {
+    use loom_render::step_fills::StepFills;
+    use loom_runtime::{
+        controls::{
+            Point,
+            actions::Tap,
+            batch::{Change, Input, TimedInput},
+        },
+        display::Step,
+        layout::tree::Kind,
+        page::{Page, Surface},
+    };
+    let source = r##"
+VStack(spacing: 0) {
+    Chart(
+        type: .percent,
+        series: [
+            ["id": "a", "name": "Alpha", "color": "#2ea6ff", "values": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]],
+            ["id": "b", "name": "Beta", "color": "#ff4455", "values": [90, 80, 70, 60, 50, 40, 30, 20, 10, 0]]
+        ],
+        x: [1704067200, 1704153600, 1704240000, 1704326400, 1704412800, 1704499200, 1704585600, 1704672000, 1704758400, 1704844800],
+        options: ["zoomToPie": true]
+    ).frame(width: 240, height: 180)
+    ChartPreview(
+        type: .percent,
+        series: [
+            ["id": "a", "name": "Alpha", "color": "#2ea6ff", "values": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]],
+            ["id": "b", "name": "Beta", "color": "#ff4455", "values": [90, 80, 70, 60, 50, 40, 30, 20, 10, 0]]
+        ],
+        x: [1704067200, 1704153600, 1704240000, 1704326400, 1704412800, 1704499200, 1704585600, 1704672000, 1704758400, 1704844800],
+        options: ["zoomToPie": true]
+    ).frame(width: 240, height: 48)
+}.frame(width: 240, height: 228)
+"##;
+    struct PieRoom;
+    impl AccessHost for PieRoom {}
+    impl TextHost for PieRoom {
+        fn weighted_width(&mut self, label: &str, _: f32, _: &str) -> Option<f64> {
+            Some(label.chars().count() as f64 * 7.)
+        }
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size { width: 10., height: 16. }, reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let bytes = compiled(source);
+    let base = Surface {
+        viewport: Size { width: 240., height: 228. },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut PieRoom).unwrap();
+    let tap = |_, _, _| Tap {
+        local: Point { x: 0., y: 0. },
+        window: Point { x: 0., y: 0. },
+        modifiers: 0,
+    };
+    let chart_bounds = Frame { x: 0., y: 0., width: 240., height: 180. };
+    let preview_bounds = Frame { x: 0., y: 180., width: 240., height: 48. };
+    let read_pair = |page: &Page| {
+        let snap = page.snapshot().unwrap();
+        let drawing = snap.display.drawing().unwrap();
+        let chart_src = drawing
+            .commands
+            .iter()
+            .find(|c| matches!(c.step, Step::Control { kind: Kind::Chart, .. }))
+            .unwrap()
+            .chart(snap.session, snap.layout)
+            .unwrap()
+            .unwrap();
+        let preview_src = drawing
+            .commands
+            .iter()
+            .find(|c| matches!(c.step, Step::Control { kind: Kind::ChartPreview, .. }))
+            .unwrap()
+            .chart(snap.session, snap.layout)
+            .unwrap()
+            .unwrap();
+        let chart = chart_src.stroke_chart(chart_bounds, 2., false).unwrap().unwrap();
+        let preview = preview_src
+            .stroke_preview(
+                Frame { x: 16., y: 181., width: 208., height: 46. },
+                2.,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        let preview_fills = StepFills::step_preview(&preview_src, &snap, preview_bounds)
+            .unwrap()
+            .unwrap();
+        (chart, preview, preview_fills)
+    };
+
+    let (before_chart, before_preview, _) = read_pair(&page);
+    assert!(before_chart.sectors.is_empty());
+    assert_eq!(before_chart.bands.len(), 2);
+    assert!(before_chart.zoom.is_none());
+    assert!(before_preview.bars.is_empty());
+
+    let click_day = Point { x: 120., y: 90. };
+    let open = [
+        TimedInput {
+            time: 0.1,
+            event: Input::ClickPress { point: click_day, clicks: 1 },
+        },
+        TimedInput {
+            time: 0.1,
+            event: Input::Release {
+                point: click_day,
+                window_local: Some(click_day),
+                cancelled: false,
+            },
+        },
+    ];
+    let (_, changes) = page
+        .step_inputs(&[], &open, Surface { now: 0.1, ..base }, &mut PieRoom, tap)
+        .unwrap();
+    assert!(!changes.iter().any(|c| matches!(c, Change::ChartZoom { .. })));
+
+    let (pie_chart, pie_preview, pie_fills) = read_pair(&page);
+    assert_eq!(pie_chart.sectors.len(), 2);
+    assert!(pie_chart.bands.is_empty());
+    assert!(pie_chart.zoom.is_some());
+    assert!(!pie_chart.title.contains(" - "));
+    assert!(!pie_preview.bars.is_empty());
+    assert!((pie_preview.upper - pie_preview.lower - 1. / 7.).abs() < 1e-6);
+    assert!(pie_fills.list().quads.len() > 6);
+    let first_day_title = pie_chart.title.clone();
+
+    let click_other_day = Point { x: 30., y: 204. };
+    let pick_day = [
+        TimedInput {
+            time: 0.2,
+            event: Input::ClickPress { point: click_other_day, clicks: 1 },
+        },
+        TimedInput {
+            time: 0.2,
+            event: Input::Release {
+                point: click_other_day,
+                window_local: Some(click_other_day),
+                cancelled: false,
+            },
+        },
+    ];
+    let (_, range_changes) = page
+        .step_inputs(&[], &pick_day, Surface { now: 0.2, ..base }, &mut PieRoom, tap)
+        .unwrap();
+    assert!(!range_changes.iter().any(|c| matches!(c, Change::ChartRange { .. })));
+    let (moved_chart, moved_preview, _) = read_pair(&page);
+    assert_eq!(moved_chart.sectors.len(), 2);
+    assert_ne!(moved_chart.title, first_day_title);
+    assert!(moved_preview.lower < 1e-6);
+    assert!((moved_preview.upper - 1. / 7.).abs() < 1e-6);
+
+    let zoom_out_pt = Point { x: 24., y: 20. };
+    let close = [
+        TimedInput {
+            time: 0.3,
+            event: Input::ClickPress { point: zoom_out_pt, clicks: 1 },
+        },
+        TimedInput {
+            time: 0.3,
+            event: Input::Release {
+                point: zoom_out_pt,
+                window_local: Some(zoom_out_pt),
+                cancelled: false,
+            },
+        },
+    ];
+    let (_, close_changes) = page
+        .step_inputs(&[], &close, Surface { now: 0.3, ..base }, &mut PieRoom, tap)
+        .unwrap();
+    assert!(!close_changes.iter().any(|c| matches!(c, Change::ChartZoomOut { .. })));
+    let (restored_chart, restored_preview, _) = read_pair(&page);
+    assert!(restored_chart.sectors.is_empty());
+    assert_eq!(restored_chart.bands.len(), 2);
+    assert!(restored_chart.zoom.is_none());
+    assert!(restored_preview.bars.is_empty());
+}
+
+#[test]
+fn keyframe_start_angle_animates_conic_gradient_without_missing_operands() {
+    use loom_render::scene_drawing::SceneDrawing;
+    use loom_runtime::{
+        display::{GradientShape, Step},
+        page::{Page, Surface},
+    };
+    let source = r##"
+Rect()
+    .gradient(type: "conic", colors: ["#ff0000", "#0000ff"], startAngle: 0)
+    .keyframes(duration: 1.0, curve: "linear", startAngle: [0, 3.141592653589793])
+    .frame(width: 80, height: 80)
+"##;
+    let bytes = compiled(source);
+    let viewport = Size { width: 80., height: 80. };
+    let frame = Frame { x: 0., y: 0., width: 80., height: 80. };
+    let surface = |now| Surface { viewport, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.0), &mut Room).unwrap();
+    let conic_angle = |page: &mut Page, now: f64| {
+        let shot = page.step(&[], &[], surface(now), &mut Room).unwrap();
+        let scene = shot.display.drawing().unwrap();
+        assert!(scene.missing.is_empty());
+        let drawing = SceneDrawing::new(scene, frame, &(), shot.display).unwrap();
+        assert_eq!(drawing.list().gradients.len(), 1);
+        let angle = scene
+            .commands
+            .iter()
+            .find_map(|c| match c.step {
+                Step::Shade { gradient, .. } => match scene.gradients[gradient as usize].shape {
+                    GradientShape::Conic { angle, .. } => Some(angle),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        (angle, shot.moves_on)
+    };
+    let (a0, moving0) = conic_angle(&mut page, 0.0);
+    assert!(a0.abs() < 1e-6);
+    assert!(moving0);
+    let (a25, moving25) = conic_angle(&mut page, 0.25);
+    assert!((a25 - std::f64::consts::FRAC_PI_4).abs() < 1e-3);
+    assert!(moving25);
+    let (a50, moving50) = conic_angle(&mut page, 0.5);
+    assert!((a50 - std::f64::consts::FRAC_PI_2).abs() < 1e-3);
+    assert!(moving50);
+    let (a75, moving75) = conic_angle(&mut page, 0.75);
+    assert!((a75 - 3. * std::f64::consts::FRAC_PI_4).abs() < 1e-3);
+    assert!(moving75);
+    let (a100, moving100) = conic_angle(&mut page, 1.0);
+    assert!(a100.abs() < 1e-6);
+    assert!(!moving100);
+}
+
+#[test]
+fn keyframe_inverted_continuous_round_mask_draws_smooth_cutout_without_missing_operands() {
+    use loom_render::{list::Surface as PaintSurface, scene_drawing::SceneDrawing};
+    use loom_runtime::{
+        display::MaskOperand,
+        page::{Page, Surface},
+    };
+    let smooth_source = r##"
+Rect()
+    .background("#ff0000")
+    .keyframes(
+        duration: 1.0,
+        curve: "linear",
+        maskWidth: [80, 60],
+        maskHeight: [80, 60],
+        maskRadius: [20, 15],
+        maskInvert: true,
+        maskCurve: "continuous"
+    )
+    .frame(width: 100, height: 100)
+"##;
+    let circular_source = r##"
+Rect()
+    .background("#ff0000")
+    .keyframes(
+        duration: 1.0,
+        curve: "linear",
+        maskWidth: [80, 60],
+        maskHeight: [80, 60],
+        maskRadius: [20, 15],
+        maskInvert: true,
+        maskCurve: "circular"
+    )
+    .frame(width: 100, height: 100)
+"##;
+    let viewport = Size { width: 100., height: 100. };
+    let frame = Frame { x: 0., y: 0., width: 100., height: 100. };
+    let surface = |now| Surface { viewport, now, ..Surface::default() };
+
+    let smooth_bytes = compiled(smooth_source);
+    let mut smooth_page = Page::open_bytes(&smooth_bytes, Trust::App, &[], &[], surface(0.0), &mut Room).unwrap();
+    let smooth_shot = smooth_page.step(&[], &[], surface(0.5), &mut Room).unwrap();
+    let smooth_scene = smooth_shot.display.drawing().unwrap();
+    assert!(smooth_scene.missing.is_empty());
+    let smooth_drawing = SceneDrawing::new(smooth_scene, frame, &(), smooth_shot.display).unwrap();
+    assert!(!smooth_drawing.list().paths.is_empty());
+    let smooth_data = match &smooth_scene.masks[0] {
+        MaskOperand::Path { data, even_odd, .. } => {
+            assert!(*even_odd);
+            data.as_ref()
+        }
+        _ => panic!("expected inverted path mask"),
+    };
+    assert!(!smooth_data.contains(" A"));
+
+    let circular_bytes = compiled(circular_source);
+    let mut circular_page = Page::open_bytes(&circular_bytes, Trust::App, &[], &[], surface(0.0), &mut Room).unwrap();
+    let circular_shot = circular_page.step(&[], &[], surface(0.5), &mut Room).unwrap();
+    let circular_scene = circular_shot.display.drawing().unwrap();
+    assert!(circular_scene.missing.is_empty());
+    let circular_data = match &circular_scene.masks[0] {
+        MaskOperand::Path { data, .. } => data.as_ref(),
+        _ => panic!("expected circular path mask"),
+    };
+    assert!(circular_data.contains(" A"));
+    assert_ne!(smooth_data, circular_data);
+
+    let paint_surface = PaintSurface { width: 100., height: 100., scale: 1., effects: true };
+    let circular_drawing = SceneDrawing::new(circular_scene, frame, &(), circular_shot.display).unwrap();
+    let smooth_layer = loom_render::software::paint(paint_surface, smooth_drawing.list(), &smooth_drawing.content).unwrap();
+    let circular_layer = loom_render::software::paint(paint_surface, circular_drawing.list(), &circular_drawing.content).unwrap();
+    let smooth_pixels = smooth_layer.bgra();
+    let circular_pixels = circular_layer.bgra();
+    let center = (50 * 100 + 50) * 4;
+    assert_eq!(smooth_pixels[center + 3], 0);
+    let border = (5 * 100 + 5) * 4;
+    assert_eq!(smooth_pixels[border + 2], 255);
+    assert_eq!(smooth_pixels[border + 3], 255);
+    let diff = smooth_pixels
+        .chunks_exact(4)
+        .zip(circular_pixels.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(diff > 0);
+}

@@ -1155,6 +1155,34 @@ impl<'doc> Page<'doc> {
         Ok(hit.map(|h| self.session.instances()[h.instance as usize].identity.0))
     }
 
+    pub fn text_drop_at(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
+        use crate::{controls::field_label::{SECRET_FIELD, SECURE}, layout::tree::Kind, model::Value};
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let mut walk = crate::controls::hit::HitWalk::default();
+        let found = walk.first(&scene.tree, scene.root, point, |hit| scene.targets[hit.instance as usize].takes_press());
+        let Some(hit) = found else { return Ok(None) };
+        let (node, values) = (self.session.instances()[hit.instance as usize], self.session.values());
+        let target = &scene.targets[hit.instance as usize];
+        let is_field = matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField));
+        let is_open = !target.declines_focus || self.layout.active_field(hit.instance).is_some();
+        if !is_field || !is_open || target.control.disabled {
+            return Ok(None);
+        }
+        for property in node.properties.slice(self.session.properties()).unwrap_or_default() {
+            let is_secret = match property.key {
+                SECURE => values.truth(property.value)?,
+                SECRET_FIELD => property.value != Value::Null && !values.text(property.value)?.is_empty(),
+                _ => false,
+            };
+            if is_secret {
+                return Ok(None);
+            }
+        }
+        Ok(Some(hit))
+    }
+
     pub fn segment_wheel_at(&mut self, point: Point) -> Result<Option<(u64, f64)>> {
         use crate::layout::tree::Kind;
         if !self.session.document().facts().has_segments {
@@ -1172,6 +1200,50 @@ impl<'doc> Page<'doc> {
         Some(changed)
     }
 
+    pub fn horizontal_swipe(&mut self, point: Point) -> Result<(u8, f64, f64)> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        if state.controls.hit(&scene, point, |_, t| {
+            t.scroll.is_some_and(|s| s.horizontal && s.furthest > 0.) && !t.scroll_policy.pager
+        }).is_some() {
+            return Ok((1, 0., 0.));
+        }
+        if self.segment_wheel_at(point)?.is_some_and(|(_, limit)| limit > 0.) {
+            return Ok((1, 0., 0.));
+        }
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        if let Some(hit) = state.controls.hit(&scene, point, |_, t| t.reveal_edge.is_some()) {
+            let width = scene.tree.nodes[hit.instance as usize].frame.width;
+            return Ok((2, hit.point.x, width));
+        }
+        Ok((0, 0., 0.))
+    }
+
+    pub fn pager_blocks_swipe_back(&mut self) -> Result<bool> {
+        use crate::layout::style::flag;
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let instances = self.session.instances();
+        let mut hidden = vec![false; instances.len()];
+        for (i, item) in instances.iter().enumerate() {
+            let Some(e) = self.layout.element(i) else { continue };
+            let is_hidden = item.parent.is_some_and(|p| hidden[p as usize])
+                || !self.layout.layout.tree.is_live(e)
+                || self.layout.layout.tree.style(e).has(flag::HIDDEN);
+            hidden[i] = is_hidden;
+            if !is_hidden
+                && scene.targets.get(i).is_some_and(|t| t.scroll_policy.pager && !t.control.disabled)
+                && self.layout.layout.tree.selected_page(e) > 0
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn swipe_target(&mut self, point: Point, row: bool) -> Result<Option<u32>> {
         let facts = self.session.document().facts();
         if row && !facts.has_reveal || !row && !facts.has_swipe {
@@ -1180,7 +1252,7 @@ impl<'doc> Page<'doc> {
         self.sync_controls()?;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = state.view.scene().ok_or(Error::PageFault)?;
-        Ok(state.controls.swipe_hit(&scene, point, row).map(|hit| hit.instance))
+        Ok(state.controls.swipe_hit(&scene, point, row, false).map(|hit| hit.instance))
     }
 
     pub fn wheel_handler(&mut self, point: Point) -> Result<Option<u32>> {
