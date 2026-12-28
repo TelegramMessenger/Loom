@@ -27,6 +27,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             });
             let mut state = 0;
             for (at, _) in instances.iter().enumerate().filter(|(_, i)| wanted[usize::from(i.kind)]) {
+                if super::media_slots::is_layer(snapshot.session, at) { continue }
                 if !super::media_slots::is_slot(snapshot.session, at) { state = 1; break }
                 state = 3;
             }
@@ -73,6 +74,20 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 }
             }
         }
+        [Input::Text("tabStop"), Input::Bool(forward), from] => {
+            let current = match from {
+                Input::Null => None,
+                Input::List([Input::Int(node), Input::Int(name)]) => Some(resolve(page, *node, *name)?),
+                _ => return None,
+            };
+            let target = if let Some(next) = page.tab_stop(current, forward).ok()? {
+                let items = page.snapshot().ok()?.session.instances();
+                u64::from(items.get(next as usize)?.node.0) << 32 | u64::from(crate::mac_display::name(items, next as usize))
+            } else {
+                u64::MAX
+            };
+            w.u64(target)?;
+        }
         [Input::Text("fieldOrder")] => {
             for item in page.snapshot().ok()?.session.instances() {
                 if item.kind == Kind::TextField as u8 || item.kind == Kind::SearchField as u8 {
@@ -104,9 +119,13 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[shield.area.x, shield.area.y, shield.area.width, shield.area.height])?;
             }
         }
-        [Input::Text("namedPin"), Input::Text(name)] => {
-            let at = page.named_instance(name)?;
-            w.put(&page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0.to_le_bytes())?;
+        [Input::Text("namedLayer"), Input::Text(name)] => {
+            let at = page.named_instance(name)? as usize;
+            let items = page.snapshot().ok()?.session.instances();
+            let item = items.get(at)?;
+            w.put(&item.identity.0.to_le_bytes())?;
+            w.u32(item.node.0)?;
+            w.u32(crate::mac_display::name(items, at))?;
         }
         [Input::Text("pinEntries")] => {
             let session = page.snapshot().ok()?.session;
@@ -146,6 +165,33 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let point = Point { x: number(x)?, y: number(y)? };
             w.put(&page.search_field_at(point).ok()??.to_le_bytes())?;
         }
+        [Input::Text("hitIDs"), x, y] => {
+            let mut hits = Vec::new();
+            page.hit_target(Point { x: number(x)?, y: number(y)? }, |at, _| {
+                hits.push(at as usize);
+                false
+            }).ok()?;
+            let snapshot = page.snapshot().ok()?;
+            for at in hits {
+                let name = snapshot.layout.id(snapshot.session, snapshot.layout.element(at)?);
+                if !name.is_empty() { w.string(&name)?; }
+            }
+        }
+        [Input::Text(kind @ ("hitDrag" | "hitStrip" | "hitPress" | "hitPressOrTap")), x, y] => {
+            let hit = page.hit_target(Point { x: number(x)?, y: number(y)? }, |_, target| match kind {
+                "hitDrag" => target.on_drag.is_some(),
+                "hitStrip" => !target.scroll_policy.pager && target.scroll.is_some_and(|s| s.horizontal && s.furthest > 1.),
+                _ => !target.control.disabled && (target.on_press.is_some() || kind == "hitPressOrTap" && target.control.tap),
+            }).ok()?;
+            if matches!(kind, "hitDrag" | "hitStrip") {
+                w.byte(hit.is_some().into())?;
+            } else {
+                let at = hit?.instance;
+                let session = page.snapshot().ok()?.session;
+                w.u32(crate::mac_display::name(session.instances(), at as usize))?;
+                host::append_element(session, at, &mut w.0)?;
+            }
+        }
         [Input::Text("control"), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
             w.byte(page.control_hit(point).ok()?.is_some().into())?;
@@ -173,12 +219,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             write_segments(page, page.named_instance(id)?, &mut w)?;
         }
         [Input::Text("segmentSlots"), Input::Int(node), Input::Int(name)] => {
-            let at = {
-                let items = page.snapshot().ok()?.session.instances();
-                items.iter().enumerate().position(|(i, item)| {
-                    i64::from(item.node.0) == node && i64::from(crate::mac_display::name(items, i)) == name
-                })? as u32
-            };
+            let at = resolve(page, node, name)?;
             write_segments(page, at, &mut w)?;
         }
         [Input::Text("measure"), width] => {
@@ -501,6 +542,18 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let f = page.control_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
+        [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden)] => {
+            let at = page.named_instance(name)?;
+            if skip_hidden {
+                let snapshot = page.snapshot().ok()?;
+                let element = snapshot.layout.element(at as usize)?;
+                if snapshot.layout.layout.tree.style(element).has(loom_runtime::layout::style::flag::HIDDEN) {
+                    return None;
+                }
+            }
+            let f = page.inspected_frame(at).ok()?;
+            w.floats(&[f.x, f.y, f.width, f.height])?;
+        }
         [Input::Text("style"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let snapshot = page.snapshot().ok()?;
@@ -553,6 +606,13 @@ fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::control
     host::append_element(session, at, &mut w.0)
 }
 
+fn resolve(page: &loom_runtime::page::Page<'_>, node: i64, name: i64) -> Option<u32> {
+    let items = page.snapshot().ok()?.session.instances();
+    items.iter().enumerate().position(|(i, item)| {
+        i64::from(item.node.0) == node && i64::from(crate::mac_display::name(items, i)) == name
+    }).map(|at| at as u32)
+}
+
 fn write_segments(page: &mut loom_runtime::page::Page<'_>, at: u32, w: &mut Writer) -> Option<()> {
     let frame = page.control_frame(at).ok()?;
     let identity = page.snapshot().ok()?.session.instances().get(at as usize)?.identity;
@@ -582,6 +642,31 @@ VStack(spacing: 0) {
 mod tests {
     use super::*;
     use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn named_queries_follow_display_geometry_and_visibility() {
+        let id = test_page(r#"ZStack {
+            Rect().frame(width: 60, height: 20).id("child")
+            Rect().frame(width: 10, height: 10).hidden(true).id("hidden")
+        }.scale(0.5)"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [false, true] {
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let surface = super::super::Surface { dark, ..live.surface };
+                super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
+            }
+            let rect = |name| query(id, &[Input::Text("rect"), Input::Text(name), Input::Bool(true)]);
+            let frame = rect("child").unwrap();
+            assert_eq!(f64::from_le_bytes(frame[16..24].try_into().unwrap()), 30.);
+            assert_eq!(f64::from_le_bytes(frame[24..32].try_into().unwrap()), 10.);
+            assert!(rect("hidden").is_none());
+            assert!(rect("absent").is_none());
+            assert_eq!(query(id, &[Input::Text("namedLayer"), Input::Text("child")]).unwrap().len(), 16);
+        }
+        assert!(crate::free(id));
+    }
 
     #[test]
     fn opening_frames_require_the_editor_to_be_outside_the_virtual_rows() {
