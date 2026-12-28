@@ -155,7 +155,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let revision = snapshot.revision;
         let mut out = live.stamp(id, revision);
         if let [Input::Bool(true)] = args {
-            if revision != live.presented { *reason = Reason::Pending; return None }
+            if Some(revision) != live.presented { *reason = Reason::Pending; return None }
             return Some(out.0);
         }
         if args.is_empty() { return Some(out.0) }
@@ -201,7 +201,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("revision")] => w.u64(page.snapshot().ok()?.revision)?,
         [Input::Text("captureAllowed"), Input::Text(name), Input::Bool(subtree)] => {
             let s = page.snapshot().ok()?;
-            if s.revision != live.presented || live.presented == 0 { *reason = Reason::Pending; return None }
+            if Some(s.revision) != live.presented { *reason = Reason::Pending; return None }
             let root = if name.is_empty() { None } else {
                 Some(s.layout.element(unique(&s, name, None, reason)? as usize)?)
             };
@@ -375,6 +375,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     w.floats(&[opacity])?;
                 }
             }
+        }
+        [Input::Text("sceneUsage"), Input::Bool(redraw)] => {
+            let snapshot = page.snapshot().ok()?;
+            let scene = snapshot.display.drawing()?;
+            w.u64(scene.turn())?;
+            w.count(scene.kept_commands())?;
+            if redraw { page.show_rows_again(); }
         }
         [Input::Text("fillDraws")] => w.u64(page.snapshot().ok()?.display.drawing()?.fill_draws.load(std::sync::atomic::Ordering::Relaxed))?,
         [Input::Text("particleLayer")] => {
@@ -648,7 +655,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("moveDisplayRow"), Input::Int(id), from, to] => {
             let at = instance(page, id)?;
             let (from, to) = (integer(from)?, integer(to)?);
-            page.with_session(|session| session.move_display_row(at, from, to)).ok()?;
+            if !page.drags_rows_of(loom_runtime::identity::InstanceId(id as u64)) {
+                page.with_session(|session| session.move_display_row(at, from, to)).ok()?;
+            }
             w.byte(1)?;
         }
         [Input::Text("rowOrder"), Input::Int(node), Input::Int(name)] => {
@@ -1247,7 +1256,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 &[scroll, distance] if name == "pageMenu" => slide(scroll, distance)?,
                 _ => return None,
             };
-            if name == "pageMenu" && page.snapshot().ok()?.revision != live.presented { *reason = Reason::Pending; return None }
+            if name == "pageMenu" && Some(page.snapshot().ok()?.revision) != live.presented { *reason = Reason::Pending; return None }
             let (text, menu) = page.menu_hits(point, slide).ok()?;
             if name == "pageMenu" {
                 let action = if slide.is_none() {
@@ -1452,7 +1461,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             if name.is_empty() { *reason = Reason::Invalid; return None }
             let snapshot = page.snapshot().ok()?;
             let acting = matches!(args, [Input::Bool(true)]);
-            if live.presented == 0 || snapshot.revision != live.presented && !acting { *reason = Reason::Pending; return None }
+            if live.presented.is_none() || Some(snapshot.revision) != live.presented && !acting { *reason = Reason::Pending; return None }
             let at = match args {
                 [] | [Input::Null] => unique(&snapshot, name, None, reason)?,
                 [Input::Bool(true)] => {
@@ -1539,7 +1548,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 [scope, scroll, distance, rest @ ..] => {
                     let snapshot = page.snapshot().ok()?;
                     let root = row_scope(&snapshot, id, *scope, reason)?;
-                    if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+                    if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
                     (root, slide(*scroll, *distance)?, rest)
                 }
                 _ => return None,
@@ -1688,7 +1697,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("keyboardRow"), scope, key @ Input::Text(name), inset, direction, previous] => {
             let snapshot = page.snapshot().ok()?;
-            if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+            if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
             let scroll = row_scope(&snapshot, id, scope, reason)??;
             let row = row_part(&snapshot, Some(scroll), key, name, reason)?;
             let previous = match previous {
@@ -1703,7 +1712,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("motionRow"), scope, key, Input::Text(name), scroll, distance] => {
             let snapshot = page.snapshot().ok()?;
             let root = row_scope(&snapshot, id, scope, reason)?;
-            if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+            if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
             let at = row_part(&snapshot, root, key, name, reason)?;
             let slide = slide(scroll, distance)?;
             w.u64(snapshot.session.instances().get(at as usize)?.identity.0)?;
@@ -2017,7 +2026,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 page.named_instance(name)?
             } else {
                 let snapshot = page.snapshot().ok()?;
-                if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+                if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
                 unique(&snapshot, name, None, reason)?
             };
             if skip_hidden {
