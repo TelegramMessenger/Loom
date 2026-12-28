@@ -559,9 +559,10 @@ fn an_arrow_key_goes_on_from_the_step_that_waits() {
             test.send(Input::Key("right"));
         }
     }
+    assert_eq!(test.state()[TAB], "1");
     assert_eq!(test.state()[STEP], "3");
     assert!(!test.wait(0.5));
-    assert_eq!(test.state()[LOG], "s");
+    assert_eq!(test.state()[LOG], "cts");
 }
 
 #[test]
