@@ -1053,6 +1053,24 @@ fn painted(layer: Layer, commands: &[Command], quads: &[Quad]) -> loom_render::p
 }
 
 #[test]
+fn an_identity_transform_keeps_fractional_edges_on_the_original_background() {
+    let quads = [
+        solid(0., 0., 8., 6., 0x1c2431ff),
+        solid(0.3, 0.7, 5.4, 3.8, 0xff0000ff),
+        solid(0.6, 1.2, 4.7, 2.4, 0x0044ff80),
+    ];
+    let commands = [
+        Command::Quad(0),
+        Command::Group { layer: 0, children: 2 },
+        Command::Quad(1),
+        Command::Quad(2),
+    ];
+    let direct = painted(Layer::Opacity(1.), &commands, &quads);
+    let grouped = painted(Layer::Transform(loom_render::geometry::Affine::IDENTITY), &commands, &quads);
+    assert_eq!(grouped.bgra(), direct.bgra());
+}
+
+#[test]
 fn a_mask_keeps_the_body_where_its_stencil_is_drawn() {
     // The body fills the picture; the stencil is a half-clear box in a corner.
     let quads = [solid(0., 0., 8., 6., 0xff0000ff), solid(0., 0., 4., 3., 0x000000ff), solid(4., 3., 4., 3., 0x00000080)];
@@ -1279,7 +1297,11 @@ fn rounded_clear_and_inset_shadows() {
     let mut inset = shadow(2., [0., 0.], 0., 0.);
     inset.inset = true;
     let list = DisplayList { commands: &[Command::Shadow(0)], shadows: &[inset], ..Default::default() };
-    assert_eq!(paint(surface(1.), list, &Display::default()).err(), Some(PaintError::Unsupported("inset shadow")));
+    let painted = paint(surface(1.), list, &Display::default()).unwrap();
+    let at = |x: usize, y: usize| painted.bgra().as_chunks::<4>().0[y * 8 + x][3];
+    assert_eq!(at(0, 0), 0);
+    assert!(at(2, 1) > 0);
+    assert_eq!(at(5, 2), 0);
 }
 
 fn drawn(style: loom_render::list::PathStyle, verbs: &[u8], points: &[f32], scale: f32) -> Result<loom_render::picture_layer::PictureLayer, loom_render::software::PaintError> {

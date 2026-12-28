@@ -293,7 +293,7 @@ enum Outcome {
 #[derive(Default)]
 struct Compound {
     kind: Option<String>,
-    root: bool,
+    root: usize,
     ids: Vec<String>,
     classes: Vec<String>,
     attributes: Vec<(String, Option<String>)>,
@@ -301,7 +301,7 @@ struct Compound {
 
 impl Compound {
     fn specificity(&self) -> usize {
-        let middle = self.classes.len() + self.attributes.len() + usize::from(self.root);
+        let middle = self.classes.len() + self.attributes.len() + self.root;
         (self.ids.len().min(1023) << 20)
             | (middle.min(1023) << 10)
             | usize::from(self.kind.is_some())
@@ -315,7 +315,7 @@ impl Compound {
 
     fn matches(&self, node: &Node, elements: &[Element], root: bool, source: &str) -> bool {
         let element = &elements[node.element];
-        if self.kind.as_ref().is_some_and(|kind| *kind != element.name) || (self.root && !root) {
+        if self.kind.as_ref().is_some_and(|kind| *kind != element.name) || (self.root > 0 && !root) {
             return false;
         }
         let attrs = &element.attrs;
@@ -791,9 +791,16 @@ fn write(winners: &[(Rc<[Declaration]>, usize)], element: &mut Element) {
     let fixed: HashSet<String> = inline_declarations(&inline)
         .filter_map(|declaration| {
             let colon = text::find_char(&declaration, ':')?;
-            strip_important(&declaration[colon + 1..])
-                .1
-                .then(|| text::lowercased(text::trimmed_lines(&declaration[..colon])))
+            let (value, is_important) =
+                strip_important(text::trimmed_lines(&declaration[colon + 1..]));
+            if !is_important {
+                return None;
+            }
+            let name = text::lowercased(text::trimmed_lines(&declaration[..colon]));
+            if is_paint_property(&name) && !is_paint(value) {
+                return None;
+            }
+            Some(name)
         })
         .collect();
     let mut important = String::new();
@@ -898,7 +905,7 @@ fn compound(prelude: &str, source: &[u8], i: &mut usize) -> Option<Compound> {
                 if identifier(source, i)? != "root" {
                     return None;
                 }
-                out.root = true;
+                out.root += 1;
             }
             b'[' => out.attributes.push(attribute(prelude, source, i)?),
             _ => break,
@@ -987,5 +994,21 @@ mod tests {
         let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
         let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
         assert_eq!(node.fill, crate::vector::Paint::Color(0x0000_00ff));
+    }
+
+    #[test]
+    fn repeated_root_increases_specificity() {
+        let svg = "<svg viewBox='0 0 100 100'><style>:root:root rect{fill:red} :root rect{fill:blue}</style><rect width='5' height='5'/></svg>";
+        let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0xff00_00ff));
+    }
+
+    #[test]
+    fn invalid_important_does_not_hide_valid_paint() {
+        let svg = "<svg viewBox='0 0 100 100'><style>rect{fill:blue!important}</style><rect width='5' height='5' style='fill:bogus!important'/></svg>";
+        let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0x0000_ffff));
     }
 }

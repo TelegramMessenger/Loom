@@ -92,6 +92,27 @@ fn endless_keyframes_are_sent_once_and_the_page_rests() {
 }
 
 #[test]
+fn a_repeating_stroke_and_the_arcs_of_a_pie_do_not_share_a_row_number() {
+    let ring = motion_tests::hosted(motion_tests::page(TWO));
+    let pie = motion_tests::test_page(r##"PieChart([["id": 1, "count": 3, "color": "#3478F6"]]).borderColor(.background).lineWidth(1).frame(width: 300, height: 200)"##);
+    let numbers = |page| {
+        let tree = crate::page::with_display(page, |s, labels| Presenter::default().collect_frame(s, 2., &mut None, Some(labels))).flatten().unwrap();
+        let mut numbers = [Vec::new(), Vec::new()];
+        for (_, node) in tree.nodes.iter() {
+            numbers[0].extend(node.path.as_slice().iter().map(|row| row[0]));
+            numbers[1].extend(node.looped.iter().flat_map(|looped| looped.0.rows(looped.1)).map(|row| row[0]));
+        }
+        numbers
+    };
+    let start = crate::with_page_snapshot(ring, |s| s.seconds).unwrap();
+    later(ring, start + 0.5);
+    let ([outline, moves], [arcs, _]) = (numbers(ring), numbers(pie));
+    assert!(!outline.is_empty() && !moves.is_empty() && arcs.contains(&super::ARC_ROW));
+    assert!(!outline.iter().chain(&arcs).any(|number| moves.contains(number)));
+    assert!(crate::free(ring) && crate::free(pie));
+}
+
+#[test]
 fn a_blur_whose_opacity_and_turn_never_end_keeps_its_movement() {
     let page = motion_tests::hosted(motion_tests::test_page(
         r#"Rect().backdrop(blur: 12).frame(width: 40, height: 20).keyframes(opacity: [0.3, 1, 0.3], rotation: [0, 360, 0], duration: 2, repeat: true)"#,
@@ -324,4 +345,70 @@ fn direct_vector_pixels_sample_each_stroke_of_a_raster_group() {
         assert_eq!(alpha(&middle.bgra, 74, y), 0);
     }
     assert!(crate::free(page));
+}
+
+#[test]
+fn media_progress_keeps_its_turn_while_the_stroke_retargets() {
+    let document = motion_tests::test_document(r##"
+        state later = false
+        RadialProgress("fetching", progress: later ? 0.73 : 0.27)
+            .background("#00000099").color(.white).frame(width: 40, height: 40)
+    "##);
+    let page = motion_tests::hosted(crate::page::host::tests::hosted_document(&document, 1));
+    let display = super::open_with_controls(true).id;
+    let layers = || {
+        let handle = crate::find::<Mutex<Presenter>>(display).unwrap();
+        let state = handle.lock().unwrap();
+        let nodes = &state.previous.nodes;
+        let track = |kind| {
+            let (id, layer) = nodes.iter().find(|(_, node)| node.style.kind == kind && node.looped.is_some()).expect("compositor animation");
+            let (animation, part) = layer.looped.as_deref().unwrap();
+            (*id, animation.rows(*part))
+        };
+        assert!(nodes.iter().any(|(_, n)| n.style.kind == super::VECTOR_BITMAP && n.looped.is_none()));
+        (track(6), track(20))
+    };
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let (turn, (shape, grow)) = layers();
+    assert_eq!(turn.1[0], [7., 4., 2., 0., 2., 0., f64::INFINITY]);
+    assert_eq!(turn.1[2][2], std::f64::consts::TAU);
+    assert_eq!(grow[0], [7., 8., 2., 0., 0.2, 0., 1.]);
+    assert_eq!([grow[1][2], grow[2][2]], [0., 0.27]);
+    assert!(!moves_on(page));
+    let mut next = motion_tests::packet(Some(true), None);
+    next[32] = 4;
+    next[33..41].copy_from_slice(&0.1_f64.to_le_bytes());
+    assert_eq!(step(page, Some(&next), Output::Advance).state, crate::DONE);
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let (kept, (stroke, retarget)) = layers();
+    assert_eq!(kept, turn);
+    assert_eq!(stroke, shape);
+    assert_eq!(retarget[0], [7., 8., 2., 0.1, 0.2, 0., 1.]);
+    assert_eq!([retarget[1][2], retarget[2][2]], [0.135, 0.73]);
+    assert!(!moves_on(page));
+    later(page, 1.1);
+    assert_eq!(present(display, page, 2., 0, accept), Some(0));
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
+fn gallery_progress_grows_without_turning_and_reverse_progress_moves_the_start() {
+    let document = motion_tests::test_document(r#"
+        VStack {
+            RadialProgress("impossible", progress: ["value": 0.27, "updateID": 1], twist: false, animated: false)
+                .frame(width: 40, height: 40)
+            RadialProgress("impossible", progress: 0.6, clockwise: false).frame(width: 20, height: 20)
+        }
+    "#);
+    let page = motion_tests::hosted(crate::page::host::tests::hosted_document(&document, 1));
+    let display = super::open_with_controls(true).id;
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let tracks = playing(display);
+    let mut channels: Vec<_> = tracks.iter().map(|(kind, rows)| (*kind, rows[0][1] as u8)).collect();
+    channels.sort_unstable();
+    assert_eq!(channels, [(6, 4), (20, 7), (20, 8)]);
+    assert!(tracks.iter().any(|(_, rows)| rows[0][1] == 8. && rows[2][2] == 0.27));
+    assert!(tracks.iter().any(|(_, rows)| rows[0][1] == 7. && rows[2][2] == 0.6));
+    assert!(!moves_on(page));
+    assert!(crate::free(display) && crate::free(page));
 }

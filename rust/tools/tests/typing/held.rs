@@ -60,6 +60,7 @@ impl Held {
         if let Some((slot, text)) = outcome.stored {
             assert_eq!(self.screen.text(loom_runtime::model::SlotId(slot)), text);
         }
+        self.screen.collect();
     }
 
     fn place(&self, id: &str) -> usize {
@@ -105,7 +106,7 @@ impl Held {
             "unmark" => self.send(Typed::Unmark),
             "select" => {
                 let [from, to] = ["from", "to"].map(|end| event.number(end).unwrap() as usize);
-                self.send(Typed::Caret { offset: from, word: false });
+                self.send(Typed::Caret { offset: from, clicks: 1 });
                 let arrow = code(if to < from { "left" } else { "right" }).unwrap();
                 while self.screen.page.field_edit().is_some_and(|edit| edit.caret() != to) {
                     self.send(Typed::Key { code: arrow, letter: None, flags: flags(self.system, &["shift"]) });
@@ -167,7 +168,9 @@ fn play(name: &str, system: System) {
     let compared = |line: &str| {
         let key = line.split(' ').next().unwrap_or_default();
         let is_list = name == "typing-list";
-        key.starts_with("reads.") && !(is_list && line.ends_with("\"\"")) || is_list && key == "focus" || ["text", "selection", "marked", "undo", "redo"].contains(&key)
+        key == "!"
+            || key.starts_with("reads.") && !(is_list && line.ends_with("\"\""))
+            || ["focus", "text", "selection", "marked", "undo", "redo"].contains(&key)
     };
     let result = replay_only(name, compared, |event| {
         if event.kind == "open" {
@@ -178,7 +181,10 @@ fn play(name: &str, system: System) {
         held.perform(event);
         let text = held.screen.page.field_edit().map_or("", |edit| edit.text()).to_owned();
         held.rows = rows(&Lines::new(&text, &event.measured));
-        State { happened: Vec::new(), values: held.state().into_iter().filter(|(key, value)| compared(&format!("{key} {value}"))).collect() }
+        State {
+            happened: held.screen.calls.drain(..).map(super::spoken).collect(),
+            values: held.state().into_iter().filter(|(key, value)| compared(&format!("{key} {value}"))).collect(),
+        }
     });
     println!("{name}, {system:?}: {} sequences, {} states", result.sequences, result.states);
     let unexpected = recording::unexpected(name, &result.differences, include_str!("known-held.txt"));
