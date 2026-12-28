@@ -17,6 +17,7 @@ pub struct SceneDrawing {
     quads: Vec<Quad>,
     layers: Vec<Layer>,
     pictures: Vec<Picture>,
+    shader_fills: Vec<ShaderFill>,
     text: Vec<TextLine>,
     shadows: Vec<Shadow>,
     glass: Vec<Glass>,
@@ -26,6 +27,7 @@ pub struct SceneDrawing {
     stops: Vec<ColorStop>,
     shaders: Vec<ShaderEffect>,
     shader_floats: Vec<f32>,
+    shader_words: Vec<u32>,
 }
 
 fn shape(shell: Shell) -> BoxShape {
@@ -47,6 +49,7 @@ fn clip(shell: Shell) -> Layer {
 fn group(effect: Effect, start: usize, viewport: Frame) -> Result<Layer, Error> {
     Ok(match effect {
         Effect::Clip(shell) => clip(shell),
+        Effect::Viewport(_) => Layer::Opacity(1.),
         Effect::Composite(bounds) => Layer::Composite(bounds),
         Effect::Opacity(alpha) => Layer::Opacity(alpha as f32),
         Effect::Blur(radius) => Layer::Blur(radius as f32),
@@ -487,21 +490,46 @@ impl SceneDrawing {
                     end,
                 } => {
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
-                    let Some(kind) = crate::shade::Builtin::from_name(&program.name) else {
-                        return Err(Error::Effect);
+                    let custom = resources.effect(&program.name);
+                    let builtin = if custom.is_none() {
+                        crate::shade::Builtin::from_name(&program.name)
+                    } else {
+                        None
                     };
+                    if custom.is_none() && builtin.is_none() {
+                        return Err(Error::Effect);
+                    }
                     let bounds = shell.frame;
                     let layer = if bounds.width <= 0.
                         || bounds.height <= 0.
-                        || (kind == crate::shade::Builtin::Grayscale
+                        || matches!(builtin, Some(crate::shade::Builtin::Grayscale))
                             && program.blurs.is_empty()
-                            && program.arguments[0][0] <= 0.)
-                        || (kind == crate::shade::Builtin::Identity && program.blurs.is_empty())
+                            && program.arguments[0][0] <= 0.
+                        || matches!(builtin, Some(crate::shade::Builtin::Identity))
+                            && program.blurs.is_empty()
                     {
                         Layer::Opacity(1.)
                     } else {
+                        let (kind, reach_name) = if let Some(custom) = custom {
+                            let words_start = drawing.shader_words.len() as u32;
+                            drawing.shader_words.extend_from_slice(&custom.words);
+                            let words = TableRange {
+                                start: words_start,
+                                count: custom.words.len() as u32,
+                            };
+                            (
+                                ShaderKind::Program {
+                                    id: custom.program,
+                                    words,
+                                },
+                                if custom.reaches { "" } else { "identity" },
+                            )
+                        } else {
+                            let kind = builtin.unwrap();
+                            (ShaderKind::Builtin(kind), kind.name())
+                        };
                         let reach = loom_runtime::display::effect_reach(
-                            kind.name(),
+                            reach_name,
                             &program.arguments,
                             &program.blurs,
                             [bounds.width, bounds.height],
@@ -705,29 +733,227 @@ impl SceneDrawing {
                 }
                 Step::Shader { shell, shader } => {
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
-                    if program.blurs.iter().any(|pass| pass.radius != [0.; 2]) {
-                        return Err(Error::Effect);
-                    }
+                    let visible_blurs: Vec<_> = program
+                        .blurs
+                        .iter()
+                        .filter(|pass| pass.radius != [0.; 2])
+                        .copied()
+                        .collect();
+                    let has_blurs = !visible_blurs.is_empty();
+                    let inner_shell = if has_blurs {
+                        Shell {
+                            radii: [0.; 4],
+                            ..shell
+                        }
+                    } else {
+                        shell
+                    };
+                    let mut inner = Vec::new();
                     match resources.scene_picture(item.instance) {
                         Some(handle) => {
                             let index = drawing.pictures.len() as u32;
                             drawing.pictures.push(Picture {
                                 handle,
                                 time: 0.,
-                                shape: shape(shell),
-                                image: shell.frame,
+                                shape: shape(inner_shell),
+                                image: inner_shell.frame,
                                 tint: None,
                                 opacity: 1.,
                                 grows: 0.,
                             });
-                            Command::Picture(index)
+                            inner.push(Command::Picture(index));
                         }
-                        None if program.instances.is_none()
-                            && matches!(&*program.name, "gradient" | "aurora" | "meshGradient" | "blob") =>
-                        {
-                            return Err(Error::Effect);
+                        None if program.instances.is_some() => {
+                            if &*program.name == "quad"
+                                && let Some(instances) = program.instances.as_deref()
+                            {
+                                let arg = program.arguments[0];
+                                let ink = if arg[3] > 0. {
+                                    arg.map(f64::from)
+                                } else {
+                                    [1., 1., 1., 1.]
+                                };
+                                let mut quads = Vec::new();
+                                for instance in instances {
+                                    let v = instance.values;
+                                    let scale = f64::from(v[4]);
+                                    let opacity = f64::from(v[6]).clamp(0., 1.);
+                                    if opacity <= 0.
+                                        || scale == 0.
+                                        || !v[..7].iter().all(|c| c.is_finite() && f64::from(*c).abs() <= 1_000_000.)
+                                    {
+                                        continue;
+                                    }
+                                    let width = (f64::from(v[2]) * scale).abs();
+                                    let height = (f64::from(v[3]) * scale).abs();
+                                    if !width.is_finite()
+                                        || !height.is_finite()
+                                        || width <= 0.
+                                        || height <= 0.
+                                        || width.max(height) > 10_000_000.
+                                    {
+                                        continue;
+                                    }
+                                    let cx = inner_shell.frame.x + f64::from(v[0]);
+                                    let cy = inner_shell.frame.y + f64::from(v[1]);
+                                    let color = packed(ink, opacity);
+                                    let angle = f64::from(v[5]);
+                                    if angle == 0. {
+                                        quads.push(drawing.quad(Quad {
+                                            shape: BoxShape {
+                                                frame: Frame {
+                                                    x: cx - width / 2.,
+                                                    y: cy - height / 2.,
+                                                    width,
+                                                    height,
+                                                },
+                                                radii: [0.; 4],
+                                                smooth: false,
+                                            },
+                                            color,
+                                            ..Default::default()
+                                        }));
+                                    } else {
+                                        let (s, c) = angle.to_radians().sin_cos();
+                                        let transform = crate::geometry::Affine {
+                                            a: c,
+                                            b: s,
+                                            c: -s,
+                                            d: c,
+                                            tx: cx,
+                                            ty: cy,
+                                        };
+                                        let layer = drawing.layers.len() as u32;
+                                        drawing.layers.push(Layer::Transform(transform));
+                                        quads.push(Command::Group { layer, children: 1 });
+                                        quads.push(drawing.quad(Quad {
+                                            shape: BoxShape {
+                                                frame: Frame {
+                                                    x: -width / 2.,
+                                                    y: -height / 2.,
+                                                    width,
+                                                    height,
+                                                },
+                                                radii: [0.; 4],
+                                                smooth: false,
+                                            },
+                                            color,
+                                            ..Default::default()
+                                        }));
+                                    }
+                                }
+                                if !quads.is_empty() {
+                                    let clip_layer = drawing.layers.len() as u32;
+                                    drawing.layers.push(clip(inner_shell));
+                                    inner.push(Command::Group {
+                                        layer: clip_layer,
+                                        children: quads.len() as u32,
+                                    });
+                                    inner.extend(quads);
+                                }
+                            } else if &*program.name == "atlas"
+                                && let Some(lines) = resources.shader_text(item.instance)
+                                && !lines.is_empty()
+                            {
+                                let clip_layer = drawing.layers.len() as u32;
+                                drawing.layers.push(clip(inner_shell));
+                                inner.push(Command::Group {
+                                    layer: clip_layer,
+                                    children: lines.len() as u32,
+                                });
+                                for &line in lines {
+                                    let index = drawing.text.len() as u32;
+                                    drawing.text.push(line);
+                                    inner.push(Command::Text(index));
+                                }
+                            }
                         }
-                        None => drawing.quad(Quad::default()),
+                        None => {
+                            if let Some(kind) = crate::shader_fills::BuiltinFill::from_name(&program.name) {
+                                let index = drawing.shader_fills.len() as u32;
+                                drawing.shader_fills.push(ShaderFill {
+                                    kind,
+                                    shape: shape(inner_shell),
+                                    time: program.seconds,
+                                    arguments: program.arguments,
+                                });
+                                inner.push(Command::ShaderFill(index));
+                            } else if &*program.name == "blob" {
+                                let blob_layers = crate::shader_blob::layers(
+                                    &program.arguments,
+                                    program.seconds,
+                                    inner_shell.frame,
+                                    inner_shell.radii,
+                                );
+                                if !blob_layers.is_empty() {
+                                    let clip_layer = drawing.layers.len() as u32;
+                                    drawing.layers.push(Layer::Clip(inner_shell.frame));
+                                    inner.push(Command::Group {
+                                        layer: clip_layer,
+                                        children: blob_layers.len() as u32,
+                                    });
+                                    for layer in blob_layers {
+                                        inner.push(drawing.paths.push_path(
+                                            &layer.verbs,
+                                            &layer.coordinates,
+                                            &[],
+                                            crate::geometry::Affine::IDENTITY,
+                                            PathStyle::Fill { even_odd: false },
+                                            packed(layer.color, 1.),
+                                        )?);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if inner.is_empty() {
+                        drawing.quad(Quad::default())
+                    } else if has_blurs {
+                        if drawing.commands.len() + following.len() + 1 + inner.len() > MAX_COMMANDS {
+                            return Err(Error::Limit);
+                        }
+                        let start = drawing.shader_floats.len() as u32;
+                        for pass in &visible_blurs {
+                            let [x, y, w, h] = pass.within;
+                            drawing.shader_floats.extend_from_slice(&[
+                                pass.radius[0],
+                                pass.radius[1],
+                                pass.flags as f32,
+                                x,
+                                y,
+                                w,
+                                h,
+                                pass.scale[0],
+                                pass.scale[1],
+                            ]);
+                        }
+                        let passes = TableRange {
+                            start,
+                            count: (visible_blurs.len() * (crate::passes::VALUES + 2)) as u32,
+                        };
+                        let blur_layer = drawing.layers.len() as u32;
+                        drawing.layers.push(Layer::FillBlur {
+                            shape: shape(shell),
+                            passes,
+                        });
+                        let count = inner.len() as u32;
+                        for cmd in inner {
+                            following.push((at, cmd));
+                        }
+                        Command::Group {
+                            layer: blur_layer,
+                            children: count,
+                        }
+                    } else {
+                        if drawing.commands.len() + following.len() + inner.len() > MAX_COMMANDS {
+                            return Err(Error::Limit);
+                        }
+                        let mut commands = inner.into_iter();
+                        let first = commands.next().unwrap();
+                        for cmd in commands {
+                            following.push((at, cmd));
+                        }
+                        first
                     }
                 }
                 Step::Path { path, frame, fits, fill, even_odd, stroke: Some(stroke) } => {
@@ -834,8 +1060,7 @@ impl SceneDrawing {
                         width,
                         height,
                     };
-                    if let Some(art) = art {
-                        let asset = resources.particle_art(art).ok_or(Error::Resource)?;
+                    if let Some(asset) = art.and_then(|art| resources.particle_art(art)) {
                         if !(asset.size.width > 0. && asset.size.height > 0. && scale > 0.) {
                             drawing.quad(Quad::default())
                         } else {
@@ -1349,11 +1574,13 @@ impl SceneDrawing {
             backdrops: &self.backdrops,
             programs: &self.programs,
             pictures: &self.pictures,
+            shader_fills: &self.shader_fills,
             text: &self.text,
             gradients: &self.gradients,
             stops: &self.stops,
             shaders: &self.shaders,
             shader_floats: &self.shader_floats,
+            shader_words: &self.shader_words,
             ..Default::default()
         }
     }

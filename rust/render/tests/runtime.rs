@@ -2660,6 +2660,41 @@ fn compiled(source: &str) -> Vec<u8> {
 }
 
 #[test]
+fn moving_rows_can_reuse_ordinary_pictures_but_not_viewport_pictures() {
+    use loom_runtime::display::{Grid, Op, Scene, Stage, Step};
+    for mode in ["fill", "viewport 0 0 180 420"] {
+        let source = r#"
+ScrollView {
+    VStack(spacing: 0) {
+        for n in range(30) key n {
+            HStack(spacing: 0) {
+                for m in range(6) { Image("a").frame(width: 20, height: 40).contentMode("MODE") }
+            }.background("white")
+        }
+    }
+}.frame(width: 180, height: 420)
+"#;
+        let bytes = compiled(&source.replace("MODE", mode));
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size { width: 180., height: 420. };
+        page.show(&mut session, &mut Lines, size).unwrap();
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        for distance in [5., 15.] {
+            let turn = scene.turn();
+            page.scroll_by(0, distance);
+            page.scene_at(Stage::at(distance), size, Grid::default(), &mut scene);
+            let kept = scene.kept_since(turn).iter().any(|range| {
+                scene.commands[range.first as usize..(range.first + range.count) as usize]
+                    .iter().any(|c| matches!(c.step, Step::Content(Op::Picture { .. })))
+            });
+            assert_eq!(kept, mode == "fill", "{mode} after scrolling {distance}");
+        }
+    }
+}
+
+#[test]
 fn a_page_with_matched_views_asks_for_the_pictures_of_a_view_that_enters_unseen() {
     use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
     for (matched, expected) in [(".matchedGeometry(\"mark\")", &["inside", "alone"][..]), ("", &[])] {
@@ -3229,6 +3264,37 @@ fn a_single_shimmer_color_falls_back_to_a_still_gradient() {
 }
 
 #[test]
+fn scroll_views_with_shadows_or_paths_allow_their_children_to_overflow() {
+    use loom_render::{list::Surface, scene_drawing::SceneDrawing};
+    use loom_runtime::display::{Grid, Scene, Stage};
+    let size = Size { width: 80., height: 80. };
+    let frame = Frame { width: 80., height: 80., ..Frame::default() };
+    let surface = Surface { width: 80., height: 80., scale: 1., effects: true };
+    for (axis, x, y) in [("", 40, 15), ("(.horizontal)", 15, 40)] {
+        for effect in ["", ".shadow(8)", r#".pathData("M0 0H40V40H0Z")"#] {
+            let source = format!(r##"
+ZStack {{
+    ScrollView{axis} {{
+        Rect().frame(width: 80, height: 80).background("#ff0000")
+    }}.frame(width: 40, height: 40){effect}
+}}.frame(width: 80, height: 80)
+"##);
+            let bytes = compiled(&source);
+            let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+            let mut page = PageLayout::default();
+            page.show(&mut session, &mut Lines, size).unwrap();
+            page.scroll_by(1, 10.);
+            let mut scene = Scene::default();
+            page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+            let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap();
+            let image = loom_render::software::paint(surface, drawing.list(), &drawing.content).unwrap();
+            let at = (y * 80 + x) * 4;
+            assert_eq!(image.bgra()[at..at + 4] == [0, 0, 255, 255], !effect.is_empty(), "{axis} {effect}");
+        }
+    }
+}
+
+#[test]
 fn a_spinner_wakes_the_page_only_when_the_display_does_not_turn_it() {
     use loom_runtime::page::{Page, Surface};
     let bytes = compiled("VStack { Spinner().frame(width: 20, height: 20) Text(\"A\") }");
@@ -3319,12 +3385,13 @@ fn a_radial_progress_cuts_its_glyph_and_its_badge_out_of_its_own_group() {
         });
         steps.collect::<Vec<_>>().join(", ")
     };
-    assert_eq!(drawn("", false), "disc, ink");
-    assert_eq!(drawn(", cutout: true", false), "group 3, disc, erase 1, black");
-    assert_eq!(drawn(", badge: [24, 19, 22, 22]", false), "group 4, disc, ink, erase 1, black");
-    assert_eq!(drawn(", cutout: true, badge: [24, 19, 22, 22]", false), "group 4, disc, erase 2, black, black");
-    assert_eq!(drawn(", badge: [24, 19, 0, 22]", false), "group 2, disc, ink");
-    assert_eq!(drawn(", cutout: true, badge: [24, 19, 22, 22]", true), "disc, ink");
+    for is_native in [false, true] {
+        assert_eq!(drawn("", is_native), "disc, ink");
+        assert_eq!(drawn(", cutout: true", is_native), "group 3, disc, erase 1, black");
+        assert_eq!(drawn(", badge: [24, 19, 22, 22]", is_native), "group 4, disc, ink, erase 1, black");
+        assert_eq!(drawn(", cutout: true, badge: [24, 19, 22, 22]", is_native), "group 4, disc, erase 2, black, black");
+        assert_eq!(drawn(", badge: [24, 19, 0, 22]", is_native), "group 2, disc, ink");
+    }
 }
 
 #[test]
@@ -3625,6 +3692,138 @@ ZStack(alignment: .topLeading) {
     let snap = page.snapshot().unwrap();
     assert!(snap.layout.display_scene(snap.display, &mut scene));
     assert!(scene.commands.iter().all(|c| !matches!(c.step, Step::Fill { .. })));
+}
+
+#[test]
+fn fractional_children_get_their_own_anchor_only_when_needed() {
+    use loom_runtime::{display::{Effect, Grid, Step}, page::{Page, Surface}};
+    for (child, separate) in [
+        (r#"Rect().fill("red").frame(width: 24, height: 18).pixelSnap(false)"#, true),
+        (r#"Image("photo").frame(width: 24, height: 18).pixelSnap(false)"#, true),
+        (r#"Text("Rating").pixelSnap(false)"#, true),
+        (r#"Rect().fill("red").frame(width: 24, height: 18)"#, false),
+        (r#"Rect().fill("red").frame(width: 24, height: 18).pixelSnap(false).contentTransition("slide")"#, false),
+        (r#"Spinner().frame(width: 24, height: 18).pixelSnap(false)"#, false),
+    ] {
+        let bytes = compiled(&format!("ZStack {{ {child} }}.frame(width: 40, height: 30).offset(y: 0.5)"));
+        for backing in [1., 1.25, 1.5, 2.] {
+            let surface = Surface {
+                viewport: Size { width: 40., height: 30. },
+                grid: Grid { factor: 1., backing },
+                ..Surface::default()
+            };
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+            let scene = page.snapshot().unwrap().display.drawing().unwrap();
+            let anchors = scene.commands.iter().filter(|c| matches!(c.step,
+                Step::Group { effect: Effect::Transform(t), .. } if t.tx == 0. && t.ty == 0.
+            )).count();
+            assert_eq!(anchors, usize::from(separate && backing != 2.), "{child} at {backing}");
+        }
+    }
+}
+
+#[test]
+fn fractional_path_keeps_its_origin_when_its_parent_only_changes_the_grid() {
+    use loom_render::scene_strokes::AnchoredPaths;
+    use loom_runtime::{display::{Grid, Step}, page::{Page, Surface}};
+    let bytes = compiled(r#"
+ZStack {
+    ZStack {
+        Path("M0 0 L12 6 L0 12 Z").fill("red").frame(width: 12, height: 12).pixelSnap(false)
+    }.frame(width: 21, height: 17).background("white").pixelSnap(false)
+}.frame(width: 30.6, height: 30.6).background("orange")
+"#);
+    for backing in [1., 2.] {
+        let surface = Surface {
+            viewport: Size { width: 30.6, height: 30.6 },
+            grid: Grid { factor: 1., backing },
+            ..Surface::default()
+        };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let snap = page.snapshot().unwrap();
+        let scene = snap.display.drawing().unwrap();
+        let paths = AnchoredPaths::new(scene, RuntimeFrame { display: snap.display, resources: snap.layout });
+        let (at, frame) = scene.commands.iter().enumerate().find_map(|(at, c)| match c.step {
+            Step::Path { frame, .. } => Some((at, frame)),
+            _ => None,
+        }).unwrap();
+        assert_eq!(paths.frame(at, frame), frame);
+        assert_eq!([frame.x, frame.y], [9.3, 9.3]);
+    }
+}
+
+#[test]
+fn fractional_layers_reset_the_grid_when_the_inner_origin_lands_on_a_pixel() {
+    use loom_runtime::{display::{Effect, Step}, page::{Page, Surface}, session::Event};
+    let bytes = compiled(r#"
+state wide = false
+on grow() { wide = true }
+ZStack(alignment: .topLeading) {
+    ZStack {
+        ZStack {
+            ZStack { Rect().fill("red").frame(width: 7, height: 7) }
+                .frame(width: 21.3, height: 15.7).background("white").pixelSnap(false)
+        }.frame(width: 31.4, height: 23.4).background("orange").pixelSnap(false)
+    }.frame(width: wide ? 61.3 : 40, height: wide ? 43.7 : 30).background("gray").animation(duration: 0.3)
+}.frame(width: 100, height: 70)
+"#);
+    let surface = |now| Surface { viewport: Size { width: 100., height: 70. }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Room).unwrap();
+    let groups = |display: &Display| display.drawing().unwrap().commands.iter().filter(|c| {
+        matches!(c.step, Step::Group { effect: Effect::Transform(_), .. })
+    }).count();
+    assert_eq!(groups(page.snapshot().unwrap().display), 1);
+    page.step(&[Event::Handler("grow", &[])], &[], surface(2.), &mut Room).unwrap();
+    let snap = page.step(&[], &[], surface(2.07), &mut Room).unwrap();
+    assert_eq!(groups(snap.display), 2);
+}
+
+#[test]
+fn fractional_origin_follows_the_shown_frame_during_a_move() {
+    use loom_runtime::{display::Step, page::{Page, Surface}, session::Event};
+    let bytes = compiled(r#"
+state wide = false
+on grow() { wide = true }
+HStack(spacing: 1.3) {
+    Rect().fill("orange").frame(width: wide ? 23.7 : 3, height: 10).animation(duration: 0.3)
+    Rect().fill("red").frame(width: 12.4, height: 12.4).padding(leading: 2.4, top: 1.7).pixelSnap(false).animation(duration: 0.3)
+}.offset(x: 1.4, y: 2.6)
+"#);
+    let surface = |now| Surface { viewport: Size { width: 100., height: 70. }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Room).unwrap();
+    page.step(&[Event::Handler("grow", &[])], &[], surface(2.), &mut Room).unwrap();
+    let snap = page.step(&[], &[], surface(2.07), &mut Room).unwrap();
+    let (e, frame) = snap.display.drawing().unwrap().commands.iter().find_map(|c| match c.step {
+        Step::Fill { shell, .. } if snap.layout.is_fractional(c.element) => Some((c.element, shell.frame)),
+        _ => None,
+    }).unwrap();
+    assert_ne!(frame.x, snap.layout.layout.tree.n(e).frame.x);
+    assert_eq!(snap.layout.fractional_origin(e, [frame.x, frame.y]), Some([0., 0.]));
+}
+
+#[test]
+fn a_fractional_matched_view_uses_the_arriving_frame_without_an_extra_anchor() {
+    use loom_runtime::{display::{Effect, Step}, page::{Page, Surface}, session::Event};
+    let bytes = compiled(r#"
+state wide = false
+on grow() { wide = true }
+ZStack {
+    if wide {
+        Rect().fill("red").frame(width: 27.6, height: 15.3).pixelSnap(false).matchedGeometry("mark").animation(duration: 0.3)
+    } else {
+        Rect().fill("red").frame(width: 12.4, height: 12.4).pixelSnap(false).matchedGeometry("mark")
+    }
+}.frame(width: 50.2, height: 35.6).offset(x: 0.3, y: 0.7)
+"#);
+    let surface = |now| Surface { viewport: Size { width: 50.2, height: 35.6 }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Room).unwrap();
+    let anchored = |display: &Display| display.drawing().unwrap().commands.iter().any(|c| {
+        matches!(c.step, Step::Group { effect: Effect::Transform(t), .. } if t.tx == 0. && t.ty == 0.)
+    });
+    assert!(anchored(page.snapshot().unwrap().display));
+    page.step(&[Event::Handler("grow", &[])], &[], surface(2.), &mut Room).unwrap();
+    assert!(!anchored(page.step(&[], &[], surface(2.1), &mut Room).unwrap().display));
+    assert!(anchored(page.step(&[], &[], surface(2.5), &mut Room).unwrap().display));
 }
 
 #[test]
@@ -5629,6 +5828,49 @@ VStack(spacing: 0) {{
                 assert_eq!(send(&mut page, finish), pixel(width), "initial live={live} cancelled={cancelled}");
             }
         }
+    }
+}
+
+#[test]
+fn hosted_media_keeps_its_order_when_a_group_hides_and_reappears() {
+    use loom_render::hosted_exit::{Exits, MediaFrame};
+    use loom_runtime::{page::{Page, Surface}, session::Event};
+    let bytes = compiled(r#"
+meta structuralAnimation = 0
+state show = true
+ZStack {
+    if show {
+        ZStack { Media("a").frame(width: 10, height: 10) }
+            .keyframes(opacity: [0, 1, 0, 1, 0], duration: 1).transition("|fade/1/linear")
+        ZStack { Media("b").frame(width: 10, height: 10) }.transition("|fade/1/linear")
+    }
+}.frame(width: 64, height: 64)
+on hide() { show = false }
+"#);
+    let surface = Surface { viewport: Size { width: 64., height: 64. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.step(&[], &[], surface, &mut Room).unwrap();
+    let sources = &snap.display.drawing().unwrap().exits.sources;
+    let a = sources.iter().find(|s| s.is_unseen).unwrap();
+    let b = sources.iter().find(|s| !s.is_unseen).unwrap();
+    let frame = |element| MediaFrame {
+        element, source: element.to_string(), mode: "fill".into(), current: 0, width: 10., height: 10.,
+        picture: None, followers: Vec::new(), owner_parent: None,
+    };
+    let mut exits = Exits::default();
+    exits.begin(&snap).unwrap();
+    assert!(exits.remember_source(a, &frame(1)));
+    exits.remember_group(b.id, &frame(2));
+    assert!(exits.remember_source(a, &frame(3)));
+    exits.remember_group(b.id, &frame(4));
+    page.step(&[Event::Handler("hide", &[])], &[], surface, &mut Room).unwrap();
+    let all = &[1, 2, 3, 4][..];
+    let visible = &[2, 4][..];
+    for (now, expected) in [(0., visible), (0.25, all), (0.5, visible), (0.75, all), (1.2, &[])] {
+        let snap = page.step(&[], &[], Surface { now, ..surface }, &mut Room).unwrap();
+        exits.begin(&snap).unwrap();
+        assert_eq!(exits.playing().map(|f| f.element).collect::<Vec<_>>(), expected);
+        assert_eq!(exits.grouped().iter().map(|(_, f)| f.element).collect::<Vec<_>>(), expected);
     }
 }
 
@@ -10249,6 +10491,37 @@ Chart(
 }
 
 #[test]
+fn chart_legend_shortens_a_title_only_between_whole_characters() {
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r#"
+ChartLegend(series: [
+    ["id": "a", "name": "A🇺🇦BC"],
+    ["id": "b", "name": "B👍🏽CD"],
+    ["id": "c", "name": "Cat"]
+], visible: ["a"]).frame(width: 96, height: 120)
+"#);
+    let viewport = Size { width: 96., height: 120. };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], Surface { viewport, ..Surface::default() }, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let drawing = snap.display.drawing().unwrap();
+    let source = drawing.commands.iter().find_map(|c| c.chart(snap.session, snap.layout).unwrap()).unwrap();
+    let width = |s: &str| s.chars().count() as f64 * 8.;
+    let mut titles = Vec::new();
+    StepFills::chart_legend(
+        &source,
+        &snap,
+        Frame { x: 0., y: 0., width: viewport.width, height: viewport.height },
+        |s| Ok(width(s)),
+        |s, _, _| {
+            titles.push(s.to_owned());
+            Ok(Label { block: 1, width: width(s), height: 14., ascent: 11. })
+        },
+    ).unwrap();
+    assert_eq!(titles, ["✓ A…", "B…", "Cat"]);
+}
+
+#[test]
 fn chart_legend_shakes_last_visible_chip_and_settles_back_to_zero() {
     use loom_render::step_fills::{Label, StepFills};
     use loom_runtime::{
@@ -10788,5 +11061,38 @@ fn a_field_takes_its_inset_and_its_side_from_the_app() {
             assert_eq!(label.align, if follows { by_text } else { Align::Start }, "{text} {limit} {inset}");
         }
         assert!(page.step(&[], &[], Surface { fields: FieldHost { text_field_inset: f64::NAN, ..FieldHost::PLAIN }, ..base }, &mut Room).is_err());
+    }
+}
+
+#[test]
+fn a_dash_added_mid_animation_does_not_pick_up_a_new_phase_track() {
+    use loom_runtime::{display::{Grid, Scene, Stage, Step}, model::SlotId, session::{Event, Input}};
+
+    for (initial, plays) in [("nil", false), ("[]", true), ("[8, 4]", true)] {
+        let source = format!(r#"
+state dashed = false
+Rect().frame(width: 80, height: 44).cornerRadius(topLeading: 12, topTrailing: 2, bottomLeading: 6, bottomTrailing: 12).border("accent", width: 3)
+    .dash(dashed ? [8, 4] : {initial}).keyframes(lineDashPhase: [0, 48], lineWidth: [2, 5], duration: 1)
+"#);
+        let bytes = compiled(&source);
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size { width: 100., height: 60. };
+        let mut scene = Scene::default();
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene_at(Stage::at(0.25), size, Grid::default(), &mut scene);
+        let stroke = scene.commands.iter().find_map(|c| match c.step {
+            Step::Path { stroke: Some(stroke), .. } | Step::Border { stroke, .. } if stroke.dash.count == 2 => Some(stroke),
+            _ => None,
+        }).unwrap();
+        assert!(stroke.width > 2. && stroke.width < 5.);
+        if plays {
+            assert_eq!(stroke.phase, 12.);
+        } else {
+            assert_eq!(stroke.phase, 0.);
+        }
     }
 }

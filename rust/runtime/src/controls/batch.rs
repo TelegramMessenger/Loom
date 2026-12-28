@@ -1,5 +1,5 @@
 use super::{
-    choice::{ChoiceInput, Steps},
+    choice::{ChoiceInput, Effects, Steps},
     pickers::ColorTouch,
     segments::Touch,
     Point,
@@ -15,7 +15,7 @@ use super::{
     wheel::{Phase, ScrollOutcome, ScrollRoute},
     widgets::{Control, Kind},
 };
-use crate::{identity::InstanceId, model::ActionId};
+use crate::{display::ThumbLook, identity::InstanceId, model::ActionId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextContentType {
@@ -155,6 +155,11 @@ impl Target {
 
     fn keeps_press(&self) -> bool {
         self.takes_press_first || self.control.kind == Kind::Field
+    }
+
+    fn keeps_drag(&self) -> bool {
+        use Kind::{ChartPreview, Segments, Slider, StepSlider, Toggle};
+        self.keeps_press() || matches!(self.control.kind, ChartPreview | Segments | Slider | StepSlider | Toggle)
     }
 
     fn picks_color(&self) -> bool {
@@ -562,6 +567,7 @@ pub struct Controls {
     scrub: super::seek::ScrubState,
     steps: Steps,
     pub(crate) reduces_motion: bool,
+    pub(crate) reduces_transparency: bool,
     pub(super) walk: HitWalk,
     press: Option<Press>,
     pub(super) links: LinkPress,
@@ -773,6 +779,29 @@ impl Controls {
             .filter(|h| !scene.targets[h.instance as usize].control.busy)
     }
 
+    fn drag_hit(&mut self, scene: &Scene<'_>, point: Point) -> Option<Hit> {
+        let hit = self.hit(scene, point, |_, t| t.on_drag.is_some() && !t.control.disabled)?;
+        (!self.yields(scene, hit.instance, point, false)).then_some(hit)
+    }
+
+    pub(crate) fn finger_reach(&mut self, scene: &Scene<'_>, point: Point, in_scroll: bool, session: &crate::session::Session<'_>) -> Reach {
+        let control = pressed(&mut self.walk, scene, point).and_then(|hit| {
+            let at = hit.instance as usize;
+            Some((crate::layout::tree::Kind::from_code(session.instances()[at].kind)?, scene.targets[at].control.disabled))
+        });
+        let mut targets = super::gesture::Targets { control, ..Default::default() };
+        if let Some(hit) = self.drag_hit(scene, point) {
+            targets.draggable = true;
+            targets.long_press = scene.targets[hit.instance as usize].control.long_press.is_some();
+            targets.scrolling = in_scroll || self.hit(scene, point, |_, t| {
+                t.scroll.is_some_and(|s| s.furthest > 0.) && !(t.scroll_policy.pager && t.control.disabled)
+            }).is_some();
+            targets.menu = !targets.long_press && !targets.scrolling
+                && self.hit(scene, point, |_, t| t.on_menu.is_some() && !t.control.disabled).is_some();
+        }
+        targets.reach()
+    }
+
     pub(crate) fn menu_hit(&mut self, scene: &Scene<'_>, point: Point) -> Option<Hit> {
         let hit = self.hit(scene, point, |_, t| t.on_menu.is_some() && !t.control.disabled)?;
         (!self.yields(scene, hit.instance, point, false)).then_some(hit)
@@ -965,7 +994,7 @@ impl Controls {
                                 let p = mirrored(scene, hit.instance, t.control, hit.point);
                                 match choice {
                                     Some(c) if t.control.kind == Kind::StepSlider => {
-                                        if self.steps.press(t.identity, c, p, self.reduces_motion, input.time) {
+                                        if self.steps.press(t.identity, c, p, self.effects(), input.time) {
                                             Tracking::Steps
                                         } else {
                                             Tracking::None
@@ -1014,6 +1043,7 @@ impl Controls {
                     }
                 }
                 Input::MovePress { point, threshold } => {
+                    let effects = self.effects();
                     if let Some(id) = self.press.as_ref().map(|p| p.instance)
                         && let Some(t) = scene.targets.get(id as usize)
                         && (t.press_feedback || t.state_content)
@@ -1053,7 +1083,7 @@ impl Controls {
                             } else if let Tracking::Steps = press.tracking {
                                 let p = mirrored(scene, id, t.control, p);
                                 if let Some(choice) = choice {
-                                    self.steps.drag(t.identity, choice, p);
+                                    self.steps.drag(t.identity, choice, p, effects, input.time);
                                 }
                             } else if let Tracking::Color = press.tracking {
                                 if t.picks_color() {
@@ -1158,7 +1188,8 @@ impl Controls {
                         if cancelled || c.busy || c.disabled {
                             self.steps.cancel();
                         } else {
-                            self.steps.release(t.identity, self.reduces_motion, input.time);
+                            let choice = ChoiceInput::find(scene.choices, id);
+                            self.steps.release(t.identity, choice, self.effects(), input.time);
                         }
                         continue;
                     }
@@ -1263,9 +1294,8 @@ impl Controls {
                 }
                 Input::DragBegin { point } => {
                     self.drag = None;
-                    if let Some(hit) = self.hit(scene, point, |_, t| {
-                        t.on_drag.is_some() && !t.control.disabled
-                    }) && !self.yields(scene, hit.instance, point, false)
+                    if let Some(hit) = self.drag_hit(scene, point)
+                        && !pressed(&mut self.walk, scene, point).is_some_and(|p| scene.targets[p.instance as usize].keeps_drag())
                     {
                         self.drag = Some(DragGesture::new(
                             hit.instance,
@@ -1897,8 +1927,15 @@ impl Controls {
         self.edge.is_some() || self.steps.moving(time)
     }
 
-    pub fn thumbs(&self, time: f64) -> Vec<(InstanceId, f64)> {
-        self.steps.places(time)
+    pub fn thumbs(&mut self, time: f64) -> Vec<(InstanceId, ThumbLook)> {
+        self.steps.looks(time)
+    }
+
+    fn effects(&self) -> Effects {
+        Effects {
+            calm: self.reduces_motion,
+            glass: !self.reduces_transparency,
+        }
     }
 
     pub fn held_titles(&self) -> Option<u32> {
@@ -1908,14 +1945,14 @@ impl Controls {
 
     fn follow_steps(&mut self, scene: &Scene<'_>, events: &[TimedInput<'_>]) {
         if let Some(event) = events.first() {
-            self.steps.follow(event.time, |id, pressed| {
+            let effects = self.effects();
+            self.steps.follow(event.time, effects, |id, pressed| {
                 let at = scene.targets.iter().position(|t| t.identity == id)?;
                 let control = scene.targets[at].control;
                 if control.disabled || pressed && control.busy {
                     return None;
                 }
-                let choice = ChoiceInput::find(scene.choices, at as u32)?;
-                Some((choice.current, choice.steps()))
+                ChoiceInput::find(scene.choices, at as u32)
             });
         }
     }

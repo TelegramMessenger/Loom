@@ -3,21 +3,29 @@ use super::{Affine, Batch, Canvas, Frame, GlassStyle, Painter, Step, stage};
 use crate::desktop::{glass, window};
 
 impl Painter<'_> {
+    pub(super) fn glass_is_active(&self) -> bool {
+        self.scene.window_active().unwrap_or_else(window::is_key_window)
+    }
+
     pub(super) fn lens_zoom(&self, batch: &Batch<'_>, canvas: Canvas) -> Option<f64> {
         let zoom = if (canvas.t.a - 1.).abs() < 1e-6 {
             1.
         } else {
             canvas.t.a
         };
-        let is_drawn = batch.effects
-            && self.scene.allows_lenses()
+        let is_drawn = self.scene.allows_lenses()
             && !canvas.flat
             && canvas.t.straight()
             && (canvas.t.a - canvas.t.d).abs() < 1e-6
             && zoom > 1e-3
-            && glass::loom_glass_supported()
-            && std::env::var_os("LOOM_GLASS").is_none_or(|value| value != "flat");
+            && self.has_glass(batch);
         is_drawn.then_some(zoom)
+    }
+
+    pub(super) fn has_glass(&self, batch: &Batch<'_>) -> bool {
+        batch.effects
+            && glass::loom_glass_supported()
+            && !super::flat_glass_requested()
     }
 
     pub(super) fn lens(
@@ -127,7 +135,7 @@ impl Painter<'_> {
             viewport,
             scale,
             zoom,
-            active: window::is_key_window(),
+            active: self.glass_is_active(),
             alpha,
             path: path.cloned(),
             union: None,
@@ -146,6 +154,36 @@ pub(super) mod tests {
         runtime::{Grid, Page, PageSurface, Scroll, Size},
     };
     use std::rc::Rc;
+
+    #[test]
+    fn lenses_prefer_the_glass_option_to_the_environment() {
+        let mut args = std::env::args_os();
+        if let Some(mode) = args.find(|arg| arg == "--glass").and_then(|_| args.next()) {
+            glass::set_window_effects(true);
+            let input = RuntimeFrame { display: &Default::default(), resources: &Empty };
+            let mut scene = Scene::default();
+            for reduced in [false, true] {
+                scene.set_reduced_transparency(reduced);
+                let (painter, canvas) = super::Painter::new(input, &scene, Affine::IDENTITY, 1.).unwrap();
+                let batch = Batch::new(DisplayList::default(), true);
+                assert_eq!(painter.lens_zoom(&batch, canvas).is_some(), !reduced && mode == "gpui");
+                assert_eq!(painter.has_glass(&batch), mode == "gpui");
+            }
+            return;
+        }
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let name = format!("{module}::lenses_prefer_the_glass_option_to_the_environment");
+        for (option, environment) in [("gpui", Some("flat")), ("flat", Some("gpui")), ("flat", None)] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", &name, "--", "--glass", option]).env_remove("LOOM_GLASS");
+            if let Some(value) = environment {
+                child.env("LOOM_GLASS", value);
+            }
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut child, windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+            assert!(child.status().unwrap().success(), "{option} {environment:?}");
+        }
+    }
 
     #[test]
     fn static_glass_and_glass_group_build_their_lens_programs_once_across_scrolled_frames() {
@@ -230,6 +268,14 @@ pub(super) mod tests {
         let dense = draw(&mut page, surface, screen, 6.);
         assert_eq!(dense.len(), 2);
         assert_eq!(glass::cached_lens_totals().1, 8);
+        surface.inactive = true;
+        let dimmed = draw(&mut page, surface, screen, 0.);
+        assert_eq!(dimmed.len(), 2);
+        assert!(dense.iter().zip(&dimmed).all(|(a, b)| !Rc::ptr_eq(a, b)));
+        surface.inactive = false;
+        let restored = draw(&mut page, surface, screen, 0.);
+        assert_eq!(restored.len(), 2);
+        assert!(dense.iter().zip(&restored).all(|(a, b)| Rc::ptr_eq(a, b)));
 
         glass::reset();
         assert_eq!(glass::cached_lens_totals(), (0, 0));

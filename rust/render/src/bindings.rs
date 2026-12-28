@@ -3,6 +3,7 @@ use crate::{
     list::{BoxShape, DisplayList, Error, Picture, TextLine},
     runtime::{Align, Bindings, DisplayLayer, PageLayout, Rgba},
 };
+use loom_runtime::display::ThumbGlass;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Content {
@@ -29,6 +30,7 @@ pub struct Instance {
 pub struct SceneEffect {
     pub name: std::sync::Arc<str>,
     pub program: u32,
+    pub words: std::sync::Arc<[u32]>,
     pub reaches: bool,
 }
 
@@ -39,6 +41,7 @@ pub struct Prepared<'a> {
     pub tooltip: Option<&'a crate::tooltip::TooltipDrawing>,
     pub edit_menus: &'a [crate::edit_menu::EditMenuDrawing],
     pub scene_pictures: &'a [(u32,u32)],
+    pub shader_text: &'a [(u32, Vec<TextLine>)],
     pub effects: &'a [SceneEffect],
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
@@ -47,6 +50,7 @@ pub struct Prepared<'a> {
     pub departing_pictures: &'a [Picture],
     pub departing_before: &'a [(u32, Picture)],
     pub hosted_pictures: &'a [(u32, Picture)],
+    pub hosted_samplings: &'a [(u32, crate::sampling::Sampling)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
     pub layout: Option<&'a PageLayout>,
     pub page: Option<crate::page_paint::PagePaint<'a>>,
@@ -98,6 +102,14 @@ impl Bindings for Prepared<'_> {
         self.steps.iter().find(|p| p.0 == instance).map(|p| p.1.list())
     }
 
+    fn raises_thumbs(&self) -> bool {
+        self.steps.iter().any(|p| p.1.glass.is_some())
+    }
+
+    fn raised_thumb(&self, instance: u32) -> Option<(ThumbGlass, DisplayList<'_>)> {
+        self.steps.iter().find(|p| p.0 == instance)?.1.raised_thumb()
+    }
+
     fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] {
         self.edit_menus
     }
@@ -108,6 +120,10 @@ impl Bindings for Prepared<'_> {
 
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
+    }
+
+    fn shader_text(&self, instance: u32) -> Option<&[TextLine]> {
+        self.shader_text.iter().find(|p| p.0 == instance).map(|p| p.1.as_slice())
     }
 
     fn effect(&self, name: &str) -> Option<&SceneEffect> {
@@ -128,6 +144,13 @@ impl Bindings for Prepared<'_> {
 
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
         self.hosted_pictures
+    }
+
+    fn hosted_sampling(&self, instance: u32) -> crate::sampling::Sampling {
+        self.hosted_samplings
+            .binary_search_by_key(&instance, |s| s.0)
+            .ok()
+            .map_or(crate::sampling::Sampling::Linear, |i| self.hosted_samplings[i].1)
     }
 
     fn hosted_pages(&self) -> &[crate::runtime::HostedPage<'_>] {
@@ -270,6 +293,14 @@ impl Bindings for Prepared<'_> {
             .ok_or(Error::Index)
     }
 
+    fn blurs_itself(&self, picture: u32) -> bool {
+        self.image_rows.is_none_or(|(rows, _)| !rows.grouped.contains(&picture))
+    }
+
+    fn cuts_blur(&self, instance: u32) -> bool {
+        self.image_rows.is_none_or(|(rows, _)| !rows.uncut.contains(&instance))
+    }
+
     fn placed_picture(&self, layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
         if let Some((rows, expected)) = self.image_rows {
             return rows.drawing(layer, expected).map(Some);
@@ -341,6 +372,7 @@ pub struct PageResources {
     pub departing_pictures: Vec<Picture>,
     pub departing_before: Vec<(u32, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
+    pub shader_text: Vec<(u32, Vec<TextLine>)>,
     pub effects: Vec<SceneEffect>,
     pub text: crate::page_text::PageText,
     pub images: crate::page_images::PageImages,
@@ -360,6 +392,7 @@ impl PageResources {
         prepared.departing_pictures = &self.departing_pictures;
         prepared.departing_before = &self.departing_before;
         prepared.scene_pictures = &self.scene_pictures;
+        prepared.shader_text = &self.shader_text;
         prepared.effects = &self.effects;
         prepared.text_rows = Some((&self.text, revision));
         prepared.image_rows = Some((&self.images, revision));

@@ -39,6 +39,7 @@ pub(super) const LOCALE_FIELDS: u32 = 16;
 pub(super) const SPOILER_HIT: u32 = 17;
 pub(super) const GLASS_WAVES: u32 = 18;
 pub(super) const TEXT_HIT: u32 = 19;
+pub(super) const HOSTED_LINKS: u32 = 20;
 pub(super) const LINE_CARETS: u32 = 14;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
@@ -680,7 +681,7 @@ fn content_override(page: &Snapshot<'_, '_>, instance: u32) -> Option<(u16, Valu
         }
         Some(Kind::StepSlider) => {
             let place = page.display.thumb(item.identity);
-            place.map(|p| (VALUE_KEY, Value::Int(StepSlider::index(p, usize::MAX) as i64)))
+            place.map(|p| (VALUE_KEY, Value::Int(StepSlider::index(p.position, usize::MAX) as i64)))
         }
         Some(Kind::Text | Kind::Image) => page.layout.content_override(page.session, item),
         _ => None,
@@ -688,7 +689,7 @@ fn content_override(page: &Snapshot<'_, '_>, instance: u32) -> Option<(u16, Valu
 }
 
 fn drawn_on_parent(key: u16) -> bool {
-    matches!(key, KEYFRAMES_KEY | 59 | 75 | 85..=87 | 115 | 177..=180 | 288)
+    matches!(key, KEYFRAMES_KEY | 59 | 75 | 85..=87 | 115 | 135 | 177..=180 | 288)
 }
 
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
@@ -697,7 +698,7 @@ pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut V
     append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Element, bytes)
 }
 
-pub(crate) fn metal_fill(page: &Session<'_>, spec: Value, arguments: &[[f32; 4]]) -> Option<Vec<u8>> {
+pub(crate) fn metal_shader(page: &Session<'_>, spec: Value, arguments: &[[f32; 4]]) -> Option<Vec<u8>> {
     let mut w = Writer(vec![255]);
     w.value(page.values(), spec, 0)?;
     for row in arguments {
@@ -955,10 +956,12 @@ pub(crate) mod tests {
 
     fn opening() -> Vec<u8> { opening_flags(0) }
 
-    fn opening_flags(flags: i64) -> Vec<u8> {
+    fn opening_flags(flags: i64) -> Vec<u8> { opening_mode(flags, false) }
+
+    fn opening_mode(flags: i64, deferred: bool) -> Vec<u8> {
         let mut w = Writer(b"LPI1".to_vec());
         w.byte(6).unwrap();
-        w.count(5).unwrap();
+        w.count(if deferred { 6 } else { 5 }).unwrap();
         w.byte(6).unwrap();
         w.count(8).unwrap();
         for side in [320., 480., 0., 1., 2.] {
@@ -992,6 +995,9 @@ pub(crate) mod tests {
             w.byte(4).unwrap();
             w.floats(&[part]).unwrap();
         }
+        if deferred {
+            w.byte(2).unwrap();
+        }
         w.0
     }
 
@@ -1005,9 +1011,52 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn hosted_surface(document: &[u8], host: u64, flags: i64) -> u64 {
-        let page = super::super::open_hosted(Some(document), 2, Some(&opening_flags(flags)), Asker::new(host, native));
+        open_document(document, host, &opening_flags(flags))
+    }
+
+    pub(crate) fn deferred_document(document: &[u8], host: u64) -> u64 {
+        open_document(document, host, &opening_mode(0, true))
+    }
+
+    fn open_document(document: &[u8], host: u64, config: &[u8]) -> u64 {
+        let page = super::super::open_hosted(Some(document), 2, Some(config), Asker::new(host, native));
         assert_eq!(page.state, crate::DONE);
         page.id
+    }
+
+    #[test]
+    fn only_trusted_registered_text_asks_for_accessible_link_frames() {
+        use loom_runtime::{access::{AccessHost, ToldRole}, model::Frame};
+        struct Links;
+        impl AccessHost for Links {
+            fn hosted_links(&self, _: &loom_runtime::session::Session<'_>, _: u32, inner: Frame) -> Vec<(String, String, Frame)> {
+                let rect = Frame { x: inner.x + 2., y: inner.y, width: 8., height: 8. };
+                vec![("one".into(), "first".into(), rect), ("two".into(), "second".into(), Frame { x: inner.x + 18., ..rect })]
+            }
+        }
+        let document = crate::page::motion_tests::test_document(r#"VStack {
+            Text(spans: [["text": "one and two", "host": "label", "gen": 1]]).frame(width: 24, height: 20)
+            Text("plain")
+        }"#);
+        for trust in [0, 2] {
+            let id = crate::page::open_hosted(Some(&document), trust, Some(&opening()), Asker::new(1, native)).id;
+            let handle = crate::find::<crate::page::PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            page.ensure_display().unwrap();
+            let area = Frame { x: 0., y: 0., width: 320., height: 480. };
+            let rows = page.told(&Links, area).unwrap().unwrap();
+            assert_eq!(rows.len(), if trust == 2 { 4 } else { 2 });
+            if trust == 2 {
+                let clip = Frame { x: rows[1].frame.x, width: 20., ..area };
+                let clipped = page.told(&Links, clip).unwrap().unwrap();
+                assert_eq!((clipped[1].role, clipped[1].part, clipped[1].link.as_deref()), (ToldRole::Link, 1, Some("first")));
+                assert_eq!((clipped[2].part, clipped[2].link.as_deref()), (2, Some("second")));
+                assert_eq!((clipped[1].frame.width, clipped[2].frame.width), (8., 4.));
+            }
+            drop(guard);
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

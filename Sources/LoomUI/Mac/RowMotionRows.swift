@@ -2,6 +2,10 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
+extension Element {
+    var rowMotionOrigin: CGFloat { contentInsetTop + contentLead - scrollPosition }
+}
+
 extension LoomView: LoomRowMotionHost {
     func captureLayers(of element: Element, in batch: [ObjectIdentifier: [CALayer]]? = nil) -> [CALayer]? {
         guard let page = rustPage, page.isLive else { return nil }
@@ -33,13 +37,19 @@ public extension LoomRowMotion {
 
     private static func targets(_ rows: () -> [AnyHashable: Element], in view: LoomView, root: CALayer, presented: Bool, keys: @autoclosure () -> Set<AnyHashable>?, slide: Bool = true) -> [AnyHashable: Target] {
         var targets: [AnyHashable: Target] = [:]
+        let wanted = view.rustDeferredLayout ? keys() : nil
         if view.rustDeferredLayout, slide, let scroll = view.firstScroll(),
            var content = drawnTarget(of: scroll, view: view, root: root, presented: presented, shownBy: view.scrollContentLayers(of: scroll)) {
-            content.movesTogether = true
-            content.frame.origin.y += scroll.contentInsetTop + scroll.contentLead - scroll.scrollPosition
+            content.movesTogether = presented && wanted?.isEmpty == true && !content.layers.contains { $0.animation(forKey: positionKey) != nil }
+            let origin = scroll.rowMotionOrigin
+            content.frame.origin.y += origin
+            if !presented, !view.rowPinFollowers.isEmpty {
+                content.followSlide = { slide in
+                    for follower in view.rowPinFollowers { follower.view?.plugin(LoomRowPins.self)?.followRows(slide, at: origin) }
+                }
+            }
             targets[ObjectIdentifier(scroll)] = content
         }
-        let wanted = view.rustDeferredLayout ? keys() : nil
         if wanted?.isEmpty == true { return targets }
         let selected = wanted.map { keys in rows().filter { keys.contains($0.key) } } ?? rows()
         let shown = view.rustPage?.layers(of: Array(selected.values))

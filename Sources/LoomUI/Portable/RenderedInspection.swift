@@ -11,7 +11,10 @@ public extension LoomView {
 
     func element(id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
-        if let field = rustPage?.inputField(id: id) { return field }
+        if let page = rustPage, let field = page.inputField(id: id) {
+            if rustOnly, rustDeferredLayout, !id.isEmpty, field.parent != nil { _ = page.lendRow([.string(id)]) }
+            return field
+        }
         if rustOnly, rustDeferredLayout, !id.isEmpty { return rustPage?.lendRow([.string(id)]) }
         if !id.isEmpty, rustPage?.excludesElement(id, built: true) == true { return nil }
         if LoomSwiftTrial.enabled { prepareInput(id: id) } else { wakeSwiftLayout(id: id) }
@@ -20,7 +23,12 @@ public extension LoomView {
     }
 
     func element(id: String, within root: Element) -> Element? {
-        LoomInputLookup.element(id: id, in: root)
+        #if os(macOS) && !LOOM_PORTABLE
+        if rustDeferredLayout, root !== runtime.root, let page = rustPage, let key = page.lentIdentity(root) {
+            return page.lendRow([.string(id), .int(Int(truncatingIfNeeded: key))])
+        }
+        #endif
+        return LoomInputLookup.element(id: id, in: root)
     }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
@@ -29,8 +37,7 @@ public extension LoomView {
             guard limit > 0 else { return [] }
             var elements: [Element] = []
             page.inspect(false) { element, _, _ in
-                if match(element) { elements.append(element) }
-                return elements.count < limit
+                if match(element) { elements.append(element) }; return elements.count < limit
             }
             return elements
         }
@@ -60,14 +67,8 @@ enum RenderedInspection {
         var out: [Element] = []
         func visit(_ element: Element) -> Bool {
             guard !element.style.hidden else { return false }
-            if match(element) {
-                out.append(element)
-                if out.count == limit { return true }
-            }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if visit(child) { return true }
-            }
-            return false
+            if match(element) { out.append(element); if out.count == limit { return true } }
+            return element.children.contains { element.hostsChosenAlternative($0) && visit($0) }
         }
         _ = visit(root)
         return out

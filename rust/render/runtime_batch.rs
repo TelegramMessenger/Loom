@@ -1,12 +1,14 @@
 use super::super as host;
 use super::{
-    Batch, BoxShape, Command, DisplayList, Error, MAX_COMMANDS, Quad, layer, placement, stage,
+    Batch, BoxShape, Command, DisplayList, Error, MAX_COMMANDS, Picture, Quad, layer, placement, stage,
 };
 use loom_render::clip::RoundedRect;
 use loom_render::drawing::SwapPose;
 use loom_render::geometry::Affine;
 use loom_render::page_text::{QuoteBox, TextBackground, TextPart};
-use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
+use loom_render::placement::Placement;
+use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, Size, packed, rectangle, transform};
+use loom_render::selection_shape::{self, Step};
 use std::ops::Range;
 
 #[path = "desktop_field.rs"]
@@ -181,6 +183,20 @@ fn plain_layers(
     Ok(())
 }
 
+pub(super) fn attached(batch: &Batch<'_>, list: DisplayList<'_>, place: Affine) -> Option<Vec<Picture>> {
+    let viewport = batch.viewport.filter(|_| !list.attached.is_empty())?;
+    let mut pictures = list.pictures.to_vec();
+    for &(at, area) in list.attached {
+        let picture = pictures.get_mut(at)?;
+        let frame = picture.shape.frame;
+        let placed = Placement::Viewport(area).parts(Size::default(), frame, place, 1., Some(viewport), |_, image| picture.image = image);
+        if placed.is_err() {
+            picture.opacity = 0.;
+        }
+    }
+    Some(pictures)
+}
+
 pub(super) fn draw(
     batch: &mut Batch<'_>,
     input: RuntimeFrame<'_>,
@@ -227,7 +243,9 @@ pub(super) fn draw(
             }
             Op::Picture { frame, radius } => {
                 if let Some(list) = resources.placed_picture(layer)? {
-                    drawing(batch, list, opacity, exact)?;
+                    let attached = attached(batch, list, exact.unwrap_or(Affine::IDENTITY));
+                    let pictures = attached.as_deref().unwrap_or(list.pictures);
+                    drawing(batch, DisplayList { pictures, ..list }, opacity, exact)?;
                     continue;
                 }
                 let mut image = resources.picture(layer, frame)?;
@@ -389,9 +407,7 @@ pub(super) fn draw(
                             })?;
                             continue;
                         };
-                        let group = match part {
-                            BlockPart::Rect { group, .. } | BlockPart::Fillet { group, .. } => group,
-                        };
+                        let group = part.group();
                         let color = super::faded(background.color, opacity);
                         let mut end = i;
                         while end < backgrounds.len() {
@@ -399,11 +415,7 @@ pub(super) fn draw(
                             if next.covers_text != covers_text || next.color != background.color {
                                 break;
                             }
-                            let same = matches!(
-                                next.block,
-                                Some(BlockPart::Rect { group: g, .. } | BlockPart::Fillet { group: g, .. }) if g == group
-                            );
-                            if !same {
+                            if next.block.is_none_or(|part| part.group() != group) {
                                 break;
                             }
                             if !next.valid() {
@@ -413,7 +425,8 @@ pub(super) fn draw(
                         }
                         if color & 255 != 0 {
                             host::loom_path_begin();
-                            for item in &backgrounds[i - 1..end] {
+                            let mut first = i - 1;
+                            for (at, item) in backgrounds.iter().enumerate().take(end).skip(i - 1) {
                                 let f = item.frame;
                                 match item.block {
                                     Some(BlockPart::Fillet { left, top, .. }) => {
@@ -477,7 +490,25 @@ pub(super) fn draw(
                                         }
                                         host::loom_path_close();
                                     }
-                                    None => {}
+                                    Some(BlockPart::Corner { closes: true, .. }) => {
+                                        selection_shape::contour(&backgrounds[first..=at], |step| match step {
+                                            Step::Move([x, y]) => {
+                                                let (x, y) = pt(x, y);
+                                                host::loom_path_move(x, y);
+                                            }
+                                            Step::Line([x, y]) => {
+                                                let (x, y) = pt(x, y);
+                                                host::loom_path_line(x, y);
+                                            }
+                                            Step::Curve(a, b, to) => {
+                                                let [a, b, to] = [a, b, to].map(|[x, y]| pt(x, y));
+                                                host::loom_path_cubic(a.0, a.1, b.0, b.1, to.0, to.1);
+                                            }
+                                            Step::Close => host::loom_path_close(),
+                                        });
+                                        first = at + 1;
+                                    }
+                                    Some(BlockPart::Corner { .. }) | None => {}
                                 }
                             }
                             host::loom_path_fill(color, false);
@@ -630,6 +661,15 @@ pub(super) fn draw(
     if input.hosted(layer.instance).is_none()
         && let Some(mut picture) = input.hosted_picture(layer.instance)
     {
+        let sampling = resources.hosted_sampling(layer.instance);
+        if sampling != loom_render::sampling::Sampling::Linear {
+            let pixels = exact.map_or(1., Affine::magnitude) * stage(|s| f64::from(s.scale));
+            picture.handle = host::media::runtime_samples::drawn(
+                picture.handle,
+                sampling,
+                [picture.image.width * pixels, picture.image.height * pixels],
+            );
+        }
         if let Some(transform) = exact {
             if !transform.straight() {
                 return Err(Error::Effect);
@@ -660,6 +700,7 @@ pub(super) fn draw(
         let [x, y, w, h] = placement(t.bounds(layer.frame));
         host::loom_clip_push(x, y, w, h);
         batch.hosted_depth += 1;
+        let viewport = batch.viewport.take();
         let bending = batch.bending.take();
         let answer = if let Some(scene) = page.display.drawing() {
             super::scene_batch::page(batch, page, scene, origin, opacity)
@@ -677,6 +718,7 @@ pub(super) fn draw(
             )
         };
         batch.bending = bending;
+        batch.viewport = viewport;
         batch.hosted_depth -= 1;
         host::loom_clip_pop();
         answer?;

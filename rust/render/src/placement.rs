@@ -3,7 +3,7 @@ mod checkmark;
 use crate::{
     Frame,
     geometry::Affine,
-    list::{BoxShape, Command, DisplayList, Error, Layer, Picture, frame_ok},
+    list::{BoxShape, ColorStop, Command, DisplayList, Error, Gradient, Layer, Picture, Quad, frame_ok},
     runtime::Size,
 };
 pub use checkmark::checkbox_size;
@@ -206,6 +206,8 @@ impl Placement {
 #[derive(Default)]
 pub struct ImageDrawing {
     pictures: Vec<Picture>,
+    placeholder: Option<Box<(Quad, [ColorStop; 2])>>,
+    attached: Vec<(usize, Frame)>,
     commands: Vec<Command>,
     layers: Vec<Layer>,
     sampling: crate::sampling::Sampling,
@@ -236,8 +238,24 @@ impl ImageDrawing {
         found
     }
 
+    pub(crate) fn prepare_gradient(&mut self, mut shape: BoxShape, [top, bottom]: [u32; 2]) -> Result<(), Error> {
+        self.clear();
+        if shape.radii == [0.; 4] && (shape.frame.width - shape.frame.height).abs() < 1. {
+            shape.radii = [(shape.frame.width / 2.) as f32; 4];
+        }
+        let gradient = Gradient { angle: 180., stops: crate::TableRange { start: 0, count: 2 } };
+        self.placeholder = Some(Box::new((
+            Quad { shape, gradient: Some(gradient), ..Default::default() },
+            [ColorStop { at: 0., color: top }, ColorStop { at: 1., color: bottom }],
+        )));
+        self.commands.push(Command::Quad(0));
+        self.list().validate()
+    }
+
     pub(crate) fn clear(&mut self) {
+        self.placeholder = None;
         self.pictures.clear();
+        self.attached.clear();
         self.commands.clear();
         self.layers.clear();
         self.sampling = Default::default();
@@ -296,6 +314,9 @@ impl ImageDrawing {
                 } else {
                     shape
                 };
+                if let Placement::Viewport(area) = mode {
+                    self.attached.push((self.pictures.len(), area));
+                }
                 self.commands
                     .push(Command::Picture(self.pictures.len() as u32));
                 self.pictures.push(Picture {
@@ -332,7 +353,10 @@ impl ImageDrawing {
         DisplayList {
             commands: &self.commands,
             pictures: &self.pictures,
+            quads: self.placeholder.as_deref().map_or(&[], |(quad, _)| std::slice::from_ref(quad)),
+            stops: self.placeholder.as_deref().map_or(&[], |(_, stops)| stops.as_slice()),
             sampling: self.sampling,
+            attached: &self.attached,
             layers: &self.layers,
             ..Default::default()
         }
@@ -342,6 +366,56 @@ impl ImageDrawing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_portraits_round_only_square_frames_without_explicit_corners() {
+        let mut drawing = ImageDrawing::default();
+        let colors = [0x82b1ffff, 0x665fffff];
+        for (height, radius, expected) in [(24., 0., 12.), (25., 0., 0.), (24., 3., 3.)] {
+            let frame = Frame { x: 2., y: 5., width: 24., height };
+            let shape = BoxShape { frame, radii: [radius; 4], smooth: true };
+            drawing.prepare_gradient(shape, colors).unwrap();
+            let list = drawing.list();
+            assert_eq!(list.quads[0].shape.radii, [expected; 4]);
+            assert_eq!(list.quads[0].gradient.unwrap().angle, 180.);
+            assert_eq!([list.stops[0].color, list.stops[1].color], colors);
+            assert!(list.pictures.is_empty());
+        }
+        drawing.clear();
+        assert!(drawing.list().quads.is_empty());
+        assert!(drawing.list().stops.is_empty());
+    }
+
+    #[test]
+    fn attachments_refer_to_a_picture_with_a_finite_positive_viewport() {
+        let mut drawing = ImageDrawing::default();
+        let area = Frame { x: 0., y: 0., width: 32., height: 32. };
+        let draw = |drawing: &mut ImageDrawing, width| drawing.prepare(
+            Picture {
+                handle: 1,
+                time: 0.,
+                shape: BoxShape { frame: Frame { width, ..area }, ..Default::default() },
+                image: area,
+                tint: None,
+                opacity: 1.,
+                grows: 0.,
+            },
+            Placement::Viewport(area),
+            Size::default(),
+            Affine::IDENTITY,
+            1.,
+            None,
+        );
+        assert_eq!(draw(&mut drawing, -1.), Err(Error::Geometry));
+        assert!(drawing.list().attached.is_empty());
+        draw(&mut drawing, 16.).unwrap();
+        let list = drawing.list();
+        assert_eq!(DisplayList { attached: &[(1, area)], ..list }.validate(), Err(Error::Index));
+        for width in [0., -1., f64::NAN, f64::INFINITY] {
+            let invalid = Frame { width, ..area };
+            assert_eq!(DisplayList { attached: &[(0, invalid)], ..list }.validate(), Err(Error::Geometry));
+        }
+    }
 
     #[test]
     fn fade_keeps_both_nine_slice_clips_intact_and_releases_the_old_image() {

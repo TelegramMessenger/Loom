@@ -87,3 +87,69 @@ fn named_gradients_reach_the_host_before_it_supplies_the_colors() {
         assert_eq!(spaces, [("card", 44., 8., false), ("footer", 36., 2., true)]);
     });
 }
+
+#[test]
+fn a_flipped_blur_and_a_scaled_picture_keep_their_local_transforms() {
+    let layers = |top| {
+        let source = format!(r##"
+            state shown = false
+            ZStack(alignment: .topLeading) {{
+                ZStack {{ Rect().fill("#3187ee") }}.frame(width: 21, height: 21)
+                    .layerEffect("identity", passes: [["blur": [11, 7], "edge": "extend"]])
+                    .scale(x: 1, y: -1).margin(leading: 42, top: {top})
+                Rect().fill("#ff0000").frame(width: 50, height: 50).scale(240 / 158).margin(leading: 10, top: {top})
+            }}.frame(width: 380, height: 540)
+        "##);
+        shown(&source, |nodes| {
+            nodes.iter().filter(|(_, node)| node.style.kind == 6).map(|(_, node)| {
+                let [x, y, w, h] = node.style.frame;
+                ([x, y - top, w, h], node.style.args)
+            }).collect::<Vec<_>>()
+        })
+    };
+    let initial = layers(39.);
+    assert_eq!(initial.len(), 2);
+    for y in [38., 37.5, 80., 290.] {
+        assert_eq!(layers(y), initial);
+    }
+}
+
+#[test]
+fn a_divider_tracks_the_same_pixel_as_its_row() {
+    for top in [1., 1.2, 1.25, 10.8] {
+        let source = format!(r##"
+            state shown = false
+            ZStack(alignment: .topLeading) {{
+                Rect().fill("#ff0000").frame(width: 50, height: 50).margin(top: {top})
+                Divider().color("#00ff00").margin(leading: 70, top: {top} + 69, trailing: 1)
+            }}.frame(width: 380, height: 160)
+        "##);
+        shown(&source, |nodes| {
+            let y = |color| nodes.iter().find(|(_, n)| n.style.color == color).unwrap().1.style.frame[1];
+            assert_eq!(y([0., 1., 0., 1.]) - y([1., 0., 0., 1.]), 69.);
+        });
+    }
+}
+
+#[test]
+fn a_partially_visible_row_keeps_its_bottom_divider() {
+    let source = r##"
+        state shown = false
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(80) key i {
+                    ZStack(alignment: .topLeading) {
+                        Rect().fill("#ff0000").frame(width: 50, height: 50)
+                        Divider().color("#00ff00").margin(leading: 70, top: 69, trailing: 1)
+                    }.frame(height: 70).fillWidth()
+                }
+            }
+        }.fillWidth().fillHeight()
+    "##;
+    shown(source, |nodes| {
+        let ys = nodes.iter().filter(|(_, n)| n.style.color == [0., 1., 0., 1.])
+            .map(|(_, n)| n.style.frame[1]).collect::<Vec<_>>();
+        let expected = (0..1360).step_by(70).map(|y| f64::from(y + 69)).collect::<Vec<_>>();
+        assert_eq!(ys, expected);
+    });
+}

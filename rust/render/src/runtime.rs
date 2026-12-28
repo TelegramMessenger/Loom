@@ -2,6 +2,7 @@ use crate::{
     Frame,
     list::{BoxShape, DisplayList, Error, MAX_COMMANDS, Picture, Quad, TextLine, frame_ok},
 };
+use loom_runtime::display::ThumbGlass;
 pub use loom_runtime::controls::field_capture::empty_host_slot;
 pub use loom_runtime::{
     access::{AccessHost, SpokenField},
@@ -36,10 +37,13 @@ pub trait Bindings {
     fn mask_image(&self, _operand: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn segment_icon(&self, _element: u32, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
+    fn raises_thumbs(&self) -> bool { false }
+    fn raised_thumb(&self, _instance: u32) -> Option<(ThumbGlass, DisplayList<'_>)> { None }
     fn tooltip(&self) -> Option<DisplayList<'_>> { None }
     fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] { &[] }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
+    fn shader_text(&self, _instance: u32) -> Option<&[TextLine]> { None }
     fn effect(&self, _name: &str) -> Option<&crate::bindings::SceneEffect> { None }
 
     fn scene_shape(&self, instance: u32, element: u32, frame: Frame) -> Result<BoxShape, Error> {
@@ -72,6 +76,18 @@ pub trait Bindings {
 
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
         &[]
+    }
+
+    fn hosted_sampling(&self, _instance: u32) -> crate::sampling::Sampling {
+        crate::sampling::Sampling::Linear
+    }
+
+    fn blurs_itself(&self, _picture: u32) -> bool {
+        true
+    }
+
+    fn cuts_blur(&self, _instance: u32) -> bool {
+        true
     }
 
     fn hosted_pages(&self) -> &[HostedPage<'_>] {

@@ -151,8 +151,8 @@ impl Corner {
 
 #[derive(Clone, Copy)]
 pub(super) struct Round {
-    clip: Bounds<Pixels>,
-    radii: Corners<Pixels>,
+    pub(super) clip: Bounds<Pixels>,
+    pub(super) radii: Corners<Pixels>,
     curve: CornerCurve,
 }
 
@@ -247,8 +247,8 @@ fn placed(group: Group, bounds: Bounds<Pixels>) -> Item {
     Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular }
 }
 
-fn sheet(area: Bounds<Pixels>, color: Hsla) -> Item {
-    let shape = Shape::Quad(area, Corners::default(), Fill::Solid(color), Edges::default(), Hsla::transparent_black());
+fn sheet(area: Bounds<Pixels>, fill: Fill) -> Item {
+    let shape = Shape::Quad(area, Corners::default(), fill, Edges::default(), Hsla::transparent_black());
     Item { clip: area, shape, curve: CornerCurve::Circular }
 }
 
@@ -273,7 +273,7 @@ impl Stage {
         true
     }
 
-    fn close(&mut self, opacity: f32, group: impl FnOnce(bool) -> Option<Group>) -> bool {
+    fn close(&mut self, opacity: f32, records_fade: bool, group: impl FnOnce(bool) -> Option<Group>) -> bool {
         let Some(start) = self.layering.fades.pop() else { return false };
         let is_valid = opacity > 0. && opacity <= 1.;
         if start >= self.frame.items.len() {
@@ -291,7 +291,16 @@ impl Stage {
         if let Group::Over(opacity) = group
             && let Some(color) = self.plain(start, &area)
         {
-            self.frame.items.push(sheet(area, Hsla { a: 1. - opacity, ..color }));
+            let color = Hsla { a: 1. - opacity, ..color };
+            let fill = if records_fade && self.clips.last().is_some_and(|outer| {
+                area.left() <= outer.left() || area.top() <= outer.top()
+                    || area.right() >= outer.right() || area.bottom() >= outer.bottom()
+            }) {
+                Fill::FadeSheet { color, children: (self.frame.items.len() - start) as u32 }
+            } else {
+                Fill::Solid(color)
+            };
+            self.frame.items.push(sheet(area, fill));
             return true;
         }
         if !self.keeps_groups() && !(matches!(group, Group::Mix(..)) && self.layers.is_open()) {
@@ -344,16 +353,18 @@ pub fn loom_fade_begin() -> bool {
 
 #[ffi_export]
 pub fn loom_fade_end(opacity: f32) -> bool {
-    stage(|s| {
-        s.close(opacity, |overlaps| overlaps.then_some(Group::Over(opacity)))
-    })
+    fade_end(opacity, false)
+}
+
+pub(super) fn fade_end(opacity: f32, records_fade: bool) -> bool {
+    stage(|s| s.close(opacity, records_fade, |overlaps| overlaps.then_some(Group::Over(opacity))))
 }
 
 #[ffi_export]
 pub fn loom_mix_end(mode: u32, linear: bool, opacity: f32) -> bool {
     stage(|s| {
         let blend = Blend::new(mode, linear);
-        s.close(opacity, |_| blend.map(|blend| Group::Mix(blend, opacity)))
+        s.close(opacity, false, |_| blend.map(|blend| Group::Mix(blend, opacity)))
     })
 }
 
@@ -370,7 +381,7 @@ pub fn loom_cross_end(progress: f32) -> bool {
             let area = whole_pixels(region, s.scale.max(1.));
             let ground = if s.keeps_groups() { s.plain(old, &area) } else { None };
             if let Some(color) = ground {
-                s.frame.items.insert(new, sheet(area, color));
+                s.frame.items.insert(new, sheet(area, Fill::Solid(color)));
                 s.layers.shift(new);
                 s.keep(new, false, region);
                 s.frame.items.push(placed(Group::Over(progress), region));
@@ -399,19 +410,30 @@ pub fn loom_round_begin() {
 
 #[ffi_export]
 pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32, smooth: bool) {
+    finish_round(rect(x, y, w, h), corners(a, b, c, d), smooth);
+}
+
+pub(super) fn finish_round(clip: Bounds<Pixels>, radii: Corners<Pixels>, smooth: bool) -> Option<Round> {
     stage(|s| {
-        let Some(start) = s.layering.rounds.pop() else { return };
-        let (clip, radii) = (rect(x, y, w, h), corners(a, b, c, d));
+        let start = s.layering.rounds.pop()?;
         let curve = if smooth { CornerCurve::Continuous } else { CornerCurve::Circular };
-        let round = Round { clip, radii, curve };
-        if s.depth() >= MAX_DEPTH || !round.cuts_any(&s.frame.items[start.min(s.frame.items.len())..], s.scale) {
-            return s.parts.round(start, round);
+        Round { clip, radii, curve }.apply(s, start)
+    })
+}
+
+impl Round {
+    pub(super) fn apply(self, s: &mut Stage, start: usize) -> Option<Self> {
+        if s.depth() >= MAX_DEPTH || !self.cuts_any(&s.frame.items[start.min(s.frame.items.len())..], s.scale) {
+            s.parts.round(start, self);
+            return Some(self);
         }
+        let Self { clip, radii, curve } = self;
         if !s.keeps_groups() {
-            return match soft::cut_corners(s, start, clip, soft::sides(&radii)) {
+            match soft::cut_corners(s, start, clip, soft::sides(&radii)) {
                 Some(middle) => s.parts.keep_within(start, &middle),
                 None => s.parts.lose(start),
-            };
+            }
+            return None;
         }
         s.parts.lose(start);
         let bands = if s.layers.start().is_some() { vec![clip] } else { bands(clip, &radii, curve, s.scale) };
@@ -422,7 +444,8 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
             let shape = Item { clip: region, shape: Shape::Quad(clip, radii, black, Edges::default(), Hsla::transparent_black()), curve };
             s.frame.items.extend([placed(Group::Keep { clears: true }, region), shape, placed(Group::Mask, region)]);
         }
-    });
+        None
+    }
 }
 
 #[cfg(test)]

@@ -1095,12 +1095,18 @@ fn read_fill_passes(
     theme: &mut Theme,
     limit: f64,
     trusted: bool,
-) -> Result<(Vec<ShaderPass>, Vec<super::FillBlur>)> {
+) -> Result<(Vec<ShaderPass>, Vec<super::FillBlur>, bool)> {
+    let Some(raw) = fields.find("passes")? else {
+        return Ok((Vec::new(), Vec::new(), false));
+    };
+    if raw == Value::Null {
+        return Ok((Vec::new(), Vec::new(), false));
+    }
     let Some(items) = fields.list("passes")? else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), true));
     };
     if items.len() > 8 {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), true));
     }
     let mut parsed = Vec::with_capacity(items.len());
     for &item in items {
@@ -1118,13 +1124,13 @@ fn read_fill_passes(
                 || nested.find("within")?.is_some()
                 || nested.find("linear")?.is_some()
             {
-                return Ok((Vec::new(), Vec::new()));
+                return Ok((Vec::new(), Vec::new(), true));
             }
             let scale = match nested.find("scale")? {
                 None | Some(Value::Null) => [1.0_f32; 2],
                 Some(v) => {
                     let Some(axes) = super::fill_blur::axes(fields.values, v) else {
-                        return Ok((Vec::new(), Vec::new()));
+                        return Ok((Vec::new(), Vec::new(), true));
                     };
                     axes.map(|s| s.clamp(0.125, 1.0) as f32)
                 }
@@ -1133,7 +1139,7 @@ fn read_fill_passes(
                 None | Some(Value::Null) => None,
                 Some(v) => match fields.values.integer(v) {
                     Some(slot) if (0..8).contains(&slot) => Some(slot as u8),
-                    _ => return Ok((Vec::new(), Vec::new())),
+                    _ => return Ok((Vec::new(), Vec::new(), true)),
                 },
             };
             let args = arguments(&nested, theme, limit)?;
@@ -1153,7 +1159,7 @@ fn read_fill_passes(
                 blur: Some(blur),
             });
         } else {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), true));
         }
     }
     let own = parsed
@@ -1162,7 +1168,8 @@ fn read_fill_passes(
         .map_or(0, |i| i + 1);
     let blurs = parsed[own..].iter().filter_map(|p| p.blur).collect();
     parsed.truncate(own);
-    Ok((parsed, blurs))
+    let partial = parsed.iter().any(|p| p.blur.is_some());
+    Ok((parsed, blurs, partial))
 }
 
 impl Shader {
@@ -1200,7 +1207,11 @@ impl Shader {
         if !fills && has_instances {
             return Ok(None);
         }
-        let (passes, blurs) = if fills {
+        let is_builtin_instanced = fills && matches!(name, "atlas" | "quad");
+        if is_builtin_instanced && !has_instances {
+            return Ok(None);
+        }
+        let (passes, blurs, partial_passes) = if fills {
             read_fill_passes(fields, theme, limit, trusted)?
         } else {
             let Some(passes) = super::fill_blur::effect_passes(fields)? else {
@@ -1209,8 +1220,11 @@ impl Shader {
             if name == "identity" && passes.is_empty() {
                 return Ok(None);
             }
-            (Vec::new(), passes)
+            (Vec::new(), passes, false)
         };
+        if is_builtin_instanced && (partial_passes || !passes.is_empty() || !blurs.is_empty()) {
+            return Ok(None);
+        }
         let clock = match fields.find("clock")? {
             Some(v) if v != Value::Null => ClockSpec::read(fields.values, v)?,
             _ => None,
@@ -1223,14 +1237,43 @@ impl Shader {
         } else {
             None
         };
-        let (textures, glyph_atlas, partial_textures) = if fills {
-            match fields.find("textures")? {
-                Some(v) if v != Value::Null => read_textures(fields.values, v, trusted)?,
-                _ => ([None, None], None, false),
-            }
+        let raw_textures = if fills {
+            fields.find("textures")?.filter(|&v| v != Value::Null)
+        } else {
+            None
+        };
+        let (textures, glyph_atlas, partial_textures) = if let Some(v) = raw_textures {
+            read_textures(fields.values, v, trusted)?
         } else {
             ([None, None], None, false)
         };
+        if is_builtin_instanced {
+            if let Some(raw) = raw_textures {
+                let Value::List(range) = raw else {
+                    return Ok(None);
+                };
+                let items = fields.values.list(range)?;
+                if !trusted || items.len() > 1 || partial_textures {
+                    return Ok(None);
+                }
+                if name == "quad" && !items.is_empty() {
+                    return Ok(None);
+                }
+            }
+            if name == "atlas" {
+                let valid_asset = matches!(
+                    textures[0],
+                    Some(ShaderTexture {
+                        source: TextureSource::Asset(_),
+                        wrap: TextureWrap::Clamp,
+                        filter: TextureFilter::Nearest | TextureFilter::Linear,
+                    })
+                );
+                if glyph_atlas.is_none() && !valid_asset {
+                    return Ok(None);
+                }
+            }
+        }
         let instances = if fills && has_instances {
             let raw = fields.find("instances")?.unwrap_or(Value::Null);
             let max_items = if trusted { MAX_APP_INSTANCES } else { MAX_INSTANCES };
@@ -1238,13 +1281,19 @@ impl Shader {
         } else {
             None
         };
+        if is_builtin_instanced && instances.is_none() {
+            return Ok(None);
+        }
         let mut is_partial = given("place")?;
         if fills {
-            is_partial |= (has_instances && instances.is_none()) || given("passes")? || partial_textures;
+            is_partial |= (has_instances && instances.is_none())
+                || partial_passes
+                || (!passes.is_empty() && BUILTIN_FILLS.contains(&name))
+                || partial_textures;
         } else if name != "mosaic" {
             is_partial |= given("textures")?;
         }
-        let clamped_limit = if (fills && BUILTIN_FILLS.contains(&name))
+        let clamped_limit = if (fills && (BUILTIN_FILLS.contains(&name) || is_builtin_instanced))
             || (!fills && BUILTIN_EFFECTS.contains(&name))
         {
             limit.min(BUILTIN_ARGUMENT)
@@ -1654,5 +1703,135 @@ mod tests {
         shader.set_argument(0, [0.4, -0.2, 0.0, 0.0]);
         assert_eq!(shader.passes[0].arguments[0], [0.4, -0.2, 0.0, 0.0]);
         assert!(!shader.needs_argument(0, [0.4, -0.2, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn builtin_quad_and_atlas_reject_passes_bad_samplers_and_untrusted_limits() {
+        let constants = Constants::default();
+        let read = |entries: &[(&str, Input<'_>)], limit: f64| {
+            let mut arena = Arena::default();
+            let record = Input::Record(entries).value(&constants, &mut arena).unwrap();
+            let values = Values { constants: &constants, arena: &arena };
+            let fields = Fields { values, record };
+            let mut theme = Theme::standard(false);
+            Shader::read(&fields, record, Kind::Rect, &mut theme, limit).unwrap()
+        };
+        let bar = Input::Record(&[
+            ("x", Input::Double(26.0)),
+            ("y", Input::Double(56.0)),
+            ("width", Input::Double(16.0)),
+            ("height", Input::Double(32.0)),
+        ]);
+        let glyph = Input::Record(&[
+            ("glyph", Input::Text("$")),
+            ("x", Input::Double(32.0)),
+            ("y", Input::Double(64.0)),
+        ]);
+
+        let plain_quad = read(
+            &[
+                ("value", Input::Text("quad")),
+                ("fill", Input::Bool(true)),
+                ("instances", Input::List(&[bar])),
+                ("passes", Input::List(&[])),
+                ("textures", Input::List(&[])),
+            ],
+            1e38,
+        );
+        assert!(plain_quad.is_some());
+        assert!(!plain_quad.unwrap().is_partial);
+
+        let blurred_quad = read(
+            &[
+                ("value", Input::Text("quad")),
+                ("fill", Input::Bool(true)),
+                ("instances", Input::List(&[bar])),
+                ("passes", Input::List(&[Input::Record(&[("blur", Input::Double(2.0))])])),
+            ],
+            1e38,
+        );
+        assert!(blurred_quad.is_none());
+
+        let textured_quad = read(
+            &[
+                ("value", Input::Text("quad")),
+                ("fill", Input::Bool(true)),
+                ("instances", Input::List(&[bar])),
+                ("textures", Input::List(&[Input::Record(&[("glyphs", Input::Text("$"))])])),
+            ],
+            1e38,
+        );
+        assert!(textured_quad.is_none());
+
+        let too_many: Vec<Input<'_>> = vec![bar; MAX_INSTANCES + 1];
+        assert!(
+            read(
+                &[
+                    ("value", Input::Text("quad")),
+                    ("fill", Input::Bool(true)),
+                    ("instances", Input::List(&too_many)),
+                ],
+                64.0,
+            )
+            .is_none()
+        );
+        assert!(
+            read(
+                &[
+                    ("value", Input::Text("quad")),
+                    ("fill", Input::Bool(true)),
+                    ("instances", Input::List(&too_many)),
+                ],
+                1e38,
+            )
+            .is_some()
+        );
+
+        let linear_atlas = Input::List(&[Input::Record(&[
+            ("glyphs", Input::Text("$")),
+            ("size", Input::Double(34.0)),
+            ("filter", Input::Text("linear")),
+        ])]);
+        let trilinear_atlas = Input::List(&[Input::Record(&[
+            ("glyphs", Input::Text("$")),
+            ("size", Input::Double(34.0)),
+            ("filter", Input::Text("trilinear")),
+        ])]);
+        assert!(
+            read(
+                &[
+                    ("value", Input::Text("atlas")),
+                    ("fill", Input::Bool(true)),
+                    ("instances", Input::List(&[glyph])),
+                    ("textures", linear_atlas),
+                ],
+                1e38,
+            )
+            .is_some()
+        );
+        assert!(
+            read(
+                &[
+                    ("value", Input::Text("atlas")),
+                    ("fill", Input::Bool(true)),
+                    ("instances", Input::List(&[glyph])),
+                    ("textures", linear_atlas),
+                ],
+                64.0,
+            )
+            .is_none()
+        );
+        assert!(
+            read(
+                &[
+                    ("value", Input::Text("atlas")),
+                    ("fill", Input::Bool(true)),
+                    ("instances", Input::List(&[glyph])),
+                    ("textures", trilinear_atlas),
+                ],
+                1e38,
+            )
+            .is_none()
+        );
     }
 }

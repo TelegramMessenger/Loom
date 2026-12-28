@@ -96,13 +96,11 @@ public final class Images {
         }
     }
 
-    private let folder: URL?
+    private let folder, mediaFolder: URL?
     private let icons: [String: Icon]
-    private let mediaFolder: URL?
     private let media: [String: String]
     private var arts: [String: Art?] = [:]
-    private var notes: [String: Note] = [:]
-    private var leaving: Set<String> = []
+    private var notes: [String: Note] = [:], leaving: Set<String> = []
     private var frame = 0, isPainting = false
     var recorded: [Note]?
     private(set) var handles: [String: UInt32] = [:]
@@ -133,10 +131,12 @@ public final class Images {
 
     public init(icons: URL?, media: URL?) throws {
         #if os(Linux) || os(Windows)
+        loom_host_page_font_source { name in
+            guard let (size, weight) = Screen.rustResourceOwner?.theme.fonts[String(cString: name)] else { return LoomPageFont() }
+            return LoomPageFont(size: Double(size), weight: Palette.weight(weight))
+        }
         loom_host_page_image_source { name, mode, width, height, scale, current in
-            guard let root = Screen.placingRustPage ?? RenderWindows.current.screen else { return LoomPageImage() }
-            let child = loom_host_page_image_child()
-            let screen = child == 0 ? root : root.nested.values.first { $0.hostedPage?.handle == child } ?? root
+            guard let screen = Screen.rustResourceOwner else { return LoomPageImage() }
             return screen.images.pageImage(String(cString: name), mode: String(cString: mode), size: CGSize(width: width, height: height),
                                            scale: scale, current: Ink(rgba: current), painter: screen.painter)
         }
@@ -458,16 +458,15 @@ public final class Images {
     }
 
     func pageImage(_ name: String, mode: String, size: CGSize, scale: Double, current: Ink, painter: Painter) -> LoomPageImage {
-        func borrowed(_ picture: HostPicture, template: Bool) -> LoomPageImage {
+        func borrowed(_ picture: HostPicture, template: Bool, isHosted: Bool = false) -> LoomPageImage {
             let size = picture.size
             guard size.width > 0, size.height > 0 else { return LoomPageImage() }
-            return LoomPageImage(id: picture.id, width: size.width, height: size.height, ticket: 0, is_template: template, has_tint: false, fallback_tint: 0)
+            return LoomPageImage(id: picture.id, width: size.width, height: size.height, ticket: 0, is_template: template, has_tint: false, is_hosted: isHosted, fallback_tint: 0, fallback_end: 0)
         }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
-        if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false) }
+        if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false, isHosted: true) }
         switch art(name) {
-        case let .bitmap(id, scale)?:
-            return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
+        case let .bitmap(id, scale)?: return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
         case let .vector(vector, icon)?:
             guard let natural = self.size(name), natural.width > 0, natural.height > 0 else { return LoomPageImage() }
             let factor = min((size == .zero ? 1 : max(size.width / natural.width, size.height / natural.height)) * scale,
@@ -478,8 +477,15 @@ public final class Images {
             let tint = icon.tint.map { painter.palette.ink($0, "text").packed }, hasPlate = icon.base != nil
             guard let pixels = vector.pixels(width: width, height: height, current: current, icon: icon, plate: icon.base.flatMap { painter.palette.ink($0.color) }, tint: tint) else { return LoomPageImage() }
             let made = loom_image_derived_made(pixels, pixels.count, UInt32(width))
-            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil || hasPlate, fallback_tint: hasPlate ? 0 : tint ?? 0)
-        case nil: return LoomPageImage()
+            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil || hasPlate, is_hosted: false, fallback_tint: hasPlate ? 0 : tint ?? 0, fallback_end: 0)
+        case nil:
+            let first, last: UInt32
+            switch awaits(name) ? .empty : painter.stand(name) {
+            case .empty: return LoomPageImage()
+            case .track: (first, last) = (painter.placeholderTrack.packed, 0)
+            case let .person(gradient, _): (first, last) = (gradient.stops[0].ink.packed, gradient.stops[1].ink.packed)
+            }
+            return LoomPageImage(id: 0, width: size.width, height: size.height, ticket: 0, is_template: false, has_tint: true, is_hosted: false, fallback_tint: first, fallback_end: last)
         }
     }
 
@@ -490,9 +496,7 @@ public final class Images {
         return id
     }
 
-    func kind(_ name: String) -> LoomContentTransition.Picture {
-        name.isEmpty ? .none : lookup(name) != nil || art(name) == nil ? .hosted : .plain
-    }
+    func kind(_ name: String) -> LoomContentTransition.Picture { name.isEmpty ? .none : lookup(name) != nil || art(name) == nil ? .hosted : .plain }
 
     public var held: ((String) -> Bool)?
 
@@ -512,10 +516,7 @@ public final class Images {
         }
     }
 
-    func loading(_ name: String) -> Bool {
-        if held?(name) == true { return true }
-        return bitmap(name).map { probe($0).state == 0 } == true
-    }
+    func loading(_ name: String) -> Bool { held?(name) == true || bitmap(name).map { probe($0).state == 0 } == true }
 
     static func compilePath(_ data: String) -> LoomVector? {
         let clean = data.filter { $0 != "\"" && $0 != "<" && $0 != "&" }

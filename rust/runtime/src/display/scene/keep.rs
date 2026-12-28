@@ -497,8 +497,12 @@ pub(super) fn keep_scene_subtree(
     }
     let (loop_base, turn_base, swap_base) = (into.loops.len(), into.turn_origins.len(), into.swaps.table.len());
     let at = |command: usize| command - seen.cmd_first as usize + cmd_base as usize;
-    for (command, known, [x, y]) in &into.last.loops[loops] {
-        into.loops.push((at(*command), known.clone(), [x + dx, y + dy]));
+    for (command, known, pivot) in &into.last.loops[loops] {
+        let pivot = match into.last.commands[*command].step {
+            Step::Group { effect: Effect::Transform(_), .. } => [pivot[0] + dx, pivot[1] + dy],
+            _ => *pivot,
+        };
+        into.loops.push((at(*command), known.clone(), pivot));
     }
     into.turn_origins.extend(turns.iter().map(|&(command, [x, y])| (at(command), [x + dx, y + dy])));
     let nap_base = page.movers.naps.count();
@@ -506,12 +510,11 @@ pub(super) fn keep_scene_subtree(
     for swap in &into.last.swaps[seen.swap_first as usize..seen.swap_end as usize] {
         let mut swap = *swap;
         swap.range.start = at(swap.range.start as usize) as u32;
-        swap.base = [swap.base[0] + dx, swap.base[1] + dy];
         shift_frame(&mut swap.shell.frame, dx, dy);
         if let Some((frame, _)) = &mut swap.snapshot {
             shift_frame(frame, dx, dy);
         }
-        into.swaps.keep(swap);
+        into.swaps.keep(page, swap, [dx, dy]);
     }
     let (verb_end, point_end) = into.traces.lens();
     into.kept += cmd_count;

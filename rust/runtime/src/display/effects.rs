@@ -160,6 +160,7 @@ pub enum Join {
 pub struct Line {
     pub trim: Option<[f64; 2]>,
     pub dash: Vec<f64>,
+    pub(super) dash_set: bool,
     pub phase: f64,
     pub cap: Option<Cap>,
     pub join: Option<Join>,
@@ -283,6 +284,7 @@ pub struct Effects {
     pub(super) bends_bottom: bool,
     pub even_odd: bool,
     pub original_size: bool,
+    pub(super) is_attached: bool,
     pub anchor: Option<Anchor>,
     pub guarded: bool,
     pub(super) one_sided: bool,
@@ -297,6 +299,7 @@ pub struct Effects {
 static DEFAULT_LINE: Line = Line {
     trim: None,
     dash: Vec::new(),
+    dash_set: false,
     phase: 0.0,
     cap: None,
     join: None,
@@ -317,6 +320,7 @@ static EMPTY_EFFECTS: Effects = Effects {
     bends_bottom: false,
     even_odd: false,
     original_size: false,
+    is_attached: false,
     anchor: None,
     guarded: false,
     one_sided: false,
@@ -1082,6 +1086,7 @@ impl Effects {
             && !self.bends_bottom
             && !self.even_odd
             && !self.original_size
+            && !self.is_attached
             && self.anchor.is_none()
             && !self.guarded
             && !self.one_sided
@@ -1190,7 +1195,7 @@ impl Effects {
             key::LOADING => kind == Kind::SearchField && value.truthy(),
             key::BENDS_BOTTOM => kind == Kind::Scroll && value.truthy(),
             key::BACKFACE => !value.truthy(),
-            key::CONTENT_MODE => value.text() == Some("original"),
+            key::CONTENT_MODE => value.text().is_some_and(|mode| mode == "original" || mode.starts_with("viewport")),
             key::FILL_RULE => value.text() == Some("evenOdd"),
             key::LINE_CAP | key::LINE_JOIN if kind == Kind::Svg => value.text().is_some_and(|name| !name.is_empty()),
             key::LINE_CAP => matches!(value.text(), Some("round" | "square")),
@@ -1450,6 +1455,7 @@ impl Effects {
                 }
                 key::DASH => {
                     let mut line = found.line().clone();
+                    line.dash_set = prop.value != Value::Null;
                     dash(&mut line, &fields)?;
                     if line != DEFAULT_LINE {
                         found.extra_mut().line = Some(Box::new(line));
@@ -1486,7 +1492,10 @@ impl Effects {
                     }
                     found.extra_mut().sides = Some(Box::new(sides));
                 }
-                key::CONTENT_MODE => found.original_size = value.text() == Some("original"),
+                key::CONTENT_MODE => {
+                    found.original_size = value.text() == Some("original");
+                    found.is_attached = kind == Kind::Image && value.text().is_some_and(|mode| mode.starts_with("viewport"));
+                }
                 key::ANCHOR if !matches!(kind, Kind::Scroll | Kind::HScroll) => {
                     found.anchor = Some(anchor(&fields, value)?);
                 }

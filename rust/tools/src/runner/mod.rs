@@ -21,6 +21,7 @@ mod viewport;
 use crate::{
     Value,
     check::Environment,
+    elements::query::contains_case_insensitive,
     files,
     fixture::{self, Block},
     protocol::{encode, object},
@@ -184,9 +185,8 @@ fn run_file(
     if blocks.is_empty() {
         return Err((1, "expected at least one test".into()));
     }
-    if let Some(filter) = filter {
-        let lower = filter.to_lowercase();
-        blocks.retain(|b| b.name.to_lowercase().contains(&lower))
+    if let Some(query) = filter.filter(|query| !query.is_empty()) {
+        blocks.retain(|block| contains_case_insensitive(&block.name, query));
     }
     if blocks.is_empty() {
         return Ok(());
@@ -306,8 +306,19 @@ fn compiled_with(
     libraries: &Libraries,
     symbols: bool,
 ) -> Result<loom_compiler::Compiled, String> {
+    compiled_with_observer(file, source, env, libraries, symbols, &|_| {})
+}
+
+fn compiled_with_observer(
+    file: &Path,
+    source: &str,
+    env: &Environment,
+    libraries: &Libraries,
+    symbols: bool,
+    observe: &dyn Fn(&Path),
+) -> Result<loom_compiler::Compiled, String> {
     let root = files::module_root(file);
-    let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
+    let resolve = |name: &str, from: Option<&str>| env.resolve_observing(root, name, from, observe);
     let options = Options {
         libraries,
         trust: env.trust,

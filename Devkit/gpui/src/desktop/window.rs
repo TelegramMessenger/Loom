@@ -290,7 +290,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     place::report(window, cx);
     let drawn = surface::measure(w, h);
     if drawn {
-        let time = now();
+        let time = frame_time(cx);
         STAGED_AT.set(time);
         PACED.set(None);
         LINKED.set(None);
@@ -452,11 +452,12 @@ fn follow(window: &mut Window, cx: &App) {
         window.on_next_frame(|window, cx| {
             panes::enter(window);
             FOLLOWING.set(false);
+            let time = frame_time(cx);
             let frame = PACED.get().into_iter().chain(LINKED.get()).reduce(f64::min);
             match frame.into_iter().chain(next_look()).reduce(f64::min) {
-                Some(due) if now() < due => follow(window, cx),
+                Some(due) if time < due => follow(window, cx),
                 Some(_) if !STAGING.get() && surface::request_redraw() => {
-                    if frame.is_some_and(|due| due <= now()) {
+                    if frame.is_some_and(|due| due <= time) {
                         return advance(window, cx);
                     }
                     turn_scene(window, cx);
@@ -560,7 +561,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     if STAGING.get() || NEXT.with_borrow(Option::is_some) {
         return;
     }
-    let time = now();
+    let time = frame_time(cx);
     let Some(shown) = SHOWN.with_borrow(Option::clone)
         .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && !window.is_a11y_active())
         .filter(|s| s.scene.turns_by(time))
@@ -568,6 +569,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         return restage(window, cx);
     };
     let Some(scene) = shown.scene.step(time) else { return restage(window, cx) };
+    stage::sweep(cx, window);
     let steps = shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx)));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps: Some(steps), ..shown }));
@@ -636,6 +638,14 @@ pub(super) fn set_test_time(time: Option<f64>) {
 }
 
 pub(super) fn now() -> f64 {
+    time_at(Instant::now)
+}
+
+fn frame_time(cx: &App) -> f64 {
+    time_at(|| cx.background_executor().now())
+}
+
+fn time_at(instant: impl FnOnce() -> Instant) -> f64 {
     #[cfg(test)]
     if let Some(time) = TEST_TIME.get() {
         return time;
@@ -644,7 +654,7 @@ pub(super) fn now() -> f64 {
     if let Some(time) = TICK_TIME.get() {
         return time;
     }
-    START.with(|s| s.elapsed().as_secs_f64())
+    START.with(|start| instant().saturating_duration_since(*start).as_secs_f64())
 }
 
 fn hooks(f: impl FnOnce(Hooks)) {
@@ -987,7 +997,6 @@ impl Render for Page {
                     SHOWN.with_borrow_mut(|shown| shown.iter_mut().for_each(|shown| shown.waits = true));
                     loom_host_redraw();
                 }
-                frame::paint(window, cx);
                 listen(window);
                 drops::listen(window);
                 drag_out::listen(window, cx);
@@ -1055,8 +1064,9 @@ impl Render for Screen {
                     self.page.clone().cached(StyleRefinement::default().size_full())
                 )),
             )
-            .child(canvas(|_, _, _| {}, |_, _, window, _| {
+            .child(canvas(|_, _, _| {}, |_, _, window, cx| {
                 panes::enter(window);
+                frame::paint(window, cx);
                 SHOWN.with_borrow(|shown| shown.iter().for_each(|shown| shown.scene.show_cursor(window)));
                 frame::show_cursor(window);
             }).absolute())
@@ -2732,6 +2742,11 @@ mod tests {
 
     const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., x: 0., is_software: false, is_still: false, touches: &[], steps_when_touched: true, is_hidden: false };
 
+    thread_local! {
+        static TRACK_HELD_PICTURES: Cell<bool> = const { Cell::new(false) };
+        static PEAK_HELD_PICTURES: Cell<usize> = const { Cell::new(0) };
+    }
+
     fn open_page(document: &str, scale: f64, is_still: bool) -> u64 {
         let config = [
             b"LPI1\x06\x04\0\0\0\x06\x08\0\0\0".to_vec(),
@@ -2804,6 +2819,9 @@ mod tests {
             visual.advance_clock(Duration::from_secs_f64(shown.every));
             visual.platform_window().simulate_scheduled_frame();
             visual.run_until_parked();
+            if TRACK_HELD_PICTURES.get() {
+                PEAK_HELD_PICTURES.set(PEAK_HELD_PICTURES.get().max(stage::cached_held_pictures()));
+            }
             PREPARED.get() - before
         });
         TEST_TIME.set(None);
@@ -2834,6 +2852,14 @@ mod tests {
             assert_eq!(frames_of_page(SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 1, 0, 0, 0]);
         }
         assert_eq!(stage::runtime_render::DAMAGE_CHECKS.get(), 0);
+    }
+
+    #[test]
+    fn a_turning_part_does_not_accumulate_unpainted_host_pictures() {
+        TRACK_HELD_PICTURES.set(true);
+        let _ = frames_of_page(RING, Shown { is_software: true, ..SHOWN });
+        TRACK_HELD_PICTURES.set(false);
+        assert!(PEAK_HELD_PICTURES.take() <= 2);
     }
 
     #[test]
@@ -3798,6 +3824,23 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert!(!shield::tests::is_wanted());
+    }
+
+    #[test]
+    fn a_refused_page_cannot_replace_the_host_frame() {
+        let _guard = media::tests::exclusive();
+        let page = open_page("4c4f4f4d0600020004626c75720101010000000000011100030a0003500b00033c57000800030800000000070000", 1., false);
+        let effects = glass::loom_glass_supported();
+        glass::set_window_effects(false);
+        stage::begin(stage::rect(0., 0., 200., 100.), 1.);
+        loom_host_page_begin();
+        let placed = loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0);
+        stage::end();
+        let pending = RUST_PAGE.with_borrow_mut(|pages| pages.take());
+        glass::set_window_effects(effects);
+        assert!(loom_bridge::loom_bridge_free(page));
+        assert!(!placed);
+        assert!(pending.is_none());
     }
 
     #[test]

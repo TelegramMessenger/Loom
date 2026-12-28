@@ -27,7 +27,7 @@ pub use speech::{Announcements, BusySpeech, BusyWord, Speech};
 pub(crate) use time_fields::{change_time, time as shown_time, time_frames, time_layout};
 pub use time_fields::{TimeField, TimeFields, time_fields};
 pub(crate) use tokens::answers_press;
-pub(crate) use told::{Teller, ToldPlaces};
+pub(crate) use told::{Teller, ToldPlaces, label_controls};
 pub use told::{Told, ToldRole};
 pub use tokens::{Token, TokenFrames, Tokens, tokens};
 
@@ -45,6 +45,7 @@ const MAX_NODES: usize = 200_000;
 
 pub(crate) mod key {
     pub const TEXT: u16 = 0;
+    pub const IMAGE: u16 = 29;
     pub const VALUE: u16 = 30;
     pub const PLACEHOLDER: u16 = 33;
     pub const ON_TAP: u16 = 35;
@@ -83,7 +84,15 @@ pub(crate) mod key {
 }
 
 pub trait AccessHost {
+    fn hosted_links(&self, _session: &Session<'_>, _instance: u32, _inner: crate::model::Frame) -> Vec<(String, String, crate::model::Frame)> {
+        Vec::new()
+    }
+
     fn reads_sensitive(&self) -> bool {
+        false
+    }
+
+    fn marks_media(&self) -> bool {
         false
     }
 
@@ -170,8 +179,12 @@ pub fn trim_text(raw: String) -> String {
 
 pub fn is_single_link(text: &str, range: std::ops::Range<usize>) -> bool {
     let Some(part) = crate::controls::shown_text::copy(text,range,true) else {return false;};
-    let whole=trim(text);
-    !whole.is_empty() && trim(part)==whole
+    is_whole_link(text, part)
+}
+
+fn is_whole_link(text: &str, part: &str) -> bool {
+    let whole = trim(text);
+    !whole.is_empty() && trim(part) == whole
 }
 
 pub use content::{is_chevron, trimmed};
@@ -355,6 +368,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         let checkmark = kind == Kind::Image && self.checks(e)?;
         Ok(match Role::infer(kind, traits.adjust, traits.tap, traits.press, labelled, checkmark) {
             Reading::Role(role) => Some(role),
+            Reading::Silent if kind == Kind::Media && traits.role.is_empty() && self.host.marks_media() => Some(Role::Group),
             Reading::Silent => (self.drawn_controls && kind == Kind::Image && traits.tap).then_some(Role::Button),
             Reading::Text => {
                 if self.host.offers_text_actions(self.page.instance_of(e)) {
@@ -497,6 +511,14 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 view.value = given;
             }
             Kind::StepSlider => self.steps(e, given, &mut view)?,
+            Kind::KeyEntry => {
+                if !is_secret(self.session, self.page.instance_of(e))? {
+                    view.value = Some(self.string(e, key::TEXT)?);
+                    if let Some(description) = given {
+                        view.help = description;
+                    }
+                }
+            }
             Kind::TextField | Kind::SearchField | Kind::TokenField => {
                 if unnamed {
                     view.label = self.string(e, key::PLACEHOLDER)?;

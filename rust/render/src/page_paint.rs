@@ -43,6 +43,7 @@ pub struct ImageRequest<'a> {
     pub asked: Option<[f64; 2]>,
     pub optional: bool,
     pub bitmap: bool,
+    pub placeholder_gradient: Option<[u32; 2]>,
 }
 
 pub struct PagePaint<'a> {
@@ -177,7 +178,22 @@ impl<'a> PagePaint<'a> {
             asked: layout.asked_size(layer.element),
             optional: false,
             bitmap: false,
+            placeholder_gradient: None,
         })
+    }
+
+    pub fn sampling(&self, layer: &DisplayLayer) -> Result<crate::sampling::Sampling, Error> {
+        let instance = self
+            .instances
+            .get(layer.instance as usize)
+            .ok_or(Error::Index)?;
+        let props = instance
+            .properties
+            .slice(self.properties)
+            .ok_or(Error::Index)?;
+        Ok(crate::sampling::Sampling::from(
+            self.text(last(props, 251))?.as_ref(),
+        ))
     }
 
     pub fn media_geometry(
@@ -301,7 +317,7 @@ impl<'a> PagePaint<'a> {
                             stack.push((end as usize, transform, opacity));
                             opacity *= by;
                         }
-                        crate::drawing::Effect::Clip(_)
+                        crate::drawing::Effect::Clip(_) | crate::drawing::Effect::Viewport(_)
                             if layout
                                 .layout
                                 .tree

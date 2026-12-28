@@ -374,9 +374,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         .collect::<Option<Vec<_>>>()?;
                     let env = live.library.environment().with_palette(colors).ok()?;
                     live.page.set_wallpaper(backdrop, phase);
-                    live.page
-                        .with_session(|s| s.refresh_environment(env))
-                        .ok()?;
+                    live.page.defer_environment(env).ok()?;
                 }
                 [Input::Text("rowMoves"), fades, backdrop] => {
                     let backdrop = match backdrop {
@@ -390,6 +388,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 [Input::Text("swipes"), Input::List(rows)] => {
                     let rows = rows.iter().map(|&row| super::swipes::read(row)).collect::<Option<Vec<_>>>()?;
                     live.page.restore_swiped_rows(rows);
+                    return Some(vec![1]);
+                }
+                [Input::Text("bindings"), Input::List(entries)] => {
+                    let bindings = entries.iter().copied().map(binding).collect::<Option<Vec<_>>>()?;
+                    live.page.with_session(|s| s.replace_bindings(&bindings)).ok()?;
                     return Some(vec![1]);
                 }
                 [Input::Text("suspend")] => {

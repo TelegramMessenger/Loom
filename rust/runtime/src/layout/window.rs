@@ -342,7 +342,7 @@ fn release_pins(pins: &mut Vec<Pin>, pool: &mut Vec<Vec<PinnedRow>>) {
 impl PageLayout {
     pub(super) fn window(&self, rows: u32, viewport: Size) -> Option<Window> {
         let tree = &self.layout.tree;
-        let list = tree.host(rows)?;
+        let list = tree.host(rows).filter(|_| tree.is_lazy(rows))?;
         let state = tree.rows(rows);
         if state.count() == 0 || state.offsets.len() != state.count() {
             return None;
@@ -710,7 +710,6 @@ impl PageLayout {
         let mut built = std::mem::take(&mut self.scratch.built);
         asked.clear();
         let mut kept_ready = false;
-        let tree = &self.layout.tree;
         for &rows in &self.lists {
             let id = self.identity(rows);
             let Some((count, now)) = session.lazy_rows(id) else { continue };
@@ -721,9 +720,12 @@ impl PageLayout {
                 }
                 continue;
             }
-            if count == 0 || self.is_left_out(rows, true) {
+            if count == 0 || self.is_left_out(rows, true)
+                || self.layout.holds_hidden_pages && self.layout.tree.hidden_page(rows).is_some()
+            {
                 continue;
             }
+            let tree = &self.layout.tree;
             let before = now.len() + retained.len();
             let seen = self.window(rows, viewport);
             let header = seen.as_ref().and_then(|seen| self.header(rows, seen));
@@ -965,6 +967,7 @@ impl PageLayout {
                         .map(|asked| Event::RowsWith(asked.id, asked.range.clone(), &asked.retained))
                         .collect();
                     session.step(&windows)?;
+                    self.row_generation = self.row_generation.wrapping_add(1);
                     self.note(session);
                     Ok(())
                 })();

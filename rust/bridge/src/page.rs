@@ -46,6 +46,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 struct ScrollPlaces {
+    row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
 }
@@ -57,6 +58,7 @@ struct LivePage {
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
+    key_calls: Vec<swipes::KeyCall>,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
     metrics: Measurements,
@@ -127,10 +129,15 @@ fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
     let Some(&own) = list(value)?.get(11) else {
         return Some(host);
     };
-    let &[inset, Input::Bool(aligns_by_writing_direction)] = list(own)? else {
+    let &[inset, Input::Bool(aligns_by_writing_direction), ref rest @ ..] = list(own)? else {
         return None;
     };
-    Some(FieldHost { text_field_inset: number(inset)?, aligns_by_writing_direction, ..host })
+    let empty_secret_host = match rest {
+        [] => false,
+        [Input::Bool(empty)] => *empty,
+        _ => return None,
+    };
+    Some(FieldHost { text_field_inset: number(inset)?, aligns_by_writing_direction, empty_secret_host, ..host })
 }
 
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
@@ -1101,6 +1108,7 @@ fn configured(
                         element_scratch: Vec::new(),
                         control_resources: Vec::new(),
                         swipe_calls: Vec::new(),
+                        key_calls: Vec::new(),
                         page,
                         surface,
                         shown: (f64::NAN, 0.),
@@ -1171,9 +1179,10 @@ pub(crate) fn open_hosted(
                 let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
                 };
-                let (mode, draws_pins) = match mode {
-                    [Input::Text("drawsPins")] => (&[][..], true),
-                    _ => (mode, false),
+                let (mode, draws_pins, host_animates) = match mode {
+                    [Input::Text("drawsPins")] => (&[][..], true, false),
+                    [Input::Text("drawsPins"), Input::Bool(animates)] => (&[][..], true, *animates),
+                    _ => (mode, false, false),
                 };
                 let (deferred, lookup) = match mode {
                     [] => (false, false),
@@ -1284,6 +1293,7 @@ pub(crate) fn open_hosted(
                     (backdrop, phase),
                     deferred,
                     draws_pins,
+                    host_animates,
                     &mut metrics,
                 );
                 Some(page.map(|page| Box::new(LivePage {
@@ -1293,6 +1303,7 @@ pub(crate) fn open_hosted(
                     scrolls: ScrollPlaces::default(),
                     moves: Default::default(),
                     swipe_calls: Vec::new(),
+                    key_calls: Vec::new(),
                     element_scratch: Vec::new(),
                     control_resources: Vec::new(),
                     page,
@@ -1780,7 +1791,7 @@ pub(crate) fn request_scroll(id: u64, request: loom_runtime::layout::request::Sc
 }
 
 pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
-    use loom_runtime::layout::tree::Kind as Element;
+    use loom_runtime::layout::tree::{Kind as Element, bit};
     bytes(|| {
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
@@ -1811,9 +1822,13 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             let Some(e) = snapshot.layout.element(at as usize) else {
                 continue;
             };
-            let offset = snapshot.layout.layout.tree.offset(e);
-            let content = snapshot.layout.layout.tree.content(e);
-            let frame = snapshot.layout.layout.tree.n(e).frame;
+            let layout = &snapshot.layout.layout;
+            if layout.holds_hidden_pages && !layout.tree.n(e).has(bit::MEASURED) {
+                continue;
+            }
+            let offset = layout.tree.offset(e);
+            let content = layout.tree.content(e);
+            let frame = layout.tree.n(e).frame;
             w.u32(at)?;
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
@@ -1826,6 +1841,8 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             }
         }
         w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
+        w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
+        live.scrolls.row_generation = snapshot.layout.row_generation;
         live.scrolls.revision = revision;
         live.scrolls.range = range;
         Some(w.0)
@@ -2184,6 +2201,7 @@ pub struct SpokenRights {
     reveal: bool,
     selected: i8,
     changes: bool,
+    unclipped: bool,
     value: f64,
 }
 
@@ -2244,7 +2262,8 @@ pub(crate) fn spoken_rights(item: SpokenItem, direction: i32) -> Option<SpokenRi
                 _ => None,
             };
         }
-        Some(SpokenRights { changes: value.is_some(), value: value.unwrap_or_default(), press, adjust, menu: allowed.has(Allowed::MENU), focus, reveal: allowed.has(Allowed::REVEAL), selected })
+        let unclipped = s.session.trust() == Trust::App && property(222).is_some_and(|p| s.session.values().truth(p.value).unwrap_or(false));
+        Some(SpokenRights { unclipped, changes: value.is_some(), value: value.unwrap_or_default(), press, adjust, menu: allowed.has(Allowed::MENU), focus, reveal: allowed.has(Allowed::REVEAL), selected })
     })?
 }
 
@@ -2344,7 +2363,7 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
         let mut guard=handle.try_lock().ok()?;
         let live=guard.as_mut()?;
         live.page.snapshot().ok()?;
-        let nodes=live.page.spoken_nodes(&Spoken(sensitive)).ok()?;
+        let nodes=live.page.spoken_nodes(&Spoken(sensitive, None)).ok()?;
         let mut hit = u32::MAX;
         let mut local = None;
         if x.is_finite() && y.is_finite() {
@@ -2417,7 +2436,7 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
                     out.byte(u8::from(picked == Some(i)))?;
                 }
             } else if instance.kind == loom_runtime::layout::tree::Kind::Text as u8 && node.link.is_none()
-                && matches!(role, Role::Group | Role::StaticText)
+                && matches!(role, Role::Group | Role::StaticText | Role::Button)
             {
                 let links = loom_runtime::access::text_links(snapshot.session, snapshot.layout, node).ok()?;
                 out.count(links.len())?;
@@ -2445,9 +2464,32 @@ pub(crate) fn accessibility(id: u64) -> LoomBridgeAnswer {
     })
 }
 
-struct Spoken(bool);
+struct Spoken<'a>(bool, Option<&'a host::Asker>);
 
-impl AccessHost for Spoken {
+impl AccessHost for Spoken<'_> {
+    fn hosted_links(&self, session: &Session<'_>, instance: u32, inner: loom_runtime::model::Frame) -> Vec<(String, String, loom_runtime::model::Frame)> {
+        let Some(asker) = self.1 else { return Vec::new() };
+        let mut request = Vec::new();
+        for number in [inner.x, inner.y, inner.width, inner.height] {
+            request.extend_from_slice(&number.to_le_bytes());
+        }
+        if host::append_text_measure(session, instance, &mut request).is_none() {
+            return Vec::new();
+        }
+        asker.ask_with(host::HOSTED_LINKS, &mut request, |reply| packet(reply, |value| {
+            list(value)?.iter().map(|&item| {
+                let &[label, target, x, y, width, height] = list(item)? else { return None };
+                let (x, y, width, height) = (number(x)?, number(y)?, number(width)?, number(height)?);
+                if ![x, y, width, height].into_iter().all(f64::is_finite) || width < 0. || height < 0. { return None; }
+                Some((text(label)?.to_owned(), text(target)?.to_owned(), loom_runtime::model::Frame { x, y, width, height }))
+            }).collect()
+        })).unwrap_or_default()
+    }
+
+    fn marks_media(&self) -> bool {
+        true
+    }
+
     fn reads_sensitive(&self) -> bool {
         self.0
     }
@@ -2457,9 +2499,11 @@ pub(crate) fn told(id: u64, reads_sensitive: bool, area: loom_runtime::model::Fr
     bytes(|| {
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
-        let page = &mut guard.as_mut()?.page;
+        let live = guard.as_mut()?;
+        let page = &mut live.page;
         page.ensure_display().ok()?;
-        let rows = page.told(&Spoken(reads_sensitive), area).ok()??;
+        let host = Spoken(reads_sensitive, live.metrics.hosted.as_ref().map(|host| &host.asker));
+        let rows = page.told(&host, area).ok()??;
         frame::told(&rows, page.snapshot().ok()?.session.instances())
     })
 }
@@ -2980,6 +3024,9 @@ pub(crate) mod motion_tests {
         assert!(full.width > 0. && full.height > 0.);
         surface.bounds = ControlRect { width: full.width / 2., ..full };
         assert_eq!(spoken_bounds(item(identity), surface, true).unwrap().width, full.width / 2.);
+        surface.bounds.x = full.x + full.width * 2.;
+        assert!(spoken_bounds(item(identity), surface, true).is_none());
+        assert_eq!(spoken_bounds(item(identity), surface, false).unwrap().width, full.width);
         assert!(spoken_bounds(item(u64::MAX), surface, true).is_none());
         assert!(spoken_commands(item(u64::MAX)).is_none());
         assert_eq!(spoken_commands(item(identity)).unwrap(), 0u32.to_le_bytes());
@@ -3149,9 +3196,15 @@ mod measurement_tests {
         let mut settings = [&settings[..], &[List(&own)]].concat();
         assert_eq!(insets(List(&settings)), Some(Some([40., 20.])));
         assert_eq!(host_rows(List(&settings)).unwrap().len(), 2);
-        let host = FieldHost { text_field_inset: 3., hosts_text_fields: false, aligns_by_writing_direction: true };
+        let host = FieldHost { text_field_inset: 3., aligns_by_writing_direction: true, ..FieldHost::PLAIN };
         assert_eq!(fields(List(&settings), false), Some(host));
         assert_eq!(fields(List(&settings[..11]), true), Some(FieldHost { hosts_text_fields: true, ..FieldHost::PLAIN }));
+        let empty = [own[0], own[1], Input::Bool(true)];
+        settings[11] = List(&empty);
+        assert_eq!(fields(List(&settings), false), Some(FieldHost { empty_secret_host: true, ..host }));
+        let invalid = [own[0], own[1], Int(1)];
+        settings[11] = List(&invalid);
+        assert_eq!(fields(List(&settings), false), None);
         settings[11] = List(&own[..1]);
         assert_eq!(fields(List(&settings), false), None);
         let invalid = [Int(1), Int(20), Int(10)];

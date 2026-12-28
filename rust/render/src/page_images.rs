@@ -43,6 +43,7 @@ fn named<'a>(snapshot: &Snapshot<'_, '_>, name: &'a str) -> ImageRequest<'a> {
         asked: None,
         optional: false,
         bitmap: false,
+        placeholder_gradient: None,
     }
 }
 
@@ -75,6 +76,8 @@ pub struct PageImages {
     pub(crate) patterns: Vec<Option<ImageAsset>>,
     pub(crate) row_icons: std::collections::BTreeMap<u32, ImageAsset>,
     pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize), ImageAsset>,
+    pub(crate) uncut: std::collections::BTreeSet<u32>,
+    pub grouped: Vec<u32>,
 }
 
 impl PageImages {
@@ -171,6 +174,7 @@ impl PageImages {
         self.arts.clear();
         self.patterns.clear();
         self.row_icons.clear();
+        self.uncut.clear();
         if self.session != Some(snapshot.session_id) {
             self.session = Some(snapshot.session_id);
             self.has_segments = snapshot
@@ -268,6 +272,7 @@ impl PageImages {
                         asked: None,
                         optional: false,
                         bitmap: false,
+                        placeholder_gradient: None,
                     };
                     if let Some((asset, _)) = resolve(source, &mut request, None)? {
                         self.masks.insert(operand, asset);
@@ -334,6 +339,7 @@ impl PageImages {
                         asked: None,
                         optional: false,
                         bitmap: false,
+                        placeholder_gradient: None,
                     };
                     if let Some((asset, _)) = resolve(source, &mut request, None)? {
                         self.segment_icons.insert((command.element, index), asset);
@@ -361,6 +367,9 @@ impl PageImages {
                 let drawing = &mut self.drawings[used];
                 drawing.prepare(plain.picture, plain.placement, plain.size, parent, snapshot.layout.layout.scale, None)?;
                 drawing.sample(plain.sampling, plain.placement);
+                if plain.picture.shape.radii != [0.; 4] && !plain.placement.clips() {
+                    self.uncut.insert(layer.instance);
+                }
                 total += drawing.list().commands.len();
                 if total > MAX_COMMANDS {
                     return Err(Error::Limit);
@@ -417,6 +426,9 @@ impl PageImages {
             if !is_scrubber && (frame.width <= 0. || frame.height <= 0.) {
                 self.instances.push((layer.instance, None));
                 return Ok(());
+            }
+            if request.shape.radii != [0.; 4] && !request.placement.clips() {
+                self.uncut.insert(layer.instance);
             }
             if let Some((old, tint, progress)) = snapshot.layout.image_fade(layer.element) {
                 let place = transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
@@ -490,20 +502,25 @@ impl PageImages {
                     grows: asset.grows,
                 };
                 if let Some(hold) = hold
+                    && request.placeholder_gradient.is_none()
                     && !is_scrubber && scrubbed.is_none() && mark.is_none() && asset.viewport.is_none() && place == parent && command != u32::MAX
                 {
                     let offset = [picture.shape.frame.x - layer.frame.x, picture.shape.frame.y - layer.frame.y];
                     self.plain.push(PlainPicture { command, hold, offset, picture, placement: request.placement, sampling: request.sampling, size: asset.size });
                 }
-                drawing.prepare(
-                    picture,
-                    request.placement,
-                    asset.size,
-                    place,
-                    snapshot.layout.layout.scale,
-                    asset.viewport,
-                )?;
-                drawing.sample(request.sampling, request.placement);
+                if let Some(colors) = request.placeholder_gradient {
+                    drawing.prepare_gradient(request.shape, colors)?;
+                } else {
+                    drawing.prepare(
+                        picture,
+                        request.placement,
+                        asset.size,
+                        place,
+                        snapshot.layout.layout.scale,
+                        asset.viewport,
+                    )?;
+                    drawing.sample(request.sampling, request.placement);
+                }
                 if let Some((name, selected, _)) = mark
                     && let [opacity, scale] = snapshot.display.drawing()
                         .and_then(|scene| scene.checkmark_pose(request.identity))
