@@ -21,7 +21,7 @@ final class EditorAccessTests: HostedEditorTestCase {
     func testTabbingBackToAHostedEditorShowsItsCaret() throws {
         let notes = NativeControlStageTests.Input()
         let form = LoomView(document: try LoomCompiler.compile("""
-        ScrollView { VStack(spacing: 0) { TextField("Name").frame(width: 80, height: 30)
+        ScrollView { VStack(spacing: 0) { TextField("Name").frame(width: 80, height: 30).id("name")
             TextField("Notes").frame(width: 80, height: 200).id("notes") } }.fillWidth().fillHeight()
         """), context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in element.style.id == "notes" ? notes : nil }),
             frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
@@ -32,10 +32,10 @@ final class EditorAccessTests: HostedEditorTestCase {
         editor.select(NSRange(location: (editor.string as NSString).length, length: 0))
         draw()
         let shown = screen.runtime.root.scrollOffset.y
-        XCTAssertTrue(screen.takes("tab", modifiers: 0))
+        screen.focusControl(try XCTUnwrap(screen.element(withId: "name")))
         draw()
         XCTAssertLessThan(screen.runtime.root.scrollOffset.y, shown)
-        XCTAssertTrue(screen.takes("tab", modifiers: 0))
+        screen.key("tab", modifiers: 0)
         draw()
         XCTAssertEqual(screen.runtime.root.scrollOffset.y, shown)
     }

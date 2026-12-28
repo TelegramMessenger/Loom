@@ -131,7 +131,7 @@ final class FieldTests: DesktopTextTestCase {
         screen.type("!")
         XCTAssertLessThanOrEqual(try caret().maxY, 70)
         screen.key("tab", modifiers: 1)
-        _ = screen.takes("tab", modifiers: 0)
+        screen.key("tab", modifiers: 0)
         XCTAssertLessThanOrEqual(try caret().maxY, 70)
     }
 
