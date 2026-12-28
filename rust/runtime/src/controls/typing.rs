@@ -686,6 +686,57 @@ mod tests {
     }
 
     #[test]
+    fn arrows_cross_paragraphs_at_the_visual_edge() {
+        let rules = super::Segmented(|s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect());
+        let letters: Vec<_> = (4..7)
+            .map(|start| {
+                let leading = (7 - start) as f64 * 10.;
+                Letter {
+                    start,
+                    end: start + 1,
+                    leading,
+                    trailing: leading - 10.,
+                    rtl: true,
+                }
+            })
+            .collect();
+        let rtl = Row {
+            units: 4..7,
+            right_to_left: true,
+            places: CaretPlaces::new(&letters, true, false),
+            ..Row::default()
+        };
+        let rows = Rows {
+            rows: vec![row(0..3, 0.), rtl],
+            ..Rows::default()
+        };
+        for system in [System::Linux, System::Windows] {
+            let mut field = Typing::new(InstanceId(1), "abc\nאבג", true, 0, system);
+            field
+                .apply(
+                    &rules,
+                    &rows,
+                    system,
+                    Typed::Caret {
+                        offset: 3,
+                        clicks: 1,
+                    },
+                )
+                .unwrap();
+            let trace = [124, 124, 124, 124, 124, 123, 123, 123, 123].map(|code| {
+                let key = Typed::Key {
+                    code,
+                    letter: None,
+                    flags: 0,
+                };
+                field.apply(&rules, &rows, system, key).unwrap();
+                field.editor.edit.caret()
+            });
+            assert_eq!(trace, [7, 6, 5, 4, 4, 5, 6, 7, 3]);
+        }
+    }
+
+    #[test]
     fn the_caret_stays_at_the_end_of_a_wrapped_line_and_pages_go_by_whole_lines() {
         let key = |code| Typed::Key { code, letter: None, flags: 0 };
         let (up, down, home, end, left) = (key(116), key(121), key(115), key(119), key(123));
