@@ -8203,6 +8203,50 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn a_box_in_a_turned_or_scaled_group_goes_on_in_the_direction_of_the_group() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let [moves, grows] = [".frame(width: 10, height: 10).offset(y: moved ? 40 : 0)", ".frame(width: 10, height: moved ? 20 : 10)"];
+    for (change, look, by, growth) in [
+        (moves, "", [0., 20.], [0.; 2]),
+        (moves, ".rotation(180)", [0., -20.], [0.; 2]),
+        (moves, ".rotation(90)", [-20., 0.], [0.; 2]),
+        (moves, ".scale(0.5)", [0., 10.], [0.; 2]),
+        (moves, ".scale(0.5).rotation(180)", [0., -10.], [0.; 2]),
+        (grows, ".scale(0.5)", [0., -1.25], [0., 2.5]),
+        (grows, ".scale(x: 0.5, y: 1)", [0., -2.5], [0., 5.]),
+    ] {
+        let bytes = compiled(&r##"
+state moved = false
+ZStack {
+    if !moved || moved {
+        ZStack {
+            ZStack {
+                Rect().fill("#0000ff")CHANGE.animation(duration: 1, curve: "linear")
+            }.frame(width: 20, height: 20)LOOK
+        }.frame(width: 100, height: 60).transition("fade|fade")
+    }
+}.frame(width: 100, height: 60)
+"##.replace("CHANGE", change).replace("LOOK", look));
+        let mut surface = Surface { viewport: Size { width: 100., height: 60. }, now: 0., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.;
+        let moving = page.step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room).unwrap();
+        let scene = moving.display.drawing().unwrap();
+        let slides = &scene.exits.slides;
+        let is_box = |at: usize| matches!(scene.commands[at].step, Step::Fill { color, .. } if color[2] == 1.);
+        let (part, _) = slides.places(scene.exits.sources[0].slides.clone()).find(|(_, at)| is_box(*at)).unwrap();
+        let slid = slides.at(part, scene.exits.time, 1.5);
+        let sides = slid.by.iter().chain(&slid.growth).zip(by.iter().chain(&growth));
+        assert!(sides.into_iter().all(|(side, goal)| (side - goal).abs() < 1e-6), "{look}: {slid:?}");
+    }
+}
+
+#[test]
 fn the_sides_of_a_border_keep_their_width_while_a_leaving_element_changes_its_size() {
     use loom_runtime::{
         display::Step,
@@ -8264,7 +8308,7 @@ ZStack(alignment: .topLeading) {{
         }).collect();
         assert_eq!((borders.len(), &sides[..]), (pieces, expected), "{case}");
         for sides in borders.iter().filter_map(|(_, slid)| slid.sides) {
-            assert_eq!(sides.scaled(0.5).get(0), Some(expected[0].map(|change| change / 2.)), "{case}");
+            assert_eq!(sides.scaled([0.5; 2]).get(0), Some(expected[0].map(|change| change / 2.)), "{case}");
         }
     }
 }
@@ -8621,7 +8665,7 @@ ZStack(alignment: .topLeading) {
 fn code_field_draws_outline_disabled_tint_and_digit_transitions_like_swift() {
     use loom_motion::CodeDigitMotion;
     use loom_render::{
-        list::{Command, Layer},
+        list::Command,
         runtime::packed,
         step_fills::{Label, StepFills},
     };
@@ -8700,7 +8744,12 @@ ZStack(alignment: .topLeading) {
     .unwrap();
     let flist = fills_focused.list();
     assert_eq!(flist.quads.len(), 1);
-    assert_eq!(flist.quads[0].color, 0);
+    assert_eq!(flist.quads[0].color, packed(focused.layout.theme.token("surface"), 1.));
+    let painted = scene_focused.commands.iter().filter_map(|c| match c.step {
+        Step::Fill { shell, .. } if c.instance == instance => Some(shell.frame.x),
+        _ => None,
+    });
+    assert_eq!(painted.collect::<Vec<_>>(), [10.]);
     assert_eq!(flist.quads[0].border, 1.);
     assert_eq!(flist.quads[0].border_color, packed(focused.layout.theme.token("accent"), 1.));
     assert!(flist.quads[0].shape.smooth);
@@ -8730,8 +8779,12 @@ ZStack(alignment: .topLeading) {
     })
     .unwrap();
     let mid_list = fills_mid.list();
-    assert!(mid_list.commands.iter().any(|c| matches!(c, Command::Group { children: 1, .. })));
-    assert!(mid_list.layers.iter().any(|l| matches!(l, Layer::Transform(_))));
+    assert!(mid_list.layers.is_empty() && mid_list.commands.iter().all(|c| matches!(c, Command::Text(_) | Command::Quad(_))));
+    for (line, digit) in mid_list.text.iter().zip(&sample_mid.digits) {
+        let (scale, middle) = (digit.pose.scale, [30. + 48. * digit.cell as f64, 21. + digit.pose.rise]);
+        assert_eq!(line.scale, scale as f32);
+        assert_eq!([line.x, line.baseline], [(middle[0] - 7. * scale) as f32, (middle[1] + 8. * scale) as f32]);
+    }
 
     surface.now = 1.3;
     let settled = page.step(&[], &[], surface, &mut Room).unwrap();

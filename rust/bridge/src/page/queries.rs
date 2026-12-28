@@ -244,6 +244,10 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 pending.extend_from_slice(tree.children(element));
             }
         }
+        [Input::Text("keepSpokenRow"), Input::Text(name)] => {
+            page.keep_spoken_row(name);
+            w.byte(1)?;
+        }
         [Input::Text("revealLists")] => {
             let session = page.snapshot().ok()?.session;
             for row in session.instances() {
@@ -252,6 +256,13 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     w.u64(session.row_facts_revision(row.identity).ok()?)?;
                 }
             }
+        }
+        [Input::Text("pressScale"), Input::Int(node), Input::Int(name)] => {
+            let at = resolve(page, node, name)?;
+            let layout = page.snapshot().ok()?.layout;
+            let (scale, start) = layout.press_scale(layout.element(at as usize)?)?;
+            w.floats(&[scale.from, scale.to, start, loom_motion::PRESS_DURATION])?;
+            w.floats(&loom_motion::PressScale::SPRING)?;
         }
         [Input::Text("revealMotions")] => {
             let motions = page.snapshot().ok()?.layout.reveal_flights().collect::<Vec<_>>();
@@ -1427,6 +1438,32 @@ VStack {
         assert_eq!(&last[..4], &[0; 4]);
         assert!(has(&last, "second") && !has(&last, "first") && !has(&last, "absent"));
         assert!(has(&inspect(0, 32, true), "absent"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_spoken_row_survives_layout_without_retaining_its_neighbors() {
+        let items = (0..80).map(|i| format!("row-{i}")).collect::<Vec<_>>();
+        let source = r#"ScrollView {
+    List(spacing: 0) {
+        for item in items key item { Rect().frame(height: 40).fillWidth().id(item) }
+    }
+}.frame(width: 180, height: 100)"#;
+        let id = test_page(&format!("state items = {items:?}\n{source}"));
+        let built = |name| query(id, &[Input::Text("lentRow"), Input::Text(name)]).is_some();
+        assert!(!built("row-70"));
+        assert!(query(id, &[Input::Text("keepSpokenRow"), Input::Text("row-70")]).is_some());
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [true, false] {
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let surface = super::super::Surface { dark, ..live.surface };
+                super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
+            }
+            assert!(built("row-0") && built("row-70"));
+            assert!(!built("row-69") && !built("row-71"));
+        }
         assert!(crate::free(id));
     }
 

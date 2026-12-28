@@ -1278,13 +1278,15 @@ static inline void detachInline(LoomMacDisplay *display, LoomDisplayLayer *dl) {
 
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
-    if ([layer isKindOfClass:LoomDisplayLayer.class]) playLoops(display,layer,&((LoomDisplayLayer *)layer)->_loops,NULL,0);
-    else if ([layer isKindOfClass:LoomDisplayShapeLayer.class]) playLoops(display,layer,&((LoomDisplayShapeLayer *)layer)->_loops,NULL,0);
-    if ([layer isKindOfClass:LoomDisplayLayer.class]) detachInline(display, (LoomDisplayLayer *)layer);
+    if ([layer isKindOfClass:LoomDisplayLayer.class]) {
+        LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
+        playLoops(display, dl, &dl->_loops, NULL, 0);
+        detachInline(display, dl);
+        dl->_kept = nil;
+    } else if ([layer isKindOfClass:LoomDisplayShapeLayer.class]) playLoops(display,layer,&((LoomDisplayShapeLayer *)layer)->_loops,NULL,0);
     if (layer.animationKeys.count || layer.mask.name) { [layer removeFromSuperlayer]; retireObject(layer); return; }
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
         LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
-        dl->_kept = nil;
         uint32_t d = dl->_dirty;
         if (!(d & LoomDirtyUnpoolable)) {
             uint32_t bucket = dl->_poolKind;
@@ -1435,6 +1437,23 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 
 - (void)dealloc {
     if (_handle) loom_bridge_free(_handle);
+    if (_handle && NSThread.isMainThread) {
+        @autoreleasepool {
+            for (CALayer *layer in [(__bridge NSDictionary *)_layers objectEnumerator]) {
+                if (![layer isKindOfClass:LoomDisplayLayer.class]) continue;
+                LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
+                dl->_kept = nil;
+                if (dl->_dirty & LoomDirtySublayers) dl.sublayers = nil;
+            }
+            for (CALayer *root in @[_root, _lowerRoot, _upperRoot]) {
+                CALayer *content = [root valueForKey:@"loomContent"];
+                if (!content) continue;
+                content.sublayers = nil;
+                [content removeFromSuperlayer];
+                [root setValue:nil forKey:@"loomContent"];
+            }
+        }
+    }
     if (_layers) CFRelease(_layers);
     if (_prepared) CFRelease(_prepared);
     if (_preparedSources) CFRelease(_preparedSources);
@@ -2481,6 +2500,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.affineTransform = CGAffineTransformMake(s->args[0],s->args[1],s->args[2],s->args[3],s->args[4],s->args[5]);
             if (dl) {
                 dl->_dirty |= LoomDirtyTransform;
+                dlSetEdges(dl, s->flags & 4 ? 0 : kAllEdges);
                 dlSetOpacity(dl, s->flags & 64 ? (float)s->color[3] : 1.0f);
             } else {
                 layer.opacity = s->flags & 64 ? s->color[3] : 1;
@@ -2505,6 +2525,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             id prepared = getObj(display->_prepared, identifier);
             if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
                 LoomMacImagePaint *p = prepared;
+                if (s->kind == LoomMacResourcePicture && s->args[1] > 0 && p->_image && !p->_overlay && layer.contents && layer.contents != (__bridge id)p->_image) {
+                    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"contents"];
+                    fade.duration = s->args[1];
+                    fade.fromValue = layer.contents;
+                    fade.toValue = (__bridge id)p->_image;
+                    [layer addAnimation:fade forKey:@"contents"];
+                    if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+                }
                 CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
                 if (dl) {
                     BOOL pair = p->_overlayScale > 0 && (s->flags & 128) && length == 6 * sizeof(double);
@@ -2531,7 +2559,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         dl.contents = (__bridge id)p->_image;
                         dl->_kept = dl.sublayers.firstObject;
                     } else {
-                        dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
+                        if (p->_paint && s->kind == LoomMacResourcePicture) {
+                            @autoreleasepool { dl->_kept = p->_paint(dl, dl->_kept); }
+                        } else dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
                         if (p->_mount) dl->_inlineMedia = p->_mount(dl, dl->_inlineMedia, s->flags & 3);
                     }
                     if (dl->_kept || dl->_inlineMedia) dl->_dirty |= LoomDirtySublayers;

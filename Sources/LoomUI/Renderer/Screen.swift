@@ -78,6 +78,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if rustWheelMoves { loom_host_redraw() }
         }
         Screen.placingRustPage = self
+        images.beginFrame()
+        defer { images.endFrame() }
         loom_host_page_begin()
         guard page.children.allSatisfy({ loom_host_page_child($0, $1) }) else { return fallback("invalid hosted page") }
         guard canvas.clips.allSatisfy({ loom_host_page_clip($0.rect.minX, $0.rect.minY, $0.rect.maxX, $0.rect.maxY, $0.radii.tl, $0.radii.tr, $0.radii.br, $0.radii.bl, $0.radii.isSmooth) }) else { return fallback("too many rounded corners") }
@@ -2057,7 +2059,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         wakeHostedPage()
         #if os(Linux) || os(Windows)
-        if button == 0, Self.pressesRustField { return }
+        if button == 0, Self.pressesRustField { Self.rustTypist?.offerRustSelection(); return }
         #endif
         let actionOnPress = pressedTextAction
         if button == 0 { (pressedTextAction, heldCursor) = (nil, nil) }
