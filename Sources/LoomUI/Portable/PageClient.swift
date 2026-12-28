@@ -191,17 +191,6 @@ public struct LoomPlacement {
         item.forEachDescendant { result[ObjectIdentifier($0)] = LoomPlacement(view: view, item: $0) }
         return result
     }
-    #if os(macOS) && !LOOM_PORTABLE
-    public var motionLayers: [(LoomPlatformLayer, CGFloat)] {
-        let drawn = view.rustPage?.isLive == true ? view.rustPage?.layers(of: [item])[identity] ?? [] : LoomLayerOrder.topLayers(item)
-        var layers: [(LoomPlatformLayer, CGFloat)] = drawn.compactMap { $0.superlayer == nil ? nil : ($0, 1) }
-        for (id, control) in view.natives {
-            guard let node = view.renderer.controls[id], node === item || node.isDescendant(of: item), let layer = control.view.layer else { continue }
-            layers.append((layer, control.view.superview?.isFlipped == true ? 1 : -1))
-        }
-        return layers
-    }
-    #endif
     public var parent: LoomPlacement? { item.parent.map { LoomPlacement(view: view, item: $0) } }
     public var isHidden: Bool { item.style.hidden }
     public var opacity: CGFloat { item.style.opacity }

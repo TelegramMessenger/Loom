@@ -18,7 +18,7 @@ final class SplitHostTests: XCTestCase {
 
     private final class Columns: LoomSplitDelegate, LoomSplitTrailingOwner {
         let window: LoomViewWindow, split: LoomSplit, list = Pane(), chat = Pane(), folders = Pane()
-        var width: CGFloat = 300, reserved: CGFloat = 0, time = 0.0, resizes: [LoomLiveResizeEvent] = []
+        var width: CGFloat = 300, reserved: CGFloat = 0, time = 0.0, resizes: [LoomLiveResizeEvent] = [], folded = false
         let splitOwnerIsCovered = false, splitOwnerNavigationMinY: CGFloat = 0
         let page = LoomView(document: LoomPlans.split, frame: CGRect(x: 0, y: 0, width: 1400, height: 300))
 
@@ -36,6 +36,7 @@ final class SplitHostTests: XCTestCase {
 
         func splitViewDidNeedSwapToLayout(state: LoomSplitState) {
             split.mustMinimisize = state == .minimisize
+            folded = state == .minimisize && !split.isFolding
             let size = state == .minimisize ? 90 : width
             if state == .single {
                 if split.contains(pane: list) { split.remove(pane: list) }
@@ -164,8 +165,10 @@ final class SplitHostTests: XCTestCase {
         columns.split.clockNow = { columns.time }
         columns.drag(by: -350) {
             XCTAssertEqual([0, 9, 0.1].map { columns.seam(after: $0) }, [380, 380, 235], "the list folds in a slide while the divider is held")
+            XCTAssertFalse(columns.folded)
         }
         XCTAssertEqual(columns.seam(after: 0.2), 90)
+        XCTAssertTrue(columns.folded, "the end of the slide is told")
         XCTAssertEqual(columns.split.state, .minimisize)
         XCTAssertEqual(frame(columns.list).width, 90)
         columns.drag(by: 250) {
@@ -177,6 +180,10 @@ final class SplitHostTests: XCTestCase {
         }
         XCTAssertEqual(columns.split.state, .dual)
         XCTAssertFalse(columns.split.isAnimating)
+        columns.drag(by: -400) { _ = [0, 0, 0.1].map { columns.seam(after: $0) } }
+        XCTAssertFalse(columns.folded)
+        columns.split.setFrameSize(CGSize(width: 900, height: 300))
+        XCTAssertTrue(columns.folded && columns.seam(after: 0) == 90, "a slide that a resize ends is told too")
     }
 
     func testOnlyTheDividerShowsAResizePointer() {

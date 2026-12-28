@@ -142,7 +142,14 @@ public final class LoomSplit {
     private var lastPaneMaxX: CGFloat = 0
     private weak var lastLayoutPane: LoomSplitPane?
     private var columnEdges = LoomSplitEdges()
-    private var sidebarSlide: LoomSplitSlide?
+    public var isFolding: Bool { sidebarSlide?.folds == true }
+    private var sidebarSlide: LoomSplitSlide? {
+        didSet {
+            guard let oldValue, sidebarSlide == nil else { return }
+            if oldValue.folds && state == .minimisize { delegate?.splitViewDidNeedSwapToLayout(state: state) }
+            needsLayout = true
+        }
+    }
     private var lastLayoutOverlay = false
     private var inLayout = false
     let host = Host()
@@ -610,7 +617,6 @@ public final class LoomSplit {
                 self?.applyTrailingShown()
             }, completion: { [weak self] in
                 self?.sidebarSlide = nil
-                self?.needsLayout = true
             })
             sidebarSlide?.tween = tween
         }
