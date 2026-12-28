@@ -137,7 +137,8 @@ impl Answers {
     pub(super) fn targets(&self) -> AnswerTargets {
         let mut elements = self.fades.iter().map(|fade| fade.0)
             .chain(self.scales.iter().map(|scale| scale.element))
-            .chain(self.ripples.iter().map(|ripple| ripple.element));
+            .chain(self.ripples.iter().map(|ripple| ripple.element))
+            .chain(self.pulls.elements());
         let Some(first) = elements.next() else { return AnswerTargets::None };
         if elements.any(|element| element != first) { AnswerTargets::Many } else { AnswerTargets::One(first) }
     }
