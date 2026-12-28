@@ -392,6 +392,27 @@ struct Hosted {
 }
 
 impl Hosted {
+    fn new(asker: host::Asker, raw_inputs: bool, resources: u64) -> Self {
+        Self {
+            asker,
+            raw_inputs,
+            resources,
+            bytes: 0,
+            texts: Map::default(),
+            pictures: Map::default(),
+            controls: Map::default(),
+            scratch: Vec::with_capacity(512),
+            last_broke: None,
+            learned_widths: Map::default(),
+            batch_supported: true,
+            deferring: false,
+            deferred: Vec::new(),
+            prep_req: Vec::new(),
+            prep_elem: Vec::new(),
+            prep_entries: Vec::new(),
+        }
+    }
+
     fn use_resources(&mut self, resources: u64) {
         if self.resources != resources {
             self.resources = resources;
@@ -1335,24 +1356,7 @@ pub(crate) fn open_hosted(
                 let (backdrop, phase) = wallpaper(backdrop)?;
                 let library = std::sync::Arc::new(library::Library::hosted(asker, lookup));
                 let mut metrics = Measurements {
-                    hosted: Some(Hosted {
-                        asker,
-                        raw_inputs: lookup,
-                        resources: surface.resources,
-                        bytes: 0,
-                        texts: Map::default(),
-                        pictures: Map::default(),
-                        controls: Map::default(),
-                        scratch: Vec::with_capacity(512),
-                        last_broke: None,
-                        learned_widths: Map::default(),
-                        batch_supported: true,
-                        deferring: false,
-                        deferred: Vec::new(),
-                        prep_req: Vec::new(),
-                        prep_elem: Vec::new(),
-                        prep_entries: Vec::new(),
-                    }),
+                    hosted: Some(Hosted::new(asker, lookup, surface.resources)),
                     ..Default::default()
                 };
                 let request = move |kind, slot: SlotId, start, count, req: &mut Vec<u8>, buf: &mut Vec<u8>| {
@@ -1454,6 +1458,7 @@ pub(crate) fn open_hosted(
 pub(crate) struct ControlResources<'a> {
     hosted: Option<&'a mut Hosted>,
     entries: &'a mut Vec<Vec<u8>>,
+    pub(crate) native_rolls: Option<Vec<u32>>,
     next: usize,
 }
 
@@ -1531,9 +1536,12 @@ pub(crate) fn with_display<T>(
     let mut guard = handle.try_lock().ok()?;
     let live = guard.as_mut()?;
     let entries = &mut live.control_resources;
-    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), next: entries.len(), entries };
+    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), next: entries.len(), entries, native_rolls: None };
     let result = work(live.page.snapshot().ok()?, &mut labels);
     labels.entries.truncate(labels.next);
+    if let Some(rolls) = labels.native_rolls {
+        live.page.presented_rolls(&rolls);
+    }
     Some(result)
 }
 

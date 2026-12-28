@@ -617,6 +617,10 @@ impl<'doc> Page<'doc> {
         self.layout.structural_animation = duration;
     }
 
+    pub fn presented_rolls(&mut self, elements: &[u32]) {
+        self.layout.presented_rolls(elements);
+    }
+
     pub fn set_native_loops(&mut self) {
         self.layout.set_native_loops(true);
     }
@@ -751,6 +755,29 @@ impl<'doc> Page<'doc> {
     pub fn host_load_more(&mut self) -> Result<Vec<String>> {
         self.layout.track_more_requests(&self.session)?;
         Ok(self.layout.take_more_requests())
+    }
+
+    pub fn set_editor_wheel(&mut self, id: crate::identity::InstanceId, offset: f64, limit: f64) -> Option<()> {
+        self.sync_controls().ok()?;
+        let at = self.layout.instance_of(self.layout.live(id)?);
+        self.interaction.as_mut()?.controls.editor_wheel = Some(crate::controls::chain::Target::new(
+            id, at, crate::controls::wheel::Axis::Vertical, offset.clamp(0., limit.max(0.)), limit,
+        ));
+        Some(())
+    }
+
+    pub fn take_editor_wheel(&mut self) -> Option<f64> {
+        Some(self.interaction.as_mut()?.controls.editor_wheel.take()?.offset)
+    }
+
+    pub fn host_token_edit(&mut self, field: crate::identity::InstanceId, text: &str) -> Option<()> {
+        let instance = self.layout.instance_of(self.layout.live(field)?);
+        self.layout.hear_typing(&self.session, &[Event::ActivateWith {
+            instance,
+            property: crate::controls::token_input::ON_CHANGE,
+            arguments: &[crate::session::Input::Text(text)],
+        }]);
+        Some(())
     }
 
     pub fn take_cleared_tokens(&mut self) -> Vec<(crate::identity::InstanceId, u32)> {
@@ -3692,6 +3719,7 @@ impl<'doc> Page<'doc> {
         self.layout.nests_glass = surface.nests_glass;
         if surface.renders_frames && self.layout.native_loops {
             self.layout.set_native_loops(false);
+            self.layout.presented_rolls(&[]);
         }
         self.layout.fields = surface.fields;
         self.layout.builds_rows_later = true;

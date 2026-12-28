@@ -269,6 +269,40 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.floats(&[wake])?;
             }
         }
+        [Input::Text(kind @ ("pie" | "pieTotal")), index] => {
+            let snapshot = page.snapshot().ok()?;
+            let scene = snapshot.display.drawing()?;
+            let command = scene.commands.iter().filter(|c| matches!(c.step, loom_runtime::display::Step::Control { kind: Kind::PieChart, .. })).nth(integer(index)?)?;
+            let mut sectors = Vec::new();
+            let pie = command.pie_layers(snapshot.layout, scene, |ring| sectors.push(ring.sector))?;
+            if kind == "pieTotal" {
+                let line = pie.fitted.get()?;
+                w.floats(&[pie.layout.total_limit(), line.width, f64::from(line.size)])?;
+                w.count(line.cells.len())?;
+                for (c, cell) in pie.text.chars().zip(&line.cells) {
+                    w.string(c.encode_utf8(&mut [0; 4]))?;
+                    w.floats(cell)?;
+                }
+                if let Some(glyphs) = &line.rolling {
+                    w.count(glyphs.len())?;
+                    for (text, x) in glyphs {
+                        w.string(text)?;
+                        w.floats(&[*x])?;
+                    }
+                }
+            } else {
+                w.count(sectors.len())?;
+                for s in sectors { w.floats(&[s.count as f64, s.radius, s.middle()])?; }
+                w.floats(&[pie.total, pie.drifted])?;
+                w.byte(pie.rolls.into())?;
+                w.byte(pie.leaving.into())?;
+                w.string(pie.hovered.unwrap_or_default())?;
+                if let Some((text, opacity)) = pie.badge {
+                    w.string(text)?;
+                    w.floats(&[opacity])?;
+                }
+            }
+        }
         [Input::Text("particles"), index] => {
             let snapshot = page.snapshot().ok()?;
             let (at, item) = snapshot.session.instances().iter().enumerate()
@@ -699,6 +733,17 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             page.position_pins(pins).ok()?;
             w.byte(1)?;
         }
+        [Input::Text("editorWheel"), way, offset, limit] => {
+            let field = row_ways::rows(page, &[way])?.pop()??;
+            page.set_editor_wheel(field, number(offset)?, number(limit)?)?;
+            w.byte(1)?;
+        }
+        [Input::Text("editorWheel")] => w.floats(&[page.take_editor_wheel()?])?,
+        [Input::Text("tokenEdit"), way, Input::Text(text)] => {
+            let field = row_ways::rows(page, &[way])?.pop()??;
+            page.host_token_edit(field, text)?;
+            w.byte(1)?;
+        }
         [Input::Text("fieldWake"), since] => {
             let now = page.snapshot().ok()?.layout.field_time()?;
             w.floats(&[loom_runtime::controls::field_display::Blink::delay((now - number(since)?).max(0.))])?;
@@ -777,6 +822,17 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(1)?;
         }
         [Input::Text("drafts"), Input::List(drafts)] => {
+            let (drafts, code) = match drafts.split_last() {
+                Some((&Input::List(&[way @ Input::List(_), Input::List(digits)]), rest)) => {
+                    if digits.len() > u8::MAX as usize { return None }
+                    let cells = digits.iter().map(|d| match *d {
+                        Input::Null => Some(None),
+                        n => Some(Some(integer::<u8>(n).filter(|&n| n < 10)?)),
+                    }).collect::<Option<Vec<_>>>()?;
+                    (rest, row_ways::rows(page, &[way])?.pop()?.map(|id| (id, cells)))
+                }
+                _ => (drafts, None),
+            };
             let pairs = drafts.iter().map(|&draft| match draft {
                 Input::List(&[place, Input::Text(text)]) => Some((place, text)),
                 _ => None,
@@ -791,6 +847,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 Some(Draft { field, text: text.to_owned() })
             }).collect();
             page.take_drafts(drafts);
+            if let Some((id, cells)) = code { page.take_code_cells(id, &cells).ok()?; }
             w.byte(1)?;
         }
         [Input::Text("revealFocus")] => {
@@ -1383,6 +1440,23 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.u64(snapshot.session.row_facts_revision(id).ok()?)?;
             w.u64(id.0)?;
         }
+        [Input::Text("findRowTree"), Input::Int(node), Input::Int(index)] => {
+            let snapshot = page.snapshot().ok()?;
+            let (_, id, width) = search_list(&snapshot, u32::try_from(node).ok()?)?;
+            let index = u32::try_from(index).ok()?;
+            let source = live.metrics.hosted.as_ref()?;
+            let mut isolated = super::Hosted::new(source.asker, source.raw_inputs, source.resources);
+            let mut host = RowMeasure(&mut isolated);
+            page.with_session(|session| session.with_search_row(id, index, |row| {
+                let mut layout = loom_runtime::layout::page::PageLayout::default();
+                layout.layout(row, &mut host, super::Size { width, height: 32768. })?;
+                Ok((|| {
+                    w.value(row.values(), row.instances().get(1)?.row_key?, 0)?;
+                    w.floats(&[width, 32768.])?;
+                    write_row_tree(row, &layout, 1, &mut w)
+                })())
+            })).ok()??;
+        }
         [Input::Text("findRow"), Input::Int(node), Input::Int(index)] => {
             let snapshot = page.snapshot().ok()?;
             let (list, id, width) = search_list(&snapshot, u32::try_from(node).ok()?)?;
@@ -1624,20 +1698,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let frame = page.inspected_frame(at).ok()?;
             let snapshot = page.snapshot().ok()?;
             let session = snapshot.session;
-            let tree = &snapshot.layout.layout.tree;
             w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
-            for (index, item) in session.instances().iter().enumerate().skip(at as usize) {
-                if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
-                    break;
-                }
-                let node = snapshot.layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
-                w.u32(item.parent.unwrap_or(at).saturating_sub(at))?;
-                write_page_frame(item, node, false, &mut w)?;
-                let start = w.0.len();
-                w.u32(0)?;
-                write_target(session, index as u32, &mut w)?;
-                close_record(&mut w.0, start)?;
-            }
+            write_row_tree(session, snapshot.layout, at, &mut w)?;
         }
         [Input::Text("motionRow"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
@@ -1755,6 +1817,23 @@ fn write_hit_frame(page: &loom_runtime::page::Page<'_>, hit: loom_runtime::contr
         w.put(&segment.to_le_bytes())?;
     }
     write_target(session, at, w)
+}
+
+fn write_row_tree(session: &super::Session<'_>, layout: &loom_runtime::layout::page::PageLayout, at: u32, w: &mut Writer) -> Option<()> {
+    let tree = &layout.layout.tree;
+    for (index, item) in session.instances().iter().enumerate().skip(at as usize) {
+        if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
+            break;
+        }
+        let node = layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
+        w.u32(item.parent.unwrap_or(at).saturating_sub(at))?;
+        write_page_frame(item, node, false, w)?;
+        let start = w.0.len();
+        w.u32(0)?;
+        write_target(session, index as u32, w)?;
+        close_record(&mut w.0, start)?;
+    }
+    Some(())
 }
 
 fn write_target(session: &loom_runtime::session::Session<'_>, at: u32, w: &mut Writer) -> Option<()> {
@@ -3241,6 +3320,26 @@ fn drawn_code_cells_report_only_opaque_public_digits() {
     "#);
     let read = |name, time| query(id, &[Input::Text("codeCells"), Input::Text(name), Input::Double(time)]);
     assert_eq!(read("code", 1.).unwrap(), [3, 7, 255, 255]);
+    let handle = find::<PageHandle>(id).unwrap();
+    let path = {
+        let guard = handle.lock().unwrap();
+        let page = &guard.as_ref().unwrap().page;
+        let instance = page.named_instance("code").unwrap() as usize;
+        let nodes = page.snapshot().unwrap().session.instances();
+        let step = |n: usize| [Input::Int(nodes[n].node.0.into()), Input::Int(0), Input::Null];
+        [step(nodes[instance].parent.unwrap() as usize), step(instance)].concat()
+    };
+    let transfer = |digit| query(id, &[Input::Text("drafts"), Input::List(&[Input::List(&[
+        Input::List(&path), Input::List(&[Input::Int(3), Input::Null, Input::Int(digit), Input::Null])
+    ])])]);
+    assert!(transfer(10).is_none());
+    assert_eq!(transfer(8).unwrap(), [1]);
+    let present = || super::step(id, Some(&super::motion_tests::packet(None, None)), super::Output::Advance).state;
+    assert_eq!(present(), crate::DONE);
+    assert_eq!(read("code", 2.).unwrap(), [3, 7, 255, 255]);
+    assert_eq!(transfer(7).unwrap(), [1]);
+    assert_eq!(present(), crate::DONE);
+    assert_eq!(read("code", 2.).unwrap(), [3, 255, 7, 255]);
     assert!(read("code", f64::NAN).is_none());
     assert!(read("private", 1.).is_none());
     assert!(read("hidden", 1.).is_none());

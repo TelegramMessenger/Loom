@@ -134,6 +134,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard updateHostedPage(size, scale: scale, time: time) == nil else { return nil }
             _ = runtime.pageSession?.adoptFrames(runtime)
         }
+        if document.uses(.steps) {
+            runtime.root.forEachInSubtree { e in if e.kind == .tokenField, e.textLayout is TokenList { type.tokens(e).presented() } }
+        }
         syncEditor()
         if let page = hostedPage { checkSpelling(page) }
         physicsSimulation?.sync()
@@ -171,9 +174,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool {
         if rustHoldsRow || rustDragWindow != nil || events.first?.first == .int(6) && Self.rustTypist === self, runtime.hasPendingChanges { hostedPage?.follow(runtime) }
         let tab = rustHoldsTab
-        if tab || rustHoldsRow && reorder?.drag.isActive == true, let session = runtime.pageSession, let event = events.first, events.count == 1 {
+        if tab || rustHoldsRow && reorder?.drag.isActive == true || picksPie && events.first?.first == .int(1), let session = runtime.pageSession, let event = events.first, events.count == 1 {
             let command: [Value] = [.string("pointer"), .list(event), .double(p.x), .double(p.y), .int(Int(modifiers)), .double(tabEventTime), .bool(LoomView.buttonPointer), .double(dragThreshold), .double(0)]
-            guard session.accept(command) != nil else { return false }
+            guard session.accept(command, reply: { _ in }) != nil else { return false }
             redraw()
             return hostedPage?.readMotion() == true && tab
         }
@@ -289,8 +292,17 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let begins = phase == 0 && momentum == 0
         if begins, refusesWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) == true { return true }
         if momentum != 0, runtime.hasPendingChanges { hostedPage?.follow(runtime) }
-        let before = hostedPage?.scrolls
+        let before = hostedPage?.scrolls, field = painter.field
+        var paths: [ObjectIdentifier: [Value]] = [:]
+        if let field, let e = field.element, Field.multiline(e), let path = runtime.pagePath(to: e, &paths) {
+            _ = hostedPage?.observe([.string("editorWheel"), .list(path), .double(field.scroll), .double(FieldLayout(e, type, field: field, texts: painter.texts).overflow)])
+        }
         let answer = wheelRustPage(page.handle, page.size, scale: page.scale, at: p, dx: dx, dy: dy, precise: precise, phase: phase, momentum: momentum, velocity: velocity)
+        if let field, var reply = hostedPage?.observe([.string("editorWheel")]), let offset = reply.double() { field.scroll = offset }
+        #if LOOM_NO_SWIFT_ENGINE
+        if answer.moved, document.uses(.steps) || hostingView?.onRenderedTextInvalidated != nil { _ = runtime.pageSession?.adoptFrames(runtime) }
+        #endif
+        if answer.moved { rowsChanged?() }
         if begins { glideOwner = .page }
         (rustWheelMoves, rustWheelPoint, rustRollPoint) = (true, begins && precise ? p : nil, precise ? nil : p)
         if hostedPage?.usesSwipes == true {
@@ -2169,10 +2181,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public var reducesMotion: Bool { probe.map { !$0.moves } ?? (runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion) }
 
+    private var picksPie: Bool {
+        drawsRustPage && painter.pressed?.kind == .pieChart && painter.pressed?.style.disabled == false && !buttonPressCancelled && pointerPress?.isDrag != true && pointerPress?.isHeld != true
+    }
     public func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
         if drawsRustPage { painter.scrollPaths?.follow(self) }
         if button == 0 {
-            let tab = rustHoldsTab, picks = tab || (rustHoldsRow && reorder?.drag.isActive == true) || painter.tabs?.isHeld == true || drag?.kind == .stepSlider || painter.pressed?.kind == .segments
+            let tab = rustHoldsTab, picks = tab || (rustHoldsRow && reorder?.drag.isActive == true) || painter.tabs?.isHeld == true || drag?.kind == .stepSlider || painter.pressed?.kind == .segments || picksPie
             if hostedPointer(!rustHoldsRow && reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(!picks)]], at: p, modifiers: modifiers) || tab { return }
         }
         wakeHostedPage()
@@ -2450,7 +2465,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if e.kind == .chart, !s.disabled, zoomChart(e, local) { return }
         if e.kind == .pieChart, !s.disabled {
-            if let id = PieChart.of(e).click(at: local), let action = s.onChange { runtime.perform(action: action, on: e, arguments: [.string(id)], directInput: true) }
+            if !drawsRustPage, let id = PieChart.of(e).click(at: local), let action = s.onChange { runtime.perform(action: action, on: e, arguments: [.string(id)], directInput: true) }
             return loom_host_redraw()
         }
         hostActivation?(e)
@@ -3408,7 +3423,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if let slot = e.style.binding {
             runtime.set(slot: Int(slot), .string(text))
-            (e.textLayout as? TokenList)?.typed = text
+            if e.kind == .tokenField, let page = runtime.pageSession?.handle {
+                var paths: [ObjectIdentifier: [Value]] = [:]
+                if let path = runtime.pagePath(to: e, &paths) { _ = page.observe([.string("tokenEdit"), .list(path), .string(text)]) }
+            } else { (e.textLayout as? TokenList)?.typed = text }
         }
         if let action = e.style.onChange {
             runtime.perform(action: action, on: e, arguments: [.string(text)], directInput: true)
@@ -3539,9 +3557,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         field.element?.kind == .codeField ? LoomCodeEntry.digits(in: text).map(String.init).joined() : text
     }
 
-    private func token(_ e: Element, at local: CGPoint) -> TokenList.Hit? {
-        e.kind == .tokenField && !e.style.disabled ? type.tokens(e).hit(local, in: e) : nil
-    }
+    private func token(_ e: Element, at local: CGPoint) -> TokenList.Hit? { e.kind == .tokenField && !e.style.disabled ? type.tokens(e).hit(local, in: e) : nil }
 
     private func token(_ node: Access.Node) -> UInt32? {
         node.element.kind == .tokenField ? type.tokens(node.element).tokens.first { $0.part == node.part && $0.title == node.label }?.part : nil
@@ -3719,7 +3735,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func reveal(_ field: Field, always: Bool = true) {
         guard let e = field.element, e.kind != .codeField else { return }
-        if always, e.kind == .tokenField { type.tokens(e).reveal(field.token, in: e) }
+        if always, e.kind == .tokenField, type.tokens(e).overflow(e) > 0 { wakeForReading(); type.tokens(e).reveal(field.token, in: e) }
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
         guard always || layout.sizes != field.revealed else { return }
         field.revealed = layout.sizes
