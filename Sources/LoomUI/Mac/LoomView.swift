@@ -109,11 +109,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var hitDepthOrder = LoomHitDepthOrder()
     private var textInteractionOccluderID: String?
     public var aboveNativesInScrolls = false {
-        didSet {
-            guard aboveNativesInScrolls != oldValue else { return }
-            renderer.raisedScrollHost = aboveNativesInScrolls ? { [weak self] in self?.raisedScrollLayerHost(for: $0) } : nil
-            if committed { redrawAll() }
-        }
+        didSet { if aboveNativesInScrolls != oldValue, committed { redrawAll() } }
     }
     public var trust: LoomTrust {
         didSet {
@@ -1005,7 +1001,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
-        guard raisedView != nil, subview !== raisedView, subview !== reorder?.lift?.host else { return }
+        guard raisedView != nil, subview !== raisedView, subview !== rustPage?.liftHost, subview !== reorder?.lift?.host else { return }
         if let child = subview.layer, (layer as? LoomRootLayer)?.isPinned(child) == true { return }
         raiseAboveNatives()
     }
@@ -1583,7 +1579,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func hostedPlace(_ parent: NSView?) -> LoomHostedPlace {
         guard let parent, parent !== self else { return .screen }
         if parent is LoomPresentationHost { return .presentation }
-        if parent === raisedView || (!scrollRaisedViews.isEmpty && parent is LoomRaisedView) { return .raised }
+        if parent is LoomRaisedView { return .raised }
         return parent is LoomMediaScrollContainer.Document ? .scrolledDocument : .screen
     }
 
@@ -1624,7 +1620,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 continue
             }
             let presentationHost = rustPage?.mediaHost(id) ?? renderer.presentationHost(for: e)
-            let raisedParent = (presentationHost as NSView?) ?? (raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e))
+            let raisedParent = (presentationHost as NSView?) ?? raisedParent(for: e)
             let container = (mediaFollowsScroll || hostedViewsFollowScroll) && raisedParent == nil ? mediaContainer(for: e, placed: &placedContainers) : nil
             let raisedSpace = presentationHost?.layer ?? (raisedParent as? LoomRaisedView)?.space
             guard e.kind == .media || e.kind.isFieldInput || makeNative != nil else { continue }
@@ -1807,7 +1803,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         for (id, e) in controlElements where e.kind == .textField && !nativeKinds.contains(e.kind) {
             let presentationHost = renderer.presentationHost(for: e)
-            let raisedParent = (presentationHost as NSView?) ?? (raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e))
+            let raisedParent = (presentationHost as NSView?) ?? raisedParent(for: e)
             let raisedSpace = presentationHost?.layer ?? (raisedParent as? LoomRaisedView)?.space
             let container = hostedViewsFollowScroll && raisedParent == nil ? mediaContainer(for: e, placed: &placedContainers) : nil
             guard let rect = controlFrame(e, in: container, raised: raisedSpace)?.frame else { continue }

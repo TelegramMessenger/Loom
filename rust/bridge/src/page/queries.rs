@@ -201,6 +201,7 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("foreground"), x, y] => {
             w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
         }
+        [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
         [Input::Text("dropShield"), x, y, width, height] => {
             let area = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
             if let Some(shield) = page.drop_shield(area).ok()? {
@@ -214,6 +215,20 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let reader = if consumer.is_empty() { u32::MAX } else { element(consumer)? };
             let source = layout.texture_source(reader, name)?;
             w.byte(u8::from(source != element(name)? || !layout.layout.tree.is_live(source)))?;
+        }
+        [Input::Text("rowOrder"), Input::Int(node), Input::Int(name)] => {
+            let at = resolve(page, node, name)?;
+            let session = page.snapshot().ok()?.session;
+            let list = session.instances().get(at as usize).filter(|item| item.kind == Kind::ForEach as u8)?;
+            w.u32(at)?;
+            w.byte(session.display_order(list.identity).is_some().into())?;
+            for (index, item) in session.instances().iter().enumerate() {
+                if item.parent == Some(at) && let Some(key) = item.row_key {
+                    w.value(session.values(), key, 0)?;
+                    w.u64(item.identity.0)?;
+                    w.value(session.values(), *session.instance_locals(index.try_into().ok()?)?.last()?, 0)?;
+                }
+            }
         }
         [Input::Text("reordering")] => w.byte(u8::from(page.is_reordering()))?,
         [Input::Text("surface"), Input::Text(name)] => {
@@ -269,6 +284,31 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.string(live.audio.emitter_key(item.identity.0)?)?;
             } else {
                 w.floats(&snapshot.display.drawing()?.body_displacement(item.identity)?)?;
+            }
+        }
+        [Input::Text("voicePlayback"), Input::Text(id)] => {
+            let at = page.named_instance(id)?;
+            let snapshot = page.snapshot().ok()?;
+            let item = snapshot.session.instances().get(at as usize)?;
+            let voice = snapshot.display.drawing()?.voice_playback(item.identity)?;
+            w.count(voice.bands.len())?;
+            for band in voice.bands {
+                w.floats(&band.scale)?;
+                w.floats(&[f64::from(band.fill[3])])?;
+                w.byte(band.circle.into())?;
+                w.byte(band.path.into())?;
+                w.byte(band.changing_level.into())?;
+                if let Some((start, duration)) = band.cycle {
+                    w.byte(1)?;
+                    w.floats(&[start, duration])?;
+                } else {
+                    w.byte(0)?;
+                }
+            }
+            if let Some((start, curve, end)) = voice.spring
+                && let loom_motion::CurveKind::Spring { damping, .. } = curve.kind
+            {
+                w.floats(&[start, damping, end])?;
             }
         }
         [Input::Text("pressScale"), Input::Int(node), Input::Int(name)] => {
@@ -353,6 +393,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             page.mark_text(None);
             w.byte(1)?;
         }
+        [Input::Text("scrollPathPage"), ref offset @ ..] => {
+            let offset = match offset {
+                [] => None,
+                [Input::Null] => Some(None),
+                &[offset] => Some(Some(number(offset)?)),
+                _ => return None,
+            };
+            page.follow_other_page(offset).ok()?;
+            w.byte(1)?;
+        }
         [Input::Text("slideRows"), Input::List(slides)] => {
             let (mut ways, mut moves) = (Vec::with_capacity(slides.len()), Vec::with_capacity(slides.len()));
             for &slide in slides {
@@ -393,6 +443,17 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             }).collect();
             page.take_drafts(drafts);
             w.byte(1)?;
+        }
+        [Input::Text("revealFocus")] => {
+            page.reveal_focus_next();
+            w.byte(1)?;
+        }
+        [Input::Text("ring"), way] => {
+            let id = match way {
+                Input::Null => None,
+                way => Some(row_ways::rows(page, &[way])?.pop()??),
+            };
+            w.byte(page.ring(id).ok()?.into())?;
         }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
@@ -1077,6 +1138,15 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let props = item.properties.slice(session.properties())?;
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
+        }
+        [Input::Text("motionRow"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let frame = page.inspected_frame(at).ok()?;
+            let session = page.snapshot().ok()?.session;
+            w.u32(session.instances().get(at as usize)?.node.0)?;
+            w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+            w.count(0)?;
+            host::append_element(session, at, &mut w.0)?;
         }
         [Input::Text("lentRow"), Input::Text(name), ref scope @ ..] => {
             let at = match scope {
@@ -2433,6 +2503,44 @@ fn theme_wallpaper_is_only_needed_while_a_live_paper_reads_it() {
         assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
         assert_eq!(needed(), [u8::from(show)]);
         assert_eq!(phase("host").is_some(), show);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn drop_registration_tracks_mounted_handlers() {
+    use super::{Output, motion_tests};
+    let id = motion_tests::test_page(r#"
+        state show = false
+        VStack { if show { Rect().frame(width: 100, height: 100).onDropHover { } } }
+    "#);
+    for show in [false, true, false] {
+        assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
+        assert_eq!(query(id, &[Input::Text("takesDrops")]).unwrap(), [u8::from(show)]);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn voice_playback_reports_the_current_cycle_and_held_scale() {
+    use super::{Output, motion_tests};
+    let id = motion_tests::test_page(r#"
+        state on = false
+        VoiceBlob(level: 0.15, max: 0.3, animated: on).frame(width: 48, height: 48).id("blob")
+    "#);
+    let read = || query(id, &[Input::Text("voicePlayback"), Input::Text("blob")]).unwrap();
+    let value = |bytes: &[u8]| f64::from_le_bytes(bytes[..8].try_into().unwrap());
+    assert_eq!(read()[..4], 3u32.to_le_bytes());
+    for on in [true, false] {
+        assert_eq!(super::step(id, Some(&motion_tests::packet(Some(on), None)), Output::Advance).state, crate::DONE);
+        let bytes = read();
+        assert_eq!(bytes[31], u8::from(on));
+        if on {
+            assert!((value(&bytes[40..]) - 1. / 4.25).abs() < 1e-6);
+        } else {
+            assert_eq!(value(&bytes[bytes.len() - 16..]), 500.);
+            assert!((value(&bytes[bytes.len() - 8..]) - 0.1).abs() < 1e-9);
+        }
     }
     assert!(crate::free(id));
 }

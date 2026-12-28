@@ -1620,7 +1620,7 @@ public final class LoomRuntime {
     var storedHoverHandlers = false, storedScrubHandlers = false, storedDropTargets = false, storedPressHandlers = false, storedPinchHandlers = false, storedScrollHandlers = false, storedLookHandlers = false
     public private(set) var hoverHandlers: Bool { get { storedHoverHandlers } set { storedHoverHandlers = newValue } }
     public private(set) var scrubHandlers: Bool { get { storedScrubHandlers } set { storedScrubHandlers = newValue } }
-    public private(set) var dropTargets: Bool { get { storedDropTargets } set { storedDropTargets = newValue } }
+    public package(set) var dropTargets: Bool { get { storedDropTargets } set { storedDropTargets = newValue } }
     public private(set) var pressHandlers: Bool { get { storedPressHandlers } set { storedPressHandlers = newValue } }
     public private(set) var pinchHandlers: Bool { get { storedPinchHandlers } set { storedPinchHandlers = newValue } }
     public private(set) var scrollHandlers: Bool { get { storedScrollHandlers } set { storedScrollHandlers = newValue } }
@@ -1984,20 +1984,13 @@ public final class LoomRuntime {
     package func borrowRow(_ e: Element, row i: Int) -> Element? {
         let node = nodes[Int(e.node)], kept = pending
         guard !isPreparingLazyRowResource else { return nil }
-        let current: Value?
-        if pageSession != nil, case let .expr(expr)? = node.props.first(where: { $0.key == .items })?.value {
-            current = item(of: eval(expr, e.scope), at: i)
-        } else {
-            current = forEachItem(e, node: node, at: i)
-        }
+        let current: Value? = if pageSession != nil, case let .expr(expr)? = node.prop(.items) {
+            item(of: eval(expr, e.scope), at: i)
+        } else { forEachItem(e, node: node, at: i) }
         guard let item = current else { return nil }
         meterEnter()
         defer { pending = kept; meterLeave() }
-        let row = Element(node: e.node, kind: .group, scope: rowScope(e, node: node, item: item, index: i))
-        row.parent = e
-        row.key = rowKey(node, scope: row.scope, item: item)
-        liveElements += 1
-        row.children = buildElements(node.children) { instantiate($0, scope: row.scope, parent: row) }
+        let row = makeRow(e, node: node, item: item, index: i, borrowed: true)
         dropGeometryTargets(in: row)
         liveElements -= unregisterSubtree(row)
         return row
@@ -5401,16 +5394,15 @@ public final class LoomRuntime {
         return scope
     }
 
-    private func makeRow(_ e: Element, node: Node, item: Value, index: Int) -> Element {
+    private func makeRow(_ e: Element, node: Node, item: Value, index: Int, borrowed: Bool = false) -> Element {
         let scope = rowScope(e, node: node, item: item, index: index)
         let row = Element(node: e.node, kind: .group, scope: scope)
         row.parent = e
         row.key = rowKey(node, scope: scope, item: item)
-        stats.elements += 1
         liveElements += 1
-        prepareLazyRowResources(row, list: e, item: item)
+        if !borrowed { stats.elements += 1; prepareLazyRowResources(row, list: e, item: item) }
         row.children = buildElements(node.children) { instantiate($0, scope: scope, parent: row) }
-        recomputeSubtree(row)
+        if !borrowed { recomputeSubtree(row) }
         return row
     }
 

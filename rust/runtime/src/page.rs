@@ -53,6 +53,7 @@ pub struct Surface {
     pub row_keep: Option<f64>,
     pub resources: u64,
     pub accessibility: bool,
+    pub rests: bool,
 }
 
 impl Surface {
@@ -193,6 +194,7 @@ pub struct Page<'doc> {
     interaction: Option<Box<Interaction>>,
     pager_turns: Vec<Turn>,
     follows_pointer: bool,
+    reveals_focus: bool,
     framed_at: Option<f64>,
     slides: crate::layout::slides::Slides,
     session: Box<Session<'doc>>,
@@ -547,6 +549,7 @@ impl<'doc> Page<'doc> {
             interaction: None,
             pager_turns: Vec::new(),
             follows_pointer: false,
+            reveals_focus: false,
             framed_at: None,
             slides: Default::default(),
             session,
@@ -1292,6 +1295,16 @@ impl<'doc> Page<'doc> {
             self.layout.redraw();
             self.host_changed = true;
         }
+    }
+
+    pub fn follow_other_page(&mut self, offset: Option<Option<f64>>) -> Result<()> {
+        if offset.flatten().is_some_and(|offset| !offset.is_finite()) {
+            return Err(Error::InvalidReference);
+        }
+        if self.layout.follow_other_page(offset) {
+            self.show_rows_again();
+        }
+        Ok(())
     }
 
     pub fn slide_rows(&mut self, slides: impl IntoIterator<Item = (crate::identity::InstanceId, crate::display::RowSlide)>) {
@@ -2717,6 +2730,26 @@ impl<'doc> Page<'doc> {
         scene.ring(at, corner, |index| scene.focus_frame(index))
     }
 
+    pub fn reveal_focus_next(&mut self) {
+        self.reveals_focus = true;
+    }
+
+    pub fn ring(&mut self, id: Option<InstanceId>) -> Result<bool> {
+        self.sync_controls()?;
+        if id.is_none() && self.layout.takes_typing() {
+            return Ok(false);
+        }
+        let place = |id| self.session.instances().iter().position(|item| item.identity == id).ok_or(Error::InvalidReference);
+        let next = id.map(place).transpose()?.map(|at| at as u32);
+        let controls = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.controls;
+        if controls.focus == next {
+            return Ok(false);
+        }
+        (controls.focus, controls.pending_field) = (next, None);
+        self.show_rows_again();
+        Ok(true)
+    }
+
     pub fn focused_identity(&mut self) -> Option<crate::identity::InstanceId> {
         self.sync_controls().ok()?;
         let focus = self.interaction.as_ref()?.controls.focus?;
@@ -2745,6 +2778,47 @@ impl<'doc> Page<'doc> {
         let typing = self.interaction.as_mut()?.typing.as_mut().filter(|typing| typing.identity == identity && typing.drag.is_held())?;
         let point = typing.drag.pull(room(&self.layout), typing.editor.edit.multiline, point, now);
         spot(&self.layout, point, typing.drag.unit.is_some())
+    }
+
+    pub fn drop_field(
+        &mut self,
+        point: Point,
+        flags: u32,
+        rules: &impl crate::controls::characters::Characters,
+        system: crate::controls::input_keys::System,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        spot: impl FnOnce(&PageLayout, Option<(InstanceId, &str)>) -> Option<usize>,
+    ) -> Result<Option<usize>> {
+        use crate::{controls::typing::Typing, layout::tree::Kind};
+        let Some(hit) = self.text_drop_at(point)? else { return Ok(None) };
+        let Some((source, _)) = self.layout.focused_field() else { return Ok(None) };
+        if source == hit.instance { return Ok(spot(&self.layout, None)) }
+        let nodes = self.session.instances();
+        let node = &nodes[hit.instance as usize];
+        if node.kind != Kind::TextField as u8 || nodes[source as usize].kind != Kind::TextField as u8 {
+            return Ok(None);
+        }
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let Some(field) = state.typing.as_mut().filter(|field| field.identity == nodes[source as usize].identity) else { return Ok(None) };
+        let Some(mut drag) = field.take_drag().filter(|drag| drag.is_active()) else { return Ok(None) };
+        let text = self.layout.content(&self.session, hit.instance)?.0;
+        let offset = if text.is_empty() {
+            0
+        } else {
+            let Some(offset) = spot(&self.layout, Some((node.identity, &text))) else { return Ok(None) };
+            offset
+        };
+        let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
+        let (multiline, secure, limit) = typing_lines(&self.session, props);
+        let mut target = Typing::field(node.identity, &text, multiline, limit, system, secure);
+        state.view.sync_field_allow(node.identity, &mut target.editor.edit);
+        if target.land(&mut drag, rules, point, offset, flags).map_err(|_| Error::InvalidReference)? {
+            self.move_focus(Some(hit.instance), surface, host)?;
+            self.sync_controls()?;
+            self.interaction.as_mut().ok_or(Error::PageFault)?.typing = Some(target);
+        }
+        Ok(None)
     }
 
     pub fn field_edit(&self) -> Option<&crate::controls::field::TextEdit> {
@@ -2820,6 +2894,9 @@ impl<'doc> Page<'doc> {
             .as_mut()
             .ok_or(Error::PageFault)?
             .typing_system = Some(system);
+        if let Typed::Find(name, found) = input {
+            return self.find_input(name, found, rules, rows, system, surface, host);
+        }
         let (mut committed, mut takes_press, mut part, mut cell) = (None, None, None, None);
         let was = self.focus();
         if let Typed::Focus(place, press) = input {
@@ -3270,6 +3347,7 @@ impl<'doc> Page<'doc> {
                 now: surface.now,
                 ..self.surface
             } != surface;
+        let shows_bar = !std::mem::take(&mut self.reveals_focus);
         for scroll in scrolls {
             let e = self
                 .layout
@@ -3290,7 +3368,7 @@ impl<'doc> Page<'doc> {
             let moved = self.layout.follow_scroll(e, distance);
             changed |= moved;
             let restoring = self.layout.layout.holds_hidden_pages;
-            if moved && !restoring && self.layout.layout.tree.n(e).kind == crate::layout::tree::Kind::Scroll {
+            if moved && shows_bar && !restoring && self.layout.layout.tree.n(e).kind == crate::layout::tree::Kind::Scroll {
                 let bars = &mut self.interaction.get_or_insert_with(Box::default).controls.bars;
                 bars.scrolled = Some((self.layout.identity(e), surface.now));
             }
@@ -3442,6 +3520,7 @@ impl<'doc> Page<'doc> {
             active: !surface.inactive,
             pause_loops,
             reduces_motion: surface.reduces_motion,
+            rests: surface.rests,
             is_tracking: std::mem::take(&mut self.follows_pointer),
             media_offset: self.media.map_or(0.0, |media| media.offset),
             ..crate::display::Stage::at(surface.now)
@@ -3529,6 +3608,7 @@ pub(crate) mod row_drag;
 
 mod code_input;
 mod entry_input;
+mod find_input;
 mod time_input;
 
 #[cfg(test)]
