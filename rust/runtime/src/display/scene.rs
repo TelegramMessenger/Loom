@@ -3211,7 +3211,6 @@ impl Traversal<'_> {
             pen.into.glass_group_hosts.truncate(first_group);
             pen.into.glass.truncate(first_glass);
             pen.into.tabs.retain(|tab| (tab.command as usize) < first);
-            pen.into.raised_switches.retain(|switch| (switch.command as usize) < first);
             pen.into.turn_origins.truncate(first_turn);
             pen.into.moving_masks.truncate(first_band);
         } else if !empty(crossing(frame, clip)) && let Some((group, MaskKind::Sweep | MaskKind::Shimmer)) = stencil

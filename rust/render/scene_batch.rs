@@ -886,13 +886,17 @@ impl Painter<'_> {
                 at += 1;
                 continue;
             }
-            if let Some(thumb) = self.raised_switch(batch, canvas, at) {
-                self.step(batch, at, step, Canvas { alpha: canvas.alpha * thumb, ..canvas })?;
-                at += 1;
-                if at < range_end {
-                    self.step(batch, at, scene.commands[at].step, Canvas { alpha: canvas.alpha * thumb, ..canvas })?;
-                    at += 1;
+            if matches!(step, Step::Shadow { .. }) && at + 1 < range_end
+                && let Some(thumb) = self.raised_switch(batch, canvas, at)
+            {
+                batch.spend(1)?;
+                if batch.marks.depth > 0 {
+                    batch.marks.note(at + 1);
                 }
+                let faded = Canvas { alpha: canvas.alpha * thumb, ..canvas };
+                self.step(batch, at, step, faded)?;
+                self.step(batch, at + 1, scene.commands[at + 1].step, faded)?;
+                at += 2;
                 continue;
             }
             at = if let Step::Group { end, .. } = step {

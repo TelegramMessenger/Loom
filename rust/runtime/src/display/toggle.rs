@@ -137,7 +137,7 @@ pub(super) struct Position {
     spring: SpringValue,
     lift: Eased,
     pull: Eased,
-    lens: ThumbLens,
+    lens: Option<Box<ThumbLens>>,
     pub drawn: bool,
 }
 
@@ -172,7 +172,7 @@ impl Position {
             spring: SpringValue::new(f64::from(on), Spring::DROP),
             lift: Eased::default(),
             pull: Eased::default(),
-            lens: ThumbLens::default(),
+            lens: None,
             drawn: true,
         }
     }
@@ -189,12 +189,20 @@ impl Position {
 
     pub fn glass(&mut self, held: bool, unit: f64, now: Option<f64>) -> (Option<ThumbGlass>, bool) {
         let Some(time) = now else {
-            self.lens = ThumbLens::default();
+            self.lens = None;
             return (None, false);
         };
-        self.lens.aim_fading(lens_pose(held, unit), true, "easeInOut", time);
-        let glass = self.lens.look(time);
-        (glass, glass.is_some() && self.lens.moves)
+        if held && self.lens.is_none() {
+            self.lens = Some(Box::default());
+        }
+        if let Some(lens) = self.lens.as_mut() {
+            lens.aim_fading(lens_pose(held, unit), true, "easeInOut", time);
+            if let Some(glass) = lens.look(time) {
+                return (Some(glass), lens.moves);
+            }
+            self.lens = None;
+        }
+        (None, false)
     }
 
     pub fn update(&mut self, on: bool, now: Option<f64>) -> (f64, bool) {
