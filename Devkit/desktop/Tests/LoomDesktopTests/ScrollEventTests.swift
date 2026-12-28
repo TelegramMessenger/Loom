@@ -33,11 +33,6 @@ final class ScrollEventTests: ScreenTestCase {
         defer { Screen.endsScrollAtRest = rests }
         let screen = try open(input + "ScrollView { Rect().frame(height: 900) }")
         var time = 0.0
-        func seen(_ steps: () -> Void) -> [String] {
-            events = []
-            steps()
-            return events
-        }
         func scroll() { screen.scroll(point, dx: 0, dy: -20, precise: true) }
         func rest() {
             time += 0.5

@@ -73,6 +73,12 @@ class ScreenTestCase: XCTestCase {
         return screen
     }
 
+    func seen(_ steps: () -> Void) -> [String] {
+        events = []
+        steps()
+        return events
+    }
+
     func take() -> [String] {
         defer { events = [] }
         return events
@@ -307,6 +313,10 @@ class TestRenderWindow: LoomRenderWindow {
     func show(cursor: UInt32) { cursors.append(cursor) }
     func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
     func dragText(_ text: String) { offers.append(text) }
+}
+
+func texts(_ element: Element) -> [String] {
+    (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
 }
 
 func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] {

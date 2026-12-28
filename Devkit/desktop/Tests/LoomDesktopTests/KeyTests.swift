@@ -2,6 +2,9 @@
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
+#if LOOM_PLATFORM_SERVICES
+import PlatformServices
+#endif
 import XCTest
 
 final class KeyTests: ScreenTestCase {
@@ -427,6 +430,12 @@ final class KeyTests: ScreenTestCase {
         \(form)
         """)
         XCTAssertEqual(try press("left"), ["key left"])
+        #if LOOM_PLATFORM_SERVICES
+        Platform.current.pasteboard.clearContents()
+        _ = Platform.current.pasteboard.setString("new", forType: .string)
+        Desktop.pasted(plain: false)
+        XCTAssertEqual(events, ["key left", "key v"])
+        #endif
         XCTAssertTrue(screen.focus(on: "first"))
         screen.type("ab")
         let names = ["left", "right", "up", "down", "home", "end", "tab", "escape"].map { ($0, $0) }
@@ -437,6 +446,10 @@ final class KeyTests: ScreenTestCase {
         XCTAssertEqual(try press("left", modifiers: 18), ["field left first false ctrl"])
         XCTAssertEqual(try press("a", modifiers: 18), [])
         XCTAssertEqual(screen.runtime.value(of: "first")?.asString, "ab")
+        #if LOOM_PLATFORM_SERVICES
+        Desktop.pasted(plain: false)
+        XCTAssertEqual(screen.runtime.value(of: "first")?.asString, "new")
+        #endif
         XCTAssertTrue(screen.editing)
     }
 
