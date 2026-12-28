@@ -117,12 +117,25 @@ fn previews_are_routed_to_the_desktop_renderer() {
 }
 
 #[test]
-fn render_is_routed_to_the_desktop_renderer() {
+fn render_returns_a_png_and_tree_from_shot() {
     let repo = Repo::new("render-route");
-    let result = repo.tool("render", r#"{"source":"Text(\"Hello\")"}"#);
-    let error = result.string("error").unwrap();
-    assert!(error.contains("desktop-tools"), "{error}");
-    assert!(!error.contains("unavailable on this host"), "{error}");
+    let result = repo.tool(
+        "render",
+        r##"{"source":"Rect().fill(\"#dc4242\").fillWidth().fillHeight()","width":24,"height":18,"theme":"dark"}"##,
+    );
+    assert_eq!(result.field("ok"), &Value::Bool(true), "{result:?}");
+    let images = result.field("images").as_list().unwrap();
+    assert_eq!(images.len(), 1);
+    assert!(
+        images[0]
+            .string("base64")
+            .unwrap()
+            .starts_with("iVBORw0KGgo")
+    );
+    assert!(result.contains("tree"));
+    assert_eq!(result.integer("width"), Some(48));
+    assert_eq!(result.integer("height"), Some(36));
+    assert_eq!(result.string("theme"), Some("dark"));
 }
 
 #[test]
@@ -1078,6 +1091,36 @@ fn write_components_dry_run_and_history_round_trip() {
     assert_eq!(reverted.field("canRedo"), &Value::Bool(true));
     assert!(!path.exists());
     assert_eq!(repo.tool("read_components", "{}").string("source"), Some(""));
+}
+
+#[test]
+fn component_diffs_ignore_equivalent_spelling_without_rewriting_history() {
+    let repo = Repo::new("component-diff");
+    let path = repo.0.join("overrides/components.loom");
+    let write = |source: &str| {
+        repo.tool(
+            "write_components",
+            &crate::protocol::encode(&object([("source", Value::string(source))])),
+        )
+    };
+    let first = "let gap = 4\ncomponent Tag() { Text(\"Café\") }";
+    let second = "let gap = 4\ncomponent Tag() { Text(\"Cafe\u{301}\") }";
+    assert_eq!(write(first).integer("version"), Some(1));
+    let saved = write(second);
+    assert_eq!(saved.integer("version"), Some(2));
+    assert_eq!(saved.string("diff"), Some(""));
+    for (step, expected) in [("undo", first), ("redo", second)] {
+        let moved = repo.tool(step, r#"{"id":"components"}"#);
+        assert_eq!(moved.string("diff"), Some(""));
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
+    let changed = write(&first.replace("gap = 4", "gap = 8"));
+    assert_eq!(
+        changed.string("diff"),
+        Some(
+            "--- a/components.loom\n+++ b/components.loom\n@@ -1,2 +1,2 @@\n-let gap = 4\n+let gap = 8\n component Tag() { Text(\"Cafe\u{301}\") }\n"
+        )
+    );
 }
 
 #[test]
