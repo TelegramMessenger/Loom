@@ -61,7 +61,7 @@ fn texels(pixels: &[[u8; 4]]) -> Texels {
 fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Option<Arc<RenderImage>> {
     let first = s.layering.fades.last().copied().unwrap_or(0);
     let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
-    let mut group = Group::collect(&area, items, first, &s.frame.stops, &s.layers.drawn, true)?;
+    let mut group = Group::collect(&area, items, first, &s.frame.stops, &s.layers.drawn, true, 0)?;
     s.layers.is_moving |= group.lacks_steps && !s.layers.read_areas[1].iter().any(|(_, read)| area.intersect(read) == area);
     (group.bounds, group.fit_pixels, group.is_sharp) = (area, true, step == 1.);
     if group.is_sharp {
@@ -118,7 +118,7 @@ fn own_key(s: &Stage, look: &impl Look) -> Option<Vec<u32>> {
     let (bounds, shown) = (look.bounds(), look.bounds().intersect(&s.clips[0]));
     let first = s.layering.fades.last().copied().unwrap_or(0);
     let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
-    let mut group = Group::collect(&shown, items, first, &s.frame.stops, &s.layers.drawn, true)?;
+    let mut group = Group::collect(&shown, items, first, &s.frame.stops, &s.layers.drawn, true, 0)?;
     let inner = shown.dilate(px(-0.01));
     group.bounds = inner;
     let cover = group.last_cover(s.scale)?;
