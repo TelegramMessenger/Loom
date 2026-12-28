@@ -4,18 +4,45 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class AnimationTests: XCTestCase {
+extension Screen {
+    @discardableResult
+    func draw(_ time: Double, _ changes: [String: Value] = [:], in viewport: CGSize? = nil) -> Double? {
+        show(changes)
+        frame(viewport ?? size, scale: 1, time: time)
+        return hostedPage?.nextWake
+    }
+    func look(_ id: String, letters: Int = 0) throws -> RustHostedPage.Presentation { try XCTUnwrap(hostedPage?.presentation(id, letters: letters), id) }
+    @discardableResult
+    func paint(_ time: Double, _ changes: [String: Value] = [:], turning: Bool = false) throws -> (look: RustHostedPage.Presentation, wake: Double?) {
+        if turning { XCTAssertTrue(send("turn")) }
+        let wake = draw(time, changes)
+        return (try look("box"), wake)
+    }
+    var presented: [Drawn] {
+        guard let art = hostedPage?.presentedArt() else { XCTFail("Missing presented art"); return [] }
+        return art.map { Drawn(name: $0.name, alpha: ($0.opacity * 1000).rounded() / 1000, rect: $0.place.bounds(CGRect(origin: .zero, size: $0.size))) }
+    }
+    func list() throws -> Element { try XCTUnwrap(runtime.lazyForEaches.first?.verticalListPlace?.scroll) }
+    func show(_ rows: [Int], animated: Double = 0) {
+        runtime.animateNextFlush(animated)
+        runtime.set("rows", .list(rows.map(Value.int)))
+    }
+
+    @discardableResult
+    func art(_ time: Double, on: Bool? = nil, animated: Double = 0) -> [Drawn] {
+        runtime.animateNextFlush(animated)
+        draw(time, on.map { ["on": .bool($0)] } ?? [:])
+        return presented
+    }
+    func scroll(_ e: Element, to offset: CGFloat) { apply(ScrollStep(to: offset, of: e), to: e) }
+}
+
+final class AnimationTests: ScreenTestCase {
     private final class Stage: PaintStage {
         init(_ source: String) throws { try super.init(source, CGSize(width: 200, height: 200), paper: Ink(1, 1, 1), follows: true) }
 
         @discardableResult
         func draw(_ time: Double, _ changes: [String: Value] = [:]) -> Double? { frame(time, changes) }
-
-        @discardableResult
-        func run(_ action: String, _ time: Double) throws -> (look: Shown, wake: Double?) {
-            XCTAssertTrue(session.runtime.handle(action, []))
-            return try paint(time)
-        }
 
         @discardableResult
         func paint(_ time: Double, _ changes: [String: Value] = [:]) throws -> (look: Shown, wake: Double?) {
@@ -232,16 +259,11 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try scrubbed.paint(1).look.revealMask)
     }
 
+    private func shot(_ source: String, wait: String? = nil) throws -> Data {
+        try pictureData(source, CGSize(width: 120, height: 120), ["--scale", "1"] + (wait.map { ["--wait", $0] } ?? []))
+    }
+
     func testMaskKeyframesStayMaskedInShotAfterEnding() throws {
-        func shot(_ source: String, wait: String? = nil) throws -> Data {
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
-            let file = temporaryFile(".png")
-            var args = ["mask.loom", "--scale", "1"]
-            if let wait { args += ["--wait", wait] }
-            args += ["--shot", file.path]
-            XCTAssertTrue(try Desktop.run(screen, Options(args)))
-            return try Data(contentsOf: file)
-        }
         let animated = try shot(##"ZStack { Rect().fill("#ee3333").frame(width: 100, height: 100).keyframes(maskWidth: [100, 40], maskHeight: [100, 40], duration: 0.4, curve: "linear") }.fillWidth().fillHeight().background("#ffffff")"##, wait: "0.5")
         let expected = try shot(##"ZStack { Rect().fill("#ee3333").frame(width: 40, height: 40) }.fillWidth().fillHeight().background("#ffffff")"##)
         let full = try shot(##"ZStack { Rect().fill("#ee3333").frame(width: 100, height: 100) }.fillWidth().fillHeight().background("#ffffff")"##)
@@ -284,9 +306,6 @@ final class AnimationTests: XCTestCase {
         _ = try dashStage.paint(2)
         XCTAssertEqual(try XCTUnwrap(dashStage.paint(2.5).look.dashPhase), 13, accuracy: 0.001)
 
-        func shot(_ source: String, wait: String) throws -> Data {
-            return try pictureData(source, CGSize(width: 120, height: 120), ["--scale", "1", "--wait", wait])
-        }
         let drawDoc = "VStack { Svg(\"\"\"" + svg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(strokeEnd: [0, 1], duration: 1, curve: \"linear\") }.fillWidth().fillHeight().background(\"#ffffff\")"
         let f1 = try shot(drawDoc, wait: "0.25"), f2 = try shot(drawDoc, wait: "0.5"), f3 = try shot(drawDoc, wait: "0.75")
         XCTAssertNotEqual(f1, f2)
@@ -941,20 +960,20 @@ final class AnimationTests: XCTestCase {
     }
 
     func testARecycledRowStartsWithItsOwnLook() throws {
-        let stage = try Stage("""
+        let stage = try make("""
         ScrollView { List(spacing: 0) { for row in range(400) key row {
             ZStack(alignment: row % 2 == 0 ? .leading : .trailing) {
                 Rect().fill(row % 2 == 0 ? "#ff0000" : "#0000ff").frame(width: 20, height: 20).animation(duration: 1, curve: "linear")
                 MetalView("quad", "red", instances: [["x": 2 + row % 180, "y": 10, "width": 4, "height": 4]])
                     .frame(width: 200, height: 20).animation(duration: 1, curve: "linear")
             }.frame(height: 20).fillWidth().opacity(row % 3 == 0 ? 0.5 : 1).animation(duration: 1, curve: "linear").id("\\(row)")
-        } } }.fillWidth().fillHeight().id("scroll")
+        } } }.fillWidth().fillHeight().scrollIndicators(false).id("scroll")
         """)
         XCTAssertNil(stage.draw(0))
-        let scroll = try XCTUnwrap(stage.find("scroll"))
+        let scroll = try XCTUnwrap(stage.element(withId: "scroll"))
         var names: [ObjectIdentifier: Set<String>] = [:]
         for frame in 1...20 {
-            scroll.scrollOffset.y = CGFloat(frame) * 210
+            stage.scroll(scroll, to: CGFloat(frame) * 210)
             XCTAssertNil(stage.draw(Double(frame) / 60), "\(frame)")
             scroll.forEachDescendant { if $0.kind == .zstack, !$0.style.id.isEmpty { names[ObjectIdentifier($0), default: []].insert($0.style.id) } }
         }
@@ -962,22 +981,22 @@ final class AnimationTests: XCTestCase {
     }
 
     func testRowsMovedTogetherWithTheScrollOffsetStayInPlace() throws {
-        let stage = try Stage("""
+        let stage = try make("""
         state lead = 0
         ScrollView { List { Rect().frame(height: 50 + lead).fillWidth()
             Rect().frame(height: 50).fillWidth().animation(duration: 1, curve: "linear").id("box")
-            Rect().frame(height: 900).fillWidth() } }.fillWidth().fillHeight().id("scroll")
+            Rect().frame(height: 900).fillWidth() } }.fillWidth().fillHeight().scrollIndicators(false).id("scroll")
         """)
         try stage.paint(0)
-        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 40
+        stage.scroll(try XCTUnwrap(stage.element(withId: "scroll")), to: 40)
         try stage.paint(1)
-        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 70
+        stage.scroll(try XCTUnwrap(stage.element(withId: "scroll")), to: 70)
         let carried = try stage.paint(2, ["lead": .int(30)])
         XCTAssertEqual(carried.look.frame.minY, 80)
         XCTAssertNil(carried.wake)
         XCTAssertEqual(try stage.paint(3, ["lead": .int(0)]).look.frame.minY, 80)
         XCTAssertEqual(try stage.paint(3.5).look.frame.minY, 65)
-        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 100
+        stage.scroll(try XCTUnwrap(stage.element(withId: "scroll")), to: 100)
         XCTAssertEqual(try stage.paint(3.5, ["lead": .int(30)]).look.frame.minY, 95)
         XCTAssertEqual(try stage.paint(4).look.frame.minY, 80)
     }
@@ -992,28 +1011,30 @@ final class AnimationTests: XCTestCase {
             .frame(width: 100, height: 20)
         """
         for own in [false, true] {
-            let stage = try Stage(source + (own ? ".animation(duration: 2)" : ""))
+            let stage = try make(source + (own ? ".animation(duration: 2)" : ""))
             XCTAssertNil(stage.draw(0))
-            XCTAssertTrue(stage.session.runtime.handle("turn", []))
+            XCTAssertTrue(stage.send("turn"))
             XCTAssertNotNil(stage.draw(1))
             XCTAssertNotNil(stage.draw(1.5))
             XCTAssertEqual(stage.draw(2.1) != nil, own)
             XCTAssertNil(stage.draw(3.1))
-            stage.painter.reducesMotion = true
-            XCTAssertTrue(stage.session.runtime.handle("turn", []))
+            let previous = LoomStandardLibrary.reduceMotionOverride
+            defer { LoomStandardLibrary.reduceMotionOverride = previous }
+            LoomStandardLibrary.reduceMotionOverride = true
+            XCTAssertTrue(stage.send("turn"))
             XCTAssertNil(stage.draw(4))
         }
     }
 
     func testAnAnimatedUpdateMovesResizesFadesAndRecolors() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         ZStack(alignment: .topLeading) {
             Rect().fill(on ? "#0000ff" : "#ff0000").frame(width: on ? 80 : 40, height: 40).margin(leading: on ? 60 : 0).cornerRadius(on ? 20 : 0)
                 .opacity(on ? 0.5 : 1).scale(on ? 2 : 1).blur(on ? 4 : 0).border("#00ff00", on ? 4 : 2).id("box")
         }.fillWidth().fillHeight()
         """)
         XCTAssertNil(stage.draw(0))
-        let first = try stage.run("turn", 1)
+        let first = try stage.paint(1, turning: true)
         XCTAssertEqual(first.look.frame, CGRect(x: 0, y: 0, width: 40, height: 40))
         XCTAssertEqual(first.look.opacity, 1)
         XCTAssertNotNil(first.wake)
@@ -1021,20 +1042,20 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(look.frame.minX, 60 * half, accuracy: 1e-6)
         XCTAssertEqual(look.frame.width, 40 + 40 * half, accuracy: 1e-6)
         XCTAssertEqual(look.opacity, 1 - 0.5 * half, accuracy: 1e-6)
-        XCTAssertEqual(look.turn.sx, 1 + half, accuracy: 1e-6)
+        XCTAssertEqual(look.sx, 1 + half, accuracy: 1e-6)
         XCTAssertEqual(look.radii.tl, 20 * half, accuracy: 1e-6)
         XCTAssertEqual(look.border, 2 + 2 * half, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(look.blur), 4 * half, accuracy: 1e-6)
-        XCTAssertEqual(try XCTUnwrap(look.fill.ink).b, half, accuracy: 0.01)
+        XCTAssertEqual(look.fill.b, half, accuracy: 0.01)
         let last = try stage.paint(2)
         XCTAssertEqual(last.look.frame, CGRect(x: 60, y: 0, width: 80, height: 40))
         XCTAssertNil(last.wake)
         XCTAssertNil(stage.draw(3))
-        XCTAssertFalse(stage.painter.animations.covers(try XCTUnwrap(stage.find("box"))))
+        XCTAssertFalse(try stage.look("box").covers)
     }
 
     func testAnAnimatedUpdateMorphsDrawsAndCastsShadows() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         state more = false
         ZStack(alignment: .topLeading) {
             Path(on ? (more ? "M0 0 L80 0" : "M0 0 L40 0") : "M0 0 L0 40").contentMode("original").border("#000000", 2).stroke(start: 0, end: on ? (more ? 0.75 : 1) : 0.25).frame(width: 40, height: 40).id("line")
@@ -1044,9 +1065,8 @@ final class AnimationTests: XCTestCase {
             Rect().frame(width: 40, height: 40).border("#000000", top: on ? 20 : 4, bottom: more ? 8 : 0).id("switched")
         }.fillWidth().fillHeight()
         """)
-        func look(_ id: String) throws -> Shown { stage.painter.shown(try XCTUnwrap(stage.find(id))).look }
         stage.draw(0)
-        try stage.run("turn", 1)
+        try stage.paint(1, turning: true)
         let half = eased(0.5)
         func part(_ from: Double, _ to: Double) -> Double { from + (to - from) * half }
         let steps: [(Bool, [Double], Double, [Double])] = [(false, [20, 12, 8, 0.75, 1], 40, [0, 2.5, 10, 7.5, 0, 0, 10, 10]),
@@ -1054,60 +1074,57 @@ final class AnimationTests: XCTestCase {
         for (more, ends, line, fitted) in steps {
             let box = try stage.paint(1.5, ["more": .bool(more)]), shadow = try XCTUnwrap(box.look.shadow)
             XCTAssertNotNil(box.wake)
-            XCTAssertEqual(try look("switched").sides == nil, more)
-            let stroke = try XCTUnwrap(look("line").pathStroke)
-            let side = try XCTUnwrap(box.look.sides?.first)
-            let values: [Double] = [Double(side.height), Double(shadow.radius), Double(shadow.offset.width), Double(shadow.opacity), stroke.end]
+            XCTAssertEqual(try stage.look("switched").side == nil, more)
+            let end = try XCTUnwrap(stage.look("line").trim)
+            let side = try XCTUnwrap(box.look.side)
+            let values: [Double] = [side, try XCTUnwrap(box.look.radius), try XCTUnwrap(box.look.shadowX), Double(shadow), end]
             let starts: [Double] = [4, 4, 0, 0.25, 0.25]
             for index in starts.indices { XCTAssertEqual(values[index], part(starts[index], ends[index]), accuracy: 1e-5) }
             let outlines: [String: [Double]] = ["line": [0, 0, part(0, line), part(40, 0)], "fitted": (0..<4).map { part(fitted[$0], fitted[$0 + 4]) }]
             for (id, wanted) in outlines {
-                let points = try XCTUnwrap(look(id).pathFrame).content.points
+                let points = try XCTUnwrap(stage.look(id).path)
                 XCTAssertEqual(points.count, 4)
                 for (point, value) in zip(points, wanted) { XCTAssertEqual(Double(point), value, accuracy: 1e-5) }
             }
         }
         let last = try stage.paint(2)
         XCTAssertNil(last.wake)
-        XCTAssertNil(last.look.sides)
-        XCTAssertEqual(last.look.shadow?.radius, 20)
-        XCTAssertNil(try look("line").pathFrame)
-        XCTAssertNil(try look("line").pathStroke)
+        XCTAssertNil(last.look.side)
+        XCTAssertEqual(last.look.radius, 20)
+        XCTAssertNil(try stage.look("line").path)
+        XCTAssertNil(try stage.look("line").trim)
     }
 
     func testCornersFollowAViewThatOnlyItsParentResizes() throws {
-        let stage = try Stage(Self.turns + "ZStack(alignment: .topLeading) { ZStack { Rect().fill(\"#ff0000\").cornerRadius(50).fillWidth().fillHeight().id(\"box\") }.frame(width: 100, height: on ? 20 : 60) }.fillWidth().fillHeight()")
+        let stage = try make(Self.turns + "ZStack(alignment: .topLeading) { ZStack { Rect().fill(\"#ff0000\").cornerRadius(50).fillWidth().fillHeight().id(\"box\") }.frame(width: 100, height: on ? 20 : 60) }.fillWidth().fillHeight()")
         stage.draw(0)
-        XCTAssertEqual(try stage.run("turn", 1).look.radii.tl, 30, accuracy: 1e-6)
+        XCTAssertEqual(try stage.paint(1, turning: true).look.radii.tl, 30, accuracy: 1e-6)
         let half = try stage.paint(1.5).look
         XCTAssertEqual(half.radii.tl, 30 - 20 * eased(0.5), accuracy: 1e-6)
         XCTAssertEqual(half.frame.height, 60 - 40 * eased(0.5), accuracy: 1e-6)
     }
 
+    private func requests(_ stage: Screen, _ draw: () throws -> Void) rethrows -> [String: CGSize] {
+        var asked: [String: CGSize] = [:]
+        stage.painter.images.host = { name, size in asked[name] = size; return HostPicture(id: 0) }
+        try draw()
+        return asked
+    }
+
     func testAPictureIsAskedForInItsLastSizeWhileItsViewResizes() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         ZStack(alignment: .topLeading) {
             Image("image").padding(h: 6, v: 2).frame(width: on ? 160 : 40, height: 40).id("box")
             Media("media").padding(4).frame(width: 60, height: on ? 30 : 90)
         }.fillWidth().fillHeight()
         """)
-        var asked: [String: CGSize] = [:]
-        stage.painter.images.host = { name, size in
-            asked[name] = size
-            return HostPicture(id: 0)
-        }
-        func sizes(_ draw: () throws -> Void) rethrows -> [String: CGSize] {
-            asked = [:]
-            try draw()
-            return asked
-        }
         for _ in 0..<2 {
-            let start = stage.painter.time + 1, before = sizes { stage.draw(start) }
+            let start = stage.painter.time + 1, before = requests(stage) { stage.draw(start) }
             XCTAssertEqual(before.count, 2)
-            let during = try [sizes { try stage.run("turn", start + 1) }] + [0.25, 0.5, 0.9].map { step in try sizes { try stage.paint(start + 1 + step) } }
+            let during = try [requests(stage) { try stage.paint(start + 1, turning: true) }] + [0.25, 0.5, 0.9].map { step in try requests(stage) { try stage.paint(start + 1 + step) } }
             let width = try stage.paint(start + 1.95).look.frame.width
             XCTAssertTrue(width > 28 && width < 148)
-            let last = sizes { stage.draw(start + 3) }
+            let last = requests(stage) { stage.draw(start + 3) }
             XCTAssertNotEqual(before["image"], last["image"])
             XCTAssertNotEqual(before["media"], last["media"])
             for step in during { XCTAssertEqual(step, last) }
@@ -1115,122 +1132,112 @@ final class AnimationTests: XCTestCase {
     }
 
     func testAPictureIsNotAskedForInASizeThatWillNotBeSeen() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         ZStack(alignment: .topLeading) {
             Image("leaves").padding(h: 6, v: 2).frame(width: on ? 80 : 40, height: 40).cornerRadius(on ? 8 : 2).margin(leading: on ? 400 : 0)
             Media("scrolls").frame(width: on ? 90 : 60, height: 30).offset(y: on ? -300 : 20)
             Image("stays").frame(width: on ? 80 : 40, height: 40).margin(leading: on ? 230 : 0)
         }.fillWidth().fillHeight()
         """)
-        var asked: [String: CGFloat] = [:]
-        stage.painter.images.host = { name, size in
-            asked[name] = size.width
-            return HostPicture(id: 0)
-        }
-        func widths(_ draw: () throws -> Void) rethrows -> [String: CGFloat] {
-            asked = [:]
-            try draw()
-            return asked
-        }
+        func widths(_ draw: () -> Void) -> [String: CGFloat] { requests(stage, draw).mapValues(\.width) }
         let small: [String: CGFloat] = ["leaves": 28, "scrolls": 60, "stays": 40]
         XCTAssertEqual(widths { stage.draw(0) }, small)
-        XCTAssertTrue(stage.session.runtime.handle("turn", []))
+        XCTAssertTrue(stage.send("turn"))
         for time in [1, 1.05, 1.1] { XCTAssertEqual(widths { stage.draw(time) }, ["leaves": 28, "scrolls": 60, "stays": 80]) }
         XCTAssertEqual(widths { stage.draw(3) }, ["stays": 80])
-        stage.size.width = 500
-        XCTAssertEqual(widths { stage.draw(4) }, ["leaves": 68, "stays": 80])
-        stage.size.width = 200
-        XCTAssertTrue(stage.session.runtime.handle("turn", []))
-        stage.draw(5)
+        XCTAssertEqual(widths { stage.draw(4, in: CGSize(width: 500, height: 200)) }, ["leaves": 68, "stays": 80])
+        XCTAssertTrue(stage.send("turn"))
+        stage.draw(5, in: CGSize(width: 200, height: 200))
         for time in [5.9, 7] { XCTAssertEqual(widths { stage.draw(time) }, small) }
     }
 
     func testAViewWithAMaskIsDrawnWhileAnUpdateMovesAnother() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         ZStack(alignment: .topLeading) {
             Image("masked").frame(width: 20, height: 20).keyframes(maskWidth: [10, 10], duration: 10, curve: "linear").id("masked")
             Image("moved").frame(width: 20, height: 20).margin(leading: on ? 100 : 0).id("box")
         }.fillWidth().fillHeight()
         """), draw = pictures(stage)
         _ = draw(0, [:])
-        try stage.run("turn", 1)
+        XCTAssertTrue(stage.send("turn"))
+        stage.draw(1)
         let drawn = draw(1.5, [:])
         XCTAssertEqual(drawn["masked"], CGRect(x: 0, y: 0, width: 20, height: 20))
         XCTAssertEqual(try XCTUnwrap(drawn["moved"]).minX, 100 * eased(0.5), accuracy: 1e-6)
-        XCTAssertEqual(stage.painter.shown(try XCTUnwrap(stage.find("masked"))).look.revealMask?.rect.width, 10)
+        XCTAssertEqual(try stage.look("masked").maskWidth, 10)
     }
 
     func testOnlyAnAnimatedUpdateRecordsTheOldLooks() throws {
-        let stage = try Stage(Self.turns + "on jump() { on = !on }\non idle() { withAnimation(1) { on = on } }\nZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).id(\"box\") }.fillWidth().fillHeight()")
+        let stage = try make(Self.turns + "on jump() { on = !on }\non idle() { withAnimation(1) { on = on } }\nZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).id(\"box\") }.fillWidth().fillHeight()")
         stage.draw(0)
-        let box = try XCTUnwrap(stage.find("box"))
-        XCTAssertTrue(stage.session.runtime.handle("jump", []))
-        XCTAssertFalse(stage.painter.animations.covers(box))
+        XCTAssertNotNil(stage.element(withId: "box"))
+        XCTAssertTrue(stage.send("jump"))
+        XCTAssertFalse(try stage.look("box").covers)
         XCTAssertNil(stage.draw(1))
-        XCTAssertTrue(stage.session.runtime.handle("idle", []))
+        XCTAssertTrue(stage.send("idle"))
         XCTAssertNil(stage.draw(2))
-        XCTAssertFalse(stage.painter.animations.covers(box))
-        XCTAssertEqual(try stage.paint(2).look.turn.x, 100)
-        XCTAssertNotNil(try stage.run("turn", 3).wake)
+        XCTAssertFalse(try stage.look("box").covers)
+        XCTAssertEqual(try stage.paint(2).look.x, 100)
+        XCTAssertNotNil(try stage.paint(3, turning: true).wake)
     }
 
     func testTheAnimationOfAViewWinsOverTheUpdate() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).animation(duration: 2, curve: "linear").id("box")
             Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).fill(on ? "#0000ff" : "#ff0000").colorAnimation(duration: 2, curve: "linear").id("color")
         }.fillWidth().fillHeight()
         """)
         stage.draw(0)
-        try stage.run("turn", 1)
-        XCTAssertEqual(try stage.paint(1.5).look.turn.x, 25, accuracy: 1e-6)
-        let color = stage.painter.shown(try XCTUnwrap(stage.find("color"))).look
-        XCTAssertEqual(color.turn.x, 100 * eased(0.5), accuracy: 1e-6)
-        XCTAssertEqual(color.fill.ink, Ink(0.75, 0, 0.25))
+        try stage.paint(1, turning: true)
+        XCTAssertEqual(try stage.paint(1.5).look.x, 25, accuracy: 1e-6)
+        let color = try stage.look("color")
+        XCTAssertEqual(color.x, 100 * eased(0.5), accuracy: 1e-6)
+        XCTAssertEqual(color.fill, Ink(0.75, 0, 0.25))
     }
 
     func testAnUpdateDuringAnotherOneGoesOnFromWhatIsShown() throws {
         for color in ["", ".colorAnimation(duration: 1)"] {
-            let stage = try Stage(Self.turns + "state x = 0\nZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : x).opacity(x == 0 ? 1 : 0.5)\(color).id(\"box\") }.fillWidth().fillHeight()")
+            let stage = try make(Self.turns + "state x = 0\nZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : x).opacity(x == 0 ? 1 : 0.5)\(color).id(\"box\") }.fillWidth().fillHeight()")
             stage.draw(0)
-            try stage.run("turn", 1)
+            try stage.paint(1, turning: true)
             let shown = 100 * eased(0.5)
-            XCTAssertEqual(try stage.run("turn", 1.5).look.turn.x, shown, accuracy: 1e-6)
+            XCTAssertEqual(try stage.paint(1.5, turning: true).look.x, shown, accuracy: 1e-6)
             let redirected = try stage.paint(2, ["x": .int(40)])
-            XCTAssertEqual(redirected.look.turn.x, shown + (40 - shown) * eased(0.5), accuracy: 1e-6)
+            XCTAssertEqual(redirected.look.x, shown + (40 - shown) * eased(0.5), accuracy: 1e-6)
             XCTAssertEqual(redirected.look.opacity, 0.5)
             XCTAssertNotNil(redirected.wake)
             let last = try stage.paint(2.5)
-            XCTAssertEqual(last.look.turn.x, 40)
+            XCTAssertEqual(last.look.x, 40)
             XCTAssertNil(last.wake)
-            XCTAssertEqual(try stage.paint(3, ["x": .int(60)]).look.turn.x, 60)
+            XCTAssertEqual(try stage.paint(3, ["x": .int(60)]).look.x, 60)
         }
     }
 
     func testUpdatesBetweenTwoFramesShareTheLongerAnimation() throws {
-        let stage = try Stage(Self.turns + "state wide = false\non widen() { withAnimation(0.5) { wide = true } }\nZStack(alignment: .topLeading) { Rect().frame(width: wide ? 80 : 40, height: 40).offset(x: on ? 100 : 0).id(\"box\") }.fillWidth().fillHeight()")
+        let stage = try make(Self.turns + "state wide = false\non widen() { withAnimation(0.5) { wide = true } }\nZStack(alignment: .topLeading) { Rect().frame(width: wide ? 80 : 40, height: 40).offset(x: on ? 100 : 0).id(\"box\") }.fillWidth().fillHeight()")
         stage.draw(0)
         for action in ["turn", "widen"] {
-            XCTAssertTrue(stage.session.runtime.handle(action, []))
+            XCTAssertTrue(stage.send(action))
             _ = stage.session.layout(in: stage.size)
         }
-        XCTAssertEqual(try stage.paint(1).look.turn.x, 0)
+        XCTAssertEqual(try stage.paint(1).look.x, 0)
         let look = try stage.paint(1.5).look
-        XCTAssertEqual(look.turn.x, 100 * eased(0.5), accuracy: 1e-6)
-        XCTAssertEqual(look.turn.x / 100, (look.frame.width - 40) / 40, accuracy: 1e-6)
+        XCTAssertEqual(look.x, 100 * eased(0.5), accuracy: 1e-6)
+        XCTAssertEqual(look.x / 100, (look.frame.width - 40) / 40, accuracy: 1e-6)
     }
 
     func testTheHostCanGiveTheUpdateASpring() throws {
-        let stage = try box(".offset(x: on ? 100 : 0)")
+        let stage = try make(Self.turns + #"ZStack { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).id("box") }.fillWidth().fillHeight()"#)
         stage.draw(0)
         stage.session.runtime.animateNextFlush(1, curve: .spring(response: 0.4, bounce: 0.4))
         try stage.paint(1, ["on": .bool(true)])
-        let highest = try (0..<120).map { try stage.paint(1 + Double($0) / 120).look.turn.x }.max()
+        let highest = try (0..<120).map { try stage.paint(1 + Double($0) / 120).look.x }.max()
         XCTAssertGreaterThan(try XCTUnwrap(highest), 101)
     }
 
     func testNewViewsAppearInPlaceDuringAnAnimatedUpdate() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         ZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) {
             if on { Rect().frame(width: 40, height: 20).id("new") }
             Rect().frame(width: 40, height: 20).offset(x: on ? 50 : 0).hidden(!on).id("shown")
@@ -1238,60 +1245,59 @@ final class AnimationTests: XCTestCase {
         } }.fillWidth().fillHeight()
         """)
         stage.draw(0)
-        let first = try stage.run("turn", 1)
+        let first = try stage.paint(1, turning: true)
         XCTAssertEqual(first.look.frame.minY, 0)
-        for id in ["new", "shown"] { XCTAssertFalse(stage.painter.animations.covers(try XCTUnwrap(stage.find(id))), id) }
+        for id in ["new", "shown"] { XCTAssertFalse(try stage.look(id).covers, id) }
         XCTAssertEqual(try stage.paint(2).look.frame.minY, 40)
     }
 
     func testAnAnimatedUpdateBeforeTheFirstFrameStartsInPlace() throws {
-        let stage = try Stage(Self.turns + "ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).id(\"box\") }.fillWidth().fillHeight()")
+        let stage = try make(Self.turns + "ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).id(\"box\") }.fillWidth().fillHeight()")
         _ = stage.session.layout(in: stage.size)
-        let first = try stage.run("turn", 1)
-        XCTAssertEqual(first.look.turn.x, 100)
+        let first = try stage.paint(1, turning: true)
+        XCTAssertEqual(first.look.x, 100)
         XCTAssertNil(first.wake)
     }
 
     func testResizingTheWindowLandsAnAnimatedUpdate() throws {
-        let stage = try Stage(Self.turns + "ZStack(alignment: .leading) { Rect().fill(\"#ff0000\").frame(width: on ? \"100%\" : \"50%\", height: 20).id(\"box\") }.fillWidth().fillHeight()")
+        let stage = try make(Self.turns + "ZStack(alignment: .leading) { Rect().fill(\"#ff0000\").frame(width: on ? \"100%\" : \"50%\", height: 20).id(\"box\") }.fillWidth().fillHeight()")
         stage.draw(0)
-        try stage.run("turn", 1)
-        stage.size.width = 300
-        let resized = try stage.paint(1.5)
-        XCTAssertEqual(resized.look.frame.width, 300)
-        XCTAssertNil(resized.wake)
-        stage.size.width = 200
-        let both = try stage.run("turn", 2)
-        XCTAssertEqual(both.look.frame.width, 100)
-        XCTAssertNil(both.wake)
+        try stage.paint(1, turning: true)
+        XCTAssertNil(stage.draw(1.5, in: CGSize(width: 300, height: 200)))
+        XCTAssertEqual(try stage.look("box").frame.width, 300)
+        XCTAssertTrue(stage.send("turn"))
+        XCTAssertNil(stage.draw(2, in: CGSize(width: 200, height: 200)))
+        XCTAssertEqual(try stage.look("box").frame.width, 100)
     }
 
     func testRowsMadeByScrollingDoNotJoinAnAnimatedUpdate() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         ScrollView { List(spacing: 0) { for row in range(400) key row {
-            ZStack(alignment: .leading) { Rect().fill("#ff0000").frame(width: 20, height: 20).offset(x: on ? 30 : 0) }.frame(height: 20).fillWidth().opacity(row % 3 == 0 ? 0.5 : 1).id("\\(row)")
-        } } }.fillWidth().fillHeight().id("scroll")
+            ZStack(alignment: .leading) { Rect().fill("#ff0000").frame(width: 20, height: 20).offset(x: on ? 30 : 0).id("inner-\\(row)") }.frame(height: 20).fillWidth().opacity(row % 3 == 0 ? 0.5 : 1).id("\\(row)")
+        } } }.fillWidth().fillHeight().scrollIndicators(false).id("scroll")
         """)
         stage.draw(0)
-        XCTAssertTrue(stage.session.runtime.handle("turn", []))
+        XCTAssertTrue(stage.send("turn"))
         XCTAssertNotNil(stage.draw(1))
-        let scroll = try XCTUnwrap(stage.find("scroll"))
+        let scroll = try XCTUnwrap(stage.element(withId: "scroll"))
         for frame in 1...10 {
-            scroll.scrollOffset.y = CGFloat(frame) * 410
+            stage.scroll(scroll, to: CGFloat(frame) * 410)
             stage.draw(1 + Double(frame) / 60)
-            let row = try XCTUnwrap(stage.find("\(frame * 21)"))
-            XCTAssertFalse(stage.painter.animations.moves(row), "\(frame)")
-            XCTAssertFalse(stage.painter.animations.moves(try XCTUnwrap(row.children.first)), "\(frame)")
+            let row = "\(frame * 21)"
+            XCTAssertFalse(try stage.look(row).moves, "\(frame)")
+            XCTAssertFalse(try stage.look("inner-" + row).moves, "\(frame)")
         }
         XCTAssertNil(stage.draw(1.5))
     }
 
     func testAnAnimatedUpdateFollowsTheClockOfItsContainerAndReducedMotion() throws {
-        let stage = try Stage(Self.turns + "ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).id(\"box\") }.fillWidth().fillHeight().speed(0.5)")
-        stage.painter.reducesMotion = true
+        let stage = try make(Self.turns + "ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: on ? 100 : 0).id(\"box\") }.fillWidth().fillHeight().speed(0.5)")
+        let previous = LoomStandardLibrary.reduceMotionOverride
+        defer { LoomStandardLibrary.reduceMotionOverride = previous }
+        LoomStandardLibrary.reduceMotionOverride = true
         stage.draw(0)
-        try stage.run("turn", 1)
-        XCTAssertEqual(try stage.paint(2).look.turn.x, 100 * eased(0.5), accuracy: 1e-6)
+        try stage.paint(1, turning: true)
+        XCTAssertEqual(try stage.paint(2).look.x, 100 * eased(0.5), accuracy: 1e-6)
         XCTAssertNil(try stage.paint(3).wake)
     }
 
@@ -1314,32 +1320,33 @@ final class AnimationTests: XCTestCase {
     }
 
     func testAMovingViewShowsANewThemePressHoverSizeAndStyle() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         state low = false
         ZStack(alignment: .topLeading) {
-            Rect().fill("card").hoverColor("#0000ff").pressColor("#00ff00").frame(width: 40, height: low ? 20 : 40).cornerRadius(999).opacity(low ? 0.5 : 1).margin(leading: on ? 100 : 0).id("box")
+            Rect().fill("card").hoverColor("#0000ff").pressColor("#00ff00").frame(width: 40, height: low ? 20 : 40).cornerRadius(999).opacity(low ? 0.5 : 1).margin(leading: on ? 100 : 0).onTap { }.id("box")
         }.fillWidth().fillHeight()
         """)
-        let night = try Palette(file: nil, name: "Night"), box = try XCTUnwrap(stage.find("box")), painter = stage.painter
-        let day = painter.palette.colors["card"]
-        func look(_ time: Double, _ changes: [String: Value] = [:]) throws -> Shown {
+        let night = try Palette(file: nil, name: "Night"), day = stage.painter.palette.colors["card"]
+        func look(_ time: Double, _ changes: [String: Value] = [:]) throws -> RustHostedPage.Presentation {
             try stage.paint(time, changes)
             let look = try stage.paint(time + 0.01).look
             XCTAssertEqual(look.frame.minX, 100 * eased(time - 0.99), accuracy: 1e-6)
             return look
         }
         stage.draw(0)
-        try stage.run("turn", 1)
-        XCTAssertEqual(try look(1.1).fill.ink, day)
-        painter.type.palette = night
-        XCTAssertEqual(try look(1.2).fill.ink, night.colors["card"])
-        painter.hoverColored = box
-        XCTAssertEqual(try look(1.3).fill.ink, Ink(0, 0, 1))
-        painter.pressed = box
-        XCTAssertEqual(try look(1.4).fill.ink, Ink(0, 1, 0))
-        (painter.pressed, painter.hoverColored) = (nil, nil)
+        try stage.paint(1, turning: true)
+        XCTAssertEqual(try look(1.1).fill, day)
+        stage.wear(night)
+        XCTAssertEqual(try look(1.2).fill, night.colors["card"])
+        let box = try XCTUnwrap(stage.element(withId: "box")), point = CGPoint(x: box.frame.midX, y: box.frame.midY)
+        stage.move(point, held: false)
+        XCTAssertEqual(try look(1.3).fill, Ink(0, 0, 1))
+        stage.down(point, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(try look(1.4).fill, Ink(0, 1, 0))
+        stage.up(point, button: 0, clicks: 1, modifiers: 0)
+        stage.move(CGPoint(x: box.frame.maxX + 1, y: point.y), held: false)
         let round = try look(1.5)
-        XCTAssertEqual(round.fill.ink, night.colors["card"])
+        XCTAssertEqual(round.fill, night.colors["card"])
         XCTAssertEqual(round.radii, Radii(20))
         XCTAssertEqual(round.opacity, 1)
         let low = try look(1.6, ["low": .bool(true)])
@@ -1350,15 +1357,15 @@ final class AnimationTests: XCTestCase {
     }
 
     func testAColorStartsFromTheThemeThatCameWhileTheViewRested() throws {
-        let stage = try Stage(Self.turns + """
+        let stage = try make(Self.turns + """
         Rect().fill(on ? "#ff0000" : "card").frame(width: 40, height: 40).animation(duration: 1, curve: "linear").id("box")
         """)
         let night = try Palette(file: nil, name: "Night")
         stage.draw(0)
-        stage.painter.type.palette = night
+        stage.wear(night)
         stage.draw(1)
-        try stage.run("turn", 2)
-        XCTAssertEqual(try stage.paint(2.5).look.fill.ink, try XCTUnwrap(night.colors["card"]).mixed(Ink(1, 0, 0), 0.5))
+        try stage.paint(2, turning: true)
+        XCTAssertEqual(try stage.paint(2.5).look.fill, try XCTUnwrap(night.colors["card"]).mixed(Ink(1, 0, 0), 0.5))
     }
 
     func testAKeptLookIsTheOneOfThatFrameInEveryKindOfMotion() throws {
@@ -1490,14 +1497,14 @@ final class AnimationTests: XCTestCase {
             "ZStack { ZStack { HStack(spacing: 0) { Rect().frame(width: wide ? 60 : 10, height: 10); Rect().frame(width: 20, height: 10).id(\"\(id)\"); Rect().frame(width: 20, height: 10).id(\"\(id)2\") } } }\(hidden ? ".hidden(gone)" : "")"
         }
         for hidden in [[false, true, false, true], [true, false, true, false], [true, true, false, false]] {
-            let stage = try Stage("state wide = false\nstate gone = false\non back() { withAnimation(1) { wide = true; gone = false } }\nVStack(spacing: 0, alignment: .leading) { \(hidden.enumerated().map { row("box\($0.offset)", $0.element) }.joined(separator: "\n")) }.fillWidth().fillHeight()")
+            let stage = try make("state wide = false\nstate gone = false\non back() { withAnimation(1) { wide = true; gone = false } }\nVStack(spacing: 0, alignment: .leading) { \(hidden.enumerated().map { row("box\($0.offset)", $0.element) }.joined(separator: "\n")) }.fillWidth().fillHeight()")
             stage.draw(0)
             stage.draw(1, ["gone": true])
-            XCTAssertTrue(stage.session.runtime.handle("back", []))
+            XCTAssertTrue(stage.send("back"))
             stage.draw(2)
             for (index, hidden) in hidden.enumerated() {
                 for (id, last, next) in [("box\(index)", 10.0, 60.0), ("box\(index)2", 30, 80)] {
-                    let left = stage.painter.shown(try XCTUnwrap(stage.find(id))).look.frame.minX
+                    let left = try stage.look(id).frame.minX
                     XCTAssertEqual(left, hidden ? next : last, id)
                 }
             }
@@ -1505,7 +1512,7 @@ final class AnimationTests: XCTestCase {
     }
 
     func testMaskAndRevealKeyframesRunWhileTheirViewMoves() throws {
-        let stage = try Stage(Self.turns + #"""
+        let stage = try make(Self.turns + #"""
         ZStack(alignment: .topLeading) {
             Rect().fill("#ff0000").frame(width: 40, height: 40).margin(leading: on ? 100 : 0).mask(path: "M0 20 H40", stroke: 4)
                 .keyframes(strokeEnd: [0, 1], path: ["M0 0 H40", "M0 40 H40"], duration: 4, curve: "linear").id("box")
@@ -1513,22 +1520,22 @@ final class AnimationTests: XCTestCase {
         }.fillWidth().fillHeight()
         """#)
         stage.draw(0)
-        try stage.run("turn", 1)
-        let text = try XCTUnwrap(stage.find("text"))
+        try stage.paint(1, turning: true)
+        XCTAssertNotNil(stage.element(withId: "text"))
         for time in [1.25, 1.5, 1.75, 2.5, 3] {
-            let look = try stage.paint(time).look, mask = try XCTUnwrap(look.pathMask), shown = stage.painter.shown(text).look
+            let look = try stage.paint(time).look, mask = try XCTUnwrap(look.mask), shown = try stage.look("text")
             XCTAssertEqual(look.frame.minX, 100 * eased(min(1, time - 1)), accuracy: 1e-6)
             XCTAssertEqual(shown.frame.minX, look.frame.minX)
-            XCTAssertEqual(mask.trim.end, time / 4, accuracy: 1e-9)
-            XCTAssertEqual(Double(try XCTUnwrap(mask.path?.content.points[1])), 10 * time, accuracy: 1e-4)
-            XCTAssertEqual(try XCTUnwrap(shown.reveal).progress, time / 4, accuracy: 1e-9)
+            XCTAssertEqual(try XCTUnwrap(look.maskEnd), time / 4, accuracy: 1e-9)
+            XCTAssertEqual(mask[1], 10 * time, accuracy: 1e-4)
+            XCTAssertEqual(try XCTUnwrap(shown.reveal), time / 4, accuracy: 1e-9)
         }
-        try stage.run("turn", 3.5)
-        XCTAssertNotNil(try stage.paint(3.75).look.pathMask)
+        try stage.paint(3.5, turning: true)
+        XCTAssertNotNil(try stage.paint(3.75).look.mask)
         let ended = try stage.paint(4.25).look
         XCTAssertEqual(ended.frame.minX, 100 * (1 - eased(0.75)), accuracy: 1e-6)
-        XCTAssertNil(ended.pathMask)
-        XCTAssertEqual(stage.painter.shown(text).look.reveal?.count(of: 11), 11)
+        XCTAssertNil(ended.mask)
+        XCTAssertEqual(try stage.look("text", letters: 11).letters, 11)
     }
 
     func testKeyframesStartAnewAfterReducedMotion() throws {
@@ -1565,7 +1572,7 @@ final class AnimationTests: XCTestCase {
     }
 
     func testClicksAndScreenReadersUseTheFinalPlaceAtOnce() throws {
-        let screen = try Screen(document: LoomCompiler.compile(Self.turns + "ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).margin(leading: on ? 100 : 0).accessibilityLabel(\"box\").onTap { withAnimation(1) { on = !on } } }.fillWidth().fillHeight()"), title: "", size: CGSize(width: 200, height: 100), state: [:])
+        let screen = try Screen(document: LoomCompiler.compile(Self.turns + "ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).margin(leading: on ? 100 : 0).id(\"box\").accessibilityLabel(\"box\").onTap { withAnimation(1) { on = !on } } }.fillWidth().fillHeight()"), title: "", size: CGSize(width: 200, height: 100), state: [:])
         let box = { screen.accessNodes().first { $0.label == "box" }?.frame.minX }
         func click(_ x: CGFloat, _ time: Double) {
             screen.click(CGPoint(x: x, y: 20))
@@ -1575,7 +1582,7 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(box(), 0)
         click(20, 1)
         XCTAssertEqual(box(), 100)
-        XCTAssertTrue(screen.painter.animations.moves(try XCTUnwrap(screen.runtime.root.children.first)))
+        XCTAssertTrue(try screen.look("box").moves)
         click(20, 1.1)
         XCTAssertEqual(box(), 100)
         click(120, 1.2)
@@ -1593,13 +1600,11 @@ final class AnimationTests: XCTestCase {
     Rect().frame(width: 20, height: 20).margin(leading: shift).id("box") }.fillWidth().fillHeight()
     """
 
-    private func listStage(_ seconds: Double? = 1, _ source: String = AnimationTests.list) throws -> Stage {
-        let stage = try Stage((seconds.map { "meta structuralAnimation = \($0)\n" } ?? "") + source)
+    private func listStage(_ seconds: Double? = 1, _ source: String = AnimationTests.list) throws -> Screen {
+        let stage = try make((seconds.map { "meta structuralAnimation = \($0)\n" } ?? "") + source)
         XCTAssertNil(stage.draw(0))
         return stage
     }
-
-    private func top(_ id: String, _ stage: Stage) throws -> CGFloat { stage.painter.shown(try XCTUnwrap(stage.find(id), id)).look.frame.minY }
 
     private func numbers(_ values: [Int]) -> Value { .list(values.map { .int($0) }) }
 
@@ -1608,14 +1613,14 @@ final class AnimationTests: XCTestCase {
         for (change, from, to) in [(["items": numbers([1, 9, 2, 3])], 20.0, 40.0), (["items": numbers([2, 3])], 20, 0), (["tall": .bool(true)], 20, 50)] as [([String: Value], Double, Double)] {
             let stage = try listStage()
             XCTAssertNotNil(stage.draw(1, change))
-            XCTAssertEqual(try top("2", stage), from)
-            XCTAssertEqual(try XCTUnwrap(stage.find("2")).frame.minY, to)
+            XCTAssertEqual(try stage.look("2").frame.minY, from)
+            XCTAssertEqual(try XCTUnwrap(stage.element(withId: "2")).frame.minY, to)
             XCTAssertNotNil(stage.draw(1.5))
-            XCTAssertEqual(try top("2", stage), from + (to - from) * half, accuracy: 1e-6)
+            XCTAssertEqual(try stage.look("2").frame.minY, from + (to - from) * half, accuracy: 1e-6)
             XCTAssertNil(stage.draw(2))
-            XCTAssertEqual(try top("2", stage), to)
+            XCTAssertEqual(try stage.look("2").frame.minY, to)
             XCTAssertNil(stage.draw(3))
-            XCTAssertFalse(stage.painter.animations.covers(try XCTUnwrap(stage.find("2"))))
+            XCTAssertFalse(try stage.look("2").covers)
         }
     }
 
@@ -1623,20 +1628,20 @@ final class AnimationTests: XCTestCase {
         let stage = try listStage()
         stage.draw(1, ["tall": .bool(true)])
         stage.draw(1.5)
-        let row = stage.painter.shown(try XCTUnwrap(stage.find("1"))).look.frame
+        let row = try stage.look("1").frame
         XCTAssertEqual(row.minY, 0, accuracy: 1e-6)
         XCTAssertEqual(row.height, 20 + 30 * eased(0.5), accuracy: 1e-6)
-        XCTAssertEqual(row.maxY, try top("2", stage), accuracy: 1e-6)
+        XCTAssertEqual(row.maxY, try stage.look("2").frame.minY, accuracy: 1e-6)
     }
 
     func testAStructuralUpdateAnimatesOnlyPlaceAndSize() throws {
         let stage = try listStage()
         stage.draw(1, ["items": numbers([9, 1, 2, 3]), "tint": .string("#0000ff")])
         stage.draw(1.5)
-        let row = stage.painter.shown(try XCTUnwrap(stage.find("1"))).look
+        let row = try stage.look("1")
         XCTAssertEqual(row.frame.minY, 20 * eased(0.5), accuracy: 1e-6)
         XCTAssertEqual(row.opacity, 0.5)
-        XCTAssertEqual(row.fill.ink, Ink(0, 0, 1))
+        XCTAssertEqual(row.fill, Ink(0, 0, 1))
     }
 
     func testOtherUpdatesApplyAtOnceInAStructuralDocument() throws {
@@ -1644,7 +1649,7 @@ final class AnimationTests: XCTestCase {
         for (time, change) in [(1.0, ["tint": .string("#0000ff")]), (2, ["shift": .int(50)])] as [(Double, [String: Value])] {
             XCTAssertNil(stage.draw(time, change))
         }
-        XCTAssertEqual(stage.painter.shown(try XCTUnwrap(stage.find("box"))).look.frame.minX, 50)
+        XCTAssertEqual(try stage.look("box").frame.minX, 50)
         XCTAssertNotNil(stage.draw(3, ["tall": .bool(true)]))
         XCTAssertNil(stage.draw(5, ["shift": .int(0)]))
     }
@@ -1653,21 +1658,21 @@ final class AnimationTests: XCTestCase {
         for seconds in [nil, 0] as [Double?] {
             let stage = try listStage(seconds)
             XCTAssertNil(stage.draw(1, ["items": numbers([9, 1, 2, 3])]))
-            XCTAssertEqual(try top("1", stage), 20)
+            XCTAssertEqual(try stage.look("1").frame.minY, 20)
         }
         let host = try listStage(nil)
         host.session.structuralAnimation = 1
         XCTAssertNotNil(host.draw(1, ["items": numbers([9, 1, 2, 3])]))
-        XCTAssertEqual(try top("1", host), 0)
+        XCTAssertEqual(try host.look("1").frame.minY, 0)
     }
 
     func testChildrenOfAStackMakeRoom() throws {
         let stage = try listStage(1, "state on = false\nstate gone = true\nZStack(alignment: .topLeading) { VStack(spacing: 0) { if on { Rect().frame(width: 40, height: 20).id(\"new\") }; Rect().frame(width: 40, height: 20).hidden(gone).id(\"back\"); Rect().frame(width: 40, height: 20).id(\"box\") } }.fillWidth().fillHeight()")
         stage.draw(1, ["on": .bool(true)])
-        XCTAssertEqual(try top("box", stage), 0)
-        XCTAssertEqual(try top("new", stage), 0)
+        XCTAssertEqual(try stage.look("box").frame.minY, 0)
+        XCTAssertEqual(try stage.look("new").frame.minY, 0)
         stage.draw(1.5)
-        XCTAssertEqual(try top("box", stage), 20 * eased(0.5), accuracy: 1e-6)
+        XCTAssertEqual(try stage.look("box").frame.minY, 20 * eased(0.5), accuracy: 1e-6)
     }
 
     func testAStructuralUpdateDoesNotAnimateBordersAndShadows() throws {
@@ -1685,13 +1690,14 @@ final class AnimationTests: XCTestCase {
         let updates: [(String, Double, Double, CGFloat, Float)] = [("on", 1, 20, 12, 0.75), ("more", 1.5, 40, 20, 1)]
         for (name, time, to, radius, opacity) in updates {
             XCTAssertNotNil(stage.draw(time, [name: .bool(true)]))
-            let look = try stage.paint(time + 0.25).look, line = stage.painter.shown(try XCTUnwrap(stage.find("line"))).look
+            stage.draw(time + 0.25)
+            let look = try stage.look("box"), line = try stage.look("line")
             XCTAssertEqual(Double(look.frame.minY), from + (to - from) * eased(0.25), accuracy: 1e-6)
-            XCTAssertNil(look.sides)
-            XCTAssertEqual(look.shadow?.radius, radius)
-            XCTAssertEqual(look.shadow?.opacity, opacity)
-            XCTAssertNil(line.pathFrame)
-            XCTAssertNil(line.pathStroke)
+            XCTAssertNil(look.side)
+            XCTAssertEqual(look.radius, radius)
+            XCTAssertEqual(look.shadow, opacity)
+            XCTAssertNil(line.path)
+            XCTAssertNil(line.trim)
             from = to * eased(0.5)
         }
     }
@@ -1701,8 +1707,8 @@ final class AnimationTests: XCTestCase {
         stage.draw(1, ["gone": .bool(true)])
         XCTAssertNil(stage.draw(3))
         stage.draw(4, ["gone": .bool(false), "on": .bool(true)])
-        XCTAssertEqual(try top("back", stage), 20)
-        XCTAssertEqual(try top("box", stage), 0)
+        XCTAssertEqual(try stage.look("back").frame.minY, 20)
+        XCTAssertEqual(try stage.look("box").frame.minY, 0)
     }
 
     func testAReturningComponentStartsInPlaceAndMovesInTheNextUpdate() throws {
@@ -1712,12 +1718,12 @@ final class AnimationTests: XCTestCase {
             stage.draw(1, ["gone": .bool(true)])
             XCTAssertNil(stage.draw(3), body)
             stage.draw(4, ["gone": .bool(false), "on": .bool(true)])
-            XCTAssertEqual(try top("back", stage), 20, body)
+            XCTAssertEqual(try stage.look("back").frame.minY, 20, body)
             XCTAssertNil(stage.draw(6), body)
             stage.draw(7, ["on": .bool(false)])
-            XCTAssertEqual(try top("back", stage), 20, body)
+            XCTAssertEqual(try stage.look("back").frame.minY, 20, body)
             XCTAssertNil(stage.draw(9), body)
-            XCTAssertEqual(try top("back", stage), 0, body)
+            XCTAssertEqual(try stage.look("back").frame.minY, 0, body)
         }
     }
 
@@ -1726,24 +1732,24 @@ final class AnimationTests: XCTestCase {
         stage.draw(1, ["items": numbers([9, 1, 2, 3])])
         stage.draw(1.5, ["items": numbers([1, 2, 3]), "tint": .string("#0000ff")])
         let shown = 20 * eased(0.5)
-        XCTAssertEqual(try top("1", stage), shown, accuracy: 1e-6)
-        XCTAssertEqual(stage.painter.shown(try XCTUnwrap(stage.find("1"))).look.opacity, 0.5)
+        XCTAssertEqual(try stage.look("1").frame.minY, shown, accuracy: 1e-6)
+        XCTAssertEqual(try stage.look("1").opacity, 0.5)
         stage.draw(2)
-        XCTAssertEqual(try top("1", stage), shown * (1 - eased(0.5)), accuracy: 1e-6)
+        XCTAssertEqual(try stage.look("1").frame.minY, shown * (1 - eased(0.5)), accuracy: 1e-6)
         XCTAssertNil(stage.draw(2.5))
-        XCTAssertEqual(try top("1", stage), 0)
+        XCTAssertEqual(try stage.look("1").frame.minY, 0)
     }
 
     func testTheAnimationOfARowAndWithAnimationWinOverTheStructuralOne() throws {
         let own = try listStage(1, "state items = [1, 2]\nZStack(alignment: .topLeading) { List(spacing: 0) { for item in items key item { Rect().frame(height: 20).fillWidth().animation(duration: 2, curve: \"linear\").id(\"\\(item)\") } } }.fillWidth().fillHeight()")
         own.draw(1, ["items": numbers([9, 1, 2])])
         own.draw(1.5)
-        XCTAssertEqual(try top("1", own), 5, accuracy: 1e-6)
+        XCTAssertEqual(try own.look("1").frame.minY, 5, accuracy: 1e-6)
         let asked = try listStage()
         asked.session.runtime.animateNextFlush(2)
         asked.draw(1, ["items": numbers([9, 1, 2, 3]), "tint": .string("#0000ff")])
         asked.draw(2)
-        let row = asked.painter.shown(try XCTUnwrap(asked.find("1"))).look
+        let row = try asked.look("1")
         XCTAssertEqual(row.frame.minY, 20 * eased(0.5), accuracy: 1e-6)
         XCTAssertEqual(row.opacity, 1 - 0.5 * eased(0.5), accuracy: 1e-6)
     }
@@ -1754,22 +1760,16 @@ final class AnimationTests: XCTestCase {
         _ = stage.session.layout(in: stage.size)
         stage.session.runtime.animateNextFlush(1)
         stage.draw(1, ["shift": .int(50)])
-        XCTAssertEqual(try top("1", stage), 0)
+        XCTAssertEqual(try stage.look("1").frame.minY, 0)
         stage.draw(1.5)
-        XCTAssertEqual(try top("1", stage), 20 * eased(0.5), accuracy: 1e-6)
-        XCTAssertEqual(stage.painter.shown(try XCTUnwrap(stage.find("box"))).look.frame.minX, 50 * eased(0.5), accuracy: 1e-6)
+        XCTAssertEqual(try stage.look("1").frame.minY, 20 * eased(0.5), accuracy: 1e-6)
+        XCTAssertEqual(try stage.look("box").frame.minX, 50 * eased(0.5), accuracy: 1e-6)
     }
 
-    private func pictures(_ stage: Stage) -> (Double, [String: Value]) -> [String: CGRect] {
-        var drawn: [String: CGRect] = [:]
-        stage.painter.art = { name, canvas, rect in
-            drawn[name] = canvas.t.bounds(rect)
-            return true
-        }
-        return { time, changes in
-            drawn = [:]
-            stage.draw(time, changes)
-            return drawn
+    private func pictures(_ stage: Screen, in viewport: CGSize? = nil) -> (Double, [String: Value]) -> [String: CGRect] {
+        { time, changes in
+            stage.draw(time, changes, in: viewport)
+            return stage.presented.reduce(into: [:]) { $0[$1.name] = $1.rect }
         }
     }
 
@@ -1786,8 +1786,7 @@ final class AnimationTests: XCTestCase {
     }
 
     func testRowsSlideInAndOutOfTheWindow() throws {
-        let stage = try listStage(1, "state items = [1, 2, 3, 4, 5, 6]\nScrollView { List(spacing: 0) { for item in items key item { Image(\"\\(item)\").frame(width: 20, height: 20) } } }.fillWidth().fillHeight()"), draw = pictures(stage)
-        stage.size = CGSize(width: 200, height: 60)
+        let stage = try listStage(1, "state items = [1, 2, 3, 4, 5, 6]\nScrollView { List(spacing: 0) { for item in items key item { Image(\"\\(item)\").frame(width: 20, height: 20) } } }.fillWidth().fillHeight()"), draw = pictures(stage, in: CGSize(width: 200, height: 60))
         XCTAssertEqual(draw(0, [:])["3"]?.minY, 40)
         let out = draw(1, ["items": numbers([7, 8, 9, 1, 2, 3, 4, 5, 6])])
         XCTAssertEqual(out["3"]?.minY, 40)
@@ -1805,9 +1804,9 @@ final class AnimationTests: XCTestCase {
             _ = stage.session.layout(in: stage.size)
         }
         stage.draw(1)
-        XCTAssertEqual(try top("1", stage), 0)
+        XCTAssertEqual(try stage.look("1").frame.minY, 0)
         stage.draw(1.5)
-        XCTAssertEqual(try top("1", stage), 40 * eased(0.5), accuracy: 1e-6)
+        XCTAssertEqual(try stage.look("1").frame.minY, 40 * eased(0.5), accuracy: 1e-6)
     }
 
     func testAStructuralUpdateKeepsAnEarlierAnimatedOne() throws {
@@ -1817,22 +1816,22 @@ final class AnimationTests: XCTestCase {
         _ = stage.session.layout(in: stage.size)
         stage.draw(1, ["items": numbers([9, 1, 2, 3])])
         stage.draw(1.5)
-        let row = stage.painter.shown(try XCTUnwrap(stage.find("1"))).look
+        let row = try stage.look("1")
         XCTAssertEqual(row.opacity, 1 - 0.5 * eased(0.5), accuracy: 1e-6)
         XCTAssertEqual(row.frame.minY, 20 * eased(0.5), accuracy: 1e-6)
     }
 
     func testANewRowFromARecycledOneAppearsInPlace() throws {
         let stage = try listStage(1, "state items = \(Array(1...400))\nScrollView { List(spacing: 0) { for item in items key item { ZStack { Rect().frame(width: 20, height: 20) }.frame(height: 20).fillWidth().id(\"\\(item)\") } } }.fillWidth().fillHeight().id(\"scroll\")")
-        let scroll = try XCTUnwrap(stage.find("scroll"))
+        let scroll = try XCTUnwrap(stage.element(withId: "scroll"))
         for (time, offset) in [(1.0, 2000.0), (2, 4000), (3, 0)] {
-            scroll.scrollOffset.y = offset
+            stage.scroll(scroll, to: offset)
             stage.draw(time)
         }
         stage.draw(4, ["items": numbers([1, 2, 901, 902, 903] + Array(3...400))])
-        for id in ["901", "902", "903"] { XCTAssertFalse(stage.painter.animations.moves(try XCTUnwrap(stage.find(id))), id) }
-        XCTAssertEqual(try top("901", stage), 40)
-        XCTAssertEqual(try top("3", stage), 40)
+        for id in ["901", "902", "903"] { XCTAssertFalse(try stage.look(id).moves, id) }
+        XCTAssertEqual(try stage.look("901").frame.minY, 40)
+        XCTAssertEqual(try stage.look("3").frame.minY, 40)
     }
 
     func testAGrowingFieldMovesWhatIsBelowIt() throws {
@@ -1840,7 +1839,7 @@ final class AnimationTests: XCTestCase {
             let stage = try listStage(1, "state tall = false\nZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) { \(view).frame(width: 100, height: tall ? 60 : 30); Rect().frame(width: 40, height: 20).id(\"box\") } }.fillWidth().fillHeight()")
             XCTAssertEqual(stage.draw(1, ["tall": .bool(true)]) != nil, moves, view)
             stage.draw(1.5)
-            XCTAssertEqual(try top("box", stage), moves ? 30 + 30 * eased(0.5) : 60, accuracy: 1e-6, view)
+            XCTAssertEqual(try stage.look("box").frame.minY, moves ? 30 + 30 * eased(0.5) : 60, accuracy: 1e-6, view)
         }
     }
 
@@ -1848,29 +1847,28 @@ final class AnimationTests: XCTestCase {
         let stage = try listStage(1, """
         ScrollView { List(spacing: 0) { for row in range(400) key row {
             Rect().frame(height: 20 + row % 3 * 7).fillWidth().id("\\(row)")
-        } } }.fillWidth().fillHeight().id("scroll")
+        } } }.scrollIndicators(false).fillWidth().fillHeight().id("scroll")
         """)
-        let scroll = try XCTUnwrap(stage.find("scroll"))
+        let scroll = try XCTUnwrap(stage.element(withId: "scroll"))
         for frame in 1...20 {
-            scroll.scrollOffset.y = CGFloat(frame) * 210
+            stage.scroll(scroll, to: CGFloat(frame) * 210)
             XCTAssertNil(stage.draw(Double(frame) / 60), "\(frame)")
         }
-        stage.size = CGSize(width: 150, height: 120)
-        XCTAssertNil(stage.draw(2))
+        XCTAssertNil(stage.draw(2, in: CGSize(width: 150, height: 120)))
     }
 
-    private func scrolled(_ offset: CGFloat = 0, anchor: String = "", _ rows: String = "", foot: String = "", asked: Bool = false, in container: String = "List(spacing: 0)") throws -> (Stage, (Double, [Int]?) -> [String: CGFloat]) {
-        let stage = try Stage("""
+    private func scrolled(_ offset: CGFloat = 0, anchor: String = "", _ rows: String = "", foot: String = "", asked: Bool = false, in container: String = "List(spacing: 0)") throws -> (Screen, (Double, [Int]?) -> [String: CGFloat]) {
+        let stage = try make("""
         \(asked ? "" : "meta structuralAnimation = 1")
         state items = \(Array(1...30))
         ZStack(alignment: .topLeading) { ScrollView\(anchor) { VStack(spacing: 0, alignment: .leading) {
             \(container) { for item in items key item { Image("\\(item)").frame(width: 20, height: 20)\(rows) } }
             \(foot)
-        } }.fillWidth().frame(height: 100).id("scroll") }.fillWidth().fillHeight()
+        } }.scrollIndicators(false).fillWidth().frame(height: 100).id("scroll") }.fillWidth().fillHeight()
         """)
         let draw = pictures(stage)
         _ = draw(0, [:])
-        if offset > 0 { try XCTUnwrap(stage.find("scroll")).scrollOffset.y = offset }
+        if offset > 0 { stage.scroll(try XCTUnwrap(stage.element(withId: "scroll")), to: offset) }
         XCTAssertNil(stage.draw(0.5))
         return (stage, { time, items in
             if asked, items != nil { stage.session.runtime.animateNextFlush(1) }
@@ -1901,7 +1899,7 @@ final class AnimationTests: XCTestCase {
             for asked in [false, true] {
                 let (stage, draw) = try scrolled(60, asked: asked, in: head + "LazyGrid(columns: 3, spacing: 0, rowSpacing: 0)")
                 check(draw(1, items), still, "\(head) \(asked)")
-                XCTAssertNotEqual(stage.find("scroll")?.scrollOffset.y, 60, "\(head) \(asked)")
+                XCTAssertNotEqual(stage.element(withId: "scroll")?.scrollOffset.y, 60, "\(head) \(asked)")
                 XCTAssertNil(stage.draw(1), "\(head) \(asked)")
                 check(draw(1.5, nil), still, "\(head) \(asked)")
             }
@@ -1921,7 +1919,7 @@ final class AnimationTests: XCTestCase {
         for asked in [false, true] {
             let (stage, draw) = try scrolled(60, asked: asked, in: "LazyGrid(columns: 3, spacing: 0, rowSpacing: 0)")
             check(draw(1, Array(1...9) + Array(11...30)).filter { $0.key != "10" }, places(0), "\(asked)")
-            XCTAssertEqual(stage.find("scroll")?.scrollOffset.y, 60, "\(asked)")
+            XCTAssertEqual(stage.element(withId: "scroll")?.scrollOffset.y, 60, "\(asked)")
             check(draw(1.5, nil).filter { $0.key != "10" }, places(eased(0.5)), "\(asked)")
             check(draw(2.5, nil), places(1), "\(asked)")
         }
@@ -1932,7 +1930,7 @@ final class AnimationTests: XCTestCase {
         let still = ["10": 0.0, "13": 20, "16": 40, "19": 60, "22": 80]
         for (time, items) in [(1.0, Array(2...30)), (1.5, nil), (2.5, nil), (3.5, nil)] as [(Double, [Int]?)] {
             check(draw(time, items).filter { still[$0.key] != nil }, still, "\(time)")
-            XCTAssertEqual(stage.find("scroll")?.scrollOffset.y, 40, "\(time)")
+            XCTAssertEqual(stage.element(withId: "scroll")?.scrollOffset.y, 40, "\(time)")
         }
     }
 
@@ -1949,7 +1947,7 @@ final class AnimationTests: XCTestCase {
         for (asked, container) in [(false, "List(spacing: 0)"), (true, "List(spacing: 0)"), (false, "VStack(spacing: 0, alignment: .leading)")] {
             let (stage, draw) = try scrolled(anchor: "(anchor: .bottom)", asked: asked, in: container)
             check(draw(1, Array(1...31)), ["26": 0, "27": 20, "28": 40, "29": 60, "30": 80])
-            XCTAssertEqual(stage.find("scroll")?.scrollOffset.y, 520)
+            XCTAssertEqual(stage.element(withId: "scroll")?.scrollOffset.y, 520)
             XCTAssertNotNil(stage.draw(1.25))
             check(draw(1.5, nil), ["26": -20 * half, "27": 20 - 20 * half, "28": 40 - 20 * half, "29": 60 - 20 * half, "30": 80 - 20 * half, "31": 100 - 20 * half])
             let shown = 20 * (1 - half)
@@ -1981,7 +1979,7 @@ final class AnimationTests: XCTestCase {
         state low = false
         ScrollView { List(spacing: 0) { for item in items key item { ZStack(alignment: .topLeading) { Image("\\(item)").frame(width: 20, height: 20).margin(top: low ? 4 : 0) }.frame(height: 24).fillWidth() } } }.fillWidth().fillHeight().id("scroll")
         """), draw = pictures(stage)
-        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 120
+        stage.scroll(try XCTUnwrap(stage.element(withId: "scroll")), to: 120)
         XCTAssertEqual(draw(0.5, [:])["6"]?.minY, 0)
         for (time, change, y) in [(1.0, ["items": numbers([91, 92] + Array(1...30)), "low": .bool(true)], 0.0), (1.5, [:], 4 * eased(0.5)), (2, [:], 4)] as [(Double, [String: Value], Double)] {
             XCTAssertEqual(try XCTUnwrap(draw(time, change)["6"]).minY, y, accuracy: 0.02, "\(time)")
@@ -1996,9 +1994,9 @@ final class AnimationTests: XCTestCase {
             if item == 7 { ScrollView { List(spacing: 0) { for item in inner key item { Image("s\\(item)").frame(width: 20, height: 20) } } }.fillWidth().frame(height: 40).id("inner") } else { Image("\\(item)").frame(width: 20, height: 20) }
         } } }.fillWidth().fillHeight().id("scroll")
         """), draw = pictures(stage)
-        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 100
+        stage.scroll(try XCTUnwrap(stage.element(withId: "scroll")), to: 100)
         _ = draw(0.5, [:])
-        try XCTUnwrap(stage.find("inner")).scrollOffset.y = 160
+        stage.scroll(try XCTUnwrap(stage.element(withId: "inner")), to: 160)
         XCTAssertEqual(draw(0.5, [:])["s9"]?.minY, 20)
         for (time, change) in [(1.0, ["items": numbers([91, 92] + Array(1...30)), "inner": numbers(Array(3...10))]), (1.5, [:]), (2, [:])] as [(Double, [String: Value])] {
             let drawn = draw(time, change)
@@ -2040,8 +2038,8 @@ final class AnimationTests: XCTestCase {
     func testScrollingDuringASlideMovesTheRowsAlong() throws {
         let (stage, draw) = try scrolled(anchor: "(anchor: .bottom)")
         _ = draw(1, Array(1...31))
-        let scroll = try XCTUnwrap(stage.find("scroll")), left = 20 * (1 - eased(0.5))
-        scroll.scrollOffset.y -= 30
+        let scroll = try XCTUnwrap(stage.element(withId: "scroll")), left = 20 * (1 - eased(0.5))
+        stage.scroll(scroll, to: scroll.scrollOffset.y - 30)
         scroll.sticksToBottom = false
         let drawn = draw(1.5, nil)
         XCTAssertEqual(try XCTUnwrap(drawn["30"]), 60 + 30 + left, accuracy: 0.02)
@@ -2058,13 +2056,13 @@ final class AnimationTests: XCTestCase {
 
     func testViewsOfAHorizontalListSlide() throws {
         for (name, count, offset, held) in [("12", 30, 200, 11), ("2", 30, 0, 0), ("2", 5, 0, 0)] {
-            let stage = try Stage("""
+            let stage = try make("""
             meta structuralAnimation = 1
             state items = \(Array(1...count))
             ZStack(alignment: .topLeading) { ScrollView(.horizontal) { List(axis: .horizontal, spacing: 0) { for item in items key item { Image("\\(item)").frame(width: 20, height: 20) } } }.fillWidth().frame(height: 20).id("scroll") }.fillWidth().fillHeight()
             """), draw = pictures(stage), items = Array(1..<held + 1) + [91, 92] + Array(held + 1...count)
             _ = draw(0, [:])
-            try XCTUnwrap(stage.find("scroll")).scrollOffset.x = CGFloat(offset)
+            stage.scroll(try XCTUnwrap(stage.element(withId: "scroll")), to: CGFloat(offset))
             XCTAssertEqual(draw(0.5, [:])[name]?.minX, 20)
             XCTAssertEqual(draw(1, ["items": numbers(items)])[name]?.minX, 20)
             XCTAssertEqual(try XCTUnwrap(draw(1.5, [:])[name]).minX, 20 + 40 * eased(0.5), accuracy: 1e-6)

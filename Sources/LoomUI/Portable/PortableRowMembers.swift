@@ -27,10 +27,6 @@ public extension LoomView {
         }
     }
 
-    internal func applyLayoutDirection() {
-        if turnLayout(rightToLeft: isRightToLeftLayout), committed { updateNow() }
-    }
-
     var isRevealActive: Bool { surface.holdsSwipedRow }
     var isReordering: Bool { surface.isReordering }
     var allowsRevealDirection: ((CGFloat) -> Bool)? {
@@ -65,6 +61,7 @@ public extension LoomView {
     }
 
     func hostedGlassFrame(id: String) -> CGRect? {
+        surface.wakeForReading()
         guard let element = element(id: id), !element.style.backdrop.isNull else { return nil }
         if let frame = (surface as? LoomDesktopGlassPressSurface)?.pressedGlassFrame(of: element) { return frame }
         return rect(of: element)
@@ -73,7 +70,10 @@ public extension LoomView {
     func isGlassGrouped(id: String) -> Bool { element(id: id).map { sequence(first: $0, next: \.parent).contains { $0.style.glassGroup > 0 } } ?? false }
     func hostedGlassView(id: String) -> LoomHostView? { nil }
     func hostedGlassGroup(id: String) -> LoomHostedGlassGroup? { nil }
-    func removeLayerAnimations(id: String) { element(id: id).map { surface.finishMotion(of: $0) } }
+    func removeLayerAnimations(id: String) {
+        surface.wakeForReading()
+        element(id: id).map { surface.finishMotion(of: $0) }
+    }
 }
 
 struct LoomBackingHides {
@@ -110,7 +110,10 @@ struct LoomBackingTarget {
 
     var contentsScale: CGFloat { 1 }
 
-    func frame(of element: Element, in view: LoomView) -> CGRect { element.frame }
+    func frame(of element: Element, in view: LoomView) -> CGRect {
+        view.surface.wakeForReading()
+        return element.frame
+    }
 
     func picture(of element: Element, in view: LoomView, frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
         guard surface === view.surface else { return nil }

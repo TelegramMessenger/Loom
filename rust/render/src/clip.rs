@@ -66,6 +66,24 @@ impl Edges {
         }
     }
 
+    pub fn outward(self) -> Self {
+        Self {
+            left: (self.left + 1. / 256.).floor(),
+            top: (self.top + 1. / 256.).floor(),
+            right: (self.right - 1. / 256.).ceil(),
+            bottom: (self.bottom - 1. / 256.).ceil(),
+        }
+    }
+
+    pub fn union(self, b: Self) -> Self {
+        Self {
+            left: self.left.min(b.left),
+            right: self.right.max(b.right),
+            top: self.top.min(b.top),
+            bottom: self.bottom.max(b.bottom),
+        }
+    }
+
     fn limit(self) -> f64 {
         (self.right - self.left).min(self.bottom - self.top).max(0.) / 2.
     }
@@ -83,6 +101,18 @@ impl Edges {
             (dx * x + dy * y - span(self) / 2.) / span(to) + 0.5,
             span(self) / span(to),
         ]
+    }
+}
+
+impl crate::list::Quad {
+    pub fn on_pixels(mut self, scale: f64) -> Self {
+        if !self.shape.needs_contour() {
+            self.shape = RoundedRect::pixels(self.shape, scale).points(scale);
+        }
+        if self.border > 0. {
+            self.border = ((f64::from(self.border) * scale - 0.5).ceil().max(1.) / scale) as f32;
+        }
+        self
     }
 }
 

@@ -103,7 +103,11 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return info
     }
 
-    override func accessibilityRole() -> NSAccessibility.Role? { scrollArea ? .scrollArea : info?.role.native ?? .unknown }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        if scrollArea { return .scrollArea }
+        guard let info else { return .unknown }
+        return element?.style.accessibilityRole == "menu" ? .menu : info.role.native
+    }
     override func accessibilityLabel() -> String? {
         if scrollArea { return element?.style.accessibilityLabel.isEmpty == false ? element?.style.accessibilityLabel : nil }
         let label = info?.label
@@ -214,6 +218,11 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return true
     }
 
+    override func accessibilityPerformCancel() -> Bool {
+        guard mountedRowProxy != false, link == nil, let view, let element, view.takesAccessibilityCancel(element) else { return false }
+        return view.handleTaking("key", [.string("escape"), LoomView.keyModifiers([]), .bool(false)])
+    }
+
     override func accessibilityPerformIncrement() -> Bool { adjust(up: true) }
     override func accessibilityPerformDecrement() -> Bool { adjust(up: false) }
 
@@ -310,7 +319,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
                     view.updateNow(); return true
                 }
                 if kind <= 2 {
-                    guard (view.runtime.pageSession as? LoomRustSession)?.accept([.string("followTold"), .int(Int(truncatingIfNeeded: item.identity)), .int(index)]) != nil else { return false }
+                    guard view.runtime.pageSession?.accept([.string("followTold"), .int(Int(truncatingIfNeeded: item.identity)), .int(index)]) != nil else { return false }
                     view.updateNow(); view.postLayoutChange(); return true
                 }
                 guard let action, !target.style.disabled, !target.style.hidden,
@@ -332,6 +341,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         guard mountedRowProxy != false, let view = view, let element = element else { return false }
         switch selector {
         case #selector(accessibilityActionNames), #selector(accessibilityPerformAction(_:)): return scrollArea || exposesRowProxyActions
+        case #selector(accessibilityPerformCancel): return link == nil && view.takesAccessibilityCancel(element)
         case #selector(accessibilityPerformShowMenu): return isActionlessGroupRowProxy || (rustItem.map { loom_access_rights($0, 0).menu } ?? (link == nil && element.menuOwner != nil))
         case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement):
             return rustItem.map { loom_access_rights($0, 0).adjust != 0 } ?? (link == nil && view.takesAccessibilityAdjust(element))
@@ -363,6 +373,10 @@ extension LoomAccessibilityValue {
 
 extension LoomView {
     var readsSensitive: Bool { NSWorkspace.shared.isVoiceOverEnabled }
+
+    func takesAccessibilityCancel(_ e: Element) -> Bool {
+        routesKeys && sequence(first: e, next: \.parent).contains { $0.style.accessibilityRole == "menu" }
+    }
 
     func linkChildren(of e: Element, parent: LoomAccessibilityElement) -> [Any]? {
         let actions = textActionAccessibilityChildren(of: e, parent: parent)
@@ -410,7 +424,7 @@ extension LoomView {
     }
     private var currentAccessibilityGroupContext: LoomAccessibilityGroupContext { .init(voiceOver: readsSensitive, segmentParent: segmentAccessibilityParent.map(ObjectIdentifier.init)) }
     func refreshAccessibilityGroupsIfNeeded() {
-        if (runtime.pageSession as? LoomRustSession)?.dirty == true { rustPage?.sync(.update); rustPage?.flushPendingSync() }
+        if runtime.pageSession?.dirty == true { rustPage?.sync(.update); rustPage?.flushPendingSync() }
         if accessibilityRowProxyPolicy != nil || accessibilityGroupContext != currentAccessibilityGroupContext { _ = accessibilityChildren(registeringNative: nil) }
     }
 

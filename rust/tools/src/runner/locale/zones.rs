@@ -304,18 +304,75 @@ fn fixed(name: &str) -> Option<Option<i64>> {
     let shift = name
         .strip_prefix("GMT")
         .or_else(|| name.strip_prefix("UTC"))?;
-    let digits = shift.strip_prefix(['+', '-'])?;
-    let number = digits
-        .parse::<i64>()
-        .ok()
-        .filter(|_| digits.bytes().all(|b| b.is_ascii_digit()));
-    let seconds = match (number, digits.len()) {
-        (Some(hours), 1 | 2) => hours * 3_600,
-        (Some(both), 4) if both % 100 < 60 => both / 100 * 3_600 + both % 100 * 60,
-        _ => return Some(None),
+    let offset = shift.strip_prefix(['+', '-'])?;
+    if !offset.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return Some(None);
+    }
+    let (hours, minutes) = match offset.split_once(':') {
+        Some(parts) => parts,
+        None if offset.len() == 4 => offset.split_at(2),
+        None => (offset, "00"),
     };
+    if !(1..=2).contains(&hours.len()) || minutes.len() != 2 {
+        return Some(None);
+    }
+    let (Ok(hours), Ok(minutes)) = (hours.parse::<i64>(), minutes.parse::<i64>()) else {
+        return Some(None);
+    };
+    let seconds = hours * 3_600 + minutes * 60;
     let sign = if shift.starts_with('-') { -1 } else { 1 };
-    Some((seconds < 54_000).then_some(sign * seconds))
+    Some((minutes < 60 && seconds < 54_000).then_some(sign * seconds))
+}
+
+fn unlisted_posix_fixed_offset(setting: &str) -> bool {
+    let mut offset = setting;
+    setting != "GMT0"
+        && name(&mut offset).is_some()
+        && offset
+            .parse::<i8>()
+            .is_ok_and(|hours| (-24..=24).contains(&hours))
+}
+
+fn system_zone_name(name: &str) -> &str {
+    match name {
+        "ADT" | "AST" => "America/Halifax",
+        "AKDT" | "AKST" => "America/Juneau",
+        "ART" => "America/Argentina/Buenos_Aires",
+        "BDT" => "Asia/Dhaka",
+        "BRST" | "BRT" => "America/Sao_Paulo",
+        "BST" => "Europe/London",
+        "CAT" => "Africa/Harare",
+        "CDT" | "CST" => "America/Chicago",
+        "CEST" | "CET" => "Europe/Paris",
+        "CLST" | "CLT" => "America/Santiago",
+        "COT" => "America/Bogota",
+        "EAT" => "Africa/Addis_Ababa",
+        "EDT" | "EST" => "America/New_York",
+        "EEST" | "EET" => "Europe/Athens",
+        "GST" => "Asia/Dubai",
+        "HKT" => "Asia/Hong_Kong",
+        "HST" => "Pacific/Honolulu",
+        "ICT" => "Asia/Bangkok",
+        "IRST" => "Asia/Tehran",
+        "IST" => "Asia/Kolkata",
+        "JST" => "Asia/Tokyo",
+        "KST" => "Asia/Seoul",
+        "MDT" => "America/Denver",
+        "MSD" | "MSK" => "Europe/Moscow",
+        "MST" => "America/Phoenix",
+        "NDT" | "NST" => "America/St_Johns",
+        "NZDT" | "NZST" => "Pacific/Auckland",
+        "PDT" | "PST" => "America/Los_Angeles",
+        "PET" => "America/Lima",
+        "PHT" => "Asia/Manila",
+        "PKT" => "Asia/Karachi",
+        "SGT" => "Asia/Singapore",
+        "TRT" => "Europe/Istanbul",
+        "WAT" => "Africa/Lagos",
+        "WEST" | "WET" => "Europe/Lisbon",
+        "WIT" => "Asia/Jakarta",
+        _ => name,
+    }
 }
 
 fn folder() -> PathBuf {
@@ -379,12 +436,25 @@ impl Zone {
     }
 
     pub(super) fn chosen(variables: &[&str]) -> Result<Self> {
-        for variable in variables {
+        for &variable in variables {
             if let Ok(name) = env::var(variable)
                 && !name.is_empty()
-                && let Some(zone) = Self::named(&name)?
             {
-                return Ok(zone);
+                let region = system_zone_name(&name);
+                if variable == "TZ"
+                    && region != name.as_str()
+                    && let Ok(Some(zone)) = Self::named(region)
+                {
+                    return Ok(zone);
+                }
+                match Self::named(&name) {
+                    Ok(Some(zone)) => return Ok(zone),
+                    Ok(None) => {}
+                    Err(Error::Unsupported(_))
+                        if variable == "TZFILE"
+                            || (variable == "TZ" && unlisted_posix_fixed_offset(&name)) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         let file = fs::read("/etc/localtime").ok();
@@ -511,8 +581,17 @@ mod tests {
             ("GMT+3", Some(10_800)),
             ("UTC-0330", Some(-12_600)),
             ("GMT+1459", Some(53_940)),
+            ("GMT+05:30", Some(19_800)),
+            ("UTC+5:30", Some(19_800)),
+            ("GMT-09:30", Some(-34_200)),
+            ("GMT-00:30", Some(-1_800)),
+            ("GMT+14:59", Some(53_940)),
             ("GMT+15", None),
+            ("GMT+15:00", None),
             ("GMT+0360", None),
+            ("GMT+03:60", None),
+            ("GMT+03:3", None),
+            ("GMT+03:30:01", None),
             ("GMT+030", None),
             ("GMT+03/0", None),
         ] {
@@ -527,6 +606,34 @@ mod tests {
         ));
         assert!(matches!(find("/etc/passwd", &empty, None), Ok(None)));
         assert!(matches!(find("right/UTC", &empty, None), Ok(None)));
+    }
+
+    #[test]
+    fn system_zone_abbreviations_choose_the_same_regions_as_swift() {
+        for (setting, zone) in [
+            ("PST", "America/Los_Angeles"),
+            ("PDT", "America/Los_Angeles"),
+            ("EST", "America/New_York"),
+            ("MST", "America/Phoenix"),
+            ("MDT", "America/Denver"),
+            ("MSK", "Europe/Moscow"),
+            ("IST", "Asia/Kolkata"),
+            ("Pacific/Marquesas", "Pacific/Marquesas"),
+            ("UTC", "UTC"),
+            ("GMT-09:30", "GMT-09:30"),
+        ] {
+            assert_eq!(system_zone_name(setting), zone);
+        }
+    }
+
+    #[test]
+    fn unlisted_posix_offsets_are_distinct_from_named_zones() {
+        for setting in ["UTC0", "UTC00", "GMT02", "CET-1", "ABC+5", "ABC24"] {
+            assert!(unlisted_posix_fixed_offset(setting), "{setting}");
+        }
+        for setting in ["GMT0", "EST5EDT", "Asia/Tokyo", "UTC", "ABC25", "AB0"] {
+            assert!(!unlisted_posix_fixed_offset(setting), "{setting}");
+        }
     }
 
     #[test]

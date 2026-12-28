@@ -76,7 +76,7 @@ fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option
         }
     }
     out.0[start..start + 4].copy_from_slice(&count.to_le_bytes());
-    frame::effects(&mut out, session)?;
+    frame::effects(&mut out, session, true)?;
     Some(out.0)
 }
 
@@ -88,8 +88,16 @@ fn glass_press(page: &mut Page<'_>, glass: loom_runtime::controls::page::GlassPr
         GlassPress::Outside(at) if external => (2, at),
         GlassPress::Outside(_) => return Some(vec![2]),
     };
-    let frame = page.control_frame(at).ok()?;
-    let session = page.snapshot().ok()?.session;
+    let mut frame = page.control_frame(at).ok()?;
+    let snapshot = page.snapshot().ok()?;
+    if tag == 1 {
+        let element = snapshot.layout.element(at as usize)?;
+        let shifted = snapshot.layout.shifted_frame(element);
+        let base = snapshot.layout.layout.tree.n(element).frame;
+        frame.x += base.x - shifted.x;
+        frame.y += base.y - shifted.y;
+    }
+    let session = snapshot.session;
     let items = session.instances();
     let item = items.get(at as usize)?;
     let mut out = frame::Writer(vec![tag]);
@@ -102,10 +110,21 @@ fn glass_press(page: &mut Page<'_>, glass: loom_runtime::controls::page::GlassPr
     Some(out.0)
 }
 
+fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<()> {
+    let Input::Record(entries) = colors else { return None };
+    let (backdrop, phase) = wallpaper(backdrop)?;
+    let colors = entries.iter().map(|&(name, color)| {
+        let &[r, g, b, a] = list(color)? else { return None };
+        Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
+    }).collect::<Option<Vec<_>>>()?;
+    let env = live.library.environment().with_palette(colors).ok()?;
+    live.page.defer_environment(env).ok()?;
+    live.page.set_wallpaper(backdrop, phase);
+    Some(())
+}
+
 pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
-    bytes(|| {
-        let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.try_lock().ok()?;
+    reply(id, |guard, reason| {
         let live = guard.as_mut()?;
         packet(data, |root| {
             let request = list(root)?;
@@ -117,7 +136,16 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let mut flights = frame::Writer(Vec::new());
             let mut prefix = frame::Writer(Vec::new());
             let mut revision_result = None;
+            let mut positions = None;
             match *request {
+                [Input::Text("present"), generation, revision, Input::Bool(success)] => {
+                    let generation = integer::<u64>(generation)?;
+                    let revision = integer(revision)?;
+                    *reason = Reason::Stale;
+                    if generation != id { return None }
+                    live.present(revision, success)?;
+                    return Some(live.stamp(id, revision).0);
+                }
                 [Input::Text(mode @ ("readShared" | "listCount")), index] => {
                     let value = *session.state().get(integer::<usize>(index)?)?;
                     let mut out = frame::Writer(Vec::new());
@@ -331,7 +359,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     for row in gone { w.put(&row.to_le_bytes())?; }
                     return Some(w.0);
                 }
-                [Input::Text("render"), settings, moved, ref motion @ ..] => {
+                [Input::Text("render"), settings, moved, ref args @ ..] => {
+                    let (appearance, motion) = match args {
+                        [Input::List([colors, backdrop]), rest @ ..] => (Some((*colors, *backdrop)), rest),
+                        _ => (None, args),
+                    };
                     let events = match motion {
                         [] => None,
                         [duration] => {
@@ -352,21 +384,25 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             })
                         })
                         .collect::<Option<Vec<_>>>()?;
-                    live.page.set_host_insets(insets(settings)?).ok()?;
-                    live.page.set_looks_ahead(looks_ahead(settings));
-                    live.page.set_host_rows(host_rows(settings)?);
-                    live.page.set_loop_pause(loop_pause(settings)?);
-                    let events = events.as_ref().map_or(&[][..], |events| &events[..]);
                     let mut surface = surface(settings)?;
+                    if surface.layout_only { surface.now = live.surface.now; }
+                    let (insets, rows, pause) = (insets(settings)?, host_rows(settings)?, loop_pause(settings)?);
+                    if let Some((colors, backdrop)) = appearance {
+                        live.page.validate_render(surface, &scrolls, insets).ok()?;
+                        theme(live, colors, backdrop)?;
+                    }
+                    live.page.set_host_insets(insets).ok()?;
+                    live.page.set_looks_ahead(looks_ahead(settings));
+                    live.page.set_flat_tabs(integer::<u16>(*list(settings)?.get(5)?)? & 2048 != 0);
+                    live.page.set_host_rows(rows);
+                    live.page.set_loop_pause(pause);
+                    let events = events.as_ref().map_or(&[][..], |events| &events[..]);
                     let size = &mut surface.viewport;
                     if size.width == f64::INFINITY || size.height == f64::INFINITY {
-                        let measured = live.page.measure_root(&mut live.metrics, *size).ok()?;
-                        if size.width == f64::INFINITY {
-                            size.width = measured.width;
+                        if let Some(hosted) = &mut live.metrics.hosted {
+                            hosted.use_resources(surface.resources);
                         }
-                        if size.height == f64::INFINITY {
-                            size.height = measured.height;
-                        }
+                        live.page.fit_unbounded(&mut live.metrics, &mut surface).ok()?;
                     }
                     perform(live, surface, events, &scrolls, Output::Advance)?;
                     let shown = live.page.snapshot().ok()?;
@@ -374,21 +410,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         perform(live, surface, &[], &[], Output::Advance)?;
                     }
                 }
-                [Input::Text("theme"), Input::Record(colors), backdrop] => {
-                    let (backdrop, phase) = wallpaper(backdrop)?;
-                    let colors = colors
-                        .iter()
-                        .map(|&(name, color)| {
-                            let &[r, g, b, a] = list(color)? else {
-                                return None;
-                            };
-                            Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    let env = live.library.environment().with_palette(colors).ok()?;
-                    live.page.set_wallpaper(backdrop, phase);
-                    live.page.defer_environment(env).ok()?;
-                }
+                [Input::Text("theme"), colors, backdrop] => theme(live, colors, backdrop)?,
                 [Input::Text("rowMoves"), fades, backdrop] => {
                     let backdrop = match backdrop {
                         Input::Text(token) => Some(token),
@@ -413,6 +435,40 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     return Some(vec![1]);
                 }
                 [Input::Text("resume")] => live.page.with_session(|s| s.activate_sources()).ok()?,
+                [Input::Text("awaiting"), request, branch] => {
+                    let waiting = session.awaiting(integer(request)?, integer(branch)?);
+                    *reason = Reason::Stale;
+                    return waiting.then(Vec::new);
+                }
+                [Input::Text("timers")] => {
+                    let timers = session.timers();
+                    let mut out = frame::Writer(Vec::new());
+                    out.count(timers.len())?;
+                    for (id, kind, key) in timers {
+                        out.u64(id)?;
+                        out.byte(kind)?;
+                        out.byte(u8::from(key.is_some()))?;
+                        if let Some(key) = key { out.string(key)?; }
+                    }
+                    return Some(out.0);
+                }
+                [Input::Text("awaits")] => {
+                    let pending = session.pending_awaits();
+                    let mut out = frame::Writer(Vec::new());
+                    out.count(pending.len())?;
+                    for (id, exclusive, timed, target) in pending {
+                        out.u64(id)?;
+                        out.byte(u8::from(exclusive))?;
+                        out.byte(u8::from(timed))?;
+                        out.string(target)?;
+                    }
+                    return Some(out.0);
+                }
+                [Input::Text("awaitTimeout"), seconds] => {
+                    let seconds = number(seconds)?;
+                    live.page.with_session(|s| s.set_default_await_timeout(seconds)).ok()?;
+                    return Some(vec![1]);
+                }
                 [Input::Text("waive"), id] => {
                     let id = integer(id)?;
                     live.page
@@ -440,7 +496,32 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 [Input::Text("followTold"), Input::Int(identity), index] => {
                     if !live.page.follow_told(identity as u64, None, Some(integer(index)?), &mut live.metrics).ok()? { return None; }
                 }
-                [Input::Text("send"), time, input] => {
+                [Input::Text("rule"), time, name, args, slot] => {
+                    let slot = integer::<usize>(slot).filter(|&i| i < session.state().len())?;
+                    let now = number(time)?;
+                    let event = Event::Handler(text(name)?, list(args)?);
+                    live.page.with_session(|s| s.step_at(now, vec![event], false, false, false)).ok()?;
+                    let session = live.page.snapshot().ok()?.session;
+                    let mut writer = frame::Writer(Vec::with_capacity(32));
+                    writer.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
+                    writer.value(session.values(), *session.state().get(slot)?, 0)?;
+                    return Some(writer.0);
+                }
+                [Input::Text("tick"), id] => {
+                    let event = Event::Timer(integer(id)?);
+                    if !session.accepts_callback(&event) {
+                        *reason = Reason::Stale;
+                        return None;
+                    }
+                    live.page.with_session(|s| s.step(&[event])).ok()?;
+                }
+                [Input::Text("send"), time, input, ref options @ ..] => {
+                    let (hosted, tracing) = match options {
+                        [] => (false, false),
+                        [Input::Bool(enabled)] => (*enabled, false),
+                        [Input::Bool(enabled), Input::Bool(trace)] => (*enabled, *trace),
+                        _ => return None,
+                    };
                     let now = number(time)?;
                     let (input, asked) = match list(input)? {
                         [event @ .., Input::Int(11), _, _, Input::Text(_), Input::List(_)] if !event.is_empty() => {
@@ -448,6 +529,14 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             (Input::List(event), Some(super::event(Input::List(curve), &mut std::iter::empty())?))
                         }
                         _ => (input, None),
+                    };
+                    let input = match list(input)? {
+                        [Input::Int(7), slot, Input::Null, Input::Null, _, Input::Bool(true)] => {
+                            let Value::List(rows) = session.state().get(integer::<usize>(*slot)?)? else { return None };
+                            positions = Some((rows.count, 0, Vec::new()));
+                            Input::List(&list(input)?[..5])
+                        }
+                        _ => input,
                     };
                     let ops = match *list(input)? {
                         [Input::Int(7), _, _, _, entries] => list(entries)?
@@ -457,8 +546,14 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             .collect::<Option<Vec<_>>>()?,
                         _ => Vec::new(),
                     };
+                    if positions.is_some() && !ops.iter().all(|op| matches!(op, ListOp::Insert { .. } | ListOp::Remove { .. } | ListOp::Move { .. })) {
+                        return None;
+                    }
                     let command = match *list(input)? {
-                        [Input::Int(9), action, args] => {
+                        [Input::Int(9), action, args, Input::Text(name)] => {
+                            Event::ActionFor(ActionId(integer(action)?), list(args)?, name)
+                        }
+                        [Input::Int(9), action, args] | [Input::Int(9), action, args, Input::Null] => {
                             Event::Action(ActionId(integer(action)?), list(args)?)
                         }
                         [Input::Int(12), slot, Input::Null, _, _, rows] => Event::Set(SlotId(integer(slot)?), rows),
@@ -470,35 +565,64 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         },
                         _ => event(input, &mut std::iter::once(ops.as_slice()))?,
                     };
+                    if !session.accepts_callback(&command) {
+                        *reason = Reason::Stale;
+                        return None;
+                    }
+                    let action = matches!(command, Event::Action(..) | Event::ActionFor(..));
                     let written = match *list(input)? {
                         [Input::Int(12), slot, known, ..] => Some((SlotId(integer(slot)?), optional_integer(known)?)),
                         _ => None,
                     };
                     live.page
                         .with_session(|s| {
-                            s.step(&[Event::Clock(now)])?;
-                            if matches!(command, Event::Clock(_)) {
-                                return Ok(());
-                            }
                             let was = written.and_then(|(slot, _)| s.slot_revision(slot));
-                            if written.is_some_and(|(_, known)| known.is_some() && known != was) {
-                                revision_result = Some(0);
+                            let current = s.next_deadline().is_none_or(|due| due > now);
+                            let stale = written.is_some_and(|(_, known)| known.is_some() && (known != was || !current));
+                            if stale || matches!(command, Event::Clock(_)) {
+                                s.step_at(now, Vec::new(), hosted, tracing, false)?;
+                                revision_result = stale.then_some(0);
                                 return Ok(());
                             }
-                            let events: Vec<_> = asked.into_iter().chain([command]).collect();
-                            if s.effects().is_empty() {
-                                s.step(&events)?;
-                            } else {
-                                s.project(|s| s.step(&events))?;
+                            let events = asked.into_iter().chain([command]).collect();
+                            let edits = s.step_at(now, events, hosted, tracing, positions.is_some() && current)?;
+                            if let Some((_, count, resolved)) = &mut positions {
+                                let expected = ops.len() + ops.iter().filter(|op| matches!(op, ListOp::Move { .. })).count();
+                                if current && edits.len() == expected {
+                                    *resolved = edits;
+                                    *count = ops.len();
+                                }
                             }
                             revision_result = written.map(|(slot, known)| s.slot_revision(slot).filter(|_| known.is_some() || s.slot_revision(slot) != was).unwrap_or(0));
                             Ok(())
+                        })
+                        .map_err(|error| {
+                            if let loom_runtime::values::Error::Limit(limit) = error {
+                                *reason = match limit {
+                                    "timer limit" => Reason::TimerLimit,
+                                    "action instruction limit" => Reason::ActionLimit,
+                                    "instruction limit" if action => Reason::ExpressionLimit,
+                                    "value arena" => Reason::ArenaLimit,
+                                    "state memory limit" => Reason::StateLimit,
+                                    "element count" => Reason::ElementLimit,
+                                    "evaluation time" => Reason::TimeLimit,
+                                    "frame work" | "instruction limit" => Reason::FrameLimit,
+                                    _ => *reason,
+                                };
+                            }
                         })
                         .ok()?;
                 }
                 _ => return None,
             }
             let mut reply = outcome(live.page.snapshot().ok()?.session, before, prefix)?;
+            if let Some((old, count, resolved)) = positions {
+                let mut writer = frame::Writer(reply);
+                writer.u32(old)?;
+                writer.count(count)?;
+                for position in resolved { writer.count(position)?; }
+                return Some(writer.0);
+            }
             reply.extend(flights.0);
             reply.extend(drop_result.map(u8::from));
             reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));

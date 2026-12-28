@@ -78,6 +78,8 @@ public final class Painter {
         }
         if hidden != wasHidden { rows.removeAll() }
     }
+    var concealedElements: [Element] { concealed.compactMap(\.element) }
+
     func canPressGlass(_ element: Element, in root: Element) -> Bool {
         guard !element.kind.isTransparent, element.kind != .segments, !element.frame.isEmpty else { return false }
         var current = element
@@ -181,7 +183,7 @@ public final class Painter {
     var replayed = 0
     public var watch: DrawingWatch?
     var lively: Set<ObjectIdentifier> = []
-    var drawnMedia = Set<ObjectIdentifier>()
+    private var documentOnly = false
     var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
     var dusts: [String: LayerPart] = [:]
     var artworks: [String: UInt32] = [:]
@@ -196,11 +198,7 @@ public final class Painter {
     var hoveredChart: Element?
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
-    var menu: EditMenu? {
-        didSet {
-            if menu == nil, oldValue != nil { closingMenu = oldValue }
-        }
-    }
+    var menu: EditMenu? { didSet { if menu == nil, oldValue?.isReady == true { closingMenu = oldValue } } }
     var closingMenu: EditMenu?
     #if LOOM_PORTABLE
     var inkScene: LoomInkScene?
@@ -302,6 +300,8 @@ public final class Painter {
         portableFills = PortableFills(document)
     }
 
+    func resetWake() { (wake, paced) = (nil, nil) }
+
     func again(_ seconds: Double) {
         spoil()
         watch?.ask(in: seconds)
@@ -373,7 +373,7 @@ public final class Painter {
         isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && fieldDrop == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
         if let trust = followed?.runtime.trust { limits = LoomLimits.of(trust) }
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, blurLimit: limits.blur, order: { self.ordered($0) })
-        prepareExternalGlassPresses(in: root)
+        if prepareExternalGlassPresses(in: root) { again(Self.glassFrame) }
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil
         if !transitions.isEmpty {
             isCalm = false
@@ -580,11 +580,11 @@ public final class Painter {
         draw(e, look(e), canvas, visible, raised: true)
     }
 
-    func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, embed inner: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?, _ draw: () -> Void) {
-        let kept = (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent)
-        (flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = (nil, inner, false, false, true, holdingRaised, holdingContent)
+    func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, documentOnly: Bool = false, embed inner: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?, _ draw: () -> Void) {
+        let kept = (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly)
+        (flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly) = (nil, inner, false, false, true, holdingRaised, holdingContent, documentOnly)
         draw()
-        (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = kept
+        (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly) = kept
     }
 
     func picture(_ e: Element, on canvas: Canvas) {
@@ -1482,8 +1482,9 @@ public final class Painter {
             }
         }
         if !leaf, e.kind != .scene3D {
+            var finishGroup: (() -> Void)?
             if look.groups, glass.enabled {
-                if look.clips { c.clipping(bounds, radii) { group(e, $0) } } else { group(e, c) }
+                if look.clips { c.clipping(bounds, radii) { finishGroup = group(e, $0) } } else { finishGroup = group(e, c) }
             }
             let scrolls = e.kind.isScroll
             if e.isPager, e.pagerOffset == 0 { e.pagerKeep = -1 }
@@ -1493,6 +1494,7 @@ public final class Painter {
             }
             if look.clips, !scrolls, !holdsRaised, !holdsContent, c.isBetween, !usesBlend || !blendPaths[Int(e.node)] {
                 inside(c, visible, bounds, clip: radii) { drawChildren(e, look, $0, bounds, radii, $1.shared($0.t.area(bounds))) }
+                finishGroup?()
                 if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
                 return
             }
@@ -1550,11 +1552,13 @@ public final class Painter {
                 } else {
                     descend(c, visible)
                 }
+                finishGroup?()
                 if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
                 if scrolls { scroller(e, c) }
                 return
             }
             drawChildren(e, look, c.descended, bounds, radii, visible)
+            finishGroup?()
         }
         if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
     }
@@ -2055,7 +2059,14 @@ public final class Painter {
     private func draw(_ parts: [LayerPart], of e: Element, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         for part in parts {
             if part.dust != nil || part.document != nil { spoil() }
-            if part.draw(on: c, at: origin, in: window, time: time, embed: { _ = embed?($0, e, $1, $2, Radii(), $1.t.area($2).shared(visible)) }) { again(Dust.frame) }
+            if let step = part.step {
+                let time = time, window = window
+                if refused({ elapsed in
+                    let wait = step(elapsed)
+                    _ = part.draw(on: c, at: origin, in: window, time: time) { _, _, _ in }
+                    return wait
+                }) != nil { _ = step(-1) }
+            } else if part.draw(on: c, at: origin, in: window, time: time, embed: { _ = embed?($0, e, $1, $2, Radii(), $1.t.area($2).shared(visible)) }) { again(Dust.frame) }
         }
     }
 
@@ -2535,12 +2546,12 @@ public final class Painter {
     }
 
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area) {
-        let name = Self.source(e), key = ObjectIdentifier(e)
+        let name = Self.source(e)
         if embed != nil { spoil() }
         if embed?(name, e, c, rect, radii, visible) == true { return }
-        let drawn = drawnMedia.contains(key)
-        recording?.media[key] = drawn
-        if drawn { return }
+        let generation = documentOnly ? nil : PictureSlot.generation(e)
+        recording?.media.append((e, generation))
+        if generation != nil { return }
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode
         let source = mediaPlayers.source(name)
         let tint = palette.ink(e.style.tint) ?? (source?.flags.contains("tint") == true ? palette.ink(e.style.foreground) : nil)
@@ -2628,7 +2639,10 @@ public final class Painter {
             for dot in dots { inner.fill(dot, Radii(Double(dot.width) / 2), Field.ink(e, palette)) }
             if dots.isEmpty, layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left + layout.hang, y: layout.top, width: Double(layout.area.width), align: layout.align) }
             #if LOOM_PORTABLE
-            spelling(active, e, layout, inner)
+            if let marks = checkSpelling(active, e, layout)?.spelling.marks, !marks.isEmpty {
+                let ink = palette.isDark ? Self.misspelled.dark : Self.misspelled.light
+                for dot in layout.dots(under: marks) { inner.fill(dot, Radii(Double(dot.width) / 2), ink) }
+            }
             #endif
             if let spot = drop?.spot { inner.fill(layout.caret(spot.offset, at: spot), palette.ink(e.style.caretColor, "accent")) }
             guard let active else { return }

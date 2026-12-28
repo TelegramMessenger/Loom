@@ -12,7 +12,7 @@ struct Await {
     replies: Vec<Option<Value>>,
     group: bool,
     race: bool,
-    exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
+    exclusive: Option<Exclusive>,
 }
 
 #[derive(Clone, Default)]
@@ -22,6 +22,7 @@ pub(super) struct Pending {
     #[cfg(feature = "probe")]
     clock_order: u64,
     rate: Option<(f64, f64)>,
+    default_timeout: Option<f64>,
     calls: BTreeMap<u64, Await>,
 }
 
@@ -63,6 +64,21 @@ impl FrameState {
 }
 
 impl Session<'_> {
+    pub fn pending_awaits(&self) -> impl ExactSizeIterator<Item = (u64, bool, bool, &str)> + '_ {
+        self.frame.pending.calls.iter().map(|(&id, call)| {
+            let owner = call.exclusive.as_ref().and_then(|key| key.2.as_deref()).unwrap_or("");
+            (id, call.exclusive.is_some(), call.deadline.is_finite(), owner)
+        })
+    }
+
+    pub fn set_default_await_timeout(&mut self, seconds: f64) -> Result<()> {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return Err(Error::Limit("await deadline"));
+        }
+        self.frame.pending.default_timeout = Some(seconds);
+        Ok(())
+    }
+
     pub fn cancel_awaits(&mut self) {
         self.frame.pending.calls.clear();
     }
@@ -148,6 +164,7 @@ impl Pending {
         Ok(Self {
             now: self.now,
             rate: self.rate,
+            default_timeout: self.default_timeout,
             sequence: self.sequence,
             #[cfg(feature = "probe")]
             clock_order: self.clock_order,
@@ -164,8 +181,8 @@ impl Pending {
         }
     }
 
-    pub(super) fn is_active(&self, key: (ActionId, Option<crate::identity::InstanceId>)) -> bool {
-        self.calls.values().any(|c| c.exclusive == Some(key))
+    pub(super) fn is_active(&self, key: &Exclusive) -> bool {
+        self.calls.values().any(|c| c.exclusive.as_ref() == Some(key))
     }
 }
 
@@ -196,7 +213,10 @@ impl Turn<'_, '_> {
                 }
                 locals[i] = value;
             }
-            self.action(action, &mut locals, depth + 1)?;
+            match self.action(action, &mut locals, depth + 1) {
+                Err(Error::Limit("action locals")) => return Ok(()),
+                result => result?,
+            }
         }
         Ok(())
     }
@@ -218,12 +238,13 @@ impl Turn<'_, '_> {
             let error = self.state.arena.string("limit".into())?;
             return self.resume(site, false, error, locals.to_vec(), depth);
         }
+        let default_timeout = self.state.pending.default_timeout.unwrap_or(60.0);
         let timeout = match site.timeout {
-            None => Some(60.0),
+            None => Some(default_timeout),
             Some(expr) => {
                 let v = self.eval(expr, locals)?;
                 if v == Value::Null {
-                    Some(60.0)
+                    Some(default_timeout)
                 } else {
                     self.values()
                         .double(v)
@@ -240,7 +261,7 @@ impl Turn<'_, '_> {
             if fail.is_none() {
                 fail = match self.hosts.get(*f, Kind::Async, args.len(), self.trust) {
                     Ok(_) => None,
-                    Err(Error::UnboundFunction(_)) => Some("unimplemented"),
+                    Err(Error::UnboundFunction(_)) if self.trust == Trust::App => Some("unimplemented"),
                     Err(_) => Some("denied"),
                 };
             }
@@ -263,7 +284,8 @@ impl Turn<'_, '_> {
         } else {
             60.0
         };
-        let deadline = self.hosts.deadline(pending.now, timeout.unwrap_or(60.0).min(max_timeout));
+        let seconds = timeout.unwrap_or(default_timeout);
+        let deadline = self.hosts.deadline(pending.now, seconds.min(max_timeout));
         if !deadline.is_finite() || deadline <= pending.now {
             return Err(Error::Limit("await deadline"));
         }
@@ -280,7 +302,7 @@ impl Turn<'_, '_> {
                 replies: vec![None; calls.len()],
                 group,
                 race,
-                exclusive: self.exclusive,
+                exclusive: self.exclusive.clone(),
             },
         );
         for (i, (function, args)) in calls.into_iter().enumerate() {

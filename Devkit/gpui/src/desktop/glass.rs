@@ -255,12 +255,14 @@ pub(crate) struct LensHead {
     pub zoom: u64,
     pub alpha: u64,
     pub spacing: Option<u64>,
+    pub optics: [Option<u64>; 5],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LensBox {
     pub frame: [u64; 4],
     pub radius: u64,
+    pub stretch: [u64; 2],
 }
 
 pub(crate) fn lens_flags(dark: bool, clear: bool, clip: bool, active: bool) -> u8 {
@@ -303,12 +305,18 @@ fn hash_lens(head: LensHead, boxes: &[LensBox], paths: &[Option<&str>]) -> u64 {
     if let Some(spacing) = head.spacing {
         h = mix(h, spacing ^ 0x9e37_79b9_7f4a_7c15);
     }
+    for word in head.optics {
+        h = mix(h, word.unwrap_or(u64::MAX));
+    }
     h = mix(h, boxes.len() as u64);
     for panel in boxes {
         for word in panel.frame {
             h = mix(h, word);
         }
         h = mix(h, panel.radius);
+        for word in panel.stretch {
+            h = mix(h, word);
+        }
     }
     for path in paths {
         h = mix(h, path.map_or(0, |text| hash_program(text.as_bytes())));
@@ -1091,10 +1099,12 @@ mod tests {
             zoom: 1_f64.to_bits(),
             alpha: 1_f64.to_bits(),
             spacing: None,
+            optics: [None; 5],
         };
         let recycle_box = LensBox {
             frame: [0., 0., 64., 64.].map(f64::to_bits),
             radius: 16_f64.to_bits(),
+            stretch: [1_f64.to_bits(); 2],
         };
         assert!(resolve_lens(recycle_head, &[recycle_box], &[None], || Some(sample_program(43, 8, 8))).is_some());
         SCRATCH.with_borrow_mut(|scratch| {
@@ -1135,10 +1145,12 @@ mod tests {
             zoom: 1_f64.to_bits(),
             alpha: 1_f64.to_bits(),
             spacing: None,
+            optics: [None; 5],
         };
         let base_box = LensBox {
             frame: [12., 12., 366., 44.].map(f64::to_bits),
             radius: 22_f64.to_bits(),
+            stretch: [1_f64.to_bits(); 2],
         };
         let first = resolve_lens(base_head, &[base_box], &[None], || {
             Some(sample_program(1, 0x11, 4))
@@ -1159,8 +1171,11 @@ mod tests {
             (LensHead { zoom: 0.5_f64.to_bits(), ..base_head }, base_box, None),
             (LensHead { alpha: 0.5_f64.to_bits(), ..base_head }, base_box, None),
             (LensHead { spacing: Some(12_f64.to_bits()), ..base_head }, base_box, None),
+            (LensHead { optics: [None, None, None, Some(0.5_f64.to_bits()), None], ..base_head }, base_box, None),
+            (LensHead { optics: [None, None, None, Some(1_f64.to_bits()), None], ..base_head }, base_box, None),
             (base_head, LensBox { frame: [12., 13., 366., 44.].map(f64::to_bits), ..base_box }, None),
             (base_head, LensBox { radius: 16_f64.to_bits(), ..base_box }, None),
+            (base_head, LensBox { stretch: [1.02, 0.97].map(f64::to_bits), ..base_box }, None),
             (base_head, base_box, Some("M0 0L10 10Z")),
         ];
         for (i, &(head, panel, path)) in variants.iter().enumerate() {

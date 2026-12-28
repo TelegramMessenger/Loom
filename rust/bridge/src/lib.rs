@@ -3,6 +3,7 @@
 mod ascii_3d;
 mod aseprite;
 mod asset_values;
+mod audio;
 mod border;
 mod charts;
 mod compiler;
@@ -20,7 +21,7 @@ pub use loom_runtime::{
     },
     identity::InstanceId,
 };
-pub use page::{TypingHost, page_wait, set_typing_host, with_page_snapshot, with_painted_page};
+pub use page::{TypingHost, page_presented, page_shown, page_wait, set_typing_host, with_page_snapshot, with_painted_page};
 mod morph;
 mod physics_2d;
 mod pixels;
@@ -92,6 +93,7 @@ pub struct LoomBridgeAnswer {
     pub id: u64,
     length: usize,
     pub state: u32,
+    pub reason: u32,
 }
 
 impl LoomBridgeAnswer {
@@ -100,6 +102,7 @@ impl LoomBridgeAnswer {
             id: 0,
             length: 0,
             state,
+            reason: 0,
         }
     }
 }
@@ -119,11 +122,16 @@ pub fn keep<T: Any + Send + Sync>(
         id,
         length,
         state: DONE,
+        reason: 0,
     }
 }
 
 pub fn bytes(work: impl FnOnce() -> Option<Vec<u8>>) -> LoomBridgeAnswer {
     keep(Vec::len, work)
+}
+
+pub fn is_kept(id: u64) -> bool {
+    KEPT.read().unwrap_or_else(PoisonError::into_inner).contains_key(&id)
 }
 
 pub fn find<T: Any + Send + Sync>(id: u64) -> Option<Arc<T>> {

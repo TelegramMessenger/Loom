@@ -142,7 +142,7 @@ pub fn run_with_captures(
             let result = if cmd == "task" {
                 crate::agent::task::command(args)
             } else {
-                crate::agent::command_with_preview(cmd, args, previews)
+                crate::agent::command_with_captures(cmd, args, previews, shot)
             };
             match result {
                 Ok((text, ok)) => {
@@ -195,12 +195,15 @@ pub fn run_with_captures(
         [cmd, args @ ..] if cmd == "run" => {
             measured(&|fonts| command_result(args, crate::runner::run::command(args, fonts)))
         }
-        [cmd, args @ ..] if cmd == "bench" => {
-            command_result(args, crate::runner::bench::command(args))
-        }
-        [cmd, args @ ..] if cmd == "profile" => {
-            command_result(args, crate::runner::profile::command(args))
-        }
+        [cmd, args @ ..] if cmd == "bench" => measured(&|fonts| {
+            command_result(args, crate::runner::bench::command_with_fonts(args, fonts))
+        }),
+        [cmd, args @ ..] if cmd == "profile" => measured(&|fonts| {
+            command_result(
+                args,
+                crate::runner::profile::command_with_fonts(args, fonts),
+            )
+        }),
         [cmd, args @ ..] if cmd == "inspect" => {
             measured(&|fonts| match crate::runner::drive::inspect(args, fonts) {
                 Ok(_) => ExitCode::SUCCESS,
@@ -222,7 +225,16 @@ pub fn run_with_captures(
         [cmd, args @ ..] if cmd == "record" => {
             measured(&|fonts| command_result(args, crate::runner::drive::record(args, fonts)))
         }
-        [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
+        [cmd, args @ ..] if cmd == "new" => {
+            let portable = cfg!(any(target_os = "linux", windows));
+            match crate::scaffold::command_with_usage(args, portable) {
+                Err((2, usage)) => {
+                    eprintln!("{usage}");
+                    ExitCode::from(2)
+                }
+                result => command_result(args, result.map_err(|(_, message)| message)),
+            }
+        }
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
             crate::runner::drive::command(args)
         } else {

@@ -5,7 +5,7 @@ use super::segments::segments;
 use super::time_fields::word;
 use super::{AccessNode, Role, items, key, trim_text};
 use crate::display::Scene;
-use crate::layout::page::PageLayout;
+use crate::layout::page::{PageLayout, TextHost};
 use crate::layout::tree::Kind;
 use crate::model::{Frame, Trust, Value};
 use crate::session::Session;
@@ -35,11 +35,15 @@ pub enum ToldRole {
     Progress,
     Meter,
     Field,
+    Area,
+    Search,
+    Secret,
     RadioGroup = 14,
     Row,
     MenuItem,
     TabGroup,
     Toggle = 19,
+    ScrollBar,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -54,9 +58,11 @@ pub struct Told {
     pub link: Option<String>,
     pub media: Option<String>,
     pub is_enabled: bool,
+    pub is_focused: bool,
     pub on: Option<bool>,
     pub is_selected: Option<bool>,
     pub range: Option<[f64; 3]>,
+    pub scroll: Option<(f64, bool)>,
     pub allowed: Allowed,
     pub actions: Vec<String>,
 }
@@ -75,10 +81,12 @@ pub(crate) struct Teller<'a, 'd, P> {
 }
 
 impl<P: ToldPlaces> Teller<'_, '_, P> {
-    pub fn tell(&self, nodes: &[AccessNode]) -> Result<Option<Vec<Told>>> {
+    pub fn tell(&self, nodes: &[AccessNode], text: &mut impl TextHost) -> Result<Option<Vec<Told>>> {
         let mut rows = Vec::with_capacity(nodes.len());
         for node in nodes {
-            if !self.tell_node(node, &mut rows)? {
+            if matches!(node.role, Role::TimePicker | Role::CodeField) {
+                self.tell_fields(node, &mut rows, text)?;
+            } else if !self.tell_node(node, &mut rows)? {
                 return Ok(None);
             }
         }
@@ -170,8 +178,12 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             Role::MenuItem => ToldRole::MenuItem,
             Role::TabGroup => ToldRole::TabGroup,
             Role::RadioGroup => ToldRole::RadioGroup,
-            Role::TextField if kind == Kind::KeyEntry => ToldRole::Field,
-            Role::TextField | Role::ScrollBar | Role::CodeField | Role::TimePicker | Role::Tokens => return Ok(None),
+            Role::ScrollBar => ToldRole::ScrollBar,
+            Role::TextField if super::is_secret(self.session, node.instance)? => ToldRole::Secret,
+            Role::TextField if kind == Kind::SearchField => ToldRole::Search,
+            Role::TextField if kind == Kind::TextField && self.number(node.instance, crate::controls::field_label::LINE_LIMIT)?.is_some_and(|n| n > 1.) => ToldRole::Area,
+            Role::TextField => ToldRole::Field,
+            Role::CodeField | Role::TimePicker | Role::Tokens => return Ok(None),
         }))
     }
 
@@ -198,9 +210,88 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
         Ok(Some([number, ends[0].unwrap_or(0.), ends[1].unwrap_or(1.)]))
     }
 
+    fn tell_fields(&self, node: &AccessNode, rows: &mut Vec<Told>, text: &mut impl TextHost) -> Result<()> {
+        let instance = node.instance;
+        let protected = super::is_secret(self.session, instance)?;
+        let start = rows.len();
+        rows.push(Told {
+            instance,
+            role: ToldRole::Group,
+            frame: self.part_frame(instance, None)?,
+            label: node.label.clone(),
+            value: if protected { String::new() } else { node.value.clone().unwrap_or_default() },
+            help: node.help.clone(),
+            is_enabled: node.enabled,
+            allowed: Allowed::REVEAL,
+            ..Told::default()
+        });
+        if node.role == Role::TimePicker {
+            let fields = super::time_fields(self.session, self.layout, node)?;
+            let frames = super::time_frames(self.session, self.layout, node, text)?;
+            for (i, (field, frame)) in fields.items.into_iter().zip(frames).enumerate() {
+                rows.push(Told {
+                    instance,
+                    part: i as u32 + 1,
+                    role: ToldRole::Slider,
+                    frame: self.part_frame(instance, Some(frame))?,
+                    label: field.label,
+                    value: field.value.to_string(),
+                    range: Some([field.value as f64, 0., field.limit as f64]),
+                    is_enabled: node.enabled,
+                    is_focused: field.is_focused,
+                    allowed: fields.allowed,
+                    ..Told::default()
+                });
+            }
+        } else {
+            let cells = super::code_cells(self.session, self.layout, node)?;
+            for (i, cell) in cells.items.into_iter().enumerate() {
+                rows.push(Told {
+                    instance,
+                    part: i as u32 + 1,
+                    role: ToldRole::Field,
+                    frame: self.part_frame(instance, Some(cell.frame))?,
+                    label: cell.label,
+                    value: cell.value.filter(|_| !protected).map(|v| v.to_string()).unwrap_or_default(),
+                    is_enabled: node.enabled,
+                    is_focused: cell.is_focused,
+                    allowed: cells.allowed,
+                    ..Told::default()
+                });
+            }
+        }
+        if waits(self.session, instance)? {
+            for row in &mut rows[start..] {
+                self.wait(row, self.layout.layout.tree.n(node.element).kind);
+            }
+        }
+        Ok(())
+    }
+
     fn tell_node(&self, node: &AccessNode, rows: &mut Vec<Told>) -> Result<bool> {
         let instance = node.instance;
         let Some(kind) = Kind::from_code(self.session.instances()[instance as usize].kind) else { return Ok(false) };
+        if node.role == Role::Tokens {
+            let Some(frames) = self.layout.token_frames(self.session, instance) else { return Ok(false) };
+            let split = super::tokens(self.session, self.layout, node)?;
+            let keys = crate::controls::token_input::token_keys(self.session, instance)?;
+            let field = self.session.instances()[instance as usize].identity;
+            for ((token, key), frame) in split.items.into_iter().zip(keys).zip(frames.tokens) {
+                let Some(part) = self.layout.token_part(field, key) else { return Ok(false) };
+                rows.push(Told {
+                    instance,
+                    part,
+                    role: ToldRole::Button,
+                    frame: self.part_frame(instance, Some(frame))?,
+                    label: token.title,
+                    allowed: split.allowed,
+                    is_enabled: node.enabled,
+                    is_selected: Some(token.is_selected),
+                    ..Told::default()
+                });
+            }
+            return Ok(true);
+        }
         if kind == Kind::Segments {
             self.tell_segments(node, rows)?;
             return Ok(true);
@@ -233,7 +324,6 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
                 return Ok(true);
             }
         }
-        let selected = self.value(instance, key::SELECTED)?;
         let mut row = Told {
             instance,
             role,
@@ -244,12 +334,24 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             link: node.link.clone(),
             is_enabled: node.enabled,
             on: node.on,
-            is_selected: if selected == Value::Null { None } else { Some(self.session.values().truth(selected)?) },
-            range: self.range(node, kind)?,
             allowed: allowed(self.session, node)?,
-            actions: offered_actions(self.session, self.layout, instance)?.into_iter().map(|action| action.name).collect(),
             ..Told::default()
         };
+        if role == ToldRole::Secret { row.value.clear(); }
+        if kind == Kind::TokenField && node.role == Role::TextField {
+            let Some(frames) = self.layout.token_frames(self.session, instance) else { return Ok(false) };
+            row.frame = self.part_frame(instance, Some(frames.input))?;
+        }
+        if let Some(position) = node.scroll_bar(self.layout) {
+            row.part = u32::MAX;
+            row.range = node.number.map(|value| [value, 0., 100.]);
+            row.scroll = Some((position.page_percent(), position.horizontal));
+        } else {
+            let selected = self.value(instance, key::SELECTED)?;
+            row.is_selected = if selected == Value::Null { None } else { Some(self.session.values().truth(selected)?) };
+            row.range = self.range(node, kind)?;
+            row.actions = offered_actions(self.session, self.layout, instance)?.into_iter().map(|action| action.name).collect();
+        }
         if role == ToldRole::Text && !row.value.is_empty() {
             let value = std::mem::take(&mut row.value);
             if row.label.is_empty() {
@@ -387,24 +489,34 @@ pub(crate) fn label_controls(rows: &mut [AccessNode]) {
 }
 
 fn heading_labels<'a>(rows: impl Iterator<Item = (Option<u32>, &'a str, bool, bool)> + Clone) -> Vec<(usize, String)> {
-    let mut uses = HashMap::new();
-    for (parent, label, control, _) in rows.clone() {
-        if control && !label.is_empty() {
-            *uses.entry((parent, label)).or_insert(0usize) += 1;
-        }
+    use std::collections::hash_map::Entry;
+
+    if !rows.clone().any(|(_, label, _, text)| text && !label.is_empty()) {
+        return Vec::new();
     }
+    let mut first = HashMap::new();
+    let mut root = None;
     let mut headings = HashMap::new();
     let mut named = Vec::new();
+    let mut name = |(index, title, label): (usize, &str, &str)| {
+        let title = if title == title.to_uppercase() { loom_strings::capitalized(title) } else { title.into() };
+        named.push((index, format!("{title}, {label}")));
+    };
     for (index, (parent, label, control, text)) in rows.enumerate() {
-        if let Some(title) = headings.remove(&parent)
-            && control && uses.get(&(parent, label)).is_some_and(|&count| count > 1)
-        {
-            let title: &str = title;
-            let title = if title == title.to_uppercase() { loom_strings::capitalized(title) } else { title.into() };
-            named.push((index, format!("{title}, {label}")));
-        }
-        if text && !label.is_empty() {
-            headings.insert(parent, label);
+        let heading = match parent {
+            Some(id) => headings.entry(id).or_default(),
+            None => &mut root,
+        };
+        let title = std::mem::replace(heading, (text && !label.is_empty()).then_some(label));
+        if control && !label.is_empty() {
+            let candidate = title.map(|title| (index, title, label));
+            match first.entry((parent, loom_strings::canonical(label))) {
+                Entry::Vacant(slot) => { slot.insert(candidate); }
+                Entry::Occupied(mut slot) => {
+                    if let Some(previous) = slot.get_mut().take() { name(previous); }
+                    if let Some(current) = candidate { name(current); }
+                }
+            }
         }
     }
     named

@@ -82,7 +82,7 @@ fn distance(x: f64, y: f64) -> Point {
 }
 
 impl Scene<'_> {
-    fn elastic(&self, instance: u32) -> Option<(ScrollPosition, Edges)> {
+    fn elastic(&self, instance: u32, bounces: bool) -> Option<(ScrollPosition, Edges)> {
         let t = self.targets.get(instance as usize)?;
         let s = t.scroll?;
         let p = t.scroll_policy;
@@ -90,8 +90,8 @@ impl Scene<'_> {
         let track = edges(
             s.furthest,
             s.viewport,
-            p.elastic_start,
-            p.elastic_end,
+            bounces && p.elastic_start,
+            bounces && p.elastic_end,
             mirrored,
             true,
         );
@@ -125,7 +125,9 @@ impl Controls {
             {
                 self.release_edge(scene, now);
             }
-            Input::CancelScroll => self.release_edge(scene, now),
+            Input::CancelScroll => {
+                self.release_edge(scene, now);
+            }
             Input::Wheel {
                 point,
                 dx,
@@ -147,7 +149,14 @@ impl Controls {
                 if !matches!(phase, Phase::Ended | Phase::Cancelled) {
                     return taken;
                 }
-                self.release_edge(scene, now);
+                // Fingers that lift from a held edge take the lift, however little the pull shows.
+                if self.release_edge(scene, now)
+                    && phase == Phase::Ended
+                    && (dx, dy) == (0., 0.)
+                    && !self.changes.contains(&Change::Consumed)
+                {
+                    self.changes.push(Change::Consumed);
+                }
                 if taken && let Input::Wheel { dx, dy, .. } = &mut input.event {
                     (*dx, *dy) = (0., 0.);
                 }
@@ -181,7 +190,7 @@ impl Controls {
         let Some(instance) = self
             .edge
             .as_ref()
-            .filter(|edge| edge.glides && scene.elastic(edge.instance).is_some())
+            .filter(|edge| edge.glides && scene.elastic(edge.instance, !self.host_stops_bounce).is_some())
             .map(|edge| edge.instance)
         else {
             return false;
@@ -235,7 +244,7 @@ impl Controls {
         d: Point,
         now: f64,
     ) {
-        let Some((mut s, track)) = scene.elastic(instance) else {
+        let Some((mut s, track)) = scene.elastic(instance, !self.host_stops_bounce) else {
             return self.stop_glide();
         };
         let policy = scene.targets[instance as usize].scroll_policy;
@@ -272,7 +281,7 @@ impl Controls {
         else {
             return false;
         };
-        let Some((s, _)) = scene.elastic(instance) else {
+        let Some((s, _)) = scene.elastic(instance, !self.host_stops_bounce) else {
             return false;
         };
         let (along, across) = if s.horizontal { (d.x, d.y) } else { (d.y, d.x) };
@@ -321,7 +330,7 @@ impl Controls {
             })
             .map(|h| h.instance)
         });
-        let Some((instance, (s, track))) = found.and_then(|id| Some((id, scene.elastic(id)?)))
+        let Some((instance, (s, track))) = found.and_then(|id| Some((id, scene.elastic(id, !self.host_stops_bounce)?)))
         else {
             return;
         };
@@ -341,11 +350,16 @@ impl Controls {
         let Some((edge, (s, track))) = self
             .edge
             .as_mut()
-            .and_then(|e| scene.elastic(e.instance).map(|found| (e, found)))
+            .and_then(|e| scene.elastic(e.instance, !self.host_stops_bounce).map(|found| (e, found)))
         else {
             return;
         };
-        edge.until = now + LONGEST_HOLD;
+        edge.until = now
+            + if self.host_rests {
+                Router::TIMEOUT
+            } else {
+                LONGEST_HOLD
+            };
         let offset = edge.stretch.pull(s.value, delta, track, scene.scale);
         self.place_edge(scene, s, offset);
     }
@@ -360,21 +374,25 @@ impl Controls {
         }
     }
 
-    pub(super) fn release_edge(&mut self, scene: &mut Scene<'_>, now: f64) {
+    /// Whether a held edge let go: the lift is then taken, even where the pull is too small to show.
+    pub(super) fn release_edge(&mut self, scene: &mut Scene<'_>, now: f64) -> bool {
+        // The fingers that lift tell how fast they were moving, once.
+        let lifted = std::mem::take(&mut self.lift_speed);
         let Some(edge) = self.edge.as_mut().filter(|edge| edge.is_held()) else {
-            return;
+            return false;
         };
         if self.reduces_motion {
             self.drop_edge(scene);
-        } else if let Some((s, track)) = scene.elastic(edge.instance) {
-            edge.stretch.settle(s.value, 0., track, scene.scale, now);
+        } else if let Some((s, track)) = scene.elastic(edge.instance, !self.host_stops_bounce) {
+            let speed = if s.horizontal { lifted.x } else { lifted.y };
+            edge.stretch.settle(s.value, speed, track, scene.scale, now);
         }
+        true
     }
 
     fn step_edge(&mut self, scene: &mut Scene<'_>, now: f64) {
         let Some(edge) = &self.edge else { return };
-        let found = scene
-            .elastic(edge.instance)
+        let found = scene.elastic(edge.instance, !self.host_stops_bounce)
             .filter(|(s, track)| edge.is_placed(*s) && held(*track, s.value) == s.value);
         let seen = self
             .walk
@@ -400,9 +418,9 @@ impl Controls {
         }
     }
 
-    fn drop_edge(&mut self, scene: &mut Scene<'_>) {
+    pub(super) fn drop_edge(&mut self, scene: &mut Scene<'_>) {
         let Some(edge) = self.edge.take() else { return };
-        if let Some((mut s, _)) = scene.elastic(edge.instance)
+        if let Some((mut s, _)) = scene.elastic(edge.instance, !self.host_stops_bounce)
             && s.move_by(0.)
         {
             self.move_scroll(scene, edge.instance, s);

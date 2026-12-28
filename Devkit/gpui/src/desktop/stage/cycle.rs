@@ -35,19 +35,24 @@ impl Cycle {
     fn turn(&self, time: f64) -> f64 {
         ((time + self.ahead) / self.every).floor()
     }
+
+    fn color(&self, colors: &[u32], time: f64) -> u32 {
+        colors[self.start..][..self.len][self.turn(time).rem_euclid(self.len as f64) as usize]
+    }
 }
 
 impl Cycling {
     pub(super) fn color(&self, colors: &[u32], time: f64) -> Hsla {
-        let Cycle { start, len, .. } = self.cycle;
-        rgba(colors[start..][..len][self.cycle.turn(time).rem_euclid(len as f64) as usize]).into()
+        rgba(self.cycle.color(colors, time)).into()
     }
 }
 
 impl Stage {
     pub(super) fn push_path(&mut self, outline: Outline, fill: Fill) {
         let (at, key, area, cycle) = (self.frame.items.len(), outline.key, outline.area, self.cycle.take());
+        let style = outline.contours.style;
         self.push(None, Shape::Path(outline, fill));
+        self.keep_arc(at, key, style, fill);
         if let Some(cycle) = cycle && let Some(item) = self.frame.items.get(at) {
             self.frame.cycles.push(Cycling { item: at, key, shown: area.intersect(&item.clip), cycle });
         }
@@ -69,6 +74,30 @@ impl Stage {
         })
     }
 
+    pub(super) fn take_turns(&mut self, is_refused: bool) -> bool {
+        if is_refused {
+            self.frame.cycles.clear();
+            self.frame.arcs.clear();
+        }
+        !(self.frame.cycles.is_empty() && self.frame.arcs.is_empty())
+    }
+
+    pub(super) fn put_cycles(&mut self, scene: &Scene) -> Option<f64> {
+        let (first, colors, time) = (self.frame.items.len() - scene.items().len(), self.frame.colors.len(), staged_at());
+        let is_free = !self.parts.is_open() && !self.layers.is_open();
+        self.frame.colors.extend_from_slice(scene.colors());
+        for cycling in scene.cycles() {
+            let item = first + cycling.item;
+            if let Some(Item { clip, shape: Shape::Path(outline, fill), .. }) = self.frame.items.get_mut(item) {
+                let cycle = Cycle { start: colors + cycling.cycle.start, ..cycling.cycle };
+                let turned = Cycling { item, key: outline.key, shown: outline.area.intersect(clip), cycle };
+                *fill = Fill::Solid(turned.color(&self.frame.colors, time));
+                self.frame.cycles.extend(is_free.then_some(turned));
+            }
+        }
+        next_turn(scene.cycles(), time).filter(|_| !is_free).map(|at| (at - time).max(0.001))
+    }
+
     pub(super) fn end_cycles(&mut self) -> Option<f64> {
         self.cycle = None;
         if self.plays() {
@@ -76,11 +105,12 @@ impl Stage {
         }
         let next = next_turn(&self.frame.cycles, staged_at());
         self.frame.cycles.clear();
+        self.frame.arcs.clear();
         next
     }
 }
 
-fn depth_after(items: &[Item], depth: usize) -> usize {
+pub(super) fn depth_after(items: &[Item], depth: usize) -> usize {
     items.iter().fold(depth, |depth, item| match item.shape {
         Shape::Group(Group::Keep { .. }, _) => depth + 1,
         Shape::Group(group, _) => depth.saturating_sub(group.reads()),
@@ -93,6 +123,12 @@ fn next_turn(cycles: &[Cycling], time: f64) -> Option<f64> {
 }
 
 impl Scene {
+    pub(super) fn now(&self) -> Self {
+        let mut scene = self.clone();
+        scene.time = staged_at();
+        scene
+    }
+
     fn cycles(&self) -> &[Cycling] {
         self.frame.as_deref().map_or(&[], |f| f.cycles.as_slice())
     }
@@ -128,7 +164,7 @@ impl Scene {
     }
 
     pub fn is_still(&self) -> bool {
-        self.cycles().is_empty() && !self.has_parts()
+        self.cycles().is_empty() && self.arcs().is_empty() && !self.has_parts()
     }
 
     pub fn next_turn(&self) -> Option<f64> {
@@ -627,14 +663,25 @@ impl Steps {
 
 #[ffi_export]
 pub fn loom_path_cycle(colors: c_slice::Ref<'_, u32>, time: f64, every: f64) -> bool {
+    cycle_path(&colors, time - staged_at(), every).is_some()
+}
+
+#[cfg(test)]
+thread_local!(pub static REFUSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+pub(super) fn cycle_path(colors: &[u32], ahead: f64, every: f64) -> Option<u32> {
+    #[cfg(test)]
+    if REFUSES.get() {
+        return None;
+    }
     stage(|s| {
-        let ahead = time - staged_at();
         if s.parts.is_open() || s.layers.is_open() || s.blend.is_some() || !s.stops.is_empty() || !(1..=LONGEST).contains(&colors.len()) || !ahead.is_finite() || !(every > 0.) {
-            return false;
+            return None;
         }
         let start = s.frame.colors.len();
-        s.frame.colors.extend_from_slice(&colors);
-        s.cycle = Some(Cycle { start, len: colors.len(), ahead, every });
-        true
+        s.frame.colors.extend_from_slice(colors);
+        let cycle = Cycle { start, len: colors.len(), ahead, every };
+        s.cycle = Some(cycle);
+        Some(cycle.color(&s.frame.colors, staged_at()))
     })
 }

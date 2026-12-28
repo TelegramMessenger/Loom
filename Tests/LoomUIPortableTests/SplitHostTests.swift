@@ -180,10 +180,10 @@ final class SplitHostTests: XCTestCase {
         }
         XCTAssertEqual(columns.split.state, .dual)
         XCTAssertFalse(columns.split.isAnimating)
-        columns.drag(by: -400) { _ = [0, 0, 0.1].map { columns.seam(after: $0) } }
-        XCTAssertFalse(columns.folded)
+        columns.drag(by: -400) { _ = [0, 0, 0.1].map { columns.seam(after: $0) }; columns.split.applySidebarSide(.trailing, animated: true) }
+        XCTAssertTrue(columns.split.isFolding && !columns.folded, "the list goes on folding while it changes its side")
         columns.split.setFrameSize(CGSize(width: 900, height: 300))
-        XCTAssertTrue(columns.folded && columns.seam(after: 0) == 90, "a slide that a resize ends is told too")
+        XCTAssertTrue(columns.folded && columns.seam(after: 0, right: true) == 90, "a slide that a resize ends is told too")
     }
 
     func testOnlyTheDividerShowsAResizePointer() {

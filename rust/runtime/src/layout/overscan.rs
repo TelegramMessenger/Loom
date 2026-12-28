@@ -119,8 +119,7 @@ impl PageLayout {
                 continue;
             }
             if self.has_headers(rows) {
-                let (views, holds) = self.pin_holds(rows, &seen)?;
-                pinned.extend(views);
+                let holds = self.pin_holds(rows, &seen, &mut pinned)?;
                 range = [range[0].max(holds[0]), range[1].min(holds[1])];
             }
             let offsets = &self.layout.tree.rows(rows).offsets;
@@ -135,7 +134,11 @@ impl PageLayout {
     }
 
     pub fn pin_rows(&self, scroll: u32) -> Option<(crate::identity::InstanceId, f64, &super::rows::Rows)> {
-        self.lists.iter().find_map(|&list| {
+        self.pin_groups(scroll).next()
+    }
+
+    pub(super) fn pin_groups(&self, scroll: u32) -> impl Iterator<Item = (crate::identity::InstanceId, f64, &super::rows::Rows)> {
+        self.lists.iter().filter_map(move |&list| {
             if !self.is_inside(list, scroll) || self.is_left_out(list, true) { return None; }
             let seen = self.window(list, Size::default())?;
             let rows = self.layout.tree.rows(list);

@@ -649,6 +649,52 @@ fn a_tab_marker_is_drawn_by_the_lens_program_and_flat_without_transparency() {
 }
 
 #[test]
+fn a_raised_switch_is_drawn_by_the_lens_program_and_its_knob_fades() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, Scene, Shell, Step, SwitchLook, ThumbGlass};
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageSurface, Size};
+    let hex = include_str!("../runtime/tests/fixtures/tab-group.txt").trim();
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut measure = DesktopMeasurer::new(1.);
+    let surface = PageSurface { viewport: Size { width: 100., height: 40. }, now: 0., ..PageSurface::default() };
+    let page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let frame = Frame { x: 40., y: 8., width: 40., height: 24. };
+    let shell = Shell { frame, radii: [12.; 4], smooth: false };
+    let command = |step| SceneCommand { element: 0, instance: 0, step };
+    let mirror = loom_render::drawing::Affine { a: -1., b: 0., c: 0., d: 1., tx: 100., ty: 0. };
+    let mut drawn = |raised: Option<f64>, alpha, reduced, mirrored: bool| {
+        let mut scene = Scene::default();
+        if mirrored {
+            scene.commands.push(command(Step::Group { effect: Effect::Transform(mirror), end: 3 }));
+        }
+        let first = scene.commands.len() as u32;
+        scene.commands.push(command(Step::Shadow { shell, offset: [0., 0.5], radius: 0.5, color: [0., 0., 0., 0.12] }));
+        scene.commands.push(command(Step::Fill { shell, color: [1.; 4] }));
+        scene.raised_switches.extend(raised.map(|opacity| SwitchLook { command: first, glass: ThumbGlass { frame, lift: 1., opacity } }));
+        scene.set_reduced_transparency(reduced);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 100., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), true);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &Fixture::default() };
+        scene_batch::page(&mut batch, frame, &scene, Affine::IDENTITY, alpha).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let is_glass: Vec<_> = built.items().iter().map(|item| matches!(item.shape, Shape::Glass(_))).collect();
+        is_glass
+    };
+    for mirrored in [false, true] {
+        assert_eq!(drawn(Some(0.), 1., false, mirrored), [true], "{mirrored}");
+        assert_eq!(drawn(Some(0.5), 1., false, mirrored), [true, false, false], "{mirrored}");
+        assert_eq!(drawn(Some(0.), 1., true, mirrored), [false, false], "{mirrored}");
+        assert_eq!(drawn(Some(0.), 0.5, false, mirrored), [false, false], "{mirrored}");
+    }
+    assert_eq!(drawn(None, 1., false, false), [false, false]);
+}
+
+#[test]
 fn flat_glass_respects_the_view_corners_and_force_blur_tint() {
     use loom_render::{glass::Panel, runtime::Theme};
     let _guard = media::tests::exclusive();
@@ -2222,6 +2268,36 @@ fn a_box_goes_on_to_its_new_offset_while_its_view_leaves() {
 }
 
 #[test]
+fn a_part_goes_on_to_scale_and_turn_while_its_view_leaves() {
+    let plain = concat!(
+        "4c4f4f4d06000b000573686f776e046e6561720723666666666666056375727665086475726174696f6e066c696e6561720e",
+        "7c666164652f342f6c696e656172072330303030303002676f046d6f76650102040500020102020200040501010804000300",
+        "07050003c0020101000201000500020101050002010000020100010305110005110005030a0003400b0003082f01002b0008",
+        "0005060302000200030a0003500b00035033000507010013000001010f000126010101020200030a0003500b000350110005",
+        "08010304020900000a000100070000",
+    );
+    let picture = concat!(
+        "4c4f4f4d06000d000573686f776e046e65617205616e676c6506636f6c6f7273072366666666666605637572766508647572",
+        "6174696f6e066c696e6561720e7c666164652f342f6c696e656172072330303030303002676f046d6f766502020304020607",
+        "0002010202020004050101080400030007050003c00201010002010005000201010500020100000201000103051100054b00",
+        "080003b4010602050505050a0003400b0003082f01002b00080105080302000200030a0003500b0003503300050901001300",
+        "0001010f000126010101020200030a0003500b0003501100050a010304020b00000c000100070000",
+    );
+    let scaled = concat!(
+        "4c4f4f4d06000b000573686f776e046e6561720723666666666666056375727665086475726174696f6e066c696e6561720e",
+        "7c666164652f342f6c696e656172072330303030303002676f046d6f76650102040500020102020200040501010804000302",
+        "070500049a9999999999c93f0101000201000500020101050002010000020100010305110005110005030a0003400b000340",
+        "2e01002b00080005060302000200030a0003500b00035033000507010013000001010f000126010101020200030a0003500b",
+        "00035011000508010304020900000a000100070000",
+    );
+    for (page, at, lit) in [(plain, [20, 8], true), (plain, [8, 20], false), (picture, [20, 8], true), (picture, [8, 20], false), (scaled, [20, 20], true), (scaled, [10, 10], false)] {
+        let shown = leaving_pixels(page, &[(1., &[1]), (1.1, &[]), (1.3, &[0]), (1.5625, &[]), (1.9, &[])], at);
+        let last = shown[if page == scaled { 5 } else { 4 }];
+        assert_eq!(last[0] > 150, lit, "{at:?}: {shown:?}");
+    }
+}
+
+#[test]
 fn a_box_that_goes_on_in_a_layer_leaves_its_neighbours_in_their_place() {
     let turned = concat!(
         "4c4f4f4d06000e000573686f776e046e65617205616e676c6506636f6c6f7273072330306666303007233030383830300723",
@@ -2297,6 +2373,30 @@ fn a_card_goes_on_to_its_new_opacity_as_one_while_its_view_leaves() {
         let is_near = |side: &u8| side.abs_diff(shade) < 9;
         assert!(edge[..3].iter().all(is_near), "{edge:?}");
         assert!(is_near(&middle[0]) && middle[1] < 3 && middle[2] < 3, "{middle:?}");
+    }
+}
+
+#[test]
+fn a_see_through_card_lets_what_it_slides_over_shine_through() {
+    let alone = concat!(
+        "4c4f4f4d040008000573686f776e072330306666303007233030303066660723666630303030137c736c6964654c6566742f",
+        "342f6c696e656172072330303030303002676f0001010200020101000201000500010100000107110004110005020a000310",
+        "0b0003502c00031f00110003110005030a0003280b00032800110003110005040a0003140b000314000200040a0003280b00",
+        "0328160004000000000000e03f3300050502010213000001030f000126010001040200030a0003500b000350110005060200",
+        "050601070000000700",
+    );
+    let within = concat!(
+        "4c4f4f4d040008000573686f776e072330306666303007233030303066660723666630303030137c736c6964654c6566742f",
+        "342f6c696e656172072330303030303002676f0001010200020101000201000500010100000108110004110005020a000310",
+        "0b0003502c00031f00110003110005030a0003280b00032800110003110005040a0003140b000314000200030a0003280b00",
+        "0328160004000000000000e03f020102000004010003000a0003300b00033033000505010313000001040f00012601000105",
+        "0200030a0003500b000350110005060200060701070000000700",
+    );
+    for page in [alone, within] {
+        let shown = leaving_pixels(page, &[(1., &[0]), (4., &[])], [4, 12]);
+        assert_eq!(shown[0], [0, 255, 0, 255]);
+        let [red, green, blue, _] = shown[2];
+        assert!(red == 0 && green.abs_diff(128) < 2 && blue.abs_diff(128) < 2, "{shown:?}");
     }
 }
 
@@ -2433,6 +2533,7 @@ fn the_flat_glass_coat_goes_under_the_path_border() {
         lens: true, baked: false, dark: false, follows_system: true, radius: None,
         tint: None, strength: 0.3, border: false, shadow: false, force_blur: false,
         custom_tint: false, clip: false, clear: false,
+        outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
     };
     scene.glass.push((TableRange { start: 1, count: 1 }, glass));
 

@@ -1,6 +1,6 @@
 use crate::blocks::LANES;
 use crate::number::{floor, least, most};
-use std::f64::consts::PI;
+use std::{f64::consts::PI, ops::Range};
 
 pub(crate) type Color = [f32; 4];
 pub(crate) type Level = [u8; 4];
@@ -28,6 +28,12 @@ impl<'a> Image<'a> {
         [self.width, self.height]
     }
 
+    pub fn part(self, columns: Range<usize>, rows: Range<usize>) -> Option<Self> {
+        let holds = !columns.is_empty() && !rows.is_empty() && columns.end <= self.width && rows.end <= self.height;
+        let start = rows.start * self.bytes_per_row + columns.start * 4;
+        holds.then(|| Self { width: columns.len(), height: rows.len(), pixels: &self.pixels[start..], ..self })
+    }
+
     pub fn with_reduction(self, side: f32, draw: impl FnOnce(Image<'_>)) {
         let longest = self.width.max(self.height);
         if longest <= crate::reduction::SOURCE_SIDE as usize {
@@ -40,6 +46,19 @@ impl<'a> Image<'a> {
         let size = (self.width as u32, self.height as u32);
         let (w, h, pixels) = crate::reduction::reduce_pixels::<true>(limit, size, |y| self.row(y));
         draw(Image { pixels: &pixels, width: w as usize, height: h as usize, bytes_per_row: w as usize * 4 });
+    }
+
+    pub fn tinted(&self, rgba: u32) -> Vec<u8> {
+        let [red, green, blue, strength] = rgba.to_be_bytes().map(u32::from);
+        let levels: [Level; 256] = std::array::from_fn(|alpha| {
+            let part = |color| (color * alpha as u32 / 255 * strength / 255) as u8;
+            [part(blue), part(green), part(red), part(255)]
+        });
+        let mut pixels = Vec::with_capacity(self.width * self.height);
+        for y in 0..self.height {
+            pixels.extend(self.row(y).iter().map(|level| levels[usize::from(level[3])]));
+        }
+        pixels.into_flattened()
     }
 
     pub(crate) fn row(&self, y: usize) -> &'a [Level] {
@@ -224,6 +243,16 @@ fn lanczos(distance: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{Image, color, levels};
+
+    #[test]
+    fn tint_packs_a_crop_from_padded_rows() {
+        let mut bytes = [255; 26];
+        bytes[7] = 0;
+        bytes[11] = 128;
+        bytes[20] = 64;
+        let part = Image::new(&bytes, 3, 2, 13).unwrap().part(1..3, 0..2).unwrap();
+        assert_eq!(part.tinted(0xff804080), [0, 0, 0, 0, 16, 32, 64, 64, 8, 16, 32, 32, 32, 64, 128, 128]);
+    }
 
     #[test]
     fn reduction_uses_the_last_column_and_skips_row_padding() {

@@ -151,6 +151,7 @@ fn kind(element: Element) -> Kind {
 pub struct ControlPage {
     host_pins: std::collections::HashMap<crate::identity::InstanceId, f64>,
     host_pin_edges: Vec<(crate::identity::InstanceId, u32, u32)>,
+    projected: Vec<(usize, Frame, Option<u32>)>,
     nodes: Vec<HitNode>,
     poses: Vec<ProjectivePose>,
     revision: u64,
@@ -663,7 +664,8 @@ pub(crate) fn moves_content(page: &PageLayout, e: u32) -> bool {
     let kind = tree.n(e).kind;
     tree.is_pager(e)
         || kind == Element::Fits
-        || tree.is_lazy(e) && page.pinned_views(e).is_some()
+        || tree.is_lazy(e) && page.has_pinned_views(e)
+        || page.movers.projected(e).is_some()
         || page.pose(e) != crate::display::Pose::default()
         || page.resting_cube_side(e).is_some()
         || !kind.transparent()
@@ -910,7 +912,52 @@ impl ControlPage {
         Ok(Some(None))
     }
 
+    fn restore_projected(&mut self) {
+        for (index, frame, pose) in self.projected.drain(..).rev() {
+            self.nodes[index].frame = frame;
+            self.nodes[index].pose = pose;
+            self.poses.pop();
+        }
+    }
+
+    pub(crate) fn project_motion(&mut self, page: &PageLayout) {
+        self.restore_projected();
+        for &e in &page.movers.projected_elements {
+            let Some(shown) = page.movers.projected(e) else { continue };
+            let index = page.instance_of(e) as usize;
+            let Some(node) = self.nodes.get_mut(index) else { continue };
+            self.projected.push((index, node.frame, node.pose));
+            node.frame = page.projected_frame(e);
+            let [x, y] = page.pivot(e, shown.frame);
+            let turn = shown.turn;
+            let [sx, sy] = turn.scale;
+            node.pose = Some(self.poses.len() as u32);
+            let pose = crate::display::Pose { offset: turn.offset, rotation: turn.angle, scale: [1., sx, sy], flips: false };
+            self.poses.push(super::pose::matrix(pose, Point { x, y }));
+        }
+        let matched = page.matching.projected().map(|(e, [x, y])| (e, loom_motion::element_transition::Pose {
+            opacity: 1., scale: 1., offset: loom_motion::Point { x, y }, blur_own: 1., blur_radius: 0.,
+        }));
+        for (e, entry) in page.entrances.projected().chain(matched) {
+            let index = page.instance_of(e) as usize;
+            let Some(node) = self.nodes.get_mut(index) else { continue };
+            self.projected.push((index, node.frame, node.pose));
+            let [x, y] = page.pivot(e, node.frame);
+            let pose = crate::display::Pose { offset: [entry.offset.x, entry.offset.y], rotation: 0., scale: [entry.scale, 1., 1.], flips: false };
+            let mut next = super::pose::matrix(pose, Point { x, y });
+            if let Some(old) = node.pose {
+                let own = self.poses[old as usize];
+                next.tx += (1. - entry.scale) * (x - own.center.x);
+                next.ty += (1. - entry.scale) * (y - own.center.y);
+                next = super::pose::compose(own, next);
+            }
+            node.pose = Some(self.poses.len() as u32);
+            self.poses.push(next);
+        }
+    }
+
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
+        self.restore_projected();
         page.follow_page();
         self.unpin();
         if (self.keeps(session, page) || self.is_untouched(session, page))
@@ -1302,8 +1349,8 @@ impl ControlPage {
     fn pin_headers(&mut self, session: &Session<'_>, page: &PageLayout) -> Result<()> {
         for at in 0..self.lists.len() {
             let list = self.lists[at];
-            let Some((views, shift)) = page.pinned_views(list) else { continue };
-            for view in views {
+            let Some((views, shift)) = page.pinned_views_inline(list) else { continue };
+            for &view in views.as_slice() {
                 let (mut child, mut shift) = (view, Some(shift));
                 while child != list {
                     self.pin(self.by_element[child as usize], shift.take())?;
@@ -1826,6 +1873,10 @@ impl ControlPage {
         self.placed(instance, self.nodes.get(instance as usize)?.frame, slide, None, |node, frame| self.posed(node, frame))
     }
 
+    pub(crate) fn unposed_frame(&self, instance: u32) -> Option<Frame> {
+        self.placed(instance, self.nodes.get(instance as usize)?.frame, None, None, |_, frame| frame)
+    }
+
     pub fn inspected_frame(&self, instance: u32) -> Option<crate::model::Frame> {
         self.inspected_frame_in(instance, None)
     }
@@ -1972,6 +2023,14 @@ impl ControlPage {
             child = parent;
         }
         Some(place)
+    }
+
+    pub fn tap_at(&self, instance: u32, local: Option<Point>) -> Option<Tap> {
+        let frame = self.nodes.get(instance as usize)?.frame;
+        let local = local.unwrap_or(Point { x: frame.width / 2., y: frame.height / 2. });
+        let point = Affine::moved(frame.x + local.x, frame.y + local.y).then(self.told_place(instance)?);
+        let window = Point { x: point.tx, y: point.ty };
+        Some(Tap { local, window, modifiers: 0 })
     }
 
     pub fn answers(&self, instance: u32) -> bool {

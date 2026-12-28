@@ -32,13 +32,14 @@ impl Issue {
     }
 
     fn compiler(file: &Path, severity: &'static str, error: CompileError) -> Self {
+        let foreign = error.file.is_some();
         Self {
             file: error.file.map(PathBuf::from).unwrap_or_else(|| file.into()),
             severity,
             message: error.message,
             line: Some(error.line),
             column: Some(error.column),
-            fix: error.fix.map(|f| *f),
+            fix: if foreign { None } else { error.fix.map(|f| *f) },
         }
     }
 
@@ -92,6 +93,26 @@ fn path_order(a: &Path, b: &Path) -> std::cmp::Ordering {
 impl Report {
     pub fn ok(&self) -> bool {
         self.issues.iter().all(|i| i.severity != "error")
+    }
+
+    pub(crate) fn use_report_paths(&mut self, paths: &BTreeMap<PathBuf, PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        fn relabel<T>(entries: &mut BTreeMap<PathBuf, T>, paths: &BTreeMap<PathBuf, PathBuf>) {
+            *entries = std::mem::take(entries)
+                .into_iter()
+                .map(|(file, value)| (paths.get(&file).cloned().unwrap_or(file), value))
+                .collect();
+        }
+        for issue in self.issues.iter_mut().chain(&mut self.repaired) {
+            if let Some(path) = paths.get(&issue.file) {
+                issue.file.clone_from(path);
+            }
+        }
+        relabel(&mut self.costs, paths);
+        relabel(&mut self.budgets, paths);
+        relabel(&mut self.regressions, paths);
     }
 
     pub fn json(&self) -> String {
@@ -466,9 +487,14 @@ impl Environment {
             if previous.as_ref().is_none_or(|(p, _)| p != &screen) {
                 let source = fs::read_to_string(&screen)
                     .map_err(|e| Issue::new(file, "error", crate::files::read_error(&screen, e)))?;
-                match crate::files::compile_checked(
+                match loom_compiler::check_with_assets(
                     source.strip_prefix('\u{feff}').unwrap_or(&source),
                     &options,
+                    &|name| crate::files::text_resource(&screen, name),
+                    &|name, importer| {
+                        crate::files::module_file(root, name, importer).map(|(_, bytes)| bytes)
+                    },
+                    &mut || {},
                 ) {
                     Ok(c) => *previous = Some((screen.clone(), c.document)),
                     Err(_) if all.contains(screen.as_path()) => {
@@ -687,5 +713,36 @@ impl Findings for Report {
     }
     fn fixes(&self) -> Vec<&Fix> {
         self.issues.iter().filter_map(|i| i.fix.as_ref()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_compiler::Edit;
+
+    fn sample_error(file: Option<&str>) -> CompileError {
+        let mut error = CompileError::new("timeline warning", 3, 9);
+        error.file = file.map(str::to_owned);
+        error.fix = Some(Box::new(Fix(vec![Edit {
+            offset: 12,
+            old: "keyframes".into(),
+            new: "opacity(0).keyframes".into(),
+        }])));
+        error
+    }
+
+    #[test]
+    fn compiler_issue_strips_fix_for_foreign_file_and_keeps_local_fix() {
+        let screen = Path::new("screen.loom");
+        let foreign = Issue::compiler(screen, "warning", sample_error(Some("module.loom")));
+        assert_eq!(foreign.file, PathBuf::from("module.loom"));
+        assert!(foreign.fix.is_none());
+        assert!(!foreign.json().contains("\"repairable\":true"));
+
+        let local = Issue::compiler(screen, "warning", sample_error(None));
+        assert_eq!(local.file, PathBuf::from("screen.loom"));
+        assert!(local.fix.is_some());
+        assert!(local.json().contains("\"repairable\":true"));
     }
 }

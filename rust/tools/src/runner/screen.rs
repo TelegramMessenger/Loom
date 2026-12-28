@@ -10,7 +10,7 @@ use super::{
 use crate::{
     Value,
     protocol::{Fields, object},
-    scenario::Scenario,
+    scenario::{Scenario, state_slot},
 };
 use loom_compiler::{Builtin, Document, PropKey, Trust as Access, libraries::FunctionKind};
 use loom_runtime::{
@@ -18,10 +18,14 @@ use loom_runtime::{
     controls::{
         actions::{Actions, Tap},
         batch::{CapturedInstances, Change, Controls, Input as ControlInput, TimedInput},
-        input_keys,
+        caret_places::{CaretPlaces, Letter},
+        choice::ChoiceInput,
+        editing::FieldActions,
+        input_keys::{self, System},
         keyboard::{COMMAND, CONTROL, KeyChord, OPTION, SHIFT},
         page::ControlPage,
         reorder,
+        typing::{Row, Rows, Segmented, Typed, Typing},
     },
     display::{Display, Grid, Stage, Theme},
     document::decode,
@@ -78,9 +82,7 @@ fn trust(t: Access) -> Trust {
     }
 }
 fn slot(doc: &Document, name: &str) -> Result<SlotId, String> {
-    doc.state
-        .iter()
-        .position(|s| &*s.name == name)
+    state_slot(doc, name)
         .map(|i| SlotId(i as u32))
         .ok_or_else(|| format!("unknown state slot {name}"))
 }
@@ -148,9 +150,30 @@ struct Keyboard {
     controls: Controls,
     actions: Actions,
     held: CapturedInstances,
+    typing: Option<Typing>,
 }
 
 impl Keyboard {
+    const SYSTEM: System = if cfg!(target_os = "macos") {
+        System::Mac
+    } else if cfg!(target_os = "windows") {
+        System::Windows
+    } else {
+        System::Linux
+    };
+
+    fn field_editor(&mut self, identity: InstanceId, text: &str) -> &mut Typing {
+        if self
+            .typing
+            .as_ref()
+            .is_some_and(|t| t.identity != identity || t.editor.edit.text() != text)
+        {
+            self.typing = None;
+        }
+        self.typing
+            .get_or_insert_with(|| Typing::new(identity, text, false, 0, Self::SYSTEM))
+    }
+
     fn follow(&mut self, instances: &[Instance]) {
         let held = std::mem::take(&mut self.held);
         self.controls.rebind_instances(held, instances);
@@ -586,6 +609,7 @@ impl Screen<'_> {
                     args,
                     ..
                 } => (*function, args, Some(Target::Source(*slot, *generation))),
+                Effect::ActionStopped(_) | Effect::Handled { .. } | Effect::Timer { .. } => continue,
                 Effect::CancelAwait { request, branch } => {
                     self.pending.retain(
                         |p| !matches!(p.target,Target::Reply(r,b,_) if r==*request&&b==*branch),
@@ -652,9 +676,9 @@ impl Screen<'_> {
                     let (delay, value, failed) = match script {
                         None if name == "time.sleep" => (
                             args.first()
-                                .and_then(Value::as_double)
-                                .unwrap_or(0.)
-                                .clamp(0., 3_600_000.),
+                                .and_then(Value::as_finite_double)
+                                .filter(|&ms| ms > 0.)
+                                .map_or(0., |ms| ms.min(3_600_000.)),
                             Value::Bool(true),
                             false,
                         ),
@@ -882,11 +906,14 @@ impl Screen<'_> {
                     if *instance as usize == index)
             })
         };
-        if let Some((index, identity)) = aimed
+        let activated = if let Some((index, identity)) = aimed
             && activates(index)
         {
-            self.active = Some(identity)
-        }
+            self.active = Some(identity);
+            Some(identity)
+        } else {
+            None
+        };
         let instances = self.runtime.instances();
         keyboard.held = keyboard.controls.capture_instances(instances);
         if self.runtime.revision() != before {
@@ -895,6 +922,12 @@ impl Screen<'_> {
         }
         let current = self.held_focus();
         if current.map(|focus| focus.1) != previous.map(|focus| focus.1) {
+            if let Some(keyboard) = &mut self.keyboard {
+                keyboard.typing = None;
+            }
+            if activated.is_none() {
+                self.active = current.map(|(_, id)| id);
+            }
             for (focus, focused) in [(previous, false), (current, true)] {
                 if let Some((at, identity)) = focus
                     && let Some(i) = self.follow(at, identity)
@@ -927,53 +960,58 @@ impl Screen<'_> {
         local: Option<loom_runtime::controls::Point>,
         menu: bool,
     ) -> Result<(), String> {
-        use loom_runtime::controls::Point;
-        let (frame, _) = self.viewport.bounds(index);
-        let local = local.unwrap_or(Point {
-            x: frame.width / 2.,
-            y: frame.height / 2.,
-        });
-        let window = Point {
-            x: frame.x + local.x,
-            y: frame.y + local.y,
-        };
-        let change = if menu {
+        self.sync_control_page()?;
+        self.prepared_pointer(index, id, local, menu)
+    }
+    pub(super) fn prepared_pointer(
+        &mut self,
+        index: usize,
+        id: &str,
+        local: Option<loom_runtime::controls::Point>,
+        menu: bool,
+    ) -> Result<(), String> {
+        use loom_runtime::controls::hit::HitWalk;
+        let menu_action = if menu {
             let owner = self.ancestors(index).find_map(|i| {
                 if self.flag(i, PropKey::Disabled) {
                     return None;
                 }
                 Some((i, self.prop(i, PropKey::OnMenu)?.action?))
             });
-            let Some((owner, action)) =
-                owner.filter(|(i, _)| !self.ancestors(*i).any(|p| self.flag(p, PropKey::Busy)))
-            else {
+            // An explicit test menu remains available while its owner is busy, unlike a tap.
+            let Some((owner, action)) = owner else {
                 return Err(format!(
                     "cannot open the menu of #{id}: neither it nor a view around it has .onMenu {{ … }}"
                 ));
             };
-            let (owner_frame, _) = self.viewport.bounds(owner);
+            Some((owner as u32, action))
+        } else {
+            None
+        };
+        let controls = self.keyboard.as_mut().ok_or("control page unavailable")?;
+        let tap = controls
+            .page
+            .tap_at(index as u32, local)
+            .ok_or("control page unavailable")?;
+        let scene = controls.page.scene().ok_or("control page unavailable")?;
+        let change = if let Some((instance, action)) = menu_action {
+            let local = HitWalk::default()
+                .local_point(&scene.tree, scene.root, instance, tap.window)
+                .unwrap_or_default();
             Change::ContextMenu {
-                instance: owner as u32,
+                instance,
                 action,
-                window,
-                local: Point {
-                    x: window.x - owner_frame.x,
-                    y: window.y - owner_frame.y,
-                },
-                segment: None,
+                window: tap.window,
+                local,
+                segment: ChoiceInput::find(scene.choices, instance)
+                    .and_then(|choice| self.viewport.menu_segment(choice, &scene.tree, local.x)),
             }
         } else {
             Change::Activate {
                 instance: index as u32,
-                local: Some(local),
+                local: Some(tap.local),
             }
         };
-        let controls = self.keyboard.get_or_insert_with(Default::default);
-        controls
-            .page
-            .sync(&self.runtime, &mut self.viewport.page)
-            .map_err(reason)?;
-        let scene = controls.page.scene().ok_or("control page unavailable")?;
         let control = scene.targets[index].control;
         if !menu && !control.interactive() {
             return if control.disabled {
@@ -990,11 +1028,7 @@ impl Screen<'_> {
         }
         let changed = controls
             .actions
-            .dispatch(&mut self.runtime, scene.targets, &[change], |_, _, _| Tap {
-                local,
-                window,
-                modifiers: 0,
-            })
+            .dispatch(&mut self.runtime, scene.targets, &[change], |_, _, _| tap)
             .map_err(|e| error(self.doc, e))?;
         if changed {
             self.record()?;
@@ -1006,6 +1040,11 @@ impl Screen<'_> {
     pub(super) fn settle_rows(&mut self) -> Result<(), String> {
         self.viewport.page.build_settled_rows();
         self.record()
+    }
+    fn sync_control_page(&mut self) -> Result<(), String> {
+        let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
+        page.sync(&self.runtime, &mut self.viewport.page)
+            .map_err(reason)
     }
     pub(super) fn drawn(&mut self) -> Result<Vec<Drawn>, String> {
         let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
@@ -1135,12 +1174,157 @@ impl Screen<'_> {
         Ok(false)
     }
 
+    fn field_rows(text: &str, width: f64) -> Rows {
+        let mut rows = Rows::default();
+        let mut byte = 0;
+        let mut unit = 0;
+        for (end, _) in super::viewport::rows(text, width) {
+            let line = &text[byte..end];
+            let start = unit;
+            let mut letters = Vec::new();
+            for (i, ch) in loom_strings::characters(line.trim_end_matches('\n')).enumerate() {
+                let from = unit;
+                unit += ch.encode_utf16().count();
+                letters.push(Letter {
+                    start: from,
+                    end: unit,
+                    leading: i as f64,
+                    trailing: (i + 1) as f64,
+                    rtl: false,
+                });
+            }
+            rows.rows.push(Row {
+                units: start..unit,
+                y: rows.rows.len() as f64,
+                height: 1.,
+                places: CaretPlaces::new(&letters, false, false),
+                ..Default::default()
+            });
+            unit += usize::from(line.ends_with('\n'));
+            byte = end;
+        }
+        rows
+    }
+
+    fn traverse(&mut self, forward: bool) -> Result<(), String> {
+        self.controls(ControlInput::Traverse { forward })?;
+        if let Some((index, LayoutKind::TextField | LayoutKind::SearchField)) = self.focused_field()
+        {
+            let text = self.text(index);
+            let identity = self.runtime.instances()[index].identity;
+            let keyboard = self.keyboard.get_or_insert_with(Default::default);
+            let edit = &mut keyboard.field_editor(identity, &text).editor.edit;
+            edit.select(0, edit.length());
+        }
+        Ok(())
+    }
+
+    fn edit_field_key(
+        &mut self,
+        index: usize,
+        kind: LayoutKind,
+        chord: &KeyChord,
+    ) -> Result<bool, String> {
+        let key = input_keys::navigation(chord.code).unwrap_or(&chord.key);
+        if self.flag(index, PropKey::Disabled) {
+            self.controls(ControlInput::Focus(None))?;
+            return Ok(true);
+        }
+        if key == "space" {
+            return Ok(true);
+        }
+        if key == "escape" {
+            if kind == LayoutKind::SearchField && !self.text(index).is_empty() {
+                self.enter(index, PropKey::Text, Value::string(""))?;
+            }
+            self.controls(ControlInput::Focus(None))?;
+            return Ok(true);
+        }
+        let horizontal = matches!(key, "left" | "right" | "delete" | "forwardDelete");
+        let ctrl = chord.modifiers & CONTROL != 0;
+        let edge = horizontal && ctrl && chord.modifiers & COMMAND != 0;
+        let system = if edge { System::Mac } else { Keyboard::SYSTEM };
+        let mut flags = chord.modifiers & SHIFT;
+        if matches!(key, "a" | "c" | "x" | "z") || edge || ctrl && !horizontal {
+            flags |= COMMAND;
+        } else if horizontal && ctrl || chord.modifiers & OPTION != 0 {
+            flags |= OPTION;
+        }
+        let letter = Some(key);
+        let Some(command) = input_keys::editor_command(system, chord.code, letter, flags) else {
+            return Ok(false);
+        };
+        let number = |key| {
+            self.property(index, key)
+                .and_then(|v| v.as_finite_double())
+                .unwrap_or(0.)
+        };
+        let field = FieldActions {
+            plain: kind == LayoutKind::TextField,
+            line_limit: number(PropKey::LineLimit) as i64,
+            secure: self.flag(index, PropKey::Secure),
+            secret: self
+                .property(index, PropKey::SecretField)
+                .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty())),
+            ..Default::default()
+        };
+        if command == "insertNewline:" && (flags & (SHIFT | OPTION) == 0 || !field.takes_lines()) {
+            return Ok(false);
+        }
+        if (field.secure || field.secret) && matches!(key, "c" | "x") {
+            return Ok(true);
+        }
+        let limit = number(PropKey::Limit) as usize;
+        let text = self.text(index);
+        let identity = self.runtime.instances()[index].identity;
+        let keyboard = self.keyboard.get_or_insert_with(Default::default);
+        let rows = if edge || matches!(key, "home" | "end" | "up" | "down") {
+            let width = keyboard
+                .page
+                .inspected_frame(index as u32)
+                .filter(|_| field.takes_lines())
+                .map_or(f64::INFINITY, |frame| frame.width);
+            Self::field_rows(&text, width)
+        } else {
+            Rows::default()
+        };
+        let typing = keyboard.field_editor(identity, &text);
+        typing.editor.edit.multiline = field.takes_lines();
+        typing.editor.edit.limit = limit;
+        let rules = Segmented {
+            clusters: |text| {
+                loom_strings::characters(text)
+                    .scan(0, |end, c| {
+                        *end += c.len();
+                        Some(*end)
+                    })
+                    .collect()
+            },
+            words: |_| vec![],
+        };
+        let key = Typed::Key {
+            code: chord.code,
+            letter,
+            flags,
+        };
+        let result = typing
+            .apply(&rules, &rows, system, key)
+            .map_err(|e| format!("{e:?}"))?;
+        let updated = typing.editor.edit.text();
+        if updated != text {
+            let value = Value::string(updated);
+            self.enter(index, PropKey::Text, value)?;
+        }
+        Ok(result.handled)
+    }
+
     pub(super) fn key(&mut self, key: &str) -> Result<(), String> {
         let chord = KeyChord::parse(key).ok_or_else(|| format!("unsupported key {key}"))?;
         let modifiers = input_keys::modifier_names(chord.modifiers)
             .map(Input::Text)
             .collect::<Vec<_>>();
         let field = self.focused_field();
+        let owner = self.held_focus().map(|(_, id)| id);
         if self.takes_shortcut(&chord, field, &modifiers)? {
             return Ok(());
         }
@@ -1167,11 +1351,15 @@ impl Screen<'_> {
                 if kind == LayoutKind::CodeField {
                     return Ok(());
                 }
-                return self
-                    .controls(ControlInput::Traverse {
-                        forward: chord.modifiers & SHIFT == 0,
-                    })
-                    .map(|_| ());
+                return self.traverse(chord.modifiers & SHIFT == 0);
+            }
+            if matches!(kind, LayoutKind::TextField | LayoutKind::SearchField) {
+                let Some((index, identity)) = self.held_focus() else {
+                    return Ok(());
+                };
+                if Some(identity) != owner || self.edit_field_key(index, kind, &chord)? {
+                    return Ok(());
+                }
             }
             let Some(name) = nav else {
                 return Ok(());
@@ -1187,11 +1375,7 @@ impl Screen<'_> {
             {
                 return Ok(());
             }
-            return self
-                .controls(ControlInput::Traverse {
-                    forward: chord.modifiers & SHIFT == 0,
-                })
-                .map(|_| ());
+            return self.traverse(chord.modifiers & SHIFT == 0);
         }
         let Some(name) = nav else {
             return Ok(());
@@ -1394,15 +1578,40 @@ impl Screen<'_> {
     pub fn ancestors(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(index), |i| self.parent(*i))
     }
-    pub fn element(&self, id: &str) -> Value {
+    pub(super) fn transformed_reach(
+        &mut self,
+        index: usize,
+    ) -> Result<Option<super::drive::Reach>, String> {
+        let page = &self.viewport.page;
+        if !self.ancestors(index).any(|i| {
+            page.element(i)
+                .is_some_and(|e| page.pose(e) != Default::default())
+                || self.prop(i, PropKey::Transform).is_some()
+        }) {
+            return Ok(None);
+        }
+        self.sync_control_page()?;
+        Ok(self.keyboard.as_ref().map(|controls| {
+            super::drive::drawn_reach(
+                self,
+                index,
+                |i| controls.page.inspected_frame(i as u32).unwrap_or_default(),
+                |_| {},
+            )
+        }))
+    }
+    fn element(&mut self, id: &str) -> Result<Value, String> {
         let Some(i) = self.index(id) else {
-            return object([
+            return Ok(object([
                 ("exists", Value::Bool(false)),
                 ("visible", Value::Bool(false)),
-            ]);
+            ]));
         };
         let (frame, intersects) = self.viewport.bounds(i);
-        let visible = intersects && !self.ancestors(i).any(|n| self.hidden(n));
+        let visible = self
+            .transformed_reach(i)?
+            .map_or(intersects, |reach| reach.visible)
+            && !self.ancestors(i).any(|n| self.hidden(n));
         let shown_text = |index| {
             if self.flag(index, PropKey::Hidden) {
                 String::new()
@@ -1422,14 +1631,14 @@ impl Screen<'_> {
                 }
             });
         }
-        object([
+        Ok(object([
             ("exists", Value::Bool(true)),
             ("visible", Value::Bool(visible)),
             ("disabled", Value::Bool(self.flag(i, PropKey::Disabled))),
             ("text", Value::string(&text)),
             ("frame", super::viewport::record(frame)),
             ("scrollOffset", Value::Double(self.viewport.position(i))),
-        ])
+        ]))
     }
 }
 
@@ -1503,7 +1712,7 @@ impl Screen<'_> {
                     .as_str()
                     .ok_or_else(|| format!("{name} argument 1 must be a string"))?;
                 if name == "element" {
-                    return Ok(self.element(id));
+                    return self.element(id);
                 }
                 export(
                     self.runtime.values(),

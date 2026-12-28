@@ -35,7 +35,7 @@ struct HeldRow {
     key: crate::model::Value,
     storage: crate::values::Arena,
     offset: f64,
-    index: Option<u32>,
+    place: Option<(InstanceId, u32)>,
     once: bool,
 }
 
@@ -80,24 +80,28 @@ struct Mover<'a, 's, H> {
 
 impl PageLayout {
     pub fn held_row_in_view(&self, scroll: u32, slide: f64) -> Option<(InstanceId, usize, f64)> {
-        let (list, origin, rows) = self.pin_rows(scroll)?;
-        let top = position(&self.layout.tree, scroll) + slide - origin;
-        let end = top + self.layout.tree.n(scroll).frame.height;
-        let first = rows.offsets.partition_point(|&y| y < top).saturating_sub(1);
-        let visible = (first..rows.count()).take_while(|&i| rows.offsets[i] < end);
-        let mut shown = visible.filter(|&i| {
-            let height = super::rows::known(rows.heights[i], rows.resolved_estimate());
-            Self::can_pin_row(rows.offsets[i], height, top, false, false)
+        let offset = position(&self.layout.tree, scroll) + slide;
+        let height = self.layout.tree.n(scroll).frame.height;
+        let mut shown = self.pin_groups(scroll).flat_map(|(list, origin, rows)| {
+            let top = offset - origin;
+            let first = rows.offsets.partition_point(|&y| y < top).saturating_sub(1);
+            (first..rows.count())
+                .take_while(move |&i| rows.offsets[i] < top + height)
+                .filter_map(move |i| {
+                    let h = super::rows::known(rows.heights[i], rows.resolved_estimate());
+                    Self::can_pin_row(rows.offsets[i], h, top, false, false)
+                        .then(|| (list, i, rows.offsets[i] - top))
+                })
         });
-        let mut index = shown.next()?;
-        if slide == 0. && rows.offsets[index] < top
+        let first = shown.next()?;
+        if slide == 0. && first.2 < 0.
             && let Some(held) = self.flights.anchors.iter().find(|a| a.scroll == self.identity(scroll))
             && let Some(next) = shown.next()
-            && held.index == u32::try_from(next).ok()
+            && held.place == Some((next.0, next.1 as u32))
         {
-            index = next;
+            return Some(next);
         }
-        Some((list, index, rows.offsets[index] - top))
+        Some(first)
     }
 
     pub(crate) fn hold_row(&mut self, session: &Session<'_>, instance: Option<u32>, key: Option<crate::session::Input<'_>>, offset: f64, once: bool) -> Result<bool> {
@@ -110,7 +114,7 @@ impl PageLayout {
         let next = if let Some(value) = key {
             let mut storage = crate::values::Arena::default();
             let key = value.value(&session.document().constants, &mut storage)?;
-            Some(HeldRow {scroll: id, key, storage, offset, index: None, once})
+            Some(HeldRow {scroll: id, key, storage, offset, place: None, once})
         } else { None };
         self.flights.anchors.retain(|a| a.scroll != id);
         if let Some(anchor) = next {
@@ -128,10 +132,13 @@ impl PageLayout {
             let mut moved = false;
             for hold in &mut anchors {
                 let Some(scroll) = self.live(hold.scroll) else { continue };
-                let Some((list, origin, rows)) = self.pin_rows(scroll) else { continue };
-                if session.lazy_rows(list).is_none() { continue; }
-                hold.index = session.held_row_index(list, hold.key, &hold.storage, hold.index).unwrap_or(None);
-                let Some(row) = hold.index else { continue };
+                let found = self.pin_groups(scroll).find_map(|(list, origin, rows)| {
+                    let hint = hold.place.filter(|p| p.0 == list).map(|p| p.1);
+                    let row = session.held_row_index(list, hold.key, &hold.storage, hint).ok()??;
+                    Some((list, origin, rows, row))
+                });
+                hold.place = found.map(|(list, _, _, row)| (list, row));
+                let Some((list, origin, rows, row)) = found else { continue };
                 let index = row as usize;
                 let Some(&top) = rows.offsets.get(index) else { continue };
                 let clipped = round == 0 && hold.offset < 0. && rows.elements.get(index) == Some(&NIL)
@@ -147,8 +154,9 @@ impl PageLayout {
         anchors.retain_mut(|hold| {
             if hold.once { return false; }
             let Some(scroll) = self.live(hold.scroll) else { return false };
-            if let Some((_, origin, rows)) = self.pin_rows(scroll)
-                && let Some(top) = hold.index.and_then(|i| rows.offsets.get(i as usize)) {
+            if let Some((list, index)) = hold.place
+                && let Some((_, origin, rows)) = self.pin_groups(scroll).find(|p| p.0 == list)
+                && let Some(top) = rows.offsets.get(index as usize) {
                 hold.offset = origin + top - position(&self.layout.tree, scroll);
             }
             true
@@ -209,6 +217,10 @@ impl PageLayout {
         let id = self.identity(scroll);
         self.flights.moving.retain(|m| m.scroll != id);
         self.flights.pending.retain(|pending| pending.keyed != Some(id));
+    }
+
+    pub(crate) fn has_keyed_flight(&self) -> bool {
+        self.flights.moving.iter().any(|motion| motion.keyed)
     }
 
     pub fn catch_keyed(&mut self, scroll: u32) {
@@ -301,10 +313,32 @@ impl PageLayout {
     }
 
     pub(crate) fn find_in(&self, session: &Session<'_>, id: &str, root: Option<u32>) -> Result<Option<u32>> {
+        self.matches_in(session, id, root, |_| true)
+    }
+
+    pub fn mounted_instance(&self, identity: InstanceId) -> Option<u32> {
+        self.instance(self.live(identity)?)
+    }
+
+    pub fn unique_instance(&self, session: &Session<'_>, id: &str, root: Option<u32>) -> Result<[Option<u32>; 2]> {
+        let root = match root {
+            Some(at) => Some(self.element(at as usize).ok_or(crate::values::Error::InvalidReference)?),
+            None => None,
+        };
+        let mut first = None;
+        let second = self.matches_in(session, id, root, |e| {
+            if first.is_some() { return true }
+            first = self.instance(e);
+            false
+        })?;
+        Ok([first, second.and_then(|e| self.instance(e))])
+    }
+
+    fn matches_in(&self, session: &Session<'_>, id: &str, root: Option<u32>, mut accept: impl FnMut(u32) -> bool) -> Result<Option<u32>> {
         for index in 0..session.instances().len() {
             let Some(e) = self.element(index) else { break };
             let transparent = self.layout.tree.n(e).kind.transparent();
-            if !transparent && self.carries(session, e, id)? && !self.is_left_out(e, false) && root.is_none_or(|ancestor| self.lies_in(e, ancestor)) {
+            if !transparent && self.carries(session, e, id)? && !self.is_left_out(e, false) && root.is_none_or(|ancestor| self.lies_in(e, ancestor)) && accept(e) {
                 return Ok(Some(e));
             }
         }
@@ -528,6 +562,8 @@ impl<H: TextHost> Mover<'_, '_, H> {
     fn put(&mut self, page: &mut PageLayout, scroll: u32, offset: f64) {
         let tree = &mut page.layout.tree;
         if tree.is_pager(scroll) {
+            let distance = offset - tree.offset(scroll).x;
+            page.follow_scroll(scroll, distance);
             self.turns.push(Turn { pager: scroll, offset });
         } else if tree.n(scroll).kind == Kind::HScroll {
             let state = tree.own_scroll(scroll);

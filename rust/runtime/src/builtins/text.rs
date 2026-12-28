@@ -32,7 +32,10 @@ fn is_right_to_left_script(c: char) -> bool {
     matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1efff)
 }
 
-pub fn contains_right_to_left(text: &str) -> bool {
+pub fn contains_right_to_left(mut text: &str) -> bool {
+    while text.as_bytes().first_chunk::<16>().is_some_and(|chunk| chunk.is_ascii()) {
+        text = &text[16..];
+    }
     text.chars().any(|c| c == '\u{200f}' || is_right_to_left_script(c))
 }
 
@@ -100,22 +103,12 @@ fn slice_graphemes(text: &str, from: usize, through: Option<usize>) -> Result<&s
     if from == 0 && through.is_none() {
         return Ok(text);
     }
-    let mut start = text.len();
-    let mut end = text.len();
-    let mut at = 0;
-    for (seen, cluster) in loom_strings::characters(text).enumerate() {
-        if seen == from {
-            start = at;
-            if through.is_none() {
-                break;
-            }
-        }
-        if through == Some(seen) {
-            end = at;
-            break;
-        }
-        at += cluster.len();
-    }
+    let mut clusters = loom_strings::characters(text);
+    let start: usize = clusters.by_ref().take(from).map(str::len).sum();
+    let end = match through {
+        Some(limit) => start + clusters.take(limit - from).map(str::len).sum::<usize>(),
+        None => text.len(),
+    };
     Ok(&text[start..end])
 }
 
@@ -520,10 +513,19 @@ pub(super) fn call(
             if parts.len() == 1 && parts[0].len() == source.len() {
                 return arena.list(&[a]);
             }
-            let strings: Vec<_> = parts.into_iter().map(str::to_owned).collect();
-            let items = strings
+            let mut joined =
+                std::string::String::with_capacity(parts.iter().map(|part| part.len()).sum());
+            let ranges: Vec<_> = parts
                 .into_iter()
-                .map(|s| arena.string(s))
+                .map(|part| {
+                    let start = joined.len();
+                    joined.push_str(part);
+                    start..joined.len()
+                })
+                .collect();
+            let items = ranges
+                .into_iter()
+                .map(|range| arena.push_text(&joined[range]))
                 .collect::<Result<Vec<_>>>()?;
             return arena.list(&items);
         }
@@ -881,6 +883,30 @@ mod tests {
     }
 
     #[test]
+    fn split_preserves_empty_fields_and_multibyte_text() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let source = arena.push_text("::👩‍🔬::::e\u{301}::").unwrap();
+        let separator = arena.push_text("::").unwrap();
+        let Value::List(range) = call(&constants, &mut arena, 44, &[source, separator]).unwrap()
+        else {
+            panic!("expected fields");
+        };
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let fields = values.list(range).unwrap();
+        let texts: Vec<_> = fields
+            .iter()
+            .map(|&field| values.text(field).unwrap())
+            .collect();
+        assert_eq!(texts, ["", "👩‍🔬", "", "e\u{301}", ""]);
+        assert_eq!(fields[0], fields[2]);
+        assert_eq!(fields[0], fields[4]);
+    }
+
+    #[test]
     fn words_handles_unicode_grapheme_clusters() {
         let constants = Constants::default();
         let mut arena = Arena::default();
@@ -1034,6 +1060,12 @@ mod tests {
         }
         assert!(is_right_to_left(&"\u{05D0}".repeat(4096)));
         assert!(["a \u{5d0} b", "a\u{200f}", "\u{1e900}"].into_iter().all(super::contains_right_to_left));
+        for n in [15, 16, 17, 31, 32, 33] {
+            let prefix = "a".repeat(n);
+            assert!(!super::contains_right_to_left(&prefix));
+            assert!(super::contains_right_to_left(&format!("{prefix}\u{061c}")));
+            assert!(super::contains_right_to_left(&format!("{prefix}🪐\u{200f}")));
+        }
         assert!(!super::contains_right_to_left("a\u{200e} \u{4e2d}"));
         assert!(!is_right_to_left(&"\u{05D0}".repeat(4097)));
         assert!(is_right_to_left(&"\u{10D00}".repeat(2048)));

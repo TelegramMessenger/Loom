@@ -1,7 +1,6 @@
 use super::effects::{Effects, MaskKind};
 use super::list::{empty, inset};
 use super::motion::{Paces, Stage, Track};
-use super::paint::Paint;
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
@@ -182,44 +181,6 @@ impl PageLayout {
         [0.; 2]
     }
 
-    pub(crate) fn is_carried(&self, e: u32) -> bool {
-        let tree = &self.layout.tree;
-        let carriers = &self.movers.updates.carriers;
-        let mut at = tree.n(e).parent;
-        while at != NIL && !matches!(tree.n(at).kind, Kind::Scroll | Kind::HScroll) {
-            if carriers.contains(&at) {
-                return true;
-            }
-            at = tree.n(at).parent;
-        }
-        false
-    }
-
-    pub(crate) fn is_hollow(&self, e: u32, kind: Kind, paint: &Paint, effects: &Effects) -> bool {
-        let is_frame = matches!(
-            kind,
-            Kind::VStack
-                | Kind::HStack
-                | Kind::ZStack
-                | Kind::Spacer
-                | Kind::Button
-                | Kind::List
-                | Kind::HList
-                | Kind::Grid
-                | Kind::Wrap
-                | Kind::Fits
-                | Kind::Rect
-                | Kind::Circle
-        );
-        is_frame
-            && effects.only_motions()
-            && paint.opacity == 1.0
-            && !(paint.border > 0.0)
-            && !paint.clips
-            && !self.poses.contains_key(&e)
-            && self.fill_ink(kind, paint).1.is_none()
-    }
-
     pub(crate) fn layer(&self, e: u32, frame: Frame) -> Frame {
         if self.paints[e as usize].insets { inset(frame, self.insets(e)) } else { frame }
     }
@@ -227,7 +188,8 @@ impl PageLayout {
     pub fn asked_size(&self, e: u32) -> Option<[f64; 2]> {
         let shown = self.movers.shown(e)?.frame;
         let rest = self.layer(e, self.layout.tree.n(e).frame);
-        (shown.width != rest.width || shown.height != rest.height).then_some([rest.width, rest.height])
+        if shown.width == rest.width && shown.height == rest.height { return None; }
+        self.movers.motions.get(&e).map(|motion| motion.picture_size)
     }
 
     fn was_hidden(&self, e: u32) -> bool {
@@ -289,7 +251,7 @@ impl PageLayout {
         updates.hidden.clear();
         self.pinned.clear();
         self.layout.left_offsets.clear();
-        let follows = is_asked || self.structural_animation > 0.0;
+        let follows = is_asked || self.structural_animation > 0.0 || self.movers.shows_exits;
         self.layout.left_places = follows.then(Vec::new);
     }
 
@@ -309,7 +271,9 @@ impl PageLayout {
         self.entrances.update_duration = update.map_or(0., |update| update.curve.duration).max(self.entrances.update_duration);
         let update = update.filter(|update| update.curve.duration > AT_ONCE);
         let faded = self.queue_row_moves(update.map(|update| update.curve));
-        let Some(update) = update else { return };
+        if update.is_none() && (!self.movers.shows_exits || self.layout.left_offsets.is_empty()) { return; }
+        self.shift_scrolls();
+        if update.is_none() && self.movers.updates.shifts.is_empty() { return; }
         for (e, old) in places {
             let node = self.layout.tree.n(e);
             if !self.layout.tree.is_live(e) || node.kind.transparent() || !self.was_shown(e) || !faded.is_empty() && self.is_part_of(e, &faded) {
@@ -317,11 +281,14 @@ impl PageLayout {
             }
             let layer = self.layer(e, old);
             self.movers.updates.left.entry(e).or_insert(layer);
-            self.movers.lending = true;
-            self.layout.tree.forget_reach(e);
+            if update.is_some() {
+                self.movers.lending = true;
+                self.layout.tree.forget_reach(e);
+            }
         }
-        self.shift_scrolls();
-        self.movers.updates.lend(update);
+        if let Some(update) = update {
+            self.movers.updates.lend(update);
+        }
     }
 
     fn shift_scrolls(&mut self) {
@@ -375,9 +342,5 @@ impl PageLayout {
             moves
         });
         self.movers.clocks = clocks;
-    }
-
-    pub(crate) fn is_in_list(&self, e: u32) -> bool {
-        matches!(self.layout.tree.host_kind(e), Some(Kind::List | Kind::HList))
     }
 }

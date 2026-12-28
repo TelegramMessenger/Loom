@@ -1,7 +1,11 @@
+mod finite;
 mod answers;
+mod glass_pull;
 pub(crate) use answers::Answers;
 mod scroller;
 pub(crate) use scroller::Scrollers;
+mod concealed;
+pub(crate) use concealed::Concealed;
 mod signs;
 pub use signs::Sign;
 pub(crate) use signs::Signs;
@@ -80,7 +84,7 @@ pub(crate) use element_transition::Partings;
 pub(crate) use row_moves::RowMoves;
 mod row_slides;
 pub use row_slides::RowSlide;
-pub use motion::{ExitColor, ExitSlides, Slid, SlidSides};
+pub use motion::{ExitColor, ExitSlides, Slid, SlidSides, Uneven};
 pub use voice_blob::{LeavingWave, VoiceBand, VoicePlayback};
 mod keyframes;
 mod loops;
@@ -111,11 +115,13 @@ mod tab_group;
 mod thumb_lens;
 pub use tab_group::TabLook;
 pub(crate) use thumb_lens::ThumbLens;
-pub use thumb_lens::{ThumbGlass, ThumbLook};
+pub use thumb_lens::{SwitchLook, ThumbGlass, ThumbLook};
 pub(crate) use tab_group::Tabs;
 mod toggle;
 mod infinite;
+pub use infinite::Endless;
 mod spinner;
+pub use spinner::Fin;
 mod outline;
 pub use outline::{Outline, PathSource};
 mod sparks;
@@ -185,6 +191,13 @@ impl crate::layout::page::PageLayout {
         self.movers.shown(element).map(|shown| self.turned(element, shown.turn, frame))
     }
 
+    pub fn mounted_transform(&self, element: u32, frame: crate::model::Frame) -> Option<loom_motion::transforms::Matrix> {
+        use loom_motion::transforms::Matrix;
+        let local = self.movers.matrix(element, self.effects.get(&element).map(|value| value.as_ref()))?;
+        let [x, y] = self.pivot(element, frame);
+        Some(local.translated(-x, -y, 0.).concat(Matrix::IDENTITY.translated(x, y, 0.)))
+    }
+
     pub fn moving_offset_delta(&self, element: u32) -> [f64; 2] {
         let Some(shown) = self.movers.shown(element) else { return [0.; 2] };
         let rest = self.pose(element).offset;
@@ -193,6 +206,12 @@ impl crate::layout::page::PageLayout {
 
     pub fn moving_opacity(&self, element: u32) -> Option<f64> {
         self.movers.shown(element).map(|shown| shown.opacity)
+    }
+
+    pub(crate) fn shown_opacity(&self, id: crate::identity::InstanceId, time: f64) -> Option<f64> {
+        let e = self.live(id)?;
+        let shown = self.movers.keyed_opacity(&self.layout.tree, e, time).or_else(|| self.moving_opacity(e)).unwrap_or(self.paints[e as usize].opacity);
+        Some(shown.clamp(0., 1.))
     }
 
     pub fn moving_corners(&self, element: u32) -> Option<([f64; 4], bool)> {

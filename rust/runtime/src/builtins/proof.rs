@@ -824,6 +824,9 @@ fn text_runs_swift_reference() {
         mark(0, 1, &[(link, date)]),
         mark(0, 1, &[(link, other)]),
     ];
+    let base = mark(0, 0, &[(link, date)]);
+    let layers = [mark(1, 3, &[(link, other)]), mark(0, 2, &[(link, today)])];
+    let full = [mark(0, 5, &[(link, other)]), mark(0, 5, &[(link, today)])];
     let text = arena.string("a".repeat(511) + "D next").unwrap();
     let marks = arena.list(&marks).unwrap();
     let out = call(&constants, &mut arena, 104, &[text, marks]).unwrap();
@@ -863,6 +866,28 @@ fn text_runs_swift_reference() {
     {
         assert_eq!(v.lookup(run, "link"), Ok(link));
         assert!(matches!(v.lookup(run, "text"), Ok(Value::String(id)) if v.string(id) == Ok(text)));
+    }
+
+    for (marks, expected) in [
+        (layers, &[today, today, other, date][..]),
+        (full, &[today][..]),
+    ] {
+        let marks = arena.list(&marks).unwrap();
+        let Value::List(list) = call(&constants, &mut arena, 104, &[text, marks, base]).unwrap()
+        else {
+            panic!("textRuns")
+        };
+        let v = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let links: Vec<_> = v
+            .list(list)
+            .unwrap()
+            .iter()
+            .map(|&run| v.lookup(run, "link").unwrap())
+            .collect();
+        assert_eq!(links, expected);
     }
 }
 
@@ -1487,11 +1512,16 @@ fn malformed_helper_facts_are_rejected() {
 
 #[test]
 fn utf16_lengths_and_markers_cross_block_edges() {
+    let c = Constants::default();
+    let mut arena = Arena::default();
     for prefix in 0..130 {
         for suffix in ["", "a", "¡", "ñ", "日", "🪺", "é", "👩‍💻", "✈️", "🧑🏾‍🚀", "👩🏾‍🦽‍➡️"]
         {
             let s = "z".repeat(prefix) + suffix;
-            assert_eq!(text::utf16_count(&s), s.encode_utf16().count());
+            let expected = s.encode_utf16().count();
+            assert_eq!(text::utf16_count(&s), expected);
+            let input = arena.push_text(&s).unwrap();
+            assert_eq!(call(&c, &mut arena, 28, &[input]), Ok(Int(expected as i64)));
             assert!(!spans::emphasis::has_marker(&s));
             for mark in ["*", "~", "[", "\x60", "\\", "|"] {
                 assert!(spans::emphasis::has_marker(&format!("{s}{mark}{s}")));

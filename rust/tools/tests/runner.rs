@@ -55,6 +55,48 @@ test "query" { expect(!element("absent").exists) }
 }
 
 #[test]
+fn runner_reads_binary_sprite_sheets_alongside_svg_files() {
+    let dir = std::env::temp_dir().join(format!("loom-run-assets-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let page = dir.join("main.loom");
+    let sheet = dir.join("hero.aseprite");
+    fs::write(
+        &sheet,
+        include_bytes!("../../../Tests/Fixtures/aseprite/tags3.aseprite"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("badge.svg"),
+        r#"<svg viewBox="0 0 4 4"><path d="M0 0L4 4" stroke="currentColor"/></svg>"#,
+    )
+    .unwrap();
+    fs::write(
+        &page,
+        r#"title "Art"
+spritesheet hero(aseprite: "hero.aseprite")
+VStack { Sprite("hero").id("sheet"); Svg("badge.svg").id("badge") }"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("test.loom"),
+        r#"test "assets" { expect(element("sheet").exists && element("badge").exists) }"#,
+    )
+    .unwrap();
+    let run = || {
+        runner::run(&page, &Environment::default(), None, None)
+            .unwrap()
+            .summary()
+    };
+    let valid = run();
+    fs::remove_file(sheet).unwrap();
+    let missing = run();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(valid, "1 passed, 0 failed");
+    assert!(missing.contains("main.loom:2 "), "{missing}");
+    assert!(missing.contains("spritesheet aseprite:"), "{missing}");
+}
+
+#[test]
 fn cli_test_filter_matches_case_and_canonical_equivalence() {
     let dir = std::env::temp_dir().join(format!("loom-test-filter-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -1955,4 +1997,147 @@ test "menu hidden omits duplicates" { menu("dup-btn") }
         menu_line.ends_with("menu hidden omits duplicates: cannot open the menu of #dup-btn: #ghost around it is hidden or fully transparent"),
         "unexpected menu line: {menu_line:?} in:\n{summary}"
     );
+}
+
+#[test]
+fn cli_check_rejects_trailing_tokens_in_mock_expectations() {
+    let dir = std::env::temp_dir().join(format!("loom-mock-expect-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let page = dir.join("card.loom");
+    fs::write(&page, "state count = 0\nText(count)\n").unwrap();
+    let check = |mock: &str| {
+        fs::write(page.with_extension("mock.json"), mock).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg("check")
+            .arg(&page)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+        (output.status.code(), report)
+    };
+    let (bad_status, bad) = check(r#"{"actions":[{"expect":"true)"}]}"#);
+    let (good_status, good) = check(r#"{"actions":[{"expect":"(count == 0)"}]}"#);
+    fs::remove_dir_all(dir).unwrap();
+
+    assert_eq!(bad_status, Some(1));
+    assert_eq!(bad.field("ok"), &loom_tools::Value::Bool(false));
+    let issues = bad.field("issues").as_list().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(
+        issues[0].string("message"),
+        Some("default: 1:5: unexpected token after test expression")
+    );
+    assert_eq!(good_status, Some(0));
+    assert_eq!(good.field("ok"), &loom_tools::Value::Bool(true));
+    assert_eq!(good.integer("checked"), Some(2));
+}
+
+#[test]
+fn scenario_handle_actions_accept_valid_forms_and_reject_invalid_objects() {
+    let dir = std::env::temp_dir().join(format!("loom-handle-action-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("saved.loom");
+    fs::write(
+        &page,
+        r#"state count = 0
+on saved(n) { count = count + (n ?? 1) }
+Text(count).id("count")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("mock.json"),
+        r#"{"scenarios":{
+            "valid":{"actions":[{"handle":"saved"},{"handle":{"name":"saved"}},{"handle":{"name":"saved","args":[2]}}]},
+            "unknown_key":{"actions":[{"handle":{"name":"saved","arg":[1]}}]},
+            "missing_name":{"actions":[{"handle":{"args":[1]}}]}
+        }}"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("test.loom"),
+        r#"test "valid" { scenario("valid") expect(count == 4) }
+test "unknown key" { scenario("unknown_key") expect(count == 0) }
+test "missing name" { scenario("missing_name") expect(count == 0) }
+"#,
+    )
+    .unwrap();
+    let summary = runner::run(&page, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    let expected =
+        r#"scenario action handle has the wrong form; write {"handle": "name"} or {"handle": {"name": "name", "args": […]}}"#;
+    assert!(summary.starts_with("1 passed, 2 failed\n"), "{summary}");
+    assert!(summary.contains(&format!("unknown key: {expected}")), "{summary}");
+    assert!(summary.contains(&format!("missing name: {expected}")), "{summary}");
+}
+
+#[test]
+fn document_menus_ignore_busy_but_not_disabled() {
+    let dir = std::env::temp_dir().join(format!("loom-busy-menu-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let env = Environment::default();
+    let mut reports = Vec::new();
+    for (name, body, command, succeeds) in [
+        (
+            "busy",
+            r#"Button("Tap") {}.id("btn").busy(true).onMenu { calls += 1 }"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            true,
+        ),
+        (
+            "busy_parent",
+            r#"VStack { Button("Tap") {}.id("btn").onMenu { calls += 1 } }.busy(true)"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            true,
+        ),
+        (
+            "ordinary",
+            r#"Button("Tap") {}.id("btn").onMenu { calls += 1 }"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            true,
+        ),
+        (
+            "disabled",
+            r#"Button("Tap") {}.id("btn").disabled(true).onMenu { calls += 1 }"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            false,
+        ),
+        (
+            "busy_disabled",
+            r#"Button("Tap") {}.id("btn").busy(true).disabled(true).onMenu { calls += 1 }"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            false,
+        ),
+        (
+            "busy_tap",
+            r#"Button("Tap") { calls += 1 }.id("btn").busy(true)"#,
+            r#"tap("btn") expect(calls == 0)"#,
+            true,
+        ),
+    ] {
+        let path = dir.join(format!("{name}.loom"));
+        fs::write(&path, format!("state calls = 0\nVStack {{ {body} }}\n")).unwrap();
+        fs::write(
+            path.with_extension("test.loom"),
+            format!("test \"{name}\" {{ {command} }}\n"),
+        )
+        .unwrap();
+        let report = runner::run(&path, &env, None, None).unwrap();
+        reports.push((name, succeeds, report.summary()));
+    }
+    fs::remove_dir_all(dir).unwrap();
+    for (name, succeeds, summary) in reports {
+        if succeeds {
+            assert_eq!(summary, "1 passed, 0 failed", "{name}");
+        } else {
+            assert!(
+                summary.starts_with("0 passed, 1 failed\n")
+                    && summary.contains("neither it nor a view around it has .onMenu"),
+                "{name}: {summary}"
+            );
+        }
+    }
 }

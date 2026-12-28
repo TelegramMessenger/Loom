@@ -339,6 +339,19 @@ pub enum Input<'a> {
         rolls: bool,
         embedded: bool,
     },
+    LiftSpeed {
+        velocity: Point,
+    },
+    /// Whether the window lets a list stretch past its end (`LoomView.scrollElasticity`).
+    HostBounces(bool),
+    /// Whether the host ends a scroll that no lift ends once the wheel has been quiet (`Screen.endsScrollAtRest`).
+    HostRests(bool),
+    /// A pull that a host above this page left unclaimed, to stretch the list under `point`.
+    StretchEdge {
+        point: Point,
+        delta: f64,
+        vertical: bool,
+    },
     DropSwipe,
     SwipeRules {
         late: bool,
@@ -590,6 +603,9 @@ pub struct Controls {
     wheel_field: Option<crate::identity::InstanceId>,
     rolls_wheel: bool,
     wheel_in_child: bool,
+    pub(super) lift_speed: Point,
+    pub(super) host_stops_bounce: bool,
+    pub(super) host_rests: bool,
     late_swipe: bool,
     refused_swipes: [bool; 2],
     drops_swipe: bool,
@@ -677,6 +693,10 @@ impl Controls {
 
     pub fn hovered(&self) -> Option<u32> {
         self.hover
+    }
+
+    pub(crate) fn presses(&self) -> bool {
+        self.press.is_some()
     }
 
     pub(crate) fn hold_deadline(&self) -> Option<f64> {
@@ -1709,6 +1729,19 @@ impl Controls {
                 Input::SwipeRules { late, refused } => {
                     (self.late_swipe, self.refused_swipes) = (late, refused);
                 }
+                Input::LiftSpeed { velocity } => self.lift_speed = velocity,
+                Input::HostBounces(bounces) => {
+                    self.host_stops_bounce = !bounces;
+                    if !bounces {
+                        self.drop_edge(scene);
+                    }
+                }
+                Input::HostRests(rests) => self.host_rests = rests,
+                Input::StretchEdge { point, delta, vertical } => {
+                    use super::wheel::Axis;
+                    let along = if vertical { Axis::Vertical } else { Axis::Horizontal };
+                    self.stretch_edge(scene, point, delta, along, None, input.time);
+                }
                 Input::WheelRules { rolls, embedded } => {
                     self.rolls_wheel = rolls;
                     self.wheel_in_child = embedded;
@@ -1743,6 +1776,17 @@ impl Controls {
                     }
                 }
                 Input::Key(key) => {
+                    if key == "escape"
+                        && self
+                            .press
+                            .as_ref()
+                            .is_some_and(|press| matches!(&press.tracking, Tracking::Switch(..)))
+                    {
+                        self.cancel_tracking(scene);
+                        self.press = None;
+                        self.changes.push(Change::Consumed);
+                        continue;
+                    }
                     let focused = self.focus.and_then(|at| Some((at, *scene.targets.get(at as usize)?)));
                     match focused {
                         None => self.scroll_by_key(scene, key),
@@ -2640,7 +2684,7 @@ impl Controls {
                 self.changes.push(Change::Consumed);
             }
         }
-        if self.wheel_owner.is_some() && left == 0. && self.changes.len() == before {
+        if moved.is_some() && self.wheel_owner.is_some() && left == 0. && self.changes.len() == before {
             self.changes.push(Change::Consumed);
         }
         if pulls {
@@ -3018,16 +3062,27 @@ impl Controls {
         instances: &[crate::session::Instance],
     ) {
         let mut indices = [None; 18];
-        let mut unresolved = captured.ids.iter().filter(|i| i.is_some()).count();
-        if unresolved != 0 {
+        let mut pending = [(0usize, crate::identity::InstanceId(0)); 18];
+        let mut pending_len = 0usize;
+        for (i, id) in captured.ids.iter().enumerate() {
+            if let Some(id) = *id {
+                pending[pending_len] = (i, id);
+                pending_len += 1;
+            }
+        }
+        if pending_len != 0 {
             for (index, instance) in instances.iter().enumerate() {
-                for (i, id) in captured.ids.iter().enumerate() {
-                    if *id == Some(instance.identity) && indices[i].is_none() {
-                        indices[i] = u32::try_from(index).ok();
-                        unresolved -= 1;
+                let mut at = 0;
+                while at < pending_len {
+                    if pending[at].1 == instance.identity {
+                        indices[pending[at].0] = u32::try_from(index).ok();
+                        pending_len -= 1;
+                        pending[at] = pending[pending_len];
+                    } else {
+                        at += 1;
                     }
                 }
-                if unresolved == 0 {
+                if pending_len == 0 {
                     break;
                 }
             }

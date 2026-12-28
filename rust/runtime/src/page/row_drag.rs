@@ -119,7 +119,13 @@ impl RowDrag {
     }
 
     pub fn slide(&self, row: InstanceId, now: f64) -> Point {
-        Slide::left(self.slides.iter().find(|(id, _)| *id == row).map(|(_, slide)| slide), now)
+        Slide::left(
+            self.slides
+                .binary_search_by_key(&row.0, |&(id, _)| id.0)
+                .ok()
+                .map(|at| &self.slides[at].1),
+            now,
+        )
     }
 
     pub fn moves(&self, now: f64) -> bool {
@@ -234,6 +240,10 @@ impl Page<'_> {
 
     pub fn is_reordering(&self) -> bool {
         self.layout.row_drag.is_some()
+    }
+
+    pub fn lifted_row_hole(&self) -> Option<usize> {
+        self.layout.row_drag.as_ref().filter(|drag| drag.is_lifted()).map(|drag| drag.row.drag.hole())
     }
 
     pub(super) fn takes_rows(&self, inputs: &[TimedInput<'_>]) -> bool {
@@ -653,6 +663,7 @@ impl Page<'_> {
                 drag.slides.push((self.layout.identity(row), slide));
             }
         }
+        drag.slides.sort_unstable_by_key(|&(id, _)| id.0);
         drag.gap = Slide::new(moved(place.origin(), gap), new.origin(), curve, now);
         drag.corners = Slide::new(moved(new.origin(), corners), place.origin(), Curve::named("easeOut", 0.18, 0.), now);
         Ok(())

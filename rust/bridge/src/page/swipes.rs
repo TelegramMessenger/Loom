@@ -55,6 +55,10 @@ pub(super) fn key_call(session: &Session<'_>, change: &Change) -> Option<KeyCall
     Some(KeyCall { control: place(session, instance)?, does })
 }
 
+pub(super) fn cleared(control: (InstanceId, u32)) -> KeyCall {
+    KeyCall { control, does: KeyAct::Press }
+}
+
 pub(super) fn write_keys(w: &mut Writer, calls: Vec<KeyCall>) -> Option<()> {
     w.count(calls.len())?;
     for KeyCall { control, does } in calls {
@@ -162,21 +166,6 @@ pub(super) fn write(w: &mut Writer, session: &Session<'_>, rows: Vec<RowState>, 
                 w.real(report.velocity)?;
             }
             Reply::Swipe(direction) => w.whole(direction.into())?,
-        }
-    }
-    Some(())
-}
-
-pub(super) fn rows(w: &mut Writer, session: &Session<'_>, node: i64) -> Option<()> {
-    let same = session.instances().iter().enumerate().filter(|(_, i)| i64::from(i.node.0) == node).collect::<Vec<_>>();
-    w.count(same.len())?;
-    for (at, item) in same {
-        let locals = session.instance_locals(at.try_into().ok()?)?;
-        w.open(2)?;
-        w.whole(item.identity.0 as i64)?;
-        w.open(locals.len())?;
-        for &value in locals {
-            w.value(session.values(), value, 1)?;
         }
     }
     Some(())

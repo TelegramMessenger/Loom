@@ -658,8 +658,15 @@ impl Template {
             let (piece, after) = rest.split_at(prefix_length(rest, end - cursor));
             (rest, cursor) = (after, end);
             if remaining > 0 && !piece.is_empty() {
-                let text = self.substitute(piece, remaining);
-                let text = prefix(&text, remaining).into_owned();
+                let text = if piece.contains(&self.prefix) {
+                    let text = self.substitute(piece, remaining);
+                    match prefix(&text, remaining) {
+                        Cow::Borrowed(slice) if slice.len() == text.len() => text,
+                        other => other.into_owned(),
+                    }
+                } else {
+                    prefix(piece, remaining).into_owned()
+                };
                 remaining -= length(&text);
                 runs.push((text, bold));
             }
@@ -673,14 +680,21 @@ impl Template {
     }
 
     pub fn substituted(&self, text: &str) -> String {
-        self.substitute(text, Self::LIMIT)
+        if text.contains(&self.prefix) { self.substitute(text, Self::LIMIT) } else { text.to_owned() }
+    }
+
+    fn single_value(&self, text: &str) -> Option<&str> {
+        let digits = text.strip_prefix(&self.prefix)?.strip_prefix('N')?.strip_suffix("END")?;
+        let index = digits.parse::<usize>().ok()?;
+        let value = self.values.get(index)?;
+        (value.marker == text && !value.text.contains(&self.prefix)).then_some(&value.text)
     }
 
     fn substitute(&self, text: &str, limit: usize) -> String {
-        let mut text = text.to_owned();
-        if !text.contains(&self.prefix) {
-            return text;
+        if let Some(value) = self.single_value(text) {
+            return prefix(value, limit).into_owned();
         }
+        let mut text = text.to_owned();
         let mut units = length(&text);
         for Value { marker, text: value } in &self.values {
             let marker_units = length(marker);

@@ -125,12 +125,37 @@ impl Default for Pose {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Omission {
+    at: usize,
+    end: usize,
+    element: u32,
+    error: Error,
+}
+
+#[derive(Default)]
+struct Recovery {
+    omitted: Vec<Omission>,
+    failed: Option<Omission>,
+}
+
+impl Recovery {
+    fn retry(&mut self) -> bool {
+        let Some(item) = self.failed.take() else { return false };
+        if self.omitted.len() >= 8 || self.omitted.iter().any(|old| old.at == item.at) { return false; }
+        self.omitted.push(item);
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct Presenter {
+    recovery: Recovery,
     pose: Pose,
     clips: Vec<RoundedRect>,
     reads_below: bool,
     awaits: bool,
+    turns: bool,
     exits: exit_groups::Groups,
     swaps: swap_groups::Groups,
     samples: resources::Samples,
@@ -227,6 +252,21 @@ impl Presenter {
         }
         surface.validate()?;
         let list = list.into();
+        self.recovery.omitted.clear();
+        self.recovery.failed = None;
+        loop {
+            let result = self.compile_scene(surface, revision, list, compare);
+            if result.is_ok() || !self.recovery.retry() { return result; }
+        }
+    }
+
+    fn compile_scene(
+        &mut self,
+        surface: Surface,
+        revision: Revision,
+        list: Input<'_>,
+        compare: Option<fn(&Scene, &Scene, Surface) -> Damage>,
+    ) -> Result<Damage, Error> {
         let solid_clip = list.validated_solid_clip()?;
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(surface.effects);
@@ -234,6 +274,7 @@ impl Presenter {
         super::expect_single_frame();
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
+        if compare.is_none() { batch.recovery = Some(std::mem::take(&mut self.recovery)); }
         batch.vector_revision = Some((revision.session, revision.resources));
         batch.previous = Some(&self.exits);
         batch.former = Some(&self.swaps);
@@ -282,13 +323,16 @@ impl Presenter {
             self.retried_media = batch.retried_media;
             self.swapped_media = batch.swapped_media;
         }
-        let (sources, swapped) = (batch.sources, batch.swapped);
+        if let Some(recovery) = batch.recovery { self.recovery = recovery; }
+        let (sources, swapped, is_refused) = (batch.sources, batch.swapped, batch.is_refused.get());
+        let turns = stage(|s| s.take_turns(is_refused));
         self.reads_below = stage(|s| s.layers.reads_below());
         media::runtime_samples::swap(&mut self.samples);
         *rows = batch.kept.map(scene_batch::KeptWalk::finish).unwrap_or_default();
         self.rows.swap(0, 1);
         let committed = compiled.map(|()| {
             let next = super::end();
+            self.turns = !is_refused && (!turns || !next.is_still());
             self.exits.commit(list, &next, sources);
             self.swaps.commit(next.frame.clone(), swapped);
             let same_environment = compare.is_some() && self.last.is_some_and(|(previous, stamp)| {
@@ -315,16 +359,17 @@ impl Presenter {
         });
         super::swap(&mut self.stage);
         glass::set_window_effects(effects);
+        super::retire(&mut self.stage);
         if committed.is_err() {
-            self.stage = Stage::default();
+            super::retire(&mut std::mem::take(&mut self.stage));
             self.rows[0].clear();
         }
         committed
     }
 
     pub fn paint(&mut self, window: &mut Window, app: &mut App) {
-        super::swap(&mut self.stage);
         super::sweep(app, window);
+        super::swap(&mut self.stage);
         if let Some(scene) = &self.scene {
             scene.paint(window, app);
         }
@@ -338,6 +383,7 @@ impl Drop for Presenter {
             super::swap(&mut self.stage);
             drop(self.scene.take());
             super::swap(&mut self.stage);
+            super::retire(&mut self.stage);
         });
     }
 }
@@ -432,6 +478,13 @@ fn flush_specks(batch: &mut Vec<LoomSpeck>) {
     });
 }
 
+#[derive(Clone, Copy)]
+struct Turn {
+    ahead: f64,
+    every: f64,
+    colors: [u32; 12],
+}
+
 struct Batch<'a> {
     vector_revision: Option<(u64, u64)>,
     kept: Option<scene_batch::KeptWalk<'a>>,
@@ -472,6 +525,10 @@ struct Batch<'a> {
     list: DisplayList<'a>,
     effects: bool,
     remaining: usize,
+    turn: std::cell::Cell<Option<Turn>>,
+    arc: std::cell::Cell<Option<(loom_render::drawing::Endless, [f64; 2])>>,
+    is_refused: std::cell::Cell<bool>,
+    recovery: Option<Recovery>,
     hosted_depth: usize,
     scroll_snap: [f64; 2],
     exit_space: loom_render::geometry::Affine,
@@ -524,6 +581,10 @@ impl<'a> Batch<'a> {
             list,
             effects,
             remaining: MAX_COMMANDS * 2,
+            turn: Default::default(),
+            arc: Default::default(),
+            is_refused: Default::default(),
+            recovery: None,
             hosted_depth: 0,
             scroll_snap: [0.; 2],
             exit_space: loom_render::geometry::Affine::IDENTITY,
@@ -954,19 +1015,9 @@ impl<'a> Batch<'a> {
         opacity: f64,
         scale: f32,
     ) {
+        let place = super::LoomPathPlace { a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty };
         super::loom_path_begin();
-        super::loom_path_trace(
-            verbs.into(),
-            points.into(),
-            super::LoomPathPlace {
-                a: t.a,
-                b: t.b,
-                c: t.c,
-                d: t.d,
-                tx: t.tx,
-                ty: t.ty,
-            },
-        );
+        super::loom_path_trace(verbs.into(), points.into(), place);
         let color = faded(color, opacity);
         match style {
             PathStyle::Fill { even_odd } => super::loom_path_fill(color, even_odd),
@@ -981,7 +1032,17 @@ impl<'a> Batch<'a> {
                     stage(|s| s.dash.extend(dashes.iter().map(|v| (v * scale).max(0.01))));
                 }
                 super::loom_path_miter(miter);
+                let color = self.turn.take().map_or(color, |turn| {
+                    super::cycle::cycle_path(&turn.colors, turn.ahead, turn.every).unwrap_or_else(|| {
+                        self.is_refused.set(true);
+                        color
+                    })
+                });
+                let is_arc = self.arc.take().is_some_and(|(path, offset)| stage(|s| s.begin_arc(path, offset, place)));
                 super::loom_path_stroke(color, width, cap, join);
+                if is_arc && stage(|s| s.arc.take().is_some()) {
+                    self.is_refused.set(true);
+                }
             }
         }
     }

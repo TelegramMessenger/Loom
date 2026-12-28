@@ -45,7 +45,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         self.pipeline = pipeline
         runtime = LoomRuntime(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: false, libraries: libraries, trust: trust,
                               imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) },
-                              openSession: { LoomSwiftTrial.rustOnly ? LoomRustSession($0, text: pipeline.textSystem) : nil })
+                              openSession: { LoomRustSession($0, text: pipeline.textSystem) })
         let renderer = pipeline.renderer
         renderer.pagers = runtime.hasPagers
         LoomAccessibilityDisplay.adopt(runtime)
@@ -131,7 +131,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public var hasPendingUpdate: Bool { cycle.isScheduled || runtime.hasPendingChanges }
     public func updateNow() { update(force: !committed) }
     public func fittingSize(for proposal: CGSize = CGSize(width: CGFloat.infinity, height: .infinity)) -> CGSize {
-        if !Thread.isMainThread { return LoomHostedDocumentCycle.fitted(layoutEngine.measureOffscreen(runtime, proposal)) }
+        if !Thread.isMainThread { return LoomHostedDocumentCycle.fitted(layoutEngine.proposedSize(runtime, proposal)) }
         if runtime.hasPendingChanges { updateNow() }
         return measure(proposal)
     }

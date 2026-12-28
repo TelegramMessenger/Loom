@@ -3,7 +3,7 @@
 pub(crate) mod audio;
 pub(crate) mod expression;
 mod frame;
-mod flights;
+pub(crate) mod flights;
 mod state;
 mod text_hit;
 #[cfg(test)]
@@ -53,13 +53,17 @@ struct ScrollPlaces {
 }
 
 struct LivePage {
+    art: queries::Art,
+    presented: u64,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
+    drag_revision: Option<u64>,
     scene_keys: [scene_keys::Keys; 2],
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
+    media: media_slots::Changes,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
     metrics: Measurements,
@@ -67,6 +71,65 @@ struct LivePage {
     page: Page<'static>,
     surface: Surface,
     shown: (f64, f64),
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy)]
+enum Reason {
+    Absent = 1,
+    Busy = 2,
+    Stale = 3,
+    Ambiguous = 4,
+    Invalid = 5,
+    Unavailable = 6,
+    Pending = 7,
+    TimerLimit = 8,
+    FrameLimit = 9,
+    TimeLimit = 10,
+    ElementLimit = 11,
+    ActionLimit = 12,
+    ExpressionLimit = 13,
+    ArenaLimit = 14,
+    StateLimit = 15,
+}
+
+impl Reason {
+    fn refused(self) -> LoomBridgeAnswer {
+        LoomBridgeAnswer { reason: self as u32, ..crate::REFUSED_ANSWER }
+    }
+}
+
+fn reply(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> Option<Vec<u8>>) -> LoomBridgeAnswer {
+    let Some(handle) = find::<PageHandle>(id) else { return Reason::Stale.refused() };
+    let mut guard = match handle.try_lock() {
+        Ok(guard) if guard.is_some() => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return Reason::Busy.refused(),
+        _ => return Reason::Unavailable.refused(),
+    };
+    let mut reason = Reason::Invalid;
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut guard, &mut reason))) {
+        Ok(Some(data)) => bytes(|| Some(data)),
+        Ok(None) => if guard.is_none() { Reason::Unavailable } else { reason }.refused(),
+        Err(_) => crate::FAILED_ANSWER,
+    }
+}
+
+impl LivePage {
+    fn stamp(&self, id: u64, revision: u64) -> frame::Writer {
+        let mut out = Vec::with_capacity(36);
+        for field in [id, revision, self.presented] { out.extend(field.to_le_bytes()); }
+        frame::Writer(out)
+    }
+
+    fn present(&mut self, revision: u64, success: bool) -> Option<()> {
+        if self.page.snapshot().ok()?.revision != revision { return None }
+        if success { self.presented = revision; }
+        Some(())
+    }
+}
+
+pub fn page_presented(id: u64, revision: u64) -> bool {
+    find::<PageHandle>(id).and_then(|handle| handle.try_lock().ok()?.as_mut()?.present(revision, true)).is_some()
 }
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
@@ -111,7 +174,11 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         reduces_motion: flags & 4 != 0,
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
+        nests_glass: flags & 1024 != 0,
         inactive: flags & 64 != 0,
+        app_active: flags & 512 != 0,
+        renders_frames: flags & 4096 != 0,
+        layout_only: flags & 8192 != 0,
         rests: flags & 256 != 0,
         fields: fields(value, flags & 128 != 0)?,
         row_keep: match row_keep {
@@ -144,8 +211,9 @@ fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
 
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
-        &[] | &[Input::Null, Input::Null, _] | &[Input::Null, Input::Null, _, _] | &[Input::Null, Input::Null, _, _, _] => Some(None),
-        &[top, bottom] | &[top, bottom, _] | &[top, bottom, _, _] | &[top, bottom, _, _, _] => Some(Some([number(top)?, number(bottom)?])),
+        &[] => Some(None),
+        &[Input::Null, Input::Null, ref extra @ ..] if (1..=4).contains(&extra.len()) => Some(None),
+        &[top, bottom, ref extra @ ..] if extra.len() <= 4 => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }
 }
@@ -159,6 +227,11 @@ fn loop_pause(value: Input<'_>) -> Option<loom_runtime::page::LoopPause> {
         Some(Input::Text(id)) => Some(LoopPause::Below((*id).to_owned())),
         _ => None,
     }
+}
+
+fn host_texts(value: Input<'_>) -> Option<Option<Vec<&str>>> {
+    let Some(&names) = list(value)?.get(13) else { return Some(None) };
+    list(names)?.iter().copied().map(text).collect::<Option<_>>().map(Some)
 }
 
 fn host_rows(value: Input<'_>) -> Option<Vec<HostRows>> {
@@ -319,6 +392,19 @@ struct Hosted {
 }
 
 impl Hosted {
+    fn use_resources(&mut self, resources: u64) {
+        if self.resources != resources {
+            self.resources = resources;
+            self.bytes = 0;
+            self.texts.clear();
+            self.pictures.clear();
+            self.controls.clear();
+            self.last_broke = None;
+            self.learned_widths.clear();
+            self.deferred.clear();
+        }
+    }
+
     fn media_time(&self) -> Option<f64> {
         let mut request = host::named("time.media")?;
         request.extend(0u32.to_le_bytes());
@@ -675,14 +761,11 @@ impl Hosted {
     }
 
     fn media(&self, instance: u32, offered: Size, session: &Session<'_>) -> Option<Size> {
-        let instances = session.instances();
-        let node = instances.get(instance as usize)?.node;
-        let before = instances[..instance as usize].iter().filter(|other| other.node == node).count();
+        let item = session.instances().get(instance as usize)?;
         let mut request = Vec::with_capacity(256);
         request.extend_from_slice(&offered.width.to_le_bytes());
         request.extend_from_slice(&offered.height.to_le_bytes());
-        request.extend_from_slice(&node.0.to_le_bytes());
-        request.extend_from_slice(&u32::try_from(before).ok()?.to_le_bytes());
+        request.extend_from_slice(&item.identity.0.to_le_bytes());
         host::append_element(session, instance, &mut request)?;
         let [width, height] = self.asker.ask_with(host::MEDIA, &mut request, input::size)?;
         Some(Size { width, height })
@@ -865,10 +948,8 @@ impl TextHost for Measurements {
             500. => Some("medium"),
             _ => return None,
         };
-        if room.is_some() {
-            return None;
-        }
-        self.hosted.as_mut()?.title(text, size, weight, None)
+        let line = self.hosted.as_mut()?.title(text, size, weight, None)?;
+        Some(Size { width: line.width.min(room.unwrap_or(f64::INFINITY)), ..line })
     }
 
     fn icon_size(&mut self, name: &str) -> Option<Size> {
@@ -1115,11 +1196,15 @@ fn configured(
                 let missing = host.missing;
                 (
                     Box::new(LivePage {
+                        art: queries::Art::default(),
+                        presented: 0,
                         audio: audio::Audio::default(),
                         selection: None,
+                        drag_revision: None,
                         scene_keys: Default::default(),
                         scrolls: ScrollPlaces::default(),
                         moves: Default::default(),
+                        media: Default::default(),
                         element_scratch: Vec::new(),
                         control_resources: Vec::new(),
                         swipe_calls: Vec::new(),
@@ -1183,26 +1268,30 @@ pub(crate) fn open_hosted(
         asker.refuse(reason);
         None
     };
-    keep(
+    let mut reason = None;
+    let answer = keep(
         |_| 0,
         || {
             let (Some(document), Some(access), Some(config)) = (document, trust(access), config)
             else {
+                reason = Some(Reason::Invalid);
                 return refuse("the opening call is incomplete".into());
             };
             let opened = packet(config, |root| {
                 let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
                 };
-                let (mode, draws_pins, host_animates) = match mode {
-                    [Input::Text("drawsPins")] => (&[][..], true, false),
-                    [Input::Text("drawsPins"), Input::Bool(animates)] => (&[][..], true, *animates),
-                    _ => (mode, false, false),
+                let (mode, limit) = match mode {
+                    [mode @ .., Input::Text("elementLimit"), limit] => (mode, Some(integer::<usize>(*limit)?)),
+                    _ => (mode, None),
                 };
-                let (deferred, lookup) = match mode {
-                    [] => (false, false),
-                    [Input::Bool(true)] => (true, false),
-                    [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true),
+                let (deferred, lookup, draws_pins, host_animates) = match mode {
+                    [] => (false, false, false, false),
+                    [Input::Bool(true)] => (true, false, false, false),
+                    [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true, false, false),
+                    [Input::Bool(true), Input::Text("drawsPins")] => (true, true, true, true),
+                    [Input::Text("drawsPins")] => (false, true, true, false),
+                    [Input::Text("drawsPins"), Input::Bool(animates)] => (false, true, true, *animates),
                     _ => return None,
                 };
                 let edges = insets(settings)?;
@@ -1277,6 +1366,7 @@ pub(crate) fn open_hosted(
                     asker.ask_into(kind, req, buf)
                 };
                 let mut env = library.environment().with_palette(colors).ok()?;
+                if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if !snapshots.is_empty() {
                     env = env.with_snapshot(std::sync::Arc::new(move |slot, start, count| {
                         if !snapshots.contains(&slot) {
@@ -1296,7 +1386,8 @@ pub(crate) fn open_hosted(
                     slots: &streamed,
                     fetch: &mut fetch,
                 });
-                let page = Page::prepare_hosted(
+                let names = host_texts(settings)?;
+                let mut page = Page::prepare_hosted(
                     document,
                     access,
                     &initial,
@@ -1313,14 +1404,19 @@ pub(crate) fn open_hosted(
                     pause,
                     &mut metrics,
                 );
+                if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 Some(page.map(|page| Box::new(LivePage {
+                    art: queries::Art::default(),
+                    presented: 0,
                     audio: audio::Audio::default(),
                     selection: None,
+                    drag_revision: None,
                     scene_keys: Default::default(),
                     scrolls: ScrollPlaces::default(),
                     moves: Default::default(),
                     swipe_calls: Vec::new(),
                     key_calls: Vec::new(),
+                    media: Default::default(),
                     element_scratch: Vec::new(),
                     control_resources: Vec::new(),
                     page,
@@ -1331,7 +1427,19 @@ pub(crate) fn open_hosted(
                 })))
             });
             match opened {
-                None => refuse("the opening packet is malformed".into()),
+                None => {
+                    reason = Some(Reason::Invalid);
+                    refuse("the opening packet is malformed".into())
+                }
+                Some(Err(loom_runtime::session::OpenError::Runtime(loom_runtime::values::Error::Limit(limit)))) => {
+                    reason = Some(match limit {
+                        "frame work" | "instruction limit" => Reason::FrameLimit,
+                        "evaluation time" => Reason::TimeLimit,
+                        "element count" => Reason::ElementLimit,
+                        _ => Reason::Unavailable,
+                    });
+                    refuse(limit.into())
+                }
                 Some(Err(error)) => refuse(format!("{error:?}")),
                 Some(Ok(live)) if live.metrics.missing => {
                     refuse("a text or a picture was not measured".into())
@@ -1339,7 +1447,8 @@ pub(crate) fn open_hosted(
                 Some(Ok(live)) => Some(Mutex::new(Some(live))),
             }
         },
-    )
+    );
+    reason.map_or(answer, Reason::refused)
 }
 
 pub(crate) struct ControlResources<'a> {
@@ -1466,6 +1575,7 @@ pub(crate) fn element_into(id: u64, instance: u32, dst: &mut [u8]) -> LoomBridge
             id: 0,
             length,
             state: super::DONE,
+            reason: 0,
         };
     }
     drop(guard);
@@ -1816,8 +1926,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let slides = live.page.slide_targets();
         let (moving, due) = live.page.motion_schedule();
         let is_busy = live.page.shows_busy().ok()?;
+        let rows = u8::from(live.page.is_reordering()) << 5;
         let snapshot = live.page.snapshot().ok()?;
-        let mut w = frame::Writer(vec![moving.into()]);
+        let mut w = frame::Writer(vec![rows | u8::from(moving)]);
         w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();
@@ -1829,7 +1940,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let mut range = 0..0;
         for at in scan {
             let instance = &instances[at as usize];
-            if !matches!(Element::from_code(instance.kind), Some(Element::Scroll | Element::HScroll)) {
+            if !matches!(Element::from_code(instance.kind), Some(Element::Scroll | Element::HScroll | Element::TokenField)) {
                 continue;
             }
             if range.is_empty() {
@@ -1846,6 +1957,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             let offset = layout.tree.offset(e);
             let content = layout.tree.content(e);
             let frame = layout.tree.n(e).frame;
+            if instance.kind == Element::TokenField as u8 && content.height <= frame.height {
+                continue;
+            }
             w.u32(at)?;
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
@@ -1857,7 +1971,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 w.floats(&[place])?;
             }
         }
+        w.0[0] |= u8::from(!moving && snapshot.display.drawing().and_then(|s| s.cleanup) == Some(due)) << 7;
         w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
+        w.0[0] |= u8::from(!snapshot.layout.cleared_tokens().is_empty()) << 6;
         w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
         live.scrolls.row_generation = snapshot.layout.row_generation;
         live.scrolls.revision = revision;
@@ -2137,16 +2253,31 @@ pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
     }))
 }
 
-pub fn page_wait(id: u64, host_time: f64) -> Option<f64> {
-    let handle = find::<PageHandle>(id)?;
-    let mut guard = handle.try_lock().ok()?;
-    let live = guard.as_mut()?;
+fn host_clock(live: &mut LivePage, host_time: f64) -> f64 {
     let now = live.surface.now;
     if live.shown.0 != now {
         live.shown = (now, host_time);
     }
-    let (moving, due) = live.page.motion_schedule();
-    Some(if moving { 0. } else { (due - now + live.shown.1 - host_time).max(0.) })
+    live.shown.1 - now
+}
+
+pub fn page_shown(id: u64, host_time: f64) {
+    if let Some(handle) = find::<PageHandle>(id)
+        && let Ok(mut guard) = handle.try_lock()
+        && let Some(live) = guard.as_mut()
+    {
+        let clock = host_clock(live, host_time);
+        live.page.set_host_clock(clock);
+    }
+}
+
+pub fn page_wait(id: u64, host_time: f64, turns: bool) -> Option<f64> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let live = guard.as_mut()?;
+    let clock = host_clock(live, host_time);
+    let (moving, due) = live.page.schedule_without(turns);
+    Some(if moving { 0. } else { (due + clock - host_time).max(0.) })
 }
 
 pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
@@ -2167,26 +2298,26 @@ pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
 }
 
 pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
-    bytes(|| {
+    reply(id, |guard, reason| {
+        let live = guard.as_mut()?;
         packet(request?, |input| {
             let request = list(input)?;
             let &[Input::Bool(metadata), slots] = request else {
-                return queries::query(id, request);
+                return queries::answer(id, live, request, reason);
             };
             let slots = list(slots)?;
-            with_page_snapshot(id, |snapshot| {
-                let session = snapshot.session;
-                let values = session.values();
-                let mut w = frame::Writer(b"LPO1".to_vec());
-                w.put(&snapshot.revision.to_le_bytes())?;
-                let meta = metadata.then_some(session.document().meta).flatten();
-                w.value(values, meta.unwrap_or(loom_runtime::model::Value::Null), 0)?;
-                w.count(slots.len())?;
-                for &slot in slots {
-                    w.value(values, *session.state().get(integer::<usize>(slot)?)?, 0)?;
-                }
-                Some(w.0)
-            })?
+            let snapshot = live.page.snapshot().ok()?;
+            let session = snapshot.session;
+            let values = session.values();
+            let mut w = frame::Writer(b"LPO1".to_vec());
+            w.put(&snapshot.revision.to_le_bytes())?;
+            let meta = metadata.then_some(session.document().meta).flatten();
+            w.value(values, meta.unwrap_or(loom_runtime::model::Value::Null), 0)?;
+            w.count(slots.len())?;
+            for &slot in slots {
+                w.value(values, *session.state().get(integer::<usize>(slot)?)?, 0)?;
+            }
+            Some(w.0)
         })
     })
 }
@@ -2529,8 +2660,8 @@ pub(crate) fn told(id: u64, reads_sensitive: bool, area: loom_runtime::model::Fr
         let live = guard.as_mut()?;
         let page = &mut live.page;
         page.ensure_display().ok()?;
-        let host = Spoken(reads_sensitive, live.metrics.hosted.as_ref().map(|host| &host.asker));
-        let rows = page.told(&host, area).ok()??;
+        let asker = live.metrics.hosted.as_ref().map(|host| host.asker);
+        let rows = page.told(&Spoken(reads_sensitive, asker.as_ref()), area, &mut live.metrics).ok()??;
         frame::told(&rows, page.snapshot().ok()?.session.instances())
     })
 }
@@ -2659,6 +2790,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 let edges = insets(*settings)?;
                 let rows = host_rows(*settings)?;
                 let pause = loop_pause(*settings)?;
+                let names = host_texts(*settings)?;
                 let surface = surface(*settings)?;
                 let metrics = Measurements::new(*metrics)?;
                 let inputs = list(*events)?;
@@ -2699,6 +2831,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 }
                 live.page.set_host_insets(edges).ok()?;
                 live.page.set_host_rows(rows);
+                if let Some(names) = names { live.page.set_host_texts(&names); }
                 live.page.set_looks_ahead(looks_ahead(*settings));
                 live.page.set_loop_pause(pause);
                 live.metrics.install(metrics, reset, total);
@@ -2716,6 +2849,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
             id: 0,
             length: 0,
             state: super::DONE,
+            reason: 0,
         },
         other => bytes(|| other.flatten()),
     }
@@ -2730,21 +2864,13 @@ fn perform(
 ) -> Option<Option<Vec<u8>>> {
     let before = live.page.snapshot().ok()?.revision;
     let asker = live.metrics.hosted.as_mut().map(|hosted| {
-        if hosted.resources != surface.resources {
-            hosted.resources = surface.resources;
-            hosted.bytes = 0;
-            hosted.texts.clear();
-            hosted.pictures.clear();
-            hosted.controls.clear();
-            hosted.last_broke = None;
-            hosted.learned_widths.clear();
-            hosted.deferred.clear();
-        }
+        hosted.use_resources(surface.resources);
         hosted.asker
     });
     live.page.set_scene_only(!matches!(output, Output::Display));
     live.page.set_exits(match output {
         Output::Display => Exits::Drawn,
+        Output::Advance if surface.renders_frames => Exits::Drawn,
         Output::Advance => Exits::Hosted,
         Output::Host => Exits::Skipped,
     });
@@ -2864,6 +2990,67 @@ pub(crate) mod motion_tests {
         answer.id
     }
 
+    pub(crate) fn touch(id: u64, time: f64, down: bool) {
+        use loom_runtime::controls::{Point, actions::Tap, batch::{Input, TimedInput}};
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        live.surface.now = time;
+        let point = Point { x: 210., y: 680. };
+        let event = if down { Input::Press { point } } else { Input::Release { point, window_local: None, cancelled: false } };
+        live.page.step_inputs(&[], &[TimedInput { time, event }], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
+        perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+    }
+
+    pub(crate) fn schedule(id: u64) -> (bool, f64) {
+        find::<PageHandle>(id).unwrap().lock().unwrap().as_ref().unwrap().page.motion_schedule()
+    }
+
+    pub(crate) fn nesting_page(source: &str) -> u64 {
+        let id = test_page(source);
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let surface = Surface { nests_glass: true, ..live.surface };
+        perform(live, surface, &[], &[], Output::Advance).unwrap();
+        id
+    }
+
+    pub(crate) fn change(id: u64, time: f64, value: bool) {
+        change_slot(id, time, Input::Bool(value));
+    }
+
+    pub(crate) fn change_slot(id: u64, time: f64, value: Input<'_>) {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        live.surface.now = time;
+        perform(live, live.surface, &[Event::Set(SlotId(0), value)], &[], Output::Advance).unwrap();
+    }
+
+    pub(crate) fn slide(id: u64, time: f64, by: f64) {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let index = live.page.named_instance("row").unwrap();
+        let layout = live.page.snapshot().unwrap().layout;
+        let element = layout.identity(layout.element(index as usize).unwrap());
+        let slide = loom_runtime::display::RowSlide {
+            offset: Some([0., by]), fades: true, height: None, start: time, curve: loom_motion::Curve::named("linear", 1., 0.),
+        };
+        live.page.slide_rows([(element, slide)]);
+        live.surface.now = time;
+        perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+    }
+
+    pub(crate) fn rect(id: u64, name: &str) -> loom_runtime::model::Frame {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let page = &mut guard.as_mut().unwrap().page;
+        let index = page.named_instance(name).unwrap();
+        page.inspected_frame(index).unwrap()
+    }
+
     pub(crate) fn show_with_image(id: u64, name: &str, size: Size) {
         let handle = find::<PageHandle>(id).unwrap();
         let mut guard = handle.lock().unwrap();
@@ -2911,7 +3098,7 @@ pub(crate) mod motion_tests {
     fn check(id: u64, count: usize) -> Vec<u8> {
         use loom_runtime::layout::tree::Kind;
         let expected = with_page_snapshot(id, |s| {
-            let wake = s.display.drawing().and_then(|scene| scene.wake);
+            let wake = s.display.drawing().and_then(|scene| scene.next_wake());
             let due = wake.map_or(f64::INFINITY, |wake| s.seconds + wake);
             let mut bytes = vec![u8::from(s.moves_on && wake.is_none())];
             bytes.extend(s.session.next_deadline().unwrap_or(f64::INFINITY).min(due).to_le_bytes());
@@ -3157,13 +3344,13 @@ mod measurement_tests {
             let [one, zero] = [Input::Double(1.), Input::Double(0.)];
             let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
             surface(Input::List(&fields))
-                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests])
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass, s.renders_frames, s.layout_only])
         };
-        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256].into_iter().enumerate() {
+        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024, 4096, 8192].into_iter().enumerate() {
             assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
         }
-        assert_eq!((read(0), read(16)), (Some([false; 8]), Some([false; 8])));
-        assert_eq!(read(511), Some([true; 8]));
+        assert_eq!((read(0), read(16)), (Some([false; 12]), Some([false; 12])));
+        assert_eq!(read(16383), Some([true; 12]));
     }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {
@@ -3222,6 +3409,29 @@ mod measurement_tests {
         metrics.install(Measurements::default(), true, 0);
         assert!(!ask(&mut metrics).reusable);
         assert!(metrics.missing);
+    }
+
+    #[test]
+    fn registered_text_changes_the_page_resources_once() {
+        use Input::{Bool, Int, List, Null, Text};
+        let id = motion_tests::test_page("Spacer()");
+        let update = |names: Option<&[Input<'_>]>| {
+            let fields = [Int(0), Bool(false)];
+            let mut settings = vec![Int(420), Int(1360), Int(0), Int(1), Int(2), Int(0), Null, Int(1),
+                Null, Null, List(&[]), List(&fields), Null];
+            settings.extend(names.map(List));
+            let mut w = frame::Writer(b"LPI1".to_vec());
+            library::input(&mut w, List(&[List(&settings), List(&[]), List(&[]), List(&[])])).unwrap();
+            assert_eq!(step(id, Some(&w.0), Output::Advance).state, crate::DONE);
+            with_page_snapshot(id, |s| s.resources).unwrap()
+        };
+        let before = update(Some(&[]));
+        let registered = update(Some(&[Text("hint")]));
+        assert_ne!(before, registered);
+        assert_eq!(registered, update(None));
+        assert_eq!(registered, update(Some(&[Text("hint")])));
+        assert_ne!(registered, update(Some(&[])));
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -3341,22 +3551,22 @@ VStack {
         let opened = open(Some(&bytes), 2, Some(&motion_tests::packet(None, None)));
         assert_eq!(opened.state, crate::DONE);
         let id = opened.id;
-        assert!(page_wait(id, 0.).unwrap().is_finite());
+        assert!(page_wait(id, 0., false).unwrap().is_finite());
         let a = step(id, Some(&step_packet(0.4, 64, Some(Input::Bool(true)))), Output::Advance);
         assert_eq!(a.state, crate::DONE);
-        assert_eq!(page_wait(id, 0.4), Some(f64::INFINITY));
+        assert_eq!(page_wait(id, 0.4, false), Some(f64::INFINITY));
         let b = step(id, Some(&step_packet(5.0, 64, Some(Input::Bool(true)))), Output::Advance);
         assert_eq!(b.state, crate::DONE);
-        assert_eq!(page_wait(id, 5.0), Some(f64::INFINITY));
+        assert_eq!(page_wait(id, 5.0, false), Some(f64::INFINITY));
         let c = step(id, Some(&step_packet(5.0, 64, Some(Input::Text("missing")))), Output::Advance);
         assert_eq!(c.state, crate::DONE);
-        assert!(page_wait(id, 5.0).unwrap().is_finite());
+        assert!(page_wait(id, 5.0, false).unwrap().is_finite());
         let d = step(id, Some(&step_packet(5.0, 64, Some(Input::Text("inside")))), Output::Advance);
         assert_eq!(d.state, crate::DONE);
-        assert_eq!(page_wait(id, 5.0), Some(f64::INFINITY));
+        assert_eq!(page_wait(id, 5.0, false), Some(f64::INFINITY));
         let e = step(id, Some(&step_packet(5.0, 0, Some(Input::Bool(false)))), Output::Advance);
         assert_eq!(e.state, crate::DONE);
-        assert!(page_wait(id, 5.0).unwrap().is_finite());
+        assert!(page_wait(id, 5.0, false).unwrap().is_finite());
         assert!(crate::free(id));
     }
 

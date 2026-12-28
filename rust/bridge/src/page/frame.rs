@@ -208,7 +208,7 @@ pub(super) fn encode(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.op(op)?;
         }
     }
-    effects(&mut w, session)?;
+    effects(&mut w, session, false)?;
     access_rows(&mut w, &s)?;
     Some(w.0)
 }
@@ -225,7 +225,7 @@ fn header(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
-pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
+pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>, hosted: bool) -> Option<()> {
     let values = session.values();
     let name = |id: u32| {
         session
@@ -234,9 +234,19 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
             .get(id as usize)
             .and_then(|id| session.document().constants.string(*id))
     };
-    w.count(session.effects().len())?;
+    let at = w.0.len();
+    let mut count = session.effects().len();
+    w.count(count)?;
     for effect in session.effects() {
         match effect {
+            Effect::Timer { id, schedule } => {
+                w.byte(if schedule.is_some() { 5 } else { 6 })?;
+                w.u64(*id)?;
+                if let Some((kind, interval)) = schedule {
+                    w.byte(*kind)?;
+                    w.floats(&[*interval])?;
+                }
+            }
             Effect::Await {
                 request,
                 branch,
@@ -258,12 +268,22 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
                 w.byte(*branch)?;
             }
             Effect::Action { function, args, .. } => {
+                let function = name(*function)?;
+                if hosted && function == "time.cancelAwaits" && args.is_empty() {
+                    count -= 1;
+                    continue;
+                }
                 w.byte(2)?;
-                w.string(name(*function)?)?;
+                w.string(function)?;
                 w.args(values, args)?;
             }
-            Effect::Emit { name, args } => {
-                w.byte(3)?;
+            Effect::ActionStopped(limit) => {
+                w.byte(8)?;
+                w.string(limit)?;
+                w.count(0)?;
+            }
+            Effect::Emit { name, args } | Effect::Handled { name, args } => {
+                w.byte(if matches!(effect, Effect::Handled { .. }) { 7 } else { 3 })?;
                 w.string(values.string(*name).ok()?)?;
                 w.args(values, args)?;
             }
@@ -282,13 +302,16 @@ pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'
             }
         }
     }
+    if count != session.effects().len() {
+        w.0[at..at + 4].copy_from_slice(&(count as u32).to_le_bytes());
+    }
     Some(())
 }
 
 pub(super) fn host(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
     let mut w = Writer(b"LPH1".to_vec());
     header(&mut w, &s)?;
-    effects(&mut w, s.session)?;
+    effects(&mut w, s.session, false)?;
     Some(w.0)
 }
 
@@ -330,7 +353,7 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtim
             numbers(&mut w, &frame)?;
             continue;
         }
-        w.count(16 + usize::from(row.link.is_some()))?;
+        w.count(if row.scroll.is_some() { 18 } else { 16 + usize::from(row.link.is_some() || row.is_focused) })?;
         let identity = instances.get(row.instance as usize)?.identity.0 as i64;
         for number in [identity, row.part.into(), row.role as i64, row.allowed.0.into()] {
             w.byte(3)?;
@@ -353,9 +376,14 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtim
             w.byte(5)?;
             w.string(name)?;
         }
-        if let Some(link) = &row.link {
+        if let Some((jump, horizontal)) = row.scroll {
+            numbers(&mut w, &[jump])?;
+            w.byte(1 + u8::from(horizontal))?;
+        } else if let Some(link) = &row.link {
             w.byte(5)?;
             w.string(link)?;
+        } else if row.is_focused {
+            w.byte(2)?;
         }
     }
     Some(w.0)

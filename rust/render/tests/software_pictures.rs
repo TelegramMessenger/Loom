@@ -400,6 +400,32 @@ fn a_faded_picture_with_fractional_edges_stays_refused() {
     }
 }
 
+#[test]
+fn an_unsnapped_sliver_is_drawn_locally_before_it_moves() {
+    let page = r#"ZStack {
+        Image("probe").frame(width: 0.25, height: 1).contentMode("stretch").pixelSnap(false)
+    }.frame(width: 8, height: 6)"#;
+    let mut expected = [[0; 4]; 8 * 6];
+    for y in [2, 3] {
+        expected[y * 8 + 3] = [2; 4];
+        expected[y * 8 + 4] = [14; 4];
+    }
+    assert_eq!(sample(page, 1., 8., 6.).unwrap().bgra(), expected.as_flattened());
+}
+
+#[test]
+fn a_picture_is_made_smaller_for_the_size_at_which_its_layer_draws_it() {
+    let show = |grows| {
+        let picture = Picture { handle: 12, grows, ..picture() };
+        let list = DisplayList { commands: &[Command::Picture(0)], pictures: &[picture], ..DisplayList::default() };
+        let frame = RuntimeFrame { display: &Display::default(), resources: &() };
+        let surface = Surface { width: 4., height: 2., scale: 1., effects: true };
+        paint_with_pictures(surface, list, frame, None, &Tile).unwrap().bgra().to_vec()
+    };
+    assert_eq!(show(0.), show(1.));
+    assert_ne!(show(250.), show(1.));
+}
+
 fn desktop_difference(actual: &[u8], reference: &mut &[u8]) -> String {
     let (page, rest) = reference.split_at(actual.len());
     *reference = rest;
@@ -422,6 +448,27 @@ fn desktop_difference(actual: &[u8], reference: &mut &[u8]) -> String {
 }
 
 #[test]
+fn a_sliced_tile_leaves_out_the_empty_middle_row() {
+    let mut expected = [0; 8 * 6 * 4];
+    expected[..32].copy_from_slice(&[
+        0, 0, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255, 85, 170, 0, 255, 170, 85, 0, 255, 255, 0,
+        0, 255, 255, 0, 0, 255, 0, 0, 0, 0,
+    ]);
+    expected[5 * 32..].copy_from_slice(&[
+        0, 128, 128, 128, 128, 128, 0, 128, 128, 128, 0, 128, 128, 85, 43, 128, 128, 43, 85, 128,
+        128, 0, 128, 128, 128, 0, 128, 128, 255, 255, 255, 255,
+    ]);
+    for mode in ["slice 1", "nine 1"] {
+        let page = format!(r#"Image("probe").frame(width: 8, height: 6).contentMode("{mode}")"#);
+        assert_eq!(
+            sample(&page, 1., 8., 6.).unwrap().bgra(),
+            expected,
+            "{mode}"
+        );
+    }
+}
+
+#[test]
 fn picture_pages_match_the_desktop_at_both_scales() {
     let mut reference = include_bytes!("../proof/software/pictures.rgba").as_slice();
     for row in include_str!("../proof/software/pictures.txt").lines() {
@@ -430,7 +477,7 @@ fn picture_pages_match_the_desktop_at_both_scales() {
         for (scale, expected) in [(1., one), (2., two)] {
             let result = sample(source, scale, w.parse().unwrap(), h.parse().unwrap());
             match result {
-                Ok(layer) if name == "tint" => {
+                Ok(layer) if expected == "no frame" => {
                     assert!(
                         layer.bgra().iter().any(|&byte| byte != 0),
                         "{name} {scale}x"
@@ -449,6 +496,23 @@ fn picture_pages_match_the_desktop_at_both_scales() {
         }
     }
     assert!(reference.is_empty());
+}
+
+#[test]
+fn a_tinted_picture_is_cut_and_sampled_like_any_other() {
+    let clipped = |look: &str| {
+        let page = format!(
+            r#"ZStack {{
+                ZStack {{ Image("probe").frame(width: 8, height: 6).contentMode("stretch"){look} }}
+                    .frame(width: 4, height: 4).clip(true)
+            }}.frame(width: 8, height: 6)"#
+        );
+        sample(&page, 1., 8., 6.).unwrap()
+    };
+    let (plain, tinted) = (clipped(""), clipped(r##".tint("#FF0000")"##));
+    for (plain, tinted) in plain.bgra().as_chunks::<4>().0.iter().zip(tinted.bgra().as_chunks::<4>().0) {
+        assert_eq!(*tinted, [0, 0, plain[3], plain[3]]);
+    }
 }
 
 #[test]

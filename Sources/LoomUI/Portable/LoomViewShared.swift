@@ -118,13 +118,9 @@ public extension LoomView {
     }
 
     func invalidateMedia(_ matching: (String) -> Bool) {
-        var found = false
-        runtime.root.forEachDescendant { element in
-            guard element.kind == .media, matching(element.style.image) else { return }
-            element.invalidateLayout()
-            found = true
-        }
-        if found, committed { forceUpdate() }
+        layoutEngine.mediaGeneration &+= 1
+        for element in childSlots where matching(element.style.image) { element.invalidateLayout() }
+        if committed { forceUpdate() }
     }
 
     @discardableResult
@@ -205,16 +201,20 @@ public extension LoomView {
         if gradientSpaceStore.remove(name) { gradientSpaceDidChange(name) }
     }
 
-    func autoscroll(_ element: Element, with event: LoomInputEvent) {
+    func autoscroll(_ element: Element, with event: LoomInputEvent) { autoscroll(element, with: event, atMost: .infinity) }
+
+    private func autoscroll(_ element: Element, with event: LoomInputEvent, atMost step: CGFloat) {
+        LoomDragScroll.timer = nil
         let visible = isRendered(element)
-        guard visible, loomRustControls || element.maxScrollOffset > 0 else { return }
-        let point = convert(event.locationInWindow, from: nil), frame = rect(of: element)
-        let dy = loomRustControls ? CGFloat(loom_wheel_autoscroll(visible, element.maxScrollOffset, point.y, frame.minY, frame.height))
-            : point.y < frame.minY ? point.y - frame.minY : point.y > frame.maxY ? point.y - frame.maxY : 0
-        guard dy != 0 else { return }
+        guard window != nil, visible, loomRustControls || element.maxScrollOffset > 0 else { return }
+        let y = convert(event.locationInWindow, from: nil).y, frame = rect(of: element), bars = element.styleScrollerInsets ?? (scrollerInsets.top, scrollerInsets.bottom)
+        let top = frame.minY + max(element.contentInsetTop, bars.top), bottom = frame.maxY - max(element.contentInsetBottom, bars.bottom)
+        let past = loomRustControls ? CGFloat(loom_wheel_autoscroll(visible, element.maxScrollOffset, y, top, bottom - top)) : y < top ? y - top : max(0, y - bottom)
+        guard past != 0 else { return }
         let before = loomRustControls ? element.scrollPosition : element.scrollOffset.y
-        scrollByUser(element, by: dy)
+        scrollByUser(element, by: min(step, max(-step, past)))
         if (loomRustControls ? element.scrollPosition : element.scrollOffset.y) != before { didAutoscroll(element) }
+        LoomDragScroll.keep { [weak self, weak element] in element.map { self?.autoscroll($0, with: event, atMost: 24) } }
     }
 
     @discardableResult
@@ -261,16 +261,13 @@ extension LoomView {
         syncChildDocumentHooks()
         let changes = LoomChildDocumentChanges.compare(old, childDocuments)
         guard !changes.isEmpty else { return }
-        var affected = false
-        runtime.root.forEachDescendant { element in
-            guard element.kind == .media, let change = changes[element.style.image] else { return }
-            pendingChildViews.take(for: element)
-            if change == .replaced { replaceChildDocument(for: element) }
+        layoutEngine.mediaGeneration &+= 1
+        pendingChildViews = .init()
+        for element in childSlots where changes[element.style.image] != nil {
+            if changes[element.style.image] == .replaced { replaceChildDocument(for: element) }
             element.invalidateLayout()
-            affected = true
         }
-        guard affected, committed else { return }
-        redrawAll()
+        if committed { redrawAll() }
     }
 
     func observeVisibleRect() {

@@ -42,6 +42,8 @@ pub struct Paint {
     pub insets: bool,
     pub masks: bool,
     pub has_state: bool,
+    pub groups_transform: bool,
+    pub separate_plane: bool,
 }
 
 impl Default for Paint {
@@ -63,6 +65,8 @@ impl Default for Paint {
             insets: false,
             masks: false,
             has_state: false,
+            groups_transform: false,
+            separate_plane: false,
         }
     }
 }
@@ -75,6 +79,8 @@ pub(crate) mod key {
     pub const BORDER_WIDTH: u16 = 21;
     pub const OPACITY: u16 = 22;
     pub const TEXT_ALIGN: u16 = 28;
+    pub const ABOVE_NATIVES: u16 = 201;
+    pub const BELOW_NATIVES: u16 = 237;
     pub const CLIP: u16 = 42;
     pub const OFFSET_X: u16 = 44;
     pub const OFFSET_Y: u16 = 45;
@@ -139,7 +145,9 @@ impl Paint {
                 | key::BORDER_WIDTH
                 | key::OPACITY
                 | key::Z_INDEX
+                | super::effects::key::BACKFACE
                 | key::TEXT_ALIGN
+                | key::ABOVE_NATIVES | key::BELOW_NATIVES
                 | key::CLIP
                 | key::CORNERS
                 | key::SVG
@@ -170,7 +178,11 @@ impl Paint {
             key::CORNER_RADIUS => self.radius = or(value.finite(), 0.0),
             key::BORDER_WIDTH => self.border = or(value.finite(), 0.0),
             key::OPACITY => self.opacity = or(value.finite(), 1.0),
-            key::Z_INDEX => self.depth = or(value.double().unwrap_or(0.0), -1000.0).clamp(-1000.0, 1000.0),
+            super::effects::key::BACKFACE => self.groups_transform = true,
+            key::Z_INDEX => {
+                self.groups_transform = true;
+                self.depth = or(value.double().unwrap_or(0.0), -1000.0).clamp(-1000.0, 1000.0);
+            }
             key::TEXT_ALIGN => {
                 self.natural = value.text() == Some("natural");
                 self.align = match value.text().unwrap_or("") {
@@ -180,6 +192,7 @@ impl Paint {
                     _ => Align::Start,
                 }
             }
+            key::ABOVE_NATIVES | key::BELOW_NATIVES => self.separate_plane = true,
             key::CLIP => self.clips = value.truthy(),
             key::CORNERS => self.corners = !matches!(value, Input::Null),
             key::SVG => {

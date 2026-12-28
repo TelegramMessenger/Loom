@@ -213,3 +213,117 @@ fn check_reports_missing_localized_text_inside_interpolations() {
     }
     assert!(!report.contains("unknown localization key known"));
 }
+
+#[test]
+fn standalone_mock_check_resolves_local_svg_asset() {
+    let dir = Folder::new();
+    dir.write(
+        "icon.svg",
+        "<svg viewBox='0 0 4 4'><path d='M0 0L4 4' stroke='currentColor'/></svg>",
+    );
+    dir.write("screen.loom", "VStack {\n    Svg(\"icon.svg\")\n}\n");
+    let mock = dir.write("screen.mock.json", "{}");
+    let report = Environment::default().check(&mock).unwrap();
+    assert!(report.ok(), "{}", report.text(false, false));
+}
+
+#[test]
+fn foreign_keyframes_warning_is_not_repairable_and_leaves_screen_untouched() {
+    let dir = Folder::new();
+    let module_source = "component Badge() {\n    Text(\"Saved\")\n        .keyframes(opacity: [1, 0], duration: 0.2)\n}\n";
+    let screen_source = "import \"./badge.loom\"\nVStack {\n    Badge()\n}\n";
+    let badge = dir.write("badge.loom", module_source);
+    let screen = dir.write("screen.loom", screen_source);
+    let env = Environment::default();
+    let checked = env.check(&screen).unwrap();
+    let json = checked.json();
+    assert!(checked.ok(), "{json}");
+    assert!(json.contains("badge.loom"), "{json}");
+    assert!(!json.contains("\"repairable\":true"), "{json}");
+    let repaired = env.run(&screen, true, false).unwrap();
+    assert!(repaired.ok(), "{}", repaired.text(true, false));
+    assert!(repaired.text(true, false).contains("Repaired 0 findings"));
+    assert_eq!(fs::read_to_string(&screen).unwrap(), screen_source);
+    assert_eq!(fs::read_to_string(&badge).unwrap(), module_source);
+
+    let prelude_source = "component FadeBadge() {\n    Text(\"Saved\")\n        .keyframes(opacity: [1, 0], duration: 0.2)\n}\n";
+    let prelude_screen_source = "VStack {\n    FadeBadge()\n}\n";
+    let prelude_screen = dir.write("prelude_screen.loom", prelude_screen_source);
+    let prelude_env = Environment {
+        prelude: Some(loom_compiler::Prelude::parse(prelude_source).unwrap()),
+        ..Environment::default()
+    };
+    let prelude_checked = prelude_env.check(&prelude_screen).unwrap();
+    let prelude_json = prelude_checked.json();
+    assert!(prelude_checked.ok(), "{prelude_json}");
+    assert!(!prelude_json.contains("\"repairable\":true"), "{prelude_json}");
+    let prelude_repaired = prelude_env.run(&prelude_screen, true, false).unwrap();
+    assert!(prelude_repaired.ok(), "{}", prelude_repaired.text(true, false));
+    assert!(prelude_repaired.text(true, false).contains("Repaired 0 findings"));
+    assert_eq!(
+        fs::read_to_string(&prelude_screen).unwrap(),
+        prelude_screen_source
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_reports_the_requested_directory_path() {
+    use loom_tools::{json, protocol::Fields};
+    use std::{os::unix::fs::symlink, process::Command};
+
+    let project = Folder::new();
+    project.write("status.loom", FADE);
+    let workspace = Folder::new();
+    let linked = workspace.0.join("project");
+    symlink(&project.0, &linked).unwrap();
+    let file = linked.join("status.loom");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+        .args(["check", "--json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report = json::read(&output.stdout, 4096, 24, true).unwrap();
+    let issues = report.field("issues").as_list().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].string("file"), file.to_str());
+}
+
+#[cfg(unix)]
+#[test]
+fn checking_a_link_uses_its_own_tests_and_preserves_the_link() {
+    use std::{os::unix::fs::symlink, process::ExitCode};
+    let dir = Folder::new();
+    let target = dir.write("status.loom", FADE);
+    let link = dir.0.join("preview.loom");
+    symlink("status.loom", &link).unwrap();
+    let check = ["check".into(), link.display().to_string(), "--fix".into()];
+    dir.write("status.test.loom", r#"test "valid" { advance(0) }"#);
+    dir.write("preview.test.loom", r#"test "broken" { typo() }"#);
+    assert_eq!(loom_tools::run(&check), ExitCode::FAILURE);
+    assert_eq!(fs::read_to_string(&target).unwrap(), FADE);
+    dir.write("preview.test.loom", r#"test "valid" { advance(0) }"#);
+    assert_eq!(loom_tools::run(&check), ExitCode::SUCCESS);
+    assert_eq!(fs::read_link(link).unwrap(), PathBuf::from("status.loom"));
+    assert_eq!(
+        fs::read_to_string(target).unwrap(),
+        FADE.replace(".keyframes", ".opacity(0).keyframes")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fixing_a_link_keeps_the_requested_folder_as_the_write_boundary() {
+    use std::{os::unix::fs::symlink, process::ExitCode};
+    let inside = Folder::new();
+    let outside = Folder::new();
+    let target = outside.write("status.loom", FADE);
+    let link = inside.0.join("preview.loom");
+    symlink(&target, &link).unwrap();
+    let check = ["check".into(), link.display().to_string(), "--fix".into()];
+    assert_eq!(loom_tools::run(&check), ExitCode::FAILURE);
+    assert_eq!(fs::read_link(link).unwrap(), target);
+    assert_eq!(fs::read_to_string(target).unwrap(), FADE);
+}

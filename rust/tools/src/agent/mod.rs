@@ -7,15 +7,24 @@ use crate::{
     docs,
     export::pretty,
     files, find, json,
+    live::paths::path_text,
+    overrides::{
+        checks::{LibraryCheck, Sensitivity},
+        module_overrides::{ModuleResolver, file_resolver, may_import_modules},
+        storage::Folder,
+    },
     protocol::{Fields, object},
     repair::{Findings, Fix, repair_with},
     runner::{ast, budget, contracts::test as contract_test, drive, graph},
 };
-use loom_compiler::{CompileError, Compiled, Document, Options, Prelude, Trust};
+use loom_compiler::{
+    CompileError, Compiled, Document, Options, Prelude, Trust, libraries::Libraries,
+};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -150,6 +159,104 @@ fn constants(source: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+pub(super) struct Baseline {
+    pub(super) state: Vec<(String, Value)>,
+    pub(super) sensitive: bool,
+}
+
+fn runtime_truthy(
+    constants: &loom_runtime::binary::Constants<'_>,
+    value: loom_runtime::model::Value,
+) -> bool {
+    use loom_runtime::model::Value as Runtime;
+    match value {
+        Runtime::Null | Runtime::Spans(_) => false,
+        Runtime::Bool(b) => b,
+        Runtime::Int(i) => i != 0,
+        Runtime::Double(d) => d != 0.0,
+        Runtime::String(id) => constants.string(id).is_some_and(|s| !s.is_empty()),
+        Runtime::List(range) => range.count > 0,
+        Runtime::Record(id) => constants.record(id).is_some_and(|(keys, _)| !keys.is_empty()),
+    }
+}
+
+fn runtime_value(
+    constants: &loom_runtime::binary::Constants<'_>,
+    value: loom_runtime::model::Value,
+    depth: usize,
+    remaining: &mut usize,
+) -> Option<Value> {
+    use loom_runtime::model::Value as Runtime;
+    if depth > 128 || *remaining == 0 {
+        return None;
+    }
+    *remaining -= 1;
+    Some(match value {
+        Runtime::Null => Value::Null,
+        Runtime::Bool(v) => Value::Bool(v),
+        Runtime::Int(v) => Value::Int(v),
+        Runtime::Double(v) => Value::Double(v),
+        Runtime::String(id) => Value::string(constants.string(id)?),
+        Runtime::List(range) => {
+            let items = constants.list(range)?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(runtime_value(constants, *item, depth + 1, remaining)?);
+            }
+            Value::list(out)
+        }
+        Runtime::Record(id) => {
+            let (keys, items) = constants.record(id)?;
+            let mut pairs = Vec::with_capacity(keys.len());
+            for (key, item) in keys.iter().zip(items) {
+                pairs.push((
+                    constants.string(*key)?.into(),
+                    runtime_value(constants, *item, depth + 1, remaining)?,
+                ));
+            }
+            Value::Record(Record::from_pairs(pairs))
+        }
+        Runtime::Spans(_) => return None,
+    })
+}
+
+impl Baseline {
+    fn from_compiled(doc: Document) -> Self {
+        Self {
+            state: doc
+                .state
+                .into_iter()
+                .map(|s| (s.name.to_string(), s.initial))
+                .collect(),
+            sensitive: doc.meta.get("sensitive").is_some_and(Value::is_truthy),
+        }
+    }
+
+    fn from_runtime(doc: &loom_runtime::document::Document<'_>) -> Option<Self> {
+        let mut remaining = 1 << 20;
+        let mut state = Vec::with_capacity(doc.slots.len());
+        for slot in &doc.slots {
+            let name = doc.constants.string(slot.name)?.to_owned();
+            let initial = runtime_value(&doc.constants, slot.initial, 0, &mut remaining)?;
+            state.push((name, initial));
+        }
+        let sensitive = match doc.meta {
+            Some(loom_runtime::model::Value::Record(id)) => doc
+                .constants
+                .record(id)
+                .and_then(|(keys, values)| {
+                    keys.iter()
+                        .zip(values)
+                        .find(|(key, _)| doc.constants.string(**key) == Some("sensitive"))
+                        .map(|(_, value)| runtime_truthy(&doc.constants, *value))
+                })
+                .unwrap_or(false),
+            _ => false,
+        };
+        Some(Self { state, sensitive })
+    }
+}
+
 struct Host {
     config: Configured,
     overrides: PathBuf,
@@ -162,6 +269,14 @@ fn read(p: &Path) -> Option<String> {
         return None;
     }
     String::from_utf8(files::bytes(p, 1 << 20, true).ok()?).ok()
+}
+
+fn read_screen(path: &Path) -> Option<String> {
+    let mut source = read(path)?;
+    if source.starts_with('\u{feff}') {
+        source.remove(0);
+    }
+    Some(source)
 }
 
 fn list<'a>(strings: impl Iterator<Item = &'a str>) -> Value {
@@ -231,6 +346,28 @@ fn warning(w: &CompileError, file: &str) -> Value {
     Value::Record(issue)
 }
 
+fn sensitive_functions(libraries: &Libraries) -> BTreeMap<String, Sensitivity> {
+    let mut sensitive = BTreeMap::new();
+    for library in libraries.all() {
+        for function in &library.functions {
+            if let Some(kind) = function.sensitive.as_deref().and_then(Sensitivity::named) {
+                sensitive.insert(function.name.clone(), kind);
+            }
+        }
+    }
+    sensitive
+}
+
+fn first_line_mentioning(problem: &str, source: &str) -> u32 {
+    let Some(name) = problem.split(' ').next().filter(|name| name.contains('.')) else {
+        return 0;
+    };
+    source
+        .split('\n')
+        .position(|line| line.strip_suffix('\r').unwrap_or(line).contains(name))
+        .map_or(0, |index| index as u32 + 1)
+}
+
 impl Host {
     fn id<'a>(&self, args: &'a Value) -> Result<&'a str> {
         let name = required(args, "id")?;
@@ -243,11 +380,16 @@ impl Host {
         }
     }
 
+    fn bundled_source(&self, id: &str) -> Option<String> {
+        read_screen(self.bundled.get(id)?)
+    }
+
     fn source(&self, id: &str) -> Result<String> {
         let changed = files::valid_id(id).then(|| self.overrides.join(format!("{id}.loom")));
         changed
-            .and_then(|p| read(&p))
-            .or_else(|| self.bundled.get(id).and_then(|p| read(p)))
+            .as_deref()
+            .and_then(read_screen)
+            .or_else(|| self.bundled_source(id))
             .ok_or_else(|| format!("no screen {id}"))
     }
 
@@ -265,7 +407,41 @@ impl Host {
             .map(|c| c.document)
     }
 
-    fn compile_source(
+    fn screen_modules(&self, file: &Path) -> Option<(String, ModuleResolver)> {
+        let local = self.overrides.canonicalize().ok()?;
+        let source_id = path_text(&local.join(file.file_name()?));
+        let bundled = file.parent()?.to_owned();
+        let folder = Folder::new(&local, None, false);
+        let resolve = file_resolver(
+            &local,
+            Some(Rc::new(move |name, from| {
+                files::module(&bundled, name, from)
+            })),
+            Rc::new(|_| true),
+            Some(Rc::new(move |path, data| {
+                match folder.rejection(path, data) {
+                    Some(problem) => Err(problem),
+                    None => Ok(()),
+                }
+            })),
+        );
+        Some((source_id, resolve))
+    }
+
+    fn library_violation(&self, document: &Document, trust: Trust) -> Option<String> {
+        if trust == Trust::App {
+            return None;
+        }
+        let sensitive = sensitive_functions(&self.config.env.libraries);
+        LibraryCheck {
+            libraries: &self.config.env.libraries,
+            sensitive: &sensitive,
+            refuses_sensitive: true,
+        }
+        .violation(document, trust)
+    }
+
+    fn compile_source_unchecked(
         &self,
         source: &str,
         id: Option<&str>,
@@ -278,26 +454,87 @@ impl Host {
             .map(PathBuf::as_path);
         let env = &self.config.env;
         let root = file.map(files::module_root).unwrap_or(&self.overrides);
-        let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
+        let local = file
+            .filter(|_| trust == Trust::User && id.is_some_and(files::valid_id))
+            .filter(|_| may_import_modules(source))
+            .and_then(|path| self.screen_modules(path));
+        let resolve = |name: &str, from: Option<&str>| {
+            if let Some((_, modules)) = &local
+                && name.starts_with('.')
+                && !env.modules.contains_key(name)
+            {
+                return modules(name, from);
+            }
+            env.resolve(root, name, from)
+        };
         let options = Options {
             libraries: &env.libraries,
             trust,
             prelude,
             resolver: Some(&resolve),
-            source_id: file.and_then(Path::to_str),
+            source_id: local
+                .as_ref()
+                .map(|(id, _)| id.as_str())
+                .or_else(|| file.and_then(Path::to_str)),
             lints,
             pixels: false,
         };
-        if lints {
+        if let Some(asset_file) = file {
+            let resource = |name: &str| {
+                if local.is_some() {
+                    files::text_resource(
+                        &self.overrides.join(asset_file.file_name().unwrap_or_default()),
+                        name,
+                    )
+                    .or_else(|| files::text_resource(asset_file, name))
+                } else {
+                    files::text_resource(asset_file, name)
+                }
+            };
+            let binary = |name: &str, importer: Option<&str>| {
+                files::module_file(root, name, importer).map(|(_, bytes)| bytes)
+            };
+            loom_compiler::compile_with_assets(source, &options, &resource, &binary, None, lints)
+        } else if lints {
             loom_compiler::compile_with_performance_checks(source, &options)
         } else {
             loom_compiler::compile(source, &options)
         }
     }
 
-    fn baseline(&self, id: &str) -> Option<Document> {
-        self.compile(&read(self.bundled.get(id)?)?, Some(id), Trust::App)
+    fn compile_source(
+        &self,
+        source: &str,
+        id: Option<&str>,
+        trust: Trust,
+        prelude: Option<&Prelude>,
+        lints: bool,
+    ) -> Checked {
+        let compiled = self.compile_source_unchecked(source, id, trust, prelude, lints)?;
+        if let Some(problem) = self.library_violation(&compiled.document, trust) {
+            let line = first_line_mentioning(&problem, source);
+            return Err(CompileError::new(problem, line, 1));
+        }
+        Ok(compiled)
+    }
+
+    fn baseline(&self, id: &str) -> Option<Baseline> {
+        if let Some(path) = self.bundled.get(id) {
+            let loomb = path.with_extension("loomb");
+            if !loomb.is_symlink()
+                && let Ok(bytes) = files::bytes(&loomb, 16 << 20, false)
+                && let Ok(doc) = loom_runtime::document::decode(
+                    &bytes,
+                    loom_runtime::binary::DecodeProfile::Bundled,
+                )
+                && let Some(baseline) = Baseline::from_runtime(&doc)
+            {
+                return Some(baseline);
+            }
+        }
+        self.compile(&self.bundled_source(id)?, Some(id), Trust::App)
             .ok()
+            .map(Baseline::from_compiled)
     }
 
     fn patch(&self, args: &Value) -> Result<String> {
@@ -385,8 +622,8 @@ impl Host {
                     let missing = base
                         .state
                         .iter()
-                        .filter(|item| !doc.state.iter().any(|s| s.name == item.name))
-                        .map(|s| &*s.name)
+                        .filter(|(name, _)| !doc.state.iter().any(|s| &*s.name == name))
+                        .map(|(name, _)| name.as_str())
                         .collect::<Vec<_>>();
                     if !missing.is_empty() {
                         out.set(
@@ -417,6 +654,41 @@ impl Host {
         }
         Ok(Value::Record(out))
     }
+    fn theme_directory(&self) -> Option<PathBuf> {
+        let mut candidates = vec![self.overrides.join("theme")];
+        if let (Some(root), Some(theme_dir)) = (
+            self.config.root.as_deref(),
+            self.config
+                .profile
+                .as_ref()
+                .and_then(|p| p.theme_directory.as_deref()),
+        ) {
+            candidates.push(root.join(theme_dir));
+        }
+        candidates
+            .into_iter()
+            .find(|dir| dir.join("themes.json").is_file())
+    }
+
+    fn host_vocabulary(&self) -> docs::HostVocabulary {
+        let Some(dir) = self.theme_directory() else {
+            return docs::HostVocabulary::default();
+        };
+        let mut vocab = docs::HostVocabulary::default();
+        if let Some((_, theme)) = crate::theme_export::themes(&dir).into_iter().next() {
+            let mut colors: std::collections::BTreeSet<String> = theme.colors.into_keys().collect();
+            for name in docs::reference::SYSTEM_COLORS {
+                colors.insert((*name).to_owned());
+            }
+            vocab.colors = colors.into_iter().collect();
+            if let Some(fonts) = theme.fonts {
+                vocab.fonts = fonts.into_keys().collect();
+            }
+        }
+        vocab.images = crate::theme_export::exported_image_names(&dir);
+        vocab
+    }
+
     fn docs(&self, args: &Value) -> Result<Value> {
         let mut topics = docs::topics();
         if let Some(host) = &self.config.profile {
@@ -437,7 +709,12 @@ impl Host {
             .map(|s| docs::bounded(topic, s, 1))
             .or_else(|| {
                 let prelude = self.config.prelude.as_ref().map_or("", |(_, s)| s.as_str());
-                docs::lookup_with_components(topic, true, prelude, || self.components())
+                let vocab = if topic.split_whitespace().next() == Some("reference") {
+                    self.host_vocabulary()
+                } else {
+                    docs::HostVocabulary::default()
+                };
+                docs::lookup_with_host(topic, true, prelude, || self.components(), &vocab)
             })
             .ok_or_else(|| format!("nothing named {topic} in the docs; \"search {topic}\" finds lines that mention it. Topics: {}; also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"",topics.join(", ")))?;
         Ok(object([("text", Value::string(&text))]))
@@ -781,8 +1058,7 @@ impl Host {
         let cleanup = || {
             let _ = fs::remove_dir_all(&folder);
         };
-        let id = "loom_agent_render";
-        let source_path = folder.join(format!("{id}.loom"));
+        let source_path = folder.join("loom_agent_render.loom");
         let output = folder.join("render.png");
         if let Err(error) = fs::write(&source_path, source) {
             cleanup();
@@ -797,19 +1073,17 @@ impl Host {
             }
         }
         if let Err(error) = fs::write(
-            folder.join(format!("{id}.mock.json")),
+            source_path.with_extension("mock.json"),
             crate::protocol::encode(&Value::Record(scenario)),
         ) {
             cleanup();
             return Err(error.to_string());
         }
         let mut command = vec![
-            id.to_owned(),
+            source_path.to_string_lossy().into_owned(),
             output.to_string_lossy().into_owned(),
             "--json".into(),
             "--tree".into(),
-            "--overrides".into(),
-            folder.to_string_lossy().into_owned(),
         ];
         if let Some(root) = &self.config.root {
             command.extend(["--repo".into(), root.to_string_lossy().into_owned()]);
@@ -857,15 +1131,12 @@ impl Host {
             result.set("tree", tree);
         }
         result.set("events", Value::list(vec![]));
-        result.set(
-            "skippedActions",
-            Value::list(args.field("actions").as_list().map_or_else(Vec::new, <[Value]>::to_vec)),
-        );
+        result.set("skippedActions", Value::list(vec![]));
         result.set(
             "timings",
             object([(
                 "renderMs",
-                Value::Double((started.elapsed().as_secs_f64() * 1000.).round() / 10.),
+                Value::Double((started.elapsed().as_secs_f64() * 10_000.).round() / 10.),
             )]),
         );
         for key in ["width", "height", "scenario", "theme"] {
@@ -932,8 +1203,8 @@ impl Host {
                     .map(|d| {
                         d.state
                             .into_iter()
-                            .map(|s| {
-                                object([("name", Value::string(&s.name)), ("initial", s.initial)])
+                            .map(|(name, initial)| {
+                                object([("name", Value::string(&name)), ("initial", initial)])
                             })
                             .collect()
                     })
@@ -975,6 +1246,7 @@ impl Host {
             "loom_graph" => self.graph(args),
             "loom_write_screen" | "loom_edit_screen" => self.write(name, args),
             "loom_revert_screen" => self.revert(self.id(args)?),
+            "loom_write_components" => self.write_components(args),
             "loom_revert_components" => self.revert(crate::overrides::history::COMPONENTS_ID),
             "loom_history" => self.history(args),
             "loom_undo" | "loom_redo" | "loom_goto" => self.step(name, args),
@@ -982,7 +1254,6 @@ impl Host {
             "loom_pending_changes" => self.pending(args),
             "loom_diff" => self.diff(args),
             "loom_contract_test" => self.contract_test(args),
-            "loom_render" => Err("loom_render requires the desktop-tools build of loom-tools".into()),
             "loom_ast" => {
                 let ops = args.field("edits").as_list();
                 if !ops.is_some_and(|l| {
@@ -1000,8 +1271,24 @@ impl Host {
                 let file = self.file(args)?.to_owned();
                 let id = required(args, "screen")?;
                 let error = self.use_screen_components().err();
-                task::tool_with_components(id, &file, &self.config.env, args, error)
-                    .map(Value::Record)
+                let (mut result, accepted) =
+                    task::tool_with_source(id, &file, &self.config.env, args, error)?;
+                if let Some((original, best)) = accepted
+                    && !matches!(args.field("dry_run"), Value::Bool(true))
+                {
+                    if self.source(id).ok().as_deref() != Some(original.as_str()) {
+                        return Err("Screen changed during task".into());
+                    }
+                    self.install(id, &best, required(args, "goal")?)?;
+                    let diff = result
+                        .get("diff")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    result = result.merging(&self.applied(id, &diff));
+                    result.set("installed", Value::Bool(true));
+                }
+                Ok(Value::Record(result))
             }
             "loom_budget" | "loom_query" | "loom_tree" | "loom_why" => self.inspect(name, args),
             _ => {
@@ -1020,10 +1307,11 @@ impl Host {
     }
 }
 
-pub fn command_with_preview(
+pub(crate) fn command_with_captures(
     cmd: &str,
     args: &[String],
-    mut render: impl FnMut(&[String]) -> Result<String>,
+    mut previews: impl FnMut(&[String]) -> Result<String>,
+    mut shot: impl FnMut(&[String]) -> Result<String>,
 ) -> Result<(String, bool)> {
     let parsed = Arguments::parse(
         cmd,
@@ -1105,9 +1393,9 @@ pub fn command_with_preview(
             bundled,
         };
         if name == "loom_previews" {
-            host.previews(&args, &mut render)
+            host.previews(&args, &mut previews)
         } else if name == "loom_render" {
-            host.render(&args, &mut render)
+            host.render(&args, &mut shot)
         } else {
             host.dispatch(name, &args)
         }
@@ -1130,6 +1418,14 @@ pub fn command(cmd: &str, args: &[String]) -> Result<(String, bool)> {
     command_with_preview(cmd, args, |_| {
         Err("loom_previews requires the desktop-tools build of loom-tools".into())
     })
+}
+
+pub fn command_with_preview(
+    cmd: &str,
+    args: &[String],
+    previews: impl FnMut(&[String]) -> Result<String>,
+) -> Result<(String, bool)> {
+    command_with_captures(cmd, args, previews, crate::runner::shot::command)
 }
 
 #[cfg(test)]

@@ -1159,7 +1159,7 @@ HStack { Spinner().frame(width: 32, height: 32) InfiniteProgress().frame(width: 
             let view = page.step(&[Event::Set(SlotId(0), Input::Int((now * 100.) as i64))], &[], surface, &mut Room).unwrap();
             let scene = view.display.drawing().unwrap();
             let paths = (0..scene.paths.len()).filter_map(|path| scene.outline(path as u32)?.with_prefix(|_, points, _| format!("{points:?}")));
-            (format!("{:?} {:?}", scene.commands, paths.collect::<Vec<_>>()), scene.wake)
+            (format!("{:?} {:?}", scene.commands, paths.collect::<Vec<_>>()), scene.next_wake())
         })
     };
     let still = shown(true);
@@ -3182,7 +3182,7 @@ fn a_movement_is_given_to_the_display_when_the_rest_of_the_page_stands_still() {
     let source = r##"
 state step = 0
 VStack {
-    if step > 0 { Rect().fill("#ff0000").frame(width: 20, height: 10).keyframes(rotation: [0, 360], duration: 2, repeat: true, curve: "linear") }
+    if step > 0 { Rect().fill("#ff0000").frame(width: 20, height: 10).keyframes(opacity: [0, 1], duration: 2, repeat: true, curve: "linear") }
     Text("\(step)")
 }
 "##;
@@ -3204,6 +3204,28 @@ VStack {
     }
     assert!(handed(&pages[1]));
     assert_same_looks(&mut pages, 100.6, "busy again");
+}
+
+#[test]
+fn a_rotation_is_given_to_the_display_while_the_rest_of_the_page_changes() {
+    use loom_runtime::{model::SlotId, session::{Event, Input}};
+    let source = r##"
+state step = 0
+VStack {
+    if step > 0 { Rect().fill("#ff0000").frame(width: 20, height: 10).keyframes(rotation: [0, 360], duration: 2, repeat: true, curve: "linear") }
+    Text("\(step)")
+}
+"##;
+    let mut pages = looping(source);
+    for step in 1..6 {
+        let now = 100. + f64::from(step) * 0.1;
+        for page in &mut pages {
+            page.step(&[Event::Set(SlotId(0), Input::Int(i64::from(step)))], &[], beat(now), &mut Room).unwrap();
+        }
+        let snapshot = pages[1].snapshot().unwrap();
+        assert!((0..9).any(|at| snapshot.display.drawing().unwrap().loop_at(at).is_some()) && !snapshot.moves_on);
+        assert_same_looks(&mut pages, now, "busy");
+    }
 }
 
 #[test]
@@ -3535,6 +3557,45 @@ fn a_spinner_wakes_the_page_only_when_the_display_does_not_turn_it() {
     assert!(!page.step(&[], &[], surface(1.4), &mut Room).unwrap().moves_on);
     let revision = page.snapshot().unwrap().revision;
     assert_eq!(page.step(&[], &[], surface(9.), &mut Room).unwrap().revision, revision);
+}
+
+#[test]
+fn a_spinner_names_the_colors_of_its_lines_and_the_page_can_rest_without_it() {
+    use loom_runtime::{display::{Fin, Step}, page::{Page, Surface}};
+    let bytes = compiled("VStack { Spinner().frame(width: 20, height: 20) Text(\"A\") }");
+    let surface = |now, inactive| Surface { viewport: Size { width: 100., height: 100. }, now, inactive, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1., false), &mut Room).unwrap();
+    let lines = |page: &Page<'_>| -> Vec<(Option<Fin>, [f32; 4])> {
+        let view = page.snapshot().unwrap();
+        let scene = view.display.drawing().unwrap();
+        let color = |at: usize| match scene.commands[at].step {
+            Step::Path { stroke: Some(stroke), .. } => stroke.color.map(|v| v as f32),
+            _ => [0.; 4],
+        };
+        (0..scene.commands.len()).map(|at| (scene.fin_at(at), color(at))).filter(|(_, color)| *color != [0.; 4]).collect()
+    };
+    let mut kept = Vec::new();
+    for (now, inactive) in [(1.01, false), (1.05, false), (1.3, false), (7., false), (7.01, true), (30.3, true), (30.31, false), (37., false)] {
+        page.step(&[], &[], surface(now, inactive), &mut Room).unwrap();
+        let shown = lines(&page);
+        assert_eq!((shown.len(), page.schedule_without(true)), (12, (false, f64::INFINITY)));
+        let colors: Vec<_> = shown.iter().map(|line| line.1).collect();
+        assert!(!(7.005..30.35).contains(&now) || colors == kept, "a jump at {now}");
+        kept = colors;
+        let (is_moving, due) = page.motion_schedule();
+        assert!(!is_moving && if inactive { due.is_infinite() } else { due > now && due <= now + 0.041 }, "{now} {due}");
+        for (fin, color) in shown {
+            assert_eq!(fin.is_none(), inactive);
+            if let Some(fin) = fin {
+                let turn = ((now + fin.ahead) / fin.every).floor().rem_euclid(12.) as usize;
+                assert_eq!(fin.colors[turn].map(|v| v as f32), color);
+            }
+        }
+    }
+    page.set_native_loops();
+    page.set_host_insets(Some([1., 0.])).unwrap();
+    page.step(&[], &[], surface(38., false), &mut Room).unwrap();
+    assert!(lines(&page).iter().all(|(fin, _)| fin.is_none()));
 }
 
 #[test]
@@ -6869,10 +6930,14 @@ fn an_open_search_field_that_loads_turns_a_spinner_in_place_of_the_cross() {
         session::{Event, Input},
     };
     fn fins(view: &Snapshot<'_, '_>) -> Vec<(f64, f64)> {
-        let commands = view.display.drawing().into_iter().flat_map(|scene| &scene.commands);
+        let Some(scene) = view.display.drawing() else { return Vec::new() };
+        let commands = scene.commands.iter().enumerate();
         commands
-            .filter_map(|c| match c.step {
-                Step::Path { frame, stroke: Some(stroke), .. } => Some((frame.x, stroke.color[3])),
+            .filter_map(|(at, c)| match c.step {
+                Step::Path { frame, stroke: Some(stroke), .. } => {
+                    assert!(scene.fin_at(at).is_some());
+                    Some((frame.x, stroke.color[3]))
+                }
                 _ => None,
             })
             .collect()
@@ -6920,7 +6985,7 @@ SearchField(text: $query, placeholder: "Search").loading(busy).frame(width: 200,
             let (view, _) = page.step_inputs(&[], &press, surface, &mut Room, |_, _, _| unreachable!()).unwrap();
             let query = clip(&view);
             assert_eq!((query.x, query.width), (if right_to_left { 39. } else { 38. }, 123.));
-            (fins(&view), icons(&view), view.display.drawing().and_then(|scene| scene.wake))
+            (fins(&view), icons(&view), view.display.drawing().and_then(|scene| scene.next_wake()))
         };
         let (first, names, wake) = focus(&mut page, 1.01, field.map(|at| at as u32));
         assert_eq!(first.len(), 12);
@@ -8512,6 +8577,55 @@ ZStack {
         let slid = slides.at(part, scene.exits.time, 1.5);
         let sides = slid.by.iter().chain(&slid.growth).zip(by.iter().chain(&growth));
         assert!(sides.into_iter().all(|(side, goal)| (side - goal).abs() < 1e-6), "{look}: {slid:?}");
+    }
+}
+
+#[test]
+fn a_part_that_scales_or_turns_goes_on_around_its_own_point_while_its_view_leaves() {
+    use loom_runtime::{
+        display::{Affine, Step},
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let around = |x: f64, y: f64, t: Affine| Affine::moved(-x, -y).then(t).then(Affine::moved(x, y));
+    let (smaller, turned) = (Affine::scaled(0.8, 0.8), Affine::turned(40f64.to_radians()));
+    for (change, look, expected) in [
+        (".scale(moved ? 0.5 : 1.5)", "", around(50., 30., smaller)),
+        (".scale(moved ? 0.5 : 1.5).anchor(.topLeading)", "", around(45., 25., smaller)),
+        (".scale(moved ? 0.5 : 1.5).offset(x: 10)", "", around(60., 30., smaller)),
+        (".scale(moved ? 0.5 : 1.5)", ".offset(y: 10)", around(50., 40., smaller)),
+        (".scale(moved ? 0.5 : 1.5)", ".rotation(90)", around(50., 30., smaller)),
+        (".rotation(moved ? 160 : 0)", "", around(50., 30., turned)),
+        (".rotation(moved ? 160 : 0)", ".scale(0.5)", around(50., 30., turned)),
+        (".scale(moved ? 0.5 : 1.5).offset(x: moved ? 40 : 0)", "", around(60., 30., smaller).then(Affine::moved(10., 0.))),
+    ] {
+        let bytes = compiled(&r##"
+state moved = false
+ZStack {
+    if !moved || moved {
+        ZStack {
+            ZStack {
+                Rect().fill("#0000ff").frame(width: 10, height: 10)CHANGE.animation(duration: 1, curve: "linear")
+            }.frame(width: 20, height: 20)LOOK
+        }.frame(width: 100, height: 60).transition("fade|fade")
+    }
+}.frame(width: 100, height: 60)
+"##.replace("CHANGE", change).replace("LOOK", look));
+        let mut surface = Surface { viewport: Size { width: 100., height: 60. }, now: 0., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.;
+        page.step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room).unwrap();
+        surface.now = 1.25;
+        let moving = page.step(&[], &[], surface, &mut Room).unwrap();
+        let scene = moving.display.drawing().unwrap();
+        let slides = &scene.exits.slides;
+        let is_box = |at: usize| matches!(scene.commands[at].step, Step::Fill { color, .. } if color[2] == 1.);
+        let (part, _) = slides.places(scene.exits.sources[0].slides.clone()).find(|(_, at)| is_box(*at)).unwrap();
+        let slid = slides.at(part, scene.exits.time, 1.5);
+        let whole = Affine::moved(slid.by[0], slid.by[1]).then(slid.turn.unwrap());
+        let sides = |t: Affine| [t.a, t.b, t.c, t.d, t.tx, t.ty];
+        assert!(sides(whole).iter().zip(sides(expected)).all(|(side, goal)| (side - goal).abs() < 1e-6), "{change} {look}: {whole:?} {expected:?}");
     }
 }
 
@@ -10441,6 +10555,75 @@ Button("Tap") { }
 }
 
 #[test]
+fn a_held_switch_raises_a_lens_that_fades_its_knob_and_settles_back_after_the_release() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            actions::Tap,
+            batch::{Input, TimedInput},
+        },
+        display::{Step, SwitchLook},
+        page::{Page, Surface},
+    };
+    let bytes = compiled("state on = true\nToggle(isOn: $on).frame(width: 44, height: 24)");
+    let base = Surface { viewport: Size { width: 44., height: 24. }, ..Surface::default() };
+    let tap = |_, _, _| Tap { local: Point { x: 0., y: 0. }, window: Point { x: 0., y: 0. }, modifiers: 0 };
+    let raised = |page: &Page| -> Option<SwitchLook> {
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert!(scene.raised_switches.len() < 2);
+        let switch = scene.raised_switches.first().copied()?;
+        let [shadow, knob] = [0, 1].map(|next| scene.commands[switch.command as usize + next].step);
+        let (Step::Shadow { shell: shade, .. }, Step::Fill { shell, .. }) = (shadow, knob) else { panic!("the knob") };
+        assert_eq!(shade, shell);
+        let center = |frame: Frame| [frame.x + frame.width / 2., frame.y + frame.height / 2.];
+        let (lens, knob) = (center(switch.glass.frame), center(shell.frame));
+        assert!((lens[0] - knob[0]).abs() < 0.01 && (lens[1] - knob[1]).abs() < 0.01, "{lens:?} {knob:?}");
+        Some(switch)
+    };
+    let press = || [TimedInput { time: 0.1, event: Input::ClickPress { point: Point { x: 22., y: 12. }, clicks: 1 } }];
+    let release = [TimedInput {
+        time: 1.,
+        event: Input::Release { point: Point { x: 22., y: 12. }, window_local: None, cancelled: false },
+    }];
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+    let step = |page: &mut Page, input: &[TimedInput], surface: Surface| {
+        page.step_inputs(&[], input, surface, &mut Room, tap).unwrap();
+        raised(page)
+    };
+    assert_eq!(step(&mut page, &[], base), None);
+    step(&mut page, &press(), Surface { now: 0.1, ..base });
+    let rising = step(&mut page, &[], Surface { now: 0.2, ..base }).unwrap().glass;
+    assert!((rising.opacity - 0.5).abs() < 0.01, "{rising:?}");
+    assert!(rising.lift > 0. && rising.frame.width > 26.);
+    let held = step(&mut page, &[], Surface { now: 0.95, ..base }).unwrap().glass;
+    assert_eq!(held.opacity, 0.);
+    assert!((held.lift - 1.).abs() < 0.01 && (held.frame.width - 40.).abs() < 0.2 && (held.frame.height - 24.).abs() < 0.2, "{held:?}");
+    step(&mut page, &release, Surface { now: 1., ..base });
+    let falling = step(&mut page, &[], Surface { now: 1.1, ..base }).unwrap().glass;
+    assert!((falling.opacity - 0.5).abs() < 0.01 && falling.frame.width < 40., "{falling:?}");
+    for tick in 1..40 {
+        step(&mut page, &[], Surface { now: 1.1 + f64::from(tick) * 0.05, ..base });
+    }
+    assert_eq!(raised(&page), None);
+
+    let plain = [
+        Surface { reduces_transparency: true, ..base },
+        Surface { reduces_motion: true, ..base },
+    ];
+    for surface in plain {
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        step(&mut page, &press(), Surface { now: 0.1, ..surface });
+        assert_eq!(step(&mut page, &[], Surface { now: 0.4, ..surface }), None);
+    }
+
+    let off = compiled("state on = true\nToggle(isOn: $on).disabled(true).frame(width: 44, height: 24)");
+    let mut page = Page::open_bytes(&off, Trust::App, &[], &[], base, &mut Room).unwrap();
+    step(&mut page, &press(), Surface { now: 0.1, ..base });
+    assert_eq!(step(&mut page, &[], Surface { now: 0.4, ..base }), None);
+}
+
+#[test]
 fn ripple_ends_on_drag_out_without_restarting_on_return_and_skips_disabled_and_toggle() {
     use loom_runtime::{
         controls::{
@@ -11506,4 +11689,96 @@ fn a_hovered_view_that_hides_goes_or_moves_away_is_left_under_a_resting_pointer(
         assert_eq!(heard(&page), "+-", "{name}");
         assert!(!page.hover_moves(rest, None).unwrap(), "{name}");
     }
+}
+
+#[test]
+fn single_side_borders_have_whole_pixel_thickness_across_scales() {
+    use loom_runtime::display::{Grid, Scene, Step};
+    let rows = (0..5).map(|_| r##"Rect().fill("#ffffff").frame(width: 40, height: 41).border("#ff0000", bottom: 1)"##).collect::<Vec<_>>().join("\n");
+    let rows_bytes = compiled(&format!("VStack(spacing: 0) {{\n{rows}\n}}.frame(width: 40, height: 205)"));
+    let corner_bytes = compiled(r##"Rect().fill("#ffffff").frame(width: 30, height: 30).border("#ff0000", top: 1, leading: 1)"##);
+    let thick_bytes = compiled(r##"Rect().fill("#ffffff").frame(width: 40, height: 40).border("#ff0000", bottom: 1.5)"##);
+    let red_fills = |bytes: &[u8], size: Size, grid: Grid| -> Vec<Frame> {
+        let mut session = Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene(size, grid, &mut scene);
+        scene.commands.iter().filter_map(|c| match c.step { Step::Fill { shell, color } if color[0] > 0.9 && color[1] < 0.1 => Some(shell.frame), _ => None }).collect()
+    };
+    assert_eq!(red_fills(&thick_bytes, Size { width: 40., height: 40. }, Grid { factor: 1.0, backing: 1.0 })[0].height, 1.5);
+    assert_eq!(red_fills(&rows_bytes, Size { width: 40., height: 205. }, Grid { factor: 2.0, backing: 1.0 })[0].height, 1.0);
+    for (scale, expected) in [(1.0, 1.0), (1.25, 1.0), (1.5, 1.0), (1.75, 2.0), (2.0, 2.0)] {
+        let grid = Grid { factor: 1.0, backing: scale };
+        let fills = red_fills(&rows_bytes, Size { width: 40., height: 205. }, grid);
+        assert_eq!(fills.len(), 5, "scale {scale}");
+        for (i, f) in fills.iter().enumerate() {
+            assert!((f.height * scale - expected).abs() < 1e-9 && (f.y + f.height - ((i + 1) * 41) as f64).abs() < 1e-9, "row {i} at {scale}: {f:?}");
+        }
+        let sides = red_fills(&corner_bytes, Size { width: 30., height: 30. }, grid);
+        assert_eq!(sides.len(), 2);
+        assert!((sides[0].height * scale - expected).abs() < 1e-9 && (sides[1].width * scale - expected).abs() < 1e-9 && (sides[1].y - sides[0].height).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn fractional_path_follows_its_fractionally_shifted_parent() {
+    use loom_render::scene_strokes::AnchoredPaths;
+    use loom_runtime::{display::{Grid, Step}, page::{Page, Surface}};
+    let bytes = compiled(r#"
+ZStack(alignment: .topLeading) {
+    ZStack {
+        Path("M0 0 L12 6 L0 12 Z").fill("red").frame(width: 6.5, height: 6.5).pixelSnap(false)
+    }.frame(width: 6.5, height: 6.5).pixelSnap(false).offset(x: 0.75, y: 0.75)
+}.frame(width: 8, height: 8)
+"#);
+    for backing in [1., 2.] {
+        let surface = Surface {
+            viewport: Size { width: 8., height: 8. },
+            grid: Grid { factor: 1., backing },
+            ..Surface::default()
+        };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let snap = page.snapshot().unwrap();
+        let scene = snap.display.drawing().unwrap();
+        let paths = AnchoredPaths::new(scene, RuntimeFrame { display: snap.display, resources: snap.layout });
+        let (at, frame) = scene.commands.iter().enumerate().find_map(|(at, c)| match c.step {
+            Step::Path { frame, .. } => Some((at, frame)),
+            _ => None,
+        }).unwrap();
+        assert_eq!(paths.frame(at, frame), frame);
+    }
+}
+
+#[test]
+fn an_endless_arc_is_drawn_from_its_clock_and_the_page_can_rest_without_it() {
+    use loom_runtime::{display::Endless, page::{Page, Surface}};
+    let bytes = compiled("VStack { InfiniteProgress(nil, lineWidth: 2).frame(width: 20, height: 20) Text(\"A\") }");
+    let surface = |now, inactive| Surface { viewport: Size { width: 100., height: 100. }, now, inactive, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1., false), &mut Room).unwrap();
+    let arc = |page: &Page<'_>| -> Option<(Option<Endless>, Vec<[f64; 2]>)> {
+        let view = page.snapshot().unwrap();
+        let scene = view.display.drawing().unwrap();
+        let points = scene.outline(0)?.with_prefix(|_, points, _| points.to_vec())?;
+        Some(((0..scene.commands.len()).find_map(|at| scene.arc_at(at)), points))
+    };
+    assert_eq!((arc(&page), page.schedule_without(true).1.is_finite()), (None, true));
+    let mut first = None;
+    for (now, inactive) in [(1.1, false), (1.15, false), (1.3, false), (7., false), (7.01, true), (30.3, true), (30.31, false), (37., false)] {
+        page.step(&[], &[], surface(now, inactive), &mut Room).unwrap();
+        let (mark, shown) = arc(&page).unwrap();
+        assert_eq!((mark.is_none(), page.schedule_without(true)), (inactive, (false, f64::INFINITY)));
+        let (is_moving, due) = page.motion_schedule();
+        assert!(!is_moving && if inactive { due.is_infinite() } else { due > now && due <= now + 0.017 }, "{now} {due}");
+        let far = |known: &[[f64; 2]]| known.len() != shown.len() || known.as_flattened().iter().zip(shown.as_flattened()).any(|(a, b)| (a - b).abs() > 1e-9);
+        let Some(mark) = mark else { continue };
+        assert!(!far(&mark.path(now).unwrap().points), "at {now}");
+        if now < 7.01 {
+            let first = *first.get_or_insert(mark);
+            assert!(!far(&first.path(now).unwrap().points), "by the first clock at {now}");
+        }
+    }
+    page.set_native_loops();
+    page.set_host_insets(Some([1., 0.])).unwrap();
+    page.step(&[], &[], surface(38., false), &mut Room).unwrap();
+    assert!(arc(&page).unwrap().0.is_none());
 }

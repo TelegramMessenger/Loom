@@ -186,10 +186,7 @@ public struct LoomSurfaceTextRules {
 
 public extension LoomViewSurface {
     var focused: Element? { nil }
-    var fieldSelection: Range<Int>? {
-        get { nil }
-        set {}
-    }
+    var fieldSelection: Range<Int>? { get { nil } set {} }
     var measuresText: Bool { true }
     func opensMenu(at point: CGPoint) -> Bool? { nil }
     func speak(_ element: Element?) {}
@@ -210,34 +207,13 @@ public extension LoomViewSurface {
     func openingPressDidPresent() {}
     func openingPressDidFinish(at point: CGPoint?) {}
     func dragFiles(_ paths: [String], picture: (image: LoomPixelImage, frame: CGRect)?) -> Bool { false }
-    var measuresMedia: LoomNativeControlMeasure? {
-        get { nil }
-        set {}
-    }
-    var measuresControls: LoomNativeControlMeasure? {
-        get { nil }
-        set {}
-    }
-    var nativeControls: Set<NodeKind> {
-        get { [] }
-        set {}
-    }
-    var textFieldInset: CGFloat {
-        get { 8 }
-        set {}
-    }
-    var alignsTextFieldsByWritingDirection: Bool {
-        get { false }
-        set {}
-    }
-    var hostsTextFields: Bool {
-        get { false }
-        set {}
-    }
-    var dragThreshold: CGFloat {
-        get { LoomPressTravel.dragThreshold }
-        set {}
-    }
+    var measuresMedia: LoomNativeControlMeasure? { get { nil } set {} }
+    var measuresControls: LoomNativeControlMeasure? { get { nil } set {} }
+    var nativeControls: Set<NodeKind> { get { [] } set {} }
+    var textFieldInset: CGFloat { get { 8 } set {} }
+    var alignsTextFieldsByWritingDirection: Bool { get { false } set {} }
+    var hostsTextFields: Bool { get { false } set {} }
+    var dragThreshold: CGFloat { get { LoomPressTravel.dragThreshold } set {} }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
@@ -268,24 +244,12 @@ public extension LoomViewSurface {
     func completed(_ libraries: LoomLibraries) -> LoomLibraries { libraries }
     var holdsSwipedRow: Bool { false }
     var isReordering: Bool { false }
-    var allowsSwipe: ((CGFloat) -> Bool)? {
-        get { nil }
-        set {}
-    }
-    var swipeRules: LoomSwipeWheelRules {
-        get { LoomSwipeWheelRules() }
-        set {}
-    }
+    var allowsSwipe: ((CGFloat) -> Bool)? { get { nil } set {} }
+    var swipeRules: LoomSwipeWheelRules { get { LoomSwipeWheelRules() } set {} }
     func closeSwipedRow() {}
     var swipedRow: LoomSurfaceSwipe? { nil }
-    var onSwipedRowChange: ((String?) -> Void)? {
-        get { nil }
-        set {}
-    }
-    var makeSwipeIcon: LoomRevealIconFactory? {
-        get { nil }
-        set {}
-    }
+    var onSwipedRowChange: ((String?) -> Void)? { get { nil } set {} }
+    var makeSwipeIcon: LoomRevealIconFactory? { get { nil } set {} }
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
     func isScrollTouched(_ element: Element) -> Bool { false }
@@ -305,14 +269,8 @@ public extension LoomViewSurface {
     func ghost(of row: Element) -> AnyObject? { nil }
     func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) {}
     func removeGhosts(_ ids: Set<AnyHashable>) {}
-    var textSelection: LoomSurfaceSelection? {
-        get { nil }
-        set {}
-    }
-    var textRules: LoomSurfaceTextRules {
-        get { LoomSurfaceTextRules() }
-        set {}
-    }
+    var textSelection: LoomSurfaceSelection? { get { nil } set {} }
+    var textRules: LoomSurfaceTextRules { get { LoomSurfaceTextRules() } set {} }
     func text(of element: Element) -> String? { nil }
     func text(at point: CGPoint) -> LoomSurfaceText? { nil }
     func textStyles(of element: Element) -> [LoomSurfaceTextStyle] { [] }
@@ -320,19 +278,10 @@ public extension LoomViewSurface {
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
     func pointerState(of element: Element) -> LoomPointerState? { nil }
     func setPointerRoll(_ roll: Double, reference: String) {}
-    var freezesPointerTransforms: Bool {
-        get { false }
-        set {}
-    }
-    var suspendsPointerTransforms: Bool {
-        get { false }
-        set {}
-    }
+    var freezesPointerTransforms: Bool { get { false } set {} }
+    var suspendsPointerTransforms: Bool { get { false } set {} }
     func resetPointerTransforms() {}
-    var pointerCursor: ((CGPoint) -> String?)? {
-        get { nil }
-        set {}
-    }
+    var pointerCursor: ((CGPoint) -> String?)? { get { nil } set {} }
     func isLifted(_ element: Element) -> Bool { false }
     func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
         LoomStillPoses(surface: self).walkPosingHit(session.runtime.root, point, true) { e, _ in match(e) }
@@ -356,19 +305,14 @@ final class LoomPlainSurface: LoomViewSurface {
     var nativeControls: Set<NodeKind> = []
     private let measurer = LoomLabelMeasurer()
 
-    var measuresControls: LoomNativeControlMeasure? {
-        get { measurer.measuresControls }
-        set { measurer.measuresControls = newValue }
-    }
+    var measuresControls: LoomNativeControlMeasure? { get { measurer.measuresControls } set { measurer.measuresControls = newValue } }
 
-    var measuresMedia: LoomNativeControlMeasure? {
-        get { measurer.measuresMedia }
-        set { measurer.measuresMedia = newValue }
-    }
+    var measuresMedia: LoomNativeControlMeasure? { get { measurer.measuresMedia } set { measurer.measuresMedia = newValue } }
 
     init(_ request: LoomViewSurfaceRequest) {
         session = LoomLayoutSession(document: request.document, state: request.state, measurer: measurer, environment: request.environment,
                                     libraries: request.context.libraries, trust: request.trust, maximumElements: request.context.maximumElements, visibleRowsOnly: request.context.virtualizesLists)
+        session.engine.presentsPlacement = true
         wear(request.context.theme)
     }
 
@@ -403,7 +347,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     public private(set) var context: LoomUIContext
     public var runtime: LoomRuntime { surface.session.runtime }
-    public var layoutEngine: LayoutEngine { surface.session.engine }
+    public var layoutEngine: LoomHostLayout { surface.session.engine }
     public var images: LoomImageSource? {
         didSet {
             guard images !== oldValue else { return }
@@ -430,15 +374,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var hostedLayers: LoomHostedLayerFactory? { didSet { unmountHostedLayers(); mountMedia(); observeVisibleRect() } }
     public var hostedLayerFilter: LoomHostedLayerFilter? { didSet { if hostedLayers != nil { mountMedia() } } }
     public var playsHostedLayers = true { didSet { if playsHostedLayers != oldValue { refreshInlinePlayback() } } }
-    var mountedLayers: [LoomMountedLayer] = [] {
-        didSet { hostedLayerLookup = .unused }
-    }
-    private enum HostedLayerLookup {
-        case unused
-        case scanned
-        case indexed([ObjectIdentifier: Int])
-    }
-    private var hostedLayerLookup = HostedLayerLookup.unused
+    var mountedLayers: [LoomMountedLayer] = [] { didSet { hostedLayerLookup = nil } }
+    private var hostedLayerLookup: [ObjectIdentifier: LoomMountedLayer]?
+    private(set) var pageSlots = LoomPageSlots()
+    package func media(on page: UInt64, _ visit: (UInt64, Element) -> Void) { pageSlots.media(on: page, visit) }
     var mountedEmoji: [ObjectIdentifier: LoomMountedEmoji] = [:]
     var emojiTurn = 0
     weak var documentLayer: SimpleLayer?
@@ -460,8 +399,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         weak var view: LoomHostView?
         let levels: [Double]
     }
-    private var keyframeStarts = LoomKeyframeStarts()
-    private var followsKeyframes = false
     var cubeProgress: [ObjectIdentifier: CubeStateRecord] = [:]
     var cubeFollowers: [ObjectIdentifier: CubeFollower] = [:]
     var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
@@ -478,10 +415,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onGlidePath: ((Element) -> Void)?
     public var nativeParagraphText: LoomCoreTextBackend.Label?
     private var margins: (create: CGFloat, keep: CGFloat) = (200, 520)
-    public var renderMargins: (create: CGFloat, keep: CGFloat) {
-        get { margins }
-        set { margins = (newValue.create, max(newValue.create, newValue.keep)) }
-    }
+    public var renderMargins: (create: CGFloat, keep: CGFloat) { get { margins } set { margins = (newValue.create, max(newValue.create, newValue.keep)) } }
     public var prewarmsListText = true
     public var shapesOffMain = true
     public var coalescesListScrollUpdates = true
@@ -570,9 +504,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onScroll: ((Element) -> Void)? { didSet { followScroll() } }
     private var scrollFollower: Int?
     var scrollInsets: (top: CGFloat, bottom: CGFloat)?
-    var footerInset: CGFloat = 0 {
-        didSet { footerInsetDidChange(from: oldValue) }
-    }
+    var footerInset: CGFloat = 0 { didSet { footerInsetDidChange(from: oldValue) } }
     public var hostedViewsFollowScroll = true
     public var aboveNativesInScrolls = false { didSet { if aboveNativesInScrolls != oldValue { raisesAgain() } } }
     public var mediaFollowsScroll = false { didSet { if mediaFollowsScroll != oldValue { raisesAgain() } } }
@@ -1048,9 +980,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return tips
     }
 
-    public func hostTooltip(at point: CGPoint) -> String? {
-        hostTooltips(at: point).map { $0.text() }.flatMap { $0.isEmpty ? nil : $0 }
-    }
+    public func hostTooltip(at point: CGPoint) -> String? { hostTooltips(at: point).map { $0.text() }.flatMap { $0.isEmpty ? nil : $0 } }
 
     public func hostTooltips(at point: CGPoint) -> LoomHostTooltips? { tooltips.lazy.compactMap(\.tips).first { $0.rects.contains { $0.contains(point) } } }
 
@@ -1143,6 +1073,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private var hasControls: Bool { media != nil || !childDocuments.isEmpty || context.makeNativeControl != nil }
+    var childSlots: [Element] { mounted.filter { $0.kind == .media } }
     var mountedControls: [Element] { mounted.filter { $0.kind != .media } }
 
     private func adoptControls() {
@@ -1208,37 +1139,17 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public func hostsContent(of element: Element) -> Bool {
-        if nativeView(for: element) != nil { return true }
-        if mountedLayers.count <= 32 {
-            return mountedLayers.contains { $0.element === element && $0.isCurrent }
-        }
-        return indexedMountedLayer(for: element)
+        nativeView(for: element) != nil || mountedLayer(element)?.isCurrent == true
     }
 
-    private func indexedMountedLayer(for element: Element) -> Bool {
-        let positions: [ObjectIdentifier: Int]
-        switch hostedLayerLookup {
-        case .unused:
-            hostedLayerLookup = .scanned
-            return hasMountedLayer(for: element)
-        case .scanned:
-            var built = [ObjectIdentifier: Int](minimumCapacity: mountedLayers.count)
-            for index in mountedLayers.indices { built[ObjectIdentifier(mountedLayers[index].element)] = index }
-            hostedLayerLookup = .indexed(built)
-            positions = built
-        case .indexed(let known):
-            positions = known
-        }
-        guard let index = positions[ObjectIdentifier(element)] else { return false }
-        return mountedLayers[index].isCurrent
-    }
-
-    private func hasMountedLayer(for element: Element) -> Bool {
-        mountedLayers.contains { $0.element === element && $0.isCurrent }
+    private func mountedLayer(_ element: Element) -> LoomMountedLayer? {
+        if mountedLayers.count <= 32 { return mountedLayers.first { $0.element === element } }
+        if hostedLayerLookup == nil { hostedLayerLookup = Dictionary(uniqueKeysWithValues: mountedLayers.map { (ObjectIdentifier($0.element), $0) }) }
+        return hostedLayerLookup?[ObjectIdentifier(element)]
     }
 
     @_spi(LoomDesktop) public func inHitShape(_ element: Element, _ point: CGPoint) -> Bool {
-        let shape = element.kind == .media ? mountedLayers.first { $0.element === element && $0.isCurrent }?.hosted as? LoomHostedHitShape : nil
+        let shape = element.kind == .media ? mountedLayer(element).flatMap { $0.isCurrent ? $0.hosted as? LoomHostedHitShape : nil } : nil
         return element.inHitShape(point, hosted: shape?.takesPointer(at: point))
     }
 
@@ -1265,46 +1176,30 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func mountMedia() {
         guard committed, surface.session.lastUpdate > 0, slots != nil || hostedLayers != nil else { return }
         mountedHierarchy = hierarchy
-        let hasLayers = hostedLayers != nil, filter = hostedLayerFilter, hasSlots = slots != nil
-        let hasKeyframes = hasSlots && runtime.document.uses(.keyframes)
-        var live = mounted
-        var count = 0
-        let kinds = hasSlots ? nativeKinds : []
-        var layers: [Element] = [], layered: Set<ObjectIdentifier>?, keyframed: [Element] = []
-        layers.reserveCapacity(mountedLayers.count)
-        func takesLayer(_ element: Element) -> Bool { layered?.contains(ObjectIdentifier(element)) ?? (hasLayers && filter?(element) ?? true) }
-        func take(_ element: Element) {
-            guard released[ObjectIdentifier(element)]?.element !== element else { return }
-            if count == live.count { live.append(element) }
-            else if live[count] !== element { live[count] = element }
-            count += 1
-        }
-        func visit(_ element: Element) {
-            guard !element.style.hidden else { return }
-            if hasKeyframes, element.style.hasKeyframes { keyframed.append(element) }
-            if element.kind == .media {
-                if takesLayer(element) { layers.append(element) } else if hasSlots { take(element) }
-            } else if kinds.contains(element.kind) {
-                take(element)
-            }
-            for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
-        }
-        visit(runtime.root)
+        let kinds = nativeKinds.union([.media])
+        guard let page = presentedPage else { return }
+        let requested = kinds.map { Value.int(Int($0.rawValue)) }
+        let change = pageSlots.update(page, requested, runtime.document, controls: true, follows: { [slots] in slots?.control(of: $0)?.followsAncestorOpacity == true }, remove: { _ in })
+        pendingChildViews.bind(pageSlots)
+        var live = change == nil ? [] : pageSlots.elements
         if let hostedLayers {
-            mountHostedLayers(layers, factory: hostedLayers)
-            if hasSlots, mountedLayers.count != layers.count {
-                layered = Set(mountedLayers.lazy.map { ObjectIdentifier($0.element) })
-                count = 0
-                visit(runtime.root)
+            mountHostedLayers(live.filter { $0.kind == .media && (hostedLayerFilter?($0) ?? true) }, factory: hostedLayers)
+            if !mountedLayers.isEmpty { live.removeAll { mountedLayer($0) != nil } }
+        }
+        if let slots {
+            if !released.isEmpty { live.removeAll { released[ObjectIdentifier($0)]?.element === $0 } }
+            playSlots(live, in: slots)
+        }
+        if let slots {
+            for slot in pageSlots.mounts.values {
+                guard let control = slots.control(of: slot.element), control.followsAncestorTransforms || control.followsAncestorMotion,
+                      let host = slots.host(of: slot.element)?.hostView, let layer = host.layer as? LoomViewLayer else { continue }
+                layer.slotPose = host.superview === self && !onDetachedPage(slot.element) ? slot.pose : nil
             }
         }
-        if count < live.count { live.removeLast(live.count - count) }
-        if let slots { playSlots(live, in: slots) }
-        keyframeStarts.keep(keyframed, samples: trust != .untrusted)
-        followKeyframes()
         stackHostedViews()
-        syncRaisedContent(over: mounted.lazy.filter { $0.kind == .media }, hosted: hostedViews)
-        if hasLayers { refreshInlinePlayback() } else { syncNativePlayback() }
+        syncRaisedContent(over: mounted.lazy.filter { $0.kind == .media }, hosted: hostedViews(in: self))
+        if hostedLayers != nil { refreshInlinePlayback() } else { syncNativePlayback() }
     }
 
     private var quietSlots = true
@@ -1376,6 +1271,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func dismiss(_ view: LoomHostView) {
         round(view, 0)
         resetOpacity(of: view)
+        view.stopFollowing()
         if view.superview === self, slots?.element(of: view) == nil { view.removeFromSuperview() }
     }
 
@@ -1400,33 +1296,17 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         followCubes()
     }
 
-    private func followKeyframes() {
-        guard let slots else { return }
-        let now = LoomHostMotion.now()
-        if isShown { keyframeStarts.begin(at: now, within: .of(trust)) }
-        let follows = !reducesControlMotion && keyframeStarts.isPlaying(at: now)
-        guard follows || followsKeyframes else { return }
-        followsKeyframes = follows
-        for element in mounted {
-            guard let control = slots.control(of: element), let view = nativeView(for: element) else { continue }
-            let inStrips = slots.clipsToScrollViewport(element), isOwn = view.superview === self
-            let followed = follows && isOwn ? LoomFollowedKeyframes(of: element, in: keyframeStarts, at: now, moves: control.followsAncestorMotion, fades: control.followsAncestorOpacity, poses: LoomStillPoses.self,
-                                                           clips: { $0.kind == .scroll || HostedClipPlan.clip(of: $0, viewports: inStrips) != nil }) : nil
-            if let followed, let layer = view.layer { followed.play(on: layer) } else { view.stopFollowing() }
-        }
-    }
-
     func stackHostedViews() {
-        if nativesFollowPaintOrder { stackHostedViews(of: runtime.root, in: self) }
+        if nativesFollowPaintOrder || !pageSlots.mounts.isEmpty { stackHostedViews(in: self) }
         for route in presentationRoutes.values {
-            if let element = route.element, let host = route.host { stackHostedViews(of: element, in: host) }
+            if let host = route.host { stackHostedViews(in: host) }
         }
     }
 
-    private var hostedViews: [(element: Element, view: LoomHostView)] {
+    private func hostedViews(in parent: LoomHostView) -> [(element: Element, view: LoomHostView)] {
         let placed = mounted.map { ($0, slots?.host(of: $0)?.hostView) } + mountedLayers.map { ($0.element, $0.view) }
         return placed.compactMap { element, view in
-            guard let view, view.superview === self else { return nil }
+            guard let view, view.superview === parent else { return nil }
             return (element, view)
         }
     }
@@ -1436,14 +1316,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if committed { updateNow() }
     }
 
-    private func stackHostedViews(of root: Element, in parent: LoomHostView) {
-        let kinds = nativeKinds.union([.media])
-        let ranks = HostedPaintOrder(from: root, hosts: { kinds.contains($0.kind) }, isDrawn: { _ in false }).ranks
-        let placed = mounted.map { ($0, slots?.host(of: $0)?.hostView) } + mountedLayers.map { ($0.element, $0.view) }
-        let hosted = placed.compactMap { element, view -> (rank: Int, view: LoomHostView)? in
-            guard let view, view.superview === parent else { return nil }
-            return ranks[ObjectIdentifier(element)].map { ($0, view) }
-        }
+    private func stackHostedViews(in parent: LoomHostView) {
+        guard let ranks = pageSlots.order({ _ in nil }) else { return }
+        let hosted = hostedViews(in: parent).compactMap { element, view in ranks[ObjectIdentifier(element)].map { (rank: $0, view: view) } }
         HostedPaintOrder.restacked(parent.subviews, hosted: hosted)?.forEach(parent.addSubview)
     }
 
@@ -1492,10 +1367,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         for view in subviews { view.layoutSubtreeIfNeeded() }
     }
 
+    private func onDetachedPage(_ element: Element) -> Bool {
+        runtime.hasPagers && sequence(first: element, next: \.layoutParent).contains { e in e.layoutParent.map { $0.isPager && !$0.pageAttached(e) } == true }
+    }
+
     public var slotsLag: Bool {
         guard committed, slots != nil || hostedLayers != nil else { return false }
-        return followedPageOffset != pageOffset || mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false }
-            || mountedLayers.contains { $0.isCurrent && $0.posed != posedLayer(of: $0.element) }
+        return followedPageOffset != pageOffset || mountedHierarchy != hierarchy || pageSlots.mounts.values.contains { $0.flags & 4 != 0 }
+            || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false || onDetachedPage($0) && slots?.host(of: $0)?.hostView?.viewport?.isNull != true }
+            || mountedLayers.contains { $0.isCurrent && ($0.posed != posedLayer(of: $0.element) || onDetachedPage($0.element) && $0.view.viewport?.isNull != true) }
     }
 
     func followScrolling() {
@@ -1511,7 +1391,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if runtime.document.hasScrollPaths { followOpacities() }
         guard slotsLag else { return }
         followedPageOffset = pageOffset
-        if mountedHierarchy != hierarchy {
+        if presentedPage != nil || mountedHierarchy != hierarchy {
             mountMedia()
             return
         }
@@ -1521,7 +1401,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
         if !cubeFollowers.isEmpty { followCubes() }
         moveHostedLayers()
-        followKeyframes()
         if hostedLayers != nil { refreshInlinePlayback() } else { syncNativePlayback() }
     }
 
@@ -1531,6 +1410,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         guard let host = slots?.host(of: element)?.hostView else { return }
         let frame = place(of: element), clips = hostedClips(of: element, at: frame, roundsItself: true, inStrips: slots?.clipsToScrollViewport(element) == true)
         host.viewport = clips.viewport
+        if onDetachedPage(element) { host.stopFollowing() }
         host.roundedClips = clips.rounded.filter { $0.radius(filling: frame) == nil }
         round(host, clips.rounded.compactMap { $0.radius(filling: frame) }.max() ?? 0)
     }
@@ -1549,13 +1429,17 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             rounded.append(clip)
         }
         if element.kind == .media, roundsItself || element.style.clip { round(by: element, frame) }
+        var page = element
         for ancestor in hostedPath(of: element).dropFirst() {
             if ancestor.kind == .scroll { slid = .zero }
+            if ancestor.isPager, !ancestor.pageAttached(page) { return (.null, []) }
             let clip = HostedClipPlan.clip(of: ancestor, viewports: inStrips)
-            guard ancestor.kind == .scroll || clip != nil else { continue }
-            let bounds = place(of: ancestor).offsetBy(dx: slid.x, dy: slid.y)
-            viewport = viewport?.intersection(bounds) ?? bounds
-            if clip == .bounds { round(by: ancestor, bounds) }
+            if ancestor.kind == .scroll || ancestor.isPager || clip != nil {
+                let bounds = place(of: ancestor).offsetBy(dx: slid.x, dy: slid.y)
+                viewport = viewport?.intersection(bounds) ?? bounds
+                if clip == .bounds { round(by: ancestor, bounds) }
+            }
+            if !ancestor.kind.isTransparent { page = ancestor }
         }
         return (viewport, rounded)
     }
@@ -1597,7 +1481,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func adoptHostSettings() {
         if structuralAnimation > 0 { surface.session.structuralAnimation = structuralAnimation }
         surface.measuresMedia = childDocuments.isEmpty ? mediaMeasure : { [weak self] element, maxWidth in
-            self?.measureChildDocument(element, maxWidth: maxWidth) ?? self?.mediaMeasure?(element, maxWidth)
+            guard let self else { return nil }
+            guard let id = (runtime.pageSession ?? layoutEngine.hostedSession)?.measuringMedia, childDocuments[element.style.image] != nil else { return measureChildDocument(element, maxWidth: maxWidth) ?? mediaMeasure?(element, maxWidth) }
+            let slot = pendingChildViews.target(id, pageSlots, element)
+            return measureChildDocument(element, maxWidth: maxWidth, slot: slot)
         }
         _ = turnLayout(rightToLeft: isRightToLeftLayout)
     }
@@ -1660,7 +1547,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         syncThemeSources()
         if window != nil {
             updateIfPending()
-            followKeyframes()
         } else {
             anchoredPopover?.close(.noneDelayed(0))
             endActionsOutsideAWindow()

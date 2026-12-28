@@ -7,6 +7,7 @@ import PlatformWindows
 
 public protocol HostWebPane: PlatformHost {
     var page: HostWebPage? { get set }
+    var isDark: Bool { get }
     func pageTookFocus()
     func pageGaveFocus(back: Bool)
     func pageWasPressed(_ button: UInt32, at point: CGPoint)
@@ -86,6 +87,7 @@ public final class HostWebPage {
         let width: CGFloat
         let covers: [CGRect]
         let isReachable: Bool
+        let isDark: Bool
         var scale: CGFloat { width > 0 ? area.width / width : 1 }
     }
 
@@ -104,7 +106,6 @@ public final class HostWebPage {
         }
     }
     private var shown: Place?
-    private var hasEnded = false
     private(set) var hasFocus = false
     private var focusStep: Int32?
     private var isMovingFocus = false
@@ -116,7 +117,7 @@ public final class HostWebPage {
     }
 
     public func show(in window: UInt32, area: CGRect, clip: CGRect, under covers: [CGRect] = [], isReachable: Bool = true) {
-        place = Place(window: window, area: area, clip: clip, width: pane?.bounds.width ?? 0, covers: covers, isReachable: isReachable)
+        place = Place(window: window, area: area, clip: clip, width: pane?.bounds.width ?? 0, covers: covers, isReachable: isReachable, isDark: pane?.isDark ?? false)
     }
     public func hide() { place = nil }
 
@@ -147,7 +148,7 @@ public final class HostWebPage {
     func settle(in window: UInt64) {
         shown = place
         guard let place, window != 0 else { return loom_web_hide(id) }
-        loom_web_place_under(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale), place.covers.map(LoomWebArea.init), place.covers.count, place.isReachable)
+        loom_web_place_under(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale), place.covers.map(LoomWebArea.init), place.covers.count, place.isReachable, place.isDark)
     }
 
     fileprivate func allows(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {
@@ -172,9 +173,7 @@ public final class HostWebPage {
         case .window: client?.receive(.newWindow(first, isUserInitiated: value != 0))
         case .answer: calls.removeValue(forKey: number)?(value != 0 ? first : nil)
         case .closed: client?.receive(.closed)
-        case .crashed:
-            if value != 0 { hasEnded = true }
-            client?.receive(.crashed)
+        case .crashed: WindowsPlatform.onMain { [weak self] in self?.client?.receive(.crashed) }
         case .focused:
             hasFocus = value != 0
             if hasFocus { pane?.pageTookFocus() }
@@ -199,10 +198,7 @@ public final class HostWebPage {
 
     private static func line(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value >= 32 })) }
 
-    fileprivate func navigate(to url: String) {
-        guard hasEnded else { return loom_web_navigate(id, url) }
-        WindowsPlatform.onMain { [weak self] in self?.client?.receive(.crashed) }
-    }
+    fileprivate func navigate(to url: String) { loom_web_navigate(id, url) }
 
     fileprivate func call(_ method: String, _ parameters: String, _ completion: @escaping (String?) -> Void) {
         lastCall += 1

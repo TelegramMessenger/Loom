@@ -1,7 +1,10 @@
+use super::glass_pull::GlassPulls;
 use super::effects::{Fields, key as effect_key};
 use super::motion::{FRAME, Stage};
 use super::theme::Ink;
 use crate::builtins::color::Color;
+use crate::controls::Point;
+use crate::identity::InstanceId;
 use crate::layout::page::{PageLayout, input};
 use crate::layout::tree::{Kind, NIL};
 use crate::model::Value;
@@ -76,6 +79,7 @@ pub(super) struct Ripple {
 pub(super) struct Look {
     pub dim: f64,
     pub scale: f64,
+    pub pull: Option<[f64; 4]>,
     pub wake: Option<f64>,
 }
 
@@ -99,12 +103,14 @@ impl AnswerTargets {
 #[derive(Default)]
 pub(crate) struct Answers {
     now: f64,
+    pub native: bool,
     press: Option<(u32, Style)>,
     down: Option<(u32, bool)>,
     fades: Vec<(u32, PressFade)>,
     interrupted: Option<(u32, PressFade)>,
     scales: Vec<Scale>,
     ripples: Vec<Ripple>,
+    pulls: GlassPulls,
     pub is_due: bool,
     pub is_paused: bool,
 }
@@ -127,13 +133,14 @@ impl Answers {
     }
 
     pub fn shows(&self) -> bool {
-        !self.fades.is_empty() || !self.scales.is_empty() || !self.ripples.is_empty()
+        !self.fades.is_empty() || !self.scales.is_empty() || !self.ripples.is_empty() || !self.pulls.is_empty()
     }
 
     pub(super) fn targets(&self) -> AnswerTargets {
         let mut elements = self.fades.iter().map(|fade| fade.0)
             .chain(self.scales.iter().map(|scale| scale.element))
-            .chain(self.ripples.iter().map(|ripple| ripple.element));
+            .chain(self.ripples.iter().map(|ripple| ripple.element))
+            .chain(self.pulls.elements());
         let Some(first) = elements.next() else { return AnswerTargets::None };
         if elements.any(|element| element != first) { AnswerTargets::Many } else { AnswerTargets::One(first) }
     }
@@ -148,6 +155,7 @@ impl Answers {
         self.interrupted = self.interrupted.filter(|old| old.0 != e);
         self.scales.retain(|scale| scale.element != e);
         self.ripples.retain(|ripple| ripple.element != e);
+        self.pulls.forget(e);
     }
 
     fn release(&mut self, time: f64) {
@@ -193,13 +201,10 @@ impl Answers {
         still: bool,
         scales: bool,
     ) {
-        self.release(time);
+        let held = next.filter(|_| scales);
+        self.hold(held.and_then(|(e, style)| Some((e, style.pressed_scale()?))), time, still);
         self.end_ripple(time);
-        if let Some((e, style)) = next.filter(|_| scales) {
-            if let Some(scale) = style.pressed_scale() {
-                self.resize(e, Some(scale), time, still);
-                self.down = Some((e, still));
-            }
+        if let Some((e, style)) = held {
             if style.takes_ripple()
                 && let (Some(center), Some(size)) = (point, size)
             {
@@ -209,11 +214,23 @@ impl Answers {
         (self.press, self.is_due) = (next, true);
     }
 
+    fn hold(&mut self, next: Option<(u32, f64)>, time: f64, still: bool) {
+        self.release(time);
+        if let Some((e, scale)) = next {
+            self.resize(e, Some(scale), time, still);
+            self.down = Some((e, still));
+        }
+        self.is_due = true;
+    }
+
     fn resize(&mut self, element: u32, pressed: Option<f64>, time: f64, still: bool) {
         let old = self.scales.iter().position(|scale| scale.element == element).map(|at| self.scales.swap_remove(at));
         let current = old.as_ref().map(|old| old.change.value(time - old.start));
         let scale = pressed.unwrap_or_else(|| old.map_or(1.0, |old| old.change.to));
-        if let Some(change) = PressScale::new(scale, pressed.is_some(), pressed.is_none(), current, still) {
+        if let Some(mut change) = PressScale::new(scale, pressed.is_some(), pressed.is_none(), current, still) {
+            if self.native && !still && let Some(current) = current {
+                change.from = current;
+            }
             self.scales.push(Scale { element, change, start: time });
         }
     }
@@ -243,6 +260,30 @@ impl Answers {
         }
         self.scales.retain(|scale| scale.change.to != 1.0 || scale.change.is_moving(time - scale.start));
         self.ripples.retain(|ripple| ripple.wave.opacity(time) > 0.0);
+        self.pulls.settle(time);
+    }
+
+    pub(super) fn play(&self, e: u32, pivot: [f64; 2], extent: f64, pen: &mut super::scene::Pen<'_>) {
+        use super::{Affine, Effect, LoopPart, finite::Tracks};
+        if let Some(scale) = self.scales.iter().find(|scale| scale.element == e) {
+            let change = scale.change;
+            if self.now < scale.start + loom_motion::PRESS_DURATION && change.from != change.to {
+                let mut tracks = Tracks::default();
+                tracks.scalar(1, scale.start, loom_motion::PRESS_DURATION, extent, |t| change.value(t));
+                pen.play(tracks.play(LoopPart::Turn), pivot);
+            }
+            let [x, y] = pivot;
+            let pose = Affine::moved(-x, -y).then(Affine::scaled(change.to, change.to)).then(Affine::moved(x, y));
+            pen.open(Effect::Transform(pose));
+        }
+        if let Some((_, fade)) = self.fades.iter().find(|fade| fade.0 == e) {
+            if self.now < fade.start + fade.duration() && fade.from != fade.to {
+                let mut tracks = Tracks::default();
+                tracks.scalar(0, fade.start, fade.duration(), 1360., |t| fade.opacity(fade.start + t, false));
+                pen.play(tracks.play(LoopPart::Fade), [0.; 2]);
+            }
+            pen.open(Effect::Opacity(fade.to));
+        }
     }
 
     pub(super) fn look(&self, e: u32) -> Option<Look> {
@@ -250,15 +291,18 @@ impl Answers {
         let fade = self.fades.iter().find(|fade| fade.0 == e).map(|fade| fade.1);
         let scale = self.scales.iter().find(|scale| scale.element == e);
         let has_ripple = self.ripples.iter().any(|ripple| ripple.element == e);
-        if fade.is_none() && scale.is_none() && !has_ripple {
+        let pull = self.pulls.look(e, time);
+        if fade.is_none() && scale.is_none() && !has_ripple && pull.is_none() {
             return None;
         }
-        let runs = fade.is_some_and(|fade| fade.is_running(time, false))
+        let runs = !self.native && (fade.is_some_and(|fade| fade.is_running(time, false))
             || scale.is_some_and(|scale| scale.change.is_moving(time - scale.start))
-            || self.ripples.iter().any(|ripple| ripple.element == e && ripple.wave.is_moving(time));
+            || self.ripples.iter().any(|ripple| ripple.element == e && ripple.wave.is_moving(time)))
+            || pull.is_some_and(|(_, moves)| moves);
         Some(Look {
-            dim: fade.map_or(1.0, |fade| fade.opacity(time, false)),
-            scale: scale.map_or(1.0, |scale| scale.change.value(time - scale.start)),
+            dim: fade.filter(|_| !self.native).map_or(1.0, |fade| fade.opacity(time, false)),
+            scale: scale.filter(|_| !self.native).map_or(1.0, |scale| scale.change.value(time - scale.start)),
+            pull: pull.map(|(pose, _)| pose),
             wake: runs.then_some(FRAME),
         })
     }
@@ -376,6 +420,48 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(crate) fn hold_for_host(&mut self, session: &Session<'_>, id: Option<InstanceId>, time: f64, still: bool) -> Result<()> {
+        self.ensure_by_identity();
+        let next = match id.and_then(|id| self.live(id)) {
+            Some(e) => self.answer_style(session, e)?.pressed_scale().map(|scale| (e, scale)),
+            None => None,
+        };
+        self.answers.hold(next, time, still);
+        Ok(())
+    }
+
+    pub(crate) fn press_glass(&mut self, instance: u32, start: Point, time: f64) {
+        if let Some(e) = self.element(instance as usize) {
+            let frame = self.layout.tree.n(e).frame;
+            self.answers.pulls.press(e, [frame.width, frame.height], start, time);
+            self.answers.is_due = true;
+        }
+    }
+
+    pub(crate) fn drag_glass(&mut self, point: Option<Point>, time: f64) -> bool {
+        let holds = self.answers.pulls.holds();
+        match point {
+            _ if !holds => return false,
+            Some(point) => self.answers.pulls.drag(point, time),
+            None => self.answers.pulls.release(time),
+        }
+        self.answers.is_due = true;
+        true
+    }
+
+    pub(crate) fn forward_glass_presses(&mut self, presses: impl IntoIterator<Item = (crate::identity::InstanceId, [f64; 4])>) {
+        self.ensure_by_identity();
+        let next = presses.into_iter().filter_map(|(id, pose)| Some((self.live(id)?, pose))).collect();
+        let held = &mut self.answers.pulls.forwarded;
+        // tick_answers invalidates the new targets. Also cover any that just let go.
+        for e in std::mem::replace(held, next).into_keys() {
+            if !held.contains_key(&e) {
+                self.layout.tree.forget_reach(e);
+            }
+        }
+        self.answers.is_due = true;
+    }
+
     pub(crate) fn follow_press(&mut self, session: &Session<'_>, time: f64) -> Result<()> {
         let Some((e, old)) = self.answers.press else { return Ok(()) };
         let style = self.answer_style(session, e)?;
@@ -400,7 +486,7 @@ impl PageLayout {
                 let held = self.answers.press.iter().map(|held| held.0);
                 let scales = self.answers.scales.iter().map(|scale| scale.element);
                 let ripples = self.answers.ripples.iter().map(|ripple| ripple.element);
-                for e in held.chain(scales).chain(ripples) {
+                for e in held.chain(scales).chain(ripples).chain(self.answers.pulls.elements()) {
                     self.layout.tree.forget_reach(e);
                 }
                 self.passes += 1;

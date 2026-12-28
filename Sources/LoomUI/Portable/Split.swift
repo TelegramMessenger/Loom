@@ -367,7 +367,7 @@ public final class LoomSplit {
         updateSidebarLayout(animated: animated) { sidebarSide = side }
     }
 
-    public func updateSidebarLayout(animated: Bool, _ update: () -> Void) { slide(animated: animated, folds: false, update) }
+    public func updateSidebarLayout(animated: Bool, _ update: () -> Void) { slide(animated: animated, folds: isFolding, update) }
 
     private func slide(animated: Bool, folds: Bool, _ update: () -> Void) {
         let frames = entries.map { (ObjectIdentifier($0), placedView($0)?.frame ?? $0.rect) }

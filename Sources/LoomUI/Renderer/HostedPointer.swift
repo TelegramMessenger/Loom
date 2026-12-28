@@ -143,13 +143,13 @@ extension Screen {
         if let child = child(p) {
             enterChild(child, at: p)
             let moved = movesUnderPointer
-            child.hoverAfterScroll(child.local(p))
+            if child.drawsRustPage { child.lookAfterRustScroll(child.local(p)) } else { child.hoverAfterScroll(child.local(p)) }
             movesUnderPointer = moved
             hoverAround(p, cause: .content)
         } else {
             exitChildren(at: p)
             #if LOOM_PORTABLE
-            if drawsRustPage, painter.scrollPaths?.moved == true { hostedPointer([[.int(2), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(true)], [.int(20), .double(Double(p.x)), .double(Double(p.y)), .bool(LoomView.buttonPointer)]], at: p, modifiers: 0) }
+            if drawsRustPage, painter.scrollPaths?.moved == true { hostedPointer([[.int(2), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(true)]], at: p, modifiers: 0) }
             #endif
             hover(p)
         }
@@ -189,7 +189,7 @@ extension Screen {
 
     public func fingerReach(at p: CGPoint, isInScroll: Bool) -> LoomFingerReach {
         if showsMenu { return .scrolls }
-        #if os(Linux) || os(Windows)
+        #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage, let hostedPage {
             if !document.uses(.onMove), let reach = hostedPage.fingerReach(at: p, isInScroll: isInScroll) { return reach }
             wakeHostedPage()

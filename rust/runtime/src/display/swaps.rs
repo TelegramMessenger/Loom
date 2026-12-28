@@ -250,7 +250,28 @@ pub(crate) struct Swaps {
     tracks: Map<InstanceId, Track>,
 }
 
+impl super::Scene {
+    pub fn container_transition(&self, id: InstanceId, at: usize) -> Option<(u32, Option<(SwapMove, f64, bool)>)> {
+        if !self.native_loops { return None; }
+        let track = self.swaps.tracks.get(&id)?;
+        if !track.drawn || !matches!(track.shown, Watched::Children { .. }) { return None; }
+        let swap = self.swaps.table.iter().find(|s| s.id == id.0 && s.range.start as usize == at)?;
+        Some((swap.turn, track.active.map(|(t, _)| (t.movement, t.duration, t.eases_out))))
+    }
+
+    pub fn text_transition(&self, id: InstanceId) -> Option<(SwapMove, f64)> {
+        let track = self.swaps.tracks.get(&id)?;
+        let (transition, _) = track.active?;
+        (track.drawn && matches!(track.shown, Watched::Text { .. })).then_some((transition.movement, transition.duration))
+    }
+}
+
 impl Swaps {
+    pub(super) fn cleanup(&self, id: InstanceId) -> Option<f64> {
+        let (transition, start) = self.tracks.get(&id)?.active?;
+        Some(start + transition.duration)
+    }
+
     pub(super) fn clear(&mut self) {
         self.table.clear();
         self.parts.clear();
@@ -368,6 +389,7 @@ impl PageLayout {
         if !self.swaps_children(container) {
             return;
         }
+        let [x, y] = into.table.get(swap).map_or([0.; 2], |swap| [swap.shell.frame.x - swap.base[0], swap.shell.frame.y - swap.base[1]]);
         let mut last = [None::<(usize, u32)>; 2];
         for (at, command) in commands.iter().enumerate().skip(first) {
             let owner = self.swapped_owner(command.element, container);
@@ -391,8 +413,8 @@ impl PageLayout {
                     id: self.identity(child).0,
                     range: TableRange { start: at as u32, count: 1 },
                     guarded: hidden,
-                    place: [layer.x, layer.y],
-                    shown: [shown.x, shown.y],
+                    place: [x + layer.x, y + layer.y],
+                    shown: [x + shown.x, y + shown.y],
                 });
             }
         }

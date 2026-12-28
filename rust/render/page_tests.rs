@@ -185,16 +185,6 @@ fn software_letters_use_the_prepared_page_without_a_window() {
                 assert!(text::system().is_none());
                 let result = software_text_page(&bytes, scale);
                 assert!(text::system().is_none());
-                if name == "part" && scale < 8. || name == "edge" && scale == 1. {
-                    assert_eq!(
-                        result.err(),
-                        Some(loom_render::software::PaintError::Unsupported(
-                            "text between pixels"
-                        )),
-                        "{name} at {scale}x"
-                    );
-                    continue;
-                }
                 let image = result.unwrap_or_else(|e| panic!("{name} at {scale}x: {e:?}"));
                 let pixels = image.bgra().as_chunks::<4>().0;
                 let top = pixels.iter().map(|p| p[3]).max().unwrap();
@@ -370,6 +360,315 @@ fn a_moved_text_has_the_pixels_of_a_text_that_stands_there() {
             });
             assert!(part(0, 0).filter(|pixel| pixel[3] > 0).count() > 30);
             assert!(part(0, 0).eq(part(30, 20)), "{scale}");
+        });
+    }
+}
+
+#[test]
+fn a_tinted_picture_has_the_pixels_of_the_window_inside_its_clip() {
+    use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_on_background};
+    let hex = concat!(
+        "4c4f4f4d04000d000474696c65072343303430313007737472657463680923323036304430433007",
+        "233130413034300466696c6c07233830323041300723453045304530036669740723463038303230",
+        "0a746f704c656164696e6708696e66696e6974790000000000090400071d000501320005027e0005",
+        "030a0003300b0003282c0003082d000308000400051d000501320005047e0005030a0003300b0003",
+        "28000200050a00031a0b0003122a00022c0003442d00030801010400071d000501320005057e0005",
+        "060a0003300b0003142c0003442d000324000400091d000501320005077e0005030a0003300b0003",
+        "281300030c160004333333333333e33f2c0003082d000344000400071d000501320005087e000509",
+        "0a0003200b0003202c0003442d000348000400071d0005013200050a7e0005030a0003140b000312",
+        "2c0003682d000348000400071d0005013200050a7e0005030a00030a0b00030c2c00036c2d000360",
+        "000200030200050b0d00050c0f00050c07000203040506070800000700",
+    );
+    let bytes = kept_page(hex);
+    let _guard = media::tests::exclusive();
+    let tile: Vec<_> = (0..=255u8).flat_map(|at| [at / 3, 10, 0, 255 - at / 2]).collect();
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    HOST_IMAGES.set(HostImages { shared, ..Default::default() });
+    media::named_pictures::loom_host_page_image_source(Some(host_image));
+    for scale in [1f32, 2.] {
+        with_glyphs(|glyphs| {
+            let surface = PageSurface { viewport: Size { width: 64., height: 60. }, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+            let mut host = DesktopMeasurer::new(scale.into());
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let mut native = NativePage::default();
+            let prepared = native.proof_scene(&snapshot).unwrap();
+            let runtime = prepared.frame();
+            let mut capture = Capture::open(64., 60., scale).unwrap();
+            capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+            let window = capture.expose().unwrap();
+            let bounds = Frame { width: 64., height: 60., ..Frame::default() };
+            let drawing = SceneDrawing::new(snapshot.display.drawing().unwrap(), bounds, runtime.resources, snapshot.display).unwrap();
+            let screen = Surface { width: 64., height: 60., scale, effects: true };
+            let image = paint_on_background(screen, drawing.list(), drawing.frame(runtime), glyphs, &DesktopPictures, Some([0., 0., 0., 1.])).unwrap();
+            let mut drawn = 0;
+            for (&[r, g, b, _], &[blue, green, red, _]) in window.as_raw().as_chunks::<4>().0.iter().zip(image.bgra().as_chunks::<4>().0) {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                assert!(r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue)) <= 1, "{scale} {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 1000, "{drawn}");
+        });
+    }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn pictures_of_several_pieces_have_the_pixels_of_the_window() {
+    use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_on_background};
+    let hex = concat!(
+        "4c4f4f4d04000c000472696e6705636865636b072333303430353005706c61746507736c69636520",
+        "350c6e696e65203320352037203407736c696365203407233430413045300466696c6c076c656164",
+        "696e6708696e66696e69747900000000000e0400051d0005018c0005021e00020a0003240b000324",
+        "000400061d0005018c0005021e00020a0003240b000324160004000000000000e03f001100011100",
+        "0503000400051d0005018c0005021e00020a0003240b000324000200030a00032c0b00032c160004",
+        "666666666666e63f02020301000101000308030001040400041d0005047e0005050a0003500b0003",
+        "3c000400051d0005047e0005060a0003360b00032c160004333333333333e33f0001000101000308",
+        "0206070400051d0005047e0005050a00033c0b00033013000310000400051d0005047e0005070a00",
+        "03340b00033032000508000400041d0005047e0005090a0003400b00032000010001010003080309",
+        "0a0b0000050200050a01000308030003080d00050b0f00050b0305080c0d00000700",
+    );
+    let bytes = kept_page(hex);
+    let _guard = media::tests::exclusive();
+    let tile: Vec<_> = (0..=255u8).flat_map(|at| {
+        let (x, y) = (at % 16, at / 16);
+        if (x + y) % 5 < 3 { [x * 16, y * 16, 90, 255] } else { [y, 20, x * 2, 40] }
+    }).collect();
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    HOST_IMAGES.set(HostImages { shared, ..Default::default() });
+    media::named_pictures::loom_host_page_image_source(Some(host_image));
+    for scale in [1f32, 2.] {
+        with_glyphs(|glyphs| {
+            let surface = PageSurface { viewport: Size { width: 104., height: 96. }, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+            let mut host = DesktopMeasurer::new(scale.into());
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let mut native = NativePage::default();
+            let prepared = native.proof_scene(&snapshot).unwrap();
+            let runtime = prepared.frame();
+            let mut capture = Capture::open(104., 96., scale).unwrap();
+            capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+            let window = capture.expose().unwrap();
+            let bounds = Frame { width: 104., height: 96., ..Frame::default() };
+            let drawing = SceneDrawing::new(snapshot.display.drawing().unwrap(), bounds, runtime.resources, snapshot.display).unwrap();
+            let screen = Surface { width: 104., height: 96., scale, effects: true };
+            let image = paint_on_background(screen, drawing.list(), drawing.frame(runtime), glyphs, &DesktopPictures, Some([0., 0., 0., 1.])).unwrap();
+            let mut drawn = 0;
+            for (&[r, g, b, _], &[blue, green, red, _]) in window.as_raw().as_chunks::<4>().0.iter().zip(image.bgra().as_chunks::<4>().0) {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                assert!(r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue)) <= 2, "{scale} {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 4000, "{drawn}");
+        });
+    }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+fn beside_the_window(hex: &str, scale: f32, check: impl FnOnce(&[[u8; 4]], &[[u8; 4]])) {
+    use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_on_background};
+    let bytes = kept_page(hex);
+    let whole = Frame { width: 104., height: 96., ..Frame::default() };
+    let mut capture = Capture::open(104., 96., scale).unwrap();
+    with_glyphs(|glyphs| {
+        let surface = PageSurface { viewport: Size { width: 104., height: 96. }, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+        let mut host = DesktopMeasurer::new(scale.into());
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let mut native = NativePage::default();
+        let prepared = native.proof_scene(&snapshot).unwrap();
+        let runtime = prepared.frame();
+        capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+        let window = capture.expose().unwrap();
+        let scene = snapshot.display.drawing().map(|scene| SceneDrawing::new(scene, whole, runtime.resources, snapshot.display).unwrap());
+        let layers = [Command::Layers(TableRange { start: 0, count: snapshot.display.layers.len() as u32 })];
+        let flat = DisplayList { commands: &layers, ..Default::default() };
+        let (list, frame) = scene.as_ref().map_or((flat, runtime), |scene| (scene.list(), scene.frame(runtime)));
+        let screen = Surface { width: 104., height: 96., scale, effects: true };
+        let image = paint_on_background(screen, list, frame, glyphs, &DesktopPictures, Some([0., 0., 0., 1.])).unwrap();
+        check(window.as_raw().as_chunks::<4>().0, image.bgra().as_chunks::<4>().0);
+    });
+}
+
+#[test]
+fn pictures_between_pixels_and_with_a_place_of_their_own_have_the_pixels_of_the_window() {
+    let between = concat!(
+        "4c4f4f4d060008000474696c6507737472657463680366697407233430433038300a746f704c6561",
+        "64696e6708696e66696e69747909706978656c536e61700101070000000000130400051d0005010a",
+        "0004000000000000d03f0b0003027e000502fc0001000200020a0003100b00030c01000400051d00",
+        "05010a00030e0b00030a7e000502fc0001000200030a0003100b00030c6900031801020400051d00",
+        "05010a000400000000000019400b0003087e000502fc0001000200030a0003100b00030c69000330",
+        "01040400061d0005010a00031a0b00031a7e000502fc000113000308000200030a0003200b000320",
+        "6900035001060400061d0005010a00040000000000002b400b00040000000000002b407e00050216",
+        "0004000000000000e03ffc0001000200030a0003200b0003206900037801080400061d0005010a00",
+        "031e0b00031e7e00050332000504fc0001000200030a0003200b000320690003a001010a0400031d",
+        "0005010a0003200b000320000200030a00032a0b00032afc0001010c0200030a0003500b00035067",
+        "000328010d0400041d0005010a00033c0b00033c7e000502000200030a00032a0b00032a2a000201",
+        "0f0200040a0003500b00035067000328690003780110020003020005050d0005060f000506080103",
+        "0507090b0e1112000008000200",
+    );
+    let placed = concat!(
+        "4c4f4f4d040006000474696c65077374726574636807233430433038300a746f704c656164696e67",
+        "08696e66696e6974790000000000050400061d0005017e0005020a00031c0b00031c2c00030c2d00",
+        "038201000400061d0005017e0005020a00031c0b00031c2c00040000000000803e402d0003820100",
+        "0400081d0005017e000502320005030a00031c0b00031c2e0004000000000000e03f2c0003642d00",
+        "038201000400081d0005017e0005020a00031c0b00031c2e0004000000000000f83f160004000000",
+        "000000e03f2c0003a0012d0003880100020003020005040d0005050f000505040001020304000007",
+        "00",
+    );
+    let _guard = media::tests::exclusive();
+    let tile: Vec<_> = (0..=255u8).flat_map(|at| {
+        let (x, y) = (at % 16, at / 16);
+        if (x + y) % 5 < 3 { [x * 16, y * 16, 90, 255] } else { [y, 20, x * 2, 40] }
+    }).collect();
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    HOST_IMAGES.set(HostImages { shared, ..Default::default() });
+    media::named_pictures::loom_host_page_image_source(Some(host_image));
+    for (hex, scale) in [(between, 1u8), (between, 2), (placed, 1), (placed, 2)] {
+        beside_the_window(hex, scale.into(), |window, painter| {
+            let mut drawn = 0;
+            for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                assert!(far <= 2, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 500 * usize::from(scale * scale), "{drawn}");
+        });
+    }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn a_movement_that_also_drives_a_control_has_the_pixels_of_the_window() {
+    let driven = concat!(
+        "4c4f4f4d06000a000723666638303430086475726174696f6e076f70616369747906706172616d73",
+        "0178017905737065656407233430613066660a746f704c656164696e670205020304050601070000",
+        "00000003110004110005010a00033c0b000328480008000302060204000000000000e03f03020801",
+        "06020300030206020318035006020312031200110005110005080a0003280b000318690003786700",
+        "038c0100020003020005090a0003d0010b0003c001020001020000070000",
+    );
+    for scale in [1u8, 2] {
+        beside_the_window(driven, scale.into(), |window, painter| {
+            let seen = |color: [u8; 3]| window.iter().filter(|pixel| pixel[..3].iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2)).count();
+            let side = usize::from(scale);
+            assert_eq!([seen([128, 64, 32]), seen([64, 160, 255])], [30 * 20 * side * side, 20 * 12 * side * side]);
+            for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                assert!(far <= 1, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
+            }
+        });
+    }
+}
+
+#[test]
+fn letters_have_the_place_and_the_shape_of_the_window() {
+    let words = concat!(
+        "4c4f4f4d06000f000f57696e646d696c6c2c2031343a303507236666666666660d61206c6f6e6765",
+        "72206c696e65072334306130666605636f6c6f720474657874067765696768740723666636303430",
+        "04626f6c640473697a65072334306666383009207468696e20696c6c0968616c6620676f6e65076c",
+        "656164696e67020305060703050a06000000000005030003000005011900031a1200050200030004",
+        "0000050319000316120005040800049a9999999999d93f000300027d000602080005080509050908",
+        "01050b0314050c12000502000300060000050d19000318160004000000000000e03f120005022c00",
+        "04333333333333d33f2d0004333333333333e33f000000040200050e010003040a0003d0010b0003",
+        "c0010400010203040000070000",
+    );
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        beside_the_window(words, scale, |window, painter| {
+            let mut drawn = 0;
+            for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                assert!(far <= 1, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 1000, "{drawn}");
+        });
+    }
+}
+
+#[test]
+fn square_boxes_stand_on_the_pixels_of_the_window() {
+    let snapped = concat!(
+        "4c4f4f4d04000900046f70656e072334306130666607236666363034300723666666666666066120",
+        "6c696e65072332303330343007233830343066660a746f704c656164696e67000101020000000711",
+        "0003110005020a00033e0b00031200110005110005030a000400000000004035400b00030e140005",
+        "0415000302000300040000050519000316120005031100050600110003110005070a0003520b0003",
+        "26000200030a00032a0b0003122a000201030600010a000352000000050100030603000400000000",
+        "000015400a0003d0010b0003c001020005080500010204050600000700",
+    );
+    let scene = concat!(
+        "4c4f4f4d04000a00046f70656e072334306130666607236666363034300723666666666666066120",
+        "6c696e65072332303330343007233830343066660a646966666572656e63650a746f704c65616469",
+        "6e670001010200000008110003110005020a00033e0b00031200110005110005030a000400000000",
+        "004035400b00030e1400050415000302000300040000050519000316120005031100050600110003",
+        "110005070a0003520b000326000200030a00032a0b0003122a00020103110004110005040a000342",
+        "0b00030a56000508000600010a000352000000050100030603000400000000000015400a0003d001",
+        "0b0003c00102000509060001020405060700000700",
+    );
+    let loose = concat!(
+        "4c4f4f4d06000500046f70656e07233430666638300a746f704c656164696e6709706978656c536e",
+        "61700101040001010200000002110004110005020a0003360b00030cfc0001000000050100030603",
+        "000400000000000015400a0003d0010b0003c00102000503010001000008000200",
+    );
+    for (page, corners) in [(snapped, 0), (scene, 0), (loose, 4)] {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            beside_the_window(page, scale, |window, painter| {
+                let (mut drawn, mut other) = (0, 0);
+                for (&[r, g, b, _], &[blue, green, red, _]) in window.iter().zip(painter) {
+                    drawn += usize::from(r.max(g).max(b) > 0);
+                    let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                    other += usize::from(far > 1);
+                }
+                assert!(drawn > 150 && other <= corners, "{scale}: drawn {drawn}, other {other}");
+            });
+        }
+    }
+}
+
+#[test]
+fn lines_under_and_through_words_have_the_pixels_of_the_window() {
+    let bars = concat!(
+        "4c4f4f4d0600100012c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0072366666666666614c2a0c2a0",
+        "c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0072334306130666605636f6c6f720473697a650474657874",
+        "09756e6465726c696e65072366663630343008c2a0c2a0c2a0c2a006737472696b65072334306666",
+        "38300ac2a0c2a0c2a0c2a0c2a004c2a0c2a0076c656164696e670304050607080405060b07010700",
+        "0000000005030004000005013600021900031a120005020003000500000503370002190003181200",
+        "05040800049a9999999999d93f000300027d000603080005090322050a020801050c031202050d08",
+        "02050e12000502000300080000050137000236000219000316160004000000000000e03f12000502",
+        "2c0004333333333333d33f2d0004333333333333e33f000000040200050f010003060a0003d0010b",
+        "0003c0010400010203040000070000",
+    );
+    for scale in [1u8, 2] {
+        beside_the_window(bars, scale.into(), |window, painter| {
+            let mut drawn = 0;
+            for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                assert!(far <= 1, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 70 * usize::from(scale * scale), "{drawn}");
+        });
+    }
+}
+
+#[test]
+fn words_with_a_place_of_their_own_have_the_pixels_of_words_that_stand_there() {
+    let there = concat!(
+        "4c4f4f4d04000900056d6f766564072346464646464602757007233630433046460f74776f206c69",
+        "6e6573206f6620697407233330343035300a746f704c656164696e6708696e66696e697479000000",
+        "000004030005000005011900031a120005020800030c0600030800030005000005031900031a1200",
+        "05040800037806000306000300060000050519000318110005060a00036469000328670003500002",
+        "0003020005070d0005080f000508030001020300000700",
+    );
+    let moved = concat!(
+        "4c4f4f4d04000900056d6f766564072346464646464602757007233630433046460f74776f206c69",
+        "6e6573206f6620697407233330343035300a746f704c656164696e6708696e66696e697479000000",
+        "000004030005000005011900031a120005022c00030c2d00030800030005000005031900031a1200",
+        "05042c0003782d000306000300060000050519000318110005060a0003642c0003282d0003500002",
+        "0003020005070d0005080f000508030001020300000700",
+    );
+    let _guard = media::tests::exclusive();
+    for scale in [1., 2.] {
+        beside_the_window(there, scale, |_, there| {
+            assert!(there.iter().filter(|pixel| pixel[1] > 0).count() > 400);
+            beside_the_window(moved, scale, |_, moved| assert!(there == moved, "{scale}x"));
         });
     }
 }
@@ -2845,7 +3144,21 @@ fn a_roll_turns_the_digits_in_and_ends_as_the_plain_text() {
     let mut hosted = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
     hosted.set_native_loops();
     let start = [PageEvent::Set(SlotId(2), StateInput::Double(surface.now))];
-    assert!(!hosted.step(&start, &[], surface, &mut measure).unwrap().moves_on);
+    let mut native = NativePage::default();
+    let mut capture = Capture::open(100., 40., 2.).unwrap();
+    let began = surface.now;
+    let mut hosted_frame = |elapsed: f64, events: &[PageEvent<'_>]| {
+        surface.now = began + elapsed;
+        let snapshot = hosted.step(events, &[], surface, &mut measure).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        (capture.expose().unwrap(), snapshot.moves_on)
+    };
+    assert!(hosted_frame(0., &start) == (zeros, true));
+    assert!(hosted_frame(1., &[]) == (rolling, true));
+    let (finished, moves_on) = hosted_frame(2., &[]);
+    assert!(!moves_on && finished == plain);
+    assert!(hosted_frame(3., &[]) == (plain, false));
 }
 
 #[test]
@@ -4833,7 +5146,7 @@ fn changed_columns(a: &image::RgbaImage, b: &image::RgbaImage) -> Vec<u32> {
 fn a_secure_field_shows_its_caret_and_selection_between_the_dots() {
     let _guard = media::tests::exclusive();
     crate::desktop::text::tests::install_bundled();
-    for scale in [1., 1.25, 1.5, 2.] {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
         let mut capture = Capture::open(220., 52., scale as f32).unwrap();
         let mut shot = |text: &str, selection, now| field_picture(&mut capture, scale, true, text, selection, now);
         let away = shot("illi", None, 0.);
@@ -4952,7 +5265,7 @@ fn misspelled_words_have_dots_under_them() {
     let bytes = field_with_lines();
     let _guard = media::tests::exclusive();
     crate::desktop::text::tests::install_bundled();
-    for scale in [1., 1.25, 1.5, 2.] {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
         let mut capture = Capture::open(100., 60., scale as f32).unwrap();
         let mut measure = DesktopMeasurer::new(scale);
         let mut surface = PageSurface { viewport: Size { width: 100., height: 60. }, ..Default::default() };
@@ -5058,9 +5371,24 @@ fn a_field_with_several_lines_scrolls_to_its_caret() {
 }
 
 #[test]
+fn words_written_without_spaces_are_cut_as_in_swift() {
+    use super::super::desktop_field::words;
+    for (text, cuts) in [
+        ("中文字符", &[0, 2, 4][..]),
+        ("日本語", &[0, 3]),
+        ("我们明天去北京大学图书馆看书", &[0, 2, 4, 5, 7, 9, 11, 12, 14]),
+        ("新しい写真を送ってください", &[0, 3, 5, 6, 7, 9, 11, 13]),
+        ("ภาษาไทยง่าย", &[0, 4, 7, 11]),
+        ("𠮷中文", &[0, 2, 4]),
+    ] {
+        assert_eq!(words(text), cuts, "{text}");
+    }
+}
+
+#[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
 fn the_mouse_selects_in_a_field_as_in_swift() {
-    use super::super::desktop_field::{clusters, laid_room, laid_rows, laid_spot};
+    use super::super::desktop_field::{clusters, laid_room, laid_rows, laid_spot, words};
     use loom_render::{
         page_text::{input_keys::System, keyboard, typing::{Press, Rows, Segmented, Typed}},
         runtime::Point,
@@ -5088,9 +5416,12 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                 "wait" => {
                     surface.now += numbers[0];
                     let scroll = page.typing().and_then(|typing| typing.drag.take_scroll(surface.now));
-                    told.extend(scroll.and_then(|point| page.drag_field(point, surface.now, laid_room, laid_spot)).map(Typed::Reach));
+                    told.extend(scroll.and_then(|point| page.drag_field(point, surface.now, laid_room, laid_spot)).map(|hit| Typed::hit(hit, 1, true)));
                 }
-                "move" => told.extend(page.drag_field(point(0), surface.now, laid_room, laid_spot).map(Typed::Reach)),
+                "move" => told.extend(
+                    page.drag_field(point(0), surface.now, laid_room, laid_spot)
+                        .map(|hit| Typed::hit(hit, 1, true)),
+                ),
                 "up" => page.typing().unwrap().drag.release(),
                 "key" => told.push(Typed::Key { code: 124, letter: None, flags: keyboard::SHIFT }),
                 "down" => {
@@ -5098,21 +5429,60 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                     let place = usize::from(name == "two" && numbers[1] > 60.);
                     let press = Press { point: point(0), clicks: 1, extends: numbers[3] == 1. };
                     let focus = Typed::Focus(Some(place), Some(press));
-                    page.type_into(focus, &Segmented(clusters), &Rows::default(), System::Linux, surface, &mut measure).unwrap();
+                    page.type_into(focus, &Segmented { clusters, words }, &Rows::default(), System::Linux, surface, &mut measure).unwrap();
                     page.press_field(room, focused, true, surface.now);
-                    let offset = laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
-                    told.push(if press.extends { Typed::Reach(offset) } else { Typed::Caret { offset, clicks: 1 } });
+                    let hit =
+                        laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
+                    told.push(Typed::hit(hit, 1, press.extends));
                 }
                 _ => panic!("{line}"),
             }
             for input in told {
                 let rows = laid_rows(page.snapshot().unwrap().layout);
-                page.type_into(input, &Segmented(clusters), &rows, System::Linux, surface, &mut measure).unwrap();
+                page.type_into(input, &Segmented { clusters, words }, &rows, System::Linux, surface, &mut measure).unwrap();
             }
             page.step(&[], &[], surface, &mut measure).unwrap();
             page.ensure_field_labels().unwrap();
             let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
             capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            if name == "wrapped" && at == 1 {
+                use loom_render::page_text::typing::Typing;
+                let identity = page.focused_identity().unwrap();
+                let layout = page.snapshot().unwrap().layout;
+                let rows = laid_rows(layout);
+                let first = &rows.rows[0];
+                let end = first.units.end;
+                assert_eq!(end, rows.rows[1].units.start);
+                let rules = Segmented { clusters, words };
+                let mut field = Typing::new(
+                    identity,
+                    page.field_edit().unwrap().text(),
+                    true,
+                    0,
+                    System::Linux,
+                );
+                let home = Typed::Key {
+                    code: 115,
+                    letter: None,
+                    flags: 0,
+                };
+                for (line, x) in [
+                    (first, rows.area.x + rows.area.width - 1.),
+                    (&rows.rows[1], rows.area.x),
+                ] {
+                    let point = Point {
+                        x,
+                        y: line.y + line.height / 2.,
+                    };
+                    let hit = laid_spot(layout, point, false).unwrap();
+                    assert_eq!(hit.index, end);
+                    field
+                        .apply(&rules, &rows, System::Linux, Typed::hit(hit, 1, false))
+                        .unwrap();
+                    field.apply(&rules, &rows, System::Linux, home).unwrap();
+                    assert_eq!(field.editor.edit.caret(), line.units.start);
+                }
+            }
             let view = laid_room(page.snapshot().unwrap().layout).map(|room| room.view);
             let shown = page.typing().zip(view).map_or("-".to_owned(), |(typing, [shift, scroll])| {
                 let edit = &typing.editor.edit;

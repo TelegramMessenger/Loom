@@ -78,13 +78,16 @@ pub(crate) struct Entrances {
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
     styled: Members,
-    pub(super) time: f64,
+    pub(crate) time: f64,
+    pub(crate) retained: bool,
+    pub(crate) hosted: bool,
     pub(crate) update_duration: f64,
     pub(crate) timer_pending: bool,
     running: f64,
     active: Map<u32, Moving>,
     names: Option<Map<u32, Box<str>>>,
     pub(super) slides: Map<u32, super::row_slides::Slide>,
+    pub(crate) skips_next: bool,
 }
 
 impl Entrances {
@@ -179,6 +182,11 @@ impl Entrances {
         }
     }
 
+    pub(super) fn land(&mut self, e: u32) {
+        self.pending.remove(&e);
+        self.active.remove(&e);
+    }
+
     pub(crate) fn arrived(&mut self, e: u32) {
         self.active.remove(&e);
     }
@@ -188,11 +196,51 @@ impl Entrances {
         if self.active.is_empty() && self.slides.is_empty() {
             return None;
         }
-        let own = self.active.get(&e).map(|moving| moving.pose(self.time));
+        self.at(e, self.time)
+    }
+
+    fn at(&self, e: u32, time: f64) -> Option<Pose> {
+        let own = self.active.get(&e).map(|moving| moving.pose(time));
         match self.slides.get(&e) {
-            Some(slide) => slide.pose(own, self.time),
+            Some(slide) => slide.pose(own, time),
             None => own,
         }
+    }
+
+    pub(super) fn interval(&self, e: u32) -> Option<[f64; 2]> {
+        if !self.hosted { return None; }
+        let slide = self.slides.get(&e);
+        let active = self.active.get(&e);
+        match (active, slide) {
+            (Some(moving), Some(slide)) => {
+                let (a, b) = (moving.interval()?, slide.interval()?);
+                Some([a[0].min(b[0]), a[1].max(b[1])])
+            }
+            (Some(moving), None) => moving.interval(),
+            (None, Some(slide)) => slide.interval(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn playback(&self, e: u32, size: f64) -> Option<super::Loop> {
+        let span = self.interval(e)?;
+        let mut tracks = super::finite::Tracks { entrance: true, ..Default::default() };
+        tracks.pose(span, size, |time| self.at(e, time).map_or([1., 1., 0., 0.], |pose| {
+            [pose.opacity, pose.scale, pose.offset.x, pose.offset.y]
+        }));
+        Some(tracks.play(super::LoopPart::Turn))
+    }
+
+    pub(crate) fn projected(&self) -> impl Iterator<Item = (u32, Pose)> + '_ {
+        let slides = self.slides.keys().filter(|e| !self.active.contains_key(*e));
+        self.active.keys().chain(slides).filter_map(|&e| {
+            self.interval(e)?;
+            Some((e, self.pose(e)?))
+        })
+    }
+
+    pub(super) fn cleanup(&self) -> Option<f64> {
+        self.active.keys().chain(self.slides.keys()).filter_map(|&e| Some(self.interval(e)?[1])).reduce(f64::min)
     }
 
     #[inline(always)]
@@ -261,6 +309,11 @@ impl PageLayout {
 
     pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
 
+    pub(crate) fn needs_entrance_frames(&self) -> bool {
+        self.entrances.active.keys().any(|&e| self.entrances.interval(e).is_none())
+            || self.matching.needs_frames() || self.row_flights.iter().any(|r| r.moving())
+    }
+
     fn fade_moved_rows(&mut self, time: f64) {
         let (coming, seconds) = self.start_row_moves(time);
         self.row_moves.start_ghosts(time);
@@ -281,13 +334,18 @@ impl PageLayout {
     }
 
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
-        let duration = std::mem::take(&mut self.entrances.update_duration);
+        let mut duration = std::mem::take(&mut self.entrances.update_duration);
+        if std::mem::take(&mut self.entrances.skips_next) {
+            self.entrances.pending.clear();
+            duration = 0.;
+        }
         self.entrances.running = duration;
         self.entrances.edits.clear();
         self.entrances.moved.clear();
         self.entrances.paths.clear();
         if let Some(stage) = stage
             && self.begin_slides(stage.time)
+            && self.entrances.slides.keys().any(|&e| self.entrances.interval(e).is_none())
         {
             *wake = Some(FRAME);
         }
@@ -360,9 +418,9 @@ impl PageLayout {
         for (&e, _) in self.entrances.active.iter().filter(|(_, moving)| moving.travels()) {
             self.entrances.paths.insert_way(&self.layout.tree, e);
         }
-        *wake = self.entrances.active.iter().map(|(&e, moving)| {
-            if self.is_near_view(e, size) { FRAME } else { (moving.end() - stage.time).max(FRAME) }
-        }).reduce(f64::min).or(*wake);
+        *wake = self.entrances.active.iter().filter(|(e, _)| self.entrances.interval(**e).is_none()).filter_map(|(&e, moving)| {
+            if self.is_near_view(e, size) { moving.travels().then_some(FRAME) } else { Some((moving.end() - stage.time).max(FRAME)) }
+        }).chain(*wake).reduce(f64::min);
     }
 }
 
@@ -390,7 +448,22 @@ impl Departure {
         let (node, f) = (tree.n(e), tree.n(e).frame);
         let m = page.effects.get(&e).and_then(|fx| fx.motions.as_ref());
         self.settled && !page.entrances.active.contains_key(&e) && self.element == page.identity(e) && match &self.style {
-            ExitStyle::Fade(_) => false,
+            ExitStyle::Fade(own) => {
+                let explicit = page.entrances.styles.get(&e);
+                if explicit.and_then(|style| sides(style).1).is_some() {
+                    return false;
+                }
+                let explicit_fade = explicit.is_some_and(|s| matches!(s.as_ref(), "fade" | "opacity"));
+                let current_own = m.and_then(|m| m.curve).filter(|_| explicit_fade);
+                let parent = node.parent;
+                let current_branch = (current_own.is_some() && parent != NIL && tree.n(parent).kind.transparent())
+                    .then(|| (parent, page.identity(parent).0));
+                *own == current_own
+                    && self.owner == self.element
+                    && !self.lifts
+                    && self.branch == current_branch
+                    && (current_own.is_some() || page.structural_animation > 0. || page.animates)
+            }
             ExitStyle::OnlyMoved => page.is_dropped_row(e),
             ExitStyle::Side(text, c) => page.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some(&**text))
                 && c.own == m.and_then(|m| m.curve)

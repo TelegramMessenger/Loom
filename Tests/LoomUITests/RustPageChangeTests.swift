@@ -88,11 +88,18 @@ final class RustPageChangeTests: XCTestCase {
             let marked = editor.markedRange(), selected = editor.selectedRange(), undo = editor.undoManager
             let canUndo = undo?.canUndo
             func publish(_ name: String, _ value: Value) { view.publish(name, value); view.updateNow(); flush(view) }
+            let baseline = field.firstBaselineOffsetFromTop
+            view.runtime.environment = DefaultEnvironment(strings: ["Language.Name": "Arabic"])
+            view.userInterfaceLayoutDirection = .rightToLeft; view.theme = .dark
+            window.setContentSize(CGSize(width: 300, height: 80)); _ = view.prepareScale(.init(percent: 100, backing: view.themeScale == 2 ? 1 : 2))
             publish("wide", .int(190))
             XCTAssertTrue(view.rustDeferredLayout); XCTAssertTrue(window.firstResponder === editor && field.currentEditor() === editor)
             XCTAssertTrue(editor.hasMarkedText()); XCTAssertEqual(editor.markedRange(), marked); XCTAssertEqual(editor.selectedRange(), selected)
             XCTAssertTrue(editor.undoManager === undo); XCTAssertEqual(editor.undoManager?.canUndo, canUndo)
             XCTAssertEqual(editor.isContinuousSpellCheckingEnabled, spelling); XCTAssertEqual(field.frame.width, width + 50, accuracy: 1)
+            XCTAssertEqual(field.firstBaselineOffsetFromTop, baseline, accuracy: 0.75)
+            XCTAssertEqual(field.textColor, NSColor(cgColor: view.theme.color(nil, default: "text")))
+            XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "draft")).midX, 150, accuracy: 1)
             editor.unmarkText()
             publish("draft", .string("updated"))
             XCTAssertEqual(editor.string, "updated")
@@ -104,6 +111,17 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertFalse(log.contains("\tdraw.piece.textField")); XCTAssertFalse(log.contains("\tguard.native.textField"))
         }
     }
+    func testMovingAProtectedGroupRechecksItsMask() throws {
+        let source = "state x = 0\nHStack { Rect().frame(width: 20, height: 20).fill(.red).preventsCapture().offset(x: x); Text(\"Visible\").id(\"open\") }"
+        let (view, window) = try makeHostedView(source, state: [:], size: CGSize(width: 220, height: 80))
+        let group = try XCTUnwrap(pieces(try XCTUnwrap(view.rustPage?.shownContent)).first(where: LoomCaptureMask.blocks))
+        group.mask = CALayer()
+        view.runtime.set("x", .int(12)); view.updateNow(); flush(view)
+        XCTAssertTrue(group.isHidden || group.superlayer == nil || LoomCaptureMask.blocks(group))
+        XCTAssertNotNil(view.pageRect(id: "open")); XCTAssertTrue(view.rustDeferredLayout)
+        withExtendedLifetime(window) {}
+    }
+
     func testProtectedEditorStaysOnTheRustPageAcrossEditsThemeAndResize() throws {
         try withTrialLog { url in
             let (view, window) = try makeHostedView(Self.fixture("rust-protected-search"), state: [:], size: CGSize(width: 280, height: 80))
@@ -1296,6 +1314,9 @@ final class RustPageChangeTests: XCTestCase {
             let start = try XCTUnwrap(view.renderedRows().first { $0.rect.minY == 0 })
             let key = try XCTUnwrap(start.key.asInt)
             XCTAssertEqual(key, first + start.index)
+            XCTAssertEqual(view.renderedRow(at: CGPoint(x: start.rect.midX, y: start.rect.midY))?.key, start.key)
+            XCTAssertEqual(view.visibleRows().first?.key, start.key)
+            XCTAssertEqual(view.rowPart(key: start.key, id: "m\(key)")?.frame, start.rect)
             let item = try XCTUnwrap(view.rowElement(id: "m\(key)", index: start.index))
             XCTAssertEqual(view.rect(of: item), start.rect)
             XCTAssertTrue(view.rustDeferredLayout)
@@ -2373,6 +2394,17 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testLateHostedPictureFactoryReplacesTheMissingAnswerOnce() throws {
+        var asks = 0
+        let (view, _) = try makeHostedView(#"Media("still").frame(width: 40, height: 40)"#, state: [:], size: CGSize(width: 44, height: 44), layers: { _ in asks += 1; return nil })
+        let picture = CALayer()
+        view.hostedLayers = { _ in asks += 1; return LoomHostedArtwork(picture, playsMedia: false) }
+        view.updateNow(); flush(view)
+        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertNotNil(picture.superlayer)
+        XCTAssertEqual(asks, 2)
+    }
+
     func testHostedMediaDoesNotRequestSwiftDrawing() throws {
         try withTrialLog { url in
             try withHostedPicture { view, check in
@@ -2529,7 +2561,7 @@ final class RustPageChangeTests: XCTestCase {
         try withRustUI {
             let (view, _) = try makeHostedView("VStack { Rect().fill(\"#3399ff\").frame(height: 60); Text(\"Row\") }.frame(height: 120)", state: [:], size: CGSize(width: 200, height: 120))
             let before = try picture(view)
-            XCTAssertTrue(LoomRustFree(try XCTUnwrap((view.runtime.pageSession as? LoomRustSession)?.handle).id))
+            XCTAssertTrue(LoomRustFree(try XCTUnwrap(view.runtime.pageSession?.handle).id))
             for height in [130.0, 120] { view.setFrameSize(CGSize(width: 200, height: height)); view.updateNow(); flush(view) }
             let after = try picture(view)
             XCTAssertEqual(view.rustPage?.hasFailed, true)

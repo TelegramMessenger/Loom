@@ -1,6 +1,8 @@
 use super::{
     entries::{Entry, Kind, Parameter},
-    index::{Index, IndexedLibrary, Item, LIMIT, Pool, Search, cancel, pool, rank, ranked},
+    index::{
+        Index, Indexed, IndexedLibrary, Item, LIMIT, Pool, Search, cancel, pool, rank, ranked,
+    },
     physics,
     server::Hints,
     symbols::{Scope, Symbols, is_comparison},
@@ -10,6 +12,7 @@ use loom_compiler::{
     Builtin, EachOp, Options, Prelude, Token, TokenKind, Trust, TypeCompletion,
     libraries::Libraries,
 };
+use loom_strings::{canonical, equal};
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
 const COLOR_CALLS: &[&str] = &[
@@ -116,6 +119,7 @@ pub struct Data<'a> {
     pub symbols: &'a Symbols,
     pub index: &'a Index,
     pub hints: &'a Hints,
+    pub localized_keys: &'a dyn Fn() -> &'a [Search],
     pub trust: Trust,
     pub prelude: Option<&'a Prelude>,
     pub libraries: &'a Libraries,
@@ -258,7 +262,7 @@ fn enclosing_call(units: &Units, cursor: usize, through_list: bool) -> Option<Ca
                 let segment = units.text(argument..cursor);
                 let label = segment.trim().split_once(':').map(|(name, _)| trim(name));
                 let is_label = |c: char| c.is_alphanumeric() || c == '_';
-                let label = label.filter(|s| !s.is_empty() && s.chars().all(is_label));
+                let label = label.filter(|s| s.starts_with(is_label) && s.chars().all(is_name));
                 return Some(Call {
                     is_modifier: chain.len() == 1 && start > 0 && units.is(start - 1, '.'),
                     callee,
@@ -343,9 +347,19 @@ fn is_builtin(name: &str) -> bool {
     Builtin::named(name).is_some() || EachOp::named(name).is_some()
 }
 
-fn unique(pool: &mut Pool) {
-    let mut seen = std::collections::HashSet::new();
-    pool.retain(|i| seen.insert(i.item.label.clone()))
+fn unique_items(pool: &mut Pool, partial: &str) -> Vec<Item> {
+    let mut seen = std::collections::HashSet::with_capacity(pool.len());
+    pool.retain_mut(|candidate| {
+        let name = canonical(&candidate.item.label).into_owned();
+        if name != candidate.item.label {
+            *candidate = Rc::new(Indexed {
+                item: candidate.item.clone(),
+                search: Search::new(&name),
+            });
+        }
+        seen.insert(name)
+    });
+    rank(pool, &canonical(partial))
 }
 
 impl Data<'_> {
@@ -418,8 +432,7 @@ impl Data<'_> {
             .filter(|l| l.offers(self.trust, |_| true))
             .collect();
         found.sort_by_key(|l| (self.symbols.libraries.contains(&l.name), rank(&l.name)));
-        let limit = found.len().max(500);
-        let found = ranked(&found, partial, limit, |l| &l.import.search);
+        let found = ranked(&found, partial, LIMIT, |l| &l.import.search);
         found.into_iter().map(|l| l.import.item.clone()).collect()
     }
 
@@ -478,7 +491,7 @@ impl Data<'_> {
         }
         match callee {
             "l10n" | "tr" | "l10nPlural" => {
-                let found = ranked(&self.index.strings, partial, LIMIT, |s: &Search| s);
+                let found = ranked((self.localized_keys)(), partial, LIMIT, |s| s);
                 let items = found.into_iter().map(|search| {
                     let name = &search.name;
                     let call = format!("l10n(\"{name}\")");
@@ -1001,8 +1014,7 @@ impl Data<'_> {
         }
         let mut found = pool(items);
         found.extend(self.index.methods.iter().cloned());
-        unique(&mut found);
-        rank(&found, partial)
+        unique_items(&mut found, partial)
     }
 
     fn bare_completions(&self, from: usize, partial: &str, scope: Scope) -> Vec<Item> {
@@ -1064,8 +1076,7 @@ impl Data<'_> {
             found.extend(pool(values))
         }
         found.extend(index.functions.iter().cloned());
-        unique(&mut found);
-        rank(&found, partial)
+        unique_items(&mut found, partial)
     }
 
     fn slots(&self) -> Vec<Item> {
@@ -1106,7 +1117,7 @@ impl Data<'_> {
         let tokens = &self.import_tokens()[..];
         let found = (0..tokens.len().saturating_sub(3)).find_map(|i| {
             let is_import = tokens.is_ident(i, "import")
-                && tokens.is_ident(i + 1, alias)
+                && tokens.ident(i + 1).is_some_and(|name| equal(name, alias))
                 && tokens.is_ident(i + 2, "from");
             self.module_path(tokens.string(i + 3).filter(|_| is_import)?)
         });
@@ -1406,9 +1417,9 @@ impl Data<'_> {
         };
         let local = owner.is_none().then(|| {
             let components = &mut symbols.components.iter();
-            let component = components.find(|c| c.name == name);
+            let component = components.find(|c| equal(&c.name, name));
             component.map(Symbols::component_entry).or_else(|| {
-                let function = symbols.functions.iter().find(|f| f.name == name);
+                let function = symbols.functions.iter().find(|f| equal(&f.name, name));
                 function.map(Symbols::function_entry)
             })
         });
@@ -1450,7 +1461,7 @@ impl Data<'_> {
         let labelled = call
             .label
             .as_ref()
-            .and_then(|label| entry.parameters.iter().position(|p| p.name == *label));
+            .and_then(|label| entry.parameters.iter().position(|p| equal(&p.name, label)));
         let active = match (labelled, count) {
             (_, 0) => -1,
             (Some(at), _) => at as i64,
@@ -1515,7 +1526,7 @@ impl Data<'_> {
         if self.is_label(&range) {
             let help = self.help(range.start)?;
             let entry = &help.entry;
-            let Some(parameter) = entry.parameters.iter().find(|p| p.name == word) else {
+            let Some(parameter) = entry.parameters.iter().find(|p| equal(&p.name, &word)) else {
                 return index.doc(&word).map(|e| (range, e));
             };
             let callee = enclosing_call(units, range.start, false)?.callee;
@@ -1530,10 +1541,10 @@ impl Data<'_> {
                 ..Entry::new(&word, "field", owner, parameter.label(), summary)
             });
         }
-        if let Some(component) = symbols.components.iter().find(|c| c.name == word) {
+        if let Some(component) = symbols.components.iter().find(|c| equal(&c.name, &word)) {
             return found(Symbols::component_entry(component));
         }
-        if let Some(function) = symbols.functions.iter().find(|f| f.name == word) {
+        if let Some(function) = symbols.functions.iter().find(|f| equal(&f.name, &word)) {
             return found(Symbols::function_entry(function));
         }
         let ty = symbols
@@ -1544,14 +1555,14 @@ impl Data<'_> {
             if let Some(local) = symbols.documented_local(&word, range.start) {
                 return found(Symbols::local_entry(local));
             }
-            if let Some(state) = symbols.states.iter().find(|s| s.name == word) {
+            if let Some(state) = symbols.states.iter().find(|s| equal(&s.name, &word)) {
                 return found(Symbols::state_entry(state));
             }
         }
         if let Some(entry) = ty {
             return found(entry);
         }
-        if let Some(handler) = symbols.handlers.iter().find(|h| h.name == word) {
+        if let Some(handler) = symbols.handlers.iter().find(|h| equal(&h.name, &word)) {
             return found(Symbols::handler_entry(handler));
         }
         if let Some(library) = index.libraries.get(&word)

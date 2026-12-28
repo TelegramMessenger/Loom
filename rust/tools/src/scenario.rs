@@ -1,5 +1,5 @@
 use crate::{Record, Value, files, fixture, json, protocol::Fields};
-use loom_compiler::{Document, Lexer, Parser, libraries::Libraries, syntax::Expr};
+use loom_compiler::{Document, Lexer, Parser, TokenKind, libraries::Libraries, syntax::Expr};
 use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Clone, Debug, Default)]
@@ -24,6 +24,24 @@ fn merge(old: &mut Value, new: &Value) {
         }
     } else {
         *old = new.clone()
+    }
+}
+
+fn merge_slots(fields: &mut BTreeMap<String, Value>, additions: &Record) {
+    let mut inherited = BTreeMap::new();
+    if !fields.is_empty()
+        && (fields.keys().any(|name| !name.is_ascii())
+            || additions.iter().any(|(name, _)| !name.is_ascii()))
+    {
+        for name in fields.keys() {
+            inherited.insert(loom_strings::canonical(name).into_owned(), name.clone());
+        }
+    }
+    for (name, value) in additions.iter() {
+        let key = inherited
+            .remove(loom_strings::canonical(name).as_ref())
+            .unwrap_or_else(|| name.to_string());
+        merge(fields.entry(key).or_default(), value)
     }
 }
 
@@ -101,15 +119,18 @@ pub fn expression(source: &str) -> Result<Expr, String> {
     let tokens = Lexer::new(source, 0, 1)
         .tokens()
         .map_err(|e| e.to_string())?;
-    let expr = Parser::new(tokens, false)
-        .expr()
-        .map_err(|e| e.to_string())?;
-    let wrapped = format!("fixtureExpectation({source}\n)");
-    let tokens = Lexer::new(&wrapped, 0, 1)
-        .tokens()
-        .map_err(|e| e.to_string())?;
-    if !matches!(Parser::new(tokens,false).expr(),Ok(Expr::Call(_,args,_)) if args.len()==1) {
-        return Err("unexpected token after test expression".into());
+    let places: Vec<_> = tokens
+        .iter()
+        .take_while(|token| token.kind != TokenKind::Eof)
+        .map(|token| token.loc)
+        .collect();
+    let mut parser = Parser::new(tokens, false);
+    let expr = parser.expr().map_err(|e| e.to_string())?;
+    if let Some(at) = places.get(parser.place()) {
+        return Err(format!(
+            "{}:{}: unexpected token after test expression",
+            at.line, at.column
+        ));
     }
     Ok(expr)
 }
@@ -173,13 +194,19 @@ fn response(name: &str, v: &Value, sequence: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn state_slot(doc: &Document, name: &str) -> Option<usize> {
+    doc.state
+        .iter()
+        .position(|slot| loom_strings::equal(&slot.name, name))
+}
+
 impl Scenario {
     pub fn validate(&self, doc: &Document, registry: &Libraries) -> Result<(), String> {
         if let Some(slot) = self
             .state
             .keys()
             .chain(self.update.keys())
-            .filter(|s| !doc.state.iter().any(|x| x.name.as_ref() == s.as_str()))
+            .filter(|name| state_slot(doc, name).is_none())
             .min()
         {
             return Err(format!("unknown scenario state slot {slot}"));
@@ -221,14 +248,13 @@ impl Scenario {
             let Some(value) = input.get(key) else {
                 continue;
             };
-            for (name, v) in value
+            let additions = value
                 .as_record()
-                .ok_or_else(|| format!("{key} must be a record"))?
-                .iter()
-            {
-                if matches!(key, "state" | "update") {
-                    merge(fields.entry(name.to_string()).or_default(), v)
-                } else {
+                .ok_or_else(|| format!("{key} must be a record"))?;
+            if matches!(key, "state" | "update") {
+                merge_slots(fields, additions)
+            } else {
+                for (name, v) in additions.iter() {
                     fields.insert(name.to_string(), v.clone());
                 }
             }

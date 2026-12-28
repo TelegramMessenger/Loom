@@ -82,12 +82,32 @@ open class SimpleLayer: LoomHostLayer {
             if contents == nil { enlarged = nil }
             bump()
             let time = LoomHostMotion.now(), isSlow = time - pictured >= Self.shortestShared
-            pictured = time
+            (pace, pictured) = (time - pictured, time)
+            if let stepped, time - stepped.time < Self.patience, picture?.pointSize(scale: 1) == stepped.size { didChangeContents?(); return }
             if !isSlow || !isInHierarchy || LoomWindowFrames.driving(movesIn)?.brings({ [weak self] in self?.redraw() }) != true { redraw() }
             didChangeContents?()
         }
     }
     private static let shortestShared = 0.015
+    private static let patience = 0.25
+    private var pace = Double.infinity
+    private var stepped: (time: Double, size: CGSize)?
+    private var tries = (count: 0, last: 0.0)
+
+    package var changesPicture: Bool { runs == nil && max(pace, LoomHostMotion.now() - pictured) < Self.patience }
+
+    public func step(after elapsed: Double) -> Double? {
+        let time = LoomHostMotion.now()
+        if elapsed > 0 || time - tries.last > 1 { tries.count = 0 }
+        guard elapsed >= 0, let picture, changesPicture, tries.count < 3 else {
+            stepped = nil
+            return nil
+        }
+        if elapsed == 0 { tries = (tries.count + 1, time) }
+        stepped = (time, picture.pointSize(scale: 1))
+        return 1.0 / 60
+    }
+
     private var pictured = -Double.infinity
     public var didChangeContents: (() -> Void)?
     public var contentsFade: LoomContentsFade? { runs?.pose.arrival }
@@ -119,10 +139,7 @@ open class SimpleLayer: LoomHostLayer {
     public var isOpaque = false
     var isHeldFromCapture = false
     public var cornerCurve = CornerCurve.circular
-    public var loomContinuousCorners: Bool {
-        get { cornerCurve == .continuous }
-        set { cornerCurve = newValue ? .continuous : .circular }
-    }
+    public var loomContinuousCorners: Bool { get { cornerCurve == .continuous } set { cornerCurve = newValue ? .continuous : .circular } }
     public var compositingFilter: String?
     open var zPosition: CGFloat = 0 { didSet { if zPosition != oldValue { changed() } } }
     public private(set) var affineTransform = LoomTransform.identity
@@ -601,43 +618,25 @@ public final class LoomLayerHost {
     }
 
     public var runtime: LoomRuntime { view.runtime }
-    public var layoutEngine: LayoutEngine { view.layoutEngine }
+    public var layoutEngine: LoomHostLayout { view.layoutEngine }
     public var hasPendingUpdate: Bool { view.hasPendingUpdate }
 
-    public var size: CGSize {
-        get { layer.bounds.size }
-        set { layer.bounds.size = newValue }
-    }
+    public var size: CGSize { get { layer.bounds.size } set { layer.bounds.size = newValue } }
 
     public var sizesToFit = false { didSet { if sizesToFit != oldValue { refresh() } } }
     public var fittingWidth: CGFloat? { didSet { if fittingWidth != oldValue { refresh() } } }
 
-    public var scale: CGFloat {
-        get { layer.contentsScale }
-        set { if newValue > 0 { layer.contentsScale = newValue } }
-    }
+    public var scale: CGFloat { get { layer.contentsScale } set { if newValue > 0 { layer.contentsScale = newValue } } }
 
-    public var theme: LoomTheme {
-        get { view.theme }
-        set { if newValue.identity != view.theme.identity { view.theme = newValue } }
-    }
+    public var theme: LoomTheme { get { view.theme } set { if newValue.identity != view.theme.identity { view.theme = newValue } } }
 
     public var backgroundToken: String? { didSet { view.backgroundToken = backgroundToken ?? "clear" } }
 
-    public var images: LoomImageSource? {
-        get { view.images }
-        set { view.images = newValue }
-    }
+    public var images: LoomImageSource? { get { view.images } set { view.images = newValue } }
 
-    public var hostedLayers: LoomHostedLayerFactory? {
-        get { view.hostedLayers }
-        set { view.hostedLayers = newValue }
-    }
+    public var hostedLayers: LoomHostedLayerFactory? { get { view.hostedLayers } set { view.hostedLayers = newValue } }
 
-    public var playsMedia: Bool {
-        get { view.playsHostedLayers }
-        set { view.playsHostedLayers = newValue }
-    }
+    public var playsMedia: Bool { get { view.playsHostedLayers } set { view.playsHostedLayers = newValue } }
 
     public func updateNow() { view.updateNow() }
 

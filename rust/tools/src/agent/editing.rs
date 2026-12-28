@@ -5,7 +5,7 @@
 //! command line host: no editor drafts, no signing key, no module catalog and no running build whose
 //! version could be recorded. The versions, the files and the clock come from `loom_tools::overrides`.
 
-use super::{Host, Result, count, read, required};
+use super::{Host, Result, count, required};
 use crate::{
     Record, Value,
     overrides::{
@@ -17,7 +17,7 @@ use crate::{
     },
     protocol::{Fields, object},
 };
-use loom_compiler::Trust;
+use loom_compiler::{Lexer, Prelude, TokenKind, Trust};
 use std::{
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -25,6 +25,17 @@ use std::{
 
 const MAX_OVERRIDES: usize = 64;
 const MAX_REPORTED_TEXT: usize = 64 * 1024;
+
+fn reported_text(text: &str) -> Value {
+    if text.len() <= MAX_REPORTED_TEXT {
+        return Value::string(text);
+    }
+    let end = loom_strings::characters(text)
+        .take(MAX_REPORTED_TEXT)
+        .map(str::len)
+        .sum::<usize>();
+    Value::string(&text[..end])
+}
 
 fn now() -> f64 {
     SystemTime::now()
@@ -41,6 +52,21 @@ fn described(error: &loom_compiler::CompileError) -> String {
     format!("{}:{}: {}", error.line, error.column, error.message)
 }
 
+fn component_names(source: &str) -> Vec<String> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let (tokens, _) = Lexer::new(source, 0, 1).tokens_without_invalid();
+    let mut names = Vec::new();
+    let mut tokens = tokens.iter().map(|t| &t.kind);
+    while let Some(token) = tokens.next() {
+        if matches!(token, TokenKind::Ident(word) if word == "component")
+            && let Some(TokenKind::Ident(name)) = tokens.next()
+        {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
 fn record_of(value: Value) -> Record {
     match value {
         Value::Record(record) => record,
@@ -55,12 +81,9 @@ impl Host {
 
     /// Why a screen can't be changed (a sensitive screen), as `LoomScreenResolver.changeRefusal` says.
     pub(super) fn refusal(&self, id: &str) -> Option<String> {
-        let sensitive = self.baseline(id)?.meta.get("sensitive")?.is_truthy();
-        sensitive.then(|| format!("{id} is a sensitive screen and can't be changed"))
-    }
-
-    fn bundled_source(&self, id: &str) -> Option<String> {
-        self.bundled.get(id).and_then(|path| read(path))
+        self.baseline(id)?
+            .sensitive
+            .then(|| format!("{id} is a sensitive screen and can't be changed"))
     }
 
     /// What the screen shows now (or the components), `""` when there is nothing.
@@ -85,7 +108,7 @@ impl Host {
     }
 
     /// The report of a change that went in: where the history stands and the diff.
-    fn applied(&self, id: &str, diff: &str) -> Record {
+    pub(super) fn applied(&self, id: &str, diff: &str) -> Record {
         let mut out = self
             .store()
             .history(id)
@@ -136,7 +159,7 @@ impl Host {
     }
 
     /// `writeScreen(id:source:request:)`: the override file, then the next version of the history.
-    fn install(&self, id: &str, source: &str, request: &str) -> Result<()> {
+    pub(super) fn install(&self, id: &str, source: &str, request: &str) -> Result<()> {
         if !is_valid_screen_id(id) {
             return Err("bad screen id".into());
         }
@@ -287,7 +310,7 @@ impl Host {
     }
 
     /// `LoomScreenResolver.validate`: a reason when `source` no longer fits the bundled screen.
-    fn fits(&self, id: &str, source: &str, bundled: &loom_compiler::Document) -> Option<String> {
+    fn fits(&self, id: &str, source: &str, bundled: &super::Baseline) -> Option<String> {
         let compile = self.user_compiler(Some(id), false);
         match compile(source) {
             Err(error) => Some(described(&error)),
@@ -296,19 +319,83 @@ impl Host {
                 let missing = bundled
                     .state
                     .iter()
-                    .filter(|item| !document.state.iter().any(|s| s.name == item.name))
-                    .map(|s| &*s.name)
+                    .filter(|(name, _)| !document.state.iter().any(|s| &*s.name == name))
+                    .map(|(name, _)| name.as_str())
                     .collect::<Vec<_>>();
                 (!missing.is_empty()).then(|| format!("missing state: {}", missing.join(", ")))
             }
         }
     }
 
-    /// `LoomEditingTools.componentsProblem`: the library must compile.
+    pub(super) fn write_components(&self, args: &Value) -> Result<Value> {
+        let source = required(args, "source")?;
+        if let Some(problem) = self.components_problem(source) {
+            return Err(problem);
+        }
+        if matches!(args.field("dry_run"), Value::Bool(true)) {
+            let diff = crate::overrides::merge::unified_diff(
+                &self.components(),
+                source,
+                "components.loom",
+                3,
+            )
+            .unwrap_or_default();
+            let names = component_names(source);
+            let consts = super::constants(source).map(|(k, _)| k);
+            return Ok(object([
+                ("written", Value::Bool(false)),
+                ("components", super::list(names.iter().map(String::as_str))),
+                ("constants", super::list(consts)),
+                ("diff", Value::string(&diff)),
+            ]));
+        }
+        let before = self.components();
+        let request = args.string("request").unwrap_or("");
+        let store = self.store();
+        let prior = store.prepare(COMPONENTS_ID);
+        store.folder.write_components(source).map_err(failure)?;
+        let _ = store.installed(&prior, source, request, &summary(&before, source), None);
+        let after = self.components();
+        let diff = self.short_diff(COMPONENTS_ID, &before, &after);
+        Ok(Value::Record(self.applied(COMPONENTS_ID, &diff)))
+    }
+
+    /// `LoomEditingTools.componentsProblem`: the library must compile as source and as a prelude.
     fn components_problem(&self, source: &str) -> Option<String> {
-        self.compile(&format!("{source}\nText(\"\")"), None, Trust::User)
-            .err()
-            .map(|error| format!("components do not compile: {}", described(&error)))
+        let compiled = match self.compile_source_unchecked(
+            &format!("{source}\nText(\"\")"),
+            None,
+            Trust::User,
+            self.config.env.prelude.as_ref(),
+            false,
+        ) {
+            Ok(compiled) => compiled,
+            Err(error) => return Some(format!("components do not compile: {}", described(&error))),
+        };
+        if let Some(problem) = self.library_violation(&compiled.document, Trust::User) {
+            return Some(format!("components do not compile: {problem}"));
+        }
+        let stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+        let combined = match &self.config.prelude {
+            Some((_, base)) if !base.is_empty() => format!("{base}\n{stripped}"),
+            _ => stripped.to_owned(),
+        };
+        let parsed = match Prelude::parse(&combined) {
+            Ok(prelude) => prelude,
+            Err(error) => return Some(format!("components do not compile: {}", described(&error))),
+        };
+        let as_prelude = match self.compile_source_unchecked(
+            "Text(\"\")",
+            None,
+            Trust::User,
+            Some(&parsed),
+            false,
+        ) {
+            Ok(compiled) => compiled,
+            Err(error) => return Some(format!("components do not compile: {}", described(&error))),
+        };
+        self.library_violation(&as_prelude.document, Trust::User)
+            .map(|problem| format!("components do not compile: {problem}"))
     }
 
     /// `loom_version`: a command line has no running build to compare with, so nothing is tracked.
@@ -385,15 +472,9 @@ impl Host {
             .map(|record| {
                 let mut entry = record_of(record.report());
                 if !record.diff.is_empty() {
-                    let text = record
-                        .diff
-                        .chars()
-                        .take(MAX_REPORTED_TEXT)
-                        .collect::<String>();
-                    entry.set("diff", Value::string(&text));
+                    entry.set("diff", reported_text(&record.diff));
                 } else if let Some(previous) = self.source_file(&record.id) {
-                    let text = previous.chars().take(MAX_REPORTED_TEXT).collect::<String>();
-                    entry.set("previousSource", Value::string(&text));
+                    entry.set("previousSource", reported_text(&previous));
                 }
                 Value::Record(entry)
             })

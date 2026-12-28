@@ -196,6 +196,38 @@ impl Tree {
 }
 
 impl Node {
+    fn loop_rows(&self, track: &Loop, part: LoopPart) -> Vec<[f64; 7]> {
+        if part != LoopPart::Mask { return track.rows(part); }
+        let s = &self.style;
+        let [x, y, width, height] = s.frame;
+        let Some(([start, duration, reverses, repeats], segments, windows)) = track.mask_frames([width, height]) else { return Vec::new() };
+        let mut rows = Vec::new();
+        let Some(last) = windows.last() else { return rows };
+        let paths: &[u8] = if last.is_inverted { &[14] } else if windows.iter().any(|w| w.radius != last.radius) { &[20, 21, 18] } else { &[20, 21] };
+        for &path in paths {
+            rows.push([7., path.into(), windows.len() as f64, start, duration, reverses, repeats]);
+            for (i, window) in windows.iter().enumerate() {
+                let [a, b, c, d] = segments.curve(i).unwrap_or([0., 0., 1., 1.]);
+                let time = segments.keys()[i];
+                if path == 14 {
+                    let shape = cutout([width, height], window.frame, window.radius);
+                    rows.push([8., time, shape.len() as f64, a, b, c, d]);
+                    rows.extend(shape);
+                } else if path == 18 {
+                    rows.push([8., time, window.radius, a, b, c, d]);
+                } else {
+                    let [dx, dy] = if path == 20 { s.inner } else { s.shift };
+                    let frame = window.frame;
+                    let left = x + dx + frame.x - last.frame.x;
+                    let top = y + dy + frame.y - last.frame.y;
+                    rows.push([8., time, 1., a, b, c, d]);
+                    rows.push([0., left, top, frame.width, frame.height, 0., 0.]);
+                }
+            }
+        }
+        rows
+    }
+
     fn is_plain(&self) -> bool {
         matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP | CAPTURE)
     }
@@ -225,6 +257,7 @@ struct Presenter {
     spare: Tree,
     counts: tree::Ordinals,
     routes: Vec<u64>,
+    flight_origins: Vec<(u64, f64)>,
     held: Vec<u64>,
     first_child: Map<(usize, u32), (usize, u64)>,
     by_place: Map<tree::Key, usize>,
@@ -305,10 +338,35 @@ fn send_style(sink: Sink, context: usize, event: u32, id: u64, style: &Style) ->
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     let looped = node.looped.as_ref().filter(|_| event == 2).map(|looped| {
         let mut rows = node.path.as_slice().to_vec();
-        rows.extend(looped.0.rows(looped.1));
+        rows.extend(node.loop_rows(&looped.0, looped.1));
+        if looped.1 == LoopPart::Line && let Some((head, frames, segments)) = looped.0.path_frames() {
+            rows.push(head);
+            for (i, frame) in frames.iter().enumerate() {
+                let [a, b, c, d] = segments.curve(i).unwrap_or([0., 0., 1., 1.]);
+                rows.push([8., segments.keys()[i], frame.verbs.len() as f64, a, b, c, d]);
+                let mut points = frame.points.clone();
+                if node.style.flags & 1 != 0
+                    && let Ok(Some(bounds)) = loom_vectors::extent::path_bounds(&frame.verbs, points.iter().copied(), true)
+                {
+                    let [_, _, width, height] = node.style.frame;
+                    let fit = loom_vectors::geometry::Transform::fit(bounds, width, height);
+                    for [x, y] in &mut points {
+                        *x = *x * fit.a + fit.tx;
+                        *y = *y * fit.d + fit.ty;
+                    }
+                }
+                if let Some(path) = build_mac_rows(&frame.verbs, &points, true) {
+                    rows.extend(path);
+                }
+            }
+        }
         rows
     });
-    let (bytes, length) = if let Some(rows) = &looped {
+    let gradient;
+    let (bytes, length) = if event == 2 && !node.stops.is_empty() && node.path.len() > 0 {
+        gradient = [node.stops.as_flattened(), node.path.as_slice().as_flattened()].concat();
+        (gradient.as_ptr().cast(), gradient.len() * size_of::<f64>())
+    } else if let Some(rows) = &looped {
         (rows.as_ptr().cast(), rows.len() * size_of::<[f64; 7]>())
     } else if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
         (rgb.as_ptr(), rgb.len())
@@ -473,6 +531,26 @@ fn build_mac_rows(verbs: &[u8], points: &[[f64; 2]], whole: bool) -> Option<Vec<
     Some(rows)
 }
 
+fn cutout([w, h]: [f64; 2], Frame { x, y, width, height }: Frame, r: f64) -> [[f64; 7]; 15] {
+    let far = w + h + width + height + x.abs() + y.abs();
+    let (right, bottom) = (x + width, y + height);
+    let k = r * (1. - 4. / 3. * (std::f64::consts::SQRT_2 - 1.));
+    let start = |x, y| [0., x, y, 0., 0., 0., 0.];
+    let line = |x, y| [1., x, y, 0., 0., 0., 0.];
+    let close = [4., 0., 0., 0., 0., 0., 0.];
+    [
+        start(-far, -far), line(2. * far, -far), line(2. * far, 2. * far), line(-far, 2. * far), close,
+        start(x + r, y), line(right - r, y),
+        [3., right - k, y, right, y + k, right, y + r],
+        line(right, bottom - r),
+        [3., right, bottom - k, right - k, bottom, right - r, bottom],
+        line(x + r, bottom),
+        [3., x + k, bottom, x, bottom - k, x, bottom - r],
+        line(x, y + r),
+        [3., x, y + k, x + k, y, x + r, y], close,
+    ]
+}
+
 fn mac_path_rows(data: Outline<'_>) -> Option<PathRows> {
     if let Outline::Text(text) = data
         && text.len() <= MAC_PATH_CACHE_MAX_BYTES
@@ -595,6 +673,8 @@ fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
     Some(value)
 }
 
+const ANIMATED_TEXT: u32 = 1 << 11;
+const TEXT_EDITS: u32 = 12;
 const LIFT_ROOT: u64 = u64::MAX - 130;
 const LOWER_ROOT: u64 = u64::MAX;
 const UPPER_ROOT: u64 = u64::MAX - 1;
@@ -610,6 +690,7 @@ const ARC_ROW: f64 = 9.;
 const VECTOR_BITMAP: u32 = 49;
 const HELD: u32 = 50;
 const CAPTURE: u32 = 51;
+const PROGRESS_FILL: u32 = 1 << 30;
 const PROTECTED: u32 = 1 << 31;
 const BELOW_NATIVES: u16 = 237;
 const ABOVE_NATIVES: u16 = 201;
@@ -743,12 +824,12 @@ impl Planes {
                 style = Style { kind: 5, frame: style.frame, ..Style::default() };
                 style.args[0] = 1.;
             }
-            4 => {
+            4 if style.flags & 512 == 0 => {
                 style.flags &= !(2 | 64);
                 style.color = [0.; 4];
                 style.args = [0.; 6];
             }
-            5 | 6 | 8 | 14 | 24 | CAPTURE => {}
+            4 | 5 | 6 | 8 | 14 | 24 | CAPTURE => {}
             _ => return None,
         }
         Some(style)
@@ -863,6 +944,52 @@ struct OwnBlur {
     shadow: Option<([f64; 2], f64, [f64; 4])>,
 }
 
+struct GroupedPanel {
+    frame: [f64; 4],
+    press: [f64; 3],
+    opacity: f64,
+}
+
+fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, owner: usize, first: usize,
+                 mut frame: [f64; 4], spacing: f64, pressed: impl Fn(u32) -> Option<f64>) -> Option<GroupedPanel> {
+    let mut press = [0.; 3];
+    let mut opacity = 1.;
+    if parent != owner {
+        if groups.last()?.1 != parent { return None; }
+        let at = groups.iter().rposition(|g| g.1 == owner)?;
+        for &(_, layer, _) in groups[at + 1..].iter().rev() {
+            let node = &tree.nodes[layer].1;
+            let t = node.style.args;
+            if node.looped.is_some() { return None; }
+            if node.style.kind == 5 && spacing > 0. {
+                opacity *= t[0];
+                continue;
+            }
+            if node.style.kind != 6 { return None; }
+            if node.style.flags & 4 != 0 && t[0] == t[3] && t[1] == 0. && t[2] == 0. {
+                let scale = pressed(node.instance)?;
+                let [x, y, w, h] = node.style.frame;
+                frame[0] += t[4] + (t[0] - 1.) * w / 2.;
+                frame[1] += t[5] + (t[3] - 1.) * h / 2.;
+                press = [scale, (scale - 1.) * (frame[0] - x + (frame[2] - w) / 2.), (scale - 1.) * (frame[1] - y + (frame[3] - h) / 2.)];
+            } else {
+                if t[..4] != [1., 0., 0., 1.] { return None; }
+                frame[0] += t[4];
+                frame[1] += t[5];
+            }
+        }
+    }
+    if spacing == 0. {
+        let [left, top, width, height] = frame;
+        for (_, node) in &tree.nodes[first..] {
+            if matches!(node.style.kind, GLASS_GROUP | 40 | 6) { continue; }
+            let [x, y, w, h] = node.style.frame;
+            if x < left + width && y < top + height && x + w > left && y + h > top { return None; }
+        }
+    }
+    Some(GroupedPanel { frame, press, opacity })
+}
+
 fn local_transform([a, b, c, d, tx, ty]: [f64; 6], x: f64, y: f64) -> [f64; 6] {
     let local = |v: f64| (v * 1e6).round() / 1e6;
     [a, b, c, d, local(tx + x * a + y * c - x), local(ty + x * b + y * d - y)]
@@ -963,55 +1090,12 @@ impl Presenter {
         let (size, grid) = s.display.surface()?;
         let scene = s.layout.native_display_scene(s.display, &mut self.scene)?;
         let mut masked = Set::default();
-        let mut gradient_tracks = Set::default();
-        if !scene.missing.is_empty() {
-            const KEYFRAMES: u16 = 72;
-            const MASK: u16 = 79;
-            const PARTICLES: u16 = 82;
-            const SHADER: u16 = 135;
-            let native: Set<_> = scene
-                .commands
-                .iter()
-                .filter_map(|cmd| match cmd.step {
-                    Step::Shade { .. } => {
-                        let item = s.session.instances().get(cmd.instance as usize)?;
-                        if item.kind != Kind::Rect as u8 {
-                            return None;
-                        }
-                        let props = item.properties.slice(s.session.properties())?;
-                        let prop = props.iter().rev().find(|p| p.action.is_none() && p.key == KEYFRAMES)?;
-                        let Value::Record(record) = prop.value else { return None };
-                        let values = s.session.values();
-                        let (keys, fields) = values.record(record).ok()?;
-                        keys.iter().zip(fields).any(|(&key, field)| {
-                            matches!(values.string(key), Ok("gradientColors" | "gradientStops"))
-                                && matches!(field, Value::List(range) if range.count >= 2)
-                        }).then_some((cmd.element, KEYFRAMES))
-                    }
-                    Step::Control { kind: Kind::Particles, .. } => Some((cmd.element, PARTICLES)),
-                    Step::Shader { .. } => Some((cmd.element, SHADER)),
-                    Step::Group {
-                        effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. },
-                        ..
-                    } => Some((cmd.element, MASK)),
-                    _ => None,
-                })
-                .collect();
-            for &(element, key) in &scene.missing {
-                if key == PARTICLES && s.layout.draws_particles(element) {
-                    continue;
-                }
-                if key == KEYFRAMES && s.layout.only_drives_control(element) {
-                    continue;
-                }
-                if !native.contains(&(element, key)) {
-                    if key == MASK {
-                        masked.insert(element);
-                    }
-                    continue;
-                }
-                if key == KEYFRAMES {
-                    gradient_tracks.insert(element);
+        const MASK: u16 = 79;
+        if scene.missing.iter().any(|&(_, key)| key == MASK) {
+            masked.extend(scene.missing.iter().filter_map(|&(element, key)| (key == MASK).then_some(element)));
+            for cmd in &scene.commands {
+                if matches!(cmd.step, Step::Group { effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. }, .. }) {
+                    masked.remove(&cmd.element);
                 }
             }
         }
@@ -1080,12 +1164,12 @@ impl Presenter {
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
         let track_underlays = if initial { self.keys.sides } else { !self.previous.underlays.is_empty() };
         let mut first_child = std::mem::take(&mut self.first_child);
+        let mut text_reveal = None;
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
         let mut absorbed = Set::default();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
-        let mut toggle_track: Option<(u32, f64, f64)> = None;
         let mut dust_budget = particles::PIXEL_BUDGET;
         let mut shimmer_done = Set::default();
         let mut native_controls = Set::default();
@@ -1161,10 +1245,11 @@ impl Presenter {
                 _ => None,
             };
             let surface = glass.get(&i);
-            if let Some(&(end, _)) = surface {
+            if let Some(&(end, glass)) = surface {
                 painted = end;
                 panel = scene.commands[i..end].iter().find_map(|c| match c.step {
                     Step::Fill { shell, .. } => Some(shell),
+                    Step::Path { frame, .. } if glass.lens && s.layout.nests_glass => Some(Shell { frame, radii: [0.; 4], smooth: false }),
                     _ => None,
                 });
             }
@@ -1209,9 +1294,29 @@ impl Presenter {
                 parent = tree.nodes.len() - 1;
                 groups.push((end, parent, plane));
             }
-            while let Some((range, _)) = scene.glass_groups.get(containers.len()) {
-                if range.start as usize > i { break; }
-                containers.push((parent, tree.nodes.get(parent)?.1.children.len(), None));
+            while let Some(&(range, spacing)) = scene.glass_groups.get(containers.len()) {
+                let (start, stop) = (range.start as usize, (range.start + range.count) as usize);
+                if start > i { break; }
+                if !s.layout.nests_glass || i >= stop || groups.last().is_none_or(|top| stop > top.0)
+                    || !scene.glass.iter().any(|(at, glass)| glass.lens && (start..stop).contains(&(at.start as usize)))
+                {
+                    let root = groups.last()?.1;
+                    containers.push((root, tree.nodes.get(root)?.1.children.len(), tree.nodes.len(), None));
+                    continue;
+                }
+                let (instance, frame) = scene.glass_group_hosts[containers.len()];
+                let identity = s.session.instances().get(instance as usize)?.identity.0 | copy;
+                let (place, id) = reserve(identity, GLASS_GROUP)?;
+                let mut host = glass_host(identity, instance, s.resources, snapped(frame, scale), spacing);
+                host.style.flags = 1;
+                tree.push_child(parent, id)?;
+                if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
+                    tree.nodes[parent].1.style.args[0] += 1.;
+                }
+                parent = tree.nodes.len();
+                tree.add(id, host, place);
+                groups.push((stop, parent, plane));
+                containers.push((usize::MAX, 0, 0, None));
             }
             let item = s.session.instances().get(cmd.instance as usize)?;
             debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);
@@ -1286,13 +1391,14 @@ impl Presenter {
                     .find(|p| p.action.is_none() && p.key == key)
                     .map_or(Value::Null, |p| p.value)
             };
-            let [mut corners_prop, mut radius_prop, mut shadow_prop, mut shimmer_prop, mut snap_prop] = [Value::Null; 5];
+            let [mut corners_prop, mut radius_prop, mut shadow_prop, mut shimmer_prop, mut snap_prop, mut hard_prop] = [Value::Null; 6];
             for prop in props.iter().filter(|p| p.action.is_none()) {
                 match prop.key {
                     19 => radius_prop = prop.value,
                     23 => shadow_prop = prop.value,
                     75 => shimmer_prop = prop.value,
                     109 => corners_prop = prop.value,
+                    150 => hard_prop = prop.value,
                     loom_runtime::layout::style::key::PIXEL_SNAP => snap_prop = prop.value,
                     _ => {}
                 }
@@ -1354,16 +1460,11 @@ impl Presenter {
                 .values()
                 .double(shadow_prop)
                 .is_some_and(|v| v.is_finite() && v > 0.);
+            let hard_edges = || s.session.values().truth(hard_prop).ok();
             let box_edges = || -> Option<(bool, bool)> {
-                let props = item.properties.slice(s.session.properties())?;
-                let last = |key| {
-                    props.iter().rev().find(|p| p.action.is_none() && p.key == key)
-                        .map_or(Value::Null, |p| p.value)
-                };
-                let press = s.session.values().double(last(81));
-                let hard = s.session.values().truth(last(150)).ok()?
-                    || press.is_some_and(|v| v.is_finite() && v != 1.);
-                let clip = s.session.values().truth(last(42)).ok()? && !has_shadow;
+                let press = s.session.values().double(prop_value(81));
+                let hard = hard_edges()? || press.is_some_and(|v| v.is_finite() && v != 1.);
+                let clip = s.session.values().truth(prop_value(42)).ok()? && !has_shadow;
                 Some((hard, clip))
             };
             let mut clipped_fill = |style: &mut Style, shell: Shell, color, hard: bool, edge: usize| {
@@ -1456,15 +1557,30 @@ impl Presenter {
                     }
                 }
                 _ if surface.is_some() && item.kind == Kind::Segments as u8 => return Some(()),
+                Step::Path { fill: None, stroke: None, .. } if s.layout.nests_glass && glass.contains_key(&(i + 1)) => return Some(()),
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
                     node.resource = s.resources;
+                    if let Some(&(stop, glass)) = surface && glass.lens && s.layout.nests_glass {
+                        if let Some(radius) = glass.radius {
+                            (style.flags, style.args[4]) = (2, radius);
+                        }
+                        let grouped = containers.iter().zip(&scene.glass_groups)
+                            .any(|(&(owner, ..), (range, _))| owner == usize::MAX && i < (range.start + range.count) as usize);
+                        end = scene.glass_content(s.session, &s.layout.layout.tree, i, stop, grouped);
+                        style.flags |= u32::from(end.is_some());
+                    }
                     if let Some((_, glass)) = surface
-                        && let Some(index) = scene.blending_group(s.session, i, glass)
-                        && let Some((owner, start, container)) = containers.get_mut(index)
-                        && *owner == parent
+                        && let Some(index) = scene.hosted_glass_group(s.session, i, glass)
+                        && let Some((owner, start, first, container)) = containers.get_mut(index)
+                        && let Some(placed) = grouped_panel(&tree, &groups, parent, *owner, *first, style.frame, scene.glass_groups[index].1,
+                            |at| Some(s.layout.press_scale(s.layout.element(at as usize)?)?.0.to))
                     {
+                        style.frame = placed.frame;
+                        style.args[..3].copy_from_slice(&placed.press);
+                        style.args[3] = 1. - placed.opacity;
+                        parent = *owner;
                         let (instance, frame) = scene.glass_group_hosts[index];
                         let frame = snapped(frame, scale);
                         parent = if let Some(at) = *container {
@@ -1472,10 +1588,7 @@ impl Presenter {
                         } else {
                             let identity = s.session.instances().get(instance as usize)?.identity.0 | copy;
                             let (place, id) = reserve(identity, GLASS_GROUP)?;
-                            let mut host = Node { identity, instance, resource: s.resources, ..Node::default() };
-                            host.style.kind = GLASS_GROUP;
-                            host.style.rect(frame);
-                            host.style.args[0] = scene.glass_groups[index].1;
+                            let host = glass_host(identity, instance, s.resources, frame, scene.glass_groups[index].1);
                             let at = tree.nodes.len();
                             tree.add(id, host, place);
                             let owner = &mut tree.nodes[parent].1;
@@ -1634,10 +1747,6 @@ impl Presenter {
                         end = own.end;
                     }
                 }
-                Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
-                    style.control(snap_frame(shell.frame), item.kind);
-                    node.resource = s.resources;
-                }
                 Step::Shade { shell, gradient } => {
                     let shell = snap_shell(shell);
                     use loom_runtime::display::{GradientShape, Shape};
@@ -1646,13 +1755,13 @@ impl Presenter {
                     let binding = if source.stops.count == 0 { s.layout.gradient_space(cmd.element) } else { None };
                     let shape = if binding.is_some() {
                         Shape::Axial { start: [0.5, 0.], end: [0.5, 1.] }
-                    } else if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
-                        stops.extend(paint.stops.iter().map(|&(position, ink)| {
-                            let [r, g, b, a] = theme.color(ink, "clear");
-                            [position, r, g, b, a]
-                        }));
+                    } else if let Some((shape, rows)) = s.layout.gradient_paint(cmd.element, &mut stops) {
+                        if !rows.is_empty() {
+                            style.args[5] = stops.len() as f64;
+                            node.path = PathRows::Owned(rows);
+                        }
                         node.stops = stops;
-                        paint.shape
+                        shape
                     } else {
                         stops.extend(
                             source
@@ -1745,64 +1854,29 @@ impl Presenter {
                     ];
                     node.pixels = Some(image.clone());
                 }
-                Step::Fill { mut shell, mut color } if item.kind == Kind::Toggle as u8
+                Step::Fill { shell, color } if item.kind == Kind::Toggle as u8
                     && shell.radii.iter().all(|&radius| radius == shell.radii[0]) =>
                 {
-                    let values = s.session.values();
-                    let on = props
-                        .iter()
-                        .rev()
-                        .find(|p| p.action.is_none() && matches!(p.key, 30 | 37))
-                        .is_some_and(|p| match p.value {
-                            Value::Bool(b) => b,
-                            v => values.double(v).is_some_and(|n| !n.is_nan() && n != 0.),
-                        });
-                    let disabled = values.truth(prop_value(58)).unwrap_or(false);
+                    let (on, pressed, animated, _) = scene.switch_pose(item.identity).unwrap_or_default();
+                    let state = u32::from(on) | u32::from(pressed) << 1 | u32::from(animated) << 2;
                     if let Some((_, mut shadow)) = toggle_shadow.take().filter(|(index, _)| *index == i) {
-                        if let Some((_, track_x, unit)) = toggle_track.take().filter(|(inst, ..)| *inst == cmd.instance) {
-                            shell.frame.x = track_x + (2. + 14. * f64::from(on)) * unit;
-                        }
                         if color[3] > 0. {
                             shadow[3] = (shadow[3] / color[3]).min(1.);
                         }
                         style.args = shadow;
+                        style.flags = 16 | state;
                     } else if scene.commands.get(i + 1).is_some_and(|next| {
                         next.instance == cmd.instance && matches!(next.step, Step::Shadow { .. })
                     }) {
-                        toggle_track = Some((cmd.instance, shell.frame.x, shell.frame.width / 44.));
-                        let theme = &s.layout.theme;
-                        let resolve = |key: u16, fallback: &str| {
-                            match prop_value(key) {
-                                Value::String(id) => values
-                                    .string(id)
-                                    .ok()
-                                    .filter(|name| !name.is_empty())
-                                    .and_then(|name| theme.resolve_color(name)),
-                                _ => None,
-                            }
-                            .unwrap_or_else(|| theme.token(fallback))
-                        };
-                        color = if disabled {
-                            resolve(155, "disabledTrack")
-                        } else if on {
-                            let c = resolve(50, "accent");
-                            let high = c[0].max(c[1]).max(c[2]);
-                            let low = c[0].min(c[1]).min(c[2]);
-                            if 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.8
-                                && high > 0.
-                                && (high - low) / high < 0.1
-                            {
-                                [138. / 255., 138. / 255., 138. / 255., c[3]]
-                            } else {
-                                c
-                            }
-                        } else {
-                            resolve(154, "track")
-                        };
+                        style.flags = 8 | state;
                     }
                     style.kind = 30;
-                    style.shell(shell);
+                    style.rect(shell.frame);
                     style.color = color;
+                    style.radii = shell.radii;
+                    if let Some((plan, _)) = scene.loop_at(i) {
+                        node.looped = Some(Box::new((plan.clone(), LoopPart::Fill)));
+                    }
                 }
                 Step::Fill { shell, color }
                     if slider_line
@@ -1848,6 +1922,16 @@ impl Presenter {
                         [ARC_ROW, center[0], center[1], radius, 0., std::f64::consts::TAU, 0.],
                         [4., 0., 0., 0., 0., 0., 0.],
                     ]);
+                }
+                Step::Fill { shell, color } if scene.loop_at(i).is_some_and(|(track, _)| track.has(LoopPart::Fill)) => {
+                    style.kind = 28;
+                    style.shell(shell);
+                    style.color = color;
+                    node.looped = Some(Box::new((scene.loop_at(i)?.0.clone(), LoopPart::Fill)));
+                    if let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i) {
+                        style.flags |= 64;
+                        style.args[0] = a;
+                    }
                 }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
@@ -1896,7 +1980,7 @@ impl Presenter {
                         let (hard, clip) = if native.is_some_and(|r| r > 0.) {
                             box_edges()?
                         } else {
-                            (false, false)
+                            (hard_edges()?, false)
                         };
                         if scene.commands.get(i + 1).is_some_and(|next| {
                             next.instance == cmd.instance
@@ -1974,6 +2058,9 @@ impl Presenter {
                     }
                     let shell = snap_shell(shell);
                     style.kind = if native_radius(shell).is_some() { 31 } else { 2 };
+                    if let Some((track, _)) = scene.loop_at(i).filter(|(track, _)| track.has(LoopPart::Border)) {
+                        node.looped = Some(Box::new((track.clone(), LoopPart::Border)));
+                    }
                     style.shell(shell);
                     style.color = stroke.color;
                     style.args[0] = metrics.stroke(stroke.width);
@@ -1988,6 +2075,56 @@ impl Presenter {
                     {
                         style.flags |= 64;
                         style.args[1] = a;
+                    }
+                }
+                Step::Shadow { shell, color, offset, radius }
+                    if item.kind == Kind::Slider as u8
+                        && color[..3] == [0.; 3]
+                        && shell.frame.width == shell.frame.height
+                        && shell.radii.iter().all(|r| *r == shell.frame.width / 2.)
+                        && let Some(next) = scene.commands.get(i + 1)
+                        && next.instance == cmd.instance
+                        && let Step::Fill { shell: fill, color: ink } = next.step
+                        && fill == shell =>
+                {
+                    if !slider_vertical && !slider_line
+                        && s.session.values().double(prop_value(202)) == Some(shell.frame.width)
+                        && let Some(track) = scene.commands[..i].iter().rev().take(3)
+                            .take_while(|c| c.instance == cmd.instance)
+                            .filter_map(|c| match c.step {
+                                Step::Fill { shell, .. } if shell.frame.height == 2. => Some(shell.frame),
+                                _ => None,
+                            }).last()
+                    {
+                        let d = shell.frame.width;
+                        let left = track.x - d / 2.;
+                        let right = track.x + track.width + d / 2.;
+                        let pixel = (shell.frame.x - left) * scale;
+                        let shift = (pixel.fract() * 16.).round() / 16.;
+                        let x = left + pixel.floor() / scale - 3.;
+                        let width = d + 6. + 1. / scale;
+                        style.kind = 35;
+                        style.flags = 1;
+                        style.rect(Frame { x, y: shell.frame.y - 3., width, height: d + 6. });
+                        style.color = ink;
+                        style.args = [d, shift, (left - x).max(0.), (x + width - right).max(0.), 0., scale];
+                        absorbed.insert(i + 1);
+                    } else {
+                        style.kind = 30;
+                        style.shell(shell);
+                        style.color = ink;
+                        style.args[..4].copy_from_slice(&[offset[0], offset[1], radius, color[3]]);
+                        absorbed.insert(i + 1);
+                        if slider_vertical
+                            && let Some(ring) = scene.commands.get(i + 2)
+                            && ring.instance == cmd.instance
+                            && let Step::Border { shell: edge, stroke } = ring.step
+                            && edge == shell && stroke.dash.count == 0 && stroke.trim.is_none()
+                        {
+                            style.args[4] = metrics.stroke(stroke.width);
+                            style.radii = stroke.color;
+                            absorbed.insert(i + 2);
+                        }
                     }
                 }
                 Step::Shadow {
@@ -2068,6 +2205,16 @@ impl Presenter {
                         }
                     }
                     match effect {
+                        Effect::Clip(shell) if scene.loop_at(i).is_some_and(|(track, _)| track.has(LoopPart::Mask)) => {
+                            let track = scene.loop_at(i)?.0;
+                            style.kind = 4;
+                            style.shell(shell);
+                            style.flags |= 512;
+                            if let Some(start) = track.media_start() {
+                                style.args[1..3].copy_from_slice(&[1., start]);
+                            }
+                            node.looped = Some(Box::new((track.clone(), LoopPart::Mask)));
+                        }
                         Effect::Clip(shell) => {
                             let mut placed = snap_shell(shell);
                             if slider_line || slider_vertical {
@@ -2099,7 +2246,7 @@ impl Presenter {
                                 if box_edges()?.0 {
                                     style.flags |= 4;
                                 }
-                                if slider_linear
+                                if slider_linear && stop as usize > i + 2
                                     && let Some(next) = scene.commands.get(i + 1)
                                     && next.instance == cmd.instance
                                     && let Step::Fill { shell: bg, color: bg_color } = next.step
@@ -2166,6 +2313,23 @@ impl Presenter {
                             style.kind = DISPLACEMENT;
                             style.rect(snap_frame(frame));
                             node.resource = s.resources;
+                        }
+                        Effect::Composite(_) if scene.container_transition(item.identity, i).is_some() => {
+                            use loom_runtime::display::{Edge, SwapMove};
+                            let (turn, active) = scene.container_transition(item.identity, i)?;
+                            style.kind = 5;
+                            style.args[0] = 1.;
+                            style.args[1] = f64::from(turn);
+                            if let Some((movement, duration, ease)) = active {
+                                style.radii[1] = f64::from(!ease);
+                                style.radii[2] = match movement {
+                                    SwapMove::Push(Edge::Right) => 2.,
+                                    SwapMove::Push(Edge::Left) => -2.,
+                                    SwapMove::MoveIn(Edge::Bottom) => 3.,
+                                    _ => 0.,
+                                };
+                                style.radii[3] = duration;
+                            }
                         }
                         Effect::Composite(_) => {
                             if !self.direct_controls && item.kind == Kind::RadialProgress as u8
@@ -2249,6 +2413,7 @@ impl Presenter {
                         }
                         Effect::Transform(t) => {
                             style.kind = 6;
+                            style.radii[0] = s.layout.paint(cmd.element).depth;
                             if s.layout.press_scale(cmd.element).is_some() {
                                 style.flags |= 4;
                             }
@@ -2259,6 +2424,9 @@ impl Presenter {
                                 let (x, y) = (x + dx, y + dy);
                                 (style.frame[0], style.frame[1]) = (x, y);
                                 node.looped = Some(Box::new((turns.clone(), LoopPart::Turn)));
+                            } else if prop_value(85) != Value::Null {
+                                let unit = Frame { x: 0., y: 0., width: 1., height: 1. };
+                                style.color[..2].copy_from_slice(&s.layout.pivot(cmd.element, unit));
                             }
                             let [x, y, ..] = style.frame;
                             style.args = local_transform(style.args, x, y);
@@ -2283,6 +2451,19 @@ impl Presenter {
                             stencil,
                         } => {
                             let bounds = snap_frame(bounds);
+                            let material = || -> Option<&str> {
+                                let Value::Record(record) = prop_value(87) else { return None };
+                                let values = s.session.values();
+                                let (keys, fields) = values.record(record).ok()?;
+                                let owns_plate = scene.commands.get(i + 1..stop as usize)?.iter()
+                                    .take_while(|c| c.instance == cmd.instance)
+                                    .any(|c| matches!(c.step, Step::Backdrop { filter, .. } if filter.plate().is_some()));
+                                if !owns_plate { return None }
+                                Some(keys.iter().zip(fields).find_map(|(&k, &v)| match (values.string(k), v) {
+                                    (Ok("edge"), Value::String(id)) => values.string(id).ok(),
+                                    _ => None,
+                                }).unwrap_or(""))
+                            };
                             if matches!(kind, MaskKind::Sweep | MaskKind::Shimmer) {
                                 style.moving_mask(bounds, scene.masks.get(operand as usize)?)?;
                             } else if kind == MaskKind::Content {
@@ -2312,6 +2493,15 @@ impl Presenter {
                                     style.color = [1.; 4];
                                 }
                                 node.path = mac_path_rows(Outline::Text(data))?;
+                                if let Some((line, _)) = scene.loop_at(i) {
+                                    let part = if line.has(LoopPart::Mask) && *even_odd && *stroke == 0. {
+                                        if let Some(start) = line.media_start() {
+                                            style.args[4..].copy_from_slice(&[1., start]);
+                                        }
+                                        LoopPart::Mask
+                                    } else { LoopPart::Line };
+                                    node.looped = Some(Box::new((line.clone(), part)));
+                                }
                                 if !outline.is_empty() {
                                     style.flags |= (*cap as u32) << 4 | (*join as u32) << 6;
                                     node.path.extend(outline.iter().map(|&width| [6., width, 0., 0., 0., 0., 0.]));
@@ -2319,6 +2509,7 @@ impl Presenter {
                             } else if let Some(shell) = kind.shell(bounds) {
                                 style.kind = 14;
                                 style.shell(shell);
+                                style.args[5] = if matches!(material(), Some("material" | "layer")) { scale } else { 1. };
                                 if let Some(next) = scene.commands.get(i + 1)
                                     && next.instance == cmd.instance
                                     && let Step::Group { effect: Effect::Capture(frame), end } = next.step
@@ -2336,6 +2527,7 @@ impl Presenter {
                                 ..
                             }) = scene.masks.get(operand as usize)
                             {
+                                if material().is_some_and(|edge| edge != "layer") { return Some(()) }
                                 use std::hash::{DefaultHasher, Hash, Hasher};
                                 let mut hasher = DefaultHasher::new();
                                 slice.hash(&mut hasher);
@@ -2359,7 +2551,12 @@ impl Presenter {
                             if node.operands.capacity() == 0 {
                                 node.operands = tree.take_operands();
                             }
-                            node.operands.extend(scene.matrices.get(matrix as usize)?.0);
+                            if let Some((track, _)) = scene.loop_at(i) {
+                                node.looped = Some(Box::new((track.clone(), LoopPart::Matrix)));
+                                style.flags |= 512;
+                            } else {
+                                node.operands.extend(scene.matrices.get(matrix as usize)?.0);
+                            }
                         }
                         Effect::Replicate { copies, frame } => {
                             style.kind = 25;
@@ -2400,7 +2597,12 @@ impl Presenter {
                             shimmer_done.clear();
                         }
                         Effect::Viewport(_) => return Some(()),
-                        Effect::Shader { .. } | Effect::TextReveal { .. } => return None,
+                        Effect::TextReveal { reveal, .. } => {
+                            let timing = scene.loop_at(i).and_then(|(track, _)| track.reveal_timing());
+                            text_reveal = Some((cmd.instance, reveal, timing));
+                            return Some(());
+                        }
+                        Effect::Shader { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             (style.flags, node.name) = mixed(mode, item.properties.slice(s.session.properties())?, s.session.values())?;
@@ -2498,9 +2700,37 @@ impl Presenter {
                                 node.resource = s.layout.theme.generation();
                             }
                             apply_uniform_span(style, spans, values, &s.layout.theme);
+                            if let Some((_, reveal, timing)) = text_reveal.filter(|(id, ..)| *id == cmd.instance) {
+                                let count = node.name.encode_utf16().count();
+                                style.flags |= 1 << 14;
+                                if let Some([start, duration, reverse, repeats]) = timing {
+                                    let (from, to, step) = reveal.steps(count);
+                                    style.args[2..5].copy_from_slice(&[-(step as f64), from as f64, to as f64]);
+                                    style.radii[1..].copy_from_slice(&[start, duration, repeats]);
+                                    style.flags |= u32::from(reverse != 0.) << 15;
+                                } else {
+                                    let shown = reveal.count(count) as f64;
+                                    style.args[2..5].copy_from_slice(&[-1., shown, shown]);
+                                }
+                            }
+                            if last(149) != Value::Null && node.name.is_empty() {
+                                style.frame[3] = 0.;
+                            }
+                            if last(149) != Value::Null && style.flags & (1 << 14) == 0
+                                && let Some((movement, duration)) = scene.text_transition(item.identity)
+                            {
+                                use loom_runtime::display::{Edge, SwapMove};
+                                style.radii[2] = match movement {
+                                    SwapMove::Push(Edge::Bottom) => 1.,
+                                    SwapMove::Push(Edge::Top) => -1.,
+                                    _ => 0.,
+                                };
+                                style.radii[3] = duration;
+                            }
                             let rolls = last(173) != Value::Null;
                             let roll = if rolls { s.layout.text_roll(cmd.element) } else { None };
                             let counter = !rolls && last(131) != Value::Null && values.truth(last(131)).ok()?;
+                            if counter || rolls || shown_letters.is_some() { style.flags |= ANIMATED_TEXT; }
                             if (counter || roll.is_some())
                                 && shown_letters.is_none() && spans == Value::Null
                                 && [244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
@@ -2566,8 +2796,9 @@ impl Presenter {
                                     if values.double(last(30)).unwrap_or_default() != 0. {
                                         style.flags |= 256;
                                     }
-                                    node.operands = tree.take_operands();
-                                    node.operands.extend([0.2, 0.2, 5., 900., 88., loom_motion::PRESS_DURATION]);
+                                    if let Some((plan, _)) = scene.loop_at(i) {
+                                        node.looped = Some(Box::new((plan.clone(), LoopPart::Turn)));
+                                    }
                                 }
                                 if let Some((_, opacity)) = fill_opacity.take().filter(|(index, _)| *index == i) {
                                     style.flags |= 64;
@@ -2794,9 +3025,9 @@ impl Presenter {
                         for &dash in line.dash.slice(&scene.dashes)? {
                             node.path.push([5., dash, 0., 0., 0., 0., 0.]);
                         }
-                        if let Some((line, _)) = scene.loop_at(i) {
-                            node.looped = Some(Box::new((line.clone(), LoopPart::Line)));
-                        }
+                    }
+                    if let Some((line, _)) = scene.loop_at(i) {
+                        node.looped = Some(Box::new((line.clone(), LoopPart::Line)));
                     }
                     if style.kind == VECTOR_BITMAP {
                         style.args[4] = 10.;
@@ -2848,6 +3079,20 @@ impl Presenter {
                     style.args = local_transform(style.args, x - style.frame[0], y - style.frame[1]);
                 }
                 (style.frame[0], style.frame[1]) = (x, y);
+            }
+            if matches!(style.kind, 6 | 24) && prop_value(182) == Value::Bool(false) {
+                style.flags |= 1 << 8;
+            }
+            if matches!(style.kind, 5 | 6 | 24) && let Some((track, _)) = node.looped.as_deref()
+                && let Some(start) = track.media_start()
+            {
+                style.radii[2..].copy_from_slice(&[1., start]);
+            }
+            if matches!(style.kind, 3 | 7) && let Some((track, _)) = scene.loop_at(i)
+                && track.has(LoopPart::Shadow)
+            {
+                style.args[3] = track.commit_delay();
+                node.looped = Some(Box::new((track.clone(), LoopPart::Shadow)));
             }
             let is_finite = |values: &[f64]| !values.iter().fold(false, |bad, v| bad | !v.is_finite());
             if !(is_finite(&style.frame) && is_finite(&style.args) && is_finite(&style.radii) && is_finite(&style.color) && is_finite(&node.operands)) {
@@ -2938,7 +3183,9 @@ impl Presenter {
                 tree.add(id, node, place);
                 node = wrapper;
             }
-            let (place, id) = reserve(node.identity, node.style.kind)?;
+            let progress = slider_linear && matches!(cmd.step, Step::Fill { .. }) && groups.last()?.0 == i + 1;
+            let kind = if progress { node.style.kind | PROGRESS_FILL } else { node.style.kind };
+            let (place, id) = reserve(node.identity, kind)?;
             if node.style.kind == 42 && node.style.args[1] != 0. {
                 let last = tree.nodes.get(parent)?.1.children.last().copied();
                 let paper = last.filter(|&id| tree.nodes.iter().rev().any(|(other, n)| *other == id && n.identity == node.identity));
@@ -3042,6 +3289,14 @@ impl Presenter {
     }
 }
 
+fn glass_host(identity: u64, instance: u32, resource: u64, frame: Frame, spacing: f64) -> Node {
+    let mut host = Node { identity, instance, resource, ..Node::default() };
+    host.style.kind = GLASS_GROUP;
+    host.style.rect(frame);
+    host.style.args[0] = spacing;
+    host
+}
+
 fn picker_paint(scene: &Scene, at: usize) -> Option<(Step, Option<Shell>)> {
     let index = if matches!(scene.commands[at].step, Step::Border { .. }) { at.checked_sub(1)? } else { at };
     let paint = &scene.commands[index];
@@ -3072,10 +3327,17 @@ fn picker_paint(scene: &Scene, at: usize) -> Option<(Step, Option<Shell>)> {
 }
 
 fn named(page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    with_named(page, node, ordinal, |s, at| s.session.instances()[at].identity.0)
+}
+
+fn with_named<T>(
+    page: u64, node: u32, ordinal: u32,
+    read: impl FnOnce(&loom_runtime::page::Snapshot<'_, '_>, usize) -> T,
+) -> Option<T> {
     with_page_snapshot(page, |s| {
         let list = s.session.instances();
         let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
-        same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
+        same.find(|&at| name(list, at) == ordinal).map(|at| read(&s, at))
     })?
 }
 
@@ -3145,11 +3407,18 @@ pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, 
         if index >= MOST_ROUTES {
             return None;
         }
-        let identity = named(page, node, ordinal).unwrap_or(u64::MAX);
+        let identity = with_named(page, node, ordinal, |s, at| {
+            let id = s.session.instances()[at].identity.0;
+            if !state.routes.contains(&id) && let Some(y) = crate::page::flights::origin(s, at) {
+                state.flight_origins.push((id, y));
+            }
+            id
+        }).unwrap_or(u64::MAX);
         routes.resize(routes.len().max(index + 1), u64::MAX);
         routes[index] = identity;
     }
     if state.routes != routes {
+        state.flight_origins.retain(|(id, _)| routes.contains(id));
         state.routes = routes;
         state.stamp = None;
     }
@@ -3216,11 +3485,15 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     state.moves.clear();
     state.orders.clear();
     state.slides.clear();
-    for (idx, ((id, n), place)) in next.nodes.iter().zip(&next.places).enumerate() {
+    for (idx, ((id, n), place)) in next.nodes.iter_mut().zip(&next.places).enumerate() {
         let before = place.1.map(|at| {
             state.gone[at] = false;
             &old[at].1
         });
+        if n.style.kind == 9 && n.style.flags & ANIMATED_TEXT == 0 && let Some(prior) = before.filter(|o| o.style.kind == 9) {
+            let edits = (prior.style.flags >> TEXT_EDITS) & 3;
+            n.style.flags |= (edits + u32::from(n.name != prior.name)).min(2) << TEXT_EDITS;
+        }
         if is_root(*id) {
             if slid(*id) || before.map_or([0.; 2], |o| o.style.inner) != n.style.inner {
                 state.slides.push(idx);
@@ -3283,6 +3556,17 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
             state.orders.dedup();
         }
         send(sink, ctx, 1, 0, &empty);
+        if !renewed {
+            for &idx in &state.changes {
+                let (id, n) = &next.nodes[idx];
+                if n.style.kind == 5 && n.style.radii[3] > 0.
+                    && let Some(before) = next.places[idx].1
+                    && old[before].1.style.args[1] != n.style.args[1]
+                {
+                    send_style(sink, ctx, 12, *id, &n.style);
+                }
+            }
+        }
         if any_gone || !replaced.is_empty() {
             let protected = Style { kind: CAPTURE, ..Style::default() };
             for (at, ((id, _), &removed)) in old.iter().zip(&state.gone).enumerate() {
@@ -3296,9 +3580,13 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
             let (id, n) = &next.nodes[idx];
             if n.style.kind == 9 && !renewed
                 && let Some(before) = next.places[idx].1
-                && let Some(roll) = counters::transition(&old[before].1, n)
             {
-                send_style(sink, ctx, 11, *id, &roll);
+                let prior = &old[before].1;
+                if let Some(roll) = counters::transition(prior, n) {
+                    send_style(sink, ctx, 11, *id, &roll);
+                } else if n.style.flags & (1 << 14) == 0 && n.style.radii[3] > 0. && n.name != prior.name {
+                    send_style(sink, ctx, 12, *id, &n.style);
+                }
             }
             if n.pixels.is_some() && next.places[idx].1.is_some_and(|at| old[at].1.pixels == n.pixels) {
                 send_style(sink, ctx, 2, *id, &n.style);
@@ -3327,6 +3615,7 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     recycle_vec(&mut state.slides, 4096);
     state.spare = std::mem::replace(&mut state.previous, next).emptied();
     state.stamp = Some(stamp);
+    crate::page_presented(page, stamp.1);
     Some(changed.into())
 }
 

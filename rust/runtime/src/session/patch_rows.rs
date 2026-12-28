@@ -45,6 +45,15 @@ impl Session<'_> {
         field: Option<&str>,
         ops: &[AppliedOp],
     ) {
+        if let Some(positions) = &mut self.frame.edit_positions {
+            for op in ops {
+                match *op {
+                    AppliedOp::Insert(i) | AppliedOp::Remove(i) => positions.push(i),
+                    AppliedOp::Move { from, to } => positions.extend([from, to]),
+                    _ => { positions.clear(); break; }
+                }
+            }
+        }
         let current = &mut self.slot_revisions[slot.0 as usize];
         self.last_list_edit = match (field, ops) {
             (None, [AppliedOp::Replace(i)]) => Some((*i, 1, 1)),
@@ -1628,6 +1637,15 @@ impl Session<'_> {
                 let mut outside_row = false;
                 let mut eval_budget = Budget::for_trust(self.trust);
                 eval_budget.swap_calls_with(&mut self.calls);
+                let by_start = reordered.then(|| {
+                    let mut index: Vec<(u32, usize)> = tracked
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, row)| (row.old_start, idx))
+                        .collect();
+                    index.sort_unstable_by_key(|&(start, _)| start);
+                    index
+                });
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
                     let mut turn = Turn {
                         ids: Identities::new(self.next_identity),
@@ -1648,6 +1666,7 @@ impl Session<'_> {
                     };
                     let mut remaining = crate::values::STRING_BYTES;
                     let mut scope_buf: Vec<Value> = Vec::new();
+                    let mut last_row: Option<(u32, Option<usize>)> = None;
                     let result = (|| -> Result<()> {
                         for id in consumers {
                             let (inst_idx, prop_idx, source) = {
@@ -1670,8 +1689,23 @@ impl Session<'_> {
                                 outside_row = true;
                                 break;
                             };
-                            let Some(t_idx) = tracked.iter().position(|r| r.old_start == row_start)
-                            else {
+                            let t_idx = match last_row {
+                                Some((prev, found)) if prev == row_start => found,
+                                _ => {
+                                    let found = match &by_start {
+                                        Some(index) => index
+                                            .binary_search_by_key(&row_start, |&(start, _)| start)
+                                            .ok()
+                                            .map(|pos| index[pos].1),
+                                        None => tracked
+                                            .binary_search_by_key(&row_start, |r| r.old_start)
+                                            .ok(),
+                                    };
+                                    last_row = Some((row_start, found));
+                                    found
+                                }
+                            };
+                            let Some(t_idx) = t_idx else {
                                 continue;
                             };
                             let row = &tracked[t_idx];

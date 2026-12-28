@@ -1,7 +1,7 @@
 use super::super::{Frame as Recorded, Shape};
 use super::{
     Batch, Error, Item,
-    exit_groups::{adjust_opacity, copy_shape},
+    exit_groups::{adjust_opacity, copy_shape, fit_sheet},
     layer, soft, stage,
 };
 use gpui::{Bounds, Pixels, Point, px};
@@ -43,27 +43,31 @@ pub(super) struct Marks {
     pub found: Vec<(usize, usize, usize)>,
     pub cuts: Vec<super::exit_groups::Cut>,
     pub fades: Vec<super::exit_groups::Fade>,
+    /// What the exits hosted by a view drew into it, with the ids of those exits.
+    pub ghosts: Vec<(Range<usize>, Vec<u64>)>,
 }
 
 impl Marks {
-    pub(super) fn count(&self) -> [usize; 3] {
-        [self.found.len(), self.cuts.len(), self.fades.len()]
+    pub(super) fn count(&self) -> [usize; 4] {
+        [self.found.len(), self.cuts.len(), self.fades.len(), self.ghosts.len()]
     }
 
-    pub(super) fn truncate(&mut self, [found, cuts, fades]: [usize; 3]) {
+    pub(super) fn truncate(&mut self, [found, cuts, fades, ghosts]: [usize; 4]) {
         self.found.truncate(found);
         self.cuts.truncate(cuts);
         self.fades.truncate(fades);
+        self.ghosts.truncate(ghosts);
     }
 
-    pub(super) fn drop_layer(&mut self, from: [usize; 3]) {
+    pub(super) fn drop_layer(&mut self, from: [usize; 4]) {
         if self.follows_layers {
             self.truncate(from);
         }
     }
 
-    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 3], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
-        if !batch.marks.follows_layers || batch.marks.count() == from {
+    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 4], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
+        let hosts = batch.marks.ghosts.len() > from[3];
+        if !(batch.marks.follows_layers || hosts) || batch.marks.count() == from {
             return close(batch);
         }
         let look = || stage(|s| {
@@ -83,7 +87,7 @@ impl Marks {
         closed
     }
 
-    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 3], usize), close: impl FnOnce() -> bool) -> bool {
+    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 4], usize), close: impl FnOnce() -> bool) -> bool {
         let inside = count();
         let closed = close();
         if count() != inside + 1 {
@@ -92,15 +96,18 @@ impl Marks {
         closed
     }
 
-    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 3], usize), close: impl FnOnce() -> bool) {
+    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 4], usize), close: impl FnOnce() -> bool) {
         let inside = count();
         close();
-        if batch.marks.follows_layers {
+        if batch.marks.follows_layers || batch.marks.ghosts.len() > from[3] {
             batch.marks.shift(from, count() - inside);
         }
     }
 
-    fn shift(&mut self, [found, cuts, fades]: [usize; 3], by: usize) {
+    fn shift(&mut self, [found, cuts, fades, ghosts]: [usize; 4], by: usize) {
+        for (span, _) in &mut self.ghosts[ghosts..] {
+            *span = span.start + by..span.end + by;
+        }
         for (.., items) in &mut self.found[found..] {
             *items += by;
         }
@@ -112,7 +119,7 @@ impl Marks {
         }
     }
 
-    pub(super) fn here(&self) -> ([usize; 3], usize) {
+    pub(super) fn here(&self) -> ([usize; 4], usize) {
         (self.count(), count())
     }
 
@@ -156,6 +163,8 @@ impl Marks {
 
 struct Kept {
     turn: u32,
+    in_layer: bool,
+    local: Option<Box<Picture>>,
     now: Picture,
     old: Option<Picture>,
 }
@@ -174,6 +183,7 @@ pub(super) struct Card {
 pub(super) struct Drawn {
     id: u64,
     bent: bool,
+    direct: bool,
     turn: u32,
     origin: [f64; 2],
     bounds: super::Frame,
@@ -219,15 +229,26 @@ pub(super) fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {
     })
 }
 
+pub(super) fn local_fade(swap: &Swap) -> bool {
+    matches!(swap.snapshot, Some((_, false)))
+        && swap.motion.is_none_or(|m| m.movement == SwapMove::Fade)
+}
+
 impl Groups {
-    fn old(&self, swap: &Swap, bent: bool) -> Option<&Picture> {
-        self.before(swap.id, swap.turn, bent)
+    pub(super) fn fits(&self, swap: &Swap, bent: bool, bounds: super::Frame) -> bool {
+        self.old(swap, bent, bounds).is_some_and(|old| old.bounds == bounds)
     }
 
-    fn before(&self, id: u64, turn: u32, bent: bool) -> Option<&Picture> {
+    fn old(&self, swap: &Swap, bent: bool, bounds: super::Frame) -> Option<&Picture> {
+        self.before(swap.id, swap.turn, bent, local_fade(swap).then_some(bounds))
+    }
+
+    fn before(&self, id: u64, turn: u32, bent: bool, bounds: Option<super::Frame>) -> Option<&Picture> {
         let kept = self.kept.get(&(id, bent))?;
         if kept.turn == turn {
             kept.old.as_ref()
+        } else if let Some(local) = kept.local.as_deref() && Some(local.bounds) == bounds {
+            Some(local)
         } else {
             Some(&kept.now)
         }
@@ -240,6 +261,7 @@ impl Groups {
     pub(super) fn commit(&mut self, frame: Option<Rc<Recorded>>, drawn: Vec<Drawn>) {
         self.kept.clear();
         for swap in drawn {
+            let in_layer = matches!(swap.now, Side::Copied(_));
             let now = match swap.now {
                 Side::Copied(record) => Picture {
                     items: 0..record.items.len(),
@@ -277,10 +299,20 @@ impl Groups {
                     }
                 }
             };
+            let key = (swap.id, swap.bent);
+            let local = if swap.direct {
+                self.kept.remove(&key)
+                    .filter(|first| first.turn == swap.turn && (first.in_layer || first.local.is_some()))
+                    .map(|first| first.local.unwrap_or_else(|| Box::new(first.now)))
+            } else {
+                None
+            };
             self.kept.insert(
-                (swap.id, swap.bent),
+                key,
                 Kept {
                     turn: swap.turn,
+                    in_layer,
+                    local,
                     now,
                     old: swap.old,
                 },
@@ -291,7 +323,7 @@ impl Groups {
     pub(super) fn texts(&self) -> impl Iterator<Item = u32> {
         self.kept
             .values()
-            .flat_map(|kept| [Some(&kept.now), kept.old.as_ref()])
+            .flat_map(|kept| [Some(&kept.now), kept.old.as_ref(), kept.local.as_deref()])
             .flatten()
             .filter_map(|picture| picture.record.items.get(picture.items.clone()))
             .flatten()
@@ -299,8 +331,34 @@ impl Groups {
     }
 }
 
+fn card_frames(batch: &Batch<'_>, from: usize, start: usize, card: &Card) -> HashMap<usize, Bounds<Pixels>> {
+    use loom_render::{clip::RoundedRect, geometry::Edges};
+    let scale = stage(|s| f64::from(s.scale));
+    let clip = RoundedRect::pixels(card.shape, scale);
+    let mut frames = HashMap::new();
+    stage(|s| {
+        for whole in batch.wholes.get(from..).unwrap_or_default() {
+            if whole.depth != 1 || whole.round != Some(clip) || whole.items.len() != 1
+                || whole.items.start < start || whole.quad.border != 0. {
+                continue;
+            }
+            let frame = whole.quad.shape.frame;
+            let area = Edges::frame(frame).device(scale, true);
+            if clip.rect.intersect(area) != area || clip.reaches(area) {
+                continue;
+            }
+            let Some(items) = s.frame.items.get(whole.items.clone()) else { continue };
+            if super::exit_groups::look(items) == Some(whole.look) {
+                let [x, y, w, h] = super::placement(frame);
+                frames.insert(whole.items.start - start, super::rect(x, y, w, h));
+            }
+        }
+    });
+    frames
+}
+
 impl Picture {
-    fn redrawn(&self, now: &Rc<Recorded>, parts: &[Part], origin: [f64; 2], alpha: f64, turn: impl Fn([f64; 2]) -> [f64; 2]) -> Result<Self, Error> {
+    fn redrawn(&self, now: &Rc<Recorded>, frames: &HashMap<usize, Bounds<Pixels>>, parts: &[Part], origin: [f64; 2], alpha: f64, turn: impl Fn([f64; 2]) -> [f64; 2]) -> Result<Self, Error> {
         let old = self.parts.as_deref().ok_or(Error::Effect)?;
         let scale = stage(|s| s.scale);
         let strength = alpha.max(self.alpha);
@@ -308,30 +366,40 @@ impl Picture {
         let mut record = Recorded::default();
         let mut add = |from: &Recorded, items: Range<usize>, base: usize, hidden: &[Part], by: [f64; 2], share: f64| {
             let by = Point { x: px(by[0] as f32), y: px(by[1] as f32) };
+            let mut skipped = Vec::new();
             for at in items {
                 if hidden.iter().any(|part| part.guarded && part.items.contains(&at)) {
+                    skipped.push(at);
                     continue;
                 }
                 let item = from.items.get(base + at).ok_or(Error::Index)?;
                 let mut shape = copy_shape(&item.shape, from, &mut record, 0, by, scale)?;
+                if std::ptr::eq(from, now.as_ref())
+                    && let Shape::Quad(bounds, ..) = &mut shape
+                    && let Some(original) = frames.get(&at)
+                {
+                    *bounds = *original + by;
+                }
                 if share != 1. {
                     adjust_opacity(&mut shape, &mut record.stops, share);
                 }
+                fit_sheet(&mut shape, at, &skipped);
                 record.items.push(Item { clip: item.clip + by, shape, curve: item.curve });
             }
             Ok::<_, Error>(())
         };
-        let first = parts.iter().map(|part| part.items.start).min().unwrap_or(now.items.len());
-        let last = parts.iter().map(|part| part.items.end).max().unwrap_or(now.items.len());
-        add(now, 0..first, 0, &[], [0.; 2], share)?;
+        let end = self.items.len();
+        let first = old.iter().map(|part| part.items.start).min().unwrap_or(end);
+        let last = old.iter().map(|part| part.items.end).max().unwrap_or(end);
+        let moved = [0, 1].map(|axis| origin[axis] - self.origin[axis]);
+        add(&self.record, 0..first, self.items.start, &[], moved, strength / self.alpha)?;
         let mut drawn = Vec::new();
         for part in old.iter().filter(|part| !part.guarded) {
             let shift = |shown: [f64; 2]| turn([part.place[0] - shown[0], part.place[1] - shown[1]]);
             let mut live = parts.iter().filter(|next| next.id == part.id && !next.guarded).peekable();
             if live.peek().is_none() {
                 let by = shift(part.shown);
-                let moved = [0, 1].map(|axis| origin[axis] - self.origin[axis] + by[axis]);
-                add(&self.record, part.items.clone(), self.items.start, old, moved, strength / self.alpha)?;
+                add(&self.record, part.items.clone(), self.items.start, old, [moved[0] + by[0], moved[1] + by[1]], strength / self.alpha)?;
             } else if !drawn.contains(&part.id) {
                 drawn.push(part.id);
                 for next in live {
@@ -339,7 +407,7 @@ impl Picture {
                 }
             }
         }
-        add(now, last..now.items.len(), 0, &[], [0.; 2], share)?;
+        add(&self.record, last..end, self.items.start, &[], moved, strength / self.alpha)?;
         Ok(Self {
             items: 0..record.items.len(),
             record: Rc::new(record),
@@ -459,9 +527,11 @@ impl Picture {
             let Some(outer) = s.visible_clip(None) else {
                 return true;
             };
-            for item in items {
+            let mut skipped = Vec::new();
+            for (at, item) in items.iter().enumerate() {
                 let clip = (item.clip + by).intersect(&outer);
                 if clip.is_empty() {
+                    skipped.push(at);
                     continue;
                 }
                 let shape = match &item.shape {
@@ -472,6 +542,7 @@ impl Picture {
                 if share != 1. && !adjust_opacity(&mut shape, &mut s.frame.stops, share) && share < 1. {
                     return false;
                 }
+                fit_sheet(&mut shape, at, &skipped);
                 s.frame.items.push(Item { clip, shape, curve: item.curve });
             }
             true
@@ -554,7 +625,7 @@ impl ShownText<'_> {
 
     pub(super) fn former(&self, batch: &Batch<'_>) -> Option<FormerText> {
         let id = self.layout.identity(self.element).0;
-        batch.former?.before(id, self.turn(), batch.bending.is_some()).cloned().map(FormerText)
+        batch.former?.before(id, self.turn(), batch.bending.is_some(), None).cloned().map(FormerText)
     }
 
     pub(super) fn keep<'a>(
@@ -596,6 +667,7 @@ impl ShownText<'_> {
         batch.swapped.push(Drawn {
             id: self.layout.identity(self.element).0,
             bent: batch.bending.is_some(),
+            direct: false,
             turn: self.turn(),
             origin: self.origin(),
             bounds: super::Frame::default(),
@@ -667,9 +739,22 @@ pub(super) fn draw<'a>(
     card: Option<Card>,
     mut body: impl FnMut(&mut Batch<'_>, [f64; 2], f64, f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    if batch.turned_swap
+        && local_fade(swap) && swap.motion.is_some_and(|m| m.progress <= 0.)
+        && let Some(held) = batch.former.and_then(|groups| groups.kept.get(&(swap.id, batch.bending.is_some())))
+        && (held.local.is_some() || held.in_layer)
+        && let Some(local) = batch.swapped.iter().rev().find(|side| {
+            side.id == swap.id && side.turn == swap.turn && side.bent == batch.bending.is_some()
+        })
+        && let Some(mut frozen) = local.old.clone().filter(|side| side.frozen.is_some() && side.bounds == local.bounds)
+    {
+        frozen.bounds = bounds;
+        frozen.origin = origin;
+        return frozen.show(batch, origin, [0.; 2], alpha);
+    }
     let old = swap
         .motion
-        .and_then(|_| batch.former.and_then(|groups| groups.old(swap, batch.bending.is_some())).cloned());
+        .and_then(|_| batch.former.and_then(|groups| groups.old(swap, batch.bending.is_some(), bounds)).cloned());
     let start = count();
     let marked = batch.marks.found.len();
     let keep = |now: Side,
@@ -680,6 +765,7 @@ pub(super) fn draw<'a>(
         batch.swapped.push(Drawn {
             id: swap.id,
             bent: batch.bending.is_some(),
+            direct: batch.turned_swap && swap.motion.is_none() && local_fade(swap),
             turn: swap.turn,
             origin,
             bounds,
@@ -745,13 +831,23 @@ pub(super) fn draw<'a>(
         return Ok(());
     };
     let inner = batch.swapped.len();
-    let _unbound = run_body(batch)?;
+    let is_new = batch.former.is_some_and(|groups| groups.is_new(swap, batch.bending.is_some()));
+    let capture = card.as_ref().filter(|_| is_new && old.live && swap.snapshot.is_some());
+    let held = batch.wholes.len();
+    let keeping = batch.keeps_wholes;
+    batch.keeps_wholes |= capture.is_some();
+    let outcome = run_body(batch);
+    batch.keeps_wholes = keeping;
+    let frames = capture.map(|card| card_frames(batch, held, start, card)).unwrap_or_default();
+    if !keeping {
+        batch.wholes.truncate(held);
+    }
+    let _unbound = outcome?;
     let Some(now) = copied(start.min(count())..count()) else {
         return Ok(());
     };
     let parts = batch.marks.parts(marked, start, pieces);
     let settled = batch.marks.count();
-    let is_new = batch.former.is_some_and(|groups| groups.is_new(swap, batch.bending.is_some()));
     #[cfg(feature = "capture")]
     if is_new && swap.snapshot.is_some() && !old.unbound.is_empty() {
         batch.swapped_media.extend(old.unbound.iter().cloned());
@@ -759,7 +855,7 @@ pub(super) fn draw<'a>(
     let progress = motion.progress;
     let result = (|| {
         rewind(start);
-        if is_new && old.live && let Some(parts) = &parts && let Ok(live) = old.redrawn(&now, parts, origin, alpha, &turn) {
+        if is_new && old.live && let Some(parts) = &parts && let Ok(live) = old.redrawn(&now, &frames, parts, origin, alpha, &turn) {
             old = live;
         }
         if (card.is_none() || progress <= 0.) && swap.snapshot.is_some() {
@@ -961,7 +1057,7 @@ mod tests {
         };
         let now = record(&[50., 60.]);
         let parts = [part(1, 0..1, false, 11., 9.), part(3, 1..2, false, 60., 60.)];
-        let live = old.redrawn(&now, &parts, [105., 0.], 1., |by| by).unwrap();
+        let live = old.redrawn(&now, &HashMap::new(), &parts, [105., 0.], 1., |by| by).unwrap();
         let shown: Vec<f32> = live.record.items.iter().map(|item| {
             let Shape::Quad(bounds, ..) = item.shape else { panic!() };
             assert_eq!(bounds, item.clip);
@@ -969,7 +1065,7 @@ mod tests {
         }).collect();
         assert_eq!(shown, [51., 117.]);
         assert_eq!((live.items, live.origin, live.live), (0..2, [105., 0.], false));
-        assert!(Picture { parts: None, ..old }.redrawn(&now, &parts, [105., 0.], 1., |by| by).is_err());
+        assert!(Picture { parts: None, ..old }.redrawn(&now, &HashMap::new(), &parts, [105., 0.], 1., |by| by).is_err());
     }
 
     #[test]
@@ -1099,6 +1195,65 @@ mod tests {
     }
 
     #[test]
+    fn a_mirrored_parent_keeps_the_local_swap_and_places_its_first_frame() {
+        use super::super::super as host;
+        let _guard = super::super::media::tests::exclusive();
+        let mut groups = Groups::default();
+        let local = super::super::Frame { x: 7., y: 5., width: 40., height: 30. };
+        let screen = super::super::Frame { x: 24., y: 19., ..local };
+        let mut swap = Swap {
+            id: 7, turn: 1, range: Default::default(), base: [0.; 2],
+            shell: Shell { frame: local, radii: [0.; 4], smooth: false },
+            size: [40., 30.], motion: None, snapshot: Some((local, false)), live: true,
+        };
+        swap.range.count = 1;
+        for first_frame in [false, true] {
+            if first_frame {
+                swap.turn += 1;
+                swap.motion = Some(loom_render::drawing::SwapMotion { movement: SwapMove::Fade, progress: 0. });
+            }
+            host::begin(host::rect(0., 0., 88., 68.), 1.);
+            let mut batch = Batch::new(Default::default(), true);
+            batch.former = Some(&groups);
+            let paint = |batch: &mut Batch<'_>, origin, bounds: super::super::Frame| {
+                draw(batch, &swap, std::iter::empty(), origin, bounds, 1., |v| v, None, |_, _, _, _| {
+                    let color = if first_frame { 0x0000ffff } else { 0xff0000ff };
+                    if bounds.x == screen.x {
+                        host::loom_path_begin();
+                        host::loom_path_move(64., 19.);
+                        host::loom_path_line(24., 19.);
+                        host::loom_path_line(24., 49.);
+                        host::loom_path_line(64., 49.);
+                        host::loom_path_close();
+                        host::loom_path_fill(color, false);
+                    } else {
+                        host::loom_quad(7., 5., 40., 30., 0., 0., 0., 0., color, 0., 0);
+                    }
+                    Ok(())
+                }).unwrap();
+            };
+            assert!(soft::loom_turn_begin());
+            paint(&mut batch, [0.; 2], local);
+            assert!(!soft::loom_turn_end(-1., 0., 0., 1., 71., 14., 1.));
+            batch.turned_swap = true;
+            paint(&mut batch, [71., 14.], screen);
+            let drawn = host::end();
+            if first_frame {
+                let [item] = drawn.items() else { panic!("expected the old child") };
+                match &item.shape {
+                    Shape::Quad(area, _, Fill::Solid(color), ..) => {
+                        assert_eq!(*area, host::rect(24., 19., 40., 30.));
+                        assert_eq!(*color, gpui::red());
+                    }
+                    Shape::Path(_, Fill::Solid(color)) => assert_eq!(*color, gpui::red()),
+                    _ => panic!("expected the old child"),
+                }
+            }
+            groups.commit(drawn.frame.clone(), batch.swapped);
+        }
+    }
+
+    #[test]
     fn a_fade_keeps_the_old_path_away_from_the_origin() {
         use super::super::super as host;
         let _guard = super::super::media::tests::exclusive();
@@ -1192,6 +1347,7 @@ mod tests {
         let style = loom_render::drawing::GlassStyle {
             lens: true, baked: false, dark: false, follows_system: true, radius: Some(16.), tint: None,
             strength: 0.3, border: true, shadow: true, force_blur: false, custom_tint: false, clip: false, clear: false,
+            outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
         };
         let bounds = super::super::Frame { x: 40., y: 20., width: 80., height: 60. };
         let viewport = super::super::Frame { x: 0., y: 0., width: 256., height: 128. };

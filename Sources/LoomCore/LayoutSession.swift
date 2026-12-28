@@ -3,7 +3,7 @@ import LoomGeometry
 
 public final class LoomLayoutSession {
     public let runtime: LoomRuntime
-    public let engine: LayoutEngine
+    public let engine: LoomHostLayout
     public var keptElements: [Element] = []
     let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
@@ -12,7 +12,9 @@ public final class LoomLayoutSession {
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
     public var onCarriedRows: ((_ scroll: Element, _ distance: CGPoint) -> Void)?
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
-    public var structuralAnimation: Double
+    public var structuralAnimation: Double {
+        didSet { _ = runtime.pageSession?.handle?.observe([.string("structuralAnimation"), .double(structuralAnimation)]) }
+    }
     private var asked: LoomCurve?
     public private(set) var askedMotion: (duration: Double, curve: LoomCurve?) = (0, nil)
     public var nextCurve: LoomCurve?
@@ -20,15 +22,13 @@ public final class LoomLayoutSession {
     public var willMoveRows: (([Element]) -> Void)?
     private var listMoves = LoomNotedListMoves()
     public weak var freeScroll: Element?
-    public var followsLists = false
-    public var listsChanged = false
+    public var followsLists = false, listsChanged = false
     private let visibleRowsOnly: Bool
     private var margins: LoomRowMargins
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var fonts = LoomTextShapers.revision
-    private var hiddenPins: [LoomScrollPin] = []
-    private var unpinned: Set<ObjectIdentifier> = []
+    private var hiddenPins: [LoomScrollPin] = [], unpinned: Set<ObjectIdentifier> = []
     public private(set) var awaitsRows = false
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
@@ -41,19 +41,20 @@ public final class LoomLayoutSession {
         headers = LoomHeaderPins(document)
         runtime = LoomRuntime(document: document, environment: environment, initialState: state,
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
-                              spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
-        engine = LayoutEngine(measurer: measurer)
+                              spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes, projectsElements: !LoomSwiftTrial.rustOnly,
+                              openSession: { LoomRustSession($0, text: measurer, drawsPins: true) })
+        engine = LoomHostLayout(measurer: measurer)
         engine.fractionalFrames = document.usesFractionalFrames
     }
 
     public func holdsRowContent(_ element: Element) -> Bool {
         guard hostRules.rigidRows, element.style.animation <= 0 else { return false }
-        var isDeeper = false, isHeld = false
+        var isDeeper = false
         for ancestor in sequence(first: element, next: \.parent).dropFirst() {
-            if ancestor.isLazy { isHeld = isHeld || isDeeper }
+            if ancestor.isLazy, isDeeper { return true }
             if !ancestor.kind.isTransparent { isDeeper = true }
         }
-        return isHeld
+        return false
     }
 
     public func holdsRowMotion(_ element: Element) -> Bool {
@@ -64,23 +65,23 @@ public final class LoomLayoutSession {
     public static var standardLazyMargin: CGFloat { LoomRowMargins.standard }
 
     private var holdsRowMotionForUpdate = false
-    public var lazyMargin: CGFloat? {
-        get { margins.list }
-        set { margins.list = newValue }
-    }
+    public var lazyMargin: CGFloat? { get { margins.list } set { margins.list = newValue } }
 
-    public func runAppearanceHandlers() -> Bool {
-        appearances?.update(runtime, switches: engine.alternativeSwitchCount) ?? false
-    }
+    public func runAppearanceHandlers() -> Bool { appearances?.update(runtime, switches: engine.alternativeSwitchCount) ?? false }
 
     public func size(maxWidth: CGFloat) -> CGSize {
         prepareLayout()
         asked = nextCurve
         _ = update()
+        #if LOOM_NO_SWIFT_ENGINE
+        return engine.measurePage(runtime, CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
+        #else
         while visibleRowsOnly, realizeFirstRows() { _ = update() }
         return engine.rootSize(runtime.root, in: CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
+        #endif
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     private func realizeFirstRows() -> Bool {
         var changed = false
         for rows in runtime.lazyForEaches where rows.rowCount > 0 && rows.estimatedRowHeight == 0 && rows.realizedSpan == nil && !rows.isConcealed {
@@ -89,6 +90,8 @@ public final class LoomLayoutSession {
         }
         return changed
     }
+
+    #endif
 
     private func prepareLayout() {
         if let layoutScale, layoutScale != engine.scale {
@@ -136,17 +139,22 @@ public final class LoomLayoutSession {
     }
 
     public func layout(in viewport: CGSize) -> Element {
-        let shown = capturePins(in: viewport)
+        #if !LOOM_NO_SWIFT_ENGINE
+        let shown = capturePins(in: viewport), movesRows = nextCurve != nil
+        #endif
         prepareLayout()
-        let movesRows = nextCurve != nil
         (asked, nextCurve) = (nextCurve, nil)
         listMoves = LoomNotedListMoves()
         let result = update(followsLists: followsLists)
         askedMotion = (result.animation, result.animationCurve)
         lastUpdate = LoomHostClock.now
-        let kept: Set<ObjectIdentifier> = freeScroll.map { [ObjectIdentifier($0)] } ?? []
+        let free = freeScroll
         freeScroll = nil
-        let pins = takePins(shown)
+        #if LOOM_NO_SWIFT_ENGINE
+        if result.changesChildren { rowGeneration &+= 1 }
+        _ = engine.placePage(runtime, in: viewport)
+        #else
+        let kept: Set<ObjectIdentifier> = free.map { [ObjectIdentifier($0)] } ?? [], pins = takePins(shown)
         if result.needsLayout, asked != nil || structuralAnimation > 0 { (engine.leftPlaces, engine.rowsResized) = ([], false) }
         engine.layout(runtime.root, in: viewport)
         let rowsChanged = engine.rowsResized || result.changesChildren
@@ -159,15 +167,13 @@ public final class LoomLayoutSession {
             for rows in runtime.lazyForEaches { rows.renderedRange = rows.isConcealed ? 0..<0 : RowWindow(rows, in: viewport)?.shownRows ?? 0..<0 }
         }
         if !announce(result, rowsChanged: rowsChanged, since: pins, movesRows: movesRows) {
-            for anchor in anchors { carry(anchor.scroll, by: anchor.scroll.kind == .hscroll ? CGPoint(x: anchor.shift, y: 0) : CGPoint(x: 0, y: anchor.shift)) }
+            for anchor in anchors where anchor.shift != 0 { onCarriedRows?(anchor.scroll, anchor.scroll.kind == .hscroll ? CGPoint(x: anchor.shift, y: 0) : CGPoint(x: 0, y: anchor.shift)) }
         }
+        #endif
         return runtime.root
     }
 
-    private func carry(_ scroll: Element, by distance: CGPoint) {
-        if distance != .zero { onCarriedRows?(scroll, distance) }
-    }
-
+    #if !LOOM_NO_SWIFT_ENGINE
     private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [LoomScrollPin], movesRows: Bool) -> Bool {
         var places = engine.leftPlaces ?? []
         let offsets = engine.leftOffsets
@@ -181,11 +187,11 @@ public final class LoomLayoutSession {
         guard change.duration > 0 else { return false }
         holdsRowMotionForUpdate = hostRules.suppressesRowMotion && !movesRows
         leaveOut(fades, of: &places)
-        let scrolls = scrolls(leaving: offsets, since: before)
-        for scroll in scrolls { carry(scroll.element, by: scroll.carried) }
-        onAnimatedUpdate?(LoomAnimatedUpdate(curve: LoomUpdateChange.curve(asked, duration: change.duration), onlyMoves: asked == nil, places: places,
+        let scrolls = scrolls(leaving: offsets, since: before), curve = LoomUpdateChange.curve(asked, duration: change.duration)
+        for scroll in scrolls where scroll.carried != .zero { onCarriedRows?(scroll.element, scroll.carried) }
+        onAnimatedUpdate?(LoomAnimatedUpdate(curve: curve, onlyMoves: asked == nil, places: places,
                                              scrolls: scrolls, fades: fades, lifted: lifted))
-        moveCurve = LoomUpdateChange.curve(asked, duration: change.duration)
+        moveCurve = curve
         return true
     }
 
@@ -194,20 +200,20 @@ public final class LoomLayoutSession {
             let faded = Set(fades.flatMap { $0.leaving.map(\.element) + $0.coming }.map(ObjectIdentifier.init))
             places.removeAll { place in sequence(first: place.element, next: \.parent).contains { faded.contains(ObjectIdentifier($0)) } }
         }
-        if hostRules.rigidRows { places.removeAll { holdsRowContent($0.element) } }
-        places.removeAll { holdsRowMotion($0.element) }
+        places.removeAll { holdsRowContent($0.element) || holdsRowMotion($0.element) }
     }
 
     private func scrolls(leaving offsets: [(element: Element, offset: CGPoint)], since before: [LoomScrollPin]) -> [(element: Element, carried: CGPoint, slid: CGPoint)] {
         var known = Set<ObjectIdentifier>()
         return offsets.compactMap { scroll, old in
-            let current = scroll.scrollPosition
-            let by = scroll.kind == .hscroll ? CGPoint(x: current - old.x, y: -old.y) : CGPoint(x: -old.x, y: current - old.y)
+            let by = scroll.kind == .hscroll ? CGPoint(x: scroll.scrollPosition - old.x, y: -old.y) : CGPoint(x: -old.x, y: scroll.scrollPosition - old.y)
             guard known.insert(ObjectIdentifier(scroll)).inserted, by != .zero else { return nil }
             let held = scroll.kind == .hscroll ? by.y : before.first { $0.scroll === scroll }?.drift ?? (scroll.sticksToBottom ? 0 : by.y), slid = by.y - held
             return (scroll, CGPoint(x: by.x, y: held), CGPoint(x: 0, y: abs(slid) < 0.01 ? 0 : slid))
         }
     }
+
+    #endif
 
     public func realizeAllRows(containing kinds: Set<NodeKind>) {
         var visited = Set<ObjectIdentifier>()
@@ -261,6 +267,9 @@ public final class LoomLayoutSession {
         for rows in runtime.lazyForEaches where rows.lazyState.openedAhead != nil && rows.realizedSpan != nil { rows.lazyState.openedAhead = .infinity }
     }
 
+    #if LOOM_NO_SWIFT_ENGINE
+    public func awaitsRows(in scroll: Element, _ viewport: CGSize) -> Bool { awaitsRows }
+    #else
     public func awaitsRows(in scroll: Element, _ viewport: CGSize) -> Bool {
         awaitsRows && runtime.lazyForEaches.contains { $0.lazyState.openedAhead != nil && RowWindow($0, in: viewport)?.scroll === scroll }
     }
@@ -373,7 +382,8 @@ public final class LoomLayoutSession {
             guard let window = RowWindow(rows, in: viewport), let span = rows.realizedSpan else { continue }
             let (keep, slack) = keptViewports(of: rows)
             func bounds(_ viewports: CGFloat) -> (first: Int, end: Int) {
-                let first = firstKeptRow(in: window, from: window.top - window.length * viewports)
+                let top = window.top - window.length * viewports
+                let first = hostRules.rowKeep != nil ? window.rows.row(before: top) : window.firstBuiltRow(from: top)
                 return (first, max(first, rows.rowOffsets.prefixEnd { $0 <= window.top + window.length * (1 + viewports) }))
             }
             let loose = bounds(keep + slack)
@@ -386,10 +396,6 @@ public final class LoomLayoutSession {
             }
         }
         return changed
-    }
-
-    private func firstKeptRow(in window: RowWindow, from position: CGFloat) -> Int {
-        hostRules.rowKeep != nil ? window.rows.row(before: position) : window.firstBuiltRow(from: position)
     }
 
     private func keptViewports(of rows: Element) -> (keep: CGFloat, slack: CGFloat) {
@@ -421,6 +427,7 @@ public final class LoomLayoutSession {
         hiddenPins = pins.filter(isHidden)
         return pins.filter { !isHidden($0) }.map { $0.at($0.scroll.scrollPosition) }
     }
+    #endif
 }
 
 private extension Element {

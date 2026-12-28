@@ -41,7 +41,11 @@ impl Painter<'_> {
         let Some(limit) = at.checked_add(range.count as usize).filter(|&last| last <= self.scene.commands.len()) else {
             return;
         };
-        if spacing <= 0. {
+        let blurs = || {
+            let from = self.scene.glass.partition_point(|(r, _)| (r.start as usize) < at);
+            self.scene.glass[from..].iter().take_while(|(r, _)| (r.start as usize) < limit).any(|(_, s)| s.outline_blur.is_some())
+        };
+        if spacing < 0. || (spacing == 0. && !blurs()) {
             return;
         }
         let Some(zoom) = self.lens_zoom(batch, canvas) else { return };
@@ -50,7 +54,7 @@ impl Painter<'_> {
         let full = |t: Affine| if zoom == 1. { t } else { t.then(scaled(zoom)) };
         let mut count = 0usize;
         let mut panels = std::array::from_fn::<_, 16, _>(|_| Panel { frame: Frame::default(), radius: 0., path: None });
-        let mut boxes = [glass::LensBox { frame: [0; 4], radius: 0 }; 16];
+        let mut boxes = [glass::LensBox { frame: [0; 4], radius: 0, stretch: [0; 2] }; 16];
         let mut paths = [None; 16];
         let mut members = Vec::new();
         let (mut transforms, mut blocked, mut common, mut nested, mut cursor) = (Vec::<(usize, Affine)>::new(), HashSet::new(), None, index + 1, at);
@@ -144,12 +148,13 @@ impl Painter<'_> {
             boxes[count] = glass::LensBox {
                 frame: [panel.frame.x, panel.frame.y, panel.frame.width, panel.frame.height].map(f64::to_bits),
                 radius: panel.radius.to_bits(),
+                stretch: [0; 2],
             };
             paths[count] = panel.path;
             panels[count] = panel;
             members.push((cursor..last, t, style));
             count += 1;
-            common.get_or_insert(style);
+            common = Some(common.map_or(style, |first: GlassStyle| first.shared(style)));
             cursor = last;
         }
         let Some(style) = common else { return };
@@ -165,10 +170,12 @@ impl Painter<'_> {
                 zoom: lens.zoom.to_bits(),
                 alpha: lens.alpha.to_bits(),
                 spacing: None,
+                optics: lens.style.optics(),
             };
             let single = [glass::LensBox {
                 frame: [lens.frame.x, lens.frame.y, lens.frame.width, lens.frame.height].map(f64::to_bits),
                 radius: lens.radius.to_bits(),
+                stretch: lens.stretch.map(f64::to_bits),
             }];
             glass::resolve_lens(head, &single, &[lens.path.as_deref()], || lens.program(1.))
         } else {
@@ -184,6 +191,7 @@ impl Painter<'_> {
                 zoom: zoom.to_bits(),
                 alpha: canvas.alpha.to_bits(),
                 spacing: Some(spacing.to_bits()),
+                optics: style.optics(),
             };
             glass::resolve_lens(head, &boxes[..count], &paths[..count], || {
                 group_program(style, tint, &panels[..count], spacing, viewport, scale, zoom, active, canvas.alpha)
@@ -203,7 +211,7 @@ impl Painter<'_> {
                 let panes = lenses.iter().zip(&panels).map(|((range, lens), panel)| Pane {
                     commands: (*range).clone(), frame: panel.frame, radius: panel.radius, path: lens.path.clone(),
                 });
-                Rc::new(Union { start: at, spacing, panes: panes.collect() })
+                Rc::new(Union { start: at, spacing, style, panes: panes.collect() })
             });
             if union.is_some() {
                 let zoom = if count == 1 { lenses[0].1.zoom } else { zoom };
@@ -322,6 +330,39 @@ mod tests {
             });
             Some(())
         }).unwrap();
+    }
+
+    #[test]
+    fn a_changed_glass_option_builds_a_new_program_and_an_outline_blur_merges_a_group_without_spacing() {
+        let _guard = crate::desktop::media::tests::exclusive();
+        crate::desktop::glass::reset();
+        let plain = plain_glass(Some(32.));
+        let effects = |left, spacing| {
+            let (layout, mut scene) = two_panel(left, plain);
+            scene.glass_groups[0].1 = spacing;
+            draw_scene(&layout, &scene, Affine::IDENTITY, |_, drawn| {
+                drawn.items().iter().filter_map(|item| match &item.shape {
+                    host::Shape::Glass(glass) => Some(std::rc::Rc::clone(&glass.effect)),
+                    _ => None,
+                }).collect::<Vec<_>>()
+            })
+        };
+        let first = effects(plain, 24.);
+        assert!(std::rc::Rc::ptr_eq(&first[0], &effects(plain, 24.)[0]));
+        for (before, changed) in [
+            GlassStyle { elevation: Some(1.), ..plain },
+            GlassStyle { flatten: Some(0.5), ..plain },
+            GlassStyle { flatten: Some(1.), ..plain },
+            GlassStyle { clarity: Some(0.5), ..plain },
+        ].into_iter().enumerate() {
+            effects(changed, 24.);
+            assert_eq!(crate::desktop::glass::cached_lens_totals().1, before + 2, "{:?}", changed.optics());
+        }
+        assert!(!std::rc::Rc::ptr_eq(&first[0], &effects(GlassStyle { flatten: Some(1.), ..plain }, 24.)[0]));
+        assert_eq!(effects(plain, 0.).len(), 2);
+        let merged = effects(GlassStyle { outline_blur: Some(0.), ..plain }, 0.);
+        assert_eq!(merged.len(), 1);
+        crate::desktop::glass::reset();
     }
 
     #[test]

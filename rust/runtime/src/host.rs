@@ -269,6 +269,7 @@ pub(crate) type GameLink = std::sync::Arc<std::sync::Mutex<crate::display::GameQ
 type SceneLink = std::sync::Weak<dyn SceneHost>;
 
 pub(crate) struct Hosts<'a> {
+    pub(super) element_limit: usize,
     pub(super) leased_lists: Vec<u32>,
     pub(crate) game_queries: Option<GameLink>,
     scene: std::sync::OnceLock<std::sync::Mutex<SceneLink>>,
@@ -333,6 +334,7 @@ impl<'a> Hosts<'a> {
             functions.push(start..overloads.len());
         }
         Ok(Self {
+            element_limit: crate::environment::Environment::MAX_ELEMENTS,
             leased_lists: Vec::new(),
             functions,
             overloads,
@@ -491,6 +493,7 @@ impl<'a> Hosts<'a> {
 
 #[derive(Clone, Debug)]
 pub enum Effect {
+    Timer { id: u64, schedule: Option<(u8, f64)> },
     Await {
         request: u64,
         branch: u8,
@@ -510,6 +513,8 @@ pub enum Effect {
         #[cfg(feature = "probe")]
         clock_order: u64,
     },
+    ActionStopped(&'static str),
+    Handled { name: StringId, args: Vec<Value> },
     Emit {
         name: StringId,
         args: Vec<Value>,
@@ -596,6 +601,7 @@ impl Effect {
                 #[cfg(feature = "probe")]
                 clock_order,
             },
+            Self::Timer { id, schedule } => Self::Timer { id, schedule },
             Self::CancelAwait { request, branch } => Self::CancelAwait { request, branch },
             Self::Action {
                 function,
@@ -608,6 +614,8 @@ impl Effect {
                 #[cfg(feature = "probe")]
                 clock_order,
             },
+            Self::ActionStopped(limit) => Self::ActionStopped(limit),
+            Self::Handled { name, ref args } => Self::Handled { name, args: copy(args)? },
             Self::Emit { name, ref args } => Self::Emit {
                 name,
                 args: copy(args)?,

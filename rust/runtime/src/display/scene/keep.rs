@@ -92,6 +92,7 @@ pub(super) struct Mark {
     pub glass_groups: usize,
     pub glass: usize,
     pub tabs: usize,
+    pub raised_switches: usize,
     pub pixels: usize,
     pub patterns: usize,
     pub arts: usize,
@@ -102,6 +103,8 @@ pub(super) struct Mark {
     pub hscrolls: usize,
     pub turn_origins: usize,
     pub loops: usize,
+    pub fins: usize,
+    pub arcs: usize,
     pub entering_media: usize,
     pub unseen: usize,
     pub moving_masks: usize,
@@ -176,6 +179,7 @@ impl Scene {
             glass_groups: self.glass_groups.len(),
             glass: self.glass.len(),
             tabs: self.tabs.len(),
+            raised_switches: self.raised_switches.len(),
             pixels: self.pixels.len(),
             patterns: self.patterns.len(),
             arts: self.arts.len(),
@@ -186,6 +190,8 @@ impl Scene {
             hscrolls: self.hscrolls.len(),
             turn_origins: self.turn_origins.len(),
             loops: self.loops.len(),
+            fins: self.fins.len(),
+            arcs: self.arcs.len(),
             entering_media: self.entering_media.len(),
             unseen: self.exits.unseen.len(),
             moving_masks: self.moving_masks.len(),
@@ -229,11 +235,14 @@ impl Scene {
             return None;
         }
         let clean = self.wake == mark.wake
+            && self.fins.len() == mark.fins
+            && self.arcs.len() == mark.arcs
             && self.filters.len() == mark.filters
             && self.matrices.len() == mark.matrices
             && self.glass_groups.len() == mark.glass_groups
             && self.glass.len() == mark.glass
             && self.tabs.len() == mark.tabs
+            && self.raised_switches.len() == mark.raised_switches
             && self.pixels.len() == mark.pixels
             && self.patterns.len() == mark.patterns
             && self.arts.len() == mark.arts
@@ -297,10 +306,13 @@ impl Scene {
     /// Takes back the commands from `at` on, with every record that reaches into them.
     pub(super) fn cut_commands(&mut self, at: u32) {
         self.commands.truncate(at as usize);
+        while self.raised_switches.pop_if(|switch| switch.command + 1 >= at).is_some() {}
         self.pure = 0..0;
         while self.seen.pop_if(|seen| seen.cmd_end > at).is_some() {}
         while self.exits.unseen.pop_if(|start| *start >= at as usize).is_some() {}
         while self.loops.pop_if(|known| known.0 >= at as usize).is_some() {}
+        while self.fins.pop_if(|fins| fins.first + super::super::spinner::Fins::COUNT > at).is_some() {}
+        while self.arcs.pop_if(|known| known.0 >= at as usize).is_some() {}
         while self.kept_ranges.pop_if(|kept| kept.first + kept.count > at).is_some() {}
     }
 
