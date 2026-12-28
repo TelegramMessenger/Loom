@@ -1762,7 +1762,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if button == 0 { hostedPointer([[.int(0), .double(Double(p.x)), .double(Double(p.y)), .int(clicks)]], at: p, modifiers: modifiers) }
         wakeHostedPage()
         #if os(Linux) || os(Windows)
-        if button == 0, pressRustField(p, clicks: clicks) { return }
+        if button == 0, pressRustField(p, clicks: clicks, modifiers: modifiers) { return }
         #endif
         cancelTextDrag()
         if button == 0 { pressedLink = nil }
