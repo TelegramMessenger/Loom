@@ -318,7 +318,8 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
                     return Ok(false);
                 }
                 if !matches!(role, ToldRole::Button | ToldRole::Slider) && trim(&text).is_empty() {
-                    let name = self.session.values().text(self.value(instance, key::ROLE)?)?;
+                    let explicit = self.value(instance, key::ROLE)?;
+                    let name = self.session.values().text(explicit)?;
                     if Role::named(&name).is_none() {
                         return Ok(true);
                     }
