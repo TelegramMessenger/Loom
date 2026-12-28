@@ -54,6 +54,7 @@ final class InterfaceScaleModelTests: XCTestCase {
         for (density, pixels) in [(1, 1), (1.1, 1), (1.25, 1), (1.5, 1), (1.75, 2), (2, 2), (2.25, 2)] as [(CGFloat, CGFloat)] {
             let scale = LoomInterfaceScale(factor: 1, density: density), slot = CGSize(width: 1, height: 1)
             XCTAssertEqual(scale.divider(CGRect(x: 21, y: 4, width: 300, height: 0), slot: slot, vertical: false).height, 0)
+            XCTAssertEqual(scale.divider(CGRect(x: 21, y: 4, width: 300, height: 0), slot: CGSize(width: 0.4, height: 0.4), vertical: false).height, 1 / density)
             for step in 0..<400 {
                 let frame = CGRect(x: 21, y: CGFloat(step) / 4, width: 300, height: 1), ink = scale.divider(frame, slot: slot, vertical: false)
                 XCTAssertEqual(ink.height * density, pixels, accuracy: 1e-9)

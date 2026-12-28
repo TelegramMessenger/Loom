@@ -25,13 +25,9 @@ public struct LoomInterfaceScale: Equatable {
     }
 
     public func divider(_ frame: CGRect, slot: CGSize, vertical: Bool) -> CGRect {
-        func ink(_ length: CGFloat, slot: CGFloat) -> CGFloat {
-            guard length > 0 else { return length }
-            return slot > 0 && slot <= 1 / backing ? pixel : max(1, (length * density - 0.501).rounded(.up)) / density
-        }
-        return vertical
-            ? CGRect(x: frame.minX, y: frame.minY, width: ink(frame.width, slot: slot.width), height: frame.height)
-            : CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: ink(frame.height, slot: slot.height))
+        let (length, asked) = vertical ? (frame.width, slot.width) : (frame.height, slot.height)
+        let ink = asked > 0 && (asked * density < 1 || length > 0 && asked <= 1 / backing) ? pixel : length > 0 ? max(1, (length * density - 0.501).rounded(.up)) / density : length
+        return CGRect(x: frame.minX, y: frame.minY, width: vertical ? ink : frame.width, height: vertical ? frame.height : ink)
     }
 
     public func viewport(_ size: CGSize) -> CGSize {
