@@ -67,16 +67,14 @@ public extension LoomView {
     func isGliding(_ element: Element) -> Bool { surface.isGliding(element) }
     func isScrollTouched(_ element: Element) -> Bool { window != nil && surface.isScrollTouched(element) }
 
-    func scroll(_ element: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
+    func scroll(_ element: Element, toOffset y: CGFloat, position: LoomScrollPosition? = nil, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
+        surface.wakeForReading()
         updateIfPending()
-        let target = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: element.maxScrollOffset), animated = animated && duration > 0 && !LoomView.input.reducesMotion
-        if LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(for: element, animated: animated, target: target) {
-            completion?(true)
-            return
-        }
+        let offset = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: element.maxScrollOffset), animated = animated && duration > 0 && !LoomView.input.reducesMotion
+        if position == nil, LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(for: element, animated: animated, target: offset) { completion?(true); return }
         releaseHeldPositionForNavigation(element)
         surface.stopGlide(of: element)
-        let from = element.scrollOffset.y, active = scrolling.index(of: element)
+        let from = element.scrollOffset.y, target = position.map { land($0, in: element) } ?? offset, active = scrolling.index(of: element)
         if animated, let index = active, scrolling.moves[index].flight.shown == from, scrolling.moves[index].flight.to == target {
             if let completion { scrolling.moves[index].completions.append(completion) }
             return
@@ -137,6 +135,7 @@ public extension LoomView {
 
     func scrollByUser(_ element: Element, by dy: CGFloat) {
         cancelPendingMinimalReveal()
+        surface.wakeForReading()
         if dy != 0 { preservePendingScroll(element) }
         surface.stopGlide(of: element)
         let stopped = scrolling.index(of: element).map { scrolling.moves.remove(at: $0) }
@@ -218,6 +217,7 @@ public extension LoomView {
 
     private func advanceMoves() {
         guard !scrolling.moves.isEmpty else { return }
+        surface.wakeForReading()
         let now = LoomHostMotion.now()
         if hasPendingUpdate, scrolling.moves.contains(where: { now >= $0.flight.end }) { updateNow() }
         let moves = scrolling.moves

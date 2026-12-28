@@ -28,12 +28,8 @@ pub(super) fn submit(
     batch: &mut Batch<'_>,
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
-    let leaving = frame.resources.departing_pictures();
-    for &(_, picture) in leaving.iter().filter(|p| p.0) {
-        batch.departing(picture)?;
-    }
     submit_page(frame, batch, solid_clip)?;
-    for &(_, picture) in leaving.iter().filter(|p| !p.0) {
+    for &picture in frame.resources.departing_pictures() {
         batch.departing(picture)?;
     }
     Ok(())
@@ -151,7 +147,8 @@ fn plain_layers(
         host::loom_clip_push(x, y, w, h);
         let alpha = layer.opacity.clamp(0., 1.) * parent_alpha;
         let pose = pose(layer);
-        let mut render = |opacity| {
+        let start = stage(|s| s.frame.items.len());
+        let render = |batch: &mut Batch<'_>, opacity| {
             if let Some(parent) = parent {
                 let t = transform(layer.frame, pose)?.then(parent);
                 return draw(batch, frame, layer, ops, opacity, Some(t));
@@ -168,10 +165,15 @@ fn plain_layers(
             && (ops.len() > 1 || frame.has_hosted_content(layer.instance))
             && layer::loom_fade_begin();
         if group {
-            render(1.)?;
+            render(batch, 1.)?;
         }
         if !group || !layer::loom_fade_end(alpha as f32) {
-            render(alpha)?;
+            render(batch, alpha)?;
+        }
+        if let Some(layout) = layout.filter(|layout| layout.morphs_text(layer.element)) {
+            let (t, own) = (parent.unwrap_or(Affine::IDENTITY), layer.opacity.clamp(0., 1.));
+            let text = super::swap_groups::ShownText { layout, element: layer.element, t, alpha: parent_alpha, own };
+            text.keep(batch, start, |batch, strength| render(batch, alpha * strength))?;
         }
         host::loom_clip_pop();
         cursor += 1;
@@ -517,6 +519,9 @@ pub(super) fn draw(
                 let painted = fills(batch, under).and_then(|_| {
                     if let Some(progress) = change.dissolved {
                         let [old, new] = change.parts else { return Err(Error::Index) };
+                        if batch.old_text_is_drawn {
+                            return clipped(batch, new, &|batch| part(batch, new, opacity));
+                        }
                         return super::swap_groups::dissolved(batch, progress, 1., |batch, leaving, strength| {
                             let (look, opacity) = (if leaving { old } else { new }, opacity * strength);
                             clipped(batch, look, &|batch| {

@@ -76,11 +76,15 @@ impl PageLayout {
         self.row_moves.lifts.clear();
     }
 
-    pub(crate) fn follow_row_moves(&mut self, fades: bool, backdrop: Option<&str>) {
-        self.row_moves.fades = fades;
+    pub(crate) fn follow_row_moves(&mut self, fades: bool, backdrop: Option<&str>) -> bool {
         if self.row_moves.backdrop.as_deref() != backdrop {
             self.row_moves.backdrop = backdrop.map(Box::from);
         }
+        !std::mem::replace(&mut self.row_moves.fades, fades) && fades
+    }
+
+    pub(super) fn fades_moved_rows(&self) -> bool {
+        self.row_moves.fades
     }
 
     pub(crate) fn note_row_moves(&mut self, places: &[(InstanceId, u32)]) {
@@ -106,16 +110,17 @@ impl PageLayout {
         let noted = std::mem::take(&mut self.row_moves.noted);
         let Some(curve) = curve else { return Vec::new() };
         let (mut leaving, mut coming, mut lifted) = (Vec::new(), Vec::new(), Vec::new());
+        let lifts = self.row_moves.backdrop.as_deref().and_then(|token| self.theme.resolve_color(token)).is_some();
         for Noted { list, key, place, parts } in noted {
             if !self.has(list) {
                 continue;
             }
             let Some(index) = self.row_index(list.element, key) else { continue };
             let drawn = self.built_row(list.element, index).map_or_else(Vec::new, |row| self.drawn_parts(row));
-            if self.row_moves.backdrop.is_some() {
+            if lifts {
                 lifted.extend(drawn.iter().map(|&part| self.view(part)));
             }
-            let Some(under) = self.layout.tree.host(list.element).filter(|_| self.row_moves.fades) else { continue };
+            let Some(under) = self.layout.tree.host(list.element).filter(|_| self.row_moves.fades && self.row_drag.is_none()) else { continue };
             let (Some(old), Some(new)) = (place, self.row_place(list.element, index)) else { continue };
             if new.scroll != old.scroll || (new.top - old.top).abs() <= 0.001 || new.is_seen == old.is_seen {
                 continue;

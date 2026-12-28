@@ -29,6 +29,7 @@ pub trait Bindings {
     fn token_field(&self, _instance: u32) -> Option<&crate::token_field::Layer> {
         None
     }
+    fn keeps(&self, _commands: std::ops::Range<u32>) -> bool { false }
     fn particle_art(&self, _art: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn pattern_image(&self, _pattern: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn row_icon(&self, _label: u32) -> Option<&crate::page_images::ImageAsset> { None }
@@ -61,7 +62,7 @@ pub trait Bindings {
         &[]
     }
 
-    fn departing_pictures(&self) -> &[(bool, Picture)] {
+    fn departing_pictures(&self) -> &[Picture] {
         &[]
     }
 
@@ -323,7 +324,7 @@ impl Input<'_> {
             return Err(Error::Index);
         }
         let departing = frame.resources.departing_pictures();
-        if departing.len() > MAX_COMMANDS || departing.iter().any(|(_, p)| !p.valid()) {
+        if departing.len() > MAX_COMMANDS || departing.iter().any(|p| !p.valid()) {
             return Err(Error::Resource);
         }
         let departing_before = frame.resources.departing_before();

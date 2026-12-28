@@ -119,6 +119,8 @@ public final class SceneDriver3D {
 
     public var wantsClock: Bool { scene.hasTerrainWork || raster.isRough || runs }
 
+    public var movesAlone: Bool { !(ticks && core.config.ticks) && physics == nil && panels == nil && elements.isEmpty && !scene.hasTerrainWork && core.handlers.isDisjoint(with: ["animationEvent", "hover3d"]) }
+
     private var runs: Bool {
         !core.config.paused && (ticks && core.config.ticks || isLively || wantsPhysics || view.linear && scene.picturesSlide)
     }
@@ -160,10 +162,10 @@ public final class SceneDriver3D {
     public var width: Int { asciiPass?.width ?? raster.width }
     public var height: Int { asciiPass?.height ?? raster.height }
 
-    public func sync(_ element: Element, primary: Bool = true) {
+    public func sync(_ element: Element, primary: Bool = true, viewport: CGSize? = nil) {
+        if let viewport { element.place(viewport) }
         if self.primary != primary {
-            self.primary = primary
-            core.lastTick = scene.time
+            (self.primary, core.lastTick) = (primary, scene.time)
             if let physics { applyTiming(physics) }
         }
         let step = core.sync(element, configure: configure, syncPhysics: syncPhysics)

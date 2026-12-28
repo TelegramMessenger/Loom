@@ -4,6 +4,12 @@ use crate::document::Instruction;
 
 pub(super) enum Write<'a> {
     Direct(Input<'a>),
+    Edit {
+        slot: SlotId,
+        head: usize,
+        tail: usize,
+        items: &'a [Input<'a>],
+    },
     Handler {
         expression: ExprId,
         arguments: &'a [Input<'a>],
@@ -21,7 +27,7 @@ impl Event<'_> {
     pub(super) fn keeps_tree(&self) -> bool {
         !matches!(
             self,
-            Self::Rows(..) | Self::RowsWith(..) | Self::Move { .. } | Self::Refresh
+            Self::Rows(..) | Self::RowsWith(..) | Self::Move { .. } | Self::Reorder { .. } | Self::Refresh
         )
     }
 }
@@ -217,6 +223,7 @@ impl Write<'_> {
     pub(super) fn value(&self, turn: &mut Turn<'_, '_>) -> Result<Value> {
         match *self {
             Self::Direct(input) => input.value(&turn.doc.constants, &mut turn.state.arena),
+            Self::Edit { slot, head, tail, items } => turn.edited(slot, head, tail, items),
             Self::Handler {
                 expression,
                 arguments,

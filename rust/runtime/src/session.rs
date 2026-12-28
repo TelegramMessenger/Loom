@@ -2,6 +2,7 @@ mod appearance;
 mod view_size;
 mod changes;
 mod edits;
+pub mod expression;
 mod kept_elements;
 mod kept_rows;
 pub(crate) use kept_rows::Kept;
@@ -243,9 +244,25 @@ pub enum Event<'a> {
         from: u32,
         to: u32,
     },
+    Reorder {
+        instance: u32,
+        from: u32,
+        to: u32,
+    },
+    Moved {
+        instance: u32,
+        from: u32,
+        to: u32,
+    },
     Rows(InstanceId, Range<u32>),
     RowsWith(InstanceId, Range<u32>, &'a [u32]),
     Set(SlotId, Input<'a>),
+    Edit {
+        slot: SlotId,
+        head: usize,
+        tail: usize,
+        items: &'a [Input<'a>],
+    },
     ListOps {
         slot: SlotId,
         field: Option<&'a str>,
@@ -1377,12 +1394,18 @@ impl<'a> Session<'a> {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn calls(&mut self) -> &mut crate::vm::Calls {
+        &mut self.calls
+    }
+
     pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
-        self.calls.clear();
+        self.calls = Default::default();
         let keep_rows = self.has_lazy_rows() && environment.forms.is_none();
         let previous = self.hosts.environment.replace(Box::new(environment));
         if let Err(e) = self.run(&[Event::Refresh], &[], keep_rows) {
             self.hosts.environment = previous;
+            self.calls = Default::default();
             return Err(e);
         }
         self.settle();
@@ -1828,7 +1851,7 @@ impl<'a> Session<'a> {
                 if std::mem::discriminant(&old) == std::mem::discriminant(&value)
                     && turn.values().equivalent(old, value)?
                 {
-                    unchanged = matches!(input, Write::Direct(_));
+                    unchanged = !matches!(input, Write::Handler { .. });
                     return Ok(None);
                 }
                 turn.state.list_nodes.remove(&slot);
@@ -2013,6 +2036,7 @@ impl<'a> Session<'a> {
         let write = match events {
             _ if crate::journal::active() => None,
             [Event::Set(slot, value)] => Some((*slot, Write::Direct(*value))),
+            &[Event::Edit { slot, head, tail, items }] => Some((slot, Write::Edit { slot, head, tail, items })),
             [Event::Source { slot, value, .. }]
                 if !self
                     .document
@@ -2100,12 +2124,10 @@ impl<'a> Session<'a> {
             };
             let mark = next.arena.mark();
             let imported = next.arena.used_bytes();
-            let mut calls = if reuse {
-                std::mem::take(&mut self.calls)
-            } else {
+            if !reuse {
                 self.calls.clear();
-                Default::default()
-            };
+            }
+            let mut calls = std::mem::take(&mut self.calls);
             let rebuilt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let prior = (!reuse).then(|| self.values());
                 match self.rebuild(events, leaving, &mut next, prior, &mut calls, true)? {
@@ -2147,7 +2169,7 @@ impl<'a> Session<'a> {
                     self.places.clear();
                 }
             }
-            if events.iter().any(|e| matches!(e, Event::Move { .. })) {
+            if events.iter().any(|e| matches!(e, Event::Move { .. } | Event::Reorder { .. })) {
                 self.environment_revision = revision;
             }
             for slot in next.written.drain(..) {
@@ -2306,7 +2328,7 @@ impl<'a> Session<'a> {
                     let window = rows::Window::checked(list.count, range.clone(), retained)?;
                     turn.windows.insert(id, window);
                 }
-                Event::Move { instance, from, to } => {
+                Event::Move { instance, from, to } | Event::Moved { instance, from, to } => {
                     let list = self
                         .instances()
                         .get(instance as usize)
@@ -2346,6 +2368,7 @@ impl<'a> Session<'a> {
                     turn.animation_ms = turn.animation_ms.max((curve.duration * 1000.0).ceil() as u32);
                     turn.state.asked_curve = Some(curve);
                 }
+                Event::Reorder { .. } => (),
                 Event::LeaveHovered => {
                     if let Some(mut view) = turn.state.hovered.left.take() && let Some(action) = view.leave {
                         turn.target = Some(view.id);
@@ -2381,6 +2404,10 @@ impl<'a> Session<'a> {
                     if generation.is_some() {
                         turn.notify_change(slot, before)?;
                     }
+                }
+                Event::Edit { slot, head, tail, items } => {
+                    let value = turn.edited(slot, head, tail, items)?;
+                    turn.assign(slot, value)?;
                 }
                 Event::Set(slot, input) => {
                     let value = input.value(&self.document.constants, &mut turn.state.arena)?;

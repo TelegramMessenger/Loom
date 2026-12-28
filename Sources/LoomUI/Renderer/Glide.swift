@@ -11,9 +11,9 @@ struct HostWheel {
 }
 
 struct GlideOwner {
-    enum Kind { case scroll, action, field, screen, titles, host }
+    enum Kind { case scroll, action, field, screen, titles, host, page }
 
-    static let host = GlideOwner(.host)
+    static let host = GlideOwner(.host), page = GlideOwner(.page)
 
     let kind: Kind
     private(set) weak var element: Element?
@@ -237,6 +237,9 @@ extension Screen {
             return child.glide(child.local(p), dx: dx, dy: dy)
         }
         if owner.kind == .host { return hostWheel?(p, HostWheel(dx: dx, dy: dy, momentum: owner.last == nil ? .began : .changed)) == true }
+        #if DEBUG && (os(Linux) || os(Windows))
+        if owner.kind == .page { return turnRustPage(p, dx: dx, dy: dy, precise: true, momentum: 4) == true }
+        #endif
         if owner.kind == .field {
             guard let field = owner.field, field === painter.field, let e = field.element else { return false }
             let limit = FieldLayout(e, type, field: field, texts: painter.texts).overflow, step = GlideOwner.step(min(field.scroll, limit), limit, by: dy)
@@ -293,7 +296,7 @@ extension Screen {
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
         let selected = pager.selectedPage
         let target = swipe.state.finish(selected: selected, count: pager.pageCount, disabled: pager.style.disabled, offset: pager.pagerOffset, width: swipe.width, at: clock.now)
-        (pager.revealAnimationFrom, pager.pagerOffset, pager.scrollOffset.x) = (pager.scrollOffset.x, 0, LayoutEngine.pagerRest(pager, page: selected, width: swipe.width))
+        (pager.revealAnimationFrom, pager.pagerOffset, pager.scrollOffset.x) = (pager.scrollOffset.x, 0, pager.pagerRest(page: selected, width: swipe.width))
         if cancelled {
             pager.pagerKeep = -1
             loom_host_redraw()
@@ -303,5 +306,40 @@ extension Screen {
         }
         runtime.reportPage(of: pager, position: CGFloat(pager.selectedPage), animated: true)
         loom_host_redraw()
+    }
+}
+
+extension Screen {
+    public static var rollsWheel = false
+    private static let rollPace = 20.0
+
+    func turn(_ step: ScrollStep, on e: Element, at p: CGPoint) {
+        guard Self.rollsWheel, !reducesMotion, step.axis == .vertical, e.kind == .scroll else { return scrollLive(step, on: e, precise: false) }
+        let distance = step.newOffset - Double(e.scrollOffset.y)
+        if let roll = wheelRoll, roll.element === e, roll.rest * distance > 0 { return wheelRoll = (e, p, distance + roll.rest, distance + roll.hidden, roll.speed, roll.time) }
+        wheelRoll = (e, p, distance, distance, 0, clock.now - 1.0 / 60)
+        rollWheel()
+    }
+
+    @discardableResult
+    public func rollWheel() -> Bool {
+        let innerRolls = nested.values.reduce(false) { $1.rollWheel() || $0 }
+        guard let (e, p, rest, hidden, speed, time) = wheelRoll else { return innerRolls }
+        guard fieldIsVisible(e) else { wheelRoll = nil; return innerRolls }
+        let past = clock.now - time, bend = Self.rollPace * rest - speed, fade = exp(-Self.rollPace * past), left = (rest + bend * past) * fade
+        let part = abs(left) < 1 ? hidden : hidden - (left * scale).rounded() / scale
+        let step = GlideOwner.step(Double(e.scrollOffset.y), Double(e.maxScrollOffset), by: -part)
+        if part != 0 {
+            scrollLive(ScrollStep(to: CGFloat(step.offset), of: e), on: e, precise: false)
+            hoverAfterScroll(p)
+        }
+        wheelRoll = abs(left) < 1 || part != 0 && !step.moves ? nil : (e, p, left, hidden - part, Self.rollPace * left - bend * fade, clock.now)
+        return innerRolls || wheelRoll != nil
+    }
+
+    public func stopWheel() {
+        wheelRoll = nil
+        stopRustWheel()
+        for child in nested.values { child.stopWheel() }
     }
 }

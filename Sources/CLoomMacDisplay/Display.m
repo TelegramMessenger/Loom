@@ -8,12 +8,21 @@ typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args
 typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerStyle *,const uint8_t *,size_t,const uint64_t *,size_t);
 extern bool loom_ca_scene_asset(uint64_t,size_t,size_t,const uint8_t *,size_t) __attribute__((weak_import));
 extern Answer loom_ca_open(void) __attribute__((weak_import));
+extern Answer loom_ca_open_direct(void) __attribute__((weak_import));
+
+static uint64_t openPresenter(void) {
+#ifndef LOOM_NO_SWIFT_ENGINE
+    if (![NSProcessInfo.processInfo.environment[@"TG_RUST_ONLY"] isEqual:@"1"]) return loom_ca_open().id;
+#endif
+    return loom_ca_open_direct ? loom_ca_open_direct().id : 0;
+}
+
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_inside(uint64_t,uint64_t,uint32_t,uint32_t,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_route(uint64_t,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
-typedef struct { uint64_t last; double frame[4]; } Viewport;
-extern Viewport loom_ca_viewport(uint64_t,uint64_t,uint32_t) __attribute__((weak_import));
+extern uint64_t loom_ca_last(uint64_t,uint64_t,uint32_t) __attribute__((weak_import));
+extern uint64_t loom_ca_hold(uint64_t,uint64_t,bool) __attribute__((weak_import));
 extern uint64_t loom_ca_letters(uint64_t,uint64_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
@@ -183,7 +192,6 @@ enum {
     LoomDirtyShadow     = 1u << 8,
     LoomDirtyTransform  = 1u << 9,
     LoomDirtySublayers  = 1u << 10,
-    LoomDirtyInline     = 1u << 12,
     LoomDirtyUnpoolable = 1u << 11
 };
 
@@ -195,7 +203,7 @@ enum {
 @public
     uint32_t _dirty;
     uint32_t _poolKind;
-    id _kept;
+    id _kept, _inlineMedia;
     CGRect _mBounds;
     CGPoint _mPos;
     float _mOpacity;
@@ -735,6 +743,7 @@ static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t l
             case 2: CGPathAddQuadCurveToPoint(path,NULL,p[1],p[2],p[3],p[4]); break;
             case 3: CGPathAddCurveToPoint(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6]); break;
             case 4: CGPathCloseSubpath(path); break;
+            case 7: CGPathAddArc(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6] != 0); break;
             case 5: if (!dash) dash = [NSMutableArray new]; [dash addObject:@(p[1])]; break;
             case 6: {
                 if (!outline) outline = CGPathCreateMutable();
@@ -755,7 +764,7 @@ static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t l
     return path;
 }
 
-static const uint32_t vectorBitmap = 49;
+static const uint32_t vectorBitmap = 49, heldRow = 50;
 
 static CGImageRef rasterShape(const LayerStyle *s, const uint8_t *bytes, size_t length) {
     double width = s->frame[2], height = s->frame[3], scale = s->args[5];
@@ -763,11 +772,11 @@ static CGImageRef rasterShape(const LayerStyle *s, const uint8_t *bytes, size_t 
     if (!(pw >= 1 && pw <= 2048 && ph >= 1 && ph <= 2048)) return NULL;
     static NSCache<NSData *,id> *cache;
     NSMutableData *key = nil;
-    if (length <= 16384 && pw * ph <= 65536) {
+    if (length <= 16384 && pw * ph <= 384 * 1024) {
         if (!cache) {
             cache = [NSCache new];
             cache.countLimit = 64;
-            cache.totalCostLimit = 2 * 1024 * 1024;
+            cache.totalCostLimit = 3 * 1024 * 1024;
         }
         LayerStyle k = *s;
         k.frame[0] = k.frame[1] = k.shift[0] = k.shift[1] = 0;
@@ -783,18 +792,18 @@ static CGImageRef rasterShape(const LayerStyle *s, const uint8_t *bytes, size_t 
     CGPathRef path = displayPath(s, bytes, length, NULL);
     CGContextAddPath(ctx, path);
     CGPathRelease(path);
-    if (s->flags & 4) {
-        CGContextSetFillColorWithColor(ctx, srgb(s->color));
-        if (s->flags & 2) CGContextEOFillPath(ctx);
-        else CGContextFillPath(ctx);
-    } else {
+    BOOL fill = s->flags & 4, stroke = s->flags & 8, evenOdd = s->flags & 2;
+    if (fill) CGContextSetFillColorWithColor(ctx, srgb(s->color));
+    if (stroke) {
         CGContextSetStrokeColorWithColor(ctx, srgb(s->radii));
         CGContextSetLineWidth(ctx, s->args[0]);
         CGContextSetLineCap(ctx, (CGLineCap)((s->flags >> 4) & 3));
         CGContextSetLineJoin(ctx, (CGLineJoin)((s->flags >> 6) & 3));
         CGContextSetMiterLimit(ctx, s->args[4]);
-        CGContextStrokePath(ctx);
     }
+    if (fill && stroke) CGContextDrawPath(ctx, evenOdd ? kCGPathEOFillStroke : kCGPathFillStroke);
+    else if (fill) CGContextDrawPath(ctx, evenOdd ? kCGPathEOFill : kCGPathFill);
+    else if (stroke) CGContextStrokePath(ctx);
     CGImageRef image = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     if (key && image) [cache setObject:(__bridge id)image forKey:key cost:(NSUInteger)(pw * ph * 4) + key.length];
@@ -991,6 +1000,50 @@ id LoomMacPaintImage(CGImageRef image, CGFloat scale, CALayerContentsGravity gra
     return p;
 }
 
+static id smoothedLine(NSString *text, CGSize size, const LayerStyle *s) {
+    CGFloat scale = s->args[5], inset = s->args[3], limit = MAX(0, size.width - s->args[4]);
+    CGFloat w = ceil(size.width * scale), h = ceil(size.height * scale);
+    if (!text.length || !(w > 0 && w <= 16384 && h > 0 && h <= 512 && scale > 0)) return nil;
+    static NSCache<NSArray *, id> *cache;
+    if (!cache) {
+        cache = [NSCache new];
+        cache.countLimit = 64;
+        cache.totalCostLimit = 2 * 1024 * 1024;
+    }
+    id color = (__bridge id)srgb(s->color);
+    NSArray *key = @[text, @(s->args[0]), @(s->args[1]), color, @(limit), @(h), @(w), @(inset), @(scale)];
+    id cached = [cache objectForKey:key];
+    if (cached) return LoomMacPaintImage((__bridge CGImageRef)cached, scale, kCAGravityCenter, false, CGRectMake(0, 0, 1, 1), true);
+    NSDictionary *attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:s->args[0] weight:s->args[1]],
+        (__bridge NSString *)kCTForegroundColorAttributeName:color};
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:text attributes:attributes]);
+    if (CTLineGetTypographicBounds(line, NULL, NULL, NULL) > limit) {
+        CTLineRef token = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:@"…" attributes:attributes]);
+        CTLineRef shortLine = CTLineCreateTruncatedLine(line, limit, kCTLineTruncationEnd, token);
+        CFRelease(line);
+        line = shortLine ?: token;
+        if (shortLine) CFRelease(token);
+    }
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, 0, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    if (!ctx) { CFRelease(line); return nil; }
+    CGFloat ascent;
+    CTLineGetTypographicBounds(line, &ascent, NULL, NULL);
+    CGContextSetShouldSmoothFonts(ctx, true);
+    CGContextTranslateCTM(ctx, 0, h);
+    CGContextScaleCTM(ctx, scale, scale);
+    CGContextSetTextPosition(ctx, inset, -ceil(ascent) - inset);
+    CTLineDraw(line, ctx);
+    CFRelease(line);
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!image) return nil;
+    size_t cost = CGImageGetBytesPerRow(image) * CGImageGetHeight(image) + 2 * text.length;
+    if (cost <= cache.totalCostLimit) [cache setObject:(__bridge id)image forKey:key cost:cost];
+    id paint = LoomMacPaintImage(image, scale, kCAGravityCenter, false, CGRectMake(0, 0, 1, 1), true);
+    CGImageRelease(image);
+    return paint;
+}
+
 id LoomMacPaintPair(CGImageRef image, CGFloat scale, CGImageRef overlay, CGFloat overlayScale) {
     LoomMacImagePaint *p = LoomMacPaintImage(image, scale, kCAGravityCenter, NO, CGRectMake(0, 0, 1, 1), NO);
     p->_overlay = (__bridge id)overlay;
@@ -1067,8 +1120,9 @@ id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding m
     return p;
 }
 
-id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, LoomMacLayerPaint paint) {
+id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint) {
     LoomMacImagePaint *p = LoomMacPaintDeferred(-1, scale, gravity);
+    p->_clips = clips;
     p->_paint = paint;
     return p;
 }
@@ -1213,10 +1267,9 @@ static void playLoops(LoomMacDisplay *display, CALayer *layer, NSData *__strong 
 }
 
 static inline void detachInline(LoomMacDisplay *display, LoomDisplayLayer *dl) {
-    if (!(dl->_dirty & LoomDirtyInline)) return;
-    dl->_dirty &= ~LoomDirtyInline;
-    if (display.detachInline) display.detachInline(dl->_kept);
-    dl->_kept = nil;
+    if (!dl->_inlineMedia) return;
+    if (display.detachInline) display.detachInline(dl->_inlineMedia);
+    dl->_inlineMedia = nil;
 }
 
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
@@ -1404,21 +1457,23 @@ static void finishPooledLayers(LoomMacDisplay *display) {
     return [_pinned objectForKey:@((uint64_t)node << 32 | ordinal)];
 }
 
+- (CALayer *)holdRow:(uint64_t)identity isHeld:(BOOL)isHeld {
+    return _handle && loom_ca_hold ? getLayer(_layers, loom_ca_hold(_handle,identity,isHeld)) : nil;
+}
+
 - (CALayer *)lettersOnPage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal {
     if (!_handle || !loom_ca_letters) return nil;
     return getLayer(_layers, loom_ca_letters(_handle,page,node,ordinal));
 }
 
-- (CALayer *)lastLayerOnPage:(uint64_t)page scroll:(uint32_t)scroll viewport:(CGRect *)viewport {
-    if (!_handle || !loom_ca_viewport) return nil;
-    Viewport found = loom_ca_viewport(_handle,page,scroll);
-    *viewport = CGRectMake(found.frame[0],found.frame[1],found.frame[2],found.frame[3]);
-    return getLayer(_layers, found.last);
+- (CALayer *)lastLayerOnPage:(uint64_t)page scroll:(uint32_t)scroll {
+    if (!_handle || !loom_ca_last) return nil;
+    return getLayer(_layers, loom_ca_last(_handle,page,scroll));
 }
 
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal {
     if (!loom_ca_open || !loom_ca_route) return;
-    if (!_handle) _handle = loom_ca_open().id;
+    if (!_handle) _handle = openPresenter();
     loom_ca_route(_handle,page,(uint32_t)index,node,ordinal);
 }
 
@@ -1485,6 +1540,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         panel.resourceContent = display.resourceContent;
         panel.resourceLayer = display.resourceLayer;
         panel.shaderSource = display.shaderSource;
+        panel.blurLayer = display.blurLayer;
         panel.bindDeferredPaint = display.bindDeferredPaint;
         display->_panel = panel;
         return true;
@@ -1567,11 +1623,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                     uint32_t element = (uint32_t)s->args[2];
                     display.wallpaperImage(name, ^(CGImageRef image) {
                         BitmapInfo info = loom_ca_bitmap_info(0,page,element,CGImageGetWidth(image),CGImageGetHeight(image));
-                        if (info.width && info.height) {
-                            CALayer *tile = CALayer.layer;
-                            tile.contents = (__bridge id)image;
-                            setObj(display->_prepared, identifier, tile);
-                        }
+                        if (info.width && info.height) setObj(display->_prepared, identifier, (__bridge id)image);
                     });
                 }
                 if (getObj(display->_prepared, identifier)) return true;
@@ -1581,7 +1633,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             BOOL mask = s->kind == 18;
             uint32_t resource = s->kind == displacementGroup ? LoomMacResourceGlass : s->kind == shaderGroup ? LoomMacResourceShader : s->kind;
             if (!mask && resource != LoomMacResourceShader && resource != LoomMacResourceGlass && resource != LoomMacResourceGlassGroup && (resource < LoomMacResourceText || resource > LoomMacResourceControl)) return true;
-            id prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame) : nil;
+            id prepared;
+            if (resource == LoomMacResourceText && s->args[3] > 0) {
+                prepared = smoothedLine([[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding], frame.size, s);
+            } else if (s->kind == shaderGroup && (s->flags & 2) && display.blurLayer) {
+                prepared = display.blurLayer(CGSizeMake(s->args[0], s->args[1]), CGSizeMake(s->args[2], s->args[3]),
+                    CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), (uint32_t)s->args[4], s->args[5]);
+            } else {
+                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame) : nil;
+            }
             CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
             NSString *name = nil;
             if (!prepared) {
@@ -1638,7 +1698,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CALayer *parent = root ? contentLayer(root) : getLayer(display->_layers, identifier);
             if ([parent isKindOfClass:LoomDisplayLayer.class]) {
                 if (count > 0) ((LoomDisplayLayer *)parent)->_dirty |= LoomDirtySublayers;
-                else if (!((LoomDisplayLayer *)parent)->_kept) ((LoomDisplayLayer *)parent)->_dirty &= ~LoomDirtySublayers;
+                else if (!((LoomDisplayLayer *)parent)->_kept && !((LoomDisplayLayer *)parent)->_inlineMedia) ((LoomDisplayLayer *)parent)->_dirty &= ~LoomDirtySublayers;
             }
             if (s->kind == wallpaperPattern) {
                 NSMutableArray *order = [NSMutableArray arrayWithCapacity:count];
@@ -1719,7 +1779,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
     }
     CALayer *layer = getLayer(display->_layers, identifier);
-    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 23 || s->kind == 33 || s->kind == wallpaperPattern || (s->kind >= 25 && s->kind <= 27);
+    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 23 || s->kind == 33 || s->kind == wallpaperPattern || s->kind == heldRow || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? CGPointMake(s->frame[0] + s->inner[0],s->frame[1] + s->inner[1]) : CGPointZero,frame.size};
     if (event == 8) {
         if ([layer isKindOfClass:LoomDisplayLayer.class]) {
@@ -1787,6 +1847,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         }
+        case heldRow:
+            if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+            break;
         case rowPinned:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             if (!display->_pinned) display->_pinned = [NSMapTable strongToWeakObjectsMapTable];
@@ -1897,7 +1960,20 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             double radius = 0;
             CACornerMask mask = kAllCorners;
-            if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
+            if (s->flags & 256) {
+                CALayer *stencil = [layer.mask isMemberOfClass:CALayer.class] ? layer.mask : CALayer.layer;
+                stencil.frame = bounds;
+                paintDrawnBox(stencil, nil, bounds, s->radii, (double[]){1, 1, 1, 1}, s->args[5]);
+                if (dl) {
+                    dlSetCorners(dl, 0, kAllCorners, NO);
+                    dlSetClips(dl, NO);
+                    dl->_dirty |= LoomDirtyMask;
+                } else {
+                    applyCorners(layer, 0, kAllCorners, NO);
+                    layer.masksToBounds = NO;
+                }
+                if (layer.mask != stencil) { if (layer.mask) retireObject(layer.mask); layer.mask = stencil; }
+            } else if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
                 if (dl) {
                     dlClearMask(dl);
                     dlSetCorners(dl, radius, mask, (s->flags & 1) != 0);
@@ -2139,34 +2215,38 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             clipSurface(layer,bounds,s);
             if (!layer.mask) layer.masksToBounds = YES;
-            CALayer *image = getLayer(display->_prepared, identifier);
+            id image = getObj(display->_prepared, identifier);
+            NSString *filter = s->args[1] ? @"softLightBlendMode" : nil;
             NSUInteger count = length / (4 * sizeof(double));
+            NSArray<CALayer *> *kept = wallpaperTiles(layer,YES);
             NSMutableArray<CALayer *> *tiles = [NSMutableArray arrayWithArray:wallpaperTiles(layer,NO)];
             for (NSUInteger i = 0; i < count; i++) {
                 double rect[4];
                 memcpy(rect,bytes + i * sizeof(rect),sizeof(rect));
-                CALayer *tile = i == 0 ? image : CALayer.layer;
-                tile.name = @"tile";
+                CALayer *tile = i < kept.count ? kept[i] : CALayer.layer;
+                if (i >= kept.count) tile.name = @"tile";
                 tile.frame = CGRectMake(bounds.origin.x + rect[0],bounds.origin.y + rect[1],rect[2],rect[3]);
-                tile.contents = image.contents;
-                tile.opacity = (float)s->args[0];
-                tile.compositingFilter = s->args[1] ? @"softLightBlendMode" : nil;
+                if (tile.contents != image) tile.contents = image;
+                if (tile.opacity != (float)s->args[0]) tile.opacity = (float)s->args[0];
+                if (tile.compositingFilter != filter && ![tile.compositingFilter isEqual:filter]) tile.compositingFilter = filter;
                 [tiles addObject:tile];
             }
-            layer.sublayers = tiles;
+            if (count != kept.count) layer.sublayers = tiles;
             break;
         }
         case 22: {
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             if (!(s->args[0] >= 1 && s->args[0] <= UINT32_MAX && s->args[1] >= 1 && s->args[1] <= UINT32_MAX)) return false;
             size_t width = (size_t)s->args[0], height = (size_t)s->args[1];
-            if (width != s->args[0] || height != s->args[1] || width > SIZE_MAX / 4 / height || length != width * height * 4) return false;
-            CGImageRef image = bgraImage([NSData dataWithBytes:bytes length:length],width,height);
-            if (!image) return false;
+            if (width != s->args[0] || height != s->args[1] || width > SIZE_MAX / 4 / height || length && length != width * height * 4) return false;
             CALayer *picture = layer.sublayers.firstObject ?: CALayer.layer;
+            if (length) {
+                CGImageRef image = bgraImage([NSData dataWithBytes:bytes length:length],width,height);
+                if (!image) return false;
+                picture.contents = (__bridge id)image;
+                CGImageRelease(image);
+            } else if (!picture.contents) return false;
             picture.frame = CGRectMake(s->args[2],s->args[3],s->args[4],s->args[5]);
-            picture.contents = (__bridge id)image;
-            CGImageRelease(image);
             if (!picture.superlayer) [layer addSublayer:picture];
             CAShapeLayer *mask = (CAShapeLayer *)layer.mask ?: CAShapeLayer.layer;
             mask.frame = bounds;
@@ -2287,7 +2367,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                             (__bridge id)[NSColor colorWithWhite:0 alpha:s->color[2]].CGColor];
             mask.locations = @[@(s->radii[0]), @(s->radii[1]), @(s->radii[2])];
             CABasicAnimation *motion;
-            if (s->flags == 2) {
+            if (s->flags & 2) {
                 mask.frame = bounds;
                 motion = [CABasicAnimation animationWithKeyPath:@"locations"];
                 motion.fromValue = @[@(s->args[0]), @(s->args[1]), @(s->args[2])];
@@ -2300,11 +2380,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 motion.fromValue = @0;
                 motion.toValue = @(s->args[4]);
             }
-            motion.duration = s->radii[3];
-            motion.timingFunction = [CAMediaTimingFunction functionWithName:s->flags ? kCAMediaTimingFunctionEaseInEaseOut : kCAMediaTimingFunctionEaseOut];
-            motion.repeatCount = INFINITY;
-            motion.removedOnCompletion = NO;
-            [mask addAnimation:motion forKey:@"sweep"];
+            if (s->radii[3] > 0) {
+                motion.duration = s->radii[3];
+                if (s->flags != 3) motion.timingFunction = [CAMediaTimingFunction functionWithName:s->flags ? kCAMediaTimingFunctionEaseInEaseOut : kCAMediaTimingFunctionEaseOut];
+                motion.repeatCount = INFINITY;
+                motion.removedOnCompletion = NO;
+                [mask addAnimation:motion forKey:@"sweep"];
+            } else {
+                [mask removeAnimationForKey:@"sweep"];
+            }
             layer.mask = mask;
             break;
         }
@@ -2324,12 +2408,19 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (!art.superlayer) [layer addSublayer:art];
             art.hidden = YES;
             if (name && display.maskImage) display.maskImage(name, ^(CGImageRef image) {
-                CGFloat w = CGImageGetWidth(image) * s->args[0], h = CGImageGetHeight(image) * s->args[0];
-                if (!(w > 0 && h > 0 && w <= 1e7 && h <= 1e7)) return;
+                if (s->flags & 2) {
+                    art.bounds = (CGRect){CGPointZero, bounds.size};
+                    art.position = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+                    art.affineTransform = CGAffineTransformMakeRotation(s->args[0]);
+                } else {
+                    CGFloat w = CGImageGetWidth(image) * s->args[0], h = CGImageGetHeight(image) * s->args[0];
+                    if (!(w > 0 && h > 0 && w <= 1e7 && h <= 1e7)) return;
+                    art.affineTransform = CGAffineTransformIdentity;
+                    art.frame = CGRectMake((bounds.size.width-w)/2, (bounds.size.height-h)/2, w, h);
+                }
                 art.hidden = NO;
-                art.frame = CGRectMake((bounds.size.width-w)/2, (bounds.size.height-h)/2, w, h);
                 art.opacity = s->color[3];
-                if (s->flags) {
+                if (s->flags & 1) {
                     double rgb[4] = {s->color[0], s->color[1], s->color[2], 1.};
                     art.backgroundColor = srgb(rgb);
                     art.contents = nil;
@@ -2402,8 +2493,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (dl) {
                     BOOL pair = p->_overlayScale > 0 && (s->flags & 128) && length == 6 * sizeof(double);
                     if (!p->_mount) detachInline(display, dl);
-                    BOOL keepMedia = (dl->_dirty & LoomDirtyInline) != 0;
-                    if ((dl->_dirty & LoomDirtySublayers) && !keepMedia && (!pair || !dl->_kept)) {
+                    if ((dl->_dirty & LoomDirtySublayers) && !dl->_inlineMedia && (!pair || !dl->_kept)) {
                         dl.sublayers = nil;
                         dl->_dirty &= ~LoomDirtySublayers;
                     }
@@ -2424,14 +2514,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         updateCheckmark(dl, p, (s->flags & 256) != 0, (const double *)bytes);
                         dl.contents = (__bridge id)p->_image;
                         dl->_kept = dl.sublayers.firstObject;
-                    } else if (p->_mount) {
-                        dl->_kept = p->_mount(dl, keepMedia ? dl->_kept : nil, s->flags);
-                        dl->_dirty |= LoomDirtyInline;
                     } else {
                         dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
+                        if (p->_mount) dl->_inlineMedia = p->_mount(dl, dl->_inlineMedia, s->flags);
                     }
-                    if (dl->_kept) dl->_dirty |= LoomDirtySublayers;
-                    if (!dl->_kept || p->_mount) {
+                    if (dl->_kept || dl->_inlineMedia) dl->_dirty |= LoomDirtySublayers;
+                    if (!dl->_kept) {
                         if (p->_job >= 0) {
                             if (display.bindDeferredPaint) display.bindDeferredPaint(p->_job, dl);
                         } else {
@@ -2488,7 +2576,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (!display->_inputs) display->_inputs = CFDictionaryCreateMutable(NULL, 8, NULL, &kCFTypeDictionaryValueCallBacks);
                 CALayer *input = getLayer(display->_inputs, identifier) ?: CALayer.layer;
                 input.anchorPoint = CGPointZero;
-                input.bounds = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
+                input.bounds = CGRectMake(s->frame[0] + s->inner[0],s->frame[1] + s->inner[1],s->frame[2],s->frame[3]);
                 input.position = CGPointZero;
                 CALayer *source = getLayer(display->_preparedSources, identifier);
                 if (s->kind == LoomMacResourceGlassGroup) {
@@ -2585,7 +2673,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     else if (!NSThread.isMainThread) _fallbackReason = @"Core Animation requires the main thread";
     else if (!loom_ca_open || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
     else {
-        if (!_handle) _handle = loom_ca_open().id;
+        if (!_handle) _handle = openPresenter();
         _presentingPage = page;
         CALayer *content = contentLayer(_root);
         content.bounds = (CGRect){content.bounds.origin,_root.bounds.size};

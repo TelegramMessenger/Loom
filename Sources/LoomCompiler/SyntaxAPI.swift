@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 
 extension LoomSyntax {
+    #if !LOOM_NO_SWIFT_ENGINE
     package static func lexed(_ source: String) -> (tokens: [Token], comments: [(Int, Int)]) {
         let scan = Self.scan(source, recordRestartPoints: false)
         return (scan.tokens, scan.comments)
@@ -35,8 +36,8 @@ extension LoomSyntax {
     }
 
     public static func tokens(_ source: String) -> [LoomToken] {
-        let (raw, comments) = lexed(source)
-        return tokens(raw, comments: comments)
+        let scan = lexed(source)
+        return tokens(scan.tokens, comments: scan.comments)
     }
 
     package static func tokenPages(_ source: String) -> (pages: [LoomTokenPage], isClosed: Bool) {
@@ -48,42 +49,34 @@ extension LoomSyntax {
         var next = 0
         let pages = starts.enumerated().map { index, start in
             let end = index + 1 < starts.count ? starts[index + 1] : length + 1
-            var own: [LoomToken] = []
-            while next < tokens.count, tokens[next].range.location < end {
-                own.append(LoomToken(kind: tokens[next].kind, range: NSRange(location: tokens[next].range.location - start, length: tokens[next].range.length)))
-                next += 1
-            }
-            return LoomTokenPage(start: start, tokens: own)
+            let first = next
+            while next < tokens.count, tokens[next].range.location < end { next += 1 }
+            return LoomTokenPage(start: start, tokens: tokens[first..<next].map {
+                LoomToken(kind: $0.kind, range: NSRange(location: $0.range.location - start, length: $0.range.length))
+            })
         }
         return (pages, scan.isClosed && !binds(scan.tokens.last { $0.kind != .eof }))
     }
 
     private static func tokens(_ raw: [Token], comments: [(Int, Int)]) -> [LoomToken] {
         var out: [LoomToken] = []
-        var previousDot = false
-        var previousDollar = false
+        var previousDot = false, previousDollar = false
         for t in raw {
             let range = NSRange(location: t.loc.offset, length: max(0, t.end - t.loc.offset))
             switch t.kind {
-            case .eof:
-                continue
+            case .eof: continue
             case let .ident(name):
-                let kind: LoomToken.Kind
-                if previousDollar { kind = .binding } else if previousDot { kind = .enumCase } else if keywords.contains(name) { kind = .keyword } else if name.first?.isUppercase == true { kind = .view } else { kind = .identifier }
+                let kind: LoomToken.Kind = previousDollar ? .binding : previousDot ? .enumCase :
+                    keywords.contains(name) ? .keyword : name.first?.isUppercase == true ? .view : .identifier
                 out.append(LoomToken(kind: kind, range: range))
-            case .number:
-                out.append(LoomToken(kind: .number, range: range))
-            case let .string(s):
-                out.append(LoomToken(kind: s.utf8.contains(UInt8(ascii: "\u{1}")) ? .interpolation : .string, range: range))
-            case .symbol:
-                out.append(LoomToken(kind: .symbol, range: range))
+            case .number: out.append(LoomToken(kind: .number, range: range))
+            case let .string(s): out.append(LoomToken(kind: s.utf8.contains(UInt8(ascii: "\u{1}")) ? .interpolation : .string, range: range))
+            case .symbol: out.append(LoomToken(kind: .symbol, range: range))
             }
             if case let .symbol(sym) = t.kind {
-                previousDot = sym == "."
-                previousDollar = sym == "$"
+                (previousDot, previousDollar) = (sym == ".", sym == "$")
             } else {
-                previousDot = false
-                previousDollar = false
+                (previousDot, previousDollar) = (false, false)
             }
         }
         for (a, b) in comments { out.append(LoomToken(kind: .comment, range: NSRange(location: a, length: b - a))) }
@@ -111,6 +104,8 @@ extension LoomSyntax {
         return result
     }
 
+    #endif
+
     public static func diagnose(_ source: String, prelude: String?, libraries: LoomLibraries? = nil, trust: LoomTrust = .app) -> LoomDiagnostic? {
         do {
             _ = try LoomCompiler.compile(source, prelude: prelude, libraries: libraries, trust: trust)
@@ -128,17 +123,12 @@ extension LoomSyntax {
     private static let varKeyword: [UInt8] = Array("var".utf8)
 
     public static func components(_ source: String) -> [LoomComponentInfo] {
-        let utf8 = source.utf8
-        let end = utf8.endIndex
+        let utf8 = source.utf8, end = source.utf8.endIndex
         var result: [LoomComponentInfo] = []
         var i = utf8.startIndex
         lazy var hidden = commentAndStringRanges(source)
         while i < end {
-            if utf8[i] != 0x63 {
-                i = utf8.index(after: i)
-                continue
-            }
-            guard let afterKeyword = matchASCII(utf8, at: i, literal: componentKeyword) else {
+            guard utf8[i] == 0x63, let afterKeyword = matchASCII(utf8, at: i, literal: componentKeyword) else {
                 i = utf8.index(after: i)
                 continue
             }
@@ -184,8 +174,7 @@ extension LoomSyntax {
     }
 
     public static func stateSlots(_ source: String) -> [String] {
-        let utf8 = source.utf8
-        let end = utf8.endIndex
+        let utf8 = source.utf8, end = source.utf8.endIndex
         var slots: [String] = []
         var i = utf8.startIndex
         while i < end {
@@ -193,14 +182,10 @@ extension LoomSyntax {
             guard kwStart < end else { break }
             let afterKeyword: String.UTF8View.Index?
             switch utf8[kwStart] {
-            case 0x73:
-                afterKeyword = matchASCII(utf8, at: kwStart, literal: stateKeyword)
-            case 0x6C:
-                afterKeyword = matchASCII(utf8, at: kwStart, literal: letKeyword)
-            case 0x76:
-                afterKeyword = matchASCII(utf8, at: kwStart, literal: varKeyword)
-            default:
-                afterKeyword = nil
+            case 0x73: afterKeyword = matchASCII(utf8, at: kwStart, literal: stateKeyword)
+            case 0x6C: afterKeyword = matchASCII(utf8, at: kwStart, literal: letKeyword)
+            case 0x76: afterKeyword = matchASCII(utf8, at: kwStart, literal: varKeyword)
+            default: afterKeyword = nil
             }
             if let afterKeyword {
                 let nameStart = skipWhitespace(source, from: afterKeyword)
@@ -237,10 +222,8 @@ extension LoomSyntax {
     private static func isUnicodeWordScalar(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isAlphabetic { return true }
         switch scalar.properties.generalCategory {
-        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation:
-            return true
-        default:
-            return scalar.value == 0x200C || scalar.value == 0x200D
+        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation: return true
+        default: return scalar.value == 0x200C || scalar.value == 0x200D
         }
     }
 
@@ -269,27 +252,20 @@ extension LoomSyntax {
     }
 
     private static func advanceToNextLineStart(_ source: String, from index: String.UTF8View.Index) -> String.UTF8View.Index {
-        let utf8 = source.utf8
-        let end = utf8.endIndex
+        let utf8 = source.utf8, end = source.utf8.endIndex
         var i = index
         while i < end {
             let b = utf8[i]
-            if b == 0x0A || b == 0x0B || b == 0x0C {
-                return utf8.index(after: i)
-            }
+            if b == 0x0A || b == 0x0B || b == 0x0C { return utf8.index(after: i) }
             if b == 0x0D {
                 let next = utf8.index(after: i)
-                if next < end && utf8[next] == 0x0A {
-                    return utf8.index(after: next)
-                }
+                if next < end && utf8[next] == 0x0A { return utf8.index(after: next) }
                 return next
             }
             if b >= 0x80, let scalarIndex = i.samePosition(in: source.unicodeScalars) {
                 let scalar = source.unicodeScalars[scalarIndex]
                 let next = source.unicodeScalars.index(after: scalarIndex)
-                if scalar.value == 0x85 || scalar.value == 0x2028 || scalar.value == 0x2029 {
-                    return next
-                }
+                if scalar.value == 0x85 || scalar.value == 0x2028 || scalar.value == 0x2029 { return next }
                 i = next
                 continue
             }

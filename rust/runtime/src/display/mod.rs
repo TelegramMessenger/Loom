@@ -56,6 +56,7 @@ pub use pie::{PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_parti
 mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;
+pub use loom_charts::Rect as ChartRect;
 pub use loom_vectors::path::Path as PathData;
 pub use chart::{
     ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage,
@@ -173,6 +174,10 @@ impl crate::layout::page::PageLayout {
             cap: line.and_then(|line| line.cap),
             join: line.and_then(|line| line.join),
         }
+    }
+
+    pub fn moving_opacity(&self, element: u32) -> Option<f64> {
+        self.movers.shown(element).map(|shown| shown.opacity)
     }
 
     pub fn moving_corners(&self, element: u32) -> Option<([f64; 4], bool)> {

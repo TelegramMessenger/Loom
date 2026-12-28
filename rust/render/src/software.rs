@@ -17,6 +17,7 @@ mod pictures;
 mod shadow;
 mod text;
 mod vector;
+pub use vector::{vector_pixels, vector_pixels_stroked};
 pub use pictures::{Bitmap, PictureSource};
 pub use text::{GlyphMask, GlyphSource};
 
@@ -41,7 +42,7 @@ pub fn paint(
         display: content,
         resources: &(),
     };
-    render(surface, list, runtime, None, None, None)
+    render(surface, list, runtime, None, None, None, None)
 }
 
 pub fn paint_with_text(
@@ -50,7 +51,7 @@ pub fn paint_with_text(
     runtime: RuntimeFrame<'_>,
     glyphs: &dyn GlyphSource,
 ) -> Result<PictureLayer, PaintError> {
-    render(surface, list, runtime, Some(glyphs), None, None)
+    render(surface, list, runtime, Some(glyphs), None, None, None)
 }
 
 pub fn paint_with_pictures(
@@ -60,7 +61,7 @@ pub fn paint_with_pictures(
     glyphs: Option<&dyn GlyphSource>,
     pictures: &dyn PictureSource,
 ) -> Result<PictureLayer, PaintError> {
-    render(surface, list, runtime, glyphs, Some(pictures), None)
+    render(surface, list, runtime, glyphs, Some(pictures), None, None)
 }
 
 pub fn paint_on_background(
@@ -78,6 +79,7 @@ pub fn paint_on_background(
         Some(glyphs),
         Some(pictures),
         background,
+        None,
     )
 }
 
@@ -88,6 +90,7 @@ fn render(
     glyphs: Option<&dyn GlyphSource>,
     pictures: Option<&dyn PictureSource>,
     background: Option<[f32; 4]>,
+    shades: Option<&crate::vector::Shades<'_>>,
 ) -> Result<PictureLayer, PaintError> {
     surface.validate()?;
     runtime.compose(list).validate()?;
@@ -115,6 +118,7 @@ fn render(
         runtime,
         glyphs,
         pictures,
+        shades,
         scale: surface.scale.into(),
         effects: surface.effects,
         rounded_clip: false,
@@ -140,6 +144,7 @@ struct Painter<'a> {
     runtime: RuntimeFrame<'a>,
     glyphs: Option<&'a dyn GlyphSource>,
     pictures: Option<&'a dyn PictureSource>,
+    shades: Option<&'a crate::vector::Shades<'a>>,
     scale: f64,
     effects: bool,
     rounded_clip: bool,
@@ -159,6 +164,7 @@ impl<'a> Painter<'a> {
             runtime: self.runtime,
             glyphs: self.glyphs,
             pictures: self.pictures,
+            shades: self.shades,
             scale: self.scale,
             effects: self.effects,
             rounded_clip: self.rounded_clip,
@@ -182,7 +188,7 @@ impl<'a> Painter<'a> {
                 Command::Quad(i) => self.quad(image, self.list.quads[i as usize], clip)?,
                 Command::Group { layer, children } => {
                     let (group, tail) = rest.split_at(children as usize);
-                    self.group(image, self.list.layers[layer as usize], group, clip)?;
+                    self.group(image, layer, group, clip)?;
                     commands = tail;
                 }
                 Command::Layers(range) => {
@@ -243,7 +249,7 @@ impl<'a> Painter<'a> {
                 Command::GradientPicture(i) => {
                     self.gradient_picture(image, self.list.gradients[i as usize], clip)?
                 }
-                Command::Path(i) => self.path(image, self.list.paths[i as usize], clip)?,
+                Command::Path(i) => self.path(image, i as usize, clip)?,
                 Command::Glass(i) => self.glass(image, self.list.glass[i as usize], clip)?,
                 Command::Shadow(i) => self.box_shadow(image, self.list.shadows[i as usize], clip)?,
             }
@@ -254,11 +260,12 @@ impl<'a> Painter<'a> {
     fn group(
         &self,
         image: &mut PictureLayer,
-        layer: Layer,
+        layer: u32,
         children: &[Command],
         clip: Edges,
     ) -> Result<(), PaintError> {
-        let (bounds, mask, opacity) = match layer {
+        let effect = self.shades.and_then(|shades| shades.effects.get(&layer));
+        let (bounds, mask, opacity) = match self.list.layers[layer as usize] {
             Layer::Clip(frame) => {
                 let part =
                     clip.intersect(Edges::frame(frame).device(self.scale, !self.rounded_clip));
@@ -271,8 +278,8 @@ impl<'a> Painter<'a> {
                 let mask = self.shape(shape)?;
                 (clip.intersect(mask.rect), Some(mask), 1.)
             }
-            Layer::Opacity(1.) => return self.draw(image, children, clip),
-            Layer::Opacity(alpha) => (clip, None, alpha),
+            Layer::Opacity(1.) if effect.is_none() => return self.draw(image, children, clip),
+            Layer::Opacity(alpha) => (effect.map_or(clip, |e| clip.intersect(e.bounds)), None, alpha),
             Layer::Composite(frame) => (
                 clip.intersect(Edges::frame(frame).device(self.scale, false)),
                 None,
@@ -286,7 +293,7 @@ impl<'a> Painter<'a> {
                 }
                 .turned(image, t, children, clip);
             }
-            Layer::Mask { content, .. } => return self.masked(image, content, children, clip),
+            Layer::Mask { content, bounds } => return self.masked(image, content, bounds, children, clip),
             Layer::Cut { bounds, mode } => return self.cut(image, bounds, mode, children, clip),
             Layer::CrossFade { before, progress } => {
                 return self.crossed(image, before, progress, children, clip);
@@ -300,7 +307,7 @@ impl<'a> Painter<'a> {
         if children.is_empty() || !bounds.positive() || opacity == 0. {
             return self.draw(image, children, Edges::default());
         }
-        let mut group = PictureLayer::covering(bounds.points(1.))?;
+        let mut group = PictureLayer::covering(effect.map_or(bounds, |e| e.bounds).points(1.))?;
         let area = group.area();
         let whole = Edges {
             left: area.columns.start as f64,
@@ -318,7 +325,19 @@ impl<'a> Painter<'a> {
             ..self.under(&behind)
         }
         .draw(&mut group, children, whole)?;
-        if !integral(bounds) {
+        if let Some(effect) = effect {
+            let size = [
+                (whole.right - whole.left) as usize,
+                (whole.bottom - whole.top) as usize,
+            ];
+            let mut output = vec![0; group.bgra().len()];
+            if !crate::vector::effect_pixels::apply(group.bgra(), &mut output, size, effect.filter, &effect.place)
+                || !group.ink().canvas_mut().replace_bytes(&output)
+            {
+                return Err(Error::Effect.into());
+            }
+        }
+        if bounds != whole {
             let coverage = polygon_coverage(&[corners(bounds)], false, group.area());
             group.ink().canvas_mut().keep(&coverage);
         }
@@ -539,6 +558,7 @@ fn software_background_is_premultiplied_bgra() {
         None,
         None,
         Some([1., 0.5, 0.25, 0.5]),
+        None,
     )
     .unwrap();
     assert_eq!(image.bgra(), &[32, 64, 128, 128]);

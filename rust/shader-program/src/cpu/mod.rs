@@ -159,10 +159,30 @@ impl<const N: usize> Machine<N> {
                 {
                     *kernel = Kernel::Slope(k);
                     machine.slopes = true;
+                    machine.settled = false;
                 }
             }
         }
         Ok(machine)
+    }
+    pub fn with_lanes<const M: usize>(&self) -> Machine<M> {
+        Machine {
+            kind: self.kind,
+            code: Arc::clone(&self.code),
+            fast: self.fast.clone(),
+            prepare: Arc::clone(&self.prepare),
+            frames: Arc::clone(&self.frames),
+            registers: self.registers.iter().map(|lanes| [lanes[0]; M]).collect(),
+            inputs: self.inputs,
+            arguments: self.arguments,
+            dirty: true,
+            prepared_mask: 0,
+            settled: self.settled,
+            slopes: self.slopes,
+            settled_spared: self.settled_spared,
+            prepared_spared: 0,
+            spared: 0,
+        }
     }
     pub fn spared(&self) -> u64 {
         self.spared
@@ -240,7 +260,7 @@ impl<const N: usize> Machine<N> {
         let mut flow = Flow::new(active);
         match &self.fast {
             Some(fast) if lanes == full => {
-                fast::run_fast(fast, &self.code, body.end, &self.frames, &mut self.registers, &mut flow, sampler)
+                fast::run_fast(fast, 0..fast.len(), &self.code, &self.frames, &mut self.registers, &mut flow, sampler)
             }
             _ => run(&self.code, &self.code, body, &self.frames, &mut self.registers, &mut flow, sampler),
         }
@@ -260,6 +280,20 @@ impl<const N: usize> Machine<N> {
         }
         self.execute(1, &mut |_, _, _| [0.; 4]);
         Some(std::array::from_fn(|i| self.registers[self.entry().result + i][0]))
+    }
+    fn places(&mut self, range: Range<usize>) -> [[f32; 16]; N] {
+        if !self.settled {
+            let mut places = [[0.; 16]; N];
+            for (place, index) in places.iter_mut().zip(range) {
+                self.set(Input::InstanceIndex, &[index as f32]);
+                *place = self.place().unwrap_or_default();
+            }
+            return places;
+        }
+        self.set_lanes(Input::InstanceIndex, &[std::array::from_fn(|i| (range.start + i) as f32)]);
+        self.execute(u32::MAX, &mut |_, _, _| [0.; 4]);
+        let result = self.entry().result;
+        std::array::from_fn(|i| std::array::from_fn(|k| self.registers[result + k][i]))
     }
     pub fn row(&mut self, x: f32, y: f32, step: f32, out: &mut [[f32; 4]], sampler: &mut Sampler<'_>) {
         for (j, chunk) in out.chunks_mut(N).enumerate() {

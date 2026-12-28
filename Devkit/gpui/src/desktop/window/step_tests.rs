@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::{media::tests::exclusive, stage::*, text};
+use crate::desktop::{media::{self, tests::exclusive}, stage::{*, soft::{loom_turn_begin, loom_turn_end}}, text};
 use gpui::{AnyWindowHandle, RequestFrameOptions, TestAppContext, TestBackgroundExecutorExt as _};
 use std::{collections::HashMap, ffi::CStr};
 
@@ -16,6 +16,7 @@ enum Content {
     Pill,
     Faded,
     Grouped,
+    Masked,
     Blurred,
     Mixed,
     Behind,
@@ -26,6 +27,7 @@ enum Content {
     Cast,
     Veiled,
     Paced,
+    Steady,
     Other,
     Offbeat,
     Gone,
@@ -53,6 +55,8 @@ enum Part {
     ClipClose,
     Text(usize, [f32; 3], f32, u32),
     Moving(f32, f32),
+    Picture(u32, [f32; 4]),
+    Turned([f32; 4], f32, u32),
 }
 
 const WORDS: [&[(&CStr, f32, u32, u32)]; 9] = [
@@ -193,9 +197,19 @@ fn show(part: &Part, time: f64) {
             loom_text_paint(EMOJI.get(), 0, 4., 40., scale, 1., false, 0);
         }
         Part::ClipOpen([x, y, w, h]) => loom_clip_push(x, y, w, h),
+        Part::Picture(id, [x, y, w, h]) => assert!(media::loom_image_paint(id, 0., x, y, w, h, x, y, w, h, 0., 0., 0., 0., 0, 1., 1.)),
         Part::ClipClose => loom_clip_pop(),
         Part::Text(words, [x, y, scale], opacity, ink) => loom_text_paint(text_of(words), 0, x, y, scale, opacity, ink > 0, ink),
         Part::Moving(x, y) => moving(x, y, time),
+        Part::Turned([x, y, w, h], degrees, color) => {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            assert!(loom_turn_begin());
+            loom_gradient(0.);
+            loom_gradient_stop(0., color);
+            loom_gradient_stop(1., 0xffffff00);
+            loom_quad(-w / 2., -h / 2., w, h, 0., 0., 0., 0., 0, 0., 0);
+            assert!(loom_turn_end(cos, sin, -sin, cos, x + w / 2., y + h / 2., 1.));
+        }
     }
 }
 
@@ -260,6 +274,17 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
                 loom_group_end(1, 0.5);
             }
         }
+        Content::Masked => {
+            glass::set_window_effects(false);
+            assert!(loom_group_begin(0., 0., 80., 60., false));
+            block(0., -10., 80., 90., 0x204080ff);
+            ring(16., 30.);
+            loom_group_next();
+            loom_gradient(180.);
+            [(0., 0), (0.25, 0xff), (1., 0xff)].map(|(at, color)| loom_gradient_stop(at, color));
+            loom_quad(0., 0., 80., 60., 0., 0., 0., 0., 0, 0., 0);
+            loom_group_end(0, 1.);
+        }
         Content::Blurred => {
             loom_blur_begin();
             block(2., 2., 6., 6., 0x208020ff);
@@ -323,6 +348,7 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
             ring(10., 10.);
             loom_host_pace(0.1);
         }
+        Content::Steady => loom_host_pace(1. / 60.),
         Content::Other => wheel(10., 10., time, EVERY, &[0x00ff00ff, 0x0000ffff, 0xff0000ff]),
         Content::Offbeat => {
             loom_path_begin();
@@ -427,7 +453,7 @@ fn each_mark(mut check: impl FnMut(f32)) {
     WAIT.set(None);
 }
 
-const PLAYING: [Content; 12] = [Content::Bare, Content::Above, Content::Between, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Veiled, Content::Other, Content::Behind];
+const PLAYING: [Content; 13] = [Content::Bare, Content::Masked, Content::Above, Content::Between, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Veiled, Content::Other, Content::Behind];
 const STAGING_AGAIN: [Content; 7] = [Content::RoundCut, Content::Pill, Content::Faded, Content::Grouped, Content::Blurred, Content::Mixed, Content::Offbeat];
 
 fn moment(step: u32) -> f64 {
@@ -628,6 +654,21 @@ fn a_part_is_drawn_again_as_often_as_it_asks() {
 }
 
 #[test]
+fn only_the_first_of_many_frames_starts_a_task() {
+    let _guard = exclusive();
+    let mut stand = Stand::new(Content::Steady, 1.);
+    let frames = [20, 40, 60, 80].map(|time| {
+        let staged = stand.painted().0;
+        TEST_TIME.set(Some(10. + f64::from(time) / 1000.));
+        stand.cx.platform().window(stand.window).unwrap().simulate_frame_request(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        let has_task = stand.cx.tick();
+        stand.cx.run_until_parked();
+        (stand.painted().0 - staged, has_task)
+    });
+    assert_eq!(frames, [(1, true), (1, false), (1, false), (1, false)]);
+}
+
+#[test]
 fn a_part_that_ends_leaves_a_window_at_rest() {
     let _guard = exclusive();
     for wait in [EVERY, 1. / 60.] {
@@ -710,6 +751,27 @@ fn a_blinking_block_paints_only_itself() {
         count
     }).collect();
     assert!(counts[0] > 60 && counts[1..].iter().all(|count| *count <= 2), "{counts:?}");
+}
+
+#[test]
+fn a_box_without_a_visible_color_paints_nothing() {
+    let _guard = exclusive();
+    let still: Vec<Part> = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80)).collect();
+    let with = |color: u32| [&still[..30], &[Part::Block([20., 20., 60., 30.], 4., color)], &still[30..]].concat();
+    let shots = [0xffffff00, 0xffffff08, 0xffffff80].map(|color| (with(color), whole(&with(color), 1.)));
+    let bare = whole(&still, 1.);
+    PARTS.set(still.clone());
+    let mut stand = Stand::new(Content::Parts, 1.);
+    let frames = stand.painted().1;
+    for _ in 0..3 {
+        assert_eq!((stand.change(&shots[0].0), stand.change(&still)), (0, 0));
+    }
+    assert!(stand.pixels() == bare && shots[0].1 == bare && stand.painted().1 == frames);
+    for (parts, shown) in shots.iter().chain(shots.iter().rev()) {
+        stand.change(parts);
+        assert!(stand.pixels() == *shown);
+    }
+    assert!(shots[1].1 != bare && shots[2].1 != shots[1].1);
 }
 
 #[test]
@@ -850,6 +912,34 @@ fn a_blinking_block_inside_a_rounded_or_faded_group_paints_only_itself() {
             assert!(stand.pixels() == shots[0], "{name} at {scale}, force_render");
             stand.change(&scene(true));
             assert!(stand.pixels() == shots[1], "{name} at {scale}, after force_render");
+        }
+    }
+}
+
+#[test]
+fn a_picture_in_strips_looks_like_a_whole_one() {
+    let _guard = exclusive();
+    for (scale, at, stretch) in [(1., [4., 2.], 1.), (1.5, [4., 2.], 1.), (2., [3.5, 2.5], 1.), (2., [4., 2.], 0.9)] {
+        PARTS.take();
+        let mut stand = Stand::new(Content::Parts, scale);
+        let id = media::loom_image_create();
+        let [width, height] = [100., 80.].map(|side: f32| (side * scale) as u32);
+        let mut rgba: Vec<u8> = (0..width * height).flat_map(|pixel| [pixel % width, pixel / width, pixel % 7, 255].map(|channel| (channel % 128) as u8)).collect();
+        let parts = [Part::Block([0., 0., 120., 90.], 0., 0x3390ecff), Part::Picture(id, [at[0], at[1], 100. * stretch, 80. * stretch])];
+        assert!(media::strips::push(id, width, height, &rgba));
+        stand.change(&parts);
+        let mut shown = Vec::new();
+        for band in 0..height as usize / 16 {
+            let row = width as usize * 4;
+            rgba[band * 16 * row..(band + 1) * 16 * row].iter_mut().for_each(|channel| *channel ^= 32);
+            assert!(media::strips::push(id, width, height, &rgba));
+            stand.change(&parts);
+            shown.push((rgba.clone(), stand.pixels()));
+        }
+        for (band, (rgba, pixels)) in shown.into_iter().enumerate() {
+            assert!(media::loom_image_push(id, width, height, Some(rgba.as_slice().into())));
+            stand.change(&parts);
+            assert!(stand.pixels() == pixels, "band {band} at {scale}, {at:?}, {stretch}");
         }
     }
 }
@@ -1344,6 +1434,28 @@ fn a_list_that_scrolls_paints_only_itself() {
 }
 
 #[test]
+fn a_long_row_that_changes_together_with_a_far_block_leaves_the_rest_alone() {
+    let _guard = exclusive();
+    let frame = |step: u32, long: u32| {
+        let block = |x: f32, y: f32, color: u32| Part::Block([x, y, 3., 5.], 0., color);
+        let beside = (0..BESIDE as u32).map(|at| block((at % 30) as f32 * 4., (at / 30) as f32 * 7., 0x3390ecff));
+        let row = (0..long).map(|at| block((at % 30) as f32 * 4., 40. + (at / 30) as f32 * 7., 0x34c75900 + 0x80 + (step * 9 + at) % 0x70));
+        std::iter::once(block(0., 80., 0xff3b3000 + 0x80 + step * 9)).chain(beside).chain(row).collect::<Vec<_>>()
+    };
+    for (long, scale) in [(12, 1.), (17, 1.), (40, 1.), (40, 1.5)] {
+        let frames: Vec<_> = (0..8).map(|step| frame(step, long)).collect();
+        let shots: Vec<_> = frames.iter().map(|parts| whole(parts, scale)).collect();
+        PARTS.set(frames[0].clone());
+        let mut stand = Stand::new(Content::Parts, scale);
+        for step in 1..frames.len() {
+            let count = stand.change(&frames[step]);
+            assert!(stand.pixels() == shots[step], "{long} in step {step} at {scale}");
+            assert!(step == 1 || count <= long as usize + 1, "{count} for {long} in step {step} at {scale}");
+        }
+    }
+}
+
+#[test]
 fn a_blinking_block_in_a_list_paints_only_itself_soon_after_the_list_stands_still() {
     let _guard = exclusive();
     let list = |by: f32, shown: bool| {
@@ -1478,4 +1590,52 @@ fn a_part_that_starts_to_move_in_kept_items_is_not_kept_with_them() {
     drop(stand);
     assert!(pixels == whole_at(&shown, 1., moment(1)));
     WAIT.set(None);
+}
+
+#[cfg(feature = "capture")]
+#[test]
+fn another_pointer_over_the_same_page_paints_nothing() {
+    use crate::desktop::pointer::{loom_cursor_ask, loom_cursor_release};
+    let _guard = exclusive();
+    let still: Vec<Part> = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80)).collect();
+    let [left, right] = [30., 70.].map(|x| [&still[..], &[Part::Block([x, 30., 2., 14.], 0., 0xff0000ff)]].concat());
+    PARTS.set(still.clone());
+    let mut stand = Stand::new(Content::Parts, 1.);
+    let shape = |stand: &mut Stand| stand.cx.update(|cx| cx.debug_state()["windows"][0]["cursor_style"].as_str().unwrap_or_default().to_owned());
+    let over = |stand: &mut Stand, parts: &[Part]| {
+        let (pixels, frames) = (stand.pixels(), stand.painted().1);
+        for (kind, name) in [(1, "PointingHand"), (2, "IBeam"), (1, "PointingHand"), (3, "ResizeLeftRight")] {
+            loom_cursor_ask(kind);
+            assert_eq!((stand.change(parts), shape(stand).as_str()), (0, name));
+        }
+        loom_cursor_release();
+        assert_eq!((stand.change(parts), shape(stand).as_str()), (0, "Arrow"));
+        assert!(stand.pixels() == pixels && stand.painted().1 == frames);
+    };
+    over(&mut stand, &still);
+    assert!(stand.change(&left) > 0);
+    over(&mut stand, &left);
+    loom_cursor_ask(2);
+    assert!(stand.change(&right) > 0 && shape(&mut stand) == "IBeam");
+    assert!(stand.pixels() == whole(&right, 1.));
+    loom_cursor_release();
+}
+
+#[test]
+fn a_light_that_moves_over_a_turned_picture_paints_only_its_place() {
+    let _guard = exclusive();
+    let still: Vec<Part> = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80)).collect();
+    let page = |step: u32| [&still[..40], &[Part::Turned([30., 30., 20., 20.], 45., step * 0x30 << 24 | 0x80ff80c0)], &still[40..]].concat();
+    for scale in [1., 2.] {
+        let shots: Vec<_> = (0..5).map(|step| whole(&page(step), scale)).collect();
+        assert!(shots.windows(2).all(|pair| pair[0] != pair[1]));
+        PARTS.set(page(0));
+        let mut stand = Stand::new(Content::Parts, scale);
+        let counts: Vec<usize> = (1..5).map(|step| {
+            let count = stand.change(&page(step as u32));
+            assert!(stand.pixels() == shots[step], "step {step} at {scale}");
+            count
+        }).collect();
+        assert!(counts[0] > 60 && counts[1..].iter().all(|count| *count <= 2), "{counts:?} at {scale}");
+    }
 }

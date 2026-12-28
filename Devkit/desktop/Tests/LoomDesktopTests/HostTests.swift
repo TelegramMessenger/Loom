@@ -9,15 +9,12 @@ final class HostTests: ScreenTestCase {
     private let point = CGPoint(x: 50, y: 50)
 
     func testOnlyTheChosenAlternativeAppearsOnDesktop() throws {
-        let screen = try make("""
+        let screen = try open("""
         ViewThatFits {
             HStack { Text("wide").onAppear { emit("wide") }.onDisappear { emit("hideWide") } }.frame(minWidth: 500)
             Text("narrow").onAppear { emit("narrow") }.onDisappear { emit("hideNarrow") }
         }
         """)
-        var events: [String] = []
-        screen.hear { name, _ in events.append(name) }
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(events, ["narrow"])
         let wide = CGSize(width: 600, height: 100)
         screen.frame(wide, scale: 1, time: 1)
@@ -83,14 +80,11 @@ final class HostTests: ScreenTestCase {
     }
 
     func testControlClickUsesThePlatformContextMenuGesture() throws {
-        let screen = try make("""
+        let screen = try open("""
         Rect().fillWidth().fillHeight()
             .onTap { emit("tap", contains(modifiers, "ctrl")) }
             .onMenu { emit("menu") }
         """)
-        var events: [String] = []
-        screen.hear { name, args in events.append(name + (args.first.map { " " + $0.text } ?? "")) }
-        screen.frame(size, scale: 1, time: 0)
         screen.click(point)
         screen.click(point, modifiers: 2)
         screen.click(point, button: 1, modifiers: 2)
@@ -242,12 +236,9 @@ final class HostTests: ScreenTestCase {
 
     func testTheDocumentStartsWithTheDirection() throws {
         for rightToLeft in [false, true] {
-            let screen = try make("""
+            let screen = try open("""
             VStack { Rect().onAppear { emit("appeared", env.rtl) }.onChange(of: env.rtl) { emit("changed", env.rtl) } }
             """, rightToLeft: rightToLeft)
-            var events: [String] = []
-            screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
-            screen.frame(size, scale: 1, time: 0)
             XCTAssertEqual(events, ["appeared \(rightToLeft)"])
         }
     }
@@ -261,10 +252,9 @@ final class HostTests: ScreenTestCase {
             (".anchor(x: 0.25, y: 1)", true, CGPoint(x: 25, y: 50)),
             ("", false, CGPoint(x: 50, y: 25)),
         ] {
-            let screen = try make("""
+            let screen = try open("""
             Rect().fill("red").frame(width: 200, height: 100).scale(0.5)\(modifier).id("box")
             """, rightToLeft: rtl)
-            screen.frame(size, scale: 1, time: 0)
             let inside = CGPoint(x: origin.x + 10, y: origin.y + 10)
             let hit = try XCTUnwrap(screen.hit(inside) { $0.style.id == "box" })
             XCTAssertEqual(hit.local, CGPoint(x: 20, y: 20))
@@ -273,34 +263,30 @@ final class HostTests: ScreenTestCase {
     }
 
     func testScrollAnchorDoesNotMoveTheScaleOrigin() throws {
-        let screen = try make("""
+        let screen = try open("""
         ScrollView { Rect().frame(width: 200, height: 300) }
             .frame(width: 200, height: 100).scale(0.5).anchor(.bottom).id("scroll")
         """)
-        screen.frame(size, scale: 1, time: 0)
         let hit = try XCTUnwrap(screen.hit(CGPoint(x: 60, y: 35)) { $0.style.id == "scroll" })
         XCTAssertEqual(hit.local, CGPoint(x: 20, y: 20))
     }
 
     func testAnEmbeddedScreenTakesThePress() throws {
         let window = try make("Media(\"screen:child\").fillWidth().fillHeight()"), child = try make("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }")
-        var events: [String] = []
         window.embedded = { $0 == "screen:child" ? child : nil }
-        child.hear { name, _ in events.append(name) }
         window.frame(size, scale: 1, time: 0)
         window.click(point)
         XCTAssertEqual(events, ["tap"])
     }
 
     func testDocumentTokensFollowTheirStateAndTheTheme() throws {
-        let screen = try make("""
+        let screen = try open("""
         meta background = "card"
         meta tokens = ["card": "accent"]
         meta tokensState = "t"
         state t = ["card": "#ff0000"]
         Rect().fillWidth().fillHeight().onTap { t = ["card": "text"] }
         """)
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(screen.background, Ink(rgb: 0xff0000))
         screen.click(point)
         screen.frame(size, scale: 1, time: 1)
@@ -879,8 +865,7 @@ final class HostTests: ScreenTestCase {
     }
 
     func testOpeningAnEditMenuOverUndoDoesNotUndoTheEdit() throws {
-        let screen = try make("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
-        screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
+        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)", size: CGSize(width: 240, height: 240))
         XCTAssertTrue(screen.focus(on: "input"))
         screen.type("a")
         let point = CGPoint(x: 120, y: 48)
@@ -895,8 +880,7 @@ final class HostTests: ScreenTestCase {
     }
 
     func testArrowsStepThroughTheEnabledEditCommandsAndReturnRunsOne() throws {
-        let screen = try make("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
-        screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
+        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)", size: CGSize(width: 240, height: 240))
         XCTAssertTrue(screen.focus(on: "input"))
         screen.type("a")
         screen.down(CGPoint(x: 120, y: 48), button: 1, clicks: 1, modifiers: 0)
@@ -1064,24 +1048,22 @@ final class HostTests: ScreenTestCase {
     }
 
     func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {
-        let screen = try make("""
+        let screen = try open("""
         state showKnob = true
         ScrollView {
             Rect().frame(height: 400).fillWidth()
         }.fillWidth().fillHeight().elastic("none").scrollerInsets(top: 20, bottom: 10).scrollIndicators(showKnob)
         """)
-        screen.frame(size, scale: 1, time: 0)
         let scroll = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)
-        let top = try XCTUnwrap(Painter.scrollIndicator(scroll))
+        let top = try XCTUnwrap(ScrollBar.Track(scroll)?.knob)
         XCTAssertEqual(top.minY, 20)
         XCTAssertEqual(top.height, 24)
         screen.scroll(point, dx: 0, dy: -400, precise: true)
-        let bottom = try XCTUnwrap(Painter.scrollIndicator(scroll))
-        XCTAssertEqual(bottom.maxY, 90)
+        XCTAssertEqual(ScrollBar.Track(scroll)?.knob.maxY, 90)
         screen.show(["showKnob": .bool(false)])
         screen.frame(size, scale: 1, time: 1)
         let hidden = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)
-        XCTAssertNil(Painter.scrollIndicator(hidden))
+        XCTAssertNil(ScrollBar.Track(hidden))
         screen.scroll(point, dx: 0, dy: 400, precise: true)
         XCTAssertEqual(hidden.scrollOffset.y, 0)
     }
@@ -1116,10 +1098,9 @@ final class HostTests: ScreenTestCase {
     }
 
     func testRootFieldKeepsClickFocusAcrossFrames() throws {
-        let screen = try make("""
+        let screen = try open("""
         TextField("Name").id("name").frame(width: 200, height: 100)
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.click(point)
         XCTAssertTrue(screen.editing)
         screen.frame(size, scale: 1, time: 1)
@@ -1130,11 +1111,10 @@ final class HostTests: ScreenTestCase {
     }
 
     func testRootFieldAcceptsTabAndNamedFocusUntilDisabled() throws {
-        let screen = try make("""
+        let screen = try open("""
         state locked = false
         TextField("Name").id("name").disabled(locked)
         """)
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(screen.holds("name"))
         screen.key("tab", modifiers: 0)
         XCTAssertTrue(screen.editing)

@@ -192,7 +192,7 @@ fn solid_batches_validate_every_layer_and_operation() {
     assert!(bound.hosted_picture(layer.instance + 1).is_none());
     assert_eq!(Input::Runtime(bound).validated_solid_clip(), Ok(None));
     let exit = loom_render::bindings::Prepared {
-        departing_pictures: &[(true, picture)],
+        departing_pictures: &[picture],
         ..Default::default()
     };
     assert_eq!(Input::Runtime(RuntimeFrame {
@@ -2789,7 +2789,7 @@ VStack {
 fn keyframes_the_display_can_not_play_still_ask_for_frames() {
     for keys in [
         "width: [10, 20], duration: 1, repeat: true",
-        "opacity: [0, 1], duration: 1, repeat: 3",
+        "opacity: [0, 1], width: [10, 20], duration: 1, repeat: 3",
         "opacity: [0, 1], width: [10, 20], duration: 1, repeat: true",
         "scale: [1, 2], scaleX: [2, 1], duration: 1, repeat: true",
         "scaleX: [2, 1], rotation: [0, 90], duration: 1, repeat: true",
@@ -2798,6 +2798,42 @@ fn keyframes_the_display_can_not_play_still_ask_for_frames() {
         let mut pages = looping(&format!(r##"VStack {{ Rect().fill("#ff0000").frame(width: 20, height: 10).keyframes({keys}) }}"##));
         assert!(pages[1].step(&[], &[], beat(100.1), &mut Room).unwrap().moves_on, "{keys}");
         assert!((0..9).all(|at| pages[1].snapshot().unwrap().display.drawing().unwrap().loop_at(at).is_none()));
+    }
+}
+
+#[test]
+fn the_display_plays_finite_keyframes_then_returns_to_the_resting_value() {
+    use loom_runtime::display::LoopPart;
+    for (view, part, duration, repeats, values) in [
+        (r##"Rect().fill("#ff0000").opacity(0.25).frame(width: 20, height: 10).keyframes(opacity: [0, 1], duration: 1, repeat: 3)"##,
+            LoopPart::Fade, 1., 3., &[(0., 0.), (1., 1.)][..]),
+        (r#"Text("A").opacity(0.25).keyframes(scale: [1, 1.5, 1], duration: 60)"#,
+            LoopPart::Turn, 60., 1., &[(0., 1.), (0.5, 1.5), (1., 1.)]),
+    ] {
+        let mut pages = looping(&format!("VStack {{ {view} }}"));
+        let end = 99. + duration * repeats;
+        let revision = pages[1].snapshot().unwrap().revision;
+        let shown = pages[1].step(&[], &[], beat(end - 1. / 60.), &mut Room).unwrap();
+        assert!(!shown.moves_on);
+        assert_eq!(shown.revision, revision);
+        let scene = shown.display.drawing().unwrap();
+        let (playing, _) = (0..scene.commands.len()).find_map(|at| scene.loop_at(at)).unwrap();
+        let rows = playing.rows(part);
+        assert_eq!(&rows[0][2..], &[values.len() as f64, 99., duration, 0., repeats]);
+        assert_eq!(rows[1..].iter().map(|row| (row[1], row[2])).collect::<Vec<_>>(), values);
+        assert_eq!(pages[1].motion_schedule(), (false, f64::INFINITY));
+
+        let mut resized = beat(end);
+        resized.viewport.width += 1.;
+        for page in &mut pages {
+            let shown = page.step(&[], &[], resized, &mut Room).unwrap();
+            assert!(!shown.moves_on);
+            let scene = shown.display.drawing().unwrap();
+            assert!((0..scene.commands.len()).all(|at| scene.loop_at(at).is_none()));
+            let resting = looks(scene, end);
+            assert_eq!(resting.len(), 1);
+            assert_eq!(resting[0].1, [0.25, 0., 0., 0., 0., 0.]);
+        }
     }
 }
 
@@ -2956,7 +2992,7 @@ fn a_shimmer_draws_the_band_before_the_outside_and_rests_between_sweeps() {
             }
             page.set_native_loops();
             let shot = page.step(&[], &[], surface(3.4), &mut Room).unwrap();
-            assert_eq!(shot.display.drawing().unwrap().missing.len(), 1);
+            assert!(shot.display.drawing().unwrap().missing.is_empty());
         }
     }
 }
@@ -3094,7 +3130,7 @@ fn a_light_wakes_the_page_only_when_the_display_does_not_move_it() {
         assert_eq!(moves(clear, ", vertical: true", true, now), (true, false), "{now}");
     }
     assert_eq!(moves(clear, ", static: true", true, 2.9), (true, false));
-    assert_eq!(moves(gray, ", outside: \"#ff0000\"", true, 1.3), (true, true));
+    assert_eq!(moves(gray, ", outside: \"#ff0000\"", true, 1.3), (true, false));
 }
 
 #[test]
@@ -3136,14 +3172,19 @@ fn a_radial_progress_cuts_its_glyph_and_its_badge_out_of_its_own_group() {
 
 #[test]
 fn what_moves_gets_an_even_beat_from_a_host_that_calls_with_every_refresh() {
+    assert_even_beat(r#"VStack { Text("A").keyframes(scale: [1, 1.5, 1], duration: 60) }"#, false);
+    assert_even_beat(r#"VStack { Text("A").keyframes(scale: [1, 1.5, 1], width: [10, 20, 10], duration: 60) }"#, true);
+}
+
+fn assert_even_beat(source: &str, native: bool) {
     use loom_runtime::page::{Page, Surface};
-    let bytes = compiled("VStack { Text(\"A\").keyframes(scale: [1, 1.5, 1], duration: 60) }");
+    let bytes = compiled(source);
     let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
     for opened in [10., 1_798_390_000.] {
         for (rate, pictures, latest) in [(60, 60, 0.002), (75, 75, 0.0005), (90, 45, 0.002), (120, 60, 0.002), (144, 72, 0.001)] {
             for late in [0., latest] {
                 let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(opened + late), &mut Room).unwrap();
-                page.set_native_loops();
+                if native { page.set_native_loops(); }
                 let mut last = page.snapshot().unwrap().revision;
                 let mut shown = Vec::new();
                 for call in 1..=rate {
@@ -3156,7 +3197,7 @@ fn what_moves_gets_an_even_beat_from_a_host_that_calls_with_every_refresh() {
                     }
                 }
                 let even: Vec<_> = (1..=pictures).map(|at| at * rate / pictures).collect();
-                assert_eq!(shown, even, "{rate} calls a second, {late} s late, opened at {opened}");
+                assert_eq!(shown, even, "{rate} calls a second, {late} s late, opened at {opened}, native: {native}");
             }
         }
     }
@@ -4092,6 +4133,103 @@ fn a_leaving_view_is_drawn_below_what_comes_after_it() {
 }
 
 #[test]
+fn a_view_that_leaves_below_others_lies_under_the_first_with_its_name() {
+    use loom_runtime::{
+        display::{Command, Step},
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let view = |color: &str, more: &str| format!(r##"Rect().fill("{color}").frame(width: 20, height: 20){more}"##);
+    let old = |id: &str| view("#cc6633", &format!(r#".transition("|fade/0.4+below").id("{id}")"#));
+    let (plain, tip) = (view("#33cc66", ""), view("#003399", r#".id("tip_2")"#));
+    for (name, body, below) in [
+        ("the view after it", format!("{plain}\nif shown {{ {} }}\nif !shown {{ {tip} }}", old("tip_1")), 1),
+        ("the view before it", format!("{plain}\nif !shown {{ {tip} }}\n{plain}\nif shown {{ {} }}", old("tip_1")), 1),
+        ("a view that was there", format!("{plain}\n{tip}\n{plain}\nif shown {{ {} }}", old("tip_1")), 1),
+        ("a name cut at a dash", format!("{plain}\n{tip}\n{plain}\nif shown {{ {} }}", old("tip-1")), 1),
+        ("a name without a mark", format!("{plain}\n{tip}\n{plain}\nif shown {{ {} }}", old("tip")), 1),
+        ("no name", format!("{plain}\n{tip}\n{plain}\nif shown {{ {} }}", old("")), 0),
+        ("another name", format!("{plain}\n{tip}\n{plain}\nif shown {{ {} }}\n{plain}", old("hint_1")), 3),
+        ("a longer name", format!("{plain}\n{tip}\n{plain}\nif shown {{ {} }}\n{plain}", old("tip_2_1")), 1),
+        ("a higher view", format!("{}\n{plain}\n{plain}\nif shown {{ {} }}\n{plain}", view("#003399", r#".id("tip_2").zIndex(1)"#), old("tip_1")), 0),
+        ("a view in a group", format!("{plain}\nGroup {{ {tip} }}\n{plain}\nif shown {{ {} }}", old("tip_1")), 1),
+        ("a view in a stack", format!("{plain}\nVStack {{ {tip} }}\n{plain}\nif shown {{ {} }}\n{plain}", old("tip_1")), 3),
+    ] {
+        let bytes = compiled(&format!("state shown = true\nZStack {{\n{body}\n}}.frame(width: 100, height: 100)\n"));
+        let mut surface = Surface { viewport: Size { width: 100., height: 100. }, now: 0., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let _ = page.step(&[], &[], surface, &mut Room).unwrap();
+        for (now, events) in [(1., vec![Event::Set(SlotId(0), Input::Bool(false))]), (1.1, vec![])] {
+            surface.now = now;
+            let snap = page.step(&events, &[], surface, &mut Room).unwrap();
+            let scene = snap.display.drawing().unwrap();
+            let [sample] = scene.exits.samples[..] else { panic!("{name}: {} views leave", scene.exits.samples.len()) };
+            let fills = |commands: &[Command]| commands.iter().filter(|c| matches!(c.step, Step::Fill { .. })).count();
+            assert_eq!(fills(&scene.commands[..sample.before.unwrap_or(scene.commands.len())]), below, "{name} at {now}");
+        }
+    }
+}
+
+#[test]
+fn a_view_that_leaves_below_another_stays_below_it_when_that_one_leaves_too() {
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    for rest in ["", "Rect().fill(\"#33cc66\").frame(width: 5, height: 5)"] {
+        let bytes = compiled(&format!(r##"
+state step = 0
+ZStack {{
+    Rect().fill("#ffffff").frame(width: 9, height: 9)
+    for i in (step < 2 ? [step] : []) key i {{
+        Rect().fill("#cc6633").frame(width: 20 + i * 10, height: 20).transition("|fade/0.4+below").id("tip_\(i)")
+    }}
+    {rest}
+}}.frame(width: 100, height: 100)
+"##));
+        let mut surface = Surface { viewport: Size { width: 100., height: 100. }, now: 0., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let _ = page.step(&[], &[], surface, &mut Room).unwrap();
+        for (now, step, widths) in [(1., 1, &[20.][..]), (1.1, 2, &[20., 30.]), (1.2, 2, &[20., 30.]), (1.45, 2, &[30.])] {
+            surface.now = now;
+            let snap = page.step(&[Event::Set(SlotId(0), Input::Int(step))], &[], surface, &mut Room).unwrap();
+            let samples = &snap.display.drawing().unwrap().exits.samples;
+            assert_eq!(samples.iter().map(|sample| sample.frame.width).collect::<Vec<_>>(), widths, "{rest} at {now}");
+            assert!(samples.windows(2).all(|pair| pair[0].before == pair[1].before), "{rest} at {now}");
+        }
+    }
+}
+
+#[test]
+fn views_that_leave_below_another_one_after_another_keep_the_order_they_left_in() {
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = compiled(r##"
+state step = 0
+ZStack {
+    for i in (step == 0 ? [1, 2, 3, 4] : step == 1 ? [1, 2, 3] : step == 2 ? [1, 2] : [1]) key i {
+        Rect().fill("#cc6633").frame(width: i * 10, height: 20).transition(i == 3 ? "|fade/0.4" : "|fade/0.4+below").id("tip_\(i)")
+    }
+}.frame(width: 100, height: 100)
+"##);
+    let mut surface = Surface { viewport: Size { width: 100., height: 100. }, now: 0., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.step(&[], &[], surface, &mut Room).unwrap();
+    for (now, step, under, over) in [(1., 1, &[40.][..], &[][..]), (1.1, 2, &[40.], &[30.]), (1.2, 3, &[40., 20.], &[30.])] {
+        surface.now = now;
+        let snap = page.step(&[Event::Set(SlotId(0), Input::Int(step))], &[], surface, &mut Room).unwrap();
+        let samples = &snap.display.drawing().unwrap().exits.samples;
+        let widths = |is_under| samples.iter().filter(|sample| sample.before.is_some() == is_under).map(|sample| sample.frame.width).collect::<Vec<_>>();
+        assert_eq!((&widths(true)[..], &widths(false)[..]), (under, over), "at {now}");
+    }
+}
+
+#[test]
 fn a_view_that_leaves_second_finds_its_place_in_a_container_that_changed() {
     use loom_runtime::{
         display::{Command, Step},
@@ -4255,7 +4393,6 @@ fn check_leaving_from_a_scrolled_list(bytes: &[u8], [before, meanwhile]: [f64; 2
         width: 20.,
         height: 10.,
         picture: None,
-        sinks: false,
         followers: Vec::new(),
         owner_parent,
     }).unwrap();
@@ -4735,6 +4872,54 @@ LOOM_FILL(copied) {
     assert_eq!((image.width, image.height), (8, 8));
     let row = &image.pixels[4 * 8 * 4..5 * 8 * 4];
     assert_eq!((&row[4..8], &row[24..28]), (&red[..], &blue[..]));
+}
+
+#[test]
+fn a_shader_over_an_element_is_quick_while_it_moves_and_is_drawn_sharp_once_when_it_rests() {
+    use loom_render::scene_pictures::{FillPicture, ScenePictures, ShownTexture};
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+state turn = 0
+component Turned() {
+    MetalView("turned", [turn], textures: [["element": "art"]]).frame(width: 400, height: 400)
+}
+ZStack {
+    Rect().fill("#ffffff").frame(width: 2, height: 1).id("art").opacity(0)
+    if turn == 2 { ZStack { Turned() } } else { Turned() }
+}.frame(width: 400, height: 400)
+
+shader turned """
+LOOM_FILL(turned) {
+    float2 uv = position / u.targetSize;
+    float wave = 0;
+    for (int i = 0; i < 24; i++) { wave += sin(uv.x * i + u.args[0].x); }
+    return half4(inputs.sample0(uv + wave * 0.001));
+}
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 400., height: 400. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let art = FillPicture::new(2, 1, &[255; 8], false).unwrap();
+    let mut pictures = ScenePictures::default();
+    let mut shown = |turn: i64| {
+        let events: &[_] = &[Event::Set(SlotId(0), Input::Int(turn))];
+        let snap = page.step(events, &[], surface, &mut Room).unwrap();
+        pictures
+            .prepare_with_sprites(&snap, 1., true, |_, _| Ok(None), |_| None, |_| {
+                Ok(Some(ShownTexture { picture: Some(art.clone()), ..Default::default() }))
+            })
+            .unwrap();
+        let image = pictures.images().first().unwrap();
+        (image.width, image.pixels.clone(), pictures.refining())
+    };
+    let first = shown(0);
+    let moving = [1, 2, 3].map(&mut shown);
+    let sharp = shown(3);
+    let resting = shown(3);
+    assert!(moving.iter().all(|frame| frame.0 < first.0 && frame.2), "{:?} {}", moving.map(|frame| frame.0), first.0);
+    assert_eq!((sharp.0, first.2, sharp.2), (first.0, false, false));
+    assert!(std::sync::Arc::ptr_eq(&sharp.1, &resting.1));
 }
 
 #[test]
@@ -5281,7 +5466,6 @@ ZStack {
     assert_ne!(departure.element, departure.owner);
     assert!(owner_parent.is_some());
     let element = departure.element.0;
-    let sinks = departure.sinks;
     let mut exits = Exits::default();
     exits.begin(&snap).unwrap();
     exits
@@ -5295,7 +5479,6 @@ ZStack {
                 width: 48.,
                 height: 48.,
                 picture,
-                sinks,
                 followers: Vec::new(),
                 owner_parent,
             },
@@ -5368,7 +5551,6 @@ VStack(spacing: 0) {
                 width: 10.,
                 height: 10.,
                 picture: None,
-                sinks: false,
                 followers: Vec::new(),
                 owner_parent,
             }).unwrap();
@@ -5386,6 +5568,60 @@ VStack(spacing: 0) {
         let widths: Vec<_> = samples.iter().map(|sample| if sample.frame.width == 10. { "nested" } else { "direct" }).collect();
         assert_eq!(widths, leaving, "slot {slot}");
     }
+}
+
+#[test]
+fn a_picture_that_leaves_below_others_knows_the_view_with_its_name() {
+    use loom_render::hosted_exit::{Exits, MediaFrame, painted};
+    use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+state shown = true
+ZStack {
+    Rect().fill("#ff0000").border("#000000").frame(width: 40, height: 40)
+    VStack { Rect().fill("#00ff00").border("#000000").frame(width: 20, height: 20) }.transition("|fade/0.4+below").id("tip_2")
+    Circle().fill("#0000ff").border("#000000").frame(width: 10, height: 10)
+    if shown {
+        Media("cat").frame(width: 30, height: 30).transition("|fade/0.4+below").id("tip_1")
+    }
+}.frame(width: 64, height: 64)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface { viewport: Size { width: 64., height: 64. }, now: 1., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+    let ids: Vec<_> = painted(&shown).map(|(_, id)| id).collect();
+    let picture = (0..shown.session.instances().len())
+        .find(|&at| shown.layout.element(at).is_some_and(|e| shown.layout.layout.tree.n(e).kind == loom_render::Kind::Media))
+        .unwrap();
+    let element = shown.session.instances()[picture].identity.0;
+    let at = ids.iter().position(|&id| id == element).unwrap();
+    let after = &ids[at - 2..at];
+    let (departure, owner_parent) = shown.layout.media_departure(picture).unwrap();
+    let mut exits = Exits::default();
+    exits.begin(&shown).unwrap();
+    exits.remember(departure, MediaFrame {
+        element,
+        source: "cat".into(),
+        mode: "fill".into(),
+        current: 0xffffffff,
+        width: 30.,
+        height: 30.,
+        picture: None,
+        followers: Vec::new(),
+        owner_parent,
+    }).unwrap();
+    exits.remember_order(&shown);
+    surface.now = 1.1;
+    let next = page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+    exits.begin(&next).unwrap();
+    let mut seen = Vec::new();
+    exits.sample(|frame, _| {
+        seen.push(frame.followers.clone());
+        Ok::<_, ()>(())
+    }).unwrap();
+    let [followers] = &seen[..] else { panic!("one picture leaves") };
+    assert_eq!(painted(&next).map(|(_, id)| id).find(|id| followers.contains(id)), Some(after[0]));
+    assert!(followers.contains(&after[1]));
 }
 
 #[test]
@@ -5424,7 +5660,6 @@ ZStack {
         width: 30.,
         height: 30.,
         picture: None,
-        sinks: false,
         followers: Vec::new(),
         owner_parent,
     }).unwrap();
@@ -6238,6 +6473,65 @@ ZStack {{
 }
 
 #[test]
+fn a_press_uses_the_local_coordinates_of_each_flipped_view() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            batch::{Input, TimedInput},
+        },
+        page::{Page, Surface},
+    };
+    let plain = "[[true, 40, 40], [false, 140, 80]]";
+    let flipped = "[[true, 140, 40], [false, 40, 80]]";
+    let shifted = "[[true, 28, 40], [false, 128, 80]]";
+    for (parent, child, offset, expected) in [
+        (false, false, "", [plain, plain]),
+        (true, false, "", [plain, flipped]),
+        (false, true, "", [plain, flipped]),
+        (true, true, "", [plain, plain]),
+        (true, true, ".offset(x: 12, y: 0)", [shifted, shifted]),
+    ] {
+        let bytes = compiled(&format!(
+            r#"
+state calls = []
+ZStack {{
+    Rect().frame(width: 180, height: 120).flipsForRightToLeft({child}){offset}
+        .onPress {{ calls.append([pressed, x, y]) }}
+}}.frame(width: 400, height: 300).flipsForRightToLeft({parent})
+"#
+        ));
+        let calls = [false, true].map(|right_to_left| {
+            let surface = Surface {
+                viewport: Size {
+                    width: 400.,
+                    height: 300.,
+                },
+                right_to_left,
+                ..Surface::default()
+            };
+            let mut page =
+                Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            for event in [
+                Input::PressHandlerBegin {
+                    point: Point { x: 150., y: 130. },
+                    replacing: true,
+                },
+                Input::PressHandlerEnd {
+                    point: Some(Point { x: 250., y: 170. }),
+                },
+            ] {
+                let input = TimedInput { time: 0., event };
+                page.step_inputs(&[], &[input], surface, &mut Room, |_, _, _| unreachable!())
+                    .unwrap();
+            }
+            let session = page.snapshot().unwrap().session;
+            session.values().text(session.state()[0]).unwrap()
+        });
+        assert_eq!(calls, expected, "parent={parent} child={child} {offset}");
+    }
+}
+
+#[test]
 fn a_wallpaper_asks_for_its_pattern_in_the_size_swift_asks_for() {
     use loom_render::{
         bindings::{PageScene, Prepared},
@@ -6568,10 +6862,43 @@ fn page_pointer_owns_row_feedback() {
 }
 
 #[test]
+fn a_text_with_a_link_leaves_the_pointer_to_the_platform() {
+    use loom_runtime::{controls::Point, model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let surface = Surface { viewport: Size { width: 200., height: 60. }, ..Surface::default() };
+    for (text, belongs) in [
+        (r#"Text("Read [the terms](terms)").markdown()"#, true),
+        (r#"Text("Read [the terms](terms)").markdown("links")"#, true),
+        (r#"Text("اقرأ [الشروط](terms)").markdown()"#, true),
+        (r#"Text(words).markdown()"#, true),
+        (r#"Text(spans: [["text": "terms", "link": "terms"]])"#, true),
+        (r#"Text(spans: ["words", ["text": "terms", "link": "terms"]])"#, true),
+        (r#"Text("Read [the terms](terms)")"#, false),
+        (r#"Text("Read **the terms**").markdown()"#, false),
+        (r#"Text("Read the terms").markdown()"#, false),
+        (r#"Text(spans: [["text": "terms", "color": "accent"]])"#, false),
+    ] {
+        for row in ["VStack", "List"] {
+            let bytes = compiled(&format!(
+                "state words = \"Read [the terms](terms)\"\nstate n = 0\nScrollView {{ {row}(spacing: 0) {{ for i in range(30) key i {{ ZStack {{ {text}.frame(width: 200, height: 60).onLink {{ n += 1 }} }}.onTap {{ n += 2 }} }} }} }}"
+            ));
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            let _ = page.snapshot().unwrap();
+            for press in [false, true] {
+                assert_eq!(page.needs_platform_pointer(Point { x: 100., y: 30. }, press).unwrap(), belongs, "{row} {text} press={press}");
+            }
+            page.step(&[Event::Set(SlotId(0), Input::Text("Read the terms"))], &[], surface, &mut Room).unwrap();
+            let still_belongs = page.needs_platform_pointer(Point { x: 100., y: 30. }, false).unwrap();
+            assert_eq!(still_belongs, belongs && !text.contains("(words)"), "{row} {text} after a change");
+        }
+    }
+}
+
+#[test]
 fn page_pointer_owns_value_controls() {
     use loom_runtime::{controls::Point, page::{Page, Surface}};
     let surface = Surface { viewport: Size { width: 200., height: 40. }, ..Surface::default() };
     for control in [
+        "Rect().onDrag { n += 1 }.onTap { n += 1 }",
         "Toggle(isOn: $on)",
         "Slider(value: $n)",
         r#"StepSlider(value: n, steps: ["a", "b"]).onChange { n = newValue }"#,
@@ -6610,6 +6937,7 @@ fn a_press_on_a_movable_row_belongs_to_the_row_drag() {
             let _ = page.snapshot().unwrap();
             for point in [Point { x: 10., y: 20. }, Point { x: 100., y: 60. }] {
                 assert_eq!(page.needs_platform_pointer(point, true).unwrap(), belongs, "{stack} {moved}");
+                assert!(matches!(page.pointer_route_with_reorder(point, true, false).unwrap(), loom_runtime::controls::page::PointerRoute::Page));
                 assert!(!page.needs_platform_pointer(point, false).unwrap(), "{stack} {moved}");
             }
         }
@@ -6629,6 +6957,16 @@ fn a_press_that_scales_dims_or_colours_stays_with_the_page() {
     };
     let glass = r#"["material": "glass", "interactive": true]"#;
     let touched = r#"["material": "glass", "interactive": true, "ancestorPress": true]"#;
+    for press in ["", ".onTap { }"] {
+        let bytes = compiled(&format!(
+            "ZStack {{ Rect().frame(width: 20, height: 20).backdrop({glass}){press} }}.frame(width: 100, height: 100).onHover {{ }}"
+        ));
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let _ = page.snapshot().unwrap();
+        let point = Point { x: 50., y: 50. };
+        assert_eq!(page.needs_platform_pointer(point, true).unwrap(), !press.is_empty());
+        assert!(!page.needs_platform_pointer(point, false).unwrap());
+    }
     for (inside, style, belongs) in [
         (String::new(), String::new(), false),
         (String::new(), ".pressOpacity(0.3)".into(), false),
@@ -7123,6 +7461,112 @@ fn area_chart_fades_to_the_plot_floor_before_stroking_the_series() {
     assert_eq!(stops[1].color & 255, 0);
     assert_eq!(stops[1].color >> 8, list.paths[1].color >> 8);
     assert!(chart.stroke_preview(bounds, 2., false).unwrap().is_some());
+}
+
+#[test]
+fn chart_grid_lines_keep_their_place_in_the_chart_when_it_moves() {
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r#"Chart(type: .line, series: [["id": "visits", "values": [100, 250, 130, 90]]], x: [1, 2, 3, 4])"#);
+    for backing in [1., 1.25, 1.5, 2.] {
+        let surface = Surface { viewport: Size { width: 200., height: 160. }, grid: loom_runtime::display::Grid { factor: 1., backing }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let snap = page.snapshot().unwrap();
+        let drawing = snap.display.drawing().unwrap();
+        let chart = drawing.commands.iter().find_map(|c| c.chart(snap.session, snap.layout).unwrap()).unwrap();
+        let lines = |y| {
+            let bounds = Frame { x: 0., y, width: 200., height: 160. };
+            let label = |_: &str, _, _| Ok(Label { block: 1, width: 10., height: 12., ascent: 9. });
+            let drawing = StepFills::step_chart(&chart, &snap, bounds, label).unwrap().unwrap();
+            drawing.list().quads.iter().map(|quad| quad.shape.frame.y - y).collect::<Vec<_>>()
+        };
+        let still = lines(0.);
+        assert!(still.len() > 2);
+        for y in [0.2, 0.5, 13.3, 61.6] {
+            let moved = lines(y);
+            assert_eq!(moved.len(), still.len());
+            assert!(moved.iter().zip(&still).all(|(a, b)| (a - b).abs() < 1e-9), "{backing}x at {y}: {moved:?} {still:?}");
+        }
+    }
+}
+
+#[test]
+fn a_chart_scale_waits_one_frame_before_it_moves() {
+    use loom_runtime::{page::{Page, Surface}, session::Event};
+    let bytes = compiled(r#"
+state high = false
+on flip() { high = !high }
+Chart(type: .step, series: [["id": "visits", "values": high ? [10, 11] : [2, 3]]], x: [1, 2]).fillWidth()
+"#);
+    let mut surface = Surface { viewport: Size { width: 200., height: 260. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let unit = |page: &Page<'_>| {
+        let snap = page.snapshot().unwrap();
+        let drawing = snap.display.drawing().unwrap();
+        let chart = drawing.commands.iter().find_map(|c| c.chart(snap.session, snap.layout).unwrap()).unwrap();
+        let plot = chart.stroke_chart(Frame { x: 0., y: 0., width: 200., height: 250. }, 1., false).unwrap().unwrap();
+        let [first, .., last] = &plot.vertical[..] else { panic!() };
+        ((first.0 - last.0) / (last.1.parse::<f64>().unwrap() - first.1.parse::<f64>().unwrap()) * 1e6).round()
+    };
+    let low = unit(&page);
+    surface.now = 5.;
+    page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
+    assert_eq!(unit(&page), low);
+    assert!(page.motion_schedule().0);
+    surface.now = 5.05;
+    page.step(&[], &[], surface, &mut Room).unwrap();
+    let moving = unit(&page);
+    assert_ne!(moving, low);
+    for _ in 0..40 {
+        surface.now += 0.05;
+        page.step(&[], &[], surface, &mut Room).unwrap();
+    }
+    let high = unit(&page);
+    assert_ne!(high, moving);
+    assert!(!page.motion_schedule().0);
+    page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
+    assert_eq!(unit(&page), high);
+    page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
+    assert_eq!(unit(&page), high);
+    assert!(!page.motion_schedule().0);
+}
+
+#[test]
+fn the_scale_of_a_line_and_an_area_chart_moves_when_the_values_change() {
+    use loom_runtime::{page::{Page, Surface}, session::Event};
+    for kind in ["line", "area"] {
+        let bytes = compiled(&format!(r#"
+state high = false
+on flip() {{ high = !high }}
+Chart(type: .{kind}, series: [["id": "visits", "values": high ? [10, 11, 13] : [2, 3, 2]]], x: [1, 2, 3]).fillWidth()
+"#));
+        let mut surface = Surface { viewport: Size { width: 200., height: 260. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let unit = |page: &Page<'_>| {
+            let snap = page.snapshot().unwrap();
+            let drawing = snap.display.drawing().unwrap();
+            let chart = drawing.commands.iter().find_map(|c| c.chart(snap.session, snap.layout).unwrap()).unwrap();
+            let plot = chart.stroke_chart(Frame { x: 0., y: 0., width: 200., height: 250. }, 1., false).unwrap().unwrap();
+            let [first, .., last] = &plot.vertical[..] else { panic!() };
+            ((first.0 - last.0) / (last.1.parse::<f64>().unwrap() - first.1.parse::<f64>().unwrap()) * 1e6).round()
+        };
+        let low = unit(&page);
+        surface.now = 5.;
+        page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
+        assert_eq!(unit(&page), low, "{kind}");
+        assert!(page.motion_schedule().0, "{kind}");
+        surface.now = 5.05;
+        page.step(&[], &[], surface, &mut Room).unwrap();
+        let moving = unit(&page);
+        assert_ne!(moving, low, "{kind}");
+        for _ in 0..40 {
+            surface.now += 0.05;
+            page.step(&[], &[], surface, &mut Room).unwrap();
+        }
+        let high = unit(&page);
+        assert_ne!(high, moving, "{kind}");
+        assert!(!page.motion_schedule().0, "{kind}");
+    }
 }
 
 #[test]
@@ -10047,4 +10491,28 @@ Text("Hello world")
     assert!(masked_scene.missing.is_empty());
     assert!(masked_scene.reveals.is_empty());
     assert!(masked_scene.commands.iter().all(|c| !matches!(c.step, Step::Group { effect: Effect::TextReveal { .. }, .. })));
+}
+
+#[test]
+fn optical_glass_radius_uses_scalar_corner_radius_while_fallback_keeps_corners() {
+    use loom_runtime::display::{Scene, Step};
+    let bytes = drawing_document(r#"
+VStack {
+    ZStack {}.frame(width: 160, height: 72).cornerRadius(topLeading: 10, topTrailing: 10, bottomLeading: 10, bottomTrailing: 10).glass()
+    ZStack {}.frame(width: 160, height: 72).cornerRadius(8).cornerRadius(topLeading: 4, topTrailing: 15, bottomLeading: 31, bottomTrailing: 9).glass()
+    ZStack {}.frame(width: 160, height: 72).cornerRadius(topLeading: 4, topTrailing: 15, bottomLeading: 31, bottomTrailing: 9).glass()
+}
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene, size) = (PageLayout::default(), Scene::default(), Size { width: 200., height: 240. });
+    page.show(&mut session, &mut Lines, size).unwrap();
+    page.scene(size, Grid::default(), &mut scene);
+    let got: Vec<_> = scene.glass.iter().map(|(r, style)| {
+        let radii = scene.commands[r.start as usize..(r.start + r.count) as usize].iter().find_map(|c| match c.step {
+            Step::Fill { shell, .. } => Some(shell.radii),
+            _ => None,
+        }).unwrap();
+        (style.radius, radii)
+    }).collect();
+    assert_eq!(got, [(Some(16.), [10.; 4]), (Some(8.), [4., 15., 9., 31.]), (Some(16.), [4., 15., 9., 31.])]);
 }

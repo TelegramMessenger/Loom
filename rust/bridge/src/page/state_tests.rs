@@ -106,11 +106,13 @@ type Turn = (usize, Vec<Vec<u8>>, bool);
 fn frames(is_sent: bool, turns: &[Turn]) -> Vec<String> {
     let source = "state on = false
         state far = 0
+        state rows = []
         on timed() { withAnimation(0.4) { on = !on } }
         on brief() { withAnimation(0.2) { far += 30 } }
         on plain() { far += 30 }
         ZStack { Rect().fill(\"#ff0000\").frame(width: 40, height: 40).offset(x: on ? 90 : far).opacity(on ? 1 : 0.2)
-        if on { Rect().fill(\"#ff0000\").frame(width: 20, height: 20).transition(\"|fade\") } }";
+        if on { Rect().fill(\"#ff0000\").frame(width: 20, height: 20).transition(\"|fade\") }
+        VStack(spacing: 0) { for row in rows key row.id { Rect().fill(\"#00ff00\").frame(width: 20, height: 20) } } }";
     let page = motion_tests::test_page(source);
     let spring = [int(11), num(0.3), num(0.), text("spring"), list(&[num(1.), num(150.), num(12.), num(0.3)])];
     let frames = (0..16)
@@ -174,6 +176,37 @@ fn a_change_from_the_host_brings_its_time_and_curve_to_a_page_that_holds_its_sta
     assert!(plain[2] == plain[4]);
 }
 
+#[test]
+fn a_list_set_again_with_a_time_keeps_it_when_the_page_refuses_the_edit() {
+    let first = (1, vec![int(0), int(2), rows(18)], false);
+    let whole = vec![int(12), int(2), vec![0], int(0), int(0), rows(20)];
+    let refused = vec![int(12), int(2), int(usize::MAX >> 1), int(0), int(18), rows(2)];
+    let shown = |turns: &[(&Vec<Vec<u8>>, bool)]| {
+        let later = turns.iter().map(|&(event, is_sprung)| (4, event.clone(), is_sprung));
+        frames(true, &std::iter::once(first.clone()).chain(later).collect::<Vec<_>>())
+    };
+    let set = vec![int(0), int(2), rows(20)];
+    let (sprung, plain) = (shown(&[(&set, true)]), shown(&[(&set, false)]));
+    assert!(sprung[5] != sprung[7] && plain[5] == plain[7]);
+    assert!(shown(&[(&whole, true)]) == sprung);
+    assert!(shown(&[(&refused, true), (&whole, true)]) == sprung);
+    assert!(shown(&[(&refused, true), (&whole, false)]) == plain);
+}
+
+#[test]
+fn a_list_in_slot_eleven_is_not_read_as_a_time() {
+    let states: String = (0..11).map(|n| format!("state s{n} = 0\n")).collect();
+    let page = motion_tests::test_page(&format!("{states}state rows = []\nRect().frame(width: rows.count, height: 5)"));
+    let turn = |event: &[Vec<u8>]| {
+        let reply = ask(page, &[text("send"), int(1), list(event)]).unwrap();
+        u64::from_le_bytes(reply[reply.len() - 8..].try_into().unwrap()) as usize
+    };
+    let first = turn(&[int(12), int(11), vec![0], int(0), int(0), rows(20)]);
+    assert!(first > 0);
+    assert!(turn(&[int(12), int(11), int(first), int(18), int(0), rows(3)]) > first);
+    assert!(crate::free(page));
+}
+
 const MEASURED: &str = r#"import text
 state n = 0
 VStack { for i in [1, 2, 3] { Rect().width(n).height(text.measure("a", 13)[1]) } }
@@ -218,6 +251,37 @@ fn a_corrected_library_reply_reaches_the_properties_that_kept_the_old_one() {
 }
 
 #[test]
+fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
+    extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
+        if kind != host::LOCALE_FIELDS { return }
+        let fields = host::with_fast_request(request, |bytes| match bytes {
+            [55, ..] => vec![text("1 250")],
+            [57, ..] => vec![text("Jan 01")],
+            [87, 0, 0, 0, 0] => vec![text(","), text(" ")],
+            [102, 2, 0, 0, 0, 0, 0] => vec![text(",")],
+            _ => vec![],
+        });
+        if let Some(fields) = fields {
+            host::answer(request, Some(&[b"LPI1".to_vec(), list(&fields)].concat()));
+        }
+    }
+    let document = motion_tests::test_document(r#"
+        state n = 1250
+        VStack {
+            Rect().height(formatNumber(n) == "1 250" ? 10 : 0)
+            Rect().height(formatDate(n, "MMMdd") == "Jan 01" ? 20 : 0)
+            Rect().height(formatUnits(n, 2) == "12,5" ? 30 : 0)
+            Rect().height(formatCompactNumber(n) == "1,2K" ? 40 : 0)
+        }
+    "#);
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+    let answer = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, locale));
+    assert_eq!(answer.state, crate::DONE);
+    assert_eq!(heights(answer.id), [10., 20., 30., 40.]);
+    assert!(crate::free(answer.id));
+}
+
+#[test]
 fn a_page_keeps_the_answers_of_the_app_until_the_app_refreshes_it() {
     static HEIGHT: AtomicUsize = AtomicUsize::new(15);
     extern "C" fn call(_: u64, kind: u32, request: u64, _: usize) {
@@ -247,5 +311,79 @@ fn a_page_keeps_the_answers_of_the_app_until_the_app_refreshes_it() {
     HEIGHT.store(30, Relaxed);
     ask(page, &[text("theme"), vec![7, 0, 0, 0, 0], vec![0]]).unwrap();
     assert_eq!(heights(page), [30.; 3]);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn host_row_duration_applies_to_one_render_after_the_change() {
+    let source = r#"state tall = false
+        on grow() { tall = true }
+        on animated() { withAnimation(0.4) { tall = true } }
+        on reset() { tall = false }
+        ScrollView { List(spacing: 0) { for i in range(8) key i {
+            Rect().fill(.red).frame(height: tall && i == 0 ? 80 : 40).fillWidth()
+        } } }"#;
+    let frames = |via_host: bool| {
+        let page = motion_tests::test_page(source);
+        let draw = |now: f64, action: &str, duration: Option<f64>| {
+            let surface = list(&[int(180), int(160), num(now), int(1), int(2), int(16), vec![0], int(1)]);
+            if !action.is_empty() {
+                ask(page, &[text("send"), num(now), list(&[int(1), text(action), list(&[])])]).unwrap();
+            }
+            let mut request = vec![text("render"), surface, list(&[])];
+            request.extend(duration.map(num));
+            ask(page, &request).unwrap();
+            crate::with_page_snapshot(page, |page| format!("{:?}", page.display.drawing().unwrap().commands)).unwrap()
+        };
+        let shown = [
+            draw(1., "", None),
+            draw(2., if via_host { "grow" } else { "animated" }, via_host.then_some(0.4)),
+            draw(2.2, "", None),
+            draw(2.5, "", None),
+            draw(3., "reset", None),
+        ];
+        assert!(crate::free(page));
+        shown
+    };
+    let rows = frames(true);
+    assert!(rows == frames(false));
+    assert!(rows[0] == rows[1] && rows[1] != rows[2] && rows[2] != rows[3]);
+    assert!(rows[0] == rows[4]);
+}
+
+#[test]
+fn a_list_is_edited_only_when_the_page_still_holds_the_sent_one() {
+    let row = |n: usize| [vec![7, 2, 0, 0, 0], text("id")[1..].to_vec(), int(n), text("text")[1..].to_vec(), text("first")].concat();
+    let page = motion_tests::test_page(PAGE);
+    let turn = |event: &[Vec<u8>]| {
+        let reply = ask(page, &[text("send"), int(1), list(event)]).unwrap();
+        u64::from_le_bytes(reply[reply.len() - 8..].try_into().unwrap()) as usize
+    };
+    let edit = |known: usize, head: usize, tail: usize, items: &[Vec<u8>]| turn(&[int(12), int(0), int(known), int(head), int(tail), list(items)]);
+    let held = || ask(page, &[text("read"), int(0)]).unwrap();
+    let whole = || turn(&[int(12), int(0), vec![0], int(0), int(0), rows(20)]);
+    let first = whole();
+    assert!(first > 0);
+    assert_eq!(whole(), 0);
+    let second = edit(first, 18, 0, &[row(30), row(31), row(32)]);
+    assert!(second > first);
+    let expected = |ids: &[usize]| {
+        let other = motion_tests::test_page(PAGE);
+        ask(other, &[text("send"), int(1), list(&[int(0), int(0), list(&ids.iter().map(|&n| row(n)).collect::<Vec<_>>())])]).unwrap();
+        let bytes = ask(other, &[text("read"), int(0)]).unwrap();
+        assert!(crate::free(other));
+        bytes
+    };
+    let ids: Vec<_> = (0..18).chain([30, 31, 32]).collect();
+    assert_eq!(held(), expected(&ids));
+    assert_eq!(edit(second, 21, 0, &[]), second);
+    assert_eq!(edit(first, 0, 0, &[]), 0);
+    assert_eq!(held(), expected(&ids));
+    let third = edit(second, 1, 2, &[row(40)]);
+    assert_eq!(held(), expected(&[0, 40, 31, 32]));
+    ask(page, &[text("send"), int(1), list(&[int(1), text("more"), list(&[])])]).unwrap();
+    let grown = held();
+    assert_eq!(edit(third, 0, 0, &[]), 0);
+    assert_eq!(held(), grown);
     assert!(crate::free(page));
 }

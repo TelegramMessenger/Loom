@@ -45,17 +45,34 @@ impl QuoteBar {
         }
     }
 
-    pub fn stripes<E>(self, bar: Frame, mut draw: impl FnMut(Rgba, &[[f64; 2]]) -> Result<(), E>) -> Result<(), E> {
+    pub fn stripes<E>(self, bar: Frame, draw: impl FnMut(Rgba, &[[f64; 2]]) -> Result<(), E>) -> Result<(), E> {
+        self.stripes_with_radius(bar, RADIUS, draw)
+    }
+
+    pub fn stripes_with_radius<E>(
+        self,
+        bar: Frame,
+        radius: f64,
+        draw: impl FnMut(Rgba, &[[f64; 2]]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.stripes_in(bar, radius, 0. ..f64::INFINITY, draw)
+    }
+
+    pub fn stripes_in<E>(
+        self, bar: Frame, radius: f64, visible: std::ops::Range<f64>,
+        mut draw: impl FnMut(Rgba, &[[f64; 2]]) -> Result<(), E>,
+    ) -> Result<(), E> {
         let Some(stripes) = self.stripes.filter(|_| bar.height < TALLEST) else {
             return Ok(());
         };
         let mut points = Vec::with_capacity(16);
         for (ink, below) in stripes.inks.into_iter().zip([0., stripes.height]) {
             let Some(ink) = ink else { continue };
-            let mut down = 0.;
-            while down < bar.height {
+            let start = (visible.start - stripes.first - below - stripes.height - SLANT) / STEP;
+            let mut down = start.ceil().max(0.) * STEP;
+            while down < bar.height && down + stripes.first + below < visible.end {
                 points.clear();
-                stripes.trace(bar.y + stripes.first + down + below, bar, &mut points);
+                stripes.trace(bar.y + stripes.first + down + below, bar, radius, &mut points);
                 draw(ink, &points)?;
                 down += STEP;
             }
@@ -65,11 +82,11 @@ impl QuoteBar {
 }
 
 impl Stripes {
-    fn trace(self, top: f64, bar: Frame, points: &mut Vec<[f64; 2]>) {
+    fn trace(self, top: f64, bar: Frame, radius: f64, points: &mut Vec<[f64; 2]>) {
         let left = top + SLANT;
         let right = bar.x + bar.width;
         let bottom = bar.y + bar.height;
-        let radius = RADIUS.min(bar.height / 2.);
+        let radius = radius.min(bar.height / 2.);
         if top >= bar.y + radius && left + self.height <= bottom - radius {
             points.extend([[bar.x, left], [right, top], [right, top + self.height], [bar.x, left + self.height]]);
             return;
