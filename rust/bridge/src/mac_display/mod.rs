@@ -2346,6 +2346,7 @@ impl Presenter {
                             copies.open(cmd.element, i, stop as usize);
                             shimmer_done.clear();
                         }
+                        Effect::Viewport(_) => return Some(()),
                         Effect::Shader { .. } | Effect::TextReveal { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
