@@ -216,6 +216,7 @@ pub(super) struct Layers {
     mixed: Option<usize>,
     softened: [Vec<(u64, bool)>; 2],
     scratch_key: Vec<u32>,
+    slid: Vec<below::Slid>,
 }
 
 const MAX_SCRATCH_KEY: usize = 4096;
@@ -317,6 +318,7 @@ impl Layers {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
         }
+        self.slid.retain_mut(|slid| std::mem::take(&mut slid.painted));
         self.region_page = None;
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
@@ -562,6 +564,22 @@ impl Group {
         self.bounds = if self.bounds.is_empty() { seen } else { self.bounds.union(&seen) };
         self.parts.push((clip, part));
         self.areas.push(seen);
+    }
+
+    fn last_cover(&self, _: f32) -> Option<usize> {
+        if self.parts.iter().any(|(_, part)| matches!(part, Part::Layer(..))) {
+            return None;
+        }
+        self.parts.iter().rposition(|(clip, part)| {
+            let holds = |bounds: Bounds<Pixels>| bounds.intersect(clip).intersect(&self.bounds) == self.bounds;
+            match part {
+                Part::Quad(bounds, radii, Ink::Solid(fill), border, _) => fill.a >= 1. && *border == 0. && *radii == Corners::default() && holds(*bounds),
+                Part::Picture(bounds, image, radii, opacity, data) => {
+                    *opacity >= 1. && *radii == Corners::default() && holds(bounds.intersect(image)) && media::is_opaque(data)
+                }
+                _ => false,
+            }
+        })
     }
 
     fn mixes(&self) -> bool {
