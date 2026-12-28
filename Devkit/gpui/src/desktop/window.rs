@@ -510,6 +510,12 @@ fn advance(window: &mut Window, cx: &mut App) {
     restage(window, cx);
 }
 
+pub(super) fn refresh_cursor(window: &mut Window, cx: &mut App) {
+    if let Some(Some(root)) = window.root::<Screen>() {
+        cx.notify(root.entity_id());
+    }
+}
+
 fn restage(window: &mut Window, cx: &mut App) {
     let Some(shown) = SHOWN.with_borrow(Option::clone)
         .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.is_marked == stage::SHOWS_DAMAGE.get())
@@ -518,8 +524,8 @@ fn restage(window: &mut Window, cx: &mut App) {
     };
     let Some(scene) = stage_frame(shown.bounds, window, cx) else { return };
     if scene.looks_like(&shown.scene) && !shown.waits && !field::moved() && !access::changed() {
-        if scene != shown.scene && let Some(Some(root)) = window.root::<Screen>() {
-            cx.notify(root.entity_id());
+        if scene != shown.scene {
+            refresh_cursor(window, cx);
         }
         SHOWN.set(Some(Shown { scene, ..shown }));
         surface::unchanged();
@@ -527,16 +533,13 @@ fn restage(window: &mut Window, cx: &mut App) {
     } else {
         let is_plain = !window.is_a11y_active();
         let is_kept = is_plain && !shown.waits;
-        let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten();
+        let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), shown.scale, cx)).flatten();
         if steps.is_some() {
             cx.notify(shown.view);
         } else {
             window.refresh();
         }
-        let steps = steps.or_else(|| is_plain.then(|| stage::Steps::whole(&scene, shown.steps.as_deref(), cx)).flatten()).map(Rc::new);
-        if let Some(steps) = &steps {
-            steps.show(&scene, cx);
-        }
+        let steps = steps.or_else(|| is_plain.then(|| stage::Steps::whole(&scene, shown.steps.as_deref(), shown.scale, cx)).flatten()).map(Rc::new);
         NEXT.set(Some(Shown { scene, steps, waits: false, ..shown }));
     }
 }
@@ -565,8 +568,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         return restage(window, cx);
     };
     let Some(scene) = shown.scene.step(time) else { return restage(window, cx) };
-    let steps = shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, cx)));
-    steps.show(&scene, cx);
+    let steps = shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx)));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps: Some(steps), ..shown }));
 }
@@ -948,7 +950,9 @@ impl Render for Page {
                 let staged = next.or_else(|| {
                     stage::expect_single_frame();
                     let scene = stage_frame(bounds, window, cx)?;
-                    Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
+                    let is_still = !window.is_a11y_active() && scene.is_still();
+                    let steps = is_still.then(|| Rc::new(stage::Steps::new(&scene, scale, cx)));
+                    Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
                 });
                 let Some(shown) = staged else {
                     if !window.is_visible() {
@@ -1200,7 +1204,7 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseExitEvent, phase, window, cx| {
         if phase.bubble() {
             panes::enter(window);
-            frame::exited(window);
+            frame::exited(window, cx);
             if drag_out::carries_text() {
                 return;
             }
@@ -1660,6 +1664,8 @@ pub fn loom_host_run(
             cx.set_shader_cache_directory(folder);
         }
         load_fonts(cx);
+        #[cfg(target_os = "android")]
+        super::fonts::watch(cx);
         #[cfg(target_os = "windows")]
         super::displays::watch(cx);
         #[cfg(target_os = "windows")]

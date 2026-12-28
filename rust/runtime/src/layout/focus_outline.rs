@@ -76,7 +76,7 @@ impl PageLayout {
         }
     }
 
-    pub(crate) fn focused_field(&self) -> Option<(u32, &ActiveField)> {
+    pub fn focused_field(&self) -> Option<(u32, &ActiveField)> {
         match self.outline.as_ref()? {
             FocusOutline::Field { instance, active } => Some((*instance, active)),
             _ => None,
@@ -107,6 +107,21 @@ impl PageLayout {
             FocusOutline::Time { instance, entry, .. } if *instance == index => entry.focused,
             _ => None,
         }
+    }
+
+    pub(crate) fn time_entry(&mut self) -> Option<&mut TimePicker> {
+        match &mut self.outline {
+            Some(FocusOutline::Time { entry, .. }) => Some(entry),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tab_in_time(&mut self, forward: bool) -> bool {
+        let moved = self.time_entry().is_some_and(|entry| !entry.tabs_out(forward) && entry.select(entry.neighbor(forward)));
+        if moved {
+            self.redraw();
+        }
+        moved
     }
 
     pub fn active_code(&self, index: u32) -> Option<(&str, usize)> {
@@ -347,9 +362,10 @@ impl PageLayout {
         };
         let update = update.filter(|u| u.identity == identity);
         let key_window = window.unwrap_or_else(|| update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window));
-        let source = update.map(|u| u.edit).filter(|edit| edit.committed_text() == typed);
+        let holds = |edit: &TextEdit| edit.committed_text() == typed || edit.text() == typed;
+        let source = update.map(|u| u.edit).filter(|edit| holds(edit));
         let shown = old.map(|f| &f.edit);
-        let known = source.or(shown.filter(|edit| edit.committed_text() == typed));
+        let known = source.or(shown.filter(|edit| holds(edit)));
         let hidden = shown.filter(|edit| {
             let dots = edit.committed_text();
             known.is_none() && dots.starts_with('•') && mask(&typed).is_ok_and(|mask| mask == dots)
@@ -374,10 +390,13 @@ impl PageLayout {
         if waiting.is_some() {
             edit.select(0, 0);
         }
-        let mut blink = Blink::new(time);
-        if let Some(old) = old.filter(|old| old.edit == edit && old.key_window == key_window) {
-            blink = old.blink;
-        }
+        self.field_hold.take_if(|(field, _)| *field != identity);
+        let hold = self.field_hold.map(|(_, hold)| hold).unwrap_or_default();
+        let blink = match old {
+            Some(old) if old.key_window != key_window => Blink::new(time),
+            Some(old) if old.edit == edit && old.hold.pressed == hold.pressed => old.blink,
+            _ => Blink::new(hold.pressed.unwrap_or(time)),
+        };
         let string = |key| {
             props.iter().rev().find_map(|p| match p.value {
                 Value::String(id) if p.key == key && p.action.is_none() => {
@@ -398,6 +417,7 @@ impl PageLayout {
                 && f.prefix == prefix
                 && f.caret == caret
                 && f.token == token
+                && f.hold == hold
         }) {
             return Ok(());
         }
@@ -417,6 +437,7 @@ impl PageLayout {
                 prefix: prefix.into_owned(),
                 caret,
                 token,
+                hold,
             }),
         }));
         Ok(())

@@ -536,19 +536,18 @@ public final class Element {
     public var pagerOffset: CGFloat { get { scroll?.pagerOffset ?? 0 } set { scrollState.pagerOffset = newValue } }
     public var pagerKeep: Int { get { scroll?.pagerKeep ?? -1 } set { scrollState.pagerKeep = newValue } }
     var pagerShown: Int { get { scroll?.pagerShown ?? -1 } set { scrollState.pagerShown = newValue } }
+    package func adoptPager(selected: Int, keeping: Int) {
+        (styleValue.value, pagerShown, pagerKeep) = (Double(selected), selected, keeping)
+    }
     public func takePagerShift() -> CGFloat {
-        guard let s = scroll else { return 0 }
-        let shift = s.pagerShift
-        s.pagerShift = 0
-        return shift
+        defer { scroll?.pagerShift = 0 }
+        return scroll?.pagerShift ?? 0
     }
     func setPagerShift(_ shift: CGFloat) { scrollState.pagerShift = shift }
     public func pageAttached(_ page: Element) -> Bool {
         let pages = layoutChildren
-        guard !pages.isEmpty else { return false }
-        if pages[selectedPage] === page { return true }
         let keep = pagerKeep
-        return keep >= 0 && keep < pages.count && pages[keep] === page
+        return !pages.isEmpty && (pages[selectedPage] === page || pages.indices.contains(keep) && pages[keep] === page)
     }
 
     public let node: Int32
@@ -1570,6 +1569,17 @@ public final class LoomRuntime {
         pending.needsLayout = true
     }
 
+    func invalidate(where isOutdated: (Element) -> Bool) {
+        func visit(_ e: Element) {
+            if isOutdated(e) {
+                e.textLayout = nil
+                mark(e, [.paint, .layout])
+            }
+            e.children.forEach(visit)
+        }
+        visit(root)
+    }
+
     public func refreshEnvironment() {
         rustRefreshes = true
         guard !isPreparingLazyRowResource, !usesPlatformNodes else { return }
@@ -1661,7 +1671,8 @@ public final class LoomRuntime {
     }
 
     private var changedSlots = SlotSet(), deferredRustSlots = SlotSet(), activeSlotChanges = SlotSet(), rustDirtySlots = SlotSet(), rustFullSlots = SlotSet()
-    private var rustSyncing = false, rustRefreshes = false, rustCurve: LoomCurve?, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
+    private var rustSyncing = false, rustRefreshes = false, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
+    package private(set) var rustCurve: LoomCurve?
     package var deferLazyForRust = false
     private var deferredLazyLists: [Element] = [], pendingHydrateLazy: [Element] = []
     private var slotNodes: [Int: Int] = [:]
@@ -3056,7 +3067,7 @@ public final class LoomRuntime {
         self.swiftSlots = projectionBatch?.slots ?? document.state.map { initialState[$0.name] ?? $0.initial }
         if trust < .app { resetSlotLimits(reusing: projectionBatch) }
         resolveHost()
-        if let session = openSession?(self) { pageSession = session; swiftSlots = [] }
+        if trust == .app || self.maximumElements == LoomRuntimeLimits.elements && exceeded == nil, let session = openSession?(self) { pageSession = session; swiftSlots = [] }
         deferLazyForRust = deferLazy
         meterEnter()
         if lazy, !hasGeometryBindings, let plan = pageSession?.platformNodes(pins: document.hasRowPins) { adoptPlatformNodes(plan) }
@@ -4280,7 +4291,7 @@ public final class LoomRuntime {
         var spent = 0
         #if LOOM_NO_SWIFT_ENGINE
         probe?.beginEvaluation(Int32(i))
-        let value = rustExpressions.evaluate(Int32(i), slots: slots, locals: Array(locals), env: hostEnvironment ?? environment, work: &spent, app: !restricted)
+        let value = rustExpressions.evaluate(Int32(i), slots: exprs[i].deps.isEmpty ? [] : slots, locals: Array(locals), env: hostEnvironment ?? environment, work: &spent, app: !restricted)
         let pending = probe?.endEvaluation()
         work += spent
         if !(restricted && running), spent > (restricted ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps) { recordLimit("expression instruction limit", Int32(i), profiler) }
@@ -4973,6 +4984,7 @@ public final class LoomRuntime {
         return top === root
     }
 
+    package var awaitsFlush: Bool { trust < .app || pendingAnimation > 0 || rustRefreshes || !changedSlots.isEmpty || !rustSyncing && hasPendingChanges }
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
     package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty || !pendingHydrateLazy.isEmpty }
     package var hasDeferredRust: Bool { usesPlatformNodes || !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }
@@ -5104,7 +5116,7 @@ public final class LoomRuntime {
     private func takeAnimation() -> (duration: Double, curve: LoomCurve?) {
         defer { (pendingAnimation, pendingAnimationCurve) = (0, nil) }
         guard let curve = askedCurve else { return (0, nil) }
-        if rustSyncing, curve.duration > rustCurve?.duration ?? 0 { rustCurve = curve }
+        if rustSyncing || pageSession != nil, curve.duration > rustCurve?.duration ?? 0 { rustCurve = curve }
         return (curve.duration, pendingAnimationCurve == nil ? nil : curve)
     }
 
@@ -5570,8 +5582,12 @@ public final class LoomRuntime {
     }
 
     public func rowKey(of row: Element) -> Value? {
-        guard let fe = row.parent, fe.isLazy, row.scope.count >= 2 else { return nil }
-        return rowKey(nodes[Int(fe.node)], scope: row.scope, item: row.scope[row.scope.count - 2])
+        row.parent?.isLazy == true ? loopKey(of: row) : nil
+    }
+
+    public func loopKey(of row: Element) -> Value? {
+        guard let loop = row.parent, loop.kind == .forEach, row.scope.count >= 2 else { return nil }
+        return rowKey(nodes[Int(loop.node)], scope: row.scope, item: row.scope[row.scope.count - 2])
     }
 
     public func lazyIndex(of key: Value, in fe: Element, hint: Int? = nil) -> Int? {

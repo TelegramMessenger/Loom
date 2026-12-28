@@ -945,8 +945,11 @@ impl DesktopPage {
         if !placing.is_valid() {
             return Err(Error::Geometry);
         }
+        if !super::stage(|stage| stage.is_painting) {
+            return self.draw(handle, surface).map(|()| true);
+        }
         static TABS: std::sync::LazyLock<bool> =
-            std::sync::LazyLock::new(|| std::env::var_os("TG_RUST_UI_TABS").is_some_and(|v| v == "1"));
+            std::sync::LazyLock::new(|| std::env::var_os("TG_RUST_UI_TABS").is_none_or(|v| v != "0"));
         let mut handles = std::iter::once(handle).chain(self.children[..self.used].iter().map(|c| c.1));
         if !*TABS
             && handles.any(|id| loom_bridge::with_page_snapshot(id, |s| s.has_tabs_or_steps()) == Some(true))

@@ -4,6 +4,7 @@ pub(crate) mod audio;
 pub(crate) mod expression;
 mod frame;
 mod state;
+mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
@@ -15,13 +16,16 @@ mod list_moves;
 mod measurements;
 mod media_slots;
 mod queries;
+mod row_ways;
 mod offscreen;
 mod scene_keys;
+mod swipes;
 pub(crate) mod selection;
 use super::{LoomBridgeAnswer, bytes, find, keep};
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
     access::AccessHost,
+    controls::field_style::FieldHost,
     display::{Exits, Grid},
     hashing::Map,
     host::{Kind, NamedBinding},
@@ -52,6 +56,7 @@ struct LivePage {
     scene_keys: [scene_keys::Keys; 2],
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
+    swipe_calls: Vec<swipes::Call>,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
     metrics: Measurements,
@@ -61,7 +66,7 @@ struct LivePage {
     shown: (f64, f64),
 }
 
-type PageHandle = Mutex<Option<LivePage>>;
+type PageHandle = Mutex<Option<Box<LivePage>>>;
 
 fn trust(code: u32) -> Option<Trust> {
     match code {
@@ -88,9 +93,6 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         return None;
     };
     let flags: u8 = integer(flags)?;
-    if flags > 127 {
-        return None;
-    }
     Some(Surface {
         viewport: Size {
             width: number(width)?,
@@ -107,6 +109,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
         inactive: flags & 64 != 0,
+        fields: fields(value, flags & 128 != 0)?,
         row_keep: match row_keep {
             Input::Null => None,
             value => Some(number(value)?),
@@ -119,10 +122,21 @@ fn looks_ahead(value: Input<'_>) -> bool {
     list(value).and_then(|all| integer::<u8>(*all.get(5)?)).is_some_and(|flags| flags & 16 != 0)
 }
 
+fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
+    let host = FieldHost { hosts_text_fields, ..FieldHost::PLAIN };
+    let Some(&own) = list(value)?.get(11) else {
+        return Some(host);
+    };
+    let &[inset, Input::Bool(aligns_by_writing_direction)] = list(own)? else {
+        return None;
+    };
+    Some(FieldHost { text_field_inset: number(inset)?, aligns_by_writing_direction, ..host })
+}
+
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
-        &[] | &[Input::Null, Input::Null, _] => Some(None),
-        &[top, bottom] | &[top, bottom, _] => Some(Some([number(top)?, number(bottom)?])),
+        &[] | &[Input::Null, Input::Null, _] | &[Input::Null, Input::Null, _, _] => Some(None),
+        &[top, bottom] | &[top, bottom, _] | &[top, bottom, _, _] => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }
 }
@@ -147,6 +161,7 @@ fn host_rows(value: Input<'_>) -> Option<Vec<HostRows>> {
 #[derive(Default)]
 struct Measurements {
     presses: Vec<Option<TextSpot>>,
+    pointer_hit: Option<text_hit::TextHit>,
     texts: HashMap<String, HashMap<(u32, i64, u64), TextAnswer>>,
     images: HashMap<String, Size>,
     bytes: usize,
@@ -790,7 +805,14 @@ impl Measurements {
 }
 
 impl TextHost for Measurements {
+    fn pointer_action(&self) -> Option<&loom_runtime::controls::text_actions::TextActionHit> {
+        self.pointer_hit.as_ref()?.action()
+    }
+
     fn text_press(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
+        if let Some(hit) = &self.pointer_hit && hit.instance == spot.instance {
+            return hit.press.clone();
+        }
         if self.covered(&spot, session) {
             return Some(TextPress::Hidden);
         }
@@ -818,10 +840,15 @@ impl TextHost for Measurements {
     }
 
     fn line_size(&mut self, text: &str, size: f32, weight: f32, room: Option<f64>) -> Option<Size> {
-        if weight != 500. || room.is_some() {
+        let weight = match weight {
+            400. => None,
+            500. => Some("medium"),
+            _ => return None,
+        };
+        if room.is_some() {
             return None;
         }
-        self.hosted.as_mut()?.title(text, size, Some("medium"), None)
+        self.hosted.as_mut()?.title(text, size, weight, None)
     }
 
     fn icon_size(&mut self, name: &str) -> Option<Size> {
@@ -1021,7 +1048,7 @@ fn configured(
     config: Option<&[u8]>,
     discover: bool,
 ) -> Option<(
-    Result<(LivePage, bool, Option<measurements::Requests>), loom_runtime::session::OpenError>,
+    Result<(Box<LivePage>, bool, Option<measurements::Requests>), loom_runtime::session::OpenError>,
     std::sync::Arc<library::Library>,
 )> {
     let document = document?;
@@ -1065,7 +1092,7 @@ fn configured(
                 let requests = host.requests.take();
                 let missing = host.missing;
                 (
-                    LivePage {
+                    Box::new(LivePage {
                         audio: audio::Audio::default(),
                         selection: None,
                         scene_keys: Default::default(),
@@ -1073,12 +1100,13 @@ fn configured(
                         moves: Default::default(),
                         element_scratch: Vec::new(),
                         control_resources: Vec::new(),
+                        swipe_calls: Vec::new(),
                         page,
                         surface,
                         shown: (f64::NAN, 0.),
                         metrics: host,
                         library: library.clone(),
-                    },
+                    }),
                     missing,
                     requests,
                 )
@@ -1150,7 +1178,7 @@ pub(crate) fn open_hosted(
                 let (deferred, lookup) = match mode {
                     [] => (false, false),
                     [Input::Bool(true)] => (true, false),
-                    [Input::Bool(true), Input::Text("rawInputs" | "translations")] => (true, true),
+                    [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true),
                     _ => return None,
                 };
                 let edges = insets(settings)?;
@@ -1258,12 +1286,13 @@ pub(crate) fn open_hosted(
                     draws_pins,
                     &mut metrics,
                 );
-                Some(page.map(|page| LivePage {
+                Some(page.map(|page| Box::new(LivePage {
                     audio: audio::Audio::default(),
                     selection: None,
                     scene_keys: Default::default(),
                     scrolls: ScrollPlaces::default(),
                     moves: Default::default(),
+                    swipe_calls: Vec::new(),
                     element_scratch: Vec::new(),
                     control_resources: Vec::new(),
                     page,
@@ -1271,7 +1300,7 @@ pub(crate) fn open_hosted(
                     shown: (f64::NAN, 0.),
                     metrics,
                     library,
-                }))
+                })))
             });
             match opened {
                 None => refuse("the opening packet is malformed".into()),
@@ -1288,11 +1317,18 @@ pub(crate) fn open_hosted(
 pub(crate) struct ControlResources<'a> {
     hosted: Option<&'a mut Hosted>,
     entries: &'a mut Vec<Vec<u8>>,
+    next: usize,
 }
 
 impl ControlResources<'_> {
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
+        self.next = 0;
+    }
+
+    pub(crate) fn glass_waves(&self) -> bool {
+        self.hosted.as_ref().is_some_and(|host| {
+            host.asker.ask_with(host::GLASS_WAVES, &mut Vec::new(), |bytes| Some(bytes == [1])).unwrap_or(false)
+        })
     }
 
     pub(crate) fn icon(&mut self, name: &str) -> Option<Size> {
@@ -1316,7 +1352,7 @@ impl ControlResources<'_> {
 
     pub(crate) fn panel(&mut self, session: &Session<'_>, instance: u32) -> Option<(u32, u64)> {
         use std::hash::{Hash, Hasher};
-        let bytes = host::segment_panel(session, instance)?;
+        let bytes = host::panel(session, instance)?;
         let mut key = loom_runtime::hashing::WordHasher::default();
         bytes.hash(&mut key);
         Some((self.keep(bytes)?, key.finish()))
@@ -1329,8 +1365,23 @@ impl ControlResources<'_> {
     }
 
     pub(crate) fn keep(&mut self, bytes: Vec<u8>) -> Option<u32> {
-        let index = u32::try_from(self.entries.len()).ok().filter(|&i| i < host::CONTROL_RESOURCE)?;
-        self.entries.push(bytes);
+        self.write_entry(|entry| *entry = bytes)
+    }
+
+    pub(crate) fn keep_copy(&mut self, bytes: &[u8]) -> Option<u32> {
+        self.write_entry(|entry| {
+            entry.clear();
+            entry.extend_from_slice(bytes);
+        })
+    }
+
+    fn write_entry(&mut self, write: impl FnOnce(&mut Vec<u8>)) -> Option<u32> {
+        let index = u32::try_from(self.next).ok().filter(|&i| i < host::CONTROL_RESOURCE)?;
+        if self.next == self.entries.len() {
+            self.entries.push(Vec::new());
+        }
+        write(&mut self.entries[self.next]);
+        self.next += 1;
         Some(host::CONTROL_RESOURCE | index)
     }
 }
@@ -1342,8 +1393,11 @@ pub(crate) fn with_display<T>(
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     let live = guard.as_mut()?;
-    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), entries: &mut live.control_resources };
-    Some(work(live.page.snapshot().ok()?, &mut labels))
+    let entries = &mut live.control_resources;
+    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), next: entries.len(), entries };
+    let result = work(live.page.snapshot().ok()?, &mut labels);
+    labels.entries.truncate(labels.next);
+    Some(result)
 }
 
 pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {
@@ -1447,7 +1501,21 @@ pub(crate) fn wheel_target(id: u64, x: f64, y: f64, swipe: Option<bool>, slide: 
     let index = match swipe {
         Some(row) => page.swipe_target(point, row, slide.scroll()),
         None => page.wheel_handler(point, slide.scroll()),
-    }.ok()?? as usize;
+    }.ok()??;
+    element_name(page, index)
+}
+
+pub(crate) fn pinch_handler(id: u64, x: f64, y: f64, rotate: bool, slide: Slide) -> Option<u64> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let page = &mut guard.as_mut()?.page;
+    let kind = if rotate { loom_runtime::controls::batch::Pinch::Rotate } else { loom_runtime::controls::batch::Pinch::Magnify };
+    let index = page.pinch_handler(kind, loom_runtime::controls::Point { x, y }, slide.scroll()).ok()??;
+    element_name(page, index)
+}
+
+fn element_name(page: &loom_runtime::page::Page<'_>, index: u32) -> Option<u64> {
+    let index = index as usize;
     let instances = page.snapshot().ok()?.session.instances();
     let node = instances.get(index)?.node.0;
     Some((u64::from(node) << 32) | u64::from(crate::mac_display::name(instances, index)))
@@ -1505,6 +1573,83 @@ ScrollView {
     assert!(crate::free(id));
 }
 
+#[cfg(test)]
+fn blocking_page(strip: &str, right_to_left: bool) -> u64 {
+    let source = format!("state page = 0
+ZStack(alignment: .topLeading) {{
+    Pager(selection: $page) {{ Rect(); Rect() }}.frame(width: 200, height: 200)
+    {strip}
+}}.frame(width: 200, height: 200)");
+    let mut config = motion_tests::packet(None, None);
+    if right_to_left {
+        config[60] = 2;
+    }
+    let answer = open(Some(&motion_tests::test_document(&source)), 2, Some(&config));
+    assert_eq!(answer.state, crate::DONE);
+    answer.id
+}
+
+#[cfg(test)]
+fn pager_blocked_at(id: u64, x: f64, y: f64) -> bool {
+    paging_blocked(id, x, y, Slide::default()).unwrap()
+}
+
+#[cfg(test)]
+const STRIP: &str = "HStack { Rect().frame(width: 40, height: 30) }.frame(width: 200, height: 40).background(.card)";
+
+#[test]
+fn a_swipe_over_a_strip_that_blocks_paging_does_not_page() {
+    let id = blocking_page(&format!("{STRIP}.blocksPaging()"), false);
+    assert!(pager_blocked_at(id, 100., 20.));
+    assert!(!pager_blocked_at(id, 100., 100.));
+    assert!(crate::free(id));
+    let id = blocking_page(STRIP, false);
+    assert!(!pager_blocked_at(id, 100., 20.));
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_swipe_beside_the_strip_that_blocks_paging_still_pages() {
+    let id = blocking_page("HStack { Rect().frame(width: 40, height: 30) }.frame(width: 100, height: 40).background(.card).blocksPaging()", false);
+    assert!(pager_blocked_at(id, 50., 20.));
+    assert!(!pager_blocked_at(id, 150., 20.));
+    assert!(!pager_blocked_at(id, 50., 100.));
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_decoration_drawn_above_the_strip_hides_blocks_paging() {
+    let id = blocking_page(&format!("{STRIP}.blocksPaging()\n    Rect().frame(width: 100, height: 40)"), false);
+    assert!(!pager_blocked_at(id, 50., 20.));
+    assert!(pager_blocked_at(id, 150., 20.));
+    assert!(crate::free(id));
+    let id = blocking_page(&format!("{STRIP}.blocksPaging()\n    Rect().frame(width: 100, height: 40).hitThrough()"), false);
+    assert!(!pager_blocked_at(id, 50., 20.));
+    assert!(pager_blocked_at(id, 150., 20.));
+    assert!(crate::free(id));
+}
+
+#[test]
+fn blocks_paging_with_a_false_condition_does_not_block() {
+    let id = blocking_page(&format!("{STRIP}.blocksPaging(false)"), false);
+    assert!(!pager_blocked_at(id, 100., 20.));
+    assert!(crate::free(id));
+    let id = blocking_page(&format!("{STRIP}.blocksPaging(true)"), false);
+    assert!(pager_blocked_at(id, 100., 20.));
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_strip_that_blocks_paging_is_found_where_a_right_to_left_page_draws_it() {
+    let strip = "HStack { Rect().frame(width: 40, height: 30) }.frame(width: 100, height: 40).background(.card).blocksPaging()";
+    let id = blocking_page(strip, true);
+    // The 200 wide page sits at the right edge of the 420 wide viewport, so its leading strip is the right half of it.
+    assert!(pager_blocked_at(id, 370., 20.));
+    assert!(!pager_blocked_at(id, 270., 20.));
+    assert!(!pager_blocked_at(id, 370., 100.));
+    assert!(crate::free(id));
+}
+
 #[test]
 fn a_scroll_view_is_where_a_slid_page_shows_it() {
     let id = motion_tests::test_page(r##"ScrollView {
@@ -1531,6 +1676,12 @@ pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide)
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     guard.as_mut()?.page.wheel_blocked(loom_runtime::controls::Point { x, y }, paging, slide.scroll()).ok()
+}
+
+pub(crate) fn paging_blocked(id: u64, x: f64, y: f64, slide: Slide) -> Option<bool> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    guard.as_mut()?.page.paging_blocked(loom_runtime::controls::Point { x, y }, slide.scroll()).ok()
 }
 
 pub(crate) fn wheel_hit(id: u64, x: f64, y: f64, horizontal: bool, bounce: bool, slide: Slide) -> Option<isize> {
@@ -1674,7 +1825,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 w.floats(&[place])?;
             }
         }
-        w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2;
+        w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
         live.scrolls.revision = revision;
         live.scrolls.range = range;
         Some(w.0)
@@ -2265,6 +2416,17 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
                     out.string(&tab.title)?;
                     out.byte(u8::from(picked == Some(i)))?;
                 }
+            } else if instance.kind == loom_runtime::layout::tree::Kind::Text as u8 && node.link.is_none()
+                && matches!(role, Role::Group | Role::StaticText)
+            {
+                let links = loom_runtime::access::text_links(snapshot.session, snapshot.layout, node).ok()?;
+                out.count(links.len())?;
+                for link in links {
+                    out.string(&link.text)?;
+                    out.string(&link.target)?;
+                    out.count(link.range.start)?;
+                    out.count(link.range.len())?;
+                }
             } else {
                 out.count(0)?;
             }
@@ -2511,6 +2673,9 @@ fn perform(
         Output::Advance => Exits::Hosted,
         Output::Host => Exits::Skipped,
     });
+    if let Some(point) = live.page.typing().and_then(|typing| typing.drag.take_scroll(surface.now)) {
+        interaction::select_to(live, point, surface);
+    }
     let snap = live
         .page
         .step(events, scrolls, surface, &mut live.metrics)
@@ -2865,13 +3030,13 @@ mod measurement_tests {
             let [one, zero] = [Input::Double(1.), Input::Double(0.)];
             let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
             surface(Input::List(&fields))
-                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive])
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields])
         };
-        for (at, flag) in [1, 2, 4, 8, 32, 64].into_iter().enumerate() {
+        for (at, flag) in [1, 2, 4, 8, 32, 64, 128].into_iter().enumerate() {
             assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
         }
-        assert_eq!((read(0), read(16)), (Some([false; 6]), Some([false; 6])));
-        assert_eq!((read(127), read(128)), (Some([true; 6]), None));
+        assert_eq!((read(0), read(16)), (Some([false; 7]), Some([false; 7])));
+        assert_eq!((read(255), read(256)), (Some([true; 7]), None));
     }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {
@@ -2953,6 +3118,15 @@ mod measurement_tests {
             ]));
         }
         assert_eq!(host_rows(List(&settings[..10])), Some(vec![]));
+        let own = [Input::Double(3.), Input::Bool(true)];
+        let mut settings = [&settings[..], &[List(&own)]].concat();
+        assert_eq!(insets(List(&settings)), Some(Some([40., 20.])));
+        assert_eq!(host_rows(List(&settings)).unwrap().len(), 2);
+        let host = FieldHost { text_field_inset: 3., hosts_text_fields: false, aligns_by_writing_direction: true };
+        assert_eq!(fields(List(&settings), false), Some(host));
+        assert_eq!(fields(List(&settings[..11]), true), Some(FieldHost { hosts_text_fields: true, ..FieldHost::PLAIN }));
+        settings[11] = List(&own[..1]);
+        assert_eq!(fields(List(&settings), false), None);
         let invalid = [Int(1), Int(20), Int(10)];
         let bad = [List(&invalid)];
         settings[10] = List(&bad);
@@ -2999,6 +3173,39 @@ mod measurement_tests {
 
 #[cfg(test)]
 mod history_tests;
+
+#[test]
+fn a_pinch_and_a_turn_find_the_row_of_a_long_list() {
+    let id = motion_tests::test_page(r##"state n = 0
+ScrollView { List(spacing: 0) {
+    for i in range(400) key i { HStack(spacing: 0) {
+        Rect().frame(width: 60, height: 40).onMagnify { n += 1 }
+        Rect().frame(width: 60, height: 40).onRotate { n += 1 }
+        Rect().frame(width: 60, height: 40).onMagnify { n += 1 }.disabled(true)
+        ZStack {
+            Rect().frame(width: 60, height: 40).onMagnify { n += 1 }.yieldsToControls(true)
+            Rect().frame(width: 20, height: 20).onTap { n += 1 }
+        }
+    } }.rowHeight(40)
+} }.fillWidth().fillHeight()"##);
+    let found = |x, y, rotate| pinch_handler(id, 90. + x, y, rotate, Slide::default());
+    let first = found(30., 20., false).unwrap();
+    assert_eq!(found(30., 20., true), None);
+    assert_ne!(found(90., 20., true), Some(first));
+    assert!(found(90., 20., true).is_some());
+    assert_eq!(found(90., 20., false), None);
+    assert_eq!(found(150., 20., false), None);
+    assert!(found(185., 5., false).is_some());
+    assert_eq!(found(210., 20., false), None);
+    let next = found(30., 60., false).unwrap();
+    assert_eq!(next >> 32, first >> 32);
+    assert_ne!(next, first);
+    assert_eq!(swipe_target(id, 120., 20., false, Slide::default()), None);
+    assert!(crate::free(id));
+    let plain = motion_tests::test_page("Rect().frame(width: 60, height: 40)");
+    assert_eq!(pinch_handler(plain, 30., 20., false, Slide::default()), None);
+    assert!(crate::free(plain));
+}
 
 #[test]
 fn disabled_scroll_handlers_do_not_claim_the_gesture() {

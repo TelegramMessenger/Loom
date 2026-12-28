@@ -52,7 +52,7 @@ mod backdrop;
 pub use backdrop::{BackdropFilter, Cover, Fade};
 pub use effects::Replicas;
 mod pie;
-pub use pie::{PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_particle_places};
+pub use pie::{BadgeSpan, PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_particle_places};
 mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;
@@ -78,6 +78,8 @@ pub use element_transition::{Departure, ExitGroups, Exits, ExitPlacementSample, 
 pub use keyframes::{ExitOpacity, ExitScale, TextReveal};
 pub(crate) use element_transition::Partings;
 pub(crate) use row_moves::RowMoves;
+mod row_slides;
+pub use row_slides::RowSlide;
 pub use motion::{ExitColor, ExitSlides, Slid, SlidSides};
 pub use voice_blob::LeavingWave;
 mod keyframes;
@@ -174,6 +176,10 @@ impl crate::layout::page::PageLayout {
             cap: line.and_then(|line| line.cap),
             join: line.and_then(|line| line.join),
         }
+    }
+
+    pub fn moving_transform(&self, element: u32, frame: crate::model::Frame) -> Option<Affine> {
+        self.movers.shown(element).map(|shown| self.turned(element, shown.turn, frame))
     }
 
     pub fn moving_opacity(&self, element: u32) -> Option<f64> {

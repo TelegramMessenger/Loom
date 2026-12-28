@@ -271,6 +271,8 @@ pub struct Scene {
     #[cfg(test)]
     pub(crate) skip_keep: bool,
     #[cfg(test)]
+    visited: Vec<u32>,
+    #[cfg(test)]
     pub(crate) skip_fast_replica: bool,
 }
 
@@ -390,6 +392,25 @@ impl Scene {
                 self.waves_leaving.push(super::LeavingWave { id, paths });
             }
         }
+    }
+
+    fn has_saved_row(&self, page: &PageLayout, mut e: u32) -> bool {
+        let tree = &page.layout.tree;
+        if !matches!(tree.children(e), [child] if tree.n(*child).kind.transparent()) {
+            return false;
+        }
+        for _ in 0..MAX_DEPTH {
+            let index = page.reaches[e as usize].scene_seen;
+            if self.last.seen.get(index as usize).is_some_and(|seen| seen.element == e) {
+                return true;
+            }
+            if !tree.n(e).kind.transparent() {
+                break;
+            }
+            let [child] = tree.children(e) else { break };
+            e = *child;
+        }
+        false
     }
 
     fn is_layered(&self, element: u32, first: usize) -> bool {
@@ -577,6 +598,8 @@ impl Scene {
         self.guarded_before = self.guarded;
         (self.guarded, self.focused_field_seen, self.overflow, self.depth) = (false, false, false, 0);
         (self.breaks, self.kept) = (0, 0);
+        #[cfg(test)]
+        self.visited.clear();
         self.kept_ranges.clear();
         (self.wake, self.due) = (None, f64::INFINITY);
     }
@@ -1150,6 +1173,7 @@ impl PageLayout {
         let shown = |ink: Ink| (ink, ink.shown().map(|ink| theme.rgba(ink)));
         match kind {
             _ if paint.has_state => shown(paint.background),
+            Kind::TextField if self.fields.hosts_text_fields => (Ink::NONE, None),
             Kind::Circle | Kind::Rect => shown(paint.background.or(paint.foreground)),
             Kind::TextField | Kind::SearchField | Kind::TokenField => {
                 (paint.background, crate::controls::field_display::surface(kind, paint.background, theme))
@@ -1349,8 +1373,8 @@ impl PageLayout {
         self.native_loops && kind == Kind::Particles && self.limits == super::MotionLimits::TRUSTED && emitter.loops_image()
     }
 
-    pub fn draws_static_meter(&self, element: u32) -> bool {
-        self.effects.get(&element).and_then(|fx| fx.radial()).is_some_and(|meter| meter.draws_static_paths())
+    pub fn meter_needs_host(&self, element: u32) -> bool {
+        self.effects.get(&element).and_then(|fx| fx.radial()).is_some_and(|meter| meter.uses_host_mask())
     }
 
     pub fn draws_particles(&self, element: u32) -> bool {
@@ -1471,6 +1495,29 @@ impl PageLayout {
         }
     }
 
+    /// How far the painter moves what lies inside scrolling views to put their offsets on whole pixels.
+    pub(crate) fn scroll_slack(&self, element: u32, grid: Grid) -> [f64; 2] {
+        let (tree, pixels) = (&self.layout.tree, grid.density());
+        let mut slack = [0.; 2];
+        if !(pixels > 0.) {
+            return slack;
+        }
+        let mut e = tree.nodes.get(element as usize).map_or(NIL, |node| node.parent);
+        for _ in 0..MAX_DEPTH {
+            let Some(node) = tree.nodes.get(e as usize) else { break };
+            if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
+                let offset = tree.offset(e);
+                for (at, value) in [offset.x, offset.y].into_iter().enumerate() {
+                    if (value * pixels).is_finite() {
+                        slack[at] += value - (value * pixels).round() / pixels;
+                    }
+                }
+            }
+            e = node.parent;
+        }
+        slack
+    }
+
     pub fn content_base(&self, element: u32) -> [f64; 2] {
         let tree = &self.layout.tree;
         let mut origin = [0.; 2];
@@ -1560,6 +1607,14 @@ impl PageLayout {
             e = parent.parent;
         }
         Some(base)
+    }
+
+    pub(super) fn stands_between_pixels(&self, element: u32, own: Frame, scale: f64) -> bool {
+        let frame = self.layer(element, own);
+        self.fractional_origin(element, [frame.x, frame.y]).is_some_and(|[x, y]| {
+            let shown = self.posed(element, frame).map_or(frame, |pose| pose.bounds(frame));
+            off_grid(shown, scale) || off_grid(Frame { x, y, width: 0., height: 0. }, scale)
+        })
     }
 
     pub fn gradient_space(&self, element: u32) -> Option<(&str, usize, Option<f64>)> {
@@ -1796,7 +1851,24 @@ impl Traversal<'_> {
         }
     }
 
+    #[cold]
+    fn compose_cut(&mut self, e: u32, cut: Frame, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+        let Self::Layout(page) = self else { return };
+        let outer = page.row_moves.cut.replace(e);
+        let frame = Frame { x: cut.x + scope.origin[0], y: cut.y + scope.origin[1], ..cut };
+        let (above, instance) = (into.open.len(), page.instance_of(e));
+        Pen { element: e, instance, unseen: false, into }.open(Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false }));
+        self.compose(e, &Scope { clip: crossing(frame, scope.clip), ..*scope }, grid, into);
+        Pen { element: e, instance, unseen: false, into }.close(above);
+        if let Self::Layout(page) = self {
+            page.row_moves.cut = outer;
+        }
+    }
+
     fn compose(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+        if scope.transforms && let Some(cut) = self.slid_cut(e) {
+            return self.compose_cut(e, cut, scope, grid, into);
+        }
         let node = self.layout.tree.n(e);
         let (kind, own, leaf, name) = (node.kind, node.frame, node.kids.count == 0, node.name);
         if self.layout.tree.style(e).has(flag::HIDDEN) {
@@ -1830,7 +1902,7 @@ impl Traversal<'_> {
             && scope.physics.is_none()
             && !scope.is_shifted()
             && (!kind.transparent() || scope.chosen.is_none() && !page.has_inside(e, scope.pinned))
-            && !page.only_wraps(e, kind)
+            && (!page.only_wraps(e, kind) || kind == Kind::Group && into.has_saved_row(page, e))
         {
             let &Reach { sides, still, .. } = page.reached(e, 0);
             let [left, top, right, bottom] = if roams { still } else { sides }.map(f64::from);
@@ -1858,6 +1930,8 @@ impl Traversal<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn compose_body(&mut self, e: u32, kind: Kind, own: Frame, leaf: bool, name: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+        #[cfg(test)]
+        into.visited.push(e);
         if let Self::Layout(page) = self && page.tilts.aims() && name != NIL {
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
             page.tilts.aim(name, frame, scope.transform());
@@ -2260,7 +2334,6 @@ impl Traversal<'_> {
             || self.tabs.shows(e)
             || self.tabs.element() == Some(e)
             || !self.watched.is_empty() && self.swaps_children(e)
-            || !self.poses.is_empty() && self.poses.contains_key(&e)
             || self.matching.named(e)
             || effects.is_some_and(|fx| {
                 fx.strays() || fx.shimmer().is_some() || fx.wallpaper().is_some() || fx.spaced().is_some()
@@ -2473,7 +2546,9 @@ impl Traversal<'_> {
         let corners = self.shell_radii(e, kind, &paint, effects, moved, frame);
         let shell = Shell::new(kind, frame, corners);
         let effects = if named_match && let Self::Layout(page) = self {
-            page.matching.note(e, shift.unwrap_or(&Shift::NONE).t.bounds(frame), corners);
+            let slack = page.scroll_slack(e, grid);
+            let bounds = shift.unwrap_or(&Shift::NONE).t.bounds(frame);
+            page.matching.note(e, Frame { x: bounds.x + slack[0], y: bounds.y + slack[1], ..bounds }, corners);
             if has_effects {
                 owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
             } else {
@@ -2948,8 +3023,14 @@ impl Traversal<'_> {
                 for (label, frame, opacity) in button.labels.into_iter().flatten() {
                     if opacity > 0. {
                         let label = RowLabel { opacity: opacity * paint.opacity, ..label.clone() };
+                        let turned = pen.into.open.len();
+                        if label.flipped {
+                            let middle = frame.y + frame.height / 2.;
+                            pen.open(Effect::Transform(Affine::moved(0., -middle).then(Affine::scaled(1., -1.)).then(Affine::moved(0., middle))));
+                        }
                         pen.into.row_labels.push(label);
                         pen.put(Step::RowLabel { label: pen.into.row_labels.len() as u32 - 1, frame });
+                        pen.close(turned);
                     }
                 }
                 pen.close(level);
