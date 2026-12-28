@@ -135,5 +135,6 @@ class PixelReportTests(unittest.TestCase):
                     self.assertEqual(json.loads((root / "content/drawing.jsonl").read_bytes()),
                                      dict(row, corpus=str(root.resolve())))
 
+
 if __name__ == "__main__":
     unittest.main()
