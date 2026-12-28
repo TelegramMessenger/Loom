@@ -82,7 +82,7 @@ struct Page {
 #[derive(Default)]
 struct Pages {
     open: HashMap<u32, Rc<Page>>,
-    stores: HashMap<String, WebsiteDataManager>,
+    stores: HashMap<PathBuf, WebsiteDataManager>,
 }
 
 const UNBOXED: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
@@ -199,7 +199,7 @@ fn store(folder: &str, name: &str, pages: &mut Pages) -> WebsiteDataManager {
     let root: PathBuf = Path::new(folder).join(name);
     pages
         .stores
-        .entry(name.to_owned())
+        .entry(root.clone())
         .or_insert_with(|| {
             let _ = DirBuilder::new().recursive(true).mode(0o700).create(&root);
             let _ = fs::set_permissions(folder, Permissions::from_mode(0o700));
@@ -928,4 +928,31 @@ fn respond(request: &URISchemeRequest, value: &Value) {
     }
     response.set_http_headers(headers);
     request.finish_with_response(&response);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pages, store};
+    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+    fn folder(name: &str) -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("loom-webkit-{name}-{}-{nonce}", std::process::id()))
+    }
+
+    #[test]
+    fn same_store_name_in_different_folders_keeps_separate_data_managers() {
+        let first = folder("store-first");
+        let second = folder("store-second");
+        let mut pages = Pages::default();
+        let _ = store(first.to_str().unwrap(), "shared", &mut pages);
+        let _ = store(second.to_str().unwrap(), "shared", &mut pages);
+        assert_eq!(pages.stores.len(), 2);
+        assert!(first.join("shared").exists());
+        assert!(second.join("shared").exists());
+        let _ = store(first.to_str().unwrap(), "shared", &mut pages);
+        assert_eq!(pages.stores.len(), 2);
+        fs::remove_dir_all(first).unwrap();
+        fs::remove_dir_all(second).unwrap();
+    }
 }
