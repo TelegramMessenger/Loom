@@ -1,5 +1,5 @@
 use loom_strings::{canonical, characters};
-use loom_text_tools::WordPart;
+use loom_text_tools::{Kind, WordPart, kind};
 use std::ops::Range;
 
 pub fn holds(start: isize, length: isize, limit: isize) -> bool {
@@ -56,19 +56,21 @@ pub fn paragraph(text: &str, offset: usize, utf16: bool) -> Range<usize> {
 }
 
 pub fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
-    let mut parts = characters(text)
-        .map(|s| {
-            let first = s.chars().next().unwrap_or_default();
-            WordPart::classified(s, first.is_alphabetic(), first.is_numeric())
-        })
-        .peekable();
+    fn classify(s: &str, first: char) -> WordPart<'_> {
+        WordPart::classified(s, first.is_alphabetic(), first.is_numeric())
+    }
+
+    let mut parts = characters(text).peekable();
     let mut previous = None;
     let mut start = 0;
     let mut end = 0;
     let mut inside = false;
-    while let Some(part) = parts.next() {
+    while let Some(text) = parts.next() {
+        let mut scalars = text.chars();
+        let mut c = scalars.next()?;
+        let part = classify(text, c);
         let cluster = end;
-        for c in part.text.chars() {
+        loop {
             let next = if utf16 {
                 end + c.len_utf16()
             } else {
@@ -77,8 +79,16 @@ pub fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
             let special = c == '\u{fffd}'
                 || c.len_utf16() == 2
                 || c.is_alphanumeric()
-                || !c.is_ascii() && loom_text_tools::kind(c) == loom_text_tools::Kind::Word;
-            if special || end == cluster && part.is_word(previous, parts.peek().copied()) {
+                || !c.is_ascii() && kind(c) == Kind::Word;
+            if special
+                || end == cluster
+                    && part.is_word(
+                        previous,
+                        parts
+                            .peek()
+                            .and_then(|s| Some(classify(s, s.chars().next()?))),
+                    )
+            {
                 if !utf16 && start == end {
                     start = cluster;
                 }
@@ -93,6 +103,8 @@ pub fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
                 start = next;
             }
             end = next;
+            let Some(next) = scalars.next() else { break };
+            c = next;
         }
         previous = Some(part);
     }
