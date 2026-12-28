@@ -1314,8 +1314,8 @@ impl PageLayout {
     }
 
     fn shows_blank(&self, e: u32, kind: Kind, frame: Frame, clip: Frame) -> bool {
-        kind == Kind::Text && empty(frame) && !self.native_loops && self.text_morphing()
-            && self.text_morph(e).is_some() && touches_margin(frame, clip, 0.)
+        kind == Kind::Text && empty(frame) && !self.native_loops
+            && (self.text_morphing() && self.text_morph(e).is_some() || self.counters.rolls(e)) && touches_margin(frame, clip, 0.)
     }
 
     pub fn mask_operand(&self, element: u32) -> Option<&MaskOperand> {
@@ -2132,6 +2132,10 @@ impl Traversal<'_> {
                 width: (content.width + dw).max(0.),
                 height: (content.height + dh).max(0.),
             };
+        }
+        if let Some(color) = entrance.and_then(|p| self.lifted_backdrop(e, p.opacity)) {
+            let shell = Shell { frame: around(own), radii: [0.; 4], smooth: false };
+            into.commands.push(Command { element: e, instance: self.instance_of(e), step: Step::Fill { shell, color } });
         }
         if has_effects
             && self.effects.has_cubes()

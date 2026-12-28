@@ -128,9 +128,9 @@ public extension LoomView {
     }
 
     @discardableResult
-    func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
+    func bindLazyRowResources(to target: Element? = nil, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
                               retire: @escaping (LoomLazyRowLifetime) -> Void) -> Bool {
-        guard !isRetiringRuntime, trust == .app,
+        guard !isRetiringRuntime, trust == .app, let list = target ?? (pageLists.count == 1 ? pageLists.first : nil),
               runtime.bindLazyRowResources(to: list, prepare: prepare, retire: retire) else { return false }
         didBindLazyRowResources()
         return true
@@ -173,14 +173,10 @@ public extension LoomView {
     }
 
     @discardableResult
-    func releaseNative(id: String) -> LoomPlatformView? {
-        pageElement(id: id).flatMap { releaseNative(for: $0) }
-    }
+    func releaseNative(id: String) -> LoomPlatformView? { pageElement(id: id).flatMap(releaseNative(for:)) }
 
     @discardableResult
-    func releaseNativeControl(id: String) -> LoomNativeControl? {
-        pageElement(id: id).flatMap { releaseNativeControl(for: $0) }
-    }
+    func releaseNativeControl(id: String) -> LoomNativeControl? { pageElement(id: id).flatMap(releaseNativeControl(for:)) }
 
     func renderedImage(ofElement id: String, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
         prepareRenderedImage()
