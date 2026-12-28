@@ -47,6 +47,8 @@ thread_local! {
     static HOVER: Cell<Option<Part>> = const { Cell::new(None) };
     static HELD: Cell<Option<(Part, Point<Pixels>)>> = const { Cell::new(None) };
     static CONTENT_BOTTOM: Cell<f32> = const { Cell::new(0.) };
+    #[cfg(test)]
+    static TEST_LAYOUT: Cell<Option<WindowButtonLayout>> = const { Cell::new(None) };
 }
 
 pub fn set_content_inset_bottom(bottom: f32) {
@@ -144,6 +146,10 @@ fn part(position: Point<Pixels>, extent: gpui::Size<Pixels>, shape: Shape, layou
 }
 
 fn layout(cx: &App) -> WindowButtonLayout {
+    #[cfg(test)]
+    if let Some(layout) = TEST_LAYOUT.get() {
+        return layout;
+    }
     cx.button_layout().unwrap_or(WindowButtonLayout { left: [None; 3], right: [Some(WindowButton::Close), None, None] })
 }
 
@@ -304,6 +310,9 @@ pub fn paint(window: &mut Window, cx: &mut App) {
         }
     }
 }
+
+#[cfg(all(test, feature = "capture"))]
+mod button_tests;
 
 #[cfg(test)]
 mod tests {
