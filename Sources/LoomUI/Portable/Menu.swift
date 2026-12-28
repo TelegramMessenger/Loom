@@ -629,7 +629,7 @@ public final class LoomMenuPresenter {
     }
 
     private func keepsWay(from level: Level, to child: Level, at mouse: CGPoint) -> Bool {
-        let step = child.way.step(to: mouse, menu: child.frame)
+        let step = child.way.step(to: mouse, menu: child.frame.insetBy(dx: LoomMenuPlacement.inset, dy: LoomMenuPlacement.inset))
         guard step != .off else { return false }
         hover(level, child.parentRow)
         arm(level, child.parentRow)

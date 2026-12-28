@@ -198,7 +198,7 @@ final class DocumentMenuTests: DocumentMenuCase {
                 XCTAssertEqual(titles(1).first, "Hour")
             }
             show()
-            let near = rightToLeft ? levels[1].frame.maxX : levels[1].frame.minX
+            let near = rightToLeft ? try box(1).maxX : try box(1).minX
             func pass(_ share: CGFloat) -> CGPoint { CGPoint(x: start.x + (near - start.x) * share, y: start.y + (last.y - start.y) * share) }
             for share in [0.35, 0.6, 0.8, 0.95] {
                 move(to: pass(share))
