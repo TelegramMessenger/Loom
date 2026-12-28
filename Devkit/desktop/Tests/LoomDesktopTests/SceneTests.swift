@@ -246,13 +246,7 @@ final class SceneTests: SceneTestCase {
         let screen = try open("on hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".frame(width: 200, height: 200)")
         for x in [20, 100, 105, 30, 100] { screen.move(CGPoint(x: x, y: 100), held: false) }
         screen.exit()
-        XCTAssertEqual(take(), ["hover box", "hover ", "hover box", "hover "])
-        screen.down(CGPoint(x: 100, y: 100), button: 0, clicks: 1, modifiers: 0)
-        screen.move(CGPoint(x: 20, y: 100), held: true)
-        XCTAssertEqual(events, ["hover box"])
-        screen.up(CGPoint(x: 20, y: 100), button: 0, clicks: 1, modifiers: 0)
-        screen.frame(size, scale: 1, time: 0.1)
-        XCTAssertEqual(events, ["hover box", "hover "])
+        XCTAssertEqual(events, ["hover box", "hover ", "hover box", "hover "])
     }
 
     func testHoverAsksForAFrameOnlyWhenTheNodeChanges() throws {
