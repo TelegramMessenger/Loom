@@ -200,7 +200,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         rustWheelPoint = nil
     }
     #else
-    private func wakeHostedPage(byWheel: Bool = false) {}
+    func wakeHostedPage(byWheel: Bool = false) {}
     func glidesInRust(_ element: Element) -> Bool { false }
     public func wakeForReading() {}
     func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) {}
