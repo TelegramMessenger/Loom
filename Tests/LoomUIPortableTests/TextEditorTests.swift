@@ -183,6 +183,20 @@ final class TextEditorTests: XCTestCase {
         editor.send("undo:", expecting: .string("one two three"))
     }
 
+    func testLockingTheEditorDuringAMoveRestoresTheSource() {
+        let editor = GridEditor("one two")
+        editor.select(NSRange(0, 4))
+        editor.draggedRange = editor.selection
+        editor.shouldChangeText = { [unowned editor] _, text in
+            if text.length > 0 { editor.isEditable = false }
+            return true
+        }
+        XCTAssertFalse(editor.drop(.move, at: CGPoint(x: 70, y: 10), fromSelf: true))
+        XCTAssertEqual(editor.string, "one two")
+        XCTAssertEqual(editor.selection, NSRange(0, 4))
+        XCTAssertFalse(editor.isEditable)
+    }
+
     func testAReplacedSelectionCannotBeDroppedButAnOutsideCopyStillWorks() {
         let editor = GridEditor("one two")
         let start = CGPoint(x: 1, y: 10), offer = LoomTextDropOffer(copy: true)

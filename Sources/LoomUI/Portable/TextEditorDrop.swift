@@ -71,8 +71,7 @@ extension LoomTextEditor {
                 let revision = characterRevision
                 if edit(.other, replacing: NSRange(location: index, length: 0), with: inserted, checks: true) { return true }
                 guard characterRevision == revision else { return false }
-                _ = edit(.other, replacing: NSRange(location: dragged.location, length: 0), with: inserted, checks: false)
-                setSelection(dragged, user: false)
+                applyHistory(range: NSRange(location: dragged.location, length: 0), text: inserted, selection: dragged)
                 return false
             }
         } else {
