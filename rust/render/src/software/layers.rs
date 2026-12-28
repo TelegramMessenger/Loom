@@ -1153,7 +1153,7 @@ impl<'a> Painter<'a> {
         }
         let [rw, rh] = current_size.map(|v| v as usize);
         let bitmap = Image::new(&current, rw, rh, rw * 4).ok_or(Error::Geometry)?;
-        self.paint_bitmap(image, shape, shape.frame, 1., None, clip, bitmap)
+        self.paint_bitmap(image, shape, clip, bitmap)
     }
 
     pub(super) fn projected(

@@ -3,7 +3,7 @@ use super::{
 };
 use crate::{
     TableRange,
-    list::{Command, Picture, frame_ok},
+    list::{BoxShape, Command, Picture, frame_ok},
     runtime::{DisplayLayer, Op, Pose},
 };
 use std::ops::Range;
@@ -15,6 +15,13 @@ pub trait PictureSource {
         handle: u32,
         draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError>;
+}
+
+struct BitmapPaint {
+    shape: BoxShape,
+    image: Frame,
+    opacity: f32,
+    tint: Option<u32>,
 }
 
 impl Painter<'_> {
@@ -34,16 +41,15 @@ impl Painter<'_> {
         if self.own_pose(layer) != Pose::default() {
             return Err(Unsupported("transformed picture"));
         }
-        if let Some(layout) = resources.layout() {
-            if crate::clip::fractional_layer(layout, layer.element, frame, self.scale) {
-                return Err(Unsupported("picture between pixels"));
-            }
-        }
+        let fractional = resources.layout().is_some_and(|layout| {
+            crate::clip::fractional_layer(layout, layer.element, frame, self.scale)
+        });
         let mut picture = if let Some(list) = resources.placed_picture(layer)? {
             list.validate()?;
             match list.commands {
                 [Command::Picture(index)] => list.pictures[*index as usize],
                 [] => return Ok(()),
+                _ if fractional => return Err(Unsupported("picture between pixels")),
                 _ => {
                     return Self {
                         list,
@@ -64,7 +70,73 @@ impl Painter<'_> {
         if !picture.valid() {
             return Err(Error::Geometry.into());
         }
+        if fractional {
+            return self.fractional_picture(image, picture, layer.frame, clip);
+        }
         self.picture(image, picture, clip)
+    }
+
+    fn fractional_picture(
+        &self,
+        image: &mut PictureLayer,
+        picture: Picture,
+        frame: Frame,
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        let local = |mut bounds: Frame| {
+            bounds.x -= frame.x;
+            bounds.y -= frame.y;
+            bounds
+        };
+        let mut local_picture = picture;
+        local_picture.shape.frame = local(picture.shape.frame);
+        local_picture.image = local(picture.image);
+        let device = |frame| Edges::frame(frame).device(self.scale, true);
+        let bounds = device(local_picture.shape.frame).intersect(device(local_picture.image));
+        if !bounds.positive() || picture.opacity == 0. {
+            return Ok(());
+        }
+        let [dx, dy] = [frame.x, frame.y].map(|v| f64::from(v as f32 * self.scale as f32));
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(Error::Geometry.into());
+        }
+        let whole = |edges: Edges, x: f64, y: f64, padding: f64| Edges {
+            left: (edges.left + x).floor() - padding,
+            top: (edges.top + y).floor() - padding,
+            right: (edges.right + x).ceil() + padding,
+            bottom: (edges.bottom + y).ceil() + padding,
+        };
+        let visible = clip.intersect(whole(bounds, dx, dy, 0.));
+        if !visible.positive() {
+            return Ok(());
+        }
+        let capture = whole(bounds, 0., 0., 1.).intersect(whole(visible, -dx, -dy, 1.));
+        let mut source = match PictureLayer::covering(capture.points(1.)) {
+            Ok(source) => source,
+            Err(Error::Limit) => return self.raster_picture(image, picture, clip, true),
+            Err(error) => return Err(error.into()),
+        };
+        local_picture.opacity = 1.;
+        self.raster_picture(&mut source, local_picture, capture, true)?;
+        let pixels = source.image().ok_or(Error::Geometry)?;
+        let place = [
+            capture.left + dx,
+            capture.top + dy,
+            capture.right + dx,
+            capture.bottom + dy,
+        ]
+        .map(|v| v as f32);
+        let canvas = image.ink().canvas_mut();
+        if integral(visible) {
+            let area = Area {
+                columns: visible.left as i64..visible.right as i64,
+                rows: visible.top as i64..visible.bottom as i64,
+            };
+            canvas.draw_bilinear(pixels, &area, place, picture.opacity);
+        } else {
+            draw_fitted(canvas, pixels, visible, place, picture.opacity);
+        }
+        Ok(())
     }
 
     pub(super) fn has_pieces(&self, commands: &[Command]) -> Result<bool, PaintError> {
@@ -85,14 +157,39 @@ impl Painter<'_> {
     pub(super) fn paint_bitmap(
         &self,
         image: &mut PictureLayer,
-        shape: crate::list::BoxShape,
-        picture_image: Frame,
-        opacity: f32,
-        tint: Option<u32>,
+        shape: BoxShape,
         clip: Edges,
         pixels: Bitmap<'_>,
     ) -> Result<(), PaintError> {
+        self.raster_bitmap(
+            image,
+            BitmapPaint {
+                shape,
+                image: shape.frame,
+                opacity: 1.,
+                tint: None,
+            },
+            clip,
+            pixels,
+            false,
+        )
+    }
+
+    fn raster_bitmap(
+        &self,
+        image: &mut PictureLayer,
+        paint: BitmapPaint,
+        clip: Edges,
+        pixels: Bitmap<'_>,
+        allow_fractional_edges: bool,
+    ) -> Result<(), PaintError> {
         use PaintError::Unsupported;
+        let BitmapPaint {
+            shape,
+            image: picture_image,
+            opacity,
+            tint,
+        } = paint;
         if self.projected {
             return Err(Unsupported("transformed picture"));
         }
@@ -105,6 +202,7 @@ impl Painter<'_> {
         let visible = clipped.intersect(rect);
         let partial = visible.positive() && !integral(visible);
         if partial
+            && !allow_fractional_edges
             && (opacity < 1. || shape.radii != [0.; 4] || !integral(clipped))
         {
             return Err(Unsupported("picture between pixels"));
@@ -113,8 +211,8 @@ impl Painter<'_> {
             return Ok(());
         }
         let area = Area {
-            columns: visible.left as i64..visible.right as i64,
-            rows: visible.top as i64..visible.bottom as i64,
+            columns: visible.left.floor() as i64..visible.right.ceil() as i64,
+            rows: visible.top.floor() as i64..visible.bottom.ceil() as i64,
         };
         let place = [rect.left, rect.top, rect.right, rect.bottom].map(|v| v as f32);
         let side = picture_image.width.max(picture_image.height) as f32 * self.scale as f32;
@@ -135,8 +233,8 @@ impl Painter<'_> {
                 };
                 (pixels, [left, top, right, bottom].map(|edge| edge as f32))
             };
-            if partial {
-                draw_fitted(canvas, pixels, visible, place);
+            if partial && shape.radii == [0.; 4] {
+                draw_fitted(canvas, pixels, visible, place, opacity);
             } else {
                 canvas.draw_bilinear(pixels, &area, place, opacity);
             }
@@ -198,6 +296,16 @@ impl Painter<'_> {
         picture: Picture,
         clip: Edges,
     ) -> Result<(), PaintError> {
+        self.raster_picture(image, picture, clip, false)
+    }
+
+    fn raster_picture(
+        &self,
+        image: &mut PictureLayer,
+        picture: Picture,
+        clip: Edges,
+        allow_fractional_edges: bool,
+    ) -> Result<(), PaintError> {
         use PaintError::Unsupported;
         let source = self.pictures.ok_or(Unsupported("picture"))?;
         let mut supplied = false;
@@ -205,14 +313,17 @@ impl Painter<'_> {
             if std::mem::replace(&mut supplied, true) {
                 return Err(Unsupported("multiple picture frames"));
             }
-            self.paint_bitmap(
+            self.raster_bitmap(
                 image,
-                picture.shape,
-                picture.image,
-                picture.opacity,
-                picture.tint,
+                BitmapPaint {
+                    shape: picture.shape,
+                    image: picture.image,
+                    opacity: picture.opacity,
+                    tint: picture.tint,
+                },
                 clip,
                 pixels,
+                allow_fractional_edges,
             )
         })?;
         if !supplied {
@@ -234,7 +345,7 @@ impl Painter<'_> {
         let pixels = fill.kind.raster(side, 1., &fill.arguments, fill.time);
         let n = side as usize;
         let bitmap = Bitmap::new(&pixels, n, n, n * 4).ok_or(Error::Geometry)?;
-        self.paint_bitmap(image, fill.shape, fill.shape.frame, 1., None, clip, bitmap)
+        self.paint_bitmap(image, fill.shape, clip, bitmap)
     }
 }
 
@@ -263,6 +374,7 @@ fn draw_fitted(
     pixels: Bitmap<'_>,
     visible: Edges,
     place: [f32; 4],
+    opacity: f32,
 ) {
     fn spans(from: f64, to: f64) -> [(std::ops::Range<i64>, i64, bool); 3] {
         let [start, end] = [from, to].map(|edge| (edge * 4. + 0.5).floor() as i64);
@@ -290,7 +402,7 @@ fn draw_fitted(
                 rows: rows.clone(),
             };
             let alpha = width * height * 16 - i64::from(*width == 4 && includes_fourth);
-            let coverage = alpha as f32 * (1. / 255.);
+            let coverage = alpha as f32 * (1. / 255.) * opacity;
             canvas.draw_bilinear(pixels, &area, place, coverage);
         }
     }
