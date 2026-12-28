@@ -130,6 +130,7 @@ pub struct Presenter {
     awaits: bool,
     exits: exit_groups::Groups,
     swaps: swap_groups::Groups,
+    samples: resources::Samples,
     #[cfg(feature = "capture")]
     retried_media: Vec<loom_render::runtime::DisplayLayer>,
     #[cfg(feature = "capture")]
@@ -214,7 +215,8 @@ impl Presenter {
         batch.former = Some(&self.swaps);
         (batch.pose, batch.exit_space) = (self.pose, self.pose.t);
         AWAITS_PICTURE.set(false);
-        media::runtime_samples::begin_drawing();
+        self.samples.begin_drawing();
+        media::runtime_samples::swap(&mut self.samples);
         let compiled = match list {
             Input::Commands(commands) | Input::Composed(_, commands) => {
                 batch.list = commands;
@@ -246,6 +248,7 @@ impl Presenter {
         }
         let (sources, swapped) = (batch.sources, batch.swapped);
         self.reads_below = stage(|s| s.layers.reads_below());
+        media::runtime_samples::swap(&mut self.samples);
         let committed = compiled.map(|()| {
             let next = super::end();
             self.exits.commit(list, &next, sources);

@@ -321,6 +321,7 @@ impl ImageDrawing {
         }
         self.list().validate()
     }
+
     pub(crate) fn sample(&mut self, sampling: crate::sampling::Sampling, mode: Placement) {
         if !matches!(mode, Placement::Slice(_)) {
             self.sampling = sampling;

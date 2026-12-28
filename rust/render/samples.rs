@@ -99,11 +99,8 @@ thread_local! {
     static DRAWN: RefCell<Samples> = RefCell::default();
 }
 
-pub fn begin_drawing() {
-    DRAWN.with_borrow_mut(|samples| {
-        samples.begin_frame();
-        samples.entries.retain(|&id, entry| loom_image_stamp(id) == entry.stamp);
-    });
+pub fn swap(samples: &mut Samples) {
+    DRAWN.with_borrow_mut(|drawn| std::mem::swap(drawn, samples));
 }
 
 pub fn drawn(id: u32, sampling: Sampling, shown: [f64; 2]) -> u32 {
@@ -130,6 +127,11 @@ impl Samples {
                 entries.drain(..entries.len() - KEEP);
             }
         }
+    }
+
+    pub fn begin_drawing(&mut self) {
+        self.begin_frame();
+        self.entries.retain(|&id, entry| loom_image_stamp(id) == entry.stamp);
     }
 
     pub fn discard(&mut self, id: u32) {
