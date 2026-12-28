@@ -152,7 +152,6 @@ public struct LoomPlacement {
         return RenderedInspection.elements(in: row, limit: .max) { matches($0.style.id) }.reversed()
     }
     public var tapAction: Int32? { item.style.onTap }
-    public var longPressAction: Int32? { item.style.disabled ? nil : item.style.onLongPress }
     public var holdDelay: Double? { LoomPointerPress.holdDelay(of: item) }
     @discardableResult public func tap(arguments: [Value] = [], directInput: Bool) -> Bool { view.dispatchTap(on: item, arguments: arguments, directInput: directInput) }
     public func longPress(directInput: Bool) { view.dispatchLongPress(on: item, directInput: directInput) }
@@ -179,7 +178,6 @@ public struct LoomPlacement {
     }
     public func forEachDescendant(_ visit: (LoomPlacement) -> Void) { item.forEachDescendant { visit(view.placement(of: $0)) } }
     public var isGliding: Bool { view.isGliding(item) }
-    public var visualOffset: CGPoint { view.visualScrollOffset(of: item) }
     public func stopGlide() { view.scrollByUser(item, by: 0) }
     public func hold(_ position: LoomView.LoomScrollPosition) -> () -> Void {
         view.setScrollPosition(position, in: item, updateImmediately: true)
@@ -188,9 +186,6 @@ public struct LoomPlacement {
         }
     }
     public var identity: ObjectIdentifier { ObjectIdentifier(item) }
-    public var visibleChildren: [LoomPlacement] {
-        item.layoutChildren.compactMap { $0.style.hidden ? nil : LoomPlacement(view: view, item: $0) }
-    }
     public func descendants() -> [ObjectIdentifier: LoomPlacement] {
         var result: [ObjectIdentifier: LoomPlacement] = [:]
         item.forEachDescendant { result[ObjectIdentifier($0)] = LoomPlacement(view: view, item: $0) }
@@ -222,11 +217,6 @@ public struct LoomPlacement {
     public var isLeaf: Bool { item.children.isEmpty }
     public var metrics: any LoomScrollMetrics { item }
     public func shiftX(by offset: CGFloat) { view.scroll(item, byX: offset) }
-    public func invalidateIfUndrawn() -> Bool {
-        guard !view.hasDrawing(in: item) else { return false }
-        item.invalidateLayout()
-        return true
-    }
     public var image: String { item.style.image }
     public var text: String { item.style.text }
     public var attachment: LoomPlatformLayer? { view.attachmentLayer(for: item) }
@@ -367,11 +357,6 @@ public struct LoomRenderedRow {
 public struct LoomListLayout {
     fileprivate let view: LoomView, list: Element?, pins: LoomPinRows?
     public var originY: CGFloat { pins?.origin ?? list?.layoutParent?.frame.minY ?? 0 }
-    public func verticalOrigin(in scroll: any LoomScrollMetrics) -> CGFloat? {
-        if let pins { return pins.origin }
-        guard let list, list.offsetsLaidOut, let place = list.verticalListPlace, place.scroll === scroll else { return nil }
-        return place.top
-    }
     public var rowOffsets: [CGFloat] { pins?.offsets ?? list?.rowOffsets ?? [] }
     public var rowHeightList: [CGFloat] { pins?.heights ?? list?.rowHeightList ?? [] }
     public var count: Int? { pins?.offsets.count ?? list?.lazyRows?.count }
