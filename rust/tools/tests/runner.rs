@@ -1165,17 +1165,22 @@ test "an answer of the scenario" {
     handle("mixed")
     expect(log == ["mixed", "waits", "fly", "waits"])
 }
+test "a table without this name" {
+    scenario("table")
+    handle("both")
+    expect(log == ["both"])
+}
 "#,
     )
     .unwrap();
     fs::write(
         path.with_extension("mock.json"),
-        r#"{"scenarios":{"scripted":{"libraries":{"effects.fly":{"sequence":[{"reply":{"handler":"waits"}},{"value":null}]}}}}}"#,
+        r#"{"scenarios":{"scripted":{"libraries":{"effects.fly":{"sequence":[{"reply":{"handler":"waits"}},{"value":null}]}}},"table":{"libraries":{"effects.play":{"byArgument":{"z":{"value":null}}}}}}}"#,
     )
     .unwrap();
     let report = runner::run(&path, &Environment::default(), None, None).unwrap();
     fs::remove_dir_all(dir).unwrap();
-    assert_eq!(report.summary(), "10 passed, 0 failed", "{}", report.json());
+    assert_eq!(report.summary(), "11 passed, 0 failed", "{}", report.json());
 }
 
 #[test]
