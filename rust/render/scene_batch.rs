@@ -903,6 +903,15 @@ impl Painter<'_> {
                 at += 1;
                 continue;
             }
+            if let Some(thumb) = self.raised_switch(batch, canvas, at) {
+                self.step(batch, at, step, Canvas { alpha: canvas.alpha * thumb, ..canvas })?;
+                at += 1;
+                if at < range_end {
+                    self.step(batch, at, scene.commands[at].step, Canvas { alpha: canvas.alpha * thumb, ..canvas })?;
+                    at += 1;
+                }
+                continue;
+            }
             at = if let Step::Group { end, .. } = step {
                 let end = end as usize;
                 if end <= at || end > range.end {

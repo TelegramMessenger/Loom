@@ -92,6 +92,7 @@ pub(super) struct Mark {
     pub glass_groups: usize,
     pub glass: usize,
     pub tabs: usize,
+    pub raised_switches: usize,
     pub pixels: usize,
     pub patterns: usize,
     pub arts: usize,
@@ -176,6 +177,7 @@ impl Scene {
             glass_groups: self.glass_groups.len(),
             glass: self.glass.len(),
             tabs: self.tabs.len(),
+            raised_switches: self.raised_switches.len(),
             pixels: self.pixels.len(),
             patterns: self.patterns.len(),
             arts: self.arts.len(),
@@ -234,6 +236,7 @@ impl Scene {
             && self.glass_groups.len() == mark.glass_groups
             && self.glass.len() == mark.glass
             && self.tabs.len() == mark.tabs
+            && self.raised_switches.len() == mark.raised_switches
             && self.pixels.len() == mark.pixels
             && self.patterns.len() == mark.patterns
             && self.arts.len() == mark.arts

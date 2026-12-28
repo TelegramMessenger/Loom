@@ -225,6 +225,7 @@ pub struct Scene {
     pub glass_group_hosts: Vec<(u32, Frame)>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub tabs: Vec<super::TabLook>,
+    pub raised_switches: Vec<super::SwitchLook>,
     pub gradients: Vec<SceneGradient>,
     pub stops: Vec<(f64, Rgba)>,
     pub pixels: Vec<Arc<Pixels>>,
@@ -609,6 +610,7 @@ impl Scene {
         self.glass_group_hosts.clear();
         self.glass.clear();
         self.tabs.clear();
+        self.raised_switches.clear();
         self.masks.clear();
         self.mask_bands.clear();
         self.reveals.clear();
@@ -835,7 +837,13 @@ impl Pen<'_> {
         self.into
     }
 
-    pub(super) fn toggle_position(&mut self, id: InstanceId, value: bool, disabled: bool, now: Option<f64>) -> (f64, f64, f64) {
+    pub(super) fn raise_switch(&mut self, glass: super::ThumbGlass) {
+        let command = self.into.commands.len() as u32;
+        self.into.raised_switches.push(super::SwitchLook { command, glass });
+    }
+
+    pub(super) fn toggle_position(&mut self, id: InstanceId, value: bool, disabled: bool, unit: f64, now: Option<f64>) -> super::toggle::Shown {
+        let lens_time = now.filter(|_| self.into.allows_lenses());
         let held = self.into.held_switch.filter(|held| held.0 == id);
         let preview = held.and_then(|held| held.1);
         let chosen = self.into.chosen_switches.iter().find(|chosen| chosen.0 == id);
@@ -844,8 +852,9 @@ impl Pen<'_> {
         let (place, moving) = position.update(on, now);
         let offset = preview.map_or(0.0, |preview| preview.1);
         let (lift, offset, pulled) = position.hold(held.is_some() && !disabled, offset, now);
-        if moving || pulled { self.again(FRAME); }
-        (place, lift, offset)
+        let (glass, raising) = position.glass(held.is_some() && !disabled, unit, lens_time);
+        if moving || pulled || raising { self.again(FRAME); }
+        super::toggle::Shown { place, lift, offset, glass }
     }
 
     pub(super) fn screen(&self) -> [f64; 2] {
@@ -3150,6 +3159,7 @@ impl Traversal<'_> {
             pen.into.glass_group_hosts.truncate(first_group);
             pen.into.glass.truncate(first_glass);
             pen.into.tabs.retain(|tab| (tab.command as usize) < first);
+            pen.into.raised_switches.retain(|switch| (switch.command as usize) < first);
             pen.into.turn_origins.truncate(first_turn);
             pen.into.moving_masks.truncate(first_band);
         } else if !empty(crossing(frame, clip)) && let Some((group, MaskKind::Sweep | MaskKind::Shimmer)) = stencil
@@ -4371,8 +4381,9 @@ impl PageLayout {
                 return;
             }
             if let Some(toggle) = effects.toggle() {
-                let at = pen.toggle_position(self.identity(e), toggle.on, toggle.disabled, self.movers.loops());
-                return toggle.draw(super::list::inset(frame, self.insets(e)), at, paint, &self.theme, pen);
+                let bounds = super::list::inset(frame, self.insets(e));
+                let shown = pen.toggle_position(self.identity(e), toggle.on, toggle.disabled, super::toggle::unit(bounds), self.movers.loops());
+                return toggle.draw(bounds, shown, paint, &self.theme, pen);
             }
             if let Some(slider) = effects.slider().as_ref() {
                 let is_placed = self.native_loops
