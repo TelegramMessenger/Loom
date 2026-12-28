@@ -188,6 +188,9 @@ impl Editing {
         } else {
             range.start
         };
+        if self.field && origin != edit.caret() {
+            self.goal = None;
+        }
         let caret = geometry.caret(Caret {
             index: origin,
             upstream: self.upstream == Some(origin) && edit.caret() == origin,

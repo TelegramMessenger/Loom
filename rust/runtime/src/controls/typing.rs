@@ -724,7 +724,9 @@ mod tests {
             ..Rows::default()
         };
         for system in [System::Linux, System::Windows] {
-            for (start, toward, away, far, expected) in [(5, 125, 126, 14, 1), (14, 126, 125, 5, 10)] {
+            for (start, toward, away, far, expected) in
+                [(5, 125, 126, 14, 1), (14, 126, 125, 5, 10)]
+            {
                 let mut field = Typing::new(InstanceId(1), "abcdef\nx\nabcdef", true, 0, system);
                 let key = |code, flags| Typed::Key {
                     code,
@@ -742,6 +744,8 @@ mod tests {
                 assert_eq!(apply(key(toward, 0)), 8);
                 assert_eq!(apply(key(toward, super::SHIFT)), far);
                 assert_eq!(apply(key(away, 0)), expected);
+                apply(Typed::Text("!"));
+                assert_eq!(field.editor.edit.text().find('!'), Some(expected));
             }
         }
     }
