@@ -268,7 +268,7 @@ final class ScrollActionsTests: ScreenTestCase {
 
     func testCenterSurvivesMeasuringTallerRowsNearTheTarget() throws {
         for animated in [true, false] {
-            let (screen, list) = try openScroll("""
+            let (screen, _) = try openScroll("""
             ScrollView {
                 List(spacing: 0) { for i in range(100) key i {
                     Text("Row \\(i)").frame(height: i < 10 ? 24 : 70).id("row-\\(i)")
@@ -316,7 +316,7 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testOffsetsRevealAndEdges() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView { VStack(spacing: 0) {
             Rect().frame(height: 300)
             Rect().frame(height: 20).id("target")
@@ -353,7 +353,7 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testEveryStepOfARepeatedScrollCountsFromTheLeadingEdge() throws {
-        let (screen, list) = try openScroll("""
+        let screen = try open("""
         ScrollView(.horizontal) { HStack { Rect().frame(width: 1000, height: 30) } }.id("strip")
         on next() { scroll.by("strip", 100) }
         """, rtl: true)
@@ -376,7 +376,7 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testPointerScrollCancelsMotion() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView { VStack { Rect().frame(height: 1000) } }.id("list")
         on move() { scroll.to("list", "bottom") }
         """)
@@ -401,7 +401,7 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testNestedScrollContainersAnchorAndReveal() throws {
-        let (screen, list) = try openScroll("""
+        let screen = try open("""
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Rect().frame(width: 180, height: 150)
@@ -479,7 +479,7 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testScrollToUsesLayoutCoordinatesDespiteVisualTransforms() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView {
             VStack(spacing: 0) {
                 Rect().frame(height: 200)
