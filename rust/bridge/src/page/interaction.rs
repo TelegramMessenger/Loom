@@ -72,7 +72,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             modifiers: integer(mods)?,
             inverted,
         },
-        &[Input::Int(4), Input::Text(key)] if key.len() <= 128 => Control::Key(key),
+        &[Input::Int(4), Input::Text(key)] | &[Input::Int(4), Input::Text(key), Input::Bool(_)] if key.len() <= 128 => Control::Key(key),
         &[Input::Int(5), Input::Bool(forward)] => Control::Traverse { forward },
         &[Input::Int(6), x, y, threshold] => Control::MovePress {
             point: point(x, y)?,
@@ -136,15 +136,18 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 return None;
             }
             let mut pointed = None;
-            let mut events = Vec::with_capacity(rows.len() + 1);
+            let mut events = Vec::with_capacity(rows.len() + 2);
             for &row in rows {
                 if let Some(&[Input::Int(20), x, y, Input::Bool(buttons)]) = list(row) {
                     pointed = point(x, y).map(|at| (at, buttons));
                     continue;
                 }
                 let event = control(row)?;
-                if matches!(event, Control::ClickPress { .. }) && modifiers & SHIFT != 0 {
+                if matches!(event, Control::ClickPress { .. } | Control::Key(_)) && modifiers & SHIFT != 0 {
                     events.push(TimedInput { time: surface.now, event: Control::HoldShift });
+                }
+                if let Some(&[Input::Int(4), _, Input::Bool(true)]) = list(row) {
+                    events.push(TimedInput { time: surface.now, event: Control::RepeatsKey });
                 }
                 events.push(TimedInput { time: surface.now, event });
             }
