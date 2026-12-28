@@ -1639,7 +1639,10 @@ impl Controls {
                     let focused = self.focus.and_then(|at| Some((at, *scene.targets.get(at as usize)?)));
                     match focused {
                         None => self.scroll_by_key(scene, key),
-                        Some((instance, t)) if t.control.kind == Kind::Segments && matches!(key, "left" | "right") => {
+                        Some((instance, t))
+                            if t.control.kind == Kind::Segments
+                                && matches!(key, "left" | "right") =>
+                        {
                             if !t.control.disabled
                                 && !t.control.busy
                                 && let Some(choice) = ChoiceInput::find(scene.choices, instance)
