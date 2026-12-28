@@ -104,7 +104,10 @@ impl Screen {
 
     pub fn inputs(&mut self, events: &[PageInput<'_>]) -> Option<Option<u32>> {
         let time = self.surface.now;
-        let inputs: Vec<_> = events.iter().map(|&event| TimedInput { time, event }).collect();
+        let inputs: Vec<_> = events
+            .iter()
+            .map(|&event| TimedInput { time, event })
+            .collect();
         let tap = |_, _, _| Default::default();
         let (_, changes) = self
             .page

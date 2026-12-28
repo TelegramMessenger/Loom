@@ -4,11 +4,7 @@
 mod recording;
 
 use loom_runtime::{
-    controls::{
-        Point,
-        batch::Input as Touch,
-        wheel::Phase,
-    },
+    controls::{Point, batch::Input as Touch, wheel::Phase},
     layout::{box_model::Size, tree::Kind},
     page::Surface,
     session::{Event as Call, Input},
@@ -17,7 +13,11 @@ use loom_tools::Value;
 use recording::{Event, State, compile, number, replay, screen::Screen, unexpected};
 
 fn open(source: &[Value], viewport: Size, now: f64) -> Screen {
-    let surface = Surface { viewport, now, ..Surface::default() };
+    let surface = Surface {
+        viewport,
+        now,
+        ..Surface::default()
+    };
     Screen::open(&compile(source), surface)
 }
 
@@ -31,7 +31,10 @@ fn press(screen: &mut Screen, key: &str, shift: bool, repeats: bool) {
         return;
     }
     let held = [(shift, Touch::HoldShift), (repeats, Touch::RepeatsKey)];
-    let mut events: Vec<_> = held.into_iter().filter_map(|(is_held, event)| is_held.then_some(event)).collect();
+    let mut events: Vec<_> = held
+        .into_iter()
+        .filter_map(|(is_held, event)| is_held.then_some(event))
+        .collect();
     events.push(Touch::Key(key));
     screen.inputs(&events);
 }
@@ -44,12 +47,21 @@ fn play(screen: &mut Screen, event: &Event) {
     match event.kind.as_str() {
         "wait" => (),
         "move" => {
-            screen.input(Touch::Hover { point: place(), leave_local: None, content_changed: false });
+            screen.input(Touch::Hover {
+                point: place(),
+                leave_local: None,
+                content_changed: false,
+            });
         }
         "leave" => {
             screen.input(Touch::Leave);
         }
-        "key" => press(screen, event.text("key").unwrap(), is_on(event, "shift"), is_on(event, "repeats")),
+        "key" => press(
+            screen,
+            event.text("key").unwrap(),
+            is_on(event, "shift"),
+            is_on(event, "repeats"),
+        ),
         "wheel" => {
             screen.input(Touch::Wheel {
                 point: place(),
@@ -114,4 +126,65 @@ fn keys_scroll_as_in_the_recording_of_swift() {
     println!("{} sequences, {} states", result.sequences, result.states);
     let unexpected = unexpected("scroll-keys", &result.differences, "");
     assert!(unexpected.is_empty(), "{}", unexpected.join("\n\n"));
+}
+
+fn column(rows: &str) -> Screen {
+    let source = [Value::from(
+        format!("ScrollView {{ VStack(spacing: 0) {{ {rows} }} }}.id(\"list\")").as_str(),
+    )];
+    open(
+        &source,
+        Size {
+            width: 200.,
+            height: 100.,
+        },
+        0.,
+    )
+}
+
+fn offset(screen: &Screen) -> f64 {
+    offsets(screen)[0].1.parse().unwrap()
+}
+
+#[test]
+fn a_page_key_jumps_when_motion_is_reduced() {
+    let mut screen = column("Rect().frame(width: 200, height: 1000)");
+    screen.surface.reduces_motion = true;
+    press(&mut screen, "pagedown", false, false);
+    assert_eq!(offset(&screen), 76.);
+    press(&mut screen, "end", false, false);
+    assert_eq!(offset(&screen), 900.);
+}
+
+#[test]
+fn a_page_key_ends_the_roll_of_the_wheel() {
+    let mut screen = column("Rect().frame(width: 200, height: 1000)");
+    let point = Point { x: 100., y: 50. };
+    let notch = Touch::Wheel {
+        point,
+        dx: 0.,
+        dy: -3.,
+        phase: Phase::None,
+        momentum: Phase::None,
+        precise: false,
+        modifiers: 0,
+        inverted: false,
+    };
+    screen.inputs(&[Touch::RollsWheel(true), notch]);
+    let mut roll = |screen: &mut Screen, now: f64| {
+        screen.wait(now);
+        screen.input(Touch::WheelFrame);
+        offset(screen)
+    };
+    let caught = roll(&mut screen, 0.05);
+    assert!(caught > 0. && caught < 119., "{caught}");
+    press(&mut screen, "pagedown", false, false);
+    for frame in 1..90 {
+        roll(&mut screen, 0.05 + f64::from(frame) / 60.);
+    }
+    assert!(
+        (offset(&screen) - caught - 76.).abs() < 0.02,
+        "{} after {caught}",
+        offset(&screen)
+    );
 }
