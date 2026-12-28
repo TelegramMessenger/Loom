@@ -192,11 +192,7 @@ fn hover(part: Option<Part>, window: &mut Window, cx: &mut App) {
     if previous == part {
         return;
     }
-    if matches!(previous, Some(Part::Button(_))) || matches!(part, Some(Part::Button(_))) {
-        window.refresh();
-    } else {
-        window::refresh_cursor(window, cx);
-    }
+    window::refresh_cursor(window, cx);
     if part.is_some() {
         window::left(window, cx);
     }
@@ -478,7 +474,7 @@ mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
-    fn only_a_button_repaints_the_page_as_the_pointer_crosses_the_frame() {
+    fn nothing_repaints_the_page_as_the_pointer_crosses_the_frame() {
         use crate::desktop::stage;
         use gpui::{Modifiers, MouseExitEvent, RequestFrameOptions};
         extern "C" fn still(w: f32, h: f32, scale: f32, time: f64) {
@@ -494,7 +490,6 @@ mod tests {
             let quads = |cx: &mut gpui::VisualTestContext| cx.update(|window, _|
                 window.painted_quads().into_iter().map(|q| (q.bounds, q.background)).collect::<Vec<_>>());
             let plain = quads(cx);
-            let mut was_hot = false;
             for (position, cursor, hot) in [
                 (at(450., 20.), "Arrow", false),
                 (at(450., 2.), "ResizeUpDown", false),
@@ -526,10 +521,7 @@ mod tests {
                 cx.cx.run_until_parked();
                 assert_eq!(cx.cx.update(|cx| cx.debug_state()["windows"][0]["cursor_style"].clone()), cursor, "{position:?}");
                 assert_eq!(quads(cx) != plain, hot, "{position:?}");
-                if !was_hot && !hot {
-                    assert_eq!(stage::painted_items(), painted, "{position:?}");
-                }
-                was_hot = hot;
+                assert_eq!(stage::painted_items(), painted, "{position:?}");
             }
         });
     }
