@@ -284,7 +284,7 @@ public final class LoomDocumentModal: NSObject {
     public func route(_ event: String, _ args: [Value] = []) -> KeyResult {
         guard let content else { return .invokeNext }
         let mayCancel = !isClosing && ["escape", "background", "cancel"].contains(event)
-        defer { if mayCancel, isClosing, previousFocus != nil { cancel() } }
+        defer { if mayCancel, isClosing, previousFocus != nil { handBackKeyboard() } }
         return Self.route(event, traits: content.modalTraits, isClosing: isClosing, footer: rootView.value("footer")) {
             content.modalPerform($0, args, in: self)
         }
@@ -324,7 +324,8 @@ public final class LoomDocumentModal: NSObject {
         stage.focus(target)
     }
 
-    private func cancel() {
+    public func handBackKeyboard() {
+        guard isClosing else { return }
         Self.host.unbind(stage.window, self)
         bindClosing { .invoked }
         returnFocus()
