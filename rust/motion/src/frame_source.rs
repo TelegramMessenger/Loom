@@ -213,6 +213,9 @@ impl<P> FrameStore<P> {
         pictures.used = now;
         shown.tintable = pictures.tintable;
         let id = if source.repeats() { ClockId::Shared(name.to_owned()) } else { ClockId::Own(owner, element.1) };
+        if matches!(id, ClockId::Own(..)) && self.elements.get(&element).is_some_and(|known| known.frame.key != frame.key) {
+            self.clocks.remove(&id);
+        }
         let previous = self.elements.get(&element).filter(|known| known.frame == frame && known.clock == id);
         let mut index = previous.and_then(|known| known.index);
         let mut told = self.elements.get(&element).and_then(|known| known.told.clone());
@@ -277,14 +280,18 @@ impl<P> FrameStore<P> {
             index = pictures.on_screen.filter(|at| pictures.frames.contains_key(at) && starts(at));
         }
         pictures.on_screen = index.or(pictures.on_screen);
+        let is_gone = matches!(opened.state, SourceState::Failed) || pictures.failed && pictures.frames.is_empty();
         let picture = index.map(|index| (frame.clone(), index)).or_else(|| {
             let (old, at) = self.elements.get(&element)?.picture.clone()?;
             let is_there = self.pictures.get(&old).is_some_and(|pictures| pictures.frames.contains_key(&at));
-            (old.key == frame.key && is_there).then_some((old, at))
+            ((old.key == frame.key || !is_gone) && is_there).then_some((old, at))
         });
         shown.index = picture.as_ref().map(|picture| picture.1);
+        if let Some((old, _)) = &picture {
+            shown.tintable = self.pictures.get(old).is_some_and(|pictures| pictures.tintable);
+        }
         if let Some(frames) = total
-            && shown.index.is_some()
+            && picture.as_ref().is_some_and(|picture| picture.0.key == frame.key)
             && told.as_deref() != Some(&frame.key)
         {
             shown.events.insert(0, MediaEvent::Loaded { frames });
@@ -1000,7 +1007,7 @@ mod tests {
         answer(&mut store);
         pass(&mut store, 0.005, &[(1, name, 16)]);
         assert_eq!(store.pixels(0, 1).map(|pixels| pixels.bytes.len()), Some(16 * 16 * 4));
-        assert_eq!(pass(&mut store, 0.006, &[(1, "frames:b:loop", 16)]).remove(0).index, None);
+        assert_eq!(pass(&mut store, 0.006, &[(1, "frames:b:loop", 16)]).remove(0).index, Some(0));
     }
 
     fn asked(store: &mut FrameStore) -> Vec<String> {
@@ -1190,6 +1197,57 @@ mod tests {
             } else {
                 assert!(later < first * 9, "{mix:?}: {later} of {first}");
             }
+        }
+    }
+
+    fn step(store: &mut FrameStore, now: f64, name: &str, late: &[&str], refused: &[&str], log: &mut Vec<String>) -> (Option<String>, Option<usize>, Vec<MediaEvent>) {
+        let shown = pass(store, now, &[(1, name, 8)]).remove(0);
+        let key = store.elements.get(&(0, 1)).and_then(|element| element.picture.as_ref()).map(|picture| picture.0.key.clone());
+        assert_eq!(key.is_some(), shown.index.is_some());
+        let mut waiting = VecDeque::new();
+        while let Some(ask) = store.take_ask() {
+            match ask {
+                FrameAsk::Open { key } if refused.contains(&key.as_str()) => store.open_failed(&key),
+                FrameAsk::Open { key } if !late.contains(&key.as_str()) => {
+                    store.opened(&key, FrameInfo { width: 8, height: 8, frames: 30, rate: 30, tintable: false })
+                }
+                FrameAsk::Open { key } => waiting.push_back(FrameAsk::Open { key }),
+                FrameAsk::Frames { request, frame, count, .. } => {
+                    store.deliver(request, 32, &vec![0; 8 * frame.height as usize * 4 * count]);
+                }
+                FrameAsk::Close { key } => log.push(format!("close {key} at {now}")),
+            }
+        }
+        store.asks.append(&mut waiting);
+        (key, shown.index, shown.events)
+    }
+
+    #[test]
+    fn a_changed_key_keeps_the_old_picture_until_the_new_one_has_its_first_frame() {
+        for mode in ["loop", "once", "still"] {
+            let mut store: FrameStore = FrameStore::default();
+            let mut log = Vec::new();
+            let [a, b, c] = ["a", "b", "c"].map(|key| format!("frames:{key}:{mode}"));
+            for tick in 0..5 {
+                step(&mut store, f64::from(tick) / 30., &a, &[], &[], &mut log);
+            }
+            let old = step(&mut store, 0.2, &a, &[], &[], &mut log);
+            assert_eq!(old.0.as_deref(), Some("a"), "{mode}");
+            for (now, name) in [(0.3, &b), (0.4, &c), (5., &c)] {
+                let shown = step(&mut store, now, name, &["b", "c"], &[], &mut log);
+                assert_eq!((shown.0.as_deref(), shown.1, shown.2), (Some("a"), old.1, vec![]), "{mode} at {now}");
+            }
+            assert!(!log.iter().any(|line| line.starts_with("close a")), "{mode}: {log:?}");
+            store.opened("c", FrameInfo { width: 8, height: 8, frames: 30, rate: 30, tintable: false });
+            step(&mut store, 9., &c, &[], &[], &mut log);
+            let new = step(&mut store, 9.1, &c, &[], &[], &mut log);
+            assert_eq!((new.0.as_deref(), new.1), (Some("c"), Some(0)), "{mode}");
+            assert_eq!(new.2, [MediaEvent::Loaded { frames: 30 }], "{mode}");
+            for now in [10.9, 11.2, 12.] {
+                step(&mut store, now, &c, &[], &[], &mut log);
+            }
+            let closed: Vec<_> = log.iter().filter(|line| line.starts_with("close a")).collect();
+            assert_eq!(closed, ["close a at 11.2"], "{mode}");
         }
     }
 }
