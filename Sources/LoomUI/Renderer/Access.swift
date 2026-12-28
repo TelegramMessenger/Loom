@@ -353,8 +353,9 @@ extension Screen {
             if !screenReader { window.announcements.clear() }
             return nil
         }
-        let said = window.announcements.nodes(at: time, on: self)
-        let busy = busyNodes(at: time), nodes = accessNodes() + busy.nodes + said.nodes
+        let busy = busyNodes(at: time), own = accessNodes()
+        let said = window.announcements.nodes(at: time, on: self, focus: own.first(where: \.focused)?.id)
+        let nodes = own + busy.nodes + said.nodes
         described = Dictionary(nodes.map { (Described(id: $0.id, part: $0.part), $0) }, uniquingKeysWith: { first, _ in first })
         for node in nodes { node.send() }
         return [busy.next, said.next].compactMap { $0 }.min().map { max(0, $0 - time) }

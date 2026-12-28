@@ -15,7 +15,7 @@ extension LoomView {
     }
 }
 
-final class AccessibilityScrollAreaTests: XCTestCase {
+final class AccessibilityScrollAreaTests: LoomUITestCase {
     func testHorizontalScrollAreaPagesWithoutMovingTheOuterScroll() throws {
         let doc = try LoomCompiler.compile("""
         state wide = true
@@ -29,11 +29,8 @@ final class AccessibilityScrollAreaTests: XCTestCase {
             }
         }.id("outer")
         """)
-        let frame = NSRect(x: 0, y: 0, width: 240, height: 180)
-        let window = makeWindow(frame: frame, deferred: true)
-        defer { window.close() }
-        let view = LoomView(document: doc, frame: frame)
-        window.contentView = view
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 240, height: 180))
+        keepWindow(view, deferred: true)
         view.updateNow()
 
         let outer = try XCTUnwrap(view.element(id: "outer"))
@@ -80,11 +77,8 @@ final class AccessibilityScrollAreaTests: XCTestCase {
             Button("Browse") {}.frame(width: 400, height: 50)
         }.frame(width: 200, height: 50).accessibility("Reactions", role: kind)
         """)
-        let frame = NSRect(x: 0, y: 0, width: 200, height: 50)
-        let window = makeWindow(frame: frame, deferred: true)
-        defer { window.close() }
-        let view = LoomView(document: doc, frame: frame)
-        window.contentView = view
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+        keepWindow(view, deferred: true)
         view.updateNow()
         let area = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
         XCTAssertEqual(area.accessibilityRole(), .scrollArea)
@@ -107,11 +101,8 @@ final class AccessibilityScrollAreaTests: XCTestCase {
             Button("Browse") {}.frame(width: 400, height: 50)
         }.frame(width: 200, height: 50).accessibility("Reactions")
         """)
-        let frame = NSRect(x: 0, y: 0, width: 200, height: 50)
-        let window = makeWindow(frame: frame, deferred: true)
-        defer { window.close() }
-        let view = LoomView(document: doc, frame: frame)
-        window.contentView = view
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+        keepWindow(view, deferred: true)
         view.updateNow()
         let area = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
         XCTAssertTrue(area.scrollArea)
