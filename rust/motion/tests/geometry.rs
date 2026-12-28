@@ -184,6 +184,16 @@ fn testOverflowAreaUsesDrawingBeforeImageContents() {
     assert_eq!(natural_size(pixels, r(0., 0., 0.5, 1.), 2.), s(20., 20.))
 }
 #[test]
+fn testRippleRadiusUsesTheFarthestCornerAndKeepsAVisibleMinimum() {
+    let bounds = r(10., 20., 80., 40.);
+    assert_eq!(ripple_radius(p(10., 20.), bounds), 80.0_f64.hypot(40.));
+    let radius = 40.0_f64.hypot(20.);
+    assert_eq!(ripple_radius(p(50., 40.), bounds), radius);
+    assert_eq!(ripple_radius(p(20., 30.), r(20., 30., 0., 0.)), 1.);
+    assert_eq!(ripple_frame(p(50., 40.), bounds), Some(r(50. - radius, 40. - radius, radius * 2., radius * 2.)));
+    assert_eq!(ripple_frame(p(0., 0.), r(0., 0., 0., 10.)), None);
+}
+#[test]
 fn testClipNeedsMasksAndEitherRadiusOrAPartialViewport() {
     assert!(!clips(false, 8., B, B));
     let a = r(-10., -10., 80., 80.);
