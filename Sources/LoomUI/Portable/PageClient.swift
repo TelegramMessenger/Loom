@@ -18,13 +18,13 @@ public extension LoomView {
     func measurePage(in size: CGSize) -> CGSize {
         #if os(macOS) && !LOOM_PORTABLE
         if let measured = rustPage?.naturalSize(maxWidth: size.width, maxHeight: size.height) { return measured }
-        if rustOnly && bounds.isEmpty { return layoutEngine.measureOffscreen(runtime, size) }
+        if bounds.isEmpty { return layoutEngine.measureOffscreen(runtime, size) }
         #endif
         return layoutEngine.measurePage(runtime, size)
     }
     func layoutPage(in size: CGSize) -> CGSize {
-        #if !LOOM_NO_SWIFT_ENGINE
-        layoutEngine.layout(runtime.root, in: size)
+        #if LOOM_PORTABLE
+        _ = layoutEngine.placePage(runtime, in: size)
         #else
         syncRustPage(.update)
         _ = rustPage?.adoptOpeningFrames()
@@ -361,7 +361,10 @@ public extension LoomListHost {
         }
     }
     func realizedRows<T>(_ items: ArraySlice<T>, id: KeyPath<T, AnyHashable>, key: (T) -> Int?) -> [AnyHashable: Element] {
-        items.reduce(into: [:]) { rows, item in rows[item[keyPath: id]] = key(item).flatMap(realizedRowElement(key:)) }
+        items.reduce(into: [:]) { rows, item in
+            guard let key = key(item) else { return }
+            rows[item[keyPath: id]] = root.showsRustRows ? rowLocation(key: key).flatMap { root.element(id: $0.id) } : realizedRowElement(key: key)
+        }
     }
 }
 

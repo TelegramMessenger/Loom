@@ -7,15 +7,7 @@ typedef struct { uint64_t id; size_t length; uint32_t state; } Answer;
 typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args[6], shift[2], inner[2]; } LayerStyle;
 typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerStyle *,const uint8_t *,size_t,const uint64_t *,size_t);
 extern bool loom_ca_scene_asset(uint64_t,size_t,size_t,const uint8_t *,size_t) __attribute__((weak_import));
-extern Answer loom_ca_open(void) __attribute__((weak_import));
 extern Answer loom_ca_open_direct(void) __attribute__((weak_import));
-
-static uint64_t openPresenter(void) {
-#ifndef LOOM_NO_SWIFT_ENGINE
-    if (![NSProcessInfo.processInfo.environment[@"TG_RUST_ONLY"] isEqual:@"1"]) return loom_ca_open().id;
-#endif
-    return loom_ca_open_direct ? loom_ca_open_direct().id : 0;
-}
 
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
@@ -195,7 +187,8 @@ enum {
     LoomDirtyShadow     = 1u << 8,
     LoomDirtyTransform  = 1u << 9,
     LoomDirtySublayers  = 1u << 10,
-    LoomDirtyUnpoolable = 1u << 11
+    LoomDirtyUnpoolable = 1u << 11,
+    LoomDirtyCapture     = 1u << 12
 };
 
 @interface NSObject (LoomLayerFilter)
@@ -1279,10 +1272,24 @@ static inline void detachInline(LoomMacDisplay *display, LoomDisplayLayer *dl) {
     dl->_inlineMedia = nil;
 }
 
+static void roundedMask(LoomMacDisplay *display, CALayer *layer, CGRect bounds, CGFloat radius) {
+    CAShapeLayer *mask = (CAShapeLayer *)layer.mask ?: dequeueShape(display);
+    mask.frame = bounds;
+    CGPathRef path = CGPathCreateWithRoundedRect((CGRect){CGPointZero,bounds.size},radius,radius,NULL);
+    mask.path = path;
+    CGPathRelease(path);
+    layer.mask = mask;
+}
+
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
         LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
+        if ((dl->_dirty & LoomDirtyCapture) && display.protectLayer) {
+            dl.hidden = YES;
+            [dl removeFromSuperlayer];
+            display.protectLayer(dl, NO);
+        }
         playLoops(display, dl, &dl->_loops, NULL, 0);
         detachInline(display, dl);
         if (display.removalDuration > 0 && dl->_poolKind == 3 && dl.contents && dl.superlayer) {
@@ -1517,8 +1524,8 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 }
 
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal {
-    if (!loom_ca_open || !loom_ca_route) return;
-    if (!_handle) _handle = openPresenter();
+    if (!loom_ca_open_direct || !loom_ca_route) return;
+    if (!_handle) _handle = loom_ca_open_direct().id;
     loom_ca_route(_handle,page,(uint32_t)index,node,ordinal);
 }
 
@@ -1895,10 +1902,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         }
         case captureGroup:
-            dl->_dirty |= LoomDirtyUnpoolable;
-            if (!layer.mask && display.protectLayer) display.protectLayer(layer);
+            dl->_dirty |= LoomDirtyUnpoolable | LoomDirtyCapture;
+            if (!layer.mask && display.protectLayer) display.protectLayer(layer, YES);
             layer.hidden = !layer.mask;
             layer.mask.frame = bounds;
+            if (s->flags & 1) {
+                roundedMask(display,layer.mask,layer.mask.bounds,s->radii[0]);
+            } else {
+                layer.mask.mask = nil;
+            }
             break;
         case heldRow:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
@@ -2533,13 +2545,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         }
         case 14: {
-            CAShapeLayer *mask = (CAShapeLayer *)layer.mask ?: dequeueShape(display);
-            mask.frame = bounds;
-            CGPathRef path = CGPathCreateWithRoundedRect((CGRect){CGPointZero,bounds.size},s->radii[0],s->radii[0],NULL);
-            mask.path = path;
-            CGPathRelease(path);
+            roundedMask(display,layer,bounds,s->radii[0]);
             if (dl) dl->_dirty |= LoomDirtyMask;
-            layer.mask = mask;
             break;
         }
         case 5:
@@ -2768,9 +2775,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     _fallbackReason = nil;
     if (!_enabled) _fallbackReason = @"Rust UI is switched off";
     else if (!NSThread.isMainThread) _fallbackReason = @"Core Animation requires the main thread";
-    else if (!loom_ca_open || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
+    else if (!loom_ca_open_direct || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
     else {
-        if (!_handle) _handle = openPresenter();
+        if (!_handle) _handle = loom_ca_open_direct().id;
         _presentingPage = page;
         CALayer *content = contentLayer(_root);
         content.bounds = (CGRect){content.bounds.origin,_root.bounds.size};

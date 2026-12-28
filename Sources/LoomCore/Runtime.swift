@@ -1620,7 +1620,7 @@ public final class LoomRuntime {
     var storedHoverHandlers = false, storedScrubHandlers = false, storedDropTargets = false, storedPressHandlers = false, storedPinchHandlers = false, storedScrollHandlers = false, storedLookHandlers = false
     public private(set) var hoverHandlers: Bool { get { storedHoverHandlers } set { storedHoverHandlers = newValue } }
     public private(set) var scrubHandlers: Bool { get { storedScrubHandlers } set { storedScrubHandlers = newValue } }
-    public private(set) var dropTargets: Bool { get { storedDropTargets } set { storedDropTargets = newValue } }
+    public package(set) var dropTargets: Bool { get { storedDropTargets } set { storedDropTargets = newValue } }
     public private(set) var pressHandlers: Bool { get { storedPressHandlers } set { storedPressHandlers = newValue } }
     public private(set) var pinchHandlers: Bool { get { storedPinchHandlers } set { storedPinchHandlers = newValue } }
     public private(set) var scrollHandlers: Bool { get { storedScrollHandlers } set { storedScrollHandlers = newValue } }
@@ -5135,15 +5135,15 @@ public final class LoomRuntime {
     }
 
     public func lazyIndex(of key: Value, in fe: Element, hint: Int? = nil) -> Int? {
+        if rustOnly, trust == .app, let page = pageSession as? LoomRustSession {
+            var reply = page.handle?.observe([.string("rowIndex"), .int(Int(fe.node)), key, hint.flatMap(UInt32.init(exactly:)).map { .int(Int($0)) } ?? .null])
+            return reply?.count()
+        }
         guard fe.isLazy, let rows = fe.lazyRows else { return nil }
         if let h = hint, h >= 0, h < rows.count, let r = rows[h], rowKey(of: r) == key { return h }
         for r in fe.children where rowKey(of: r) == key { return r.locals.last?.asInt }
-        let node = nodes[Int(fe.node)]
-        let items = forEachItems(fe, node: node)
-        for (i, item) in items.enumerated() where rows.count > i && rows[i] == nil {
-            if rowKey(node, locals: rowLocals(fe, node: node, item: item, index: i), item: item) == key { return i }
-        }
-        return nil
+        let node = nodes[Int(fe.node)], items = forEachItems(fe, node: node)
+        return items.indices.first { i in i < rows.count && rows[i] == nil && rowKey(node, locals: rowLocals(fe, node: node, item: items[i], index: i), item: items[i]) == key }
     }
 
     public func textExpr(of e: Element) -> Expr? { contentExpr(.text, of: e) }
@@ -6418,7 +6418,7 @@ public final class LoomRuntime {
             }
             for instruction in exprs[Int(x)].code {
                 switch instruction {
-                case let .local(local), let .localField(local, _), let .localIndex(local, _):
+                case let .local(local):
                     if local <= LoomRuntime.lastLocal { template.reads.insert(Int(local)) }
                 case let .each(_, body, _):
                     scan(body, depth: depth + 1)

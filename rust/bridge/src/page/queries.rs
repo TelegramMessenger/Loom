@@ -201,6 +201,7 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("foreground"), x, y] => {
             w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
         }
+        [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
         [Input::Text("dropShield"), x, y, width, height] => {
             let area = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
             if let Some(shield) = page.drop_shield(area).ok()? {
@@ -351,6 +352,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
         }
         [Input::Text("markText")] => {
             page.mark_text(None);
+            w.byte(1)?;
+        }
+        [Input::Text("scrollPathPage"), ref offset @ ..] => {
+            let offset = match offset {
+                [] => None,
+                [Input::Null] => Some(None),
+                &[offset] => Some(Some(number(offset)?)),
+                _ => return None,
+            };
+            page.follow_other_page(offset).ok()?;
             w.byte(1)?;
         }
         [Input::Text("slideRows"), Input::List(slides)] => {
@@ -831,6 +842,11 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.byte(u8::from(across))?;
                 w.floats(&[target])?;
             }
+        }
+        [Input::Text("rowIndex"), node, key, hint] => {
+            let node = integer(node)?;
+            let hint = super::optional_integer(hint)?;
+            w.u32(page.with_session(|s| s.lazy_index(node, key, hint)).ok()??)?;
         }
         [Input::Text("findScope"), Input::Int(node)] => {
             let snapshot = page.snapshot().ok()?;
@@ -2094,6 +2110,35 @@ fn search_row(w: &mut Writer, session: &super::Session<'_>, layout: &loom_runtim
 }
 
 #[test]
+fn mixed_row_keys_resolve_without_moving_the_list_window() {
+    let id = super::motion_tests::test_page(r#"
+        ScrollView {
+            List {
+                for row in ["service-123", "service-124"] + range(200) key row {
+                    Rect().frame(height: 40)
+                }
+            }
+        }.frame(width: 300, height: 120)
+    "#);
+    let window = || super::with_page_snapshot(id, |s| {
+        let list = s.session.instances().iter().find(|i| s.session.lazy_rows(i.identity).is_some()).unwrap();
+        (Input::Int(list.node.0.into()), s.session.lazy_rows(list.identity).unwrap().1)
+    }).unwrap();
+    let (node, before) = window();
+    assert!(!before.contains(&179));
+    let index = |key, hint| {
+        let bytes = query(id, &[Input::Text("rowIndex"), node, key, hint])?;
+        Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+    };
+    assert_eq!(index(Input::Text("service-124"), Input::Null), Some(1));
+    assert_eq!(index(Input::Int(0), Input::Null), Some(2));
+    assert_eq!(index(Input::Int(177), Input::Int(177)), Some(179));
+    assert_eq!(index(Input::Text("177"), Input::Int(179)), None);
+    assert_eq!(window().1, before);
+    assert!(crate::free(id));
+}
+
+#[test]
 fn find_reads_one_unmounted_row_without_changing_the_live_window() {
     let document = super::motion_tests::test_document(r#"ScrollView { List { for i in range(200) key i { Text("term \(i)").frame(height: 40) } } }.frame(width: 300, height: 120)"#);
     let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -2399,6 +2444,20 @@ fn theme_wallpaper_is_only_needed_while_a_live_paper_reads_it() {
         assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
         assert_eq!(needed(), [u8::from(show)]);
         assert_eq!(phase("host").is_some(), show);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn drop_registration_tracks_mounted_handlers() {
+    use super::{Output, motion_tests};
+    let id = motion_tests::test_page(r#"
+        state show = false
+        VStack { if show { Rect().frame(width: 100, height: 100).onDropHover { } } }
+    "#);
+    for show in [false, true, false] {
+        assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
+        assert_eq!(query(id, &[Input::Text("takesDrops")]).unwrap(), [u8::from(show)]);
     }
     assert!(crate::free(id));
 }
