@@ -1472,17 +1472,30 @@ impl ControlPage {
         }
         let captured = controls.capture(session);
         actions.links = controls.links.opened();
-        actions.dispatch(session, &self.targets, controls.changes(), |id, local, press| {
-            if local.is_none() && let Some(window) = self.drawn_frame(id) {
-                let frame = self.nodes[id as usize].frame;
-                return Tap {
-                    local: Point { x: frame.width / 2., y: frame.height / 2. },
-                    window: Point { x: window.x + window.width / 2., y: window.y + window.height / 2. },
-                    modifiers: 0,
-                };
-            }
-            tap(id, local, press)
-        })?;
+        actions.dispatch(
+            session,
+            &self.targets,
+            controls.changes(),
+            |id, local, press| {
+                if local.is_none()
+                    && let Some(window) = self.drawn_frame(id)
+                {
+                    let frame = self.nodes[id as usize].frame;
+                    return Tap {
+                        local: Point {
+                            x: frame.width / 2.,
+                            y: frame.height / 2.,
+                        },
+                        window: Point {
+                            x: window.x + window.width / 2.,
+                            y: window.y + window.height / 2.,
+                        },
+                        modifiers: 0,
+                    };
+                }
+                tap(id, local, press)
+            },
+        )?;
         for choice in actions.chose.drain(..) {
             controls.switch_choices.retain(|old| old.id != choice.id);
             controls.switch_choices.push(choice);

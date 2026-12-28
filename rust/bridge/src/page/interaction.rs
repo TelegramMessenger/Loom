@@ -786,10 +786,12 @@ mod tests {
 
     #[test]
     fn keyboard_taps_report_the_center_of_the_focused_view() {
-        let id = open(r#"
+        let id = open(
+            r#"
             state point = []
             ZStack { Rect().frame(width: 80, height: 30).offset(x: 12, y: -7).onTap { point = [x, y, rootX, rootY, modifiers] } }
-        "#);
+        "#,
+        );
         for event in [
             [Input::Int(5), Input::Bool(true)],
             [Input::Int(4), Input::Text("space")],
@@ -798,7 +800,11 @@ mod tests {
             let mut packet = b"LPI1\x06\x04\0\0\0".to_vec();
             packet.extend(written(&surface));
             packet.extend(written(&[]));
-            packet.extend(written(&[Input::Int(9), Input::Int(6), Input::Int(SHIFT.into())]));
+            packet.extend(written(&[
+                Input::Int(9),
+                Input::Int(6),
+                Input::Int(SHIFT.into()),
+            ]));
             packet.extend(b"\x06\x01\0\0\0");
             packet.extend(written(&event));
             let answer = dispatch(id, Some(&packet));
@@ -806,8 +812,12 @@ mod tests {
             assert!(crate::free(answer.id));
         }
         crate::with_page_snapshot(id, |s| {
-            assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), "[40, 15, 112, 43, []]");
-        }).unwrap();
+            assert_eq!(
+                s.session.values().text(s.session.state()[0]).unwrap(),
+                "[40, 15, 112, 43, []]"
+            );
+        })
+        .unwrap();
         assert!(crate::free(id));
     }
 
