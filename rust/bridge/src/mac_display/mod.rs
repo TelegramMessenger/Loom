@@ -604,6 +604,7 @@ const DISPLACEMENT: u32 = 44;
 const GLASS_GROUP: u32 = 46;
 const FIN_CYCLE: u32 = 47;
 const ROTATING_ARC: u32 = 48;
+const ARC_ROW: f64 = 9.;
 const VECTOR_BITMAP: u32 = 49;
 const HELD: u32 = 50;
 const BELOW_NATIVES: u16 = 237;
@@ -1385,7 +1386,19 @@ impl Presenter {
             };
             let style = &mut node.style;
             style.rect(canvas);
-            let mut gradient_clip = None;
+            let (paint, picker_clip) = if item.kind == Kind::ColorPicker as u8 {
+                picker_paint(scene, i).unwrap_or((cmd.step, None))
+            } else {
+                (cmd.step, None)
+            };
+            let mut gradient_clip = if let Some(clip) = picker_clip {
+                if clip.frame.width <= 0. || clip.frame.height <= 0. {
+                    return Some(());
+                }
+                Some((clip, box_edges()?.0))
+            } else {
+                None
+            };
             let mut shape_fill = None;
             let mut end = None;
             let chart_sweep = match cmd.step {
@@ -1393,7 +1406,7 @@ impl Presenter {
                     own_sizes.and_then(|(size, _)| s.layout.chart_sweep(cmd.element, shell.frame, size)),
                 _ => None,
             };
-            match cmd.step {
+            match paint {
                 Step::Letters { .. } | Step::RowLabel { .. } => return Some(()),
                 Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => return Some(()),
                 Step::Dust { specks, frame, opacity } => {
@@ -1809,7 +1822,7 @@ impl Presenter {
                     style.color = color;
                     style.args[5] = scale;
                     node.path = PathRows::Owned(vec![
-                        [7., center[0], center[1], radius, 0., std::f64::consts::TAU, 0.],
+                        [ARC_ROW, center[0], center[1], radius, 0., std::f64::consts::TAU, 0.],
                         [4., 0., 0., 0., 0., 0., 0.],
                     ]);
                 }
@@ -2854,6 +2867,10 @@ impl Presenter {
                     let mut panel = Style { kind: 4, ..Style::default() };
                     panel.shell(shell);
                     panel.flags |= u32::from(hard) << 2;
+                    if picker_clip.is_some() {
+                        panel.flags |= 256;
+                        panel.args[5] = scale;
+                    }
                     (panel, String::new())
                 })
                 .or(blend)
@@ -2961,6 +2978,35 @@ impl Presenter {
         recycle_vec(&mut groups, 512);
         self.groups = groups;
         Some(tree)
+    }
+}
+
+fn picker_paint(scene: &Scene, at: usize) -> Option<(Step, Option<Shell>)> {
+    let index = if matches!(scene.commands[at].step, Step::Border { .. }) { at.checked_sub(1)? } else { at };
+    let paint = &scene.commands[index];
+    let edge = scene.commands.get(index + 1)?;
+    let Step::Border { shell, stroke } = edge.step else { return None };
+    if edge.instance != paint.instance || edge.element != paint.element {
+        return None;
+    }
+    let (Step::Fill { shell: area, .. } | Step::Shade { shell: area, .. }) = paint.step else { return None };
+    if area != shell {
+        return None;
+    }
+    if at == index {
+        return Some((Step::Fill { shell, color: stroke.color }, None));
+    }
+    let inset = stroke.width;
+    let mut inner = shell;
+    inner.frame.x += inset;
+    inner.frame.y += inset;
+    inner.frame.width = (shell.frame.width - 2. * inset).max(0.);
+    inner.frame.height = (shell.frame.height - 2. * inset).max(0.);
+    inner.radii = shell.radii.map(|r| (r - inset).max(0.));
+    match paint.step {
+        Step::Fill { color, .. } => Some((Step::Fill { shell: inner, color }, None)),
+        Step::Shade { gradient, .. } => Some((Step::Shade { shell: Shell { radii: [0.; 4], ..shell }, gradient }, Some(inner))),
+        _ => None,
     }
 }
 
@@ -3635,6 +3681,13 @@ fn the_color_plane_and_brightness_slider_use_scene_gradients_and_pointer_paths()
     assert!(nodes().filter(|n| n.stops.len() == 2).count() >= 2);
     assert_eq!(nodes().filter(|n| n.style.kind == VECTOR_BITMAP && n.style.flags & 12 == 12 && n.style.frame[2] == 12.).count(), 2);
     assert!(nodes().any(|n| n.style.kind == 4 && n.style.flags & 256 != 0 && n.style.args[5] == 2.));
+    let bar = nodes().find(|n| n.style.kind == 4 && n.style.flags & 256 != 0).unwrap();
+    let gradient = tree.nodes.iter().find(|(id, n)| bar.children.contains(id) && n.stops.len() == 2).unwrap();
+    assert_eq!(bar.style.frame, [43., 441., 234., 27.]);
+    assert_eq!(bar.style.radii, [13.5; 4]);
+    assert_eq!(gradient.1.style.frame, [42., 440., 236., 29.]);
+    let discs = nodes().filter(|n| n.style.kind == VECTOR_BITMAP && n.style.flags == 4);
+    assert_eq!(discs.map(|n| (n.style.frame[2], n.style.args[5])).collect::<Vec<_>>(), [(40., 2.), (38., 2.)]);
     assert!(!nodes().any(|n| n.style.kind == 4 && n.style.frame[2] == 12.));
     assert!(crate::free(page));
 }

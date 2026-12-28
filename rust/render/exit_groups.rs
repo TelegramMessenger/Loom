@@ -147,14 +147,18 @@ impl Wave {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Arrival {
+    pub rounds: Vec<super::layer::Round>,
     pub motion: loom_render::motion::element_transition::Moving,
     pub record: Rc<Recorded>,
     pub alpha: f64,
 }
 
 impl Arrival {
-    fn replay(&self, frame: &mut Recorded, time: f64, opacity: f64, scale: f64, by: [f64; 2]) -> Result<(), Error> {
+    fn replay(&self, s: &mut super::Stage, time: f64, opacity: f64, scale: f64, by: [f64; 2]) -> Result<(), Error> {
+        let frame = &mut s.frame;
+        let start = frame.items.len();
         use crate::desktop::group::Group;
         let alpha = self.motion.pose(time).opacity * self.alpha * opacity;
         if alpha <= 0.001 {
@@ -172,6 +176,11 @@ impl Arrival {
             }
             stretch(&mut shape, scale, place);
             frame.items.push(Item { shape, clip: stretched(&item.clip, scale, place), curve: item.curve });
+        }
+        for mut round in self.rounds.iter().copied() {
+            round.clip = stretched(&round.clip, scale, place);
+            round.radii *= scale as f32;
+            round.apply(s, start);
         }
         Ok(())
     }
@@ -348,6 +357,7 @@ pub(super) struct Source {
     slides: Vec<(Range<usize>, Slide)>,
     cuts: Vec<(Range<usize>, Cut, Option<Slide>)>,
     sweeps: Vec<(Range<usize>, Rc<Sweep>)>,
+    outer: Option<gpui::Bounds<gpui::Pixels>>,
     saved: Option<Rc<Recorded>>,
     entered: Option<Pose>,
 }
@@ -636,6 +646,7 @@ fn hold_unseen(
         cuts,
         sweeps,
         items,
+        outer: stage(|s| s.clips.last().copied()),
         saved: None,
         entered: None,
     });
@@ -774,6 +785,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         slides,
         cuts,
         sweeps,
+        outer: stage(|s| s.clips.last().copied()),
         saved: None,
         entered,
     }
@@ -787,7 +799,7 @@ pub(super) fn keep_settled(
     draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let leaving: Vec<_> = scene.exits.sources.iter().filter(|source| {
-        source.start == commands.start && source.end == commands.end
+        source.start == commands.start && source.end == commands.end && source.entered.is_some()
             && source.scales.is_empty() && source.fades.is_empty() && source.colors.is_empty() && source.matched.is_empty()
     }).collect();
     if leaving.is_empty() {
@@ -1160,7 +1172,7 @@ impl Groups {
                         for at in remaining.by_ref() {
                             let local = if swept.is_some() { (span.start + at).min(span.end - 1) } else { at };
                             while let Some((_, child)) = arrivals.next_if(|(at, _)| *at == local) {
-                                child.replay(&mut s.frame, sample.time, opacity, scale, by)?;
+                                child.replay(s, sample.time, opacity, scale, by)?;
                             }
                             let Some(item) = items.get(at) else { break };
                             let index = source.items.start + local;
@@ -1189,7 +1201,7 @@ impl Groups {
                             let masks_only = masks.iter().any(|part| part.contains(&local));
                             let own = source.clip(index, &item.clip, slid.map_or([0.; 2], |slid| slid.by), sample.time, f64::from(s.scale))
                                 .filter(|_| geometry.is_none());
-                            let within = own.unwrap_or(item.clip);
+                            let within = own.unwrap_or_else(|| if repositions || transformed { source.freed(&item.clip) } else { item.clip });
                             if cuts_anew && !masks_only && let Some(whole) = whole(index) {
                                 if index == whole.items.start {
                                     if let Some(inner) = &whole.inner {
@@ -1575,6 +1587,16 @@ fn mask_parts(items: &[Item]) -> Vec<Range<usize>> {
 }
 
 impl Source {
+    fn freed(&self, clip: &gpui::Bounds<gpui::Pixels>) -> gpui::Bounds<gpui::Pixels> {
+        let Some(outer) = &self.outer else { return *clip };
+        let (outer, mut kept) = (sides(outer), sides(clip));
+        for (at, side) in kept.iter_mut().enumerate().filter(|(at, side)| (outer[*at] - **side).abs() < 1e-3) {
+            *side = if at < 2 { -1e6 } else { 1e6 };
+        }
+        let [left, top, right, bottom] = kept.map(gpui::px);
+        gpui::Bounds::from_corners(gpui::point(left, top), gpui::point(right, bottom))
+    }
+
     fn clip(&self, index: usize, clip: &gpui::Bounds<gpui::Pixels>, by: [f64; 2], time: f64, scale: f64) -> Option<gpui::Bounds<gpui::Pixels>> {
         let mut kept = sides(clip);
         let cuts: Vec<_> = self.cuts.iter().filter(|(span, cut, _)| span.contains(&index) && cut.holds(kept, scale)).collect();
@@ -2143,6 +2165,7 @@ mod tests {
             slides: vec![(1..2, Default::default())],
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            outer: None,
             saved: None,
             entered: None,
         }];
@@ -2181,6 +2204,7 @@ mod tests {
             slides: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            outer: None,
             saved: None,
             entered: None,
         };
@@ -2419,6 +2443,7 @@ mod tests {
             slides: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            outer: None,
             saved: None,
             entered: None,
         };
@@ -2638,6 +2663,7 @@ mod tests {
             slides: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            outer: None,
             saved: None,
             entered: None,
         };

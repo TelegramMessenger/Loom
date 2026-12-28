@@ -547,9 +547,14 @@ fn clipped(
     host::loom_clip_push(x, y, w, h);
     layer::loom_round_begin();
     let before = batch.sources.len();
+    let arrivals = batch.arrivals.len();
     let result = body(batch);
     super::exit_groups::preserve(&mut batch.sources[before..]);
-    layer::loom_round_end(x, y, w, h, a, b, c, d, shape.smooth);
+    if let Some(round) = layer::finish_round(host::rect(x, y, w, h), host::corners(a, b, c, d), shape.smooth) {
+        for (_, _, child) in &mut batch.arrivals[arrivals..] {
+            std::rc::Rc::make_mut(child).rounds.push(round);
+        }
+    }
     host::loom_clip_pop();
     if let Some(clips) = saved {
         batch.clips = clips;
@@ -1040,8 +1045,9 @@ impl Painter<'_> {
         };
         let card = || {
             let own = self.scene.commands[at].element;
+            let container = self.layout.is_none_or(|layout| layout.identity(own).0 == swap.id);
             let (mut place, mut alpha) = (canvas.t, canvas.alpha);
-            for command in self.scene.commands[at..end].iter().take_while(|c| c.element == own) {
+            for command in self.scene.commands[at..end].iter().take_while(|c| container && c.element == own) {
                 match command.step {
                     Step::Group { effect: Effect::Transform(t), end: last } if last as usize == end => place = placed(t).then(place),
                     Step::Group { effect: Effect::Opacity(by), end: last } if last as usize == end => alpha *= by,
@@ -1205,7 +1211,7 @@ impl Painter<'_> {
                 self.posed(batch, at..end, opaque, &look)?;
                 let last = super::stage(|s| s.frame.items.len());
                 if start < last && let Some(record) = super::swap_groups::copied(start..last) {
-                    let child = super::exit_groups::Arrival { motion: motion.clone(), record, alpha: outer.alpha };
+                    let child = super::exit_groups::Arrival { motion: motion.clone(), record, alpha: outer.alpha, rounds: Vec::new() };
                     batch.arrivals.push((first, start, std::rc::Rc::new(child)));
                 }
                 super::swap_groups::rewind(start);
@@ -1479,7 +1485,7 @@ impl Painter<'_> {
         }
         canvas.refused = None;
         let t = canvas.t;
-        if !even(t) && !(uniform(t) && self.turns_exactly(range.clone())) {
+        if !even(t) && !(uniform(t) && self.turns_exactly(range.clone())) && !self.raises_thumb(range.clone()) {
             let before = batch.sources.len();
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.dressed(batch, look.own, range.clone(), inner)?;
@@ -2560,10 +2566,11 @@ impl Painter<'_> {
                         self.control(batch, command.element, command.instance, kind, frame, inner)
                     };
                     if turned([frame.x, frame.y], None, batch, canvas, &mut draw)? {
-                        return Ok(());
+                        return if kind == Kind::StepSlider { self.raised_thumb(batch, command, frame, canvas) } else { Ok(()) };
                     }
                 }
-                self.control(batch, command.element, command.instance, kind, frame, canvas)
+                self.control(batch, command.element, command.instance, kind, frame, canvas)?;
+                if kind == Kind::StepSlider { self.raised_thumb(batch, command, frame, canvas) } else { Ok(()) }
             }
             Step::Backdrop { shell, filter } => self.backdrop(batch, canvas, at, shell, filter),
             Step::Pixels {
@@ -3124,7 +3131,7 @@ impl Painter<'_> {
         if !flat && self.lens(batch, canvas, range.clone(), style) {
             return Ok(());
         }
-        if style.lens && (!batch.effects || flat)
+        if style.lens && (!batch.effects || flat || !self.scene.allows_lenses())
             && let Some(control) = self.scene.commands.get(range.end)
             && let Step::Control { kind: Kind::Segments, frame } = control.step
             && control.element == self.scene.commands[range.start].element

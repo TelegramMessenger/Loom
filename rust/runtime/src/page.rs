@@ -122,15 +122,8 @@ impl Snapshot<'_, '_> {
         }
     }
 
-    pub fn has_tabs_or_steps(&self) -> bool {
-        let layers = self.display.layers.iter().map(|layer| layer.element);
-        let scene = self.display.drawing();
-        let commands = scene.into_iter().flat_map(|scene| &scene.commands);
+    pub fn has_tab_bar(&self) -> bool {
         self.layout.tabs.element().is_some()
-            || layers.chain(commands.map(|command| command.element)).any(|element| {
-                let kind = self.layout.layout.tree.n(element).kind;
-                matches!(kind, Kind::Segments | Kind::StepSlider)
-            })
     }
 }
 
@@ -238,6 +231,7 @@ struct OpenConfig {
     host_rows: Vec<HostRows>,
     wallpaper: Option<(crate::display::HostWallpaper, i64)>,
     draws_pins: bool,
+    host_animates: bool,
 }
 
 fn settle_switches(choices: &mut Vec<crate::controls::widgets::ToggleChoice>, session: &Session<'_>) {
@@ -402,7 +396,7 @@ impl<'doc> Page<'doc> {
     ) -> std::result::Result<Self, OpenError> {
         Self::prepare_hosted(
             bytes, trust, initial, streamed, bindings, environment, surface, host_insets, host_rows, wallpaper,
-            false, false, host,
+            false, false, false, host,
         )
     }
 
@@ -420,6 +414,7 @@ impl<'doc> Page<'doc> {
         wallpaper: (crate::display::HostWallpaper, i64),
         deferred: bool,
         draws_pins: bool,
+        host_animates: bool,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
         Self::open_owned_configured(
@@ -439,6 +434,7 @@ impl<'doc> Page<'doc> {
                 host_rows,
                 wallpaper: Some(wallpaper),
                 draws_pins,
+                host_animates,
             },
             host,
         )
@@ -517,6 +513,7 @@ impl<'doc> Page<'doc> {
         }
         layout.layout.holds_hidden_pages = matches!(config.exits, Exits::Hosted) && facts.holds_hidden_pages;
         layout.limits.draws_pins = config.draws_pins;
+        layout.host_animates = config.host_animates;
         if config.native_loops {
             layout.set_native_loops(true);
         }
@@ -775,7 +772,7 @@ impl<'doc> Page<'doc> {
         let nodes = self.access_rows(host, true)?;
         let Some(state) = &self.interaction else { return Ok(None) };
         let places = ToldView { view: &state.view, area };
-        access::Teller { session: &self.session, layout: &self.layout, scene: self.display.drawing(), places }.tell(&nodes)
+        access::Teller { session: &self.session, layout: &self.layout, scene: self.display.drawing(), places, host }.tell(&nodes)
     }
 
     pub fn follow_told(&mut self, identity: u64, part: Option<u32>, name: Option<u32>, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
@@ -2644,10 +2641,16 @@ impl<'doc> Page<'doc> {
             let mut fields = targets.filter(|(_, target)| target.control.kind == crate::controls::widgets::Kind::Field);
             return Ok((place.and_then(|place| fields.nth(place)).map(|(id, _)| id as u32), true));
         };
-        let focus = state.controls.focus;
-        let (point, instances) = (press.point, self.session.instances());
+        let (point, focus) = (press.point, state.controls.focus);
+        let mut control = state.view.scene().ok_or(Error::PageFault)?.control_under(point);
+        let mut is_beside = false;
+        if let Some(id) = control.filter(|&id| self.is_code(id)) {
+            control = self.code_cell(id, point)?.map(|_| id);
+            is_beside = control.is_none() && !self.acts_around(id);
+        }
+        let instances = self.session.instances();
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = state.view.scene().ok_or(Error::PageFault)?;
-        let control = scene.control_under(point);
         if let Some(field) = control.filter(|&id| scene.opens_field(instances, id)) {
             return Ok((Some(field), true));
         }
@@ -2655,7 +2658,7 @@ impl<'doc> Page<'doc> {
         if is_time || state.view.declines_focus_at(point) {
             return Ok((focus, false));
         }
-        let is_free = control.is_none()
+        let is_free = is_beside || control.is_none()
             && self.pointer_route_with_platform(point, true, false, false, |_, _| false)? == crate::controls::page::PointerRoute::Page;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = state.view.scene().filter(|_| is_free);
@@ -2689,7 +2692,7 @@ impl<'doc> Page<'doc> {
         use crate::controls::{field_display::FieldUpdate, typing::{Outcome, Typed, Typing}};
         self.step(&[], &[], surface, host)?;
         self.sync_controls()?;
-        let (mut committed, mut takes_press, mut part) = (None, None, None);
+        let (mut committed, mut takes_press, mut part, mut cell) = (None, None, None, None);
         let was = self.focus();
         if let Typed::Focus(place, press) = input {
             let (next, is_under) = self.field_to_focus(place, press)?;
@@ -2700,6 +2703,9 @@ impl<'doc> Page<'doc> {
                     let is_idle = self.interaction.as_ref().is_none_or(|state| state.controls.focus.is_none());
                     return Ok(Outcome { left: is_idle, ..Outcome::default() });
                 }
+            }
+            if let Some((instance, press)) = next.filter(|&instance| is_under && self.is_code(instance)).zip(press) {
+                cell = self.code_cell(instance, press.point)?;
             }
             if next != self.interaction.as_ref().and_then(|state| state.controls.focus) {
                 if self.field_edit().is_some_and(|edit| edit.marked().is_some()) {
@@ -2718,6 +2724,13 @@ impl<'doc> Page<'doc> {
         }
         if let Some(instance) = self.interaction.as_ref().and_then(|state| state.controls.focus).filter(|&instance| self.is_time(instance)) {
             return self.type_time(instance, input, rules, surface, host);
+        }
+        if let Some(instance) = self.focus().filter(|&instance| self.is_code(instance)) {
+            let outcome = match cell {
+                Some(cell) => self.pick_cell(instance, cell, surface, host)?,
+                None => self.type_code(instance, input, surface, host)?,
+            };
+            return Ok(Outcome { stored: committed, ..outcome });
         }
         if let Some(instance) = self.focus().filter(|&instance| self.is_entry(instance)) {
             let outcome = match input {
@@ -2848,6 +2861,7 @@ impl<'doc> Page<'doc> {
             let changed = self.session.project(|session| {
                 interaction.view.reduces_motion = surface.reduces_motion;
                 interaction.controls.reduces_motion = surface.reduces_motion;
+                interaction.controls.reduces_transparency = surface.reduces_transparency;
                 let time = (!surface.reduces_motion).then_some(surface.now);
                 if inputs.iter().any(|input| crate::controls::token_input::follows(input.event)) {
                     self.layout.measure_tokens(session, host)?;
@@ -3333,6 +3347,7 @@ impl<'doc> Page<'doc> {
 pub mod hosted;
 pub(crate) mod row_drag;
 
+mod code_input;
 mod entry_input;
 mod time_input;
 

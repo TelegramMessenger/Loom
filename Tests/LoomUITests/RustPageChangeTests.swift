@@ -54,6 +54,18 @@ final class RustPageChangeTests: XCTestCase {
         try body(url)
     }
 
+    func testAFieldOfTheAppKnowsTheLookOfItsPage() throws {
+        final class Field: EmptyControl { var style: ElementStyle?; override func update(_ element: Element, theme: LoomTheme, animated: Bool) { style = element.style } }
+        try forEachDisplay { rust in
+            let field = Field(), context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { _, _ in field })
+            let (view, _) = try makeHostedView("state ground = \"#00000000\"\nTextField(\"Code\").secure(true).secretField(\"code\").background(ground).frame(width: 90, minHeight: 20)", state: [:], size: CGSize(width: 120, height: 40), native: context)
+            XCTAssertEqual(field.style?.background, .rgba(0), "\(rust)")
+            XCTAssertEqual(field.style?.minHeight, 20, "\(rust)")
+            view.runtime.set("ground", .string("#FF000080")); view.updateNow(); flush(view)
+            XCTAssertEqual(field.style?.background, .rgba(0xFF00_0080), "\(rust)")
+        }
+    }
+
     func testUpdatingAPlainFieldPreservesTheActiveCompositionOnTheRustPage() throws {
         try withTrialLog { url in
             let (view, window) = try makeHostedView(Self.fixture("rust-composing-field"), state: [:], size: CGSize(width: 240, height: 64))
@@ -459,6 +471,13 @@ final class RustPageChangeTests: XCTestCase {
         let last = view.scrollContentLayers(of: scroll).max { $0.frame.maxY < $1.frame.maxY }
         let slide = last?.animation(forKey: LoomRowMotion.positionKey) as? CABasicAnimation
         XCTAssertEqual((slide?.fromValue as? NSValue)?.pointValue.y, 70); XCTAssertEqual(realizedCount(in: view), 0)
+        motion.begin(view: view, removing: [38], rows: { [:] })
+        XCTAssertTrue(view.runtime.applyListOps("rows", [.remove(key: .int(38), at: 38)]))
+        view.updateNow()
+        motion.end(.init(slides: true, fadeOut: [38]), view: view, rows: { [:] })
+        let remaining = try XCTUnwrap(view.attachmentLayers(id: "r39").first)
+        XCTAssertEqual(try XCTUnwrap(LoomLayerPresentation.frame(of: remaining, in: XCTUnwrap(view.layer))).minY, 300, accuracy: 0.25)
+        XCTAssertEqual(realizedCount(in: view), 0)
     }
 
     func testHeldRustRowSurvivesPrependsAndReleaseBeforeCommit() throws {

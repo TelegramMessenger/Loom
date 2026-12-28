@@ -16,7 +16,7 @@ use crate::display::{
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Rgba, Theme,
 };
-use crate::controls::{Point, field_drag::FieldHold, field_style::FieldHost};
+use crate::controls::{Point, code_entry::TypedCode, field_drag::FieldHold, field_style::FieldHost};
 use crate::identity::InstanceId;
 use crate::access::TextLink;
 use crate::model::{Frame, Value};
@@ -327,6 +327,7 @@ pub struct ImageItem<'a> {
 pub struct PageLayout {
     pub layout: Box<Layout>,
     drafts: Vec<Draft>,
+    pub(crate) codes: Vec<TypedCode>,
     pub row_keep: Option<f64>,
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
@@ -393,6 +394,7 @@ pub struct PageLayout {
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
     pub(crate) animates: bool,
+    pub(crate) host_animates: bool,
     pub(crate) load_more: super::load_more::LoadMore,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
     pub(crate) page_offset: Option<f64>,
@@ -507,6 +509,7 @@ impl Default for PageLayout {
         Self {
             layout: Box::default(),
             drafts: Vec::new(),
+            codes: Vec::new(),
             row_keep: None,
             keeps_rows: false,
             reduces_transparency: false,
@@ -571,6 +574,7 @@ impl Default for PageLayout {
             pinned: Vec::new(),
             structural_animation: 0.0,
             animates: false,
+            host_animates: false,
             load_more: Default::default(),
             sprite_notes: Vec::new(),
             page_offset: None,
@@ -1073,6 +1077,12 @@ impl PageLayout {
             }
         }
         Ok(spans)
+    }
+
+    pub(crate) fn names_draft(&self, session: &Session<'_>, instance: u32) -> Result<bool> {
+        let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = instance.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+        Ok(matches!(DraftField::of(session.values(), instance.identity, props), DraftField::Named(_)))
     }
 
     pub(crate) fn keep_draft(&mut self, session: &Session<'_>, instance: u32, text: &str) -> Result<()> {
@@ -1631,7 +1641,7 @@ impl PageLayout {
                 self.structural_animation = duration;
             }
             self.pictures = doc.vectors().len();
-            self.animates = facts.animates;
+            self.animates = facts.animates || self.host_animates;
         }
         let instances = session.instances();
         let all = self.dirty.all;

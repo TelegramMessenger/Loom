@@ -2660,6 +2660,41 @@ fn compiled(source: &str) -> Vec<u8> {
 }
 
 #[test]
+fn moving_rows_can_reuse_ordinary_pictures_but_not_viewport_pictures() {
+    use loom_runtime::display::{Grid, Op, Scene, Stage, Step};
+    for mode in ["fill", "viewport 0 0 180 420"] {
+        let source = r#"
+ScrollView {
+    VStack(spacing: 0) {
+        for n in range(30) key n {
+            HStack(spacing: 0) {
+                for m in range(6) { Image("a").frame(width: 20, height: 40).contentMode("MODE") }
+            }.background("white")
+        }
+    }
+}.frame(width: 180, height: 420)
+"#;
+        let bytes = compiled(&source.replace("MODE", mode));
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size { width: 180., height: 420. };
+        page.show(&mut session, &mut Lines, size).unwrap();
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        for distance in [5., 15.] {
+            let turn = scene.turn();
+            page.scroll_by(0, distance);
+            page.scene_at(Stage::at(distance), size, Grid::default(), &mut scene);
+            let kept = scene.kept_since(turn).iter().any(|range| {
+                scene.commands[range.first as usize..(range.first + range.count) as usize]
+                    .iter().any(|c| matches!(c.step, Step::Content(Op::Picture { .. })))
+            });
+            assert_eq!(kept, mode == "fill", "{mode} after scrolling {distance}");
+        }
+    }
+}
+
+#[test]
 fn a_page_with_matched_views_asks_for_the_pictures_of_a_view_that_enters_unseen() {
     use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
     for (matched, expected) in [(".matchedGeometry(\"mark\")", &["inside", "alone"][..]), ("", &[])] {
@@ -10421,6 +10456,37 @@ Chart(
         .zip(&idle_pie.sectors)
         .any(|(a, b)| (a.path.points[0][0] - b.path.points[0][0]).hypot(a.path.points[0][1] - b.path.points[0][1]) > 1.);
     assert!(moved && idle_first_tip[0].is_finite());
+}
+
+#[test]
+fn chart_legend_shortens_a_title_only_between_whole_characters() {
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r#"
+ChartLegend(series: [
+    ["id": "a", "name": "A🇺🇦BC"],
+    ["id": "b", "name": "B👍🏽CD"],
+    ["id": "c", "name": "Cat"]
+], visible: ["a"]).frame(width: 96, height: 120)
+"#);
+    let viewport = Size { width: 96., height: 120. };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], Surface { viewport, ..Surface::default() }, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let drawing = snap.display.drawing().unwrap();
+    let source = drawing.commands.iter().find_map(|c| c.chart(snap.session, snap.layout).unwrap()).unwrap();
+    let width = |s: &str| s.chars().count() as f64 * 8.;
+    let mut titles = Vec::new();
+    StepFills::chart_legend(
+        &source,
+        &snap,
+        Frame { x: 0., y: 0., width: viewport.width, height: viewport.height },
+        |s| Ok(width(s)),
+        |s, _, _| {
+            titles.push(s.to_owned());
+            Ok(Label { block: 1, width: width(s), height: 14., ascent: 11. })
+        },
+    ).unwrap();
+    assert_eq!(titles, ["✓ A…", "B…", "Cat"]);
 }
 
 #[test]

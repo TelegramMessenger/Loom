@@ -402,9 +402,10 @@ impl NativePage {
         snapshot: &Snapshot<'_, '_>,
         strict: bool,
     ) -> Result<(), (String, Error)> {
-        if self.empty_secret_host != strict {
+        let empty_secret_host = strict || snapshot.layout.fields.empty_secret_host;
+        if self.empty_secret_host != empty_secret_host || self.pictures.proof_appearance.is_some() != strict {
             *self = Self {
-                empty_secret_host: strict,
+                empty_secret_host,
                 ..Self::default()
             };
         }
@@ -955,8 +956,7 @@ impl DesktopPage {
         static TABS: std::sync::LazyLock<bool> =
             std::sync::LazyLock::new(|| std::env::var_os("TG_RUST_UI_TABS").is_none_or(|v| v != "0"));
         let mut handles = std::iter::once(handle).chain(self.children[..self.used].iter().map(|c| c.1));
-        if !*TABS
-            && handles.any(|id| loom_bridge::with_page_snapshot(id, |s| s.has_tabs_or_steps()) == Some(true))
+        if !*TABS && handles.any(|id| loom_bridge::with_page_snapshot(id, |s| s.has_tab_bar()) == Some(true))
         {
             return Err(Error::Effect);
         }
@@ -969,10 +969,10 @@ impl DesktopPage {
             self.last = None;
         }
         self.draw(handle, shown)?;
+        let scene = self.take().ok_or(Error::Resource)?;
         if self.presenter.reads_below {
             return Err(Error::Effect);
         }
-        let scene = self.take().ok_or(Error::Resource)?;
         if self.root.tokens.moving
             || self.children.iter().enumerate().any(|(i, (_, _, page))| {
                 self.active_children & (1 << i) != 0 && page.tokens.moving

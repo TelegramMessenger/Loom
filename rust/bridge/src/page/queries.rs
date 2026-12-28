@@ -7,6 +7,11 @@ fn hosted_editor(kind: u8) -> bool {
 
 pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let handle = find::<PageHandle>(id)?;
+    let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(&handle, request)));
+    answered.unwrap_or_else(|_| { handle.clear_poison(); None })
+}
+
+fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let mut guard = handle.try_lock().ok()?;
     let live = guard.as_mut()?;
     let page = &mut live.page;
@@ -1081,6 +1086,31 @@ mod tests {
     use crate::page::motion_tests::test_page;
 
     #[test]
+    fn rows_of_a_short_list_can_be_captured_and_moved() {
+        let id = test_page(r#"ScrollView {
+            VStack(spacing: 0) {
+                for row in ["a", "b", "c"] key row { Rect().frame(width: 40, height: 20).id(row) }
+            }
+        }.frame(width: 100, height: 200)"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        {
+            let guard = handle.lock().unwrap();
+            let snapshot = guard.as_ref().unwrap().page.snapshot().unwrap();
+            let rows: Vec<_> = snapshot.session.instances().iter().enumerate().filter_map(|(at, row)| {
+                let list = snapshot.layout.element(row.parent? as usize)?;
+                Some((list, row.row_index?, snapshot.layout.element(at)?))
+            }).collect();
+            assert_eq!(rows.len(), 3);
+            for (list, index, row) in rows {
+                assert!(!snapshot.layout.layout.tree.is_lazy(list) && snapshot.layout.can_follow_row_moves(list));
+                let (top, offset, clip) = snapshot.layout.visible_row_place(list, index as usize, row).unwrap();
+                assert_eq!((top, offset, clip.height), (f64::from(index) * 20., 0., 1360.));
+            }
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn popover_anchor_follows_the_visible_slice_during_scroll() {
         let id = test_page(r#"ScrollView {
             VStack(spacing: 0) {
@@ -1371,6 +1401,83 @@ ScrollView {
             assert_eq!(query(id, &[Input::Text("namedLayer"), Input::Text("child")]).unwrap().len(), 16);
         }
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn tab_queries_follow_the_swift_focus_recording_until_activation() {
+        use crate::page::{Event, Output, Size, SlotId, Surface, perform};
+
+        let recording = include_str!("../../../runtime/tests/fixtures/focus-keys.txt");
+        let (document, cases) = recording.split_once("\ncase ").unwrap();
+        let mut checked = 0;
+        for case in cases.split("\ncase ") {
+            let (name, steps) = case.split_once('\n').unwrap();
+            let id = host::tests::hosted(document.trim_end(), 0);
+            let handle = find::<PageHandle>(id).unwrap();
+            let viewport = Size { width: 400., height: 400. };
+            let mut surface = Surface { viewport, reduces_motion: true, ..Surface::default() };
+            let advance = |surface, events: &[Event<'_>]| {
+                let mut guard = handle.lock().unwrap();
+                perform(guard.as_mut().unwrap(), surface, events, &[], Output::Advance).unwrap();
+            };
+            advance(surface, &[]);
+            let mut from = Input::Null;
+            for line in steps.lines() {
+                let (step, expected) = line.split_once(" | ").unwrap();
+                surface.now += 1.;
+                let mut stop = None;
+                match step.split(' ').collect::<Vec<_>>()[..] {
+                    ["key", "space" | "return" | "enter"] => break,
+                    ["key", key @ ("tab" | "shift+tab")] => {
+                        let reply = query(id, &[Input::Text("tabStop"), Input::Bool(key == "tab"), from]).unwrap();
+                        assert_eq!(reply.len(), 20, "{name}: {step}");
+                        let word = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap());
+                        let (node, key) = (word(&reply[4..8]), word(&reply[..4]));
+                        let guard = handle.lock().unwrap();
+                        let page = &guard.as_ref().unwrap().page;
+                        let at = word(&reply[8..12]);
+                        assert_eq!(resolve(page, node.into(), key.into()), Some(at), "{name}: {step}");
+                        stop = Some(at);
+                        from = Input::Int(i64::from_le_bytes(reply[12..20].try_into().unwrap()));
+                    }
+                    ["width", width] => {
+                        surface.viewport.width = width.parse().unwrap();
+                        advance(surface, &[]);
+                    }
+                    ["set", slot, value] => {
+                        let index = {
+                            let guard = handle.lock().unwrap();
+                            let session = guard.as_ref().unwrap().page.snapshot().unwrap().session;
+                            session.document().slots.iter().position(|s| session.values().string(s.name) == Ok(slot)).unwrap()
+                        };
+                        let value = value.parse().map_or_else(|_| Input::Bool(value.parse().unwrap()), Input::Int);
+                        advance(surface, &[Event::Set(SlotId(index as u32), value)]);
+                    }
+                    _ => panic!("{step}"),
+                }
+                let mut actual = "- | -".to_owned();
+                if let Input::Int(_) = from {
+                    let reply = query(id, &[Input::Text("tabRing"), from]).unwrap();
+                    let at = u32::from_le_bytes(reply[..4].try_into().unwrap());
+                    if let Some(stop) = stop { assert_eq!(stop, at, "{name}: {step}"); }
+                    if at == u32::MAX {
+                        from = Input::Null;
+                    } else {
+                        assert_eq!(reply.len(), 44, "{name}: {step}");
+                        let guard = handle.lock().unwrap();
+                        let shown = guard.as_ref().unwrap().page.snapshot().unwrap();
+                        let target = shown.layout.id(shown.session, shown.layout.element(at as usize).unwrap());
+                        let side = |bytes: &[u8]| format!("{:?}", f64::from_le_bytes(bytes.try_into().unwrap()));
+                        let frame = reply[4..36].chunks_exact(8).map(side).collect::<Vec<_>>().join(" ");
+                        actual = format!("{target} | {frame}");
+                    }
+                }
+                assert_eq!(actual, expected.strip_suffix(" | -").unwrap(), "{name}: {step}");
+                checked += 1;
+            }
+            assert!(crate::free(id));
+        }
+        assert_eq!(checked, 151);
     }
 
     #[test]
