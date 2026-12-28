@@ -1248,6 +1248,8 @@ public final class DesktopStage: LoomWindowSystem {
     private func editor(_ view: LoomView?) -> Editor? { view.flatMap { view in view.documentTextInput.map { (view, $0) } } }
     private var editing: Editor? { RenderWindows.current.screen?.editing == true ? nil : editor(window.focusedTextInput) }
 
+    func followCaret() { followedCaret = (ObjectIdentifier(self), NSRange(), .null) }
+
     func movedCaret(in screen: Screen) -> (Element, CGRect)? {
         guard let (view, input) = editing else { return nil }
         var host: LoomHostView = view
@@ -1257,7 +1259,7 @@ public final class DesktopStage: LoomWindowSystem {
                 guard let caret = input.rect(for: NSRange(location: NSMaxRange(selection), length: 0))?.rect else { return nil }
                 let state = (view: ObjectIdentifier(view), selection: selection, caret: caret), last = followedCaret
                 followedCaret = state
-                guard let last, last != state, selection.length == 0 || selection.location == last.selection.location else { return nil }
+                guard let last, last != state, last.caret.isNull || selection.length == 0 || selection.location == last.selection.location else { return nil }
                 return (element, view.convert(caret, to: host))
             }
             host = up
@@ -2516,6 +2518,7 @@ public final class DesktopStage {
     func publishText(on _: Screen) -> Bool { false }
     var showsViewer: Bool { false }
     func movedCaret(in _: Screen) -> (Element, CGRect)? { nil }
+    func followCaret() {}
 }
 #endif
 

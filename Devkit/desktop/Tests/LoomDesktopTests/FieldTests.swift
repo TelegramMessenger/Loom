@@ -112,13 +112,14 @@ final class FieldTests: DesktopTextTestCase {
 
     func testTypedLinesStayAboveTheFooterOfAScrollingForm() throws {
         let size = CGSize(width: 200, height: 100)
-        let screen = try open("state m = \"\"\nScrollView { VStack(spacing: 0) {\nTextField(\"m\", text: $m).id(\"m\").lineLimit(40).frame(width: 120)\n"
+        let screen = try open("state m = \"\"\nScrollView { VStack(spacing: 0) {\nTextField(\"a\").id(\"a\")\nTextField(\"m\", text: $m).id(\"m\").lineLimit(40).frame(width: 120)\n"
             + "Spacer().frame(height: 300) } }.contentInsets(bottom: 30).frame(width: 200, height: 100)", size: size)
         let field = try focusedField(screen, "m", size: size)
         var time = 0.0
         func caret() throws -> CGRect {
             time += 1
             screen.frame(size, scale: 1, time: time)
+            let field = try XCTUnwrap(screen.painter.field)
             return try XCTUnwrap(screen.caret(field.session, field.edit.caret..<field.edit.caret))
         }
         screen.paste(Array(repeating: "line", count: 10).joined(separator: "\n"))
@@ -128,6 +129,9 @@ final class FieldTests: DesktopTextTestCase {
         screen.change(0) { $0.set("m", .string(String(repeating: "x\n", count: 12))) }
         XCTAssertGreaterThan(try caret().minY, 70)
         screen.type("!")
+        XCTAssertLessThanOrEqual(try caret().maxY, 70)
+        screen.key("tab", modifiers: 1)
+        _ = screen.takes("tab", modifiers: 0)
         XCTAssertLessThanOrEqual(try caret().maxY, 70)
     }
 

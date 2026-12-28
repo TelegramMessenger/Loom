@@ -537,6 +537,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 reveal(e, pages: false, margin: LoomFocusTraversal.revealMargin)
                 root = layout(in: size)
             }
+            if e === painter.field?.element { followed = painter.field } else if painter.isHosted(e) { RenderWindows.current.stage?.followCaret() }
         }
         var moved = RenderWindows.current.stage?.movedCaret(in: self)
         if let field = followed, field === painter.field, let e = field.element, Field.multiline(e) {

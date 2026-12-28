@@ -11,6 +11,16 @@ final class ScrollActionsTests: ScreenTestCase {
         try open("import scroll\n" + source, size: size, rightToLeft: rtl)
     }
 
+    private func openScroll(_ source: String, _ id: String = "list") throws -> (Screen, Element) {
+        let screen = try open(source)
+        return (screen, try XCTUnwrap(find(screen, id)))
+    }
+
+    private func handle(_ screen: Screen, _ action: String, at time: Double, line: UInt = #line) {
+        XCTAssertTrue(screen.runtime.handle(action, []), line: line)
+        screen.frame(size, scale: 1, time: time)
+    }
+
     private func assertFlight(_ screen: Screen, _ action: String, at start: Double, from: CGFloat, to: CGFloat, _ samples: [(elapsed: Double, progress: CGFloat)],
                               _ offset: () -> CGFloat, line: UInt = #line) {
         XCTAssertTrue(screen.runtime.handle(action, []), line: line)
@@ -21,7 +31,7 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testScrollsSpringLikeMacOSAndStartNoFurtherThanAViewportAway() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView { VStack(spacing: 0) {
             Rect().frame(height: 300)
             Rect().frame(height: 20).id("target")
@@ -32,7 +42,6 @@ final class ScrollActionsTests: ScreenTestCase {
         on bottom() { scroll.to("list", "bottom") }
         on top() { scroll.to("list", "top") }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
         let spring: [(elapsed: Double, progress: CGFloat)] = [(0, 0), (0.05, 0.3797), (0.1, 0.7397), (0.2, 0.9679), (0.34, 0.9987), (0.36, 1)]
         assertFlight(screen, "near", at: 1, from: 0, to: 80, spring) { list.scrollOffset.y }
         assertFlight(screen, "show", at: 2, from: 190, to: 290, spring) { list.scrollOffset.y }
@@ -41,19 +50,16 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testAnimatedScrollToBottomKeepsSticksToBottomDuringFlight() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView(anchor: .bottom) { VStack(spacing: 0) {
             Rect().frame(height: 600)
         } }.id("list")
         on bottom() { scroll.to("list", "bottom", true) }
         on top() { scroll.to("list", "top", false) }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
-        XCTAssertTrue(screen.runtime.handle("top", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "top", at: 1)
         XCTAssertFalse(list.sticksToBottom)
-        XCTAssertTrue(screen.runtime.handle("bottom", []))
-        screen.frame(size, scale: 1, time: 2)
+        handle(screen, "bottom", at: 2)
         XCTAssertLessThan(list.scrollOffset.y, list.maxScrollOffset)
         XCTAssertTrue(list.sticksToBottom)
         screen.frame(size, scale: 1, time: 2.05)
@@ -65,11 +71,10 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testStripsSpringAcrossTheWholeDistance() throws {
-        let screen = try open("""
+        let (screen, strip) = try openScroll("""
         ScrollView(.horizontal) { HStack { Rect().frame(width: 1000, height: 30) } }.id("strip")
         on move() { scroll.toOffset("strip", 600) }
-        """)
-        let strip = try XCTUnwrap(find(screen, "strip"))
+        """, "strip")
         assertFlight(screen, "move", at: 1, from: 0, to: 600, [(0, 0), (0.1, 0.7342), (0.2, 0.9663), (0.36, 1)]) { strip.scrollOffset.x }
     }
 
@@ -111,7 +116,7 @@ final class ScrollActionsTests: ScreenTestCase {
     func testRowsThatArriveDuringAGlideDontMoveIt() throws {
         let steps = [0.02, 0.05, 0.1, 0.2, 0.36]
         func offsets(_ action: String, _ arrival: (at: Int, rows: ClosedRange<Int>)? = nil) throws -> (shown: [CGFloat], furthest: CGFloat) {
-            let screen = try open("""
+            let (screen, list) = try openScroll("""
             state rows = range(100, 200)
             on arrive(first, last) { rows = range(first, last + 1) }
             on by() { scroll.by("list", -90) }
@@ -120,7 +125,6 @@ final class ScrollActionsTests: ScreenTestCase {
             on bottom() { scroll.to("list", "bottom") }
             ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(height: 20) } } }.id("list")
             """)
-            let list = try XCTUnwrap(find(screen, "list"))
             screen.scroll(CGPoint(x: 90, y: 50), dx: 0, dy: -1500, precise: true)
             screen.frame(size, scale: 1, time: 1)
             XCTAssertEqual(list.scrollOffset.y, 1500)
@@ -150,16 +154,15 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testAFarScrollKeepsTheRowItAimsAt() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView { List(spacing: 0) { for i in range(100) key i { Rect().frame(height: 30).id("row-\\(i)") } } }.id("list")
         on go() { scroll.to("row-5", "top", true, 400) }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
         assertFlight(screen, "go", at: 1, from: 450, to: 550, [(0, 0), (0.1, 0.7397), (0.36, 1)]) { list.scrollOffset.y }
     }
 
     func testHidingTargetStopsAnAnimatedScroll() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         state gone = false
         ScrollView { VStack(spacing: 0) {
             Rect().frame(height: 300)
@@ -169,19 +172,16 @@ final class ScrollActionsTests: ScreenTestCase {
         on go() { scroll.to("target", "center") }
         on hide() { gone = true }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
-        XCTAssertTrue(screen.runtime.handle("go", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "go", at: 1)
         screen.frame(size, scale: 1, time: 1.1)
         let offset = list.scrollOffset.y
         XCTAssertGreaterThan(offset, 0)
-        XCTAssertTrue(screen.runtime.handle("hide", []))
-        screen.frame(size, scale: 1, time: 1.4)
+        handle(screen, "hide", at: 1.4)
         XCTAssertEqual(list.scrollOffset.y, offset, accuracy: 1)
     }
 
     func testScrollIgnoresTargetInsideHiddenContainer() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView { VStack(spacing: 0) {
             Rect().frame(height: 300)
             VStack { Rect().frame(height: 20).id("target") }.hidden(true)
@@ -189,36 +189,30 @@ final class ScrollActionsTests: ScreenTestCase {
         } }.id("list")
         on go() { scroll.to("target", "center", false) }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
         XCTAssertNotNil(find(screen, "target"))
-        XCTAssertTrue(screen.runtime.handle("go", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "go", at: 1)
         XCTAssertEqual(list.scrollOffset.y, 0)
     }
 
     func testScrollToAnUnselectedPage() throws {
-        let screen = try open("""
+        let (screen, pager) = try openScroll("""
         state page = 0
         Pager(selection: $page) {
             Rect()
             Rect().id("second")
         }.id("pager")
         on go() { scroll.to("second", "center", false) }
-        """)
-        let pager = try XCTUnwrap(find(screen, "pager"))
-        XCTAssertTrue(screen.runtime.handle("go", []))
-        screen.frame(size, scale: 1, time: 1)
+        """, "pager")
+        handle(screen, "go", at: 1)
         XCTAssertEqual(pager.scrollOffset.x, size.width, accuracy: 1)
     }
 
     private func movingList() throws -> (Screen, Element, CGFloat) {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView { Rect().frame(height: 800) }.id("list")
         on go() { scroll.toOffset("list", 400, true) }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
-        XCTAssertTrue(screen.runtime.handle("go", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "go", at: 1)
         screen.frame(size, scale: 1, time: 1.1)
         let moving = list.scrollOffset.y
         XCTAssertGreaterThan(moving, 0)
@@ -254,7 +248,7 @@ final class ScrollActionsTests: ScreenTestCase {
     }
 
     func testScrollToRealizesAndCentersALazyRow() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView {
             List(spacing: 0) { for i in range(100) key i {
                 Text("Row \\(i)").frame(height: 30).id("row-\\(i)")
@@ -262,10 +256,8 @@ final class ScrollActionsTests: ScreenTestCase {
         }.id("list")
         on go() { scroll.to("row-60", "center") }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
         XCTAssertNil(find(screen, "row-60"))
-        XCTAssertTrue(screen.runtime.handle("go", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "go", at: 1)
         screen.frame(size, scale: 1, time: 1.15)
         XCTAssertGreaterThan(list.scrollOffset.y, 0)
         XCTAssertLessThan(list.scrollOffset.y, 1765)
@@ -276,7 +268,7 @@ final class ScrollActionsTests: ScreenTestCase {
 
     func testCenterSurvivesMeasuringTallerRowsNearTheTarget() throws {
         for animated in [true, false] {
-            let screen = try open("""
+            let (screen, list) = try openScroll("""
             ScrollView {
                 List(spacing: 0) { for i in range(100) key i {
                     Text("Row \\(i)").frame(height: i < 10 ? 24 : 70).id("row-\\(i)")
@@ -284,8 +276,7 @@ final class ScrollActionsTests: ScreenTestCase {
             }.id("list")
             on go() { scroll.to("row-60", "center", \(animated)) }
             """)
-            XCTAssertTrue(screen.runtime.handle("go", []))
-            screen.frame(size, scale: 1, time: 1)
+            handle(screen, "go", at: 1)
             if animated {
                 screen.frame(size, scale: 1, time: 1.15)
                 screen.frame(size, scale: 1, time: 1.4)
@@ -335,47 +326,40 @@ final class ScrollActionsTests: ScreenTestCase {
         on show() { scroll.reveal("target", 10, false) }
         on bottom() { scroll.to("list", "bottom", false) }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
         for (i, step) in [("shift", 130), ("show", 290), ("show", 290), ("bottom", 520)].enumerated() {
-            XCTAssertTrue(screen.runtime.handle(step.0, []))
-            screen.frame(size, scale: 1, time: Double(i + 1))
+            handle(screen, step.0, at: Double(i + 1))
             XCTAssertEqual(list.scrollOffset.y, CGFloat(step.1), accuracy: 1)
         }
     }
 
     func testEveryStepOfARepeatedScrollCounts() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView { Rect().frame(height: 2000) }.id("list")
         on down() { scroll.by("list", 100) }
         on back() { scroll.by("list", -50, false) }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
         for step in 0..<4 {
             let time = 1 + Double(step) / 5
-            XCTAssertTrue(screen.runtime.handle("down", []))
-            screen.frame(size, scale: 1, time: time)
+            handle(screen, "down", at: time)
             screen.frame(size, scale: 1, time: time + 0.1)
         }
         XCTAssertLessThan(list.scrollOffset.y, 399)
         screen.frame(size, scale: 1, time: 2)
         XCTAssertEqual(list.scrollOffset.y, 400, accuracy: 1)
-        XCTAssertTrue(screen.runtime.handle("down", []))
-        screen.frame(size, scale: 1, time: 3)
+        handle(screen, "down", at: 3)
         screen.frame(size, scale: 1, time: 3.1)
-        XCTAssertTrue(screen.runtime.handle("back", []))
-        screen.frame(size, scale: 1, time: 3.2)
+        handle(screen, "back", at: 3.2)
         XCTAssertEqual(list.scrollOffset.y, 450, accuracy: 1)
     }
 
     func testEveryStepOfARepeatedScrollCountsFromTheLeadingEdge() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView(.horizontal) { HStack { Rect().frame(width: 1000, height: 30) } }.id("strip")
         on next() { scroll.by("strip", 100) }
         """, rtl: true)
         let strip = try XCTUnwrap(find(screen, "strip"))
         for step in 0..<2 {
-            XCTAssertTrue(screen.runtime.handle("next", []))
-            screen.frame(size, scale: 1, time: 1 + Double(step) / 10)
+            handle(screen, "next", at: 1 + Double(step) / 10)
         }
         screen.frame(size, scale: 1, time: 2)
         XCTAssertEqual(strip.scrollOffset.x, 620, accuracy: 1)
@@ -387,8 +371,7 @@ final class ScrollActionsTests: ScreenTestCase {
         on move() { scroll.toOffset("strip", 80, false); scroll.by("strip", 30, false) }
         """, rtl: true)
         let strip = try XCTUnwrap(find(screen, "strip"))
-        XCTAssertTrue(screen.runtime.handle("move", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "move", at: 1)
         XCTAssertEqual(strip.scrollOffset.x, 710, accuracy: 1)
     }
 
@@ -397,33 +380,28 @@ final class ScrollActionsTests: ScreenTestCase {
         ScrollView { VStack { Rect().frame(height: 1000) } }.id("list")
         on move() { scroll.to("list", "bottom") }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
-        XCTAssertTrue(screen.runtime.handle("move", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "move", at: 1)
         screen.apply(ScrollStep(targetID: "list", axis: .vertical, newOffset: 32, consumed: 32), to: list)
         screen.frame(size, scale: 1, time: 2)
         XCTAssertEqual(list.scrollOffset.y, 32)
     }
 
     func testHorizontalOffsetsAndInterruption() throws {
-        let screen = try open("""
+        let (screen, strip) = try openScroll("""
         ScrollView(.horizontal) { HStack { Rect().frame(width: 1000, height: 30) } }.id("strip")
         on move() { scroll.toOffset("strip", 600) }
         on stop() { scroll.toOffset("strip", 30, false); scroll.by("strip", -50, false) }
-        """)
-        let strip = try XCTUnwrap(find(screen, "strip"))
-        XCTAssertTrue(screen.runtime.handle("move", []))
-        screen.frame(size, scale: 1, time: 1)
+        """, "strip")
+        handle(screen, "move", at: 1)
         screen.frame(size, scale: 1, time: 1.1)
         XCTAssertGreaterThan(strip.scrollOffset.x, 0)
-        XCTAssertTrue(screen.runtime.handle("stop", []))
-        screen.frame(size, scale: 1, time: 1.2)
+        handle(screen, "stop", at: 1.2)
         screen.frame(size, scale: 1, time: 2)
         XCTAssertEqual(strip.scrollOffset.x, 0)
     }
 
     func testNestedScrollContainersAnchorAndReveal() throws {
-        let screen = try open("""
+        let (screen, list) = try openScroll("""
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Rect().frame(width: 180, height: 150)
@@ -443,12 +421,10 @@ final class ScrollActionsTests: ScreenTestCase {
         let outer = try XCTUnwrap(find(screen, "outer"))
         let strip = try XCTUnwrap(find(screen, "strip"))
         outer.scrollOffset.y = 40
-        XCTAssertTrue(screen.runtime.handle("centerCell", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "centerCell", at: 1)
         XCTAssertEqual(strip.scrollOffset.x, 90, accuracy: 1)
         XCTAssertEqual(outer.scrollOffset.y, 40, accuracy: 1)
-        XCTAssertTrue(screen.runtime.handle("revealCell", []))
-        screen.frame(size, scale: 1, time: 2)
+        handle(screen, "revealCell", at: 2)
         XCTAssertEqual(outer.scrollOffset.y, 140, accuracy: 1)
         XCTAssertEqual(strip.scrollOffset.x, 90, accuracy: 1)
 
@@ -492,17 +468,13 @@ final class ScrollActionsTests: ScreenTestCase {
         on itemEnd() { scroll.to("item", "end", false) }
         """, rtl: true)
         let strip = try XCTUnwrap(find(screen, "strip"))
-        XCTAssertTrue(screen.runtime.handle("toEnd", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "toEnd", at: 1)
         XCTAssertEqual(strip.scrollOffset.x, 0, accuracy: 1)
-        XCTAssertTrue(screen.runtime.handle("toStart", []))
-        screen.frame(size, scale: 1, time: 2)
+        handle(screen, "toStart", at: 2)
         XCTAssertEqual(strip.scrollOffset.x, 420, accuracy: 1)
-        XCTAssertTrue(screen.runtime.handle("step", []))
-        screen.frame(size, scale: 1, time: 3)
+        handle(screen, "step", at: 3)
         XCTAssertEqual(strip.scrollOffset.x, 370, accuracy: 1)
-        XCTAssertTrue(screen.runtime.handle("itemEnd", []))
-        screen.frame(size, scale: 1, time: 4)
+        handle(screen, "itemEnd", at: 4)
         XCTAssertEqual(strip.scrollOffset.x, 300, accuracy: 1)
     }
 
@@ -517,9 +489,7 @@ final class ScrollActionsTests: ScreenTestCase {
         }.id("list")
         on go() { scroll.to("target", "top", false) }
         """)
-        let list = try XCTUnwrap(find(screen, "list"))
-        XCTAssertTrue(screen.runtime.handle("go", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "go", at: 1)
         XCTAssertEqual(list.scrollOffset.y, 200, accuracy: 1)
     }
 
@@ -577,12 +547,10 @@ final class ScrollActionsTests: ScreenTestCase {
         let screen = try open("ScrollView { VStack { Rect().frame(height: 1000) } }.anchor(.bottom).id(\"list\")\non top() { scroll.to(\"list\", \"top\", false) }\non bottom() { scroll.to(\"list\", \"bottom\", false) }")
         let list = try XCTUnwrap(find(screen, "list"))
         (list.elasticOffsets, list.scrollOffset.y) = (true, -12)
-        XCTAssertTrue(screen.runtime.handle("top", []))
-        screen.frame(size, scale: 1, time: 1)
+        handle(screen, "top", at: 1)
         XCTAssertEqual(list.scrollOffset.y, -12)
         (list.scrollOffset.y, list.sticksToBottom) = (list.maxScrollOffset + 12, false)
-        XCTAssertTrue(screen.runtime.handle("bottom", []))
-        screen.frame(size, scale: 1, time: 2)
+        handle(screen, "bottom", at: 2)
         XCTAssertTrue(list.scrollOffset.y == list.maxScrollOffset + 12 && list.sticksToBottom)
     }
 }

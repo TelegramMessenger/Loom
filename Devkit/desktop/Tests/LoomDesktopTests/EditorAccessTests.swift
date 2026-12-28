@@ -18,6 +18,28 @@ final class EditorAccessTests: HostedEditorTestCase {
         draw()
     }
 
+    func testTabbingBackToAHostedEditorShowsItsCaret() throws {
+        let notes = NativeControlStageTests.Input()
+        let form = LoomView(document: try LoomCompiler.compile("""
+        ScrollView { VStack(spacing: 0) { TextField("Name").frame(width: 80, height: 30)
+            TextField("Notes").frame(width: 80, height: 200).id("notes") } }.fillWidth().fillHeight()
+        """), context: LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in element.style.id == "notes" ? notes : nil }),
+            frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        try open(String(repeating: "a\n", count: 8), width: 80, height: 200, focused: false) { notes.field.addSubview($0); notes.focusTarget = $0; return form }
+        let screen = try XCTUnwrap(form.surface as? Screen)
+        screen.focusControl(try XCTUnwrap(screen.element(withId: "notes")))
+        draw()
+        editor.select(NSRange(location: (editor.string as NSString).length, length: 0))
+        draw()
+        let shown = screen.runtime.root.scrollOffset.y
+        XCTAssertTrue(screen.takes("tab", modifiers: 0))
+        draw()
+        XCTAssertLessThan(screen.runtime.root.scrollOffset.y, shown)
+        XCTAssertTrue(screen.takes("tab", modifiers: 0))
+        draw()
+        XCTAssertEqual(screen.runtime.root.scrollOffset.y, shown)
+    }
+
     private func draw() { stageFrames(size, 2, step: 0) }
 
     private func nodes(sensitive: Bool = false) -> [Access.Node] { stage.screen.accessNodes(readsSensitive: sensitive) }
