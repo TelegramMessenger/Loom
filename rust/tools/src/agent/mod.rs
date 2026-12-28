@@ -11,11 +11,12 @@ use crate::{
     repair::{Findings, Fix, repair_with},
     runner::{ast, budget, contracts::test as contract_test, drive, graph},
 };
-use loom_compiler::{CompileError, Compiled, Document, Options, Trust};
+use loom_compiler::{CompileError, Compiled, Document, Options, Prelude, Trust};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 const CATALOG: &str = include_str!("../../resources/agent.json");
@@ -51,6 +52,7 @@ fn specs() -> Vec<Value> {
                             | "loom_contract_test"
                             | "loom_diff"
                             | "loom_task"
+                            | "loom_previews"
                             | "loom_query"
                             | "loom_tree"
                             | "loom_why"
@@ -160,6 +162,24 @@ fn read(p: &Path) -> Option<String> {
 
 fn list<'a>(strings: impl Iterator<Item = &'a str>) -> Value {
     Value::list(strings.map(Value::string).collect())
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = chunk.iter().enumerate().fold(0u32, |value, (index, byte)| {
+            value | u32::from(*byte) << (16 - 8 * index)
+        });
+        for index in 0..4 {
+            out.push(if index <= chunk.len() {
+                ALPHABET[((group >> (18 - 6 * index)) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
 }
 
 type Checked = std::result::Result<Compiled, CompileError>;
@@ -390,16 +410,33 @@ impl Host {
         Ok(object([("text", Value::string(&text))]))
     }
 
-    fn graph(&self, args: &Value) -> Result<Value> {
+    fn graph_config(&mut self) -> Result<&Configured> {
+        let user = self.components();
+        let user = user.strip_prefix('\u{feff}').unwrap_or(&user);
+        if !user.is_empty() {
+            let (_, source) = self
+                .config
+                .prelude
+                .get_or_insert_with(|| (None, String::new()));
+            if !source.is_empty() {
+                source.push('\n');
+            }
+            source.push_str(user);
+            self.config.env.prelude = Some(Prelude::parse(source).map_err(|e| e.to_string())?);
+        }
+        Ok(&self.config)
+    }
+
+    fn graph(mut self, args: &Value) -> Result<Value> {
         let query = required(args, "query")?;
         let offset = count(args, "offset", 0)?;
         let limit = count(args, "limit", 40)?.min(40);
-        let mut files = self.bundled.clone();
-        files.extend(self.changes.clone());
+        let mut files = std::mem::take(&mut self.bundled);
+        files.append(&mut self.changes);
         files.retain(|_, p| !p.is_symlink());
         graph::slice(
             &Arguments::default(),
-            &self.config,
+            || self.graph_config(),
             &files,
             graph::Page {
                 query,
@@ -407,6 +444,7 @@ impl Host {
                 offset,
                 workers: 1,
                 batch: 32,
+                allow_overrides: true,
             },
         )
     }
@@ -546,7 +584,90 @@ impl Host {
         )
     }
 
-    fn dispatch(&self, name: &str, args: &Value) -> Result<Value> {
+    fn previews(
+        &self,
+        args: &Value,
+        render: &mut impl FnMut(&[String]) -> Result<String>,
+    ) -> Result<Value> {
+        let target = match (args.string("screen"), args.string("component")) {
+            (Some(screen), None) if !screen.is_empty() => screen.to_owned(),
+            (None, Some(component)) if !component.is_empty() => format!("@{component}"),
+            (Some(_), Some(_)) => return Err("pass screen or component, not both".into()),
+            _ => return Err("loom_previews needs screen or component".into()),
+        };
+        if !args.field("variants").as_list().is_some_and(|items| {
+            !items.is_empty() && items.iter().all(|item| item.as_record().is_some())
+        }) {
+            return Err("loom_previews needs a non-empty variants array".into());
+        }
+
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let output = std::env::temp_dir().join(format!(
+            "loom-agent-preview-{}-{}.png",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut command = vec![
+            target,
+            crate::protocol::encode(args.field("variants")),
+            output.to_string_lossy().into_owned(),
+            "--json".into(),
+            "--overrides".into(),
+            self.overrides.to_string_lossy().into_owned(),
+        ];
+        if let Some(root) = &self.config.root {
+            command.extend(["--repo".into(), root.to_string_lossy().into_owned()]);
+        }
+        if let Some(profile) = self
+            .config
+            .profile_inputs
+            .first()
+            .and_then(|path| path.parent())
+        {
+            command.extend(["--profile".into(), profile.to_string_lossy().into_owned()]);
+        }
+        let cleanup = || {
+            let _ = fs::remove_file(&output);
+        };
+        let text = match render(&command) {
+            Ok(text) => text,
+            Err(error) => {
+                cleanup();
+                return Err(error);
+            }
+        };
+        let mut result = match json::parse(&text) {
+            Some(result) => result,
+            None => {
+                cleanup();
+                return Err("preview returned invalid JSON".into());
+            }
+        };
+        if let Value::Record(fields) = &mut result
+            && let Some(path) = fields.get("png").and_then(Value::as_str).map(str::to_owned)
+        {
+            let bytes = match fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    cleanup();
+                    return Err(error.to_string());
+                }
+            };
+            if bytes.len() > 2 << 20 {
+                cleanup();
+                return Err("Reduce the preview size or number of variants".into());
+            }
+            let _ = fs::remove_file(path);
+            fields.remove("png");
+            fields.set(
+                "images",
+                Value::list(vec![object([("base64", Value::string(&base64(&bytes)))])]),
+            );
+        }
+        Ok(result)
+    }
+
+    fn dispatch(self, name: &str, args: &Value) -> Result<Value> {
         match name {
             "loom_docs" => self.docs(args),
             "loom_strings" => {
@@ -687,7 +808,11 @@ impl Host {
     }
 }
 
-pub fn command(cmd: &str, args: &[String]) -> Result<(String, bool)> {
+pub fn command_with_preview(
+    cmd: &str,
+    args: &[String],
+    mut render: impl FnMut(&[String]) -> Result<String>,
+) -> Result<(String, bool)> {
     let parsed = Arguments::parse(
         cmd,
         args,
@@ -761,13 +886,17 @@ pub fn command(cmd: &str, args: &[String]) -> Result<(String, bool)> {
                 }
             }
         }
-        Host {
+        let host = Host {
             config,
             overrides,
             changes,
             bundled,
+        };
+        if name == "loom_previews" {
+            host.previews(&args, &mut render)
+        } else {
+            host.dispatch(name, &args)
         }
-        .dispatch(name, &args)
     })();
     let ok = result.is_ok();
     let mut out = match result {
@@ -781,6 +910,12 @@ pub fn command(cmd: &str, args: &[String]) -> Result<(String, bool)> {
     };
     out.set("ok", Value::Bool(ok));
     Ok((pretty(&Value::Record(out)), ok))
+}
+
+pub fn command(cmd: &str, args: &[String]) -> Result<(String, bool)> {
+    command_with_preview(cmd, args, |_| {
+        Err("loom_previews requires the desktop-tools build of loom-tools".into())
+    })
 }
 
 #[cfg(test)]

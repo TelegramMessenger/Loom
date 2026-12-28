@@ -483,9 +483,10 @@ final class RustPageChangeTests: XCTestCase {
     func testABottomSpacerSlidesTheDrawnRowsWithoutWakingSwift() throws {
         let (view, _) = try makeHostedView(Self.fixture("rust-bottom-spacer"), state: [:], size: CGSize(width: 300, height: 400))
         let scroll = try XCTUnwrap(view.firstScroll()), motion = LoomRowMotion(policy: .init(document: view.runtime.document))
-        let pins = LoomView(document: try LoomCompiler.compile(Self.fixture("rust-page-row-pins")), frame: view.bounds, trust: .app, rendersInitially: false)
-        view.addSubview(pins); pins.updateNow(); flush(pins); pins.pinRows(to: view)
+        let pins = LoomView(document: try LoomCompiler.compile(Self.fixture("rust-spacer-pins")), frame: view.bounds, trust: .app, rendersInitially: false)
+        view.addSubview(pins); pins.updateNow(); flush(pins); pins.pinRows(to: view); flush(pins)
         let photo = try XCTUnwrap(pins.rustPage?.layers(id: "p3").first)
+        let header = try XCTUnwrap(pins.rustPage?.layers(id: "title").first)
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
         pins.holdRowPins()
@@ -501,6 +502,8 @@ final class RustPageChangeTests: XCTestCase {
         let slide = last?.animation(forKey: LoomRowMotion.positionKey) as? CABasicAnimation
         XCTAssertEqual((slide?.fromValue as? NSValue)?.pointValue.y, 70); XCTAssertEqual(realizedCount(in: view), 0)
         XCTAssertEqual(LoomLayerPresentation.geometry(of: photo).position.y - photo.position.y, 70, accuracy: 0.25)
+        XCTAssertTrue(pins.rustPage?.layers(id: "title").first === header)
+        XCTAssertEqual(try XCTUnwrap(LoomLayerPresentation.frame(of: header, in: XCTUnwrap(pins.layer))).minY, 30, accuracy: 0.25)
         motion.begin(view: view, removing: [38], rows: { [:] })
         XCTAssertTrue(view.runtime.applyListOps("rows", [.remove(key: .int(38), at: 38)]))
         view.updateNow()
@@ -784,6 +787,21 @@ final class RustPageChangeTests: XCTestCase {
         for (index, pair) in zip(pictures[0], pictures[1]).enumerated() { XCTAssertLessThan(try differing(pair.0, pair.1), 12, "\(index)"); XCTAssertGreaterThan(try differing(pair.0, pictures[0][(index + 1) % 3]), 100) }
     }
 
+    func testAViewOfTheAppTakesItsOwnOpacityOnceAsInSwift() throws {
+        final class Icon: EmptyControl { override func update(_ element: Element, theme: LoomTheme, animated: Bool) { view.alphaValue = element.style.opacity } }
+        let source = "state volume = 1.0\nZStack { ZStack { Media(\"on\").opacity(volume > 0 ? 1 : 0)\nMedia(\"off\").opacity(volume > 0 ? 0 : 1) }.opacity(0.5) }.frame(width: 60, height: 60)"
+        try inBothDisplays(trial: true) { rust in
+            for follows in [false, true] {
+                let icons = ["on", "off"].map { ($0, Icon(layerBacked: true, followsOpacity: follows)) }
+                let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 60, height: 60), media: { e, _ in icons.first { $0.0 == e.style.image }?.1 })
+                for volume in [1.0, 0, 1] {
+                    view.publish("volume", .double(volume)); view.updateNow(); flush(view); XCTAssertEqual(view.rustDeferredLayout, rust)
+                    XCTAssertEqual(icons.map { $0.1.view.layer?.opacity }, [volume, 1 - volume].map { Float($0 * (follows ? 0.5 : 1)) }, "rust \(rust) \(follows) \(volume)")
+                }
+            }
+        }
+    }
+
     func testSlotsInAPagerMoveWithItsPages() throws {
         try inBothDisplays(trial: true) { rust in
             let slots = try ["one", "two"].map { ($0, LoomViewSlot(LoomView(document: try LoomCompiler.compile("Rect().fill(\"#ff0000\").fillWidth().fillHeight()"), frame: .zero, trust: .app))) }
@@ -936,15 +954,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testDoubleClickInARustRowTapsOnlyWithoutDragging() throws {
-        let source = #"""
-        state taps = 0
-        state twice = -1
-        ScrollView { List(spacing: 0) {
-            for i in range(60) key i {
-                Rect().fillWidth().frame(height: 44).id("r\(i)").onTap { taps += 1 }.onDoubleTap { twice = i }
-            }.rowHeight(44)
-        } }
-        """#
+        let source = try Self.fixture("rust-row-double-click")
         try exercisePages(source) { reference, page in
             try inTurn(reference, page) { view in
                 let frame = try XCTUnwrap(view.frame(ofElement: "r1")), at = CGPoint(x: frame.midX, y: frame.midY)
@@ -961,16 +971,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testLongPressInARustRowHonoursDelayMovementAndRelease() throws {
-        let source = #"""
-        state taps = 0
-        state held = -1
-        ScrollView { List(spacing: 0) {
-            for i in range(60) key i {
-                Rect().fillWidth().frame(height: 44).id("r\(i)").pressScale(1.03)
-                    .onLongPress(delay: 0.25) { held = i }.onTap { taps += 1 }
-            }.rowHeight(44)
-        } }
-        """#
+        let source = try Self.fixture("rust-row-long-press")
         let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 240, height: 180))
         let page = try XCTUnwrap(view.rustPage), schedule = LoomView.scheduleLongPressWork
         defer { LoomView.scheduleLongPressWork = schedule }
@@ -1202,6 +1203,7 @@ final class RustPageChangeTests: XCTestCase {
             let control = LoomViewSlot(child), extra = LoomViewSlot(aux)
             let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 100), media: { e, _ in e.style.image == "history" ? control : e.style.image == "aux" ? extra : nil })
             XCTAssertTrue(child.superview === view && aux.superview === view)
+            XCTAssertEqual(view.accessibilityChildren()?.compactMap { $0 as? LoomView }, [child, aux])
             XCTAssertEqual(aux.frame, CGRect(x: 170, y: 50, width: 15, height: 12))
             XCTAssertEqual(child.frame, CGRect(x: 13, y: 11, width: 90, height: 32))
             if mode { XCTAssertTrue(view.rustDeferredLayout) }
@@ -1212,6 +1214,7 @@ final class RustPageChangeTests: XCTestCase {
             if mode { XCTAssertTrue(view.rustDeferredLayout) }
             view.publish("member", .string("")); view.updateNow(); flush(view)
             XCTAssertNil(child.superview)
+            XCTAssertEqual(view.accessibilityChildren()?.compactMap { $0 as? LoomView }, [])
             XCTAssertTrue(view.natives.isEmpty && aux.superview == nil)
             if mode { XCTAssertTrue(view.rustDeferredLayout) }
             view.publish("member", .string("history")); view.updateNow()
@@ -1311,13 +1314,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testBorrowedControlsWithRepeatedIDsPressOnlyTheirOwnLayers() throws {
-        let source = #"""
-        ScrollView { List(spacing: 0) { for i in range(60) key i {
-            ZStack {
-                Rect().fill("#ff2233").frame(width: 100, height: 30).id("action").pressScale(0.9).onTap {}
-            }.fillWidth().frame(height: 40).id("m\(i)")
-        }.rowHeight(40) } }
-        """#
+        let source = try Self.fixture("rust-repeated-press")
         let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 180, height: 120))
         let page = try XCTUnwrap(view.rustPage)
         let list = FixtureList(view)

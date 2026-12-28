@@ -18,6 +18,12 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let mut w = Writer(Vec::new());
     match *request {
         [Input::Text("revision")] => w.u64(page.snapshot().ok()?.revision)?,
+        [Input::Text("needsWallpaper")] => w.byte(page.snapshot().ok()?.layout.needs_theme_wallpaper().into())?,
+        [Input::Text("wallpaperPhase"), Input::Text(id)] => {
+            let at = page.named_instance(id)?;
+            let layout = page.snapshot().ok()?.layout;
+            w.u64(layout.wallpaper_phase(layout.element(at as usize)?)? as u64)?;
+        }
         [Input::Text("loadMore")] => {
             for id in page.host_load_more().ok()? {
                 w.string(&id)?;
@@ -212,6 +218,7 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let source = layout.texture_source(reader, name)?;
             w.byte(u8::from(source != element(name)? || !layout.layout.tree.is_live(source)))?;
         }
+        [Input::Text("reordering")] => w.byte(u8::from(page.is_reordering()))?,
         [Input::Text("surface"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let snapshot = page.snapshot().ok()?;
@@ -244,6 +251,10 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 pending.extend_from_slice(tree.children(element));
             }
         }
+        [Input::Text("keepSpokenRow"), Input::Text(name)] => {
+            page.keep_spoken_row(name);
+            w.byte(1)?;
+        }
         [Input::Text("revealLists")] => {
             let session = page.snapshot().ok()?.session;
             for row in session.instances() {
@@ -252,6 +263,23 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     w.u64(session.row_facts_revision(row.identity).ok()?)?;
                 }
             }
+        }
+        [Input::Text(kind @ ("audioEmitter" | "bodyDisplacement")), Input::Text(id)] => {
+            let at = page.named_instance(id)?;
+            let snapshot = page.snapshot().ok()?;
+            let item = snapshot.session.instances().get(at as usize)?;
+            if kind == "audioEmitter" {
+                w.string(live.audio.emitter_key(item.identity.0)?)?;
+            } else {
+                w.floats(&snapshot.display.drawing()?.body_displacement(item.identity)?)?;
+            }
+        }
+        [Input::Text("pressScale"), Input::Int(node), Input::Int(name)] => {
+            let at = resolve(page, node, name)?;
+            let layout = page.snapshot().ok()?.layout;
+            let (scale, start) = layout.press_scale(layout.element(at as usize)?)?;
+            w.floats(&[scale.from, scale.to, start, loom_motion::PRESS_DURATION])?;
+            w.floats(&loom_motion::PressScale::SPRING)?;
         }
         [Input::Text("revealMotions")] => {
             let motions = page.snapshot().ok()?.layout.reveal_flights().collect::<Vec<_>>();
@@ -288,6 +316,8 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             w.u32(item.node.0)?;
             w.u32(crate::mac_display::name(items, at))?;
         }
+        [Input::Text("flightKnown"), Input::Text(name)] => super::flights::known(&page.snapshot().ok()?, name, &mut w)?,
+        [Input::Text("flightRoute"), Input::Int(id)] => super::flights::route(&page.snapshot().ok()?, id as u64, &mut w)?,
         [Input::Text("pinEntries")] => {
             let session = page.snapshot().ok()?.session;
             let pins = session.instances().iter().enumerate().filter_map(|(at, instance)| {
@@ -1093,6 +1123,7 @@ fn inspect(page: &mut loom_runtime::page::Page<'_>, root: Option<u32>, skip: usi
         w.u32(0)?;
         w.u32(depth)?;
         w.string(&path)?;
+        w.put(&item.identity.0.to_le_bytes())?;
         w.u32(item.node.0)?;
         w.byte(direction | (u8::from(proposal.is_some()) << 2))?;
         w.floats(&[f.x, f.y, f.width, f.height])?;
@@ -1427,6 +1458,32 @@ VStack {
         assert_eq!(&last[..4], &[0; 4]);
         assert!(has(&last, "second") && !has(&last, "first") && !has(&last, "absent"));
         assert!(has(&inspect(0, 32, true), "absent"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_spoken_row_survives_layout_without_retaining_its_neighbors() {
+        let items = (0..80).map(|i| format!("row-{i}")).collect::<Vec<_>>();
+        let source = r#"ScrollView {
+    List(spacing: 0) {
+        for item in items key item { Rect().frame(height: 40).fillWidth().id(item) }
+    }
+}.frame(width: 180, height: 100)"#;
+        let id = test_page(&format!("state items = {items:?}\n{source}"));
+        let built = |name| query(id, &[Input::Text("lentRow"), Input::Text(name)]).is_some();
+        assert!(!built("row-70"));
+        assert!(query(id, &[Input::Text("keepSpokenRow"), Input::Text("row-70")]).is_some());
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [true, false] {
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let surface = super::super::Surface { dark, ..live.surface };
+                super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
+            }
+            assert!(built("row-0") && built("row-70"));
+            assert!(!built("row-69") && !built("row-71"));
+        }
         assert!(crate::free(id));
     }
 
@@ -2291,6 +2348,29 @@ fn reveal_flash_covers_a_rows_separator_and_stays_inside_its_rounded_card() {
         let read = |at| f64::from_le_bytes(flash[at..at + 8].try_into().unwrap());
         assert_eq!(&flash[32..40], &card[8..16]);
         assert_eq!([read(0) - read(40), read(8) - read(48), read(16), read(24)], [0., y, 120., 41.]);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn theme_wallpaper_is_only_needed_while_a_live_paper_reads_it() {
+    use super::{Output, motion_tests};
+    let id = motion_tests::test_page(r##"
+        state show = true
+        VStack {
+            Rect().gradient(type: "wallpaper", colors: ["#ff0000"]).frame(width: 10, height: 10).id("explicit")
+            if show { Rect().gradient(type: "wallpaper", phase: 5).frame(width: 10, height: 10).id("host") }
+        }
+    "##);
+    let needed = || query(id, &[Input::Text("needsWallpaper")]).unwrap();
+    assert_eq!(needed(), [1]);
+    let phase = |key| query(id, &[Input::Text("wallpaperPhase"), Input::Text(key)]);
+    assert_eq!(phase("host").unwrap(), 5i64.to_le_bytes());
+    assert_eq!(phase("explicit").unwrap(), 0i64.to_le_bytes());
+    for show in [false, true] {
+        assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
+        assert_eq!(needed(), [u8::from(show)]);
+        assert_eq!(phase("host").is_some(), show);
     }
     assert!(crate::free(id));
 }

@@ -597,7 +597,7 @@ fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
 const LOWER_ROOT: u64 = u64::MAX;
 const UPPER_ROOT: u64 = u64::MAX - 1;
 const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
-const MOST_ROUTES: usize = 64;
+pub(crate) const MOST_ROUTES: usize = 64;
 const LAYER_BLUR: u32 = 2;
 const PINNED: u32 = 43;
 const DISPLACEMENT: u32 = 44;
@@ -2229,6 +2229,9 @@ impl Presenter {
                         }
                         Effect::Transform(t) => {
                             style.kind = 6;
+                            if s.layout.press_scale(cmd.element).is_some() {
+                                style.flags |= 4;
+                            }
                             let [dx, dy] = pivot_shift(i);
                             let t = Affine::moved(-dx, -dy).then(t).then(Affine::moved(dx, dy));
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
@@ -2465,9 +2468,12 @@ impl Presenter {
                                 node.resource = s.layout.theme.generation();
                             }
                             apply_uniform_span(style, spans, values, &s.layout.theme);
-                            if last(131) != Value::Null && values.truth(last(131)).ok()?
+                            let rolls = last(173) != Value::Null;
+                            let roll = if rolls { s.layout.text_roll(cmd.element) } else { None };
+                            let counter = !rolls && last(131) != Value::Null && values.truth(last(131)).ok()?;
+                            if (counter || roll.is_some())
                                 && shown_letters.is_none() && spans == Value::Null
-                                && [173, 244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
+                                && [244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
                                 && !s.layout.indents_from_right(cmd.element) && !node.name.contains(['\n', '\r'])
                                 && let Some(resources) = labels.as_deref_mut()
                             {
@@ -2477,19 +2483,20 @@ impl Presenter {
                                     _ => node.name.clone(),
                                 };
                                 let look = self.looks.of(&s, cmd.element, cmd.instance);
-                                if let Some(run) = self.counters.get(&s, resources, cmd.instance, &node.name, count, look, scale)
-                                    && run.fits(style)
+                                if let Some(run) = self.counters.get(
+                                    &s, resources, cmd.instance, &node.name, count, look, scale, roll.map(|r| r.turns),
+                                ) && run.fits(style)
                                 {
-                                    let mut names = std::mem::take(&mut tree.labels);
                                     node.name.clear();
-                                    names.push(std::mem::take(&mut node.name));
-                                    let parts = run.parts(style, resources, cmd.instance, node.identity, &mut names);
-                                    node.children = tree.add_parts(parts, &mut reserve)?;
-                                    tree.labels = names;
+                                    tree.labels.push(std::mem::take(&mut node.name));
+                                    node.children = run.parts(
+                                        style, resources, cmd.instance, node.identity, &mut tree, &mut reserve,
+                                        &s, roll.map_or(0., |r| r.progress),
+                                    )?;
                                     *style = Style { kind: 5, frame: style.frame, ..Style::default() };
                                     style.args[0] = 1.;
                                     node.resource = 0;
-                                } else {
+                                } else if counter {
                                     style.args[2] = 1.;
                                     node.resource_instance = resources.keep(crate::page::host::counter_text(&s, cmd.instance, &node.name, None)?)?;
                                 }
@@ -2519,6 +2526,7 @@ impl Presenter {
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                style.args[1] = s.layout.image_fade_duration(cmd.element);
                                 let values = s.session.values();
                                 if loom_render::page_paint::checkmark_name(values, props).is_some() {
                                     style.flags |= 128;
@@ -2764,15 +2772,6 @@ impl Presenter {
                 }
                 Step::Pattern { shell, pattern, frame } => {
                     let pattern = scene.patterns.get(pattern as usize)?;
-                    let Some(size) = pattern.size else {
-                        self.reason = format!("Missing wallpaper image size at element {}", cmd.element);
-                        return None;
-                    };
-                    let tiles = pattern.tiles(size, frame);
-                    if tiles.is_empty() {
-                        self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
-                        return None;
-                    }
                     let shell = snap_shell(shell);
                     style.kind = 42;
                     style.shell(shell);
@@ -2787,16 +2786,21 @@ impl Presenter {
                     if let Some(name) = &pattern.name {
                         node.name = name.to_string();
                     }
-                    if node.operands.capacity() == 0 {
-                        node.operands = tree.take_operands();
-                    }
-                    for tile in tiles {
-                        node.operands.extend([
-                            tile.x - shell.frame.x,
-                            tile.y - shell.frame.y,
-                            tile.width,
-                            tile.height,
-                        ]);
+                    if let Some(size) = pattern.size {
+                        let tiles = pattern.tiles(size, frame);
+                        if tiles.is_empty() {
+                            self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
+                            return None;
+                        }
+                        if node.operands.capacity() == 0 {
+                            node.operands = tree.take_operands();
+                        }
+                        for tile in tiles {
+                            node.operands.extend([tile.x - shell.frame.x, tile.y - shell.frame.y, tile.width, tile.height]);
+                        }
+                    } else {
+                        style.flags |= 128 | u32::from(pattern.tiled) << 8 | u32::from(pattern.from_bottom) << 9;
+                        style.args[2..].copy_from_slice(&[frame.x - shell.frame.x, frame.y - shell.frame.y, frame.width, frame.height]);
                     }
                 }
             }
@@ -3041,7 +3045,7 @@ pub(crate) fn letters(handle: u64, page: u64, node: u32, ordinal: u32) -> Option
     nodes.find(|(_, node)| node.style.kind == 9 && node.identity == identity).map(|(id, _)| *id)
 }
 
-fn frame_on_page(tree: &loom_runtime::layout::tree::Tree, element: u32) -> Frame {
+pub(crate) fn frame_on_page(tree: &loom_runtime::layout::tree::Tree, element: u32) -> Frame {
     let mut frame = tree.n(element).frame;
     let mut at = tree.n(element).parent;
     while at != loom_runtime::layout::tree::NIL {

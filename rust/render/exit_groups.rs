@@ -251,6 +251,10 @@ fn wholes(batch: &Batch<'_>, held: Range<usize>, sweeps: &[(Range<usize>, Rc<Swe
     wholes
 }
 
+fn exacts(batch: &Batch<'_>, held: Range<usize>) -> Vec<(Range<usize>, Frame)> {
+    batch.wholes.get(held).unwrap_or_default().iter().filter(|whole| whole.round.is_some()).map(|whole| (whole.items.clone(), whole.quad.shape.frame)).collect()
+}
+
 impl Whole {
     fn placed(&self, scale: f64, [x, y]: [f64; 2]) -> super::Quad {
         let mut quad = self.quad;
@@ -334,11 +338,18 @@ pub(super) fn end_blur(batch: &mut Batch<'_>, sigma: f32) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Alpha {
+    Fill(f64),
+    Shadow(f64),
+}
+
 pub(super) struct Source {
     space: Affine,
     plain_pictures: bool,
     page_alpha: f64,
     wholes: Vec<Whole>,
+    exact: Vec<(Range<usize>, Frame)>,
     waves: Vec<(usize, Wave)>,
     arrivals: Vec<(usize, Rc<Arrival>)>,
     scroll_snap: [f64; 2],
@@ -350,7 +361,7 @@ pub(super) struct Source {
     items: Range<usize>,
     media: std::collections::BTreeMap<usize, Hosted>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
-    shadow_alphas: std::collections::BTreeMap<usize, f64>,
+    alphas: std::collections::BTreeMap<usize, Alpha>,
     scales: Vec<(Range<usize>, drawing::ExitScale)>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
@@ -435,20 +446,26 @@ impl Source {
         self.arrivals.extend(below.arrivals.into_iter().map(|(at, child)| (at + count, child)));
         self.media.extend(below.media.into_iter().map(|(at, hosted)| (at + count, hosted)));
         self.drops.extend(below.drops.into_iter().map(|(at, drop)| (at + count, drop)));
-        self.shadow_alphas.extend(below.shadow_alphas.into_iter().map(|(at, alpha)| (at + count, alpha)));
+        self.alphas.extend(below.alphas.into_iter().map(|(at, alpha)| (at + count, alpha)));
     }
 
     fn fade(&self, local: usize, mut shape: &mut Shape, stops: &mut [(f32, gpui::Hsla)], factor: f64) {
         while let Shape::Masked(inner, _) = shape {
             shape = inner;
         }
-        if let Shape::Shadow(_, _, shadow) = shape
-            && let Some(alpha) = self.shadow_alphas.get(&local)
-        {
-            let byte = (alpha * factor * 255.).round() as u8;
-            shadow.color.a = f32::from(byte) / 255.;
-        } else {
-            adjust_opacity(shape, stops, factor);
+        use super::super::Fill;
+        let byte = |alpha: f64| (alpha * factor * 255.).round() as u8;
+        match (self.alphas.get(&local), shape) {
+            (Some(Alpha::Shadow(alpha)), Shape::Shadow(_, _, shadow)) => {
+                shadow.color.a = f32::from(byte(*alpha)) / 255.;
+            }
+            (Some(Alpha::Fill(alpha)), Shape::Quad(_, _, Fill::Solid(color), _, _)
+                | Shape::Path(_, Fill::Solid(color)) | Shape::Blend(.., Fill::Solid(color)))
+                if (color.a * 255.).round() == (alpha * 255.).round() as f32 =>
+            {
+                color.a = f32::from(byte(*alpha)) / 255.;
+            }
+            (_, shape) => { adjust_opacity(shape, stops, factor); }
         }
     }
 }
@@ -463,6 +480,10 @@ pub(super) struct Cut {
 }
 
 impl Cut {
+    pub(super) fn shift(&mut self, by: usize) {
+        self.items = self.items.start + by..self.items.end + by;
+    }
+
     fn holds(&self, clip: [f32; 4], scale: f64) -> bool {
         let [own, outer] = [self.sides(Default::default(), scale), sides(&self.outer)];
         (0..4).all(|at| if at < 2 { clip[at] > own[at].max(outer[at]) - 1e-3 } else { clip[at] < own[at].min(outer[at]) + 1e-3 })
@@ -627,18 +648,20 @@ fn hold_unseen(
     let arrivals: Vec<_> = batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect();
     let sweeps = sweeps(batch, items.clone(), &arrivals);
     let wholes = wholes(batch, first_whole..batch.wholes.len(), &sweeps, items.clone());
+    let exact = exacts(batch, first_whole..batch.wholes.len());
     batch.wholes.truncate(first_whole);
     let (held_lenses, held_joined) = (self::lenses(batch, lenses, scene, source, items.clone()), self::joined(&batch.joined[joined..], source));
     batch.lenses.truncate(lenses);
     batch.joined.truncate(joined);
     batch.sources.push(Source {
         wholes,
+        exact,
         waves: batch.waves.split_off(waves),
         arrivals,
         scroll_snap: batch.scroll_snap,
         media: batch.exit_media.split_off(&start).into_iter().map(|(at, hosted)| (at - start, hosted)).collect(),
         drops: batch.exit_drops.split_off(&start).into_iter().map(|(at, drop)| (at - start, drop)).collect(),
-        shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
+        alphas: batch.exit_alphas.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
         lenses: held_lenses,
         joined: held_joined,
         space: batch.exit_space,
@@ -772,6 +795,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
     };
     let sweeps = sweeps(batch, start..end, &arrivals);
     Source {
+        exact: exacts(batch, held.clone()),
         wholes: wholes(batch, held, &sweeps, start..end),
         waves: batch.waves.iter().filter(is_drawn).copied().collect(),
         space: batch.exit_space,
@@ -787,7 +811,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         arrivals,
         media: batch.exit_media.range(start..end).map(|(&at, hosted)| (at - start, hosted.clone())).collect(),
         drops: batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect(),
-        shadow_alphas: batch.exit_shadows.range(start..end).map(|(&at, &alpha)| (at - start, alpha)).collect(),
+        alphas: batch.exit_alphas.range(start..end).map(|(&at, &alpha)| (at - start, alpha)).collect(),
         scales,
         fades,
         colors,
@@ -867,7 +891,7 @@ fn unshown(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<()
     batch.sweeps.truncate(sweeps);
     batch.exit_media.split_off(&start);
     batch.exit_drops.split_off(&start);
-    batch.exit_shadows.split_off(&start);
+    batch.exit_alphas.split_off(&start);
     super::swap_groups::rewind(start);
     Ok(())
 }
@@ -1333,6 +1357,29 @@ impl Groups {
                             let mut clip = within;
                             if let Some(seen) = &seen && scales {
                                 let place = |value: f32, axis: usize| (f64::from(value) * size + [x, y][axis]) as f32;
+                                if let Shape::Quad(bounds, radii, ..) = &mut shape
+                                    && let Some((_, frame)) = source.exact.iter().find(|(items, _)| items.contains(&index))
+                                {
+                                    let backing = f64::from(s.scale);
+                                    let snapped = loom_render::clip::RoundedRect::pixels(super::BoxShape { frame: *frame, ..Default::default() }, backing).points(backing).frame;
+                                    let near = |a: f32, b: f64| (f64::from(a) - b).abs() < 1e-3;
+                                    if near(bounds.origin.x.into(), snapped.x) && near(bounds.origin.y.into(), snapped.y)
+                                        && near(bounds.size.width.into(), snapped.width) && near(bounds.size.height.into(), snapped.height)
+                                        && snapped.width > 0. && snapped.height > 0.
+                                    {
+                                        let (was, now) = (snapped.width.min(snapped.height) as f32 / 2., frame.width.min(frame.height) as f32 / 2.);
+                                        let clamped = |r: gpui::Pixels| f32::from(r) >= was - 1e-3;
+                                        *bounds = gpui::Bounds {
+                                            origin: gpui::point(gpui::px(frame.x as f32), gpui::px(frame.y as f32)),
+                                            size: gpui::size(gpui::px(frame.width as f32), gpui::px(frame.height as f32)),
+                                        };
+                                        for corner in [&mut radii.top_left, &mut radii.top_right, &mut radii.bottom_right, &mut radii.bottom_left] {
+                                            if clamped(*corner) {
+                                                *corner = gpui::px(now);
+                                            }
+                                        }
+                                    }
+                                }
                                 stretch(&mut shape, size, place);
                                 if let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
                                     *zooms = s.zooms(*scale);
@@ -1732,7 +1779,7 @@ impl Slide {
             by,
             growth: slid.growth.map(|side| side * size),
             radii: slid.radii.map(|radii| radii.map(|corners| corners.map(|radius| radius * size))),
-            sides: slid.sides.map(|sides| sides.scaled(size)),
+            sides: slid.sides.map(|sides| sides.scaled([size; 2])),
         }
     }
 }
@@ -2284,6 +2331,7 @@ mod tests {
         let t = loom_render::geometry::Affine::IDENTITY;
         let mut sources = vec![Source {
             wholes: Vec::new(),
+            exact: Vec::new(),
             waves: vec![(1, Wave { id: 5, layer: 0, offset: [0.; 2], t, key: 9 })],
             space: Affine::IDENTITY,
             page_alpha: 1.,
@@ -2298,7 +2346,7 @@ mod tests {
             arrivals: Vec::new(),
             drops: Default::default(),
             media: Default::default(),
-            shadow_alphas: Default::default(),
+            alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
@@ -2324,6 +2372,7 @@ mod tests {
     fn replay_source(scroll_snap: [f64; 2]) -> Source {
         let source = Source {
             wholes: Vec::new(),
+            exact: Vec::new(),
             waves: Vec::new(),
             colors: Vec::new(),
             space: Affine::IDENTITY,
@@ -2333,7 +2382,7 @@ mod tests {
             arrivals: Vec::new(),
             drops: Default::default(),
             media: Default::default(),
-            shadow_alphas: Default::default(),
+            alphas: Default::default(),
             joined: Vec::new(),
             alpha: 1.,
             id: 42,
@@ -2569,6 +2618,7 @@ mod tests {
             items: 0..1,
             drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
             wholes: Vec::new(),
+            exact: Vec::new(),
             waves: Vec::new(),
             space: Affine::IDENTITY,
             page_alpha: 1.,
@@ -2578,7 +2628,7 @@ mod tests {
             alpha: 1.,
             arrivals: Vec::new(),
             media: Default::default(),
-            shadow_alphas: Default::default(),
+            alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
@@ -2785,6 +2835,7 @@ mod tests {
         let pic_frame = Frame { x: 0., y: 0., width: 24., height: 24. };
         let mut source = Source {
             wholes: Vec::new(),
+            exact: Vec::new(),
             waves: Vec::new(),
             space: Affine::IDENTITY,
             page_alpha: 1.,
@@ -2799,7 +2850,7 @@ mod tests {
             drops: Default::default(),
             arrivals: Vec::new(),
             media: Default::default(),
-            shadow_alphas: Default::default(),
+            alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),

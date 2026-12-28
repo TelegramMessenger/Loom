@@ -155,6 +155,7 @@ struct Interaction {
     rich_text: Option<(u64, u32, bool)>,
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
+    typing_system: Option<crate::controls::input_keys::System>,
     entry: Option<crate::identity::InstanceId>,
     entry_clicks: i64,
 }
@@ -183,6 +184,7 @@ pub struct Page<'doc> {
     interaction: Option<Box<Interaction>>,
     pager_turns: Vec<Turn>,
     follows_pointer: bool,
+    framed_at: Option<f64>,
     slides: crate::layout::slides::Slides,
     session: Box<Session<'doc>>,
     layout: Box<PageLayout>,
@@ -197,7 +199,7 @@ pub struct Page<'doc> {
     retries: bool,
     host_changed: bool,
     pending_environment: bool,
-    host_animation_ms: u32,
+    host_animation: Option<loom_motion::Curve>,
     host_timers: bool,
     looks_ahead: bool,
     media: Option<MediaTime>,
@@ -532,6 +534,7 @@ impl<'doc> Page<'doc> {
             interaction: None,
             pager_turns: Vec::new(),
             follows_pointer: false,
+            framed_at: None,
             slides: Default::default(),
             session,
             layout,
@@ -548,7 +551,7 @@ impl<'doc> Page<'doc> {
             retries: false,
             host_changed: config.deferred,
             pending_environment: false,
-            host_animation_ms: 0,
+            host_animation: None,
             host_timers: config.deferred,
             looks_ahead: false,
         };
@@ -574,7 +577,10 @@ impl<'doc> Page<'doc> {
         let answer = catch_unwind(AssertUnwindSafe(|| run(&mut self.session)));
         if self.session.revision() != before {
             self.host_changed = true;
-            self.host_animation_ms = self.host_animation_ms.max(self.session.animation_ms());
+            let asked = self.session.animation();
+            if asked.is_some_and(|asked| self.host_animation.is_none_or(|kept| asked.duration > kept.duration)) {
+                self.host_animation = asked;
+            }
             if let Some((captured, state)) = held {
                 state.controls.rebind(captured, &mut self.session);
             }
@@ -840,9 +846,18 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Snapshot<'_, 'doc>> {
-        self.step_events(events, scrolls, surface, host)?;
+        self.layout.draws_frame = self.framed_at != Some(surface.now);
+        self.framed_at = Some(surface.now);
+        let result = self.step_events(events, scrolls, surface, host);
+        self.layout.draws_frame = false;
+        result?;
         self.look_again(surface, host)?;
         self.snapshot()
+    }
+
+    fn catch_up(&mut self, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        self.step_events(&[], &[], surface, host)?;
+        self.look_again(surface, host)
     }
 
     fn step_events(
@@ -1215,6 +1230,14 @@ impl<'doc> Page<'doc> {
             return None;
         }
         self.layout.instance(e)
+    }
+
+    pub fn keep_spoken_row(&mut self, name: &str) {
+        let name = if self.session.trust() == crate::model::Trust::App { name } else { "" };
+        if self.layout.spoken_row != name {
+            name.clone_into(&mut self.layout.spoken_row);
+            self.host_changed = true;
+        }
     }
 
     pub fn reveal_ready(&mut self, name: &str) -> bool {
@@ -2501,7 +2524,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<bool> {
-        self.step(&[], &[], surface, host)?;
+        self.catch_up(surface, host)?;
         if contents.kinds.is_empty() {
             return Ok(false);
         }
@@ -2520,7 +2543,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<()> {
-        self.step(&[], &[], surface, host)?;
+        self.catch_up(surface, host)?;
         self.move_drag(None, contents, surface, host)?;
         Ok(())
     }
@@ -2532,7 +2555,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<bool> {
-        self.step(&[], &[], surface, host)?;
+        self.catch_up(surface, host)?;
         self.sync_controls()?;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let target = state
@@ -2762,8 +2785,12 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<crate::controls::typing::Outcome<'t>> {
         use crate::controls::{field_display::FieldUpdate, typing::{Keeper, Outcome, Typed, Typing}};
-        self.step(&[], &[], surface, host)?;
+        self.catch_up(surface, host)?;
         self.sync_controls()?;
+        self.interaction
+            .as_mut()
+            .ok_or(Error::PageFault)?
+            .typing_system = Some(system);
         let (mut committed, mut takes_press, mut part, mut cell) = (None, None, None, None);
         let was = self.focus();
         if let Typed::Focus(place, press) = input {
@@ -3103,15 +3130,20 @@ impl<'doc> Page<'doc> {
                 Some(update)
             } else if let Some(Input::Traverse { .. }) = pending
                 && let Some(instance) = interaction.controls.focus
-                && let Some(typing) = &mut interaction.typing
-                && typing.can_select_on_tab(previous_focus.and_then(|from| self.layout.active_field(from)))
+                && let Some(system) = interaction.typing_system
+                && interaction.typing.as_ref().is_none_or(|typing| {
+                    typing.can_select_on_tab(previous_focus.and_then(|from| self.layout.active_field(from)))
+                })
                 && let Some(node) = self.session.instances().get(instance as usize)
                 && node.kind == Kind::TextField as u8
                 && let Some(props) = node.properties.slice(self.session.properties())
                 && !props.iter().any(|p| p.key == crate::controls::field_label::SECRET_FIELD)
             {
                 let text = self.layout.content(&self.session, instance)?.0;
-                let (multiline, secure, _) = typing_lines(&self.session, props);
+                let (multiline, secure, limit) = typing_lines(&self.session, props);
+                let typing = interaction.typing.get_or_insert_with(|| {
+                    crate::controls::typing::Typing::field(node.identity, &text, multiline, limit, system, secure)
+                });
                 typing.tab_to(node.identity, &text, multiline, secure);
                 selected = typing.editor.edit.for_display();
                 Some(FieldUpdate { identity: node.identity, edit: &selected, key_window: true })
@@ -3161,7 +3193,9 @@ impl<'doc> Page<'doc> {
         let prior = self.session.revision();
         self.layout.hear_typing(&self.session, events);
         self.session.step_with_more(&mut self.layout, events)?;
-        self.session.keep_animation(std::mem::take(&mut self.host_animation_ms));
+        if let Some(curve) = self.host_animation.take() {
+            self.session.keep_animation(curve);
+        }
         let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
         if surface.now > self.surface.now {
             self.session.advance_scene(surface.now)?;

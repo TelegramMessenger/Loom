@@ -129,18 +129,6 @@ final class RustHostedPage {
         return data
     }
 
-    func point(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> (redraws: Bool, cursor: UInt32??) {
-        guard let data = send(events, at: p, modifiers: modifiers), data.count >= 9 else { return (false, nil) }
-        let number = { (start: Int) in (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[start + $1]) << (8 * $1) } }
-        let looks = Int(number(5))
-        var cursor: UInt32??
-        for start in stride(from: 9, to: 9 + 5 * looks, by: 5) where data[start] == 4 {
-            let kind = number(start + 1)
-            cursor = .some(kind == .max ? nil : kind)
-        }
-        return (data.count > 9 + 5 * looks, cursor)
-    }
-
     private func places(_ runtime: LoomRuntime) -> [(element: Element, place: LoomRustPlace)] {
         var known: [Int32: [Element]] = [:]
         runtime.root.forEachInSubtree { if $0.kind.isScroll { known[$0.node, default: []].append($0) } }
@@ -493,6 +481,7 @@ extension Screen {
         if painter.menu != nil || painter.field != nil || painter.timeEntry != nil { return "open menu or field" }
         if focused != nil { return "keyboard focus" }
         if !painter.lights.isEmpty { return "lit row" }
+        if !overlayEffects.isIdle { return "an effect plays" }
         takeUpdates(in: size)
         session.engine.scale = CGFloat(scale)
         painter.scale = CGFloat(scale)
@@ -503,7 +492,7 @@ extension Screen {
             if held.holdsLists { held.wakeLists { self.relayout() } }
             self.runHandlers(in: size, at: time)
         }
-        if needsSwiftLayout { hear() }
+        if needsSwiftLayout || physicsSimulation != nil && (runtime.hasPendingChanges || runtime.hasDeferredRust) { hear() }
         hostedPage = held
         held.rowRules = .init(fades: session.hostRules.fadesOffscreenMoves, backdrop: session.hostRules.moveBackdrop)
         let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0) | (painter.nativeControls.contains(.textField) ? 128 : 0)

@@ -13,8 +13,12 @@ pub fn validate_bundled(bytes: &[u8]) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+pub fn drives_file(args: &[String]) -> bool {
+    matches!(args, [file, flag, ..] if file != "export-profile" && flag == "--drive")
+}
+
 pub fn handles(args: &[String]) -> bool {
-    args.get(1).is_some_and(|s| s == "--drive")
+    drives_file(args)
         || matches!(
             args.first().map(String::as_str),
             Some(
@@ -58,7 +62,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 pub fn run_with_shot(
     args: &[String],
-    shot: impl FnOnce(&[String]) -> Result<String, String>,
+    shot: impl Fn(&[String]) -> Result<String, String>,
 ) -> ExitCode {
     run_with_captures(
         args,
@@ -71,8 +75,8 @@ pub fn run_with_shot(
 pub fn run_with_captures(
     args: &[String],
     measured: impl FnOnce(&dyn Fn(Fonts) -> ExitCode) -> ExitCode,
-    shot: impl FnOnce(&[String]) -> Result<String, String>,
-    previews: impl FnOnce(&[String]) -> Result<String, String>,
+    shot: impl Fn(&[String]) -> Result<String, String>,
+    previews: impl Fn(&[String]) -> Result<String, String>,
 ) -> ExitCode {
     if args.first().is_some_and(|s| s == "drive") && args.iter().any(|a| a == "--mcp") {
         let result = (|| {
@@ -99,7 +103,7 @@ pub fn run_with_captures(
             }
         };
     }
-    if args.get(1).is_some_and(|s| s == "--drive") {
+    if drives_file(args) {
         use crate::arguments::{Arguments, OPTIONS};
         let result = (|| {
             let mut options = OPTIONS.to_vec();
@@ -138,7 +142,7 @@ pub fn run_with_captures(
             let result = if cmd == "task" {
                 crate::agent::task::command(args)
             } else {
-                crate::agent::command(cmd, args)
+                crate::agent::command_with_preview(cmd, args, previews)
             };
             match result {
                 Ok((text, ok)) => {
@@ -154,7 +158,11 @@ pub fn run_with_captures(
             }
         }
         [cmd, args @ ..] if cmd == "export-profile" => {
-            command_result(args, crate::export::command(args))
+            if args.first().is_none_or(|dir| dir.starts_with('-')) {
+                eprint!("{}", loom_compiler::command::USAGE);
+                return ExitCode::from(2);
+            }
+            command_result(&[], crate::export::command(args))
         }
         [cmd, args @ ..] if cmd == "find" => match crate::find::command(args) {
             Ok((text, ok)) => {
