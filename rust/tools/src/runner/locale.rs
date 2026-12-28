@@ -4,7 +4,7 @@ mod library;
 mod numbers;
 mod zones;
 
-use dates::{Moment, ShortTime};
+use dates::{DateLocale, Moment, ShortTime};
 use loom_compiler::Builtin;
 use loom_runtime::{
     environment::{Answer, FactHost, FormatBatch, Query, cube_root_inputs},
@@ -106,6 +106,7 @@ fn chosen_locale<T>(own: &str, category: &str, named: impl FnOnce(&str) -> T) ->
 
 pub(super) struct Formats {
     english: Option<English>,
+    date_locale: Option<DateLocale>,
     document_numbers: Option<NumberSeparators>,
     system_numbers: Option<NumberSeparators>,
     short_time: Option<ShortTime>,
@@ -124,10 +125,11 @@ impl Formats {
     pub(super) fn system() -> &'static Arc<Self> {
         static SYSTEM: OnceLock<Arc<Formats>> = OnceLock::new();
         SYSTEM.get_or_init(|| {
-            let (english, document_numbers, short_time, full_duration) =
+            let (english, date_locale, document_numbers, short_time, full_duration) =
                 chosen_locale("LOOM_LOCALE", "LC_TIME", |name| {
                     (
                         English::named(name),
+                        DateLocale::named(name),
                         NumberSeparators::named(name),
                         ShortTime::named(name),
                         FullDuration::named(name),
@@ -135,6 +137,7 @@ impl Formats {
                 });
             Arc::new(Self {
                 english,
+                date_locale,
                 document_numbers,
                 system_numbers: chosen_locale("LOOM_LOCALE", "LC_NUMERIC", NumberSeparators::named),
                 short_time,
@@ -156,6 +159,13 @@ impl Formats {
             match text(at)? {
                 Some(name) => English::named(name),
                 None => self.english,
+            }
+            .map_or_else(refused, Ok)
+        };
+        let date_locale = |at: usize| {
+            match text(at)? {
+                Some(name) => DateLocale::named(name),
+                None => self.date_locale,
             }
             .map_or_else(refused, Ok)
         };
@@ -229,7 +239,7 @@ impl Formats {
                 numbers::short_duration(double(0)?)
             }),
             DATE => {
-                let english = english(2)?;
+                let locale = date_locale(2)?;
                 let option = argument(1);
                 let named = |value| match value {
                     Value::String(id) => values.string(id).map(Some),
@@ -244,15 +254,15 @@ impl Formats {
                 let style = style.unwrap_or("medium");
                 let pattern = match pattern {
                     Some(pattern) => pattern.to_owned(),
-                    None => dates::style(style, english)
-                        .map_or_else(|| dates::template(style, english), Ok)?,
+                    None => dates::style(style, locale)
+                        .map_or_else(|| dates::template(style, locale), Ok)?,
                 };
-                dated(zone(3)?, &|moment| moment.pattern(&pattern, english))?
+                dated(zone(3)?, &|moment| moment.pattern(&pattern, locale))?
             }
             PATTERN => {
-                let english = english(2)?;
+                let locale = date_locale(2)?;
                 let pattern = text(1)?.ok_or(Error::InvalidReference)?;
-                dated(zone(3)?, &|moment| moment.pattern(pattern, english))?
+                dated(zone(3)?, &|moment| moment.pattern(pattern, locale))?
             }
             SHORT_TIME => {
                 let field = |at, limit| {
@@ -270,10 +280,10 @@ impl Formats {
                 .map_or_else(refused, Ok)?;
                 Some(clock.write(hour, minute)?)
             }
-            CLOCK => Some(dates::template("j", english(0)?)?),
+            CLOCK => Some(dates::template("j", date_locale(0)?)?),
             TEMPLATE => {
                 let template = text(0)?.ok_or(Error::InvalidReference)?;
-                Some(dates::template(template, english(1)?)?)
+                Some(dates::template(template, date_locale(1)?)?)
             }
             RELATIVE => {
                 english(usize::MAX)?;
