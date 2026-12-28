@@ -76,14 +76,13 @@ pub fn ripple_radius(point: Point, bounds: Rect) -> f64 {
         .into_iter()
         .map(|corner| (corner.x - point.x).hypot(corner.y - point.y))
         .fold(0.0, f64::max)
-        .max(1.0)
 }
 
 pub fn ripple_frame(point: Point, bounds: Rect) -> Option<Rect> {
     if !(bounds.width() > 0.0 && bounds.height() > 0.0) {
         return None;
     }
-    let radius = ripple_radius(point, bounds);
+    let radius = ripple_radius(point, bounds).max(1.0);
     Some(Rect::new(point.x - radius, point.y - radius, radius * 2.0, radius * 2.0))
 }
 #[derive(Debug, Clone, Copy, PartialEq)]

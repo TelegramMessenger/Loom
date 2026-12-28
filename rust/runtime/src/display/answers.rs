@@ -148,7 +148,8 @@ impl Answers {
         let reach = ripple_radius(
             loom_motion::Point { x: center[0], y: center[1] },
             loom_motion::Rect::new(0.0, 0.0, size[0], size[1]),
-        );
+        )
+        .max(1.0);
         self.ripples.push(Ripple {
             element,
             center,

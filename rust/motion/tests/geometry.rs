@@ -189,7 +189,8 @@ fn testRippleRadiusUsesTheFarthestCornerAndKeepsAVisibleMinimum() {
     assert_eq!(ripple_radius(p(10., 20.), bounds), 80.0_f64.hypot(40.));
     let radius = 40.0_f64.hypot(20.);
     assert_eq!(ripple_radius(p(50., 40.), bounds), radius);
-    assert_eq!(ripple_radius(p(20., 30.), r(20., 30., 0., 0.)), 1.);
+    assert_eq!(ripple_radius(p(20., 30.), r(20., 30., 0., 0.)), 0.);
+    assert_eq!(ripple_frame(p(20., 30.), r(20., 30., 0., 0.)), None);
     assert_eq!(ripple_frame(p(50., 40.), bounds), Some(r(50. - radius, 40. - radius, radius * 2., radius * 2.)));
     assert_eq!(ripple_frame(p(0., 0.), r(0., 0., 0., 10.)), None);
 }
