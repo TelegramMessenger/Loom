@@ -301,6 +301,20 @@ fn a_press_for_a_host_that_turns_the_pages_itself_still_drags_the_knob() {
 }
 
 #[test]
+fn a_pointer_that_moves_without_a_button_lets_the_knob_go() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    window.press(195., 10.);
+    window.drag(195., 90.);
+    window.send(&[Touch::Hover { point: at(100., 90.), leave_local: None, content_changed: true }]);
+    window.drag(195., 50.);
+    assert_eq!(window.offset(), 200.);
+    window.send(&[Touch::Hover { point: at(100., 90.), leave_local: None, content_changed: false }]);
+    window.drag(195., 160.);
+    assert_eq!(window.offset(), 200.);
+}
+
+#[test]
 fn a_drag_that_began_in_a_row_leaves_the_bar_alone() {
     let data = bytes(PLAIN);
     let mut window = Window::open(&data, false);

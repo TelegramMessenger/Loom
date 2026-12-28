@@ -2145,6 +2145,9 @@ impl Controls {
             Input::Release { .. } | Input::CancelPress => self.bars_are_frozen = false,
             Input::Hover { point, content_changed, .. } => {
                 self.bars_are_frozen &= content_changed || is_held;
+                if !content_changed && !is_held && self.holds_bar() {
+                    self.press = None;
+                }
                 self.pointer = Some(point);
                 self.show_bar(scene, Some(point));
             }
