@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 #![allow(non_snake_case)]
 use loom_motion::{
-    Point, Rect, Size,
-    follow::{CENTER, anchor},
+    follow::{anchor, CENTER},
     placement::*,
     transforms::*,
+    Point, Rect, Size,
 };
 use std::f64::consts::PI;
 fn p(x: f64, y: f64) -> Point {
@@ -20,6 +20,18 @@ const O: Point = Point { x: 0., y: 0. };
 const I: Matrix = Matrix::IDENTITY;
 const B: Rect = Rect::new(0., 0., 40., 40.);
 const Z: [f64; 3] = [0., 0., 1.];
+
+#[test]
+fn pixel_pivot_matches_swift_rounding_and_scale_conjugation() {
+    let pivot = PixelPivot::new(s(101.25, 50.5), 2., p(0.25, 0.75));
+    assert_eq!(pivot.point, p(25.1875, -12.875));
+    let scaled = pivot.scaled(0.5);
+    assert_eq!(scaled.0[0], 0.5);
+    assert_eq!(scaled.0[5], 0.5);
+    assert_eq!(scaled.0[12], 12.59375);
+    assert_eq!(scaled.0[13], -6.4375);
+}
+
 fn check(t: Matrix, a: Point, b: Point) {
     let m = t.0;
     let w = a.x * m[3] + a.y * m[7] + m[15];
