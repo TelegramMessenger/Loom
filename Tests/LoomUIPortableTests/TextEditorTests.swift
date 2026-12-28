@@ -4,6 +4,20 @@ import LoomCore
 import XCTest
 
 final class TextEditorTests: XCTestCase {
+    func testAHostReplacingTheDraftDuringValidationKeepsItsTextAndHistory() {
+        let editor = GridEditor()
+        editor.shouldChangeText = { [unowned editor] _, _ in
+            editor.setAttributedText(NSAttributedString(string: "new"))
+            return true
+        }
+        editor.setAttributedText(NSAttributedString(string: "old draft"))
+        editor.type("!")
+        XCTAssertEqual(editor.string, "new")
+        editor.clipboard = NSAttributedString(string: "paste")
+        XCTAssertFalse(editor.send("paste:", expecting: .string("new")))
+        XCTAssertFalse(editor.send("undo:"))
+    }
+
     func testTypingIsOneUndoStepUntilTheCaretMoves() {
         let editor = GridEditor()
         editor.type("abc")

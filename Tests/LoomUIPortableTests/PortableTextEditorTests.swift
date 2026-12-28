@@ -128,6 +128,21 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertTrue(key("enter", expecting: .string("")))
     }
 
+    func testCutAndDropRespectAReplacementDraft() {
+        let replaceDraft: (NSAttributedString) -> Bool = { [unowned self] text in
+            if text.length > 0 { editor.setAttributedText(NSAttributedString(string: "new")) }
+            return true
+        }
+        editor.setAttributedText(NSAttributedString(string: "old"))
+        view.copyAttributedText = replaceDraft
+        key("a", main)
+        key("x", main, expecting: .string("new"))
+        dragSelection()
+        editor.shouldChangeText = { replaceDraft($1) }
+        pointer(.primaryUp, at: 7, expecting: .string("new"))
+        XCTAssertEqual(editor.allowsAction("undo:"), false)
+    }
+
     func testCopyCutPasteAndUndo() {
         var copied: [String] = []
         LoomTypesetEditor.copiesText = { copied.append($0); return true }

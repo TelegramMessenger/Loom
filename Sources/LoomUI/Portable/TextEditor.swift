@@ -374,16 +374,25 @@ public class LoomTextEditor: NSObject {
             }
             range = NSRange(location: min(edge, caret), length: abs(edge - caret))
         }
-        let before = editState, empty = NSAttributedString(string: "")
-        guard shouldChangeText?(range, empty) != false, isEditable, editState == before else { return true }
-        if name == "cut:", !copySelection() { return false }
+        let empty = NSAttributedString(string: "")
+        guard allowsEdit(range, with: empty) else { return true }
+        if name == "cut:" {
+            let before = editState
+            guard copySelection() else { return false }
+            guard editState == before else { return true }
+        }
         _ = edit(selectionOnly ? .other : .deleting, replacing: range, with: empty, checks: false)
         return true
     }
 
+    private func allowsEdit(_ range: NSRange, with text: NSAttributedString) -> Bool {
+        guard let shouldChangeText else { return true }
+        let before = editState
+        return shouldChangeText(range, text) && isEditable && editState == before
+    }
+
     func edit(_ kind: EditKind, replacing range: NSRange, with text: NSAttributedString, checks: Bool) -> Bool {
-        guard isEditable else { return false }
-        if checks, let shouldChangeText, !shouldChangeText(range, text) { return false }
+        guard isEditable, !checks || allowsEdit(range, with: text) else { return false }
         let continues: Bool
         switch kind {
         case .typing: continues = openGroup == .typing && range.length == 0 && lastEditLocation == range.location

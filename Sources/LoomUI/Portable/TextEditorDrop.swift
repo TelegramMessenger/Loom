@@ -59,7 +59,8 @@ extension LoomTextEditor {
             inserted = lines.text.attributedSubstring(from: source)
             draggedRange = nil
         } else {
-            guard let text = text() else { return false }
+            let before = editState
+            guard let text = text(), editState == before else { return false }
             inserted = text
         }
         let succeeded: Bool
@@ -67,7 +68,9 @@ extension LoomTextEditor {
             succeeded = editAsOneStep {
                 guard edit(.other, replacing: dragged, with: NSAttributedString(string: ""), checks: true) else { return false }
                 index = LoomTextDrop.index(index, afterRemoving: dragged)
+                let revision = characterRevision
                 if edit(.other, replacing: NSRange(location: index, length: 0), with: inserted, checks: true) { return true }
+                guard characterRevision == revision else { return false }
                 _ = edit(.other, replacing: NSRange(location: dragged.location, length: 0), with: inserted, checks: false)
                 setSelection(dragged, user: false)
                 return false
