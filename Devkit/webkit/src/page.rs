@@ -34,6 +34,20 @@ enum Question {
     Resource(URISchemeRequest),
 }
 
+struct Find {
+    call: Option<u64>,
+    text: String,
+    options: FindOptions,
+}
+
+#[derive(Default)]
+enum Search {
+    #[default]
+    Idle,
+    Running(Option<u64>),
+    Replaced(Find),
+}
+
 struct Page {
     id: u32,
     host: Host,
@@ -46,7 +60,7 @@ struct Page {
     items: RefCell<HashMap<u64, BackForwardListItem>>,
     numbered: Cell<u64>,
     failed: Cell<bool>,
-    searching: Cell<Option<u64>>,
+    searching: Cell<Search>,
     options: RefCell<Option<OptionMenu>>,
     inner: Cell<Option<(f64, f64)>>,
     schemes: Vec<String>,
@@ -261,7 +275,7 @@ impl Page {
             items: RefCell::default(),
             numbered: Cell::new(0),
             failed: Cell::new(false),
-            searching: Cell::new(None),
+            searching: Cell::default(),
             options: RefCell::default(),
             inner: Cell::new(None),
             schemes: command["schemes"].as_array().into_iter().flatten().filter_map(Value::as_str).chain(WEB).map(str::to_owned).collect(),
@@ -454,6 +468,7 @@ impl Page {
             let with = with.clone();
             move |view, _| {
                 with(&|page| {
+                    page.searching.take();
                     page.tell("crashed", json!({}));
                     if page.revived.replace(Some(Instant::now())).is_none_or(|time| time.elapsed() > CALM) {
                         view.reload();
@@ -634,8 +649,32 @@ impl Page {
         self.tell("history", json!({"back": back, "forward": forward}));
     }
 
+    fn queue_find(&self, next: Find) {
+        let cancelled = match self.searching.take() {
+            Search::Idle => return self.start_find(next),
+            Search::Running(call) => call,
+            Search::Replaced(previous) => previous.call,
+        };
+        self.searching.set(Search::Replaced(next));
+        self.tell_found(cancelled, false);
+    }
+
+    fn start_find(&self, request: Find) {
+        let Some(find) = self.view.find_controller() else { return self.tell_found(request.call, false) };
+        self.searching.set(Search::Running(request.call));
+        find.search(&request.text, request.options.bits(), u32::MAX);
+    }
+
     fn found(&self, found: bool) {
-        if let Some(call) = self.searching.take() {
+        match self.searching.take() {
+            Search::Idle => {}
+            Search::Running(call) => self.tell_found(call, found),
+            Search::Replaced(next) => self.start_find(next),
+        }
+    }
+
+    fn tell_found(&self, call: Option<u64>, found: bool) {
+        if let Some(call) = call {
             self.tell("answer", json!({"call": call, "value": found}));
         }
     }
@@ -752,14 +791,11 @@ impl Page {
                 });
             }
             "find" => {
-                self.found(false);
-                let Some(find) = view.find_controller() else { return };
-                self.searching.set(command["call"].as_u64());
                 let mut options = FindOptions::CASE_INSENSITIVE | FindOptions::WRAP_AROUND;
                 if command["backwards"] == true {
                     options |= FindOptions::BACKWARDS;
                 }
-                find.search(text(command, "text"), options.bits(), u32::MAX);
+                self.queue_find(Find { call: command["call"].as_u64(), text: text(command, "text").to_owned(), options });
             }
             "insert" => view.execute_editing_command_with_argument("InsertText", text(command, "text")),
             "commit" => input::commit(view, text(command, "text")),
@@ -818,6 +854,7 @@ impl Page {
     }
 
     fn end(&self) {
+        self.searching.take();
         self.choose(None);
         self.view.stop_loading();
         for question in self.questions.take().into_values() {

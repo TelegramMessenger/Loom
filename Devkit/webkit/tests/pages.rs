@@ -355,6 +355,17 @@ fn scripts_return_values_and_errors() {
 }
 
 #[test]
+fn a_new_search_does_not_get_the_previous_result() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/second");
+    engine.send(json!({"do": "find", "text": "two", "call": 1}));
+    engine.send(json!({"do": "find", "text": "zebra", "call": 2}));
+    assert_eq!(engine.wait(|event| event["event"] == "answer" && event["call"] == 2)["value"], false);
+    engine.send(json!({"do": "find", "text": "two", "call": 3}));
+    assert_eq!(engine.wait(|event| event["event"] == "answer" && event["call"] == 3)["value"], true);
+}
+
+#[test]
 fn a_page_tells_when_an_element_fills_the_screen() {
     let mut engine = Engine::start(json!({}));
     engine.load("app://site/second");
