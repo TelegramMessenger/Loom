@@ -3003,6 +3003,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             scrollActions.cancel(e)
             #if LOOM_PORTABLE
             hostingView?.preservePendingScroll(e)
+            if e.isPager { hostedPage?.holdPager(e, at: CGFloat(step.newOffset)) }
             hostedPage?.isAwake = true
             #endif
         }
