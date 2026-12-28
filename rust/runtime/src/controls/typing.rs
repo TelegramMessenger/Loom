@@ -286,7 +286,10 @@ pub enum Typed<'a> {
 impl Typed<'_> {
     pub fn hit(caret: Caret, clicks: i64, extends: bool) -> Self {
         if clicks > 1 {
-            Self::Caret { offset: caret.index, clicks }
+            Self::Caret {
+                offset: caret.index,
+                clicks,
+            }
         } else if extends && !caret.upstream {
             Self::Reach(caret.index)
         } else {

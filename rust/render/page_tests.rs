@@ -5306,7 +5306,10 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                     let scroll = page.typing().and_then(|typing| typing.drag.take_scroll(surface.now));
                     told.extend(scroll.and_then(|point| page.drag_field(point, surface.now, laid_room, laid_spot)).map(|hit| Typed::hit(hit, 1, true)));
                 }
-                "move" => told.extend(page.drag_field(point(0), surface.now, laid_room, laid_spot).map(|hit| Typed::hit(hit, 1, true))),
+                "move" => told.extend(
+                    page.drag_field(point(0), surface.now, laid_room, laid_spot)
+                        .map(|hit| Typed::hit(hit, 1, true)),
+                ),
                 "up" => page.typing().unwrap().drag.release(),
                 "key" => told.push(Typed::Key { code: 124, letter: None, flags: keyboard::SHIFT }),
                 "down" => {
@@ -5316,7 +5319,8 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                     let focus = Typed::Focus(Some(place), Some(press));
                     page.type_into(focus, &Segmented { clusters, words }, &Rows::default(), System::Linux, surface, &mut measure).unwrap();
                     page.press_field(room, focused, true, surface.now);
-                    let hit = laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
+                    let hit =
+                        laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
                     told.push(Typed::hit(hit, 1, press.extends));
                 }
                 _ => panic!("{line}"),
@@ -5336,15 +5340,35 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                 let first = &rows.rows[0];
                 let end = first.units.end;
                 assert_eq!(end, rows.rows[1].units.start);
-                let point = Point { x: rows.area.x + rows.area.width - 1., y: first.y + first.height / 2. };
-                let hit = laid_spot(layout, point, false).unwrap();
-                assert_eq!(hit.index, end);
                 let rules = Segmented { clusters, words };
-                let mut field = Typing::new(page.focused_identity().unwrap(), page.field_edit().unwrap().text(), true, 0, System::Linux);
-                field.apply(&rules, &rows, System::Linux, Typed::hit(hit, 1, false)).unwrap();
-                let home = Typed::Key { code: 115, letter: None, flags: 0 };
-                field.apply(&rules, &rows, System::Linux, home).unwrap();
-                assert_eq!(field.editor.edit.caret(), first.units.start);
+                let mut field = Typing::new(
+                    page.focused_identity().unwrap(),
+                    page.field_edit().unwrap().text(),
+                    true,
+                    0,
+                    System::Linux,
+                );
+                let home = Typed::Key {
+                    code: 115,
+                    letter: None,
+                    flags: 0,
+                };
+                for (line, x) in [
+                    (first, rows.area.x + rows.area.width - 1.),
+                    (&rows.rows[1], rows.area.x),
+                ] {
+                    let point = Point {
+                        x,
+                        y: line.y + line.height / 2.,
+                    };
+                    let hit = laid_spot(layout, point, false).unwrap();
+                    assert_eq!(hit.index, end);
+                    field
+                        .apply(&rules, &rows, System::Linux, Typed::hit(hit, 1, false))
+                        .unwrap();
+                    field.apply(&rules, &rows, System::Linux, home).unwrap();
+                    assert_eq!(field.editor.edit.caret(), line.units.start);
+                }
             }
             let view = laid_room(page.snapshot().unwrap().layout).map(|room| room.view);
             let shown = page.typing().zip(view).map_or("-".to_owned(), |(typing, [shift, scroll])| {

@@ -162,7 +162,9 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
             w.floats(&frame(edit.selection(), edit.upstream))?;
         }
         &[start, end] => w.floats(&frame(integer(start)?..integer(end)?, false))?,
-        &[x, y, Input::Null] => w.count((host.spot)(live.page.snapshot().ok()?.layout, point(x, y)?, false)?.index)?,
+        &[x, y, Input::Null] => {
+            w.count((host.spot)(live.page.snapshot().ok()?.layout, point(x, y)?, false)?.index)?
+        }
         _ => return None,
     }
     Some(w.0)
@@ -273,7 +275,9 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
 
 pub(super) fn select_to(live: &mut super::LivePage, point: Point, surface: Surface) -> Option<()> {
     let host = TYPING.get()?;
-    let hit = live.page.drag_field(point, surface.now, host.room, host.spot)?;
+    let hit = live
+        .page
+        .drag_field(point, surface.now, host.room, host.spot)?;
     type_into(live, Typed::hit(hit, 1, true), surface).map(|_| ())
 }
 
@@ -1955,7 +1959,12 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             clusters: character_ends,
             words: |_| vec![],
             rows: |_| Rows::default(),
-            spot: |_, point, _| Some(Caret { index: (point.x / 10.) as usize, upstream: false }),
+            spot: |_, point, _| {
+                Some(Caret {
+                    index: (point.x / 10.) as usize,
+                    upstream: false,
+                })
+            },
             room: |layout| {
                 let view = layout.focused_field()?.1.hold.view.unwrap_or_default();
                 let placement = Placement { area: AREA, clip: AREA, left: 10., top: 16., hang: 0., text_width: 158., overflow: 0. };
