@@ -216,6 +216,19 @@ final class RustHostedPage: ElementBodies {
         return step(surface, [], [])
     }
 
+    // Send changes before layout samples the rows. A newly opened or idle page
+    // can reach the frame without a step and needs a tick of its own.
+    fileprivate func giveGradientSpaces(stepping: Bool = false) -> Bool {
+        guard let spaces = (runtime?.delegate as? Screen)?.hostingView?.gradientSpaces, let session,
+              spaces.revision != (session.gradientSpaces?.revision ?? (0, 0)) else { return true }
+        let names = spaces.registrations.map { space in
+            Value.list([.string(space.name), .double(Double(space.offset)), .int(space.generation)])
+        }
+        guard observe([.string("gradientSpaces"), .int(spaces.revision.version), .list(names)]) != nil else { return false }
+        session.gradientSpaces = (spaces.revision, { [weak spaces] in spaces?.color(in: $0) })
+        return stepping || tick()
+    }
+
     func follow(_ runtime: LoomRuntime) {
         runtime.deferFlushForRust()
         if let surface { _ = step(surface, [], []) }
@@ -223,6 +236,7 @@ final class RustHostedPage: ElementBodies {
 
     private func step(_ next: Surface, _ events: [Value], _ scrolls: [Value], _ names: Value? = nil, theme: (Value, Value)? = nil) -> Bool {
         guard let session, session === runtime?.pageSession else { return false }
+        guard giveGradientSpaces(stepping: true) else { return false }
         if skipsEntrances, !events.isEmpty || session.dirty {
             skipsEntrances = false
             _ = observe([.string("skipEntrances")])
@@ -851,6 +865,7 @@ extension Screen {
         let insets = hostingView?.hostScrollInsets ?? fittedList.map { (top: $0.contentInsetTop, bottom: $0.contentInsetBottom) }
         let step = { held.update(runtime, palette: self.theme, theme: self.themeIdentity, type: self.type, names: self.hostingView?.registeredTextNames, size: size, scale: scale, time: time, flags: flags, insets: insets, pause: self.hostLoopPause, layout: { self.relayout() }) }
         guard step() else { return held.reason ?? "page refused" }
+        guard held.giveGradientSpaces() else { return held.reason ?? "gradient spaces" }
         session.engine.hostedSession = held.session
         held.retireArtworkSlots()
         if held.clearsTokens {
