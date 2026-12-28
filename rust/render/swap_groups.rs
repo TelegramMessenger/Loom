@@ -39,18 +39,81 @@ struct Part {
 #[derive(Default)]
 pub(super) struct Marks {
     pub depth: usize,
+    pub follows_layers: bool,
     pub found: Vec<(usize, usize, usize)>,
     pub cuts: Vec<super::exit_groups::Cut>,
+    pub fades: Vec<super::exit_groups::Fade>,
 }
 
 impl Marks {
-    pub(super) fn count(&self) -> [usize; 2] {
-        [self.found.len(), self.cuts.len()]
+    pub(super) fn count(&self) -> [usize; 3] {
+        [self.found.len(), self.cuts.len(), self.fades.len()]
     }
 
-    pub(super) fn truncate(&mut self, [found, cuts]: [usize; 2]) {
+    pub(super) fn truncate(&mut self, [found, cuts, fades]: [usize; 3]) {
         self.found.truncate(found);
         self.cuts.truncate(cuts);
+        self.fades.truncate(fades);
+    }
+
+    pub(super) fn drop_layer(&mut self, from: [usize; 3]) {
+        if self.follows_layers {
+            self.truncate(from);
+        }
+    }
+
+    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 3], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
+        if !batch.marks.follows_layers || batch.marks.count() == from {
+            return close(batch);
+        }
+        let look = || stage(|s| {
+            let inside = s.frame.items.get(start..).unwrap_or_default();
+            let keeps = inside.iter().take_while(|item| matches!(item.shape, Shape::Group(crate::desktop::group::Group::Keep { .. }, _))).count();
+            (inside.len(), keeps)
+        });
+        let (inside, before) = look();
+        let closed = close(batch);
+        let (left, after) = look();
+        let added = after.saturating_sub(before);
+        if left < inside + added {
+            batch.marks.truncate(from);
+            return closed;
+        }
+        batch.marks.shift(from, added);
+        closed
+    }
+
+    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 3], usize), close: impl FnOnce() -> bool) -> bool {
+        let inside = count();
+        let closed = close();
+        if count() != inside + 1 {
+            batch.marks.drop_layer(from);
+        }
+        closed
+    }
+
+    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 3], usize), close: impl FnOnce() -> bool) {
+        let inside = count();
+        close();
+        if batch.marks.follows_layers {
+            batch.marks.shift(from, count() - inside);
+        }
+    }
+
+    fn shift(&mut self, [found, cuts, fades]: [usize; 3], by: usize) {
+        for (.., items) in &mut self.found[found..] {
+            *items += by;
+        }
+        for cut in &mut self.cuts[cuts..] {
+            cut.shift(by);
+        }
+        for fade in &mut self.fades[fades..] {
+            fade.shift(by);
+        }
+    }
+
+    pub(super) fn here(&self) -> ([usize; 3], usize) {
+        (self.count(), count())
     }
 
     pub(super) fn note(&mut self, at: usize) {

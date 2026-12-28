@@ -114,6 +114,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let before = session.revision();
             let mut drop_result = None;
             let mut pointer_result = None;
+            let mut flights = frame::Writer(Vec::new());
             let mut prefix = frame::Writer(Vec::new());
             let mut revision_result = None;
             match *request {
@@ -246,12 +247,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let revision = live.page.snapshot().ok()?.revision;
                     live.page.set_keeps_hovered(true);
                     let mut inputs = [TimedInput { time: surface.now, event }; 3];
-                    let first = match event {
-                        Control::ClickPress { point, .. } => Some(Control::PressHandlerBegin { point, replacing: true }),
-                        Control::Release { point, .. } => Some(Control::PressHandlerEnd { point: Some(point) }),
-                        Control::CancelPress => Some(Control::PressHandlerEnd { point: None }),
-                        _ => None,
-                    };
+                    let first = super::interaction::press_handler(event);
                     let drag = match event {
                         Control::ClickPress { point, .. } if route == PointerRoute::Drag => Some(Control::DragBegin { point }),
                         Control::MovePress { point, .. } => Some(Control::DragMove { point, threshold: number(threshold)?, modifiers }),
@@ -277,6 +273,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         live.metrics.pointer_hit = None;
                         result.ok()?
                     };
+                    let picked = changes.iter().find_map(|change| {
+                        let Change::Pick { instance, index } = *change else { return None };
+                        let item = snapshot.session.instances().get(instance as usize)?;
+                        (item.kind == loom_runtime::layout::tree::Kind::Segments as u8).then_some((item.identity.0, index))
+                    });
                     let changed = revision != snapshot.revision || !changes.is_empty() || live.metrics.missing
                         || snapshot.moves_on && !matches!(event, Control::Hover { .. });
                     let handled = match event {
@@ -303,7 +304,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         (_, Some(at)) => live.page.cursor_at(at, buttons).ok()?.unwrap_or("").to_owned(),
                         _ => String::new(),
                     };
-                    pointer_result = Some((changed, flags, cursor, hold, glass));
+                    pointer_result = Some((changed, flags, cursor, hold, glass, picked));
                 }
                 [Input::Text("drop"), Input::Text(phase), x, y, kinds, Input::List(paths), Input::Text(content), Input::Text(board)] => {
                     use loom_runtime::controls::{Point, drops::{DropContents, DropKinds}};
@@ -353,8 +354,19 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page.set_host_insets(insets(settings)?).ok()?;
                     live.page.set_looks_ahead(looks_ahead(settings));
                     live.page.set_host_rows(host_rows(settings)?);
+                    live.page.set_loop_pause(loop_pause(settings)?);
                     let events = events.as_ref().map_or(&[][..], |events| &events[..]);
-                    let surface = surface(settings)?;
+                    let mut surface = surface(settings)?;
+                    let size = &mut surface.viewport;
+                    if size.width == f64::INFINITY || size.height == f64::INFINITY {
+                        let measured = live.page.measure_root(&mut live.metrics, *size).ok()?;
+                        if size.width == f64::INFINITY {
+                            size.width = measured.width;
+                        }
+                        if size.height == f64::INFINITY {
+                            size.height = measured.height;
+                        }
+                    }
                     perform(live, surface, events, &scrolls, Output::Advance)?;
                     let shown = live.page.snapshot().ok()?;
                     if shown.layout.asks_for_more() && shown.session.effects().is_empty() {
@@ -423,8 +435,16 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         .ok()?;
                     return Some(vec![1]);
                 }
+                [Input::Text("flight"), ref args @ ..] => flights::deliver(live, args, &mut flights)?,
                 [Input::Text("send"), time, input] => {
                     let now = number(time)?;
+                    let (input, asked) = match list(input)? {
+                        [event @ .., Input::Int(11), _, _, Input::Text(_), Input::List(_)] if !event.is_empty() => {
+                            let (event, curve) = list(input)?.split_at(event.len());
+                            (Input::List(event), Some(super::event(Input::List(curve), &mut std::iter::empty())?))
+                        }
+                        _ => (input, None),
+                    };
                     let ops = match *list(input)? {
                         [Input::Int(7), _, _, _, entries] => list(entries)?
                             .iter()
@@ -461,10 +481,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                                 revision_result = Some(0);
                                 return Ok(());
                             }
+                            let events: Vec<_> = asked.into_iter().chain([command]).collect();
                             if s.effects().is_empty() {
-                                s.step(&[command])?;
+                                s.step(&events)?;
                             } else {
-                                s.project(|s| s.step(&[command]))?;
+                                s.project(|s| s.step(&events))?;
                             }
                             revision_result = written.map(|(slot, known)| s.slot_revision(slot).filter(|_| known.is_some() || s.slot_revision(slot) != was).unwrap_or(0));
                             Ok(())
@@ -474,14 +495,16 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 _ => return None,
             }
             let mut reply = outcome(live.page.snapshot().ok()?.session, before, prefix)?;
+            reply.extend(flights.0);
             reply.extend(drop_result.map(u8::from));
             reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));
-            if let Some((changed, flags, cursor, hold, glass)) = pointer_result {
+            if let Some((changed, flags, cursor, hold, glass, picked)) = pointer_result {
                 let mut writer = frame::Writer(reply);
                 writer.byte(changed.into())?;
-                writer.byte(flags)?;
+                writer.byte(flags | u8::from(picked.is_some()) << 6)?;
                 writer.string(&cursor)?;
                 writer.floats(&[hold.unwrap_or(-1.)])?;
+                if let Some((id, index)) = picked { writer.u64(id)?; writer.count(index)?; }
                 if let Some(glass) = glass { writer.put(&glass)?; }
                 return Some(writer.0)
             }

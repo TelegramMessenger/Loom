@@ -355,9 +355,8 @@ extern "C" fn loom_compiler_run(call: Option<crate::page::host::Call>) -> LoomBr
     }))
 }
 
-#[cfg(feature = "language-server")]
 crate::border! {
-    fill loom_language_server_run = crate::language_server::run;
+    fill loom_cli_run = crate::language_server::run;
 }
 
 #[unsafe(no_mangle)]
@@ -2458,6 +2457,11 @@ extern "C" fn loom_ca_present(handle: u64, page: u64, scale: f64, context: usize
 #[unsafe(no_mangle)]
 extern "C" fn loom_ca_bitmap_info(handle: u64, page: u64, element: u32, width: usize, height: usize) -> BitmapInfo {
     guard(BitmapInfo::default(), || fits::bitmap_info(handle, page, element, [width, height]).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ca_pattern_fit(width: f64, height: f64, w: usize, h: usize, flags: u32) -> fits::PatternFit {
+    guard(fits::PatternFit::default(), || fits::pattern_fit(width, height, [w, h], flags).unwrap_or_default())
 }
 
 #[unsafe(no_mangle)]
@@ -7355,7 +7359,6 @@ control_calls! {
     fn loom_find_supports(code:u8,pager:bool,width:f64,height:f64) -> bool = false, find_text::supports(code,pager,width,height);
     fn loom_find_measure(width:f64,height:f64) -> bool = false, width.is_finite() && height.is_finite() && height>0. && height<=32768.;
     fn loom_find_style(plain:bool,counter_empty:bool,roll_null:bool,effects:bool,frames:bool,above:bool,below:bool) -> bool = false, plain && counter_empty && roll_null && !effects && !frames && !above && !below;
-    fn loom_find_pause(processed:isize,first:isize,now:f64,deadline:f64) -> bool = true, processed>first && now>=deadline;
     fn loom_find_keep(complete:bool,size:isize,room:isize) -> bool = false, complete && size<=room;
     fn loom_find_notify(observed:bool,notifying:bool) -> bool = false, observed && !notifying;
 }

@@ -25,6 +25,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var hostedPage: RustHostedPage?
     var hostedRefusal: (runtime: ObjectIdentifier, reason: String)?
     private var swiftPointerNeed: (runtime: ObjectIdentifier, needs: Bool)?
+    private var hoverChecked = -1
     public private(set) var drawsRustPage = false
     static weak var placingRustPage, rustTypingScreen: Screen?
     static var rustResourceOwner: Screen? {
@@ -78,6 +79,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if rustWheelMoves { loom_host_redraw() }
         }
         Screen.placingRustPage = self
+        images.beginFrame()
+        defer { images.endFrame() }
         loom_host_page_begin()
         guard page.children.allSatisfy({ loom_host_page_child($0, $1) }) else { return fallback("invalid hosted page") }
         guard canvas.clips.allSatisfy({ loom_host_page_clip($0.rect.minX, $0.rect.minY, $0.rect.maxX, $0.rect.maxY, $0.radii.tl, $0.radii.tr, $0.radii.br, $0.radii.bl, $0.radii.isSmooth) }) else { return fallback("too many rounded corners") }
@@ -89,6 +92,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         fallbackReason = nil
         drawsRustPage = true
         rustPagePlace = page.children.isEmpty ? (page.handle, size, scale) : nil
+        if let hostedPage, hostedPage.sendMediaEvents() { redraw() }
         if let scenes, let hostedPage {
             _ = hostedPage.readMotion()
             scenes.sync()
@@ -100,13 +104,20 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) {
-        guard drawsRustPage, !swipePress, let hostedPage else { return }
-        let answer = hostedPage.point(events, at: p, modifiers: modifiers)
-        if answer.redraws { redraw() }
-        guard let cursor = answer.cursor, !hearsSwiftPointer else { return }
-        shownCursor = .some(cursor)
-        RenderWindows.current.show(cursor: pointerCursorKind)
+    @discardableResult
+    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool {
+        guard drawsRustPage, !swipePress, let data = hostedPage?.send(events, at: p, modifiers: modifiers), data.count > 9 else { return false }
+        let number = { (start: Int) in (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[start + $1]) << (8 * $1) } }
+        let end = 9 + 5 * Int(number(5))
+        guard end <= data.count else { return false }
+        for index in stride(from: 9, to: end, by: 5) where data[index] == 4 && !hearsSwiftPointer {
+            let kind = number(index + 1)
+            shownCursor = .some(kind == .max ? nil : kind)
+            RenderWindows.current.show(cursor: pointerCursorKind)
+        }
+        guard end < data.count else { return false }
+        redraw()
+        return data[end] == 2 && receiveRust(data, at: end + 1)
     }
 
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool {
@@ -121,6 +132,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
+    private func hoverAfterRustChange() {
+        guard drawsRustPage, hearsSwiftPointer, hoverHandler.element != nil, hoveredChild == nil, let p = pointer, hoverChecked != runtime.changeCount else { return }
+        hoverChecked = runtime.changeCount
+        wakeHostedPage()
+        hoverAfterScroll(p)
+    }
+
     private func lookAfterRustScroll(_ p: CGPoint) {
         let x = Value.double(Double(p.x)), y = Value.double(Double(p.y))
         hostedPointer([[.int(2), x, y, .null, .bool(true)], [.int(20), x, y, .bool(LoomView.buttonPointer)]], at: p, modifiers: scrollModifiers)
@@ -131,7 +149,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private var hearsSwiftPointer: Bool {
         if let cached = swiftPointerNeed, cached.runtime == ObjectIdentifier(runtime) { return cached.needs }
-        let needs = document.nodes.contains { node in
+        let needs = document.uses(.scene3d) && runtime.hasHandler("hover3d") || document.nodes.contains { node in
             [.chartPreview, .chartLegend, .slider, .segments].contains(node.kind) ||
                 node.props.contains { [.onHover, .tooltip, .onTextAction, .selectable].contains($0.key) }
         }
@@ -139,7 +157,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return needs
     }
 
-    var needsSwiftLayout: Bool { runtime.hasBusy || runtime.hasGeometryBindings || document.uses(.onChangeOf, .onAppear, .onDisappear) }
+    var needsSwiftLayout: Bool { scenes != nil || runtime.hasBusy || runtime.hasGeometryBindings || document.uses(.onChangeOf, .onAppear, .onDisappear) }
 
     func runHandlers(in size: CGSize, at time: Double) {
         runtime.restoreDeferredFlush()
@@ -218,8 +236,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public func wakeForReading() {}
     private var holdsRustSwipe: Bool { false }
     private func dropRustSwipe() {}
-    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) {}
+    @discardableResult func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool { false }
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool { false }
+    private func hoverAfterRustChange() {}
     func stopRustWheel() {}
     func endRustWheel(_ phase: Int) {}
     #endif
@@ -683,7 +702,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !keepsTimers { advanceTimers(to: time) }
         type.spoilers.time = time
         #if os(Linux) || os(Windows)
-        if drawRustPage(size, scale: scale, time: time, canvas: canvas) { return finishRustPage(at: time) }
+        if drawRustPage(size, scale: scale, time: time, canvas: canvas) {
+            hoverAfterRustChange()
+            return finishRustPage(at: time)
+        }
         #endif
         painter.embed = embedded == nil && inLayers.isEmpty ? nil : { [weak self, weak rootScreen] name, element, canvas, rect, radii, visible in
             guard let self else { return false }
@@ -2053,11 +2075,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if drawsRustPage { painter.scrollPaths?.follow(self) }
         if button == 0 {
             let picks = painter.tabs?.isHeld == true || drag?.kind == .stepSlider || painter.pressed?.kind == .segments
-            hostedPointer(reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(!picks)]], at: p, modifiers: modifiers)
+            if hostedPointer(reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(!picks)]], at: p, modifiers: modifiers) { return }
         }
         wakeHostedPage()
         #if os(Linux) || os(Windows)
-        if button == 0, Self.pressesRustField { return }
+        if button == 0, Self.pressesRustField, pressedChild == nil { offerRustSelection(); return }
         #endif
         let actionOnPress = pressedTextAction
         if button == 0 { (pressedTextAction, heldCursor) = (nil, nil) }

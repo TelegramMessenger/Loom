@@ -234,6 +234,12 @@ pub enum Event<'a> {
     Refresh,
     Animate(Curve),
     Clock(f64),
+    #[cfg(feature = "probe")]
+    ClockLimited {
+        time: f64,
+        limit: usize,
+        remaining: &'a std::sync::atomic::AtomicUsize,
+    },
     Reply {
         request: u64,
         branch: u8,
@@ -1265,12 +1271,21 @@ impl<'a> Turn<'a, '_> {
                     return Ok(ActionStep::Suspended);
                 }
                 ActionOp::Host(ref call) => {
-                    self.hosts.get(
+                    match self.hosts.get(
                         call.function,
                         Kind::Action,
                         call.arguments.count as usize,
                         self.trust,
-                    )?;
+                    ) {
+                        Ok(_) => {}
+                        Err(Error::UnboundFunction(id))
+                            if self.trust == Trust::App
+                                && (id as usize) < self.doc.functions.len()
+                                && self.hosts.environment.as_ref()
+                                    .and_then(|env| env.library_host.as_ref())
+                                    .is_some_and(|host| host.allows_missing_actions()) => continue,
+                        Err(error) => return Err(error),
+                    }
                     let args = self.arguments(call.arguments, locals)?;
                     if let Some(name) = self.doc.functions.get(call.function as usize).and_then(|id| self.doc.constants.string(*id)) {
                         self.journal(Moment::Called { name, arguments: &args });
@@ -1910,13 +1925,19 @@ impl<'a> Session<'a> {
     }
     pub fn animation(&self) -> Option<Curve> {
         let duration = f64::from(self.frame.animation_ms) / 1000.0;
-        (duration > 0.0).then(|| self.frame.asked_curve.unwrap_or_else(|| Curve::named("easeOut", duration, 0.0)))
+        (duration > 0.0).then(|| match self.frame.asked_curve {
+            Some(curve) => Curve { duration: if curve.duration > duration - 0.001 { curve.duration } else { duration }, ..curve },
+            None => Curve::named("easeOut", duration, 0.0),
+        })
     }
     pub fn effects(&self) -> &[Effect] {
         &self.frame.effects
     }
-    pub(crate) fn keep_animation(&mut self, ms: u32) {
-        self.frame.animation_ms = self.frame.animation_ms.max(ms);
+    pub(crate) fn keep_animation(&mut self, curve: Curve) {
+        let ms = (curve.duration * 1000.0).ceil() as u32;
+        if ms > self.frame.animation_ms {
+            (self.frame.animation_ms, self.frame.asked_curve) = (ms, Some(curve));
+        }
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
         self.dispatch(events, &[])
@@ -2383,7 +2404,13 @@ impl<'a> Session<'a> {
                         turn.action(action, &mut view.locals, 0)?;
                     }
                 }
-                Event::Clock(time) => turn.advance(time)?,
+                Event::Clock(time) => turn.advance(time, None)?,
+                #[cfg(feature = "probe")]
+                Event::ClockLimited { time, limit, remaining } => {
+                    let mut budget = limit;
+                    turn.advance(time, Some(&mut budget))?;
+                    remaining.store(budget, std::sync::atomic::Ordering::Relaxed);
+                }
                 Event::Reply {
                     request,
                     branch,

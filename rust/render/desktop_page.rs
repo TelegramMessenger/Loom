@@ -152,7 +152,7 @@ impl NativePage {
             let image = pictures.slot(&saved.source, &saved.mode, saved.width, saved.height, scale, snapshot.seconds, saved.current);
             if image.id != 0 {
                 picture.handle = image.id;
-                picture.time = players.time(saved.element, &saved.source, image.id);
+                picture.time = players.time(saved.element, 0, &saved.source, image.id, false);
             }
         }
         let places = paint
@@ -231,14 +231,25 @@ impl NativePage {
                 }
                 continue;
             }
-            let time = if media.held || image.id == 0 { 0. } else { players.time(element, &slot.source, image.id) };
+            let emits = snapshot
+                .session
+                .instances()
+                .get(index)
+                .and_then(|item| item.properties.slice(snapshot.session.properties()))
+                .is_some_and(|props| props.iter().any(|p| p.key == 36 && p.action.is_some()));
+            let time = if media.held || image.id == 0 {
+                0.
+            } else {
+                players.time(element, layer.instance, &slot.source, image.id, emits)
+            };
             let placement = Placement::parse(mode).unwrap_or(Placement::Fit);
             let mut picture = None;
             let mut count = 0;
             let mut shape = paint
                 .corners(snapshot.layout, &layer)
                 .map_err(|e| format!("hosted corners: {e:?}"))?;
-            let tinted = slot.source.split(':').skip(2).any(|flag| flag == "tint");
+            let tinted = loom_render::motion::MediaSource::read(&slot.source)
+                .is_some_and(|source| source.has("tint"));
             let tint = image.placeholder().or_else(|| style.tint.shown()
                 .or_else(|| style.foreground.shown().filter(|_| tinted))
                 .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.))
@@ -298,7 +309,7 @@ impl NativePage {
             }
             let Some(mut picture) = picture else { return Ok(()) };
             picture.handle = image.id;
-            picture.time = players.time(saved.element, &saved.source, image.id);
+            picture.time = players.time(saved.element, 0, &saved.source, image.id, false);
             if let Some(&(before, ..)) = order.iter().find(|&&(_, id)| saved.followers.contains(&id))
             {
                 leaving_before.push((before, picture));
@@ -391,7 +402,12 @@ impl NativePage {
     }
 
     pub(super) fn plays(&self) -> bool {
-        self.players.moves() || self.scenes.refining()
+        self.players.moves() || self.scenes.refining() || self.pictures.is_fading()
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_media_event(&mut self) -> Option<(u32, loom_render::motion::MediaEvent)> {
+        self.players.take_event()
     }
 
     fn generation(&self) -> u64 {
@@ -490,6 +506,14 @@ impl NativePage {
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
+            if strict {
+                loom_render::step_fills::StepFills::prepare_segments(
+                    &mut self.resources.steps,
+                    snapshot,
+                    &self.resources.images,
+                    desktop_steps::lines(&mut self.blocks, &mut self.paragraphs),
+                ).map_err(|e| ("segment labels".into(), e))?;
+            }
             let theme_gen = snapshot.layout.theme.generation();
             if self.palette.as_ref().is_none_or(|(known, _)| *known != theme_gen) {
                 self.palette = None;
@@ -679,7 +703,12 @@ impl NativePage {
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
         }
-        self.players.begin(time, strict || loom_host_active(), snapshot.session.instances().iter().map(|i| i.identity.0));
+        let is_active = snapshot
+            .display
+            .drawing()
+            .and_then(|s| s.window_active())
+            .unwrap_or_else(|| strict || loom_host_active());
+        self.players.begin(time, is_active, snapshot.session.instances().iter().map(|i| i.identity.0));
         self.players.advance_images(&mut self.resources.images);
         Ok(())
     }
@@ -810,6 +839,20 @@ impl DesktopPages {
         self.last().is_some_and(DesktopPage::plays)
     }
 
+    pub(crate) fn take_media_event(&mut self, handle: u64) -> Option<(u32, loom_render::motion::MediaEvent)> {
+        for (id, _, page) in &mut self.pages {
+            if *id == handle && let Some(event) = page.root.players.take_event() {
+                return Some(event);
+            }
+            for (_, child_id, child) in &mut page.children {
+                if *child_id == handle && let Some(event) = child.players.take_event() {
+                    return Some(event);
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn is_guarded(&self) -> bool {
         self.last().is_some_and(DesktopPage::is_guarded)
     }
@@ -870,7 +913,11 @@ impl DesktopPage {
             self.last = None;
             self.children.truncate(self.used);
         }
-        for page in std::iter::once(&mut self.root).chain(self.children.iter_mut().map(|child| &mut child.2)) {
+        if self.root.asks_again() {
+            self.last = None;
+        }
+        for (_, child, page) in &mut self.children {
+            let _child = crate::desktop::media::named_pictures::ChildImages::enter(*child);
             if page.asks_again() {
                 self.last = None;
             }
@@ -878,20 +925,30 @@ impl DesktopPage {
         self.pending = None;
         loom_bridge::with_painted_page(handle, |snapshot| {
             let stamp = (surface, Revision::from(&snapshot));
+            let active = snapshot
+                .display
+                .drawing()
+                .and_then(|s| s.window_active())
+                .unwrap_or_else(|| loom_host_active());
             if self.last == Some(stamp)
                 && self.root.tooltip.is_current(&snapshot)
                 && self.root.edit_menus.is_current(&snapshot)
                 && !self.root.scenes.refining()
                 && !self.root.tokens.moving
-                && self.root.players.waits(loom_host_active())
+                && self.root.players.waits(active)
                 && self.children.iter().enumerate().all(|(i, (_, id, page))| {
                     self.active_children & (1 << i) == 0
                         || (!page.scenes.refining()
                             && !page.tokens.moving
                             && !page.scenes.awaits()
-                            && page.players.waits(loom_host_active())
                             && loom_bridge::with_page_snapshot(*id, |s| {
+                                let child_active = s
+                                    .display
+                                    .drawing()
+                                    .and_then(|d| d.window_active())
+                                    .unwrap_or_else(|| loom_host_active());
                                 page.resources.text.revision() == Some((&s).into())
+                                    && page.players.waits(child_active)
                             }) == Some(true))
                 })
             {
@@ -1449,5 +1506,28 @@ mod tests {
         let [first, last] = [&frames[..20], &frames[770..790]].map(asked);
         assert_eq!(first, last);
         assert!((1..=14).contains(&last.unwrap()), "{last:?} questions for a frame");
+    }
+
+    #[test]
+    fn a_delayed_media_slot_asks_again_when_its_picture_arrives() {
+        let _guard = exclusive();
+        let mut bytes = b"LOOM\x04\0\x02\0\x16lottie:data:mock:still\0\0\0\0\0\x01".to_vec();
+        bytes.extend([loom_render::Kind::Media as u8, 0, 1, 29, 0, 5, 1, 0, 0, 0, 0, 7, 0]);
+        let surface = PageSurface { viewport: Size { width: 64., height: 48. }, ..Default::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut DesktopMeasurer::new(1.)).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let mut native = NativePage::default();
+        loom_host_page_image_source(Some(answer));
+        native.prepare(&snapshot, |_| false).unwrap();
+        let before = (native.asks_again(), native.slots.len());
+        let decoded = resources::DecodedPicture::rgba(2, 2, &[128; 16]).unwrap();
+        READY.set(HostPicture { id: decoded.handle().unwrap(), width: 64., height: 48., ..Default::default() });
+        let again = native.asks_again();
+        native.prepare(&snapshot, |_| false).unwrap();
+        let after = (again, native.slots.len());
+        loom_host_page_image_source(None);
+        READY.take();
+        assert_eq!(before, (false, 0));
+        assert_eq!(after, (true, 1));
     }
 }

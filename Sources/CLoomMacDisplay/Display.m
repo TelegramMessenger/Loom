@@ -7,15 +7,7 @@ typedef struct { uint64_t id; size_t length; uint32_t state; } Answer;
 typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args[6], shift[2], inner[2]; } LayerStyle;
 typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerStyle *,const uint8_t *,size_t,const uint64_t *,size_t);
 extern bool loom_ca_scene_asset(uint64_t,size_t,size_t,const uint8_t *,size_t) __attribute__((weak_import));
-extern Answer loom_ca_open(void) __attribute__((weak_import));
 extern Answer loom_ca_open_direct(void) __attribute__((weak_import));
-
-static uint64_t openPresenter(void) {
-#ifndef LOOM_NO_SWIFT_ENGINE
-    if (![NSProcessInfo.processInfo.environment[@"TG_RUST_ONLY"] isEqual:@"1"]) return loom_ca_open().id;
-#endif
-    return loom_ca_open_direct ? loom_ca_open_direct().id : 0;
-}
 
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
@@ -25,6 +17,9 @@ extern uint64_t loom_ca_last(uint64_t,uint64_t,uint32_t) __attribute__((weak_imp
 extern uint64_t loom_ca_hold(uint64_t,uint64_t,bool) __attribute__((weak_import));
 extern uint64_t loom_ca_letters(uint64_t,uint64_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
+
+typedef struct { size_t count; double first[4]; } PatternFit;
+extern PatternFit loom_ca_pattern_fit(double,double,size_t,size_t,uint32_t) __attribute__((weak_import));
 
 typedef struct { double scale, x, y; } Placement;
 extern Placement loom_ca_path_fit(double,double,double,double,double,double) __attribute__((weak_import));
@@ -192,7 +187,8 @@ enum {
     LoomDirtyShadow     = 1u << 8,
     LoomDirtyTransform  = 1u << 9,
     LoomDirtySublayers  = 1u << 10,
-    LoomDirtyUnpoolable = 1u << 11
+    LoomDirtyUnpoolable = 1u << 11,
+    LoomDirtyCapture     = 1u << 12
 };
 
 @interface NSObject (LoomLayerFilter)
@@ -768,7 +764,7 @@ static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t l
     return path;
 }
 
-static const uint32_t vectorBitmap = 49, heldRow = 50;
+static const uint32_t vectorBitmap = 49, heldRow = 50, captureGroup = 51;
 
 static CGImageRef rasterShape(const LayerStyle *s, const uint8_t *bytes, size_t length) {
     double width = s->frame[2], height = s->frame[3], scale = s->args[5];
@@ -1276,15 +1272,50 @@ static inline void detachInline(LoomMacDisplay *display, LoomDisplayLayer *dl) {
     dl->_inlineMedia = nil;
 }
 
+static void roundedMask(LoomMacDisplay *display, CALayer *layer, CGRect bounds, CGFloat radius) {
+    CAShapeLayer *mask = (CAShapeLayer *)layer.mask ?: dequeueShape(display);
+    mask.frame = bounds;
+    CGPathRef path = CGPathCreateWithRoundedRect((CGRect){CGPointZero,bounds.size},radius,radius,NULL);
+    mask.path = path;
+    CGPathRelease(path);
+    layer.mask = mask;
+}
+
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
-    if ([layer isKindOfClass:LoomDisplayLayer.class]) playLoops(display,layer,&((LoomDisplayLayer *)layer)->_loops,NULL,0);
-    else if ([layer isKindOfClass:LoomDisplayShapeLayer.class]) playLoops(display,layer,&((LoomDisplayShapeLayer *)layer)->_loops,NULL,0);
-    if ([layer isKindOfClass:LoomDisplayLayer.class]) detachInline(display, (LoomDisplayLayer *)layer);
+    if ([layer isKindOfClass:LoomDisplayLayer.class]) {
+        LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
+        if ((dl->_dirty & LoomDirtyCapture) && display.protectLayer) {
+            dl.hidden = YES;
+            [dl removeFromSuperlayer];
+            display.protectLayer(dl, NO);
+        }
+        playLoops(display, dl, &dl->_loops, NULL, 0);
+        detachInline(display, dl);
+        if (display.removalDuration > 0 && dl->_poolKind == 3 && dl.contents && dl.superlayer) {
+            CALayer *root = display->_root;
+            CGRect frame = [dl.superlayer convertRect:dl.frame toLayer:root];
+            [root addSublayer:dl];
+            dl.frame = frame;
+            CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            fade.fromValue = @(dl.opacity);
+            fade.toValue = @0;
+            fade.duration = display.removalDuration;
+            [CATransaction begin];
+            [CATransaction setCompletionBlock:^{
+                [dl removeFromSuperlayer];
+                dl->_kept = nil;
+            }];
+            dl.opacity = 0;
+            [dl addAnimation:fade forKey:@"retire"];
+            [CATransaction commit];
+            return;
+        }
+        dl->_kept = nil;
+    } else if ([layer isKindOfClass:LoomDisplayShapeLayer.class]) playLoops(display,layer,&((LoomDisplayShapeLayer *)layer)->_loops,NULL,0);
     if (layer.animationKeys.count || layer.mask.name) { [layer removeFromSuperlayer]; retireObject(layer); return; }
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
         LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
-        dl->_kept = nil;
         uint32_t d = dl->_dirty;
         if (!(d & LoomDirtyUnpoolable)) {
             uint32_t bucket = dl->_poolKind;
@@ -1435,6 +1466,23 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 
 - (void)dealloc {
     if (_handle) loom_bridge_free(_handle);
+    if (_handle && NSThread.isMainThread) {
+        @autoreleasepool {
+            for (CALayer *layer in [(__bridge NSDictionary *)_layers objectEnumerator]) {
+                if (![layer isKindOfClass:LoomDisplayLayer.class]) continue;
+                LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
+                dl->_kept = nil;
+                if (dl->_dirty & LoomDirtySublayers) dl.sublayers = nil;
+            }
+            for (CALayer *root in @[_root, _lowerRoot, _upperRoot]) {
+                CALayer *content = [root valueForKey:@"loomContent"];
+                if (!content) continue;
+                content.sublayers = nil;
+                [content removeFromSuperlayer];
+                [root setValue:nil forKey:@"loomContent"];
+            }
+        }
+    }
     if (_layers) CFRelease(_layers);
     if (_prepared) CFRelease(_prepared);
     if (_preparedSources) CFRelease(_preparedSources);
@@ -1476,8 +1524,8 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 }
 
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal {
-    if (!loom_ca_open || !loom_ca_route) return;
-    if (!_handle) _handle = openPresenter();
+    if (!loom_ca_open_direct || !loom_ca_route) return;
+    if (!_handle) _handle = loom_ca_open_direct().id;
     loom_ca_route(_handle,page,(uint32_t)index,node,ordinal);
 }
 
@@ -1622,17 +1670,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             if (s->kind == wallpaperPattern) {
                 NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-                if (name && display.wallpaperImage && loom_ca_bitmap_info) {
-                    uint64_t page = display->_presentingPage;
-                    uint32_t element = (uint32_t)s->args[2];
-                    display.wallpaperImage(name, ^(CGImageRef image) {
-                        BitmapInfo info = loom_ca_bitmap_info(0,page,element,CGImageGetWidth(image),CGImageGetHeight(image));
-                        if (info.width && info.height) setObj(display->_prepared, identifier, (__bridge id)image);
-                    });
-                }
-                if (getObj(display->_prepared, identifier)) return true;
-                display->_fallbackReason = [NSString stringWithFormat:@"Missing wallpaper image for instance %u",instance];
-                return false;
+                if (!name || !display.wallpaperImage) return false;
+                setObj(display->_prepared, identifier, name);
+                return true;
             }
             BOOL mask = s->kind == 18;
             uint32_t resource = s->kind == displacementGroup ? LoomMacResourceGlass : s->kind == shaderGroup ? LoomMacResourceShader : s->kind;
@@ -1750,6 +1790,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             removeObj(display->_inputs, identifier);
             CALayer *removed = getLayer(display->_layers, identifier);
             removeObj(display->_layers, identifier);
+            if (s->kind == captureGroup && [removed isKindOfClass:LoomDisplayLayer.class]) {
+                ((LoomDisplayLayer *)removed)->_poolKind = 0;
+                ((LoomDisplayLayer *)removed)->_dirty |= LoomDirtyUnpoolable;
+            }
             recycleRemovedLayer(display, removed);
             return true;
         }
@@ -1783,7 +1827,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
     }
     CALayer *layer = getLayer(display->_layers, identifier);
-    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 23 || s->kind == 33 || s->kind == wallpaperPattern || s->kind == heldRow || (s->kind >= 25 && s->kind <= 27);
+    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 23 || s->kind == 33 || s->kind == wallpaperPattern || s->kind == heldRow || s->kind == captureGroup || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? CGPointMake(s->frame[0] + s->inner[0],s->frame[1] + s->inner[1]) : CGPointZero,frame.size};
     if (event == 8) {
         if ([layer isKindOfClass:LoomDisplayLayer.class]) {
@@ -1794,6 +1838,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.position = frame.origin;
             if (group) layer.bounds = bounds;
         }
+        if (s->kind == captureGroup) layer.mask.frame = bounds;
         return true;
     }
     LoomDisplayLayer *dl = nil;
@@ -1856,6 +1901,17 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         }
+        case captureGroup:
+            dl->_dirty |= LoomDirtyUnpoolable | LoomDirtyCapture;
+            if (!layer.mask && display.protectLayer) display.protectLayer(layer, YES);
+            layer.hidden = !layer.mask;
+            layer.mask.frame = bounds;
+            if (s->flags & 1) {
+                roundedMask(display,layer.mask,layer.mask.bounds,s->radii[0]);
+            } else {
+                layer.mask.mask = nil;
+            }
+            break;
         case heldRow:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             break;
@@ -2224,14 +2280,40 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             clipSurface(layer,bounds,s);
             if (!layer.mask) layer.masksToBounds = YES;
-            id image = getObj(display->_prepared, identifier);
+            __block id image = nil;
+            NSString *name = getObj(display->_prepared, identifier);
+            if (!dl || !name || !display.wallpaperImage) return false;
+            @autoreleasepool {
+                dl->_kept = display.wallpaperImage(name, dl->_kept, bounds.size, ^(CGImageRef picture) {
+                    image = (__bridge id)picture;
+                });
+            }
             NSString *filter = s->args[1] ? @"softLightBlendMode" : nil;
-            NSUInteger count = length / (4 * sizeof(double));
+            BOOL dynamic = (s->flags & 128) != 0;
+            PatternFit fit = {0};
+            NSUInteger count = 0;
+            if (image) {
+                CGImageRef picture = (__bridge CGImageRef)image;
+                size_t width = CGImageGetWidth(picture), height = CGImageGetHeight(picture);
+                if (dynamic && loom_ca_pattern_fit) {
+                    fit = loom_ca_pattern_fit(s->args[4], s->args[5], width, height, s->flags);
+                    count = fit.count;
+                } else if (!dynamic && loom_ca_bitmap_info && loom_ca_bitmap_info(0,display->_presentingPage,(uint32_t)s->args[2],width,height).width) {
+                    count = length / (4 * sizeof(double));
+                }
+            }
             NSArray<CALayer *> *kept = wallpaperTiles(layer,YES);
             NSMutableArray<CALayer *> *tiles = [NSMutableArray arrayWithArray:wallpaperTiles(layer,NO)];
             for (NSUInteger i = 0; i < count; i++) {
                 double rect[4];
-                memcpy(rect,bytes + i * sizeof(rect),sizeof(rect));
+                if (dynamic) {
+                    rect[0] = s->args[2] + fit.first[0] + i * fit.first[2];
+                    rect[1] = s->args[3] + fit.first[1];
+                    rect[2] = fit.first[2];
+                    rect[3] = fit.first[3];
+                } else {
+                    memcpy(rect,bytes + i * sizeof(rect),sizeof(rect));
+                }
                 CALayer *tile = i < kept.count ? kept[i] : CALayer.layer;
                 if (i >= kept.count) tile.name = @"tile";
                 tile.frame = CGRectMake(bounds.origin.x + rect[0],bounds.origin.y + rect[1],rect[2],rect[3]);
@@ -2463,13 +2545,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         }
         case 14: {
-            CAShapeLayer *mask = (CAShapeLayer *)layer.mask ?: dequeueShape(display);
-            mask.frame = bounds;
-            CGPathRef path = CGPathCreateWithRoundedRect((CGRect){CGPointZero,bounds.size},s->radii[0],s->radii[0],NULL);
-            mask.path = path;
-            CGPathRelease(path);
+            roundedMask(display,layer,bounds,s->radii[0]);
             if (dl) dl->_dirty |= LoomDirtyMask;
-            layer.mask = mask;
             break;
         }
         case 5:
@@ -2481,6 +2558,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.affineTransform = CGAffineTransformMake(s->args[0],s->args[1],s->args[2],s->args[3],s->args[4],s->args[5]);
             if (dl) {
                 dl->_dirty |= LoomDirtyTransform;
+                dlSetEdges(dl, s->flags & 4 ? 0 : kAllEdges);
                 dlSetOpacity(dl, s->flags & 64 ? (float)s->color[3] : 1.0f);
             } else {
                 layer.opacity = s->flags & 64 ? s->color[3] : 1;
@@ -2505,6 +2583,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             id prepared = getObj(display->_prepared, identifier);
             if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
                 LoomMacImagePaint *p = prepared;
+                if (s->kind == LoomMacResourcePicture && s->args[1] > 0 && p->_image && !p->_overlay && layer.contents && layer.contents != (__bridge id)p->_image) {
+                    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"contents"];
+                    fade.duration = s->args[1];
+                    fade.fromValue = layer.contents;
+                    fade.toValue = (__bridge id)p->_image;
+                    [layer addAnimation:fade forKey:@"contents"];
+                    if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+                }
                 CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
                 if (dl) {
                     BOOL pair = p->_overlayScale > 0 && (s->flags & 128) && length == 6 * sizeof(double);
@@ -2531,7 +2617,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         dl.contents = (__bridge id)p->_image;
                         dl->_kept = dl.sublayers.firstObject;
                     } else {
-                        dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
+                        if (p->_paint && s->kind == LoomMacResourcePicture) {
+                            @autoreleasepool { dl->_kept = p->_paint(dl, dl->_kept); }
+                        } else dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
                         if (p->_mount) dl->_inlineMedia = p->_mount(dl, dl->_inlineMedia, s->flags & 3);
                     }
                     if (dl->_kept || dl->_inlineMedia) dl->_dirty |= LoomDirtySublayers;
@@ -2687,9 +2775,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     _fallbackReason = nil;
     if (!_enabled) _fallbackReason = @"Rust UI is switched off";
     else if (!NSThread.isMainThread) _fallbackReason = @"Core Animation requires the main thread";
-    else if (!loom_ca_open || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
+    else if (!loom_ca_open_direct || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
     else {
-        if (!_handle) _handle = openPresenter();
+        if (!_handle) _handle = loom_ca_open_direct().id;
         _presentingPage = page;
         CALayer *content = contentLayer(_root);
         content.bounds = (CGRect){content.bounds.origin,_root.bounds.size};

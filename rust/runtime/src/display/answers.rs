@@ -9,7 +9,7 @@ use crate::layout::tree::{Kind, NIL};
 use crate::model::Value;
 use crate::session::{EvaluatedProperty, Session};
 use crate::values::Result;
-use loom_motion::{PressFade, PressScale, RippleWave};
+use loom_motion::{ripple_radius, PressFade, PressScale, RippleWave};
 
 const PLAIN_PRESS_OPACITY: f64 = 0.6;
 
@@ -82,6 +82,23 @@ pub(super) struct Look {
     pub wake: Option<f64>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum AnswerTargets {
+    None,
+    One(u32),
+    Many,
+}
+
+impl AnswerTargets {
+    pub(super) fn includes(self, element: u32) -> bool {
+        match self {
+            Self::None => false,
+            Self::One(target) => target == element,
+            Self::Many => true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Answers {
     now: f64,
@@ -117,6 +134,14 @@ impl Answers {
         !self.fades.is_empty() || !self.scales.is_empty() || !self.ripples.is_empty() || !self.pulls.is_empty()
     }
 
+    pub(super) fn targets(&self) -> AnswerTargets {
+        let mut elements = self.fades.iter().map(|fade| fade.0)
+            .chain(self.scales.iter().map(|scale| scale.element))
+            .chain(self.ripples.iter().map(|ripple| ripple.element));
+        let Some(first) = elements.next() else { return AnswerTargets::None };
+        if elements.any(|element| element != first) { AnswerTargets::Many } else { AnswerTargets::One(first) }
+    }
+
     pub fn forget(&mut self, e: u32) {
         if self.is_empty() {
             return;
@@ -150,9 +175,11 @@ impl Answers {
         {
             return;
         }
-        let dx = center[0].abs().max((size[0] - center[0]).abs());
-        let dy = center[1].abs().max((size[1] - center[1]).abs());
-        let reach = dx.hypot(dy).max(1.0);
+        let reach = ripple_radius(
+            loom_motion::Point { x: center[0], y: center[1] },
+            loom_motion::Rect::new(0.0, 0.0, size[0], size[1]),
+        )
+        .max(1.0);
         self.ripples.push(Ripple {
             element,
             center,
@@ -225,9 +252,6 @@ impl Answers {
     }
 
     pub(super) fn look(&self, e: u32) -> Option<Look> {
-        if !self.moves() {
-            return None;
-        }
         let time = self.now;
         let fade = self.fades.iter().find(|fade| fade.0 == e).map(|fade| fade.1);
         let scale = self.scales.iter().find(|scale| scale.element == e);
@@ -269,6 +293,10 @@ fn is_busy(session: &Session<'_>, instance: u32) -> Result<bool> {
 }
 
 impl PageLayout {
+    pub fn press_scale(&self, element: u32) -> Option<(PressScale, f64)> {
+        self.answers.scales.iter().find(|s| s.element == element).map(|s| (s.change, s.start))
+    }
+
     fn ancestor_pressed(&self, session: &Session<'_>, e: u32) -> Result<Option<u32>> {
         for &child in self.layout.tree.children(e) {
             let at = self.instance_of(child);

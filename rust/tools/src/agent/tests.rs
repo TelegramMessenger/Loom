@@ -97,6 +97,22 @@ fn portable_tools_publish_requirements() {
             .field("required"),
         &list(["source"].into_iter())
     );
+    assert_eq!(
+        get("loom_previews").field("input_schema").field("required"),
+        &list(["variants"].into_iter())
+    );
+}
+
+#[test]
+fn previews_are_routed_to_the_desktop_renderer() {
+    let repo = Repo::new("previews-route");
+    let result = repo.tool(
+        "previews",
+        r#"{"screen":"shop.home","variants":[{"label":"Day","theme":"light"}]}"#,
+    );
+    let error = result.string("error").unwrap();
+    assert!(error.contains("desktop-tools"), "{error}");
+    assert!(!error.contains("unavailable on this host"), "{error}");
 }
 
 #[test]
@@ -286,6 +302,44 @@ fn check_prefers_edits_then_even_an_empty_source_over_the_screen() {
 }
 
 #[test]
+fn check_uses_user_components_in_edits_and_repair_passes() {
+    let repo = Repo::new("check-components");
+    let path = repo.0.join("overrides/components.loom");
+    let library = "component Offer(label) { PriceTag(label: label) }";
+    fs::write(&path, library).unwrap();
+    let result = repo.tool(
+        "check",
+        r#"{"id":"shop.home","edits":[{"old":"PriceTag","new":"Offer"}]}"#,
+    );
+    assert_eq!(result.field("state"), &list(["count"].into_iter()));
+    let source = r#"Offer(label: "Tea").keyframes(opacity: [1, 0], duration: 0.2)"#;
+    let fixed = repo.tool(
+        "check",
+        &format!(r#"{{"source":{},"fix":true}}"#, docs::quote(source)),
+    );
+    assert_eq!(fixed.integer("nodes"), Some(1));
+    assert_eq!(fixed.field("repaired").as_list().unwrap().len(), 1);
+    assert_eq!(fixed.field("findings"), &Value::list(vec![]));
+    assert_eq!(fs::read_to_string(path).unwrap(), library);
+}
+
+#[test]
+fn check_keeps_the_bundled_contract_independent_of_user_components() {
+    let repo = Repo::new("check-base");
+    let path = repo.0.join("overrides/components.loom");
+    fs::write(&path, "component PriceTag() { Text(\"Sale\") }").unwrap();
+    let result = repo.tool("check", r#"{"id":"shop.home","source":"PriceTag()"}"#);
+    assert_eq!(result.string("contract"), Some("missing state: count"));
+    fs::write(path, "component Broken() {").unwrap();
+    let broken = repo.tool("check", r#"{"source":"Text(1)"}"#);
+    let issue = &broken.field("errors").as_list().unwrap()[0];
+    assert!(issue.string("message").unwrap().contains("never closed"));
+    let both = repo.tool("check", r#"{"source":"Price("}"#);
+    let issue = &both.field("errors").as_list().unwrap()[0];
+    assert_eq!(issue.string("message"), Some("expected an expression"));
+}
+
+#[test]
 fn check_fix_returns_the_repaired_override_without_installing_it() {
     let repo = Repo::new("check-fix");
     let path = repo.0.join("overrides/shop.home.loom");
@@ -325,6 +379,67 @@ fn check_fix_reports_only_repairs_to_the_proposal_even_on_errors() {
         assert_eq!(report.field("repaired"), &Value::list(vec![]));
         assert_eq!(report.contains("errors"), source == "MissingView()");
     }
+}
+
+#[test]
+fn graph_follows_user_components_into_the_profile() {
+    let repo = Repo::new("graph-components");
+    let path = repo.0.join("overrides/components.loom");
+    let library = "component Offer(label) { PriceTag(label: label) }\n";
+    fs::write(&path, library).unwrap();
+    fs::write(
+        repo.0.join("overrides/shop.empty.loom"),
+        "Offer(label: \"Tea\")",
+    )
+    .unwrap();
+    let graph = |args: &str| repo.tool("graph", args);
+    let screen = graph(r#"{"query":"shop.empty"}"#);
+    assert_eq!(
+        screen.field("components"),
+        &list(["Offer", "PriceTag"].into_iter())
+    );
+    let hits = graph(r#"{"query":"Offer"}"#);
+    assert_eq!(hits.integer("scanned"), Some(2));
+    assert!(!hits.contains("errors"));
+    let users = hits.field("users").as_list().unwrap();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].string("screen"), Some("shop.empty"));
+    assert_eq!(users[0].field("edges"), &list(["components"].into_iter()));
+    assert_eq!(fs::read_to_string(path).unwrap(), library);
+}
+
+#[test]
+fn graph_follows_the_user_definition_when_it_replaces_a_profile_component() {
+    let repo = Repo::new("graph-shadow");
+    fs::write(
+        repo.0.join("overrides/components.loom"),
+        "component Badge(label) { Text(label) }\ncomponent PriceTag(label) { Badge(label: label) }",
+    )
+    .unwrap();
+    let result = repo.tool("graph", r#"{"query":"shop.home"}"#);
+    assert_eq!(
+        result.field("components"),
+        &list(["Badge", "PriceTag"].into_iter())
+    );
+}
+
+#[test]
+fn graph_reports_broken_user_components_for_the_requested_page() {
+    let repo = Repo::new("graph-broken");
+    fs::write(
+        repo.0.join("overrides/components.loom"),
+        "component Broken() {",
+    )
+    .unwrap();
+    let graph = |args: &str| repo.tool("graph", args);
+    assert!(graph(r#"{"query":"shop.home"}"#).contains("error"));
+    let page = graph(r#"{"query":"Broken","offset":1}"#);
+    assert_eq!(page.integer("scanned"), Some(1));
+    assert_eq!(page.integer("errors"), Some(1));
+    assert_eq!(page.field("unavailable"), &list(["shop.home"].into_iter()));
+    let empty = graph(r#"{"query":"Broken","offset":2}"#);
+    assert_eq!(empty.integer("scanned"), Some(0));
+    assert!(!empty.contains("errors"));
 }
 
 #[test]

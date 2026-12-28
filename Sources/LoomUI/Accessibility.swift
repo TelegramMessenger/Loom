@@ -24,6 +24,7 @@ extension LoomView: LoomAccessibilityHost {
     func offersTextActions(_ e: Element) -> Bool { textBox(e)?.actions.isEmpty == false && LoomTextActionRules.handler(of: e) != nil }
 
     func styledText(_ e: Element) -> LoomAccessibilityText? {
+        if rustDeferredLayout, LoomHostText.id(e.style.spans) != nil { e.textLayout = textBox(e) }
         if let box = e.textLayout as? TextBox, box.key.host != nil { return (box.string, box.links) }
         guard TextSystem.hasMarkup(e) else { return nil }
         let markup = TextSystem.markup(e)
@@ -36,11 +37,6 @@ extension LoomView: LoomAccessibilityHost {
         guard rustPage?.isLive != true else { return nil }
         switch e.renderObject {
         case let layer as StepSliderLayer: return .step(layer.current)
-        #if !LOOM_NO_SWIFT_ENGINE
-        case let layer as ChartLayer: return .chart(layer.effectiveType, seriesCount: layer.data.series.count)
-        case let layer as ChartPreviewLayer: return .chartPreview(layer.range, zoomed: layer.isPieZoomed)
-        case let layer as ChartLegendLayer: return .chartLegend(layer.series, visible: layer.visibleMask)
-        #endif
         default: return nil
         }
     }
@@ -108,10 +104,6 @@ extension LoomView {
     }
 
     func performChartStep(_ step: ChartAccessibility.Step, on e: Element) -> Bool {
-        #if !LOOM_NO_SWIFT_ENGINE
-        if case let .series(index) = step, let ids = (e.renderObject as? ChartLegendLayer)?.toggle(index: index) { applyChartVisible(e, ids); return true }
-        if let next = (e.renderObject as? ChartPreviewLayer)?.take(step) { applyChartRange(e, next); return true }
-        #endif
         return false
     }
 }

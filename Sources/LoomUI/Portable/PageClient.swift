@@ -18,13 +18,13 @@ public extension LoomView {
     func measurePage(in size: CGSize) -> CGSize {
         #if os(macOS) && !LOOM_PORTABLE
         if let measured = rustPage?.naturalSize(maxWidth: size.width, maxHeight: size.height) { return measured }
-        if rustOnly && bounds.isEmpty { return layoutEngine.measureOffscreen(runtime, size) }
+        if bounds.isEmpty { return layoutEngine.measureOffscreen(runtime, size) }
         #endif
         return layoutEngine.measurePage(runtime, size)
     }
     func layoutPage(in size: CGSize) -> CGSize {
-        #if !LOOM_NO_SWIFT_ENGINE
-        layoutEngine.layout(runtime.root, in: size)
+        #if LOOM_PORTABLE
+        _ = layoutEngine.placePage(runtime, in: size)
         #else
         syncRustPage(.update)
         _ = rustPage?.adoptOpeningFrames()

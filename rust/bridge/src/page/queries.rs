@@ -1,5 +1,5 @@
 use super::{PageHandle, find, frame::Writer, host, input::integer, number, row_ways};
-use loom_runtime::{controls::Point, layout::{drafts::{Draft, DraftField}, tree::Kind}, session::Input};
+use loom_runtime::{controls::Point, display::FoundMark, layout::{drafts::{Draft, DraftField}, tree::Kind}, model::Frame, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
     Kind::from_code(kind).is_some_and(Kind::is_input)
@@ -18,17 +18,19 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let mut w = Writer(Vec::new());
     match *request {
         [Input::Text("revision")] => w.u64(page.snapshot().ok()?.revision)?,
+        [Input::Text("needsWallpaper")] => w.byte(page.snapshot().ok()?.layout.needs_theme_wallpaper().into())?,
+        [Input::Text("wallpaperPhase"), Input::Text(id)] => {
+            let at = page.named_instance(id)?;
+            let layout = page.snapshot().ok()?.layout;
+            w.u64(layout.wallpaper_phase(layout.element(at as usize)?)? as u64)?;
+        }
         [Input::Text("loadMore")] => {
             for id in page.host_load_more().ok()? {
                 w.string(&id)?;
             }
         }
         [Input::Text("native"), Input::List(kinds), ..] => {
-            let mut wanted = [false; 256];
-            for &kind in kinds {
-                let Input::Int(k) = kind else { return None };
-                *wanted.get_mut(usize::try_from(k).ok()?)? = true;
-            }
+            let wanted = super::media_slots::requested(kinds)?;
             let snapshot = page.snapshot().ok()?;
             let protected = match &request[2..] {
                 [] => &[][..],
@@ -48,7 +50,8 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             }
             w.byte(if field { 2 } else { state })?;
         }
-        [Input::Text("mediaSlots")] => super::media_slots::write(page, &mut w)?,
+        [Input::Text("mediaSlots")] => super::media_slots::write(page, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
+        [Input::Text("mediaSlots"), Input::List(kinds)] => super::media_slots::write(page, kinds, &mut w)?,
         [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, Input::Int(owner), distance] => {
             let viewport = loom_motion::Rect::new(number(x)?, number(y)?, number(width)?, number(height)?);
             let slide = super::Slide { instance: u32::try_from(owner).ok()?, distance: number(distance)? };
@@ -212,6 +215,7 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let source = layout.texture_source(reader, name)?;
             w.byte(u8::from(source != element(name)? || !layout.layout.tree.is_live(source)))?;
         }
+        [Input::Text("reordering")] => w.byte(u8::from(page.is_reordering()))?,
         [Input::Text("surface"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let snapshot = page.snapshot().ok()?;
@@ -244,6 +248,10 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 pending.extend_from_slice(tree.children(element));
             }
         }
+        [Input::Text("keepSpokenRow"), Input::Text(name)] => {
+            page.keep_spoken_row(name);
+            w.byte(1)?;
+        }
         [Input::Text("revealLists")] => {
             let session = page.snapshot().ok()?.session;
             for row in session.instances() {
@@ -252,6 +260,23 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     w.u64(session.row_facts_revision(row.identity).ok()?)?;
                 }
             }
+        }
+        [Input::Text(kind @ ("audioEmitter" | "bodyDisplacement")), Input::Text(id)] => {
+            let at = page.named_instance(id)?;
+            let snapshot = page.snapshot().ok()?;
+            let item = snapshot.session.instances().get(at as usize)?;
+            if kind == "audioEmitter" {
+                w.string(live.audio.emitter_key(item.identity.0)?)?;
+            } else {
+                w.floats(&snapshot.display.drawing()?.body_displacement(item.identity)?)?;
+            }
+        }
+        [Input::Text("pressScale"), Input::Int(node), Input::Int(name)] => {
+            let at = resolve(page, node, name)?;
+            let layout = page.snapshot().ok()?.layout;
+            let (scale, start) = layout.press_scale(layout.element(at as usize)?)?;
+            w.floats(&[scale.from, scale.to, start, loom_motion::PRESS_DURATION])?;
+            w.floats(&loom_motion::PressScale::SPRING)?;
         }
         [Input::Text("revealMotions")] => {
             let motions = page.snapshot().ok()?.layout.reveal_flights().collect::<Vec<_>>();
@@ -288,6 +313,8 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             w.u32(item.node.0)?;
             w.u32(crate::mac_display::name(items, at))?;
         }
+        [Input::Text("flightKnown"), Input::Text(name)] => super::flights::known(&page.snapshot().ok()?, name, &mut w)?,
+        [Input::Text("flightRoute"), Input::Int(id)] => super::flights::route(&page.snapshot().ok()?, id as u64, &mut w)?,
         [Input::Text("pinEntries")] => {
             let session = page.snapshot().ok()?.session;
             let pins = session.instances().iter().enumerate().filter_map(|(at, instance)| {
@@ -402,6 +429,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 })?;
             }
         }
+        [Input::Text("found"), Input::List(marks)] => {
+            let marks = marks.iter().map(|&mark| found_mark(mark)).collect::<Option<Vec<_>>>()?;
+            let ways = marks.iter().map(|mark| mark.0).collect::<Vec<_>>();
+            let rows = row_ways::rows(page, &ways)?;
+            let marks = rows.into_iter().zip(marks).filter_map(|(row, (_, color, frames))| {
+                Some(FoundMark { instance: instance(page, row?.0 as i64)?, frames, color })
+            }).collect::<Vec<_>>();
+            page.mark_found(&marks);
+            w.byte(1)?;
+        }
         [Input::Text("captureMoves"), slot, field, Input::List(keys)] => {
             live.moves.capture(page, slot, field, keys, &mut w)?;
         }
@@ -501,6 +538,18 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     write_hit(page, hit, &mut w, true)?;
                 }
             }
+        }
+        [Input::Text("requestSegment"), Input::Int(id), index] => {
+            page.request_segment(instance(page, id)?, integer(index)?)?;
+        }
+        [Input::Text("segmentInteraction"), Input::Text(id)] => {
+            let at = page.named_instance(id)? as usize;
+            let snapshot = page.snapshot().ok()?;
+            let name = snapshot.session.instances().get(at)?.identity;
+            let strip = snapshot.display.drawing()?.strip_state(name)?;
+            w.byte(strip.tracking().into())?;
+            w.byte(strip.lifted.into())?;
+            w.floats(&[strip.scroll_offset, strip.layout.maximum])?;
         }
         [Input::Text("segmentSelection"), Input::Text(id)] => {
             let at = page.named_instance(id)? as usize;
@@ -782,6 +831,11 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.byte(u8::from(across))?;
                 w.floats(&[target])?;
             }
+        }
+        [Input::Text("rowIndex"), node, key, hint] => {
+            let node = integer(node)?;
+            let hint = super::optional_integer(hint)?;
+            w.u32(page.with_session(|s| s.lazy_index(node, key, hint)).ok()??)?;
         }
         [Input::Text("findScope"), Input::Int(node)] => {
             let snapshot = page.snapshot().ok()?;
@@ -1093,6 +1147,7 @@ fn inspect(page: &mut loom_runtime::page::Page<'_>, root: Option<u32>, skip: usi
         w.u32(0)?;
         w.u32(depth)?;
         w.string(&path)?;
+        w.put(&item.identity.0.to_le_bytes())?;
         w.u32(item.node.0)?;
         w.byte(direction | (u8::from(proposal.is_some()) << 2))?;
         w.floats(&[f.x, f.y, f.width, f.height])?;
@@ -1191,6 +1246,13 @@ fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_r
 
 pub(super) fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Option<u32> {
     page.snapshot().ok()?.session.instances().iter().position(|item| item.identity.0 == identity as u64).map(|at| at as u32)
+}
+
+fn found_mark(mark: Input<'_>) -> Option<(Input<'_>, [f64; 4], Vec<Frame>)> {
+    let Input::List(&[way, Input::List(color), Input::List(sides)]) = mark else { return None };
+    let numbers = |list: &[Input<'_>]| list.iter().map(|&side| number(side).filter(|side| side.is_finite())).collect::<Option<Vec<_>>>();
+    let frames = numbers(sides)?.as_chunks().0.iter().map(|&[x, y, width, height]| Frame { x, y, width, height }).collect();
+    Some((way, numbers(color)?.try_into().ok()?, frames))
 }
 
 fn hit_poses(page: &loom_runtime::page::Page<'_>, rest: &[Input<'_>]) -> Option<Vec<(u32, [f64; 9])>> {
@@ -1427,6 +1489,32 @@ VStack {
         assert_eq!(&last[..4], &[0; 4]);
         assert!(has(&last, "second") && !has(&last, "first") && !has(&last, "absent"));
         assert!(has(&inspect(0, 32, true), "absent"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_spoken_row_survives_layout_without_retaining_its_neighbors() {
+        let items = (0..80).map(|i| format!("row-{i}")).collect::<Vec<_>>();
+        let source = r#"ScrollView {
+    List(spacing: 0) {
+        for item in items key item { Rect().frame(height: 40).fillWidth().id(item) }
+    }
+}.frame(width: 180, height: 100)"#;
+        let id = test_page(&format!("state items = {items:?}\n{source}"));
+        let built = |name| query(id, &[Input::Text("lentRow"), Input::Text(name)]).is_some();
+        assert!(!built("row-70"));
+        assert!(query(id, &[Input::Text("keepSpokenRow"), Input::Text("row-70")]).is_some());
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [true, false] {
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let surface = super::super::Surface { dark, ..live.surface };
+                super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
+            }
+            assert!(built("row-0") && built("row-70"));
+            assert!(!built("row-69") && !built("row-71"));
+        }
         assert!(crate::free(id));
     }
 
@@ -2011,6 +2099,35 @@ fn search_row(w: &mut Writer, session: &super::Session<'_>, layout: &loom_runtim
 }
 
 #[test]
+fn mixed_row_keys_resolve_without_moving_the_list_window() {
+    let id = super::motion_tests::test_page(r#"
+        ScrollView {
+            List {
+                for row in ["service-123", "service-124"] + range(200) key row {
+                    Rect().frame(height: 40)
+                }
+            }
+        }.frame(width: 300, height: 120)
+    "#);
+    let window = || super::with_page_snapshot(id, |s| {
+        let list = s.session.instances().iter().find(|i| s.session.lazy_rows(i.identity).is_some()).unwrap();
+        (Input::Int(list.node.0.into()), s.session.lazy_rows(list.identity).unwrap().1)
+    }).unwrap();
+    let (node, before) = window();
+    assert!(!before.contains(&179));
+    let index = |key, hint| {
+        let bytes = query(id, &[Input::Text("rowIndex"), node, key, hint])?;
+        Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+    };
+    assert_eq!(index(Input::Text("service-124"), Input::Null), Some(1));
+    assert_eq!(index(Input::Int(0), Input::Null), Some(2));
+    assert_eq!(index(Input::Int(177), Input::Int(177)), Some(179));
+    assert_eq!(index(Input::Text("177"), Input::Int(179)), None);
+    assert_eq!(window().1, before);
+    assert!(crate::free(id));
+}
+
+#[test]
 fn find_reads_one_unmounted_row_without_changing_the_live_window() {
     let document = super::motion_tests::test_document(r#"ScrollView { List { for i in range(200) key i { Text("term \(i)").frame(height: 40) } } }.frame(width: 300, height: 120)"#);
     let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -2139,6 +2256,8 @@ VStack(spacing: 0) {
     let choice = query(id, &[Input::Text("segmentSelection"), Input::Text("s")]).unwrap();
     assert_eq!(&choice[..5], &[1, 0, 0, 0, 0]);
     assert_eq!(choice.len(), 37);
+    let interaction = query(id, &[Input::Text("segmentInteraction"), Input::Text("s")]).unwrap();
+    assert_eq!(interaction, [0; 18]);
     let slots = query(id, &[Input::Text("segmentSlots"), Input::Text("s")]).unwrap();
     let f64_at = |b: &[u8], i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
     let (fx, fy) = (f64_at(&slots, 0), f64_at(&slots, 8));
@@ -2291,6 +2410,29 @@ fn reveal_flash_covers_a_rows_separator_and_stays_inside_its_rounded_card() {
         let read = |at| f64::from_le_bytes(flash[at..at + 8].try_into().unwrap());
         assert_eq!(&flash[32..40], &card[8..16]);
         assert_eq!([read(0) - read(40), read(8) - read(48), read(16), read(24)], [0., y, 120., 41.]);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn theme_wallpaper_is_only_needed_while_a_live_paper_reads_it() {
+    use super::{Output, motion_tests};
+    let id = motion_tests::test_page(r##"
+        state show = true
+        VStack {
+            Rect().gradient(type: "wallpaper", colors: ["#ff0000"]).frame(width: 10, height: 10).id("explicit")
+            if show { Rect().gradient(type: "wallpaper", phase: 5).frame(width: 10, height: 10).id("host") }
+        }
+    "##);
+    let needed = || query(id, &[Input::Text("needsWallpaper")]).unwrap();
+    assert_eq!(needed(), [1]);
+    let phase = |key| query(id, &[Input::Text("wallpaperPhase"), Input::Text(key)]);
+    assert_eq!(phase("host").unwrap(), 5i64.to_le_bytes());
+    assert_eq!(phase("explicit").unwrap(), 0i64.to_le_bytes());
+    for show in [false, true] {
+        assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
+        assert_eq!(needed(), [u8::from(show)]);
+        assert_eq!(phase("host").is_some(), show);
     }
     assert!(crate::free(id));
 }
