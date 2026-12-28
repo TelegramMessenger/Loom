@@ -67,29 +67,34 @@ pub fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
     let mut end = 0;
     let mut inside = false;
     while let Some(part) = parts.next() {
-        let n = if utf16 {
-            part.text.encode_utf16().count()
-        } else {
-            part.text.len()
-        };
-        let special = part
-            .text
-            .chars()
-            .next()
-            .is_some_and(|c| c == '\u{fffd}' || c.len_utf16() == 2 || c.is_alphanumeric());
-        if !special && !part.is_word(previous, parts.peek().copied()) {
-            if inside {
-                return Some(start..end);
+        let cluster = end;
+        for c in part.text.chars() {
+            let next = if utf16 {
+                end + c.len_utf16()
+            } else {
+                cluster + part.text.len()
+            };
+            let special = c == '\u{fffd}'
+                || c.len_utf16() == 2
+                || c.is_alphanumeric()
+                || !c.is_ascii() && loom_text_tools::kind(c) == loom_text_tools::Kind::Word;
+            if special || end == cluster && part.is_word(previous, parts.peek().copied()) {
+                if !utf16 && start == end {
+                    start = cluster;
+                }
+                inside |= at < next;
+            } else {
+                if inside {
+                    return Some(start..end);
+                }
+                if at < next {
+                    return Some(end..next);
+                }
+                start = next;
             }
-            if at < end + n {
-                return Some(if utf16 { at..at + 1 } else { end..end + n });
-            }
-            start = end + n;
-        } else if at < end + n {
-            inside = true;
+            end = next;
         }
         previous = Some(part);
-        end += n;
     }
     if inside {
         Some(start..end)
@@ -172,7 +177,10 @@ mod tests {
             assert_eq!(selected(0), left);
             assert_eq!(selected(text.len() - 1), right);
             assert_eq!(word(text, 0, true), Some(units_left));
-            assert_eq!(word(text, text.encode_utf16().count() - 1, true), Some(units_right));
+            assert_eq!(
+                word(text, text.encode_utf16().count() - 1, true),
+                Some(units_right)
+            );
         }
     }
 
