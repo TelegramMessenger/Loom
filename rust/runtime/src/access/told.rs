@@ -317,11 +317,11 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
                 if !links.is_empty() {
                     return Ok(false);
                 }
-                if !matches!(role, ToldRole::Button | ToldRole::Slider)
-                    && trim(&text).is_empty()
-                    && Role::named(&self.session.values().text(self.value(instance, key::ROLE)?)?).is_none()
-                {
-                    return Ok(true);
+                if !matches!(role, ToldRole::Button | ToldRole::Slider) && trim(&text).is_empty() {
+                    let name = self.session.values().text(self.value(instance, key::ROLE)?)?;
+                    if Role::named(&name).is_none() {
+                        return Ok(true);
+                    }
                 }
             }
         }
