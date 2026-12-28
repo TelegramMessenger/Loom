@@ -739,6 +739,33 @@ mod tests {
     }
 
     #[test]
+    fn tab_from_a_control_selects_the_first_field_before_typing() {
+        use Input::{Bool, Int, List};
+        let id = open(r#"
+            state name = "Ada"
+            VStack { KeyEntry(text: "123", selection: [0, 0]).frame(height: 30).onChange {} TextField("Name", text: $name) }
+        "#);
+        type_field(id, Typed::Focus(Some(0), None));
+        {
+            let surface = [200, 100, 0, 1, 1, 4, 1, 1].map(Int);
+            let mut packet = b"LPI1".to_vec();
+            packet.extend(written(&[
+                List(&surface), List(&[]), List(&[Int(0); 3]),
+                List(&[List(&[Int(5), Bool(true)]), List(&[Int(19)])]),
+            ]));
+            let answer = dispatch(id, Some(&packet));
+            assert_eq!(answer.state, crate::DONE);
+            assert!(crate::free(answer.id));
+            type_field(id, Typed::Unmark);
+        }
+        type_field(id, Typed::Text("B"));
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), "B");
+        }).unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn hosted_field_limits_paste_at_a_character_boundary() {
         let id = open(r#"state name = ""
             TextField("Name", text: $name).limit(2)"#);
