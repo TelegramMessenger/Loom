@@ -34,6 +34,7 @@ final class TokenList {
     var leaving: [Token] = []
     var failed: Set<Int> = []
     var markers: Value?
+    var isSent = false
 
     func follow(_ old: TokenList, at time: Double, reduced: Bool) {
         var previous = Dictionary(uniqueKeysWithValues: old.tokens.map { ($0.part, $0.frame.origin) })
@@ -197,16 +198,14 @@ extension Painter {
             if let old, old.link === list.link { list.follow(old, at: time, reduced: reducesMotion) }
             look.fieldContent = list
         }
-        let changed = list.markers != s.markers
-        if changed {
+        if list.markers != s.markers {
             let failed = Set((s.markers.asList ?? []).compactMap(\.asInt))
             if !reducesMotion, !failed.isEmpty {
                 for token in list.tokens where failed.contains(token.id) && old?.failed.contains(token.id) != true {
                     shakes.begin(e, cell: Int(token.part), at: time)
                 }
             }
-            list.markers = s.markers
-            list.failed = failed
+            (list.markers, list.failed, list.isSent) = (s.markers, failed, false)
         }
         if !list.moving.isEmpty {
             for (part, motion) in list.moving where !motion.moves(at: time) { list.moving[part] = nil }
@@ -220,7 +219,7 @@ extension Painter {
         c.clipping(bounds, Radii()) { clipped in
             #if (os(Linux) || os(Windows)) && !LOOM_ANDROID_DEMO
             if let drawing = list.drawing, let zoom = clipped.t.zoom, clipped.blend == nil, !clipped.isExact, !clipped.isBetween, clipped.clips.count <= 16 {
-                if changed {
+                if !list.isSent {
                     let chips = list.tokens.map { token in
                         let label = token.label, lead = label.lead(0, width: label.size.width, align: .start)
                         return LoomChip(id: Int64(token.id), part: token.part, block: label.id, x: token.frame.minX, y: token.frame.minY, width: token.frame.width,
@@ -228,6 +227,7 @@ extension Painter {
                                         clear: token.clear.minX - token.frame.minX, failed: failed.contains(token.id))
                     }
                     loom_tokens_set(drawing, chips, chips.count, list.width, time, reducesMotion)
+                    list.isSent = true
                 }
                 if case let .image(name, _) = clear, list.image.id == 0 {
                     list.image = images.pageImage(name, mode: "fit", size: CGSize(width: 13, height: 13), scale: scale, current: text, painter: self)
