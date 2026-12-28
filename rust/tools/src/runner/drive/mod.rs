@@ -542,6 +542,10 @@ fn target(screen: &Screen<'_>, rows: &[Row], request: &Value, key: &str) -> Resu
         .iter()
         .find(|r| r.fields.string("path") == Some(path))
         .ok_or_else(|| format!("stale element {path}"))?;
+    let id = string(screen, row.index, PropKey::Id);
+    if let Some(reason) = screen.hidden_reason(row.index, &id, false) {
+        return Err(reason);
+    }
     if !row.fields.field("visible").is_truthy() {
         return Err("it is hidden".into());
     }
@@ -662,7 +666,19 @@ pub fn serve(
         let mut previous = state(screen)?;
         let mut calls = screen.calls.len();
         let mut events = screen.events.len();
+        let mut count: usize = 0;
         loop {
+            screen.advance(0.)?;
+            let mut frames = Vec::with_capacity(count);
+            for _ in 0..count {
+                screen.advance(1000. / 60.)?;
+                let content = record::snapshot_content(screen)?;
+                frames.push(object([
+                    ("visible", Value::Record(Record::empty())),
+                    ("content", Value::Int(content)),
+                ]));
+            }
+            count = 0;
             let rows = rows(screen)?;
             let current = state(screen)?;
             let changed = Value::list(
@@ -683,7 +699,7 @@ pub fn serve(
                 ("missing", missing.clone()),
                 ("calls", names(&screen.calls[calls..])),
                 ("events", names(&screen.events[events..])),
-                ("frames", Value::list(vec![])),
+                ("frames", Value::list(frames)),
                 ("sample", Value::Record(Record::empty())),
                 (
                     "findings",
@@ -704,6 +720,13 @@ pub fn serve(
             previous = current;
             calls = screen.calls.len();
             events = screen.events.len();
+            if step.string("action") == Some("sample")
+                && let Value::Int(n) = step.field("value")
+                && (1..=120).contains(n)
+            {
+                count = *n as usize;
+                continue;
+            }
             dispatch(screen, &rows, &step)?
         }
     })

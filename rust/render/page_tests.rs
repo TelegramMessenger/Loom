@@ -291,6 +291,55 @@ fn a_page_of_particles_has_the_pixels_of_the_window() {
 }
 
 #[test]
+fn a_page_with_moving_masks_has_the_pixels_of_the_window() {
+    use loom_render::{list::{Command, Layer}, runtime::Grid, scene_drawing::SceneDrawing, software::paint_with_pictures};
+    let hex = concat!(
+        "4c4f4f4d06000d000723333061303330072361303330613005616c7068610462616e640576616c75",
+        "650770656e64696e670723333036306430077368696d6d65720723643033303330087468696e6b69",
+        "6e67076c656164696e6707236666666666660103030405000000000007110003110005010a000350",
+        "0b00031800110003110005020a00031c0b000318000200014f000800049a9999999999b93f033c05",
+        "06020001110005110005070a0003640b0003104f0005082c00030800110003110005090a0003780b",
+        "000310000200030a00033c0b0003104f00050a01040000040200050b01000308030003081100050c",
+        "03020305060000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let size = Size { width: 70., height: 50. };
+    let whole = Frame { width: size.width, height: size.height, ..Frame::default() };
+    for scale in [1f32, 2.] {
+        let surface = |now| PageSurface { viewport: size, now, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+        let mut host = NativeHost::default();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.), &mut host).unwrap();
+        for now in [0.3, 0.9] {
+            page.step(&[], &[], surface(now), &mut host).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let mut native = NativePage::default();
+            let prepared = native.proof_scene(&snapshot).unwrap();
+            let runtime = prepared.frame();
+            let mut capture = Capture::open(70., 50., scale).unwrap();
+            capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+            let window = capture.expose().unwrap();
+            let drawing = SceneDrawing::new(snapshot.display.drawing().unwrap(), whole, runtime.resources, snapshot.display).unwrap();
+            let list = drawing.list();
+            assert_eq!(list.layers.iter().filter(|layer| matches!(layer, Layer::Strips { .. })).count(), 3);
+            assert!(list.commands.iter().filter(|command| matches!(command, Command::Quad(_))).count() > 40);
+            let mut capture = Capture::open(70., 50., scale).unwrap();
+            capture.render(prepared.revision(), Input::Commands(list)).unwrap();
+            let listed = capture.expose().unwrap();
+            let screen = Surface { width: 70., height: 50., scale, effects: true };
+            let image = paint_with_pictures(screen, list, drawing.frame(runtime), None, &DesktopPictures).unwrap();
+            let drawn = image.bgra().as_chunks::<4>().0;
+            for (at, &[blue, green, red, _]) in drawn.iter().enumerate() {
+                for other in [&window, &listed] {
+                    let [r, g, b, _] = other.as_raw().as_chunks::<4>().0[at];
+                    assert!(r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue)) <= 1, "{scale} {now} {at}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_moved_text_has_the_pixels_of_a_text_that_stands_there() {
     use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_with_text};
     let hex = concat!(
@@ -323,6 +372,54 @@ fn a_moved_text_has_the_pixels_of_a_text_that_stands_there() {
             assert!(part(0, 0).eq(part(30, 20)), "{scale}");
         });
     }
+}
+
+#[test]
+fn a_tinted_picture_has_the_pixels_of_the_window_inside_its_clip() {
+    use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_on_background};
+    let hex = concat!(
+        "4c4f4f4d04000d000474696c65072343303430313007737472657463680923323036304430433007",
+        "233130413034300466696c6c07233830323041300723453045304530036669740723463038303230",
+        "0a746f704c656164696e6708696e66696e6974790000000000090400071d000501320005027e0005",
+        "030a0003300b0003282c0003082d000308000400051d000501320005047e0005030a0003300b0003",
+        "28000200050a00031a0b0003122a00022c0003442d00030801010400071d000501320005057e0005",
+        "060a0003300b0003142c0003442d000324000400091d000501320005077e0005030a0003300b0003",
+        "281300030c160004333333333333e33f2c0003082d000344000400071d000501320005087e000509",
+        "0a0003200b0003202c0003442d000348000400071d0005013200050a7e0005030a0003140b000312",
+        "2c0003682d000348000400071d0005013200050a7e0005030a00030a0b00030c2c00036c2d000360",
+        "000200030200050b0d00050c0f00050c07000203040506070800000700",
+    );
+    let bytes = kept_page(hex);
+    let _guard = media::tests::exclusive();
+    let tile: Vec<_> = (0..=255u8).flat_map(|at| [at / 3, 10, 0, 255 - at / 2]).collect();
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    HOST_IMAGES.set(HostImages { shared, ..Default::default() });
+    media::named_pictures::loom_host_page_image_source(Some(host_image));
+    for scale in [1f32, 2.] {
+        with_glyphs(|glyphs| {
+            let surface = PageSurface { viewport: Size { width: 64., height: 60. }, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+            let mut host = DesktopMeasurer::new(scale.into());
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let mut native = NativePage::default();
+            let prepared = native.proof_scene(&snapshot).unwrap();
+            let runtime = prepared.frame();
+            let mut capture = Capture::open(64., 60., scale).unwrap();
+            capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+            let window = capture.expose().unwrap();
+            let bounds = Frame { width: 64., height: 60., ..Frame::default() };
+            let drawing = SceneDrawing::new(snapshot.display.drawing().unwrap(), bounds, runtime.resources, snapshot.display).unwrap();
+            let screen = Surface { width: 64., height: 60., scale, effects: true };
+            let image = paint_on_background(screen, drawing.list(), drawing.frame(runtime), glyphs, &DesktopPictures, Some([0., 0., 0., 1.])).unwrap();
+            let mut drawn = 0;
+            for (&[r, g, b, _], &[blue, green, red, _]) in window.as_raw().as_chunks::<4>().0.iter().zip(image.bgra().as_chunks::<4>().0) {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                assert!(r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue)) <= 1, "{scale} {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 1000, "{drawn}");
+        });
+    }
+    media::named_pictures::loom_host_page_image_source(None);
 }
 
 #[test]
@@ -5009,9 +5106,24 @@ fn a_field_with_several_lines_scrolls_to_its_caret() {
 }
 
 #[test]
+fn words_written_without_spaces_are_cut_as_in_swift() {
+    use super::super::desktop_field::words;
+    for (text, cuts) in [
+        ("中文字符", &[0, 2, 4][..]),
+        ("日本語", &[0, 3]),
+        ("我们明天去北京大学图书馆看书", &[0, 2, 4, 5, 7, 9, 11, 12, 14]),
+        ("新しい写真を送ってください", &[0, 3, 5, 6, 7, 9, 11, 13]),
+        ("ภาษาไทยง่าย", &[0, 4, 7, 11]),
+        ("𠮷中文", &[0, 2, 4]),
+    ] {
+        assert_eq!(words(text), cuts, "{text}");
+    }
+}
+
+#[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
 fn the_mouse_selects_in_a_field_as_in_swift() {
-    use super::super::desktop_field::{clusters, laid_room, laid_rows, laid_spot};
+    use super::super::desktop_field::{clusters, laid_room, laid_rows, laid_spot, words};
     use loom_render::{
         page_text::{input_keys::System, keyboard, typing::{Press, Rows, Segmented, Typed}},
         runtime::Point,
@@ -5049,7 +5161,7 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                     let place = usize::from(name == "two" && numbers[1] > 60.);
                     let press = Press { point: point(0), clicks: 1, extends: numbers[3] == 1. };
                     let focus = Typed::Focus(Some(place), Some(press));
-                    page.type_into(focus, &Segmented(clusters), &Rows::default(), System::Linux, surface, &mut measure).unwrap();
+                    page.type_into(focus, &Segmented { clusters, words }, &Rows::default(), System::Linux, surface, &mut measure).unwrap();
                     page.press_field(room, focused, true, surface.now);
                     let offset = laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
                     told.push(if press.extends { Typed::Reach(offset) } else { Typed::Caret { offset, clicks: 1 } });
@@ -5058,7 +5170,7 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
             }
             for input in told {
                 let rows = laid_rows(page.snapshot().unwrap().layout);
-                page.type_into(input, &Segmented(clusters), &rows, System::Linux, surface, &mut measure).unwrap();
+                page.type_into(input, &Segmented { clusters, words }, &rows, System::Linux, surface, &mut measure).unwrap();
             }
             page.step(&[], &[], surface, &mut measure).unwrap();
             page.ensure_field_labels().unwrap();

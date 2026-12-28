@@ -16,7 +16,7 @@ use loom_render::{
     runtime::{Align, Bindings, DisplayLayer, Op, PageLayout, Point, Rgba, Size, SpokenField},
     search_icon::IconMark,
 };
-use icu_segmenter::GraphemeClusterSegmenter;
+use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter};
 use loom_bridge::{GlyphEdges, InstanceId, Letter, Row as TypedRow, Rows, TypingHost};
 use std::{
     cell::{Cell, RefCell},
@@ -41,6 +41,20 @@ thread_local! {
 
 pub(in crate::desktop) fn clusters(text: &str) -> Vec<usize> {
     GraphemeClusterSegmenter::new().segment_str(text).skip(1).collect()
+}
+
+pub(in crate::desktop) fn words(text: &str) -> Vec<usize> {
+    let mut units = 0;
+    let mut letters = text.char_indices().peekable();
+    WordSegmenter::new_dictionary(Default::default())
+        .segment_str(text)
+        .map(|cut| {
+            while let Some((_, letter)) = letters.next_if(|&(at, _)| at < cut) {
+                units += letter.len_utf16();
+            }
+            units
+        })
+        .collect()
 }
 
 impl Laid {
@@ -103,10 +117,16 @@ pub(in crate::desktop) fn laid_spot(layout: &PageLayout, point: Point, word: boo
         let nearest = (0..laid.rows.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
         let (row, letters) = laid.row(nearest, shown, prefix);
         let is_over = |letter: &&Letter| (letter.leading.min(letter.trailing)..letter.leading.max(letter.trailing)).contains(&point.x);
-        if word && (row.y..row.y + row.height).contains(&point.y) && let Some(letter) = letters.iter().find(is_over) {
+        if word && let Some(letter) = letters.iter().find(is_over) {
             return Some(letter.start);
         }
-        Rows { rows: vec![row], area: laid.area }.caret_at(point)
+        let end = row.units.end;
+        let offset = Rows { rows: vec![row], area: laid.area }.caret_at(point)?;
+        let wraps = || nearest + 1 < laid.rows.len() && laid.row(nearest + 1, shown, prefix).0.units.start == end;
+        if word && offset == end && let Some(letter) = letters.last() && wraps() {
+            return Some(letter.start);
+        }
+        Some(offset)
     })
 }
 
@@ -316,6 +336,7 @@ pub(super) fn paint(
     let rows = typed_rows(layout, layer, rows);
     loom_bridge::set_typing_host(TypingHost {
         clusters,
+        words,
         rows: |request| {
             let Some((field, text)) = request.other else { return laid_rows(request.layout) };
             Laid::find(request.layout, field, |laid| Some(laid.all_rows(text, 0))).unwrap_or_default()

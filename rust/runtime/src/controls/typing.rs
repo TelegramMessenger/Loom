@@ -18,13 +18,20 @@ use super::{
 use crate::{identity::InstanceId, model::Frame};
 use std::{borrow::Cow, ops::Range};
 
-pub struct Segmented(pub fn(&str) -> Vec<usize>);
+pub struct Segmented {
+    pub clusters: fn(&str) -> Vec<usize>,
+    pub words: fn(&str) -> Vec<usize>,
+}
 
 impl Characters for Segmented {
+    fn dictionary_breaks(&self, text: &str) -> Cow<'_, [usize]> {
+        Cow::Owned((self.words)(text))
+    }
+
     fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {
         let mut at = 0;
         let mut found = Vec::new();
-        for end in (self.0)(text) {
+        for end in (self.clusters)(text) {
             if end == at {
                 continue;
             }
@@ -237,6 +244,13 @@ pub struct Press {
     pub extends: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Found {
+    Caret,
+    All,
+    EmptyCell,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Typed<'a> {
     Key {
@@ -259,6 +273,7 @@ pub enum Typed<'a> {
     Select([usize; 2]),
     Unmark,
     Focus(Option<usize>, Option<Press>),
+    Find(&'a str, Found),
     Drag(Press),
     Caret { offset: usize, clicks: i64 },
     Reach(usize),
@@ -448,7 +463,7 @@ impl Typing {
             }
         }
         let keeps_view = match input {
-            Typed::Focus(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) => true,
+            Typed::Focus(..) | Typed::Find(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) => true,
             Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
             Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark | Typed::Drop { .. } => false,
         };
@@ -492,7 +507,7 @@ impl Typing {
                 self.editing.reset_selection();
             }
             Typed::Unmark => self.editor.edit.unmark(rules)?,
-            Typed::Focus(..) => {
+            Typed::Focus(..) | Typed::Find(..) => {
                 self.drag.release();
                 self.editor.edit.unmark(rules)?;
             }
@@ -840,7 +855,7 @@ mod tests {
 
     #[test]
     fn arrows_cross_paragraphs_at_the_visual_edge() {
-        let rules = super::Segmented(|s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect());
+        let rules = super::Segmented { clusters: |s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect(), words: |_| vec![] };
         for (text, lines, next, back) in [
             (
                 "abc\nאבג",
@@ -882,7 +897,7 @@ mod tests {
 
     #[test]
     fn shift_right_enters_a_wrapped_rtl_paragraph_on_its_last_line() {
-        let rules = super::Segmented(|s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect());
+        let rules = super::Segmented { clusters: |s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect(), words: |_| vec![] };
         let rows = Rows {
             rows: vec![row(0..3, 0.), rtl_row(4..7, true), rtl_row(7..10, false)],
             ..Rows::default()

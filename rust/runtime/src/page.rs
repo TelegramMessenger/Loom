@@ -53,6 +53,7 @@ pub struct Surface {
     pub row_keep: Option<f64>,
     pub resources: u64,
     pub accessibility: bool,
+    pub rests: bool,
 }
 
 impl Surface {
@@ -193,6 +194,7 @@ pub struct Page<'doc> {
     interaction: Option<Box<Interaction>>,
     pager_turns: Vec<Turn>,
     follows_pointer: bool,
+    reveals_focus: bool,
     framed_at: Option<f64>,
     slides: crate::layout::slides::Slides,
     session: Box<Session<'doc>>,
@@ -547,6 +549,7 @@ impl<'doc> Page<'doc> {
             interaction: None,
             pager_turns: Vec::new(),
             follows_pointer: false,
+            reveals_focus: false,
             framed_at: None,
             slides: Default::default(),
             session,
@@ -742,7 +745,17 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn motion_schedule(&self) -> (bool, f64) {
-        let wake = self.display.drawing().and_then(|s| s.wake);
+        self.schedule_without(false)
+    }
+
+    pub fn set_host_clock(&mut self, clock: f64) {
+        if let Some(scene) = self.display.drawing_mut() {
+            scene.clock = clock;
+        }
+    }
+
+    pub fn schedule_without(&self, turns: bool) -> (bool, f64) {
+        let wake = self.display.drawing().and_then(|s| if turns { s.wake } else { s.next_wake() });
         let immediate = self.layout.charts.waits()
             || self.layout.content_moving()
             || self.slides.moving()
@@ -762,7 +775,7 @@ impl<'doc> Page<'doc> {
             || wake.is_some_and(|delay| delay <= 0.0);
         let due = [
             if self.host_timers { None } else { self.session.next_deadline() },
-            self.display.drawing().and_then(|s| s.next(self.surface.now)),
+            self.display.drawing().and_then(|s| s.next(self.surface.now, turns)),
             self.tips().and_then(|tips| tips.next_due()),
             self.layout.row_drag.as_ref().and_then(|drag| drag.due()),
             self.interaction.as_ref().and_then(|i| i.typing.as_ref()?.drag.scrolls_at()),
@@ -846,7 +859,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.layout.answers.is_due || self.layout.signs.is_due() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now) || i.edit_menus.moves()) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.layout.answers.is_due || self.layout.signs.is_due() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now) || i.edit_menus.moves()) || self.display.drawing().is_some_and(|s| s.next_wake().is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -2727,6 +2740,26 @@ impl<'doc> Page<'doc> {
         scene.ring(at, corner, |index| scene.focus_frame(index))
     }
 
+    pub fn reveal_focus_next(&mut self) {
+        self.reveals_focus = true;
+    }
+
+    pub fn ring(&mut self, id: Option<InstanceId>) -> Result<bool> {
+        self.sync_controls()?;
+        if id.is_none() && self.layout.takes_typing() {
+            return Ok(false);
+        }
+        let place = |id| self.session.instances().iter().position(|item| item.identity == id).ok_or(Error::InvalidReference);
+        let next = id.map(place).transpose()?.map(|at| at as u32);
+        let controls = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.controls;
+        if controls.focus == next {
+            return Ok(false);
+        }
+        (controls.focus, controls.pending_field) = (next, None);
+        self.show_rows_again();
+        Ok(true)
+    }
+
     pub fn focused_identity(&mut self) -> Option<crate::identity::InstanceId> {
         self.sync_controls().ok()?;
         let focus = self.interaction.as_ref()?.controls.focus?;
@@ -2871,6 +2904,9 @@ impl<'doc> Page<'doc> {
             .as_mut()
             .ok_or(Error::PageFault)?
             .typing_system = Some(system);
+        if let Typed::Find(name, found) = input {
+            return self.find_input(name, found, rules, rows, system, surface, host);
+        }
         let (mut committed, mut takes_press, mut part, mut cell) = (None, None, None, None);
         let was = self.focus();
         if let Typed::Focus(place, press) = input {
@@ -3154,6 +3190,30 @@ impl<'doc> Page<'doc> {
                         changed = true;
                     }
                 }
+                if !self.layout.native_loops {
+                    let is_held = interaction.controls.presses();
+                    for input in inputs {
+                        match input.event {
+                            crate::controls::batch::Input::Press { point } | crate::controls::batch::Input::ClickPress { point, .. }
+                                if is_held && !surface.reduces_motion && !interaction.controls.presses_link() =>
+                            {
+                                if let Some(scene) = interaction.view.scene()
+                                    && let (crate::controls::page::GlassPress::Glass(glass), _) = scene.press_targets(session, &self.layout, point)?
+                                {
+                                    self.layout.press_glass(glass, point, surface.now);
+                                    redraws = true;
+                                }
+                            }
+                            crate::controls::batch::Input::MovePress { point, .. } if is_held => {
+                                redraws |= self.layout.drag_glass(Some(point), surface.now);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !is_held {
+                        redraws |= self.layout.drag_glass(None, surface.now);
+                    }
+                }
                 if !picked_values.is_empty() {
                     let captured = interaction.controls.capture(session);
                     for (instance, value) in picked_values {
@@ -3285,7 +3345,7 @@ impl<'doc> Page<'doc> {
         let mut changed = std::mem::take(&mut self.host_changed)
             || scene_frame
             || prior != self.session.revision()
-            || self.display.drawing().and_then(|s| s.next(self.surface.now)).is_some_and(|due| surface.now >= due)
+            || self.display.drawing().and_then(|s| s.next(self.surface.now, false)).is_some_and(|due| surface.now >= due)
             || self.slides.moving() && self.surface.now != surface.now
             || self.layout.is_moving()
             || self.layout.awaits_rows()
@@ -3297,6 +3357,7 @@ impl<'doc> Page<'doc> {
                 now: surface.now,
                 ..self.surface
             } != surface;
+        let shows_bar = !std::mem::take(&mut self.reveals_focus);
         for scroll in scrolls {
             let e = self
                 .layout
@@ -3317,7 +3378,7 @@ impl<'doc> Page<'doc> {
             let moved = self.layout.follow_scroll(e, distance);
             changed |= moved;
             let restoring = self.layout.layout.holds_hidden_pages;
-            if moved && !restoring && self.layout.layout.tree.n(e).kind == crate::layout::tree::Kind::Scroll {
+            if moved && shows_bar && !restoring && self.layout.layout.tree.n(e).kind == crate::layout::tree::Kind::Scroll {
                 let bars = &mut self.interaction.get_or_insert_with(Box::default).controls.bars;
                 bars.scrolled = Some((self.layout.identity(e), surface.now));
             }
@@ -3469,6 +3530,7 @@ impl<'doc> Page<'doc> {
             active: !surface.inactive,
             pause_loops,
             reduces_motion: surface.reduces_motion,
+            rests: surface.rests,
             is_tracking: std::mem::take(&mut self.follows_pointer),
             media_offset: self.media.map_or(0.0, |media| media.offset),
             ..crate::display::Stage::at(surface.now)
@@ -3480,7 +3542,8 @@ impl<'doc> Page<'doc> {
             };
             self.layout.point(&self.session, pointed)?;
             let in_front = state.typing.as_ref().map(|_| !surface.inactive);
-            self.layout.focus_outline_at(&self.session, focus, &mut state.view, surface.now, field, in_front)?;
+            let typing = state.typing.as_mut().zip(state.typing_system);
+            self.layout.focus_outline_at(&self.session, focus, &mut state.view, surface.now, field, in_front, typing)?;
             self.layout.follow_held_token(&self.session)?;
         }
         self.layout.follow_misspelled(&self.session)?;
@@ -3556,6 +3619,7 @@ pub(crate) mod row_drag;
 
 mod code_input;
 mod entry_input;
+mod find_input;
 mod time_input;
 
 #[cfg(test)]

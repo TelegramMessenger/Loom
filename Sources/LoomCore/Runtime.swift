@@ -577,6 +577,7 @@ public final class Element {
     }
 
     func updateOpacity(_ v: Value) { styleValue.opacity = Style.opacity(v) }
+    package func attach(to parent: Element) { self.parent = parent; parent.storedChildren.append(self) }
     var storedChildren: [Element] = []
     private var storedParent: UnownedElement?
     public internal(set) var children: [Element] {
@@ -1978,28 +1979,6 @@ public final class LoomRuntime {
         mark(e, .children, sameRowOrder: true)
         addDepsUp(e, from: row)
         noteLazyRowWindow(e)
-        return row
-    }
-
-    package func borrowRow(_ e: Element, row i: Int) -> Element? {
-        let node = nodes[Int(e.node)], kept = pending
-        guard !isPreparingLazyRowResource else { return nil }
-        let current: Value?
-        if pageSession != nil, case let .expr(expr)? = node.props.first(where: { $0.key == .items })?.value {
-            current = item(of: eval(expr, e.scope), at: i)
-        } else {
-            current = forEachItem(e, node: node, at: i)
-        }
-        guard let item = current else { return nil }
-        meterEnter()
-        defer { pending = kept; meterLeave() }
-        let row = Element(node: e.node, kind: .group, scope: rowScope(e, node: node, item: item, index: i))
-        row.parent = e
-        row.key = rowKey(node, scope: row.scope, item: item)
-        liveElements += 1
-        row.children = buildElements(node.children) { instantiate($0, scope: row.scope, parent: row) }
-        dropGeometryTargets(in: row)
-        liveElements -= unregisterSubtree(row)
         return row
     }
 
@@ -8248,7 +8227,6 @@ final class HostEnvironment: LoomEnvironment, LoomSeedObserver {
     func seed(_ value: Int) { (inner as? LoomSeedObserver)?.seed(value) }
     var inner: LoomEnvironment?
     let pure: [(([Value]) -> Value)?]
-    let regexPrograms = LoomRegex.ProgramCache()
 
     init(inner: LoomEnvironment?, pure: [(([Value]) -> Value)?]) {
         self.inner = inner

@@ -12,6 +12,7 @@ extern Answer loom_ca_open_direct(void) __attribute__((weak_import));
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_inside(uint64_t,uint64_t,uint32_t,uint32_t,uintptr_t,Sink) __attribute__((weak_import));
+extern bool loom_ca_raise_in_scrolls(uint64_t,bool) __attribute__((weak_import));
 extern bool loom_ca_route(uint64_t,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern uint64_t loom_ca_last(uint64_t,uint64_t,uint32_t) __attribute__((weak_import));
 extern uint64_t loom_ca_hold(uint64_t,uint64_t,bool) __attribute__((weak_import));
@@ -205,7 +206,7 @@ enum {
     float _mOpacity;
     double _mRadius;
     CACornerMask _mCorners;
-    BOOL _mSmooth;
+    BOOL _mSmooth, _changesText;
     BOOL _mClips;
     CAEdgeAntialiasingMask _mEdges;
     double _mBorderWidth;
@@ -1133,7 +1134,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
     BOOL _enabled;
     CALayer *_root;
     CALayer *_lowerRoot;
-    CALayer *_upperRoot;
+    CALayer *_upperRoot, *_liftRoot;
     CFMutableDictionaryRef _layers;
     CFMutableDictionaryRef _prepared;
     CFMutableDictionaryRef _preparedSources;
@@ -1281,6 +1282,39 @@ static void roundedMask(LoomMacDisplay *display, CALayer *layer, CGRect bounds, 
     layer.mask = mask;
 }
 
+static void changeDigit(CALayer *layer, const LayerStyle *s) {
+    if (!layer.superlayer || !layer.contents) return;
+    CALayer *old = CALayer.layer;
+    old.anchorPoint = layer.anchorPoint;
+    old.bounds = layer.bounds;
+    old.position = layer.position;
+    old.contentsScale = layer.contentsScale;
+    old.contentsGravity = layer.contentsGravity;
+    old.contents = layer.contents;
+    [layer.superlayer insertSublayer:old below:layer];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{ [old removeFromSuperlayer]; }];
+    for (int i=0;i<2;i++) {
+        CGFloat scale = s->args[2], offset = (i ? 1 : -1) * s->args[1] * layer.bounds.size.height;
+        CATransform3D pose = CATransform3DMakeScale(scale,scale,1);
+        pose.m41 = layer.bounds.size.width * (1-scale) * 0.5;
+        pose.m42 = layer.bounds.size.height * (1-scale) * 0.5 + offset;
+        CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"transform"];
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        move.fromValue = [NSValue valueWithCATransform3D:i ? pose : CATransform3DIdentity];
+        move.toValue = [NSValue valueWithCATransform3D:i ? CATransform3DIdentity : pose];
+        fade.fromValue = i ? @(s->args[3]) : @1;
+        fade.toValue = i ? @1 : @(s->args[3]);
+        CAAnimationGroup *roll = CAAnimationGroup.animation;
+        move.duration = fade.duration = roll.duration = s->args[0];
+        roll.timingFunction = [CAMediaTimingFunction functionWithControlPoints:s->color[0] :s->color[1] :s->color[2] :s->color[3]];
+        roll.animations = @[move,fade];
+        [(i ? layer : old) addAnimation:roll forKey:i ? @"enter" : @"retire"];
+    }
+    old.opacity = 0;
+    [CATransaction commit];
+}
+
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
@@ -1292,6 +1326,7 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
         }
         playLoops(display, dl, &dl->_loops, NULL, 0);
         detachInline(display, dl);
+        dl->_changesText = NO;
         if (display.removalDuration > 0 && dl->_poolKind == 3 && dl.contents && dl.superlayer) {
             CALayer *root = display->_root;
             CGRect frame = [dl.superlayer convertRect:dl.frame toLayer:root];
@@ -1492,6 +1527,14 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 - (NSString *)fallbackReason { return _fallbackReason; }
 - (CALayer *)lowerRoot { return _lowerRoot; }
 - (CALayer *)upperRoot { return _upperRoot; }
+- (CALayer *)liftRoot { return _liftRoot; }
+- (void)setRaisesInScrolls:(BOOL)enabled {
+    if (_raisesInScrolls == enabled || !loom_ca_open_direct || !loom_ca_raise_in_scrolls) return;
+    if (!_handle) _handle = loom_ca_open_direct().id;
+    if (loom_ca_raise_in_scrolls(_handle,enabled)) _raisesInScrolls = enabled;
+}
+
+- (BOOL)hasUpperContent { return [[[_upperRoot valueForKey:@"loomContent"] sublayers] count] != 0; }
 
 - (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground {
     uint64_t ident = UINT64_MAX-2-2*(uint64_t)index-(isForeground ? 1 : 0);
@@ -1551,7 +1594,14 @@ static bool missingPicture(LoomMacDisplay *display, uint64_t identifier, NSStrin
 }
 
 static CALayer *rootLayer(LoomMacDisplay *display, uint64_t identifier) {
-    if (identifier <= UINT64_MAX-130 && identifier) return nil;
+    if (identifier < UINT64_MAX-130 && identifier) return nil;
+    if (identifier == UINT64_MAX-130) {
+        if (!display->_liftRoot) {
+            display->_liftRoot = CALayer.layer;
+            display->_liftRoot.anchorPoint = CGPointZero;
+        }
+        return display->_liftRoot;
+    }
     if (!identifier) return display->_root;
     if (identifier == UINT64_MAX) return display->_lowerRoot;
     if (identifier == UINT64_MAX-1) return display->_upperRoot;
@@ -1684,7 +1734,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 prepared = display.blurLayer(CGSizeMake(s->args[0], s->args[1]), CGSizeMake(s->args[2], s->args[3]),
                     CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), (uint32_t)s->args[4], s->args[5]);
             } else {
-                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourceText && (s->flags & 256)) : nil;
+                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourceText ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 14) : 0) : nil;
             }
             CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
             NSString *name = nil;
@@ -1787,6 +1837,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
         }
         case 4: {
+            if (identifier == UINT64_MAX-130) {
+                [display->_liftRoot removeFromSuperlayer];
+                display->_liftRoot = nil;
+                return true;
+            }
             removeObj(display->_inputs, identifier);
             CALayer *removed = getLayer(display->_layers, identifier);
             removeObj(display->_layers, identifier);
@@ -1805,6 +1860,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 CFDictionaryRemoveAllValues(display->_prepared);
             }
             if (display->_preparedSources && CFDictionaryGetCount(display->_preparedSources)) CFDictionaryRemoveAllValues(display->_preparedSources);
+            return true;
+        case 11:
+            changeDigit(getLayer(display->_layers, identifier),s);
             return true;
         case 10: {
             NSMutableArray *found = [NSMutableArray arrayWithCapacity:count];
@@ -2580,6 +2638,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (dl) dlSetOpacity(dl, opacity);
                 else layer.opacity = opacity;
             }
+            if (dl && s->kind == LoomMacResourceText) dl->_changesText = (s->flags & 8192) != 0;
             id prepared = getObj(display->_prepared, identifier);
             if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
                 LoomMacImagePaint *p = prepared;

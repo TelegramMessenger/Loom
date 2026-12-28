@@ -942,6 +942,7 @@ pub struct Stage {
     pub time: f64,
     pub media_offset: f64,
     pub reduces_motion: bool,
+    pub rests: bool,
     pub is_tracking: bool,
     pub active: bool,
     pub pause_loops: PauseLoops,
@@ -953,6 +954,7 @@ impl Stage {
             time,
             media_offset: 0.0,
             reduces_motion: false,
+            rests: false,
             is_tracking: false,
             active: true,
             pause_loops: PauseLoops::FollowWindow,
@@ -1370,10 +1372,10 @@ fn keyframe_turn(turn: &mut Turn, sample: impl Fn(Channel) -> Option<f64>, flips
     }
     let scale = sample(Channel::Scale);
     if let Some(across) = sample(Channel::ScaleX).or(scale) {
-        turn.scale[0] *= if flips { -across } else { across };
+        turn.scale[0] = if flips { -across } else { across };
     }
     if let Some(down) = sample(Channel::ScaleY).or(scale) {
-        turn.scale[1] *= down;
+        turn.scale[1] = down;
     }
     if let Some(across) = sample(Channel::X) {
         turn.offset[0] = if mirrored { -across } else { across };
@@ -1384,20 +1386,36 @@ fn keyframe_turn(turn: &mut Turn, sample: impl Fn(Channel) -> Option<f64>, flips
 }
 
 #[test]
-fn keyframe_scale_multiplies_the_existing_transform() {
-    let mut turn = Turn { scale: [2.0, 3.0], angle: 0.0, offset: [0.0, 0.0] };
-    keyframe_turn(
-        &mut turn,
-        |channel| match channel {
-            Channel::Scale => Some(0.5),
-            _ => None,
-        },
-        false,
-        false,
-    );
-    assert_eq!(turn.scale, [1.0, 1.5]);
+fn exiting_keyframe_scale_matches_the_live_sample() {
+    use super::paint::Pose;
 
-    let mut flipped = Turn { scale: [2.0, 3.0], angle: 0.0, offset: [0.0, 0.0] };
+    let mut page = PageLayout::default();
+    let element = page.layout.tree.create_default(Kind::ZStack);
+    page.paints.push(Default::default());
+    page.poses.insert(element, Pose { scale: [1., 2., 3.], ..Default::default() });
+    let traits = page.traits_with(element, Kind::ZStack, None);
+    let mut shown = page.model(
+        element,
+        Kind::ZStack,
+        &page.paints[element as usize],
+        Effects::empty(),
+        Frame { width: 100., height: 100., ..Default::default() },
+    );
+    let mut movers = Movers::default();
+    movers.add(element, &shown, &traits, false);
+    let options = KeyframeOptions { duration: 2., repeat_count: 3., ..Default::default() };
+    let playing = Playing::tween(Channel::ScaleX, [1., 0.], 10., options);
+    let time = 11.;
+    let progress = playing.progress(time).unwrap();
+    assert!(play_sample(&playing, &traits, &mut shown, &page.theme, 1., progress));
+    movers.motions.get_mut(&element).unwrap().playing = Some(playing);
+    let exit = movers.exit_geometry(&page.layout.tree, element, &traits).unwrap();
+    assert_eq!(exit.at(time).1.scale, shown.turn.scale);
+}
+
+#[test]
+fn exiting_keyframe_scale_remains_flipped_in_rtl() {
+    let mut flipped = Turn { scale: [2., 3.], angle: 0., offset: [0., 0.] };
     keyframe_turn(
         &mut flipped,
         |channel| match channel {
@@ -1407,7 +1425,7 @@ fn keyframe_scale_multiplies_the_existing_transform() {
         true,
         false,
     );
-    assert_eq!(flipped.scale, [-1.0, 1.5]);
+    assert_eq!(flipped.scale, [-0.5, 0.5]);
 }
 
 pub(super) fn play_sample(
@@ -1633,6 +1651,15 @@ impl PageLayout {
         let owns = self.effects.get(&e).is_some_and(|effects| effects.motions.is_some());
         if !owns && !self.movers.covers(e) {
             return None;
+        }
+        if stage.rests {
+            let effects = self.effects.get(&e);
+            let motions = effects.and_then(|effects| effects.motions.as_ref());
+            let scales_path = effects.is_some_and(|effects| effects.path().is_some())
+                && motions.and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.scales());
+            if motions.and_then(|motions| motions.scrub).is_none() && !scales_path {
+                return None;
+            }
         }
         let mut moving = self.advance(e, kind, model, stage);
         if self.movers.is_timed && let Some((_, wake)) = &mut moving {

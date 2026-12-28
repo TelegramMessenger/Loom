@@ -75,6 +75,34 @@ fn segments_paint_their_glass_only_once() {
 }
 
 #[test]
+fn an_unblended_group_leaves_the_covered_pane_in_paint_order() {
+    let tree = collect(r#"ZStack(alignment: .topLeading) {
+        Rect().fill(.accent).frame(width: 60, height: 24)
+        ZStack {}.frame(width: 40, height: 20).glass(radius: 10)
+        ZStack {}.frame(width: 40, height: 20).glass(radius: 10).offsetY(40)
+    }.frame(width: 160, height: 100).glassGroup()"#);
+    let group = &tree.nodes.iter().find(|(_, n)| n.style.kind == GLASS_GROUP).unwrap().1;
+    assert_eq!(group.children.len(), 1);
+    let pane = tree.nodes.iter().find(|(id, _)| group.children.contains(id)).unwrap();
+    assert_eq!(pane.1.style.frame[1], 40.);
+    assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 40).count(), 2);
+}
+
+#[test]
+fn only_plain_ancestors_share_their_glass_group_with_nested_panes() {
+    let tree = collect(r#"ZStack {
+        ZStack {}.frame(width: 40, height: 40).glass(radius: 16).aboveNatives()
+        ZStack { ZStack {}.frame(width: 20, height: 20).glass(radius: 10) }
+            .frame(width: 40, height: 40).glass(radius: 16, interactive: true)
+        ZStack { ZStack {}.frame(width: 20, height: 20).glass(radius: 10) }
+            .frame(width: 40, height: 40).glass(radius: 16)
+    }.glassGroup(spacing: 5)"#);
+    let group = &tree.nodes.iter().find(|(_, n)| n.style.kind == GLASS_GROUP).unwrap().1;
+    assert_eq!(group.children.len(), 3);
+    assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 40).count(), 5);
+}
+
+#[test]
 fn no_container_for_empty_or_baked_glass() {
     for source in [
         "Rect().fill(.accent).frame(width: 10, height: 10)",

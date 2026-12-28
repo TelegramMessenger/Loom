@@ -7,6 +7,11 @@ use crate::{
     docs,
     export::pretty,
     files, find, json,
+    live::paths::path_text,
+    overrides::{
+        module_overrides::{ModuleResolver, file_resolver, may_import_modules},
+        storage::Folder,
+    },
     protocol::{Fields, object},
     repair::{Findings, Fix, repair_with},
     runner::{ast, budget, contracts::test as contract_test, drive, graph},
@@ -16,6 +21,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -53,6 +59,7 @@ fn specs() -> Vec<Value> {
                             | "loom_diff"
                             | "loom_task"
                             | "loom_previews"
+                            | "loom_render"
                             | "loom_query"
                             | "loom_tree"
                             | "loom_why"
@@ -136,7 +143,10 @@ fn folder() -> PathBuf {
 }
 
 fn constants(source: &str) -> impl Iterator<Item = (&str, &str)> {
-    source.lines().filter_map(|line| {
+    let lines = source.split([
+        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ]);
+    lines.filter_map(|line| {
         let (key, value) = line.strip_prefix("let ")?.split_once('=')?;
         let (key, value) = (key.trim(), value.trim());
         (key.starts_with(|c: char| c.is_alphabetic() || c == '_')
@@ -158,6 +168,14 @@ fn read(p: &Path) -> Option<String> {
         return None;
     }
     String::from_utf8(files::bytes(p, 1 << 20, true).ok()?).ok()
+}
+
+fn read_screen(path: &Path) -> Option<String> {
+    let mut source = read(path)?;
+    if source.starts_with('\u{feff}') {
+        source.remove(0);
+    }
+    Some(source)
 }
 
 fn list<'a>(strings: impl Iterator<Item = &'a str>) -> Value {
@@ -239,11 +257,16 @@ impl Host {
         }
     }
 
+    fn bundled_source(&self, id: &str) -> Option<String> {
+        read_screen(self.bundled.get(id)?)
+    }
+
     fn source(&self, id: &str) -> Result<String> {
         let changed = files::valid_id(id).then(|| self.overrides.join(format!("{id}.loom")));
         changed
-            .and_then(|p| read(&p))
-            .or_else(|| self.bundled.get(id).and_then(|p| read(p)))
+            .as_deref()
+            .and_then(read_screen)
+            .or_else(|| self.bundled_source(id))
             .ok_or_else(|| format!("no screen {id}"))
     }
 
@@ -261,6 +284,27 @@ impl Host {
             .map(|c| c.document)
     }
 
+    fn screen_modules(&self, file: &Path) -> Option<(String, ModuleResolver)> {
+        let local = self.overrides.canonicalize().ok()?;
+        let source_id = path_text(&local.join(file.file_name()?));
+        let bundled = file.parent()?.to_owned();
+        let folder = Folder::new(&local, None, false);
+        let resolve = file_resolver(
+            &local,
+            Some(Rc::new(move |name, from| {
+                files::module(&bundled, name, from)
+            })),
+            Rc::new(|_| true),
+            Some(Rc::new(move |path, data| {
+                match folder.rejection(path, data) {
+                    Some(problem) => Err(problem),
+                    None => Ok(()),
+                }
+            })),
+        );
+        Some((source_id, resolve))
+    }
+
     fn compile_source(
         &self,
         source: &str,
@@ -274,13 +318,28 @@ impl Host {
             .map(PathBuf::as_path);
         let env = &self.config.env;
         let root = file.map(files::module_root).unwrap_or(&self.overrides);
-        let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
+        let local = file
+            .filter(|_| trust == Trust::User && id.is_some_and(files::valid_id))
+            .filter(|_| may_import_modules(source))
+            .and_then(|path| self.screen_modules(path));
+        let resolve = |name: &str, from: Option<&str>| {
+            if let Some((_, modules)) = &local
+                && name.starts_with('.')
+                && !env.modules.contains_key(name)
+            {
+                return modules(name, from);
+            }
+            env.resolve(root, name, from)
+        };
         let options = Options {
             libraries: &env.libraries,
             trust,
             prelude,
             resolver: Some(&resolve),
-            source_id: file.and_then(Path::to_str),
+            source_id: local
+                .as_ref()
+                .map(|(id, _)| id.as_str())
+                .or_else(|| file.and_then(Path::to_str)),
             lints,
             pixels: false,
         };
@@ -292,7 +351,7 @@ impl Host {
     }
 
     fn baseline(&self, id: &str) -> Option<Document> {
-        self.compile(&read(self.bundled.get(id)?)?, Some(id), Trust::App)
+        self.compile(&self.bundled_source(id)?, Some(id), Trust::App)
             .ok()
     }
 
@@ -306,6 +365,23 @@ impl Host {
         ast::apply(&source, edits)
     }
 
+    fn user_compiler(&self, id: Option<&str>, lints: bool) -> impl Fn(&str) -> Checked {
+        let combined = self
+            .combined_prelude()
+            .map(|s| Prelude::parse(&s))
+            .transpose();
+        move |text: &str| {
+            let prelude = match &combined {
+                Ok(user) => user.as_ref().or(self.config.env.prelude.as_ref()),
+                Err(error) => {
+                    loom_compiler::parse(text)?;
+                    return Err(error.clone());
+                }
+            };
+            self.compile_source(text, id, Trust::User, prelude, lints)
+        }
+    }
+
     fn check(&self, id: Option<&str>, supplied: Option<&str>, fix: bool) -> Result<Value> {
         let current = id.and_then(|id| self.source(id).ok());
         let source = supplied.or(current.as_deref()).ok_or("missing source")?;
@@ -315,20 +391,7 @@ impl Host {
         let start = std::time::Instant::now();
         let mut out = Record::empty();
         let file = format!("{}.loom", id.unwrap_or("screen"));
-        let combined = self
-            .combined_prelude()
-            .map(|s| Prelude::parse(&s))
-            .transpose();
-        let compile = |text: &str| {
-            let prelude = match &combined {
-                Ok(user) => user.as_ref().or(self.config.env.prelude.as_ref()),
-                Err(error) => {
-                    loom_compiler::parse(text)?;
-                    return Err(error.clone());
-                }
-            };
-            self.compile_source(text, id, Trust::User, prelude, true)
-        };
+        let compile = self.user_compiler(id, true);
         let first = compile(source);
         let (source, checked) = if fix {
             let mut repaired = Vec::new();
@@ -489,13 +552,22 @@ impl Host {
             .ok_or_else(|| format!("unknown screen {id}; see loom_list_screens"))
     }
 
+    fn use_screen_components(&mut self) -> std::result::Result<bool, CompileError> {
+        let Some(source) = self.combined_prelude() else {
+            return Ok(false);
+        };
+        self.config.env.prelude = Some(Prelude::parse(&source)?);
+        self.config.env.trust = Trust::User;
+        Ok(true)
+    }
+
     fn inspect(mut self, name: &str, args: &Value) -> Result<Value> {
-        let file = self.file(args)?;
+        let file = self.file(args)?.to_owned();
         if name == "loom_budget" {
-            let measured = budget::measure(file, &self.config.env, "default")?;
+            self.use_screen_components().map_err(|e| e.to_string())?;
+            let measured = budget::measure(&file, &self.config.env, "default")?;
             return Ok(Value::Record(measured.0));
         }
-        let file = file.to_owned();
         let selector = (name == "loom_query")
             .then(|| required(args, "selector"))
             .transpose()?;
@@ -507,19 +579,14 @@ impl Host {
         } else {
             (args.string("element"), None)
         };
-        let components = self.combined_prelude();
         let errors = |error| {
             let errors = Value::list(vec![Value::Record(compiler_issue(&error))]);
             Ok(object([("errors", errors)]))
         };
-        if let Some(source) = &components {
-            let prelude = match Prelude::parse(source) {
-                Ok(prelude) => prelude,
-                Err(error) => return errors(error),
-            };
-            self.config.env.prelude = Some(prelude);
-            self.config.env.trust = Trust::User;
-        }
+        let has_components = match self.use_screen_components() {
+            Ok(present) => present,
+            Err(error) => return errors(error),
+        };
         let env = &self.config.env;
         let width = match args.field("width") {
             Value::Int(n) => Some(*n as f64),
@@ -535,7 +602,7 @@ impl Host {
             drive::inspect_tree(&file, env, query, width).map(|rows| object([("elements", rows)]))
         };
         match result {
-            Err(drive::InspectionError::Compile(error)) if components.is_some() => errors(error),
+            Err(drive::InspectionError::Compile(error)) if has_components => errors(error),
             other => other.map_err(String::from),
         }
     }
@@ -547,13 +614,6 @@ impl Host {
             Value::Double(n) if (0. ..=1_000_000.).contains(n) => Ok(Some(*n)),
             _ => Err(format!("{key} must be a non-negative number")),
         }
-    }
-
-    /// The elements of a screen file, as `loom_tree` lists them for a comparison.
-    fn rows(&self, file: &Path, width: Option<f64>) -> Result<Vec<Value>> {
-        let query = drive::Query::new(None, None, 64000);
-        let rows = drive::tree_tool(file, &self.config.env, query, width)?;
-        Ok(rows.as_list().unwrap_or_default().to_vec())
     }
 
     /// The file that holds a version of a screen: the bundled file for version 0, else a scratch copy of the
@@ -590,7 +650,26 @@ impl Host {
         }
     }
 
-    fn diff(&self, args: &Value) -> Result<Value> {
+    fn diff_rows(
+        &mut self,
+        id: &str,
+        before: &Path,
+        after: &Path,
+    ) -> Result<(Vec<Value>, Vec<Value>)> {
+        let unavailable = || format!("Cannot preview {id}");
+        let has_components = self.use_screen_components().map_err(|_| unavailable())?;
+        let rows = |file: &Path| -> Result<Vec<Value>> {
+            let query = drive::Query::new(None, None, 64000);
+            match drive::inspect_tree(file, &self.config.env, query, Some(400.)) {
+                Ok(value) => Ok(value.as_list().unwrap_or_default().to_vec()),
+                Err(drive::InspectionError::Compile(_)) if has_components => Err(unavailable()),
+                Err(error) => Err(error.into()),
+            }
+        };
+        Ok((rows(before)?, rows(after)?))
+    }
+
+    fn diff(mut self, args: &Value) -> Result<Value> {
         let id = self.id(args)?;
         let before = self.version_file(id, args, "version")?;
         let after = if args.contains("to") {
@@ -605,9 +684,8 @@ impl Host {
         };
         let points = Self::number(args, "points")?.unwrap_or(0.);
         let color = Self::number(args, "color")?.unwrap_or(0.) as i64;
-        let width = Some(400.);
         let rows = after.and_then(|after| {
-            let found = self.rows(&before.0, width).and_then(|a| Ok((a, self.rows(&after.0, width)?)));
+            let found = self.diff_rows(id, &before.0, &after.0);
             Self::done(&after);
             found
         });
@@ -721,7 +799,139 @@ impl Host {
         Ok(result)
     }
 
-    fn dispatch(self, name: &str, args: &Value) -> Result<Value> {
+    fn render(
+        &self,
+        args: &Value,
+        render: &mut impl FnMut(&[String]) -> Result<String>,
+    ) -> Result<Value> {
+        let source = match (args.string("source"), args.string("id")) {
+            (Some(_), Some(_)) => return Err("pass source or id, not both".into()),
+            (Some(source), None) if !source.trim().is_empty() => source.to_owned(),
+            (None, Some(_)) => self.source(self.id(args)?)?,
+            _ => return Err("loom_render needs source or id".into()),
+        };
+        let source = if args.contains("edits") {
+            ast::apply(
+                &source,
+                args.field("edits")
+                    .as_list()
+                    .filter(|items| !items.is_empty() && items.iter().all(|v| v.as_record().is_some()))
+                    .ok_or("edits is a list of {\"old\": text, \"new\": text}")?,
+            )?
+        } else {
+            source
+        };
+        let width = Self::number(args, "width")?.unwrap_or(400.).round() as i64;
+        let height = Self::number(args, "height")?.unwrap_or(700.).round() as i64;
+        if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+            return Err("width and height must be between 1 and 4096".into());
+        }
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "loom-agent-render-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&folder).map_err(|error| error.to_string())?;
+        let cleanup = || {
+            let _ = fs::remove_dir_all(&folder);
+        };
+        let id = "loom_agent_render";
+        let source_path = folder.join(format!("{id}.loom"));
+        let output = folder.join("render.png");
+        if let Err(error) = fs::write(&source_path, source) {
+            cleanup();
+            return Err(error.to_string());
+        }
+        let mut scenario = Record::empty();
+        scenario.set("width", Value::Int(width));
+        scenario.set("height", Value::Int(height));
+        for key in ["state", "actions", "theme"] {
+            if args.contains(key) {
+                scenario.set(key, args.field(key).clone());
+            }
+        }
+        if let Err(error) = fs::write(
+            folder.join(format!("{id}.mock.json")),
+            crate::protocol::encode(&Value::Record(scenario)),
+        ) {
+            cleanup();
+            return Err(error.to_string());
+        }
+        let mut command = vec![
+            id.to_owned(),
+            output.to_string_lossy().into_owned(),
+            "--json".into(),
+            "--tree".into(),
+            "--overrides".into(),
+            folder.to_string_lossy().into_owned(),
+        ];
+        if let Some(root) = &self.config.root {
+            command.extend(["--repo".into(), root.to_string_lossy().into_owned()]);
+        }
+        if let Some(profile) = self.config.profile_inputs.first().and_then(|path| path.parent()) {
+            command.extend(["--profile".into(), profile.to_string_lossy().into_owned()]);
+        }
+        let started = std::time::Instant::now();
+        let text = match render(&command) {
+            Ok(text) => text,
+            Err(error) => {
+                cleanup();
+                return Err(error);
+            }
+        };
+        let parsed = json::parse(&text).ok_or_else(|| {
+            cleanup();
+            "render returned invalid JSON".to_owned()
+        })?;
+        let png = parsed.field("png").as_str().map(PathBuf::from).ok_or_else(|| {
+            cleanup();
+            "render returned no PNG".to_owned()
+        })?;
+        let bytes = match fs::read(&png) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                cleanup();
+                return Err(error.to_string());
+            }
+        };
+        if bytes.len() > 8 << 20 {
+            cleanup();
+            return Err("Reduce the render size".into());
+        }
+        let tree = fs::read_to_string(output.with_added_extension("json"))
+            .ok()
+            .and_then(|text| json::parse(&text));
+        cleanup();
+        let mut result = Record::empty();
+        result.set(
+            "images",
+            Value::list(vec![object([("base64", Value::string(&base64(&bytes)))])]),
+        );
+        if let Some(tree) = tree {
+            result.set("tree", tree);
+        }
+        result.set("events", Value::list(vec![]));
+        result.set(
+            "skippedActions",
+            Value::list(args.field("actions").as_list().map_or_else(Vec::new, <[Value]>::to_vec)),
+        );
+        result.set(
+            "timings",
+            object([(
+                "renderMs",
+                Value::Double((started.elapsed().as_secs_f64() * 1000.).round() / 10.),
+            )]),
+        );
+        for key in ["width", "height", "scenario", "theme"] {
+            if parsed.contains(key) {
+                result.set(key, parsed.field(key).clone());
+            }
+        }
+        Ok(Value::Record(result))
+    }
+
+    fn dispatch(mut self, name: &str, args: &Value) -> Result<Value> {
         match name {
             "loom_docs" => self.docs(args),
             "loom_strings" => {
@@ -820,6 +1030,7 @@ impl Host {
             "loom_graph" => self.graph(args),
             "loom_write_screen" | "loom_edit_screen" => self.write(name, args),
             "loom_revert_screen" => self.revert(self.id(args)?),
+            "loom_write_components" => self.write_components(args),
             "loom_revert_components" => self.revert(crate::overrides::history::COMPONENTS_ID),
             "loom_history" => self.history(args),
             "loom_undo" | "loom_redo" | "loom_goto" => self.step(name, args),
@@ -827,6 +1038,7 @@ impl Host {
             "loom_pending_changes" => self.pending(args),
             "loom_diff" => self.diff(args),
             "loom_contract_test" => self.contract_test(args),
+            "loom_render" => Err("loom_render requires the desktop-tools build of loom-tools".into()),
             "loom_ast" => {
                 let ops = args.field("edits").as_list();
                 if !ops.is_some_and(|l| {
@@ -841,9 +1053,11 @@ impl Host {
                 self.write("loom_edit_screen", args)
             }
             "loom_task" => {
-                let file = self.file(args)?;
+                let file = self.file(args)?.to_owned();
                 let id = required(args, "screen")?;
-                task::tool(id, file, &self.config.env, args).map(Value::Record)
+                let error = self.use_screen_components().err();
+                task::tool_with_components(id, &file, &self.config.env, args, error)
+                    .map(Value::Record)
             }
             "loom_budget" | "loom_query" | "loom_tree" | "loom_why" => self.inspect(name, args),
             _ => {
@@ -948,6 +1162,8 @@ pub fn command_with_preview(
         };
         if name == "loom_previews" {
             host.previews(&args, &mut render)
+        } else if name == "loom_render" {
+            host.render(&args, &mut render)
         } else {
             host.dispatch(name, &args)
         }

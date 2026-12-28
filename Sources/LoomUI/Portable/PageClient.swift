@@ -42,7 +42,6 @@ public extension LoomView {
         #endif
         return element(id: id)
     }
-    var selectedTextID: String? { selectedTextRange == nil ? nil : activeTextSelection?.element.style.id }
     func clearTextSelection(inID id: String) { if let item = pageElement(id: id) { clearTextSelection(in: item) } }
     @discardableResult func setTextSelection(id: String, _ range: NSRange) -> Bool {
         guard let item = pageElement(id: id) else { return false }
@@ -89,16 +88,6 @@ public extension LoomView {
         #endif
         guard let item = pageElement(id: id), !skipHidden || !item.style.hidden else { return nil }
         return rect(of: item)
-    }
-
-    func rowBounds(id: String, in scroll: any LoomScrollMetrics) -> (top: CGFloat, height: CGFloat)? {
-        #if os(macOS) && !LOOM_PORTABLE
-        if rustPage?.isLive == true, let viewport = scroll as? Element {
-            return pageRect(id: id).map { ($0.minY - rect(of: viewport).minY + scroll.scrollOffset.y, $0.height) }
-        }
-        #endif
-        guard let row = element(id: id), let bottom = row.bottom(in: scroll) else { return nil }
-        return (bottom - row.frame.height, row.frame.height)
     }
 
     func hasDrawing(in element: Element) -> Bool {
@@ -190,7 +179,6 @@ public struct LoomPlacement {
     }
     public func forEachDescendant(_ visit: (LoomPlacement) -> Void) { item.forEachDescendant { visit(view.placement(of: $0)) } }
     public var isGliding: Bool { view.isGliding(item) }
-    public var animatedOffset: CGFloat? { view.animatedScrollOffset(of: item) }
     public var visualOffset: CGPoint { view.visualScrollOffset(of: item) }
     public func stopGlide() { view.scrollByUser(item, by: 0) }
     public func hold(_ position: LoomView.LoomScrollPosition) -> () -> Void {
@@ -336,10 +324,10 @@ public extension LoomListHost {
         #endif
         return realizedRowElement(key: key).map(root.rect(of:))
     }
-    func realizedRowElement(key: Int) -> Element? {
+    func realizedRowElement(key: Int, forMotion: Bool = false) -> Element? {
         guard let location = rowLocation(key: key) else { return nil }
         #if os(macOS) && !LOOM_PORTABLE
-        if root.showsRustRows { return root.rowElement(id: location.id, index: location.index) }
+        if root.showsRustRows { return forMotion ? root.rustPage?.motionRow(location.id) : root.rowElement(id: location.id, index: location.index) }
         #endif
         guard let list = root.pageLists.first, let rows = list.lazyRows else { return nil }
         let row = rows.count == location.count && rows.indices.contains(location.index) ? rows[location.index] : list.children.first { root.rowKey(of: $0) == .int(key) }
@@ -361,10 +349,7 @@ public extension LoomListHost {
         }
     }
     func realizedRows<T>(_ items: ArraySlice<T>, id: KeyPath<T, AnyHashable>, key: (T) -> Int?) -> [AnyHashable: Element] {
-        items.reduce(into: [:]) { rows, item in
-            guard let key = key(item) else { return }
-            rows[item[keyPath: id]] = root.showsRustRows ? rowLocation(key: key).flatMap { root.element(id: $0.id) } : realizedRowElement(key: key)
-        }
+        items.reduce(into: [:]) { rows, item in rows[item[keyPath: id]] = key(item).flatMap { realizedRowElement(key: $0, forMotion: true) } }
     }
 }
 
@@ -414,13 +399,6 @@ public extension LoomView {
         }
         #endif
         return list.map { LoomListLayout(view: self, list: $0, pins: nil) }
-    }
-    var realizedRowKeys: [Value] {
-        #if os(macOS) && !LOOM_PORTABLE
-        if showsRustRows { return renderedRows().map(\.key) }
-        #endif
-        guard let list = pageLists.first, let rows = list.lazyRows, let span = list.realizedSpan else { return [] }
-        return span.compactMap { rows.indices.contains($0) ? rows[$0]?.key : nil }
     }
     func renderedRows(presentation: Bool = false) -> [LoomRenderedRow] {
         #if os(macOS) && !LOOM_PORTABLE
