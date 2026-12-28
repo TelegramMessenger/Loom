@@ -27,6 +27,9 @@ final class AnnouncementTests: ScreenTestCase {
         XCTAssertEqual(both.next, 7)
         XCTAssertEqual(announcements.nodes(at: 7, on: screen).nodes.count, 1)
         XCTAssertEqual(announcements.nodes(at: 8, on: screen).nodes.count, 0)
+        announcements.add("Bea")
+        XCTAssertEqual(announcements.nodes(at: 9, on: screen, focus: 1).nodes.count, 0)
+        XCTAssertEqual(announcements.nodes(at: 10, on: screen, focus: 1).nodes.map(\.label), ["Bea"])
     }
 
     func testOnlyTheNewestAreKept() throws {

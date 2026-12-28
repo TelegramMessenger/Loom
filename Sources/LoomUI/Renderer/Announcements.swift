@@ -23,7 +23,7 @@ public struct Announcements {
 
     mutating func clear() { lines = [] }
 
-    mutating func nodes(at time: Double, on screen: Screen) -> (nodes: [Access.Node], next: Double?) {
+    mutating func nodes(at time: Double, on screen: Screen, focus: UInt64? = nil) -> (nodes: [Access.Node], next: Double?) {
         lines.removeAll { $0.ends.map { time >= $0 } ?? false }
         for i in lines.indices { lines[i].ends = min(lines[i].ends ?? .infinity, time + BusySpeech.staysDone) }
         return (lines.map { Access.Node(element: screen.runtime.root, screen: screen, part: $0.part, role: .text, label: $0.text, speaks: true) },
