@@ -569,6 +569,22 @@ fn pressed_glass_grows_follows_the_pointer_and_springs_back() {
 }
 
 #[test]
+fn a_released_glass_springs_back_once() {
+    let shown = |moves: bool| {
+        let mut screen = glass_screen();
+        screen.press(1., 20.);
+        screen.at(2.);
+        screen.release(2.1, 20.);
+        if moves {
+            screen.drag(2.13, 30.);
+        }
+        screen.at(2.16);
+        pulled(&screen)[0].a
+    };
+    check(shown(true), shown(false));
+}
+
+#[test]
 fn cancelled_glass_lets_go_and_reduced_motion_keeps_it_still() {
     let mut screen = glass_screen();
     screen.press(1., 20.);
