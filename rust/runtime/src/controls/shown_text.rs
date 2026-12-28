@@ -162,6 +162,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn double_click_stops_at_joiners_and_copies_whole_characters_on_desktop() {
+        for (text, left, right, units_left, units_right) in [
+            ("work👨‍💻home", "work👨‍💻", "👨‍💻home", 0..6, 7..13),
+            ("می\u{200c}روم", "می\u{200c}", "روم", 0..2, 3..6),
+            ("abc❤️def", "abc", "❤️def", 0..3, 4..8),
+        ] {
+            let selected = |at| copy(text, word(text, at, false).unwrap(), false).unwrap();
+            assert_eq!(selected(0), left);
+            assert_eq!(selected(text.len() - 1), right);
+            assert_eq!(word(text, 0, true), Some(units_left));
+            assert_eq!(word(text, text.encode_utf16().count() - 1, true), Some(units_right));
+        }
+    }
+
+    #[test]
     fn selections_keep_the_encoding_of_the_caller() {
         let text = "(l’e\u{301}té)\n🙂";
         for i in 1..7 {
