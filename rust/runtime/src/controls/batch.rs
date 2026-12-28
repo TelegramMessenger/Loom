@@ -869,6 +869,15 @@ impl Controls {
                     if self.press_bar(scene, point, input.time) {
                         continue;
                     }
+                    if let Some(id) = self.focus
+                        && scene
+                            .targets
+                            .get(id as usize)
+                            .is_some_and(|t| t.control.kind != Kind::Field)
+                        && !scene.declines_focus_at(&mut self.walk, point)
+                    {
+                        self.set_focus(None);
+                    }
                     let clicks = if let Input::ClickPress { clicks, .. } = input.event {
                         clicks
                     } else {
