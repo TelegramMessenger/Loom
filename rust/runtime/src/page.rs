@@ -585,6 +585,10 @@ impl<'doc> Page<'doc> {
         self.host_changed |= self.layout.set_host_rows(rows);
     }
 
+    pub fn follow_row_moves(&mut self, fades: bool, backdrop: Option<&str>) {
+        self.layout.follow_row_moves(fades, backdrop);
+    }
+
     pub fn set_looks_ahead(&mut self, on: bool) {
         self.looks_ahead = on;
     }
@@ -1129,6 +1133,10 @@ impl<'doc> Page<'doc> {
 
     pub fn measure_root<H: TextHost>(&mut self, host: &mut H, proposal: Size) -> Result<Size> {
         self.layout.measure_root(&self.session, host, proposal)
+    }
+
+    pub fn hold_deadline(&self) -> Option<f64> {
+        self.interaction.as_ref()?.controls.hold_deadline()
     }
 
     pub fn needs_platform_pointer(&mut self, point: Point, press: bool) -> Result<bool> {

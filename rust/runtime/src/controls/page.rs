@@ -20,6 +20,19 @@ use crate::{
 };
 
 impl Scene<'_> {
+    fn touches_glass(&self, session: &Session<'_>, at: u32) -> bool {
+        let values = session.values();
+        let instances = session.instances();
+        let above = |at| std::iter::successors(Some(at), |&at: &u32| instances[at as usize].parent);
+        let glass = |at: u32, field| {
+            instances[at as usize].properties.slice(session.properties()).unwrap_or_default().iter().any(|p| {
+                p.key == 87 && values.lookup(p.value, field).ok().is_some_and(|v| values.truth(v).unwrap_or(true))
+            })
+        };
+        above(at).any(|at| glass(at, "interactive"))
+            || (at + 1..instances.len() as u32).any(|inside| glass(inside, "ancestorPress") && above(inside).any(|outer| outer == at))
+    }
+
     pub(crate) fn needs_platform_pointer(&self, session: &Session<'_>, point: Point, press: bool) -> bool {
         let mut walk = super::hit::HitWalk::default();
         if press && self.bar_at(&mut walk, point).is_some() {
@@ -31,25 +44,25 @@ impl Scene<'_> {
         walk.first(&self.tree, self.root, point, |hit| {
             let t = &self.targets[hit.instance as usize];
             if t.is_picker || t.on_text_action.is_some() || t.is_cursor_field || t.scrub_hover
-                || !matches!(t.control.kind, Kind::Other | Kind::Button)
+                || !matches!(t.control.kind, Kind::Other | Kind::Button | Kind::Toggle | Kind::Slider | Kind::StepSlider | Kind::Segments)
             {
                 return true;
             }
             if press {
-                if t.on_drag.is_some() || t.control.long_press.is_some() || t.checks_window
+                if t.on_drag.is_some() || t.checks_window
                     || t.on_magnify.is_some() || t.on_rotate.is_some() || t.glass_radius.is_some()
                 {
                     return true;
                 }
-                let mut row = false;
+                if t.control.interactive() && (instances[hit.instance as usize].kind == Element::Media as u8 || self.touches_glass(session, hit.instance)) {
+                    return true;
+                }
                 for at in std::iter::successors(Some(hit.instance), |&at| instances[at as usize].parent) {
                     if props(at).iter().any(|p| p.key == 114 && p.action.is_some()) {
                         return true;
                     }
-                    row |= instances[at as usize].row_index.is_some();
                 }
                 if props(hit.instance).iter().any(|p| match p.key {
-                    81 | 116 => !row && t.control.interactive() && values.double(p.value).is_some_and(|n| n != 1.),
                     288 => p.value == Value::Null || values.truth(p.value).unwrap_or(false),
                     _ => false,
                 }) {

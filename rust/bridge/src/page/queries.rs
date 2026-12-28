@@ -255,26 +255,13 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             w.u32(item.node.0)?;
             w.floats(&[hit.point.x, hit.point.y])?;
         }
-        [Input::Text("read")] => {
-            use loom_runtime::access::Role;
-            for node in page.read_accessibility().ok()? {
-                if node.parent.is_some() || node.number.is_some() || node.value.is_some() || node.on.is_some() {
-                    return None;
-                }
-                let role = match node.role {
-                    Role::Button => 1,
-                    Role::StaticText => 2,
-                    _ => return None,
-                };
-                let item = page.snapshot().ok()?.session.instances().get(node.instance as usize)?;
-                w.put(&item.identity.0.to_le_bytes())?;
-                w.byte(role)?;
-                w.byte(node.enabled.into())?;
-                w.string(&node.label)?;
-                w.string(&node.help)?;
-                let f = page.control_frame(node.instance).ok()?;
-                w.floats(&[f.x, f.y, f.width, f.height])?;
+        [Input::Text("inputTarget"), Input::Int(index), Input::Int(identity)] => {
+            let at = u32::try_from(index).ok()?;
+            let session = page.snapshot().ok()?.session;
+            if session.instances().get(at as usize)?.identity.0 != identity as u64 {
+                return None;
             }
+            write_target(session, at, &mut w)?;
         }
         [Input::Text("tooltips"), x, y, width, height, scroll, distance] => {
             let clip = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
@@ -312,6 +299,37 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let scroll = if instance == -1 { None } else { Some(u32::try_from(instance).ok()?) };
             page.hold_row(scroll, None, 0., false).ok()?;
             w.byte(1)?;
+        }
+        [Input::Text("renderedRows")] => {
+            let snapshot = page.snapshot().ok()?;
+            let session = snapshot.session;
+            let items = session.instances();
+            let tree = &snapshot.layout.layout.tree;
+            let mut rows = Vec::new();
+            let mut pending = Vec::new();
+            for (at, item) in items.iter().enumerate() {
+                let (Some(key), Some(index), Some(parent)) = (item.row_key, item.row_index, item.parent) else { continue };
+                let list = snapshot.layout.element(parent as usize)?;
+                if !tree.is_lazy(list) || !tree.is_live(list) { continue; }
+                pending.clear();
+                pending.push(snapshot.layout.element(at)?);
+                while let Some(content) = pending.pop() {
+                    if !tree.is_live(content) { continue; }
+                    if tree.n(content).kind.transparent() {
+                        pending.extend(tree.children(content).iter().rev().copied());
+                    } else {
+                        rows.push((snapshot.layout.instance(content)?, items.get(parent as usize)?.node.0, index, key));
+                        break;
+                    }
+                }
+            }
+            for (at, node, index, key) in rows {
+                let Ok(f) = page.inspected_frame(at) else { continue };
+                w.u32(node)?;
+                w.u32(index)?;
+                w.value(page.snapshot().ok()?.session.values(), key, 0)?;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
         }
         [Input::Text("pinRows"), Input::Int(instance)] => {
             let snapshot = page.snapshot().ok()?;
@@ -591,7 +609,6 @@ fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::control
     let frame = page.control_frame(at).ok()?;
     let session = page.snapshot().ok()?.session;
     let item = session.instances().get(at as usize)?;
-    let locals = session.instance_locals(at)?;
     w.put(&item.identity.0.to_le_bytes())?;
     w.u32(item.node.0)?;
     w.floats(&[hit.point.x, hit.point.y, frame.x, frame.y, frame.width, frame.height])?;
@@ -601,6 +618,11 @@ fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::control
         } else { -1 };
         w.put(&segment.to_le_bytes())?;
     }
+    write_target(session, at, w)
+}
+
+fn write_target(session: &loom_runtime::session::Session<'_>, at: u32, w: &mut Writer) -> Option<()> {
+    let locals = session.instance_locals(at)?;
     w.count(locals.len())?;
     for &value in locals { w.value(session.values(), value, 0)?; }
     host::append_element(session, at, &mut w.0)
@@ -642,6 +664,35 @@ VStack(spacing: 0) {
 mod tests {
     use super::*;
     use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn rendered_rows_skip_empty_branches_before_the_first_view() {
+        let id = test_page(r#"state showPrefix = false
+state items = ["row-1", "row-2"]
+ScrollView {
+    List(spacing: 0) {
+        for item in items key item {
+            if showPrefix { Rect().frame(height: 10).fillWidth() }
+            HStack { Rect() }.frame(height: 50).fillWidth().id(item)
+        }
+    }
+}.fillWidth().fillHeight()"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [false, true] {
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let surface = super::super::Surface { dark, viewport: super::super::Size { width: 300., height: 120. }, ..live.surface };
+                super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
+            }
+            let rows = query(id, &[Input::Text("renderedRows")]).unwrap();
+            for key in ["row-1", "row-2"] {
+                let frame = query(id, &[Input::Text("rect"), Input::Text(key), Input::Bool(true)]).unwrap();
+                assert!(rows.windows(frame.len()).any(|part| part == frame));
+            }
+        }
+        assert!(crate::free(id));
+    }
 
     #[test]
     fn named_queries_follow_display_geometry_and_visibility() {
