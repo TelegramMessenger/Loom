@@ -458,7 +458,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
     #endif
     private let contextInk: LoomContextInk.DisplayList?
-    private var contextualPaint: LoomContextPaint?
+    private(set) var contextPaintCount = 0
+    private var contextualPaint: LoomContextPaint? { didSet { contextPaintCount += 1 } }
 
     public func setContextualPaint(_ paint: LoomContextPaint?) {
         guard contextInk != nil else { return }
@@ -948,7 +949,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         setTheme(context.theme, force: true, rebuilds: true)
         guard let e = focused else { return }
         if e === restored { _ = takeFirstResponder(for: e) }
-        if !focusRing.isHidden { drawFocusRing(around: e) }
+        if !focusRing.isHidden { placeFocusRing(show: true) }
     }
 
     func syncShaderLibrary() { renderer.loadShaders(of: runtime.document) { [weak self] in self?.redrawAll() } }
@@ -1805,7 +1806,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         wakeSwiftLayout(caller)
     }
 
-    public var showsRustRows: Bool { rustDeferredLayout && rustPage?.isLive == true }
+    public var showsRustRows: Bool { LoomRustPage.isOn && rustPage?.isLive == true }
+
+    public func rowRect(id: String) -> CGRect? { rustPage?.rowFrame(of: id).map(viewRect(fromProjection:)) }
 
     public func rowElement(id: String, index: Int) -> Element? {
         guard let list = runtime.lazyForEaches.first, let row = runtime.borrowRow(list, row: index)?.leadingChild(id: id) else { return nil }
@@ -1813,7 +1816,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func placeRow(_ row: Element) -> Bool {
-        guard rustDeferredLayout || swiftSleeps else { return true }
         rustPage?.flushPendingSync()
         guard let page = rustPage, page.adoptRowFrames(row), let place = page.rowFrame(of: row.style.id) else { return false }
         let known = renderer.contentFrameInRoot(row) ?? renderer.layerFrameInRoot(row) ?? drawnFrameInRoot(row)
@@ -2638,25 +2640,20 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     @discardableResult
     public func focusField(id: String, selectAll: Bool = false) -> Bool {
-        guard focusInput(id: id) else { return false }
-        if selectAll { _ = window?.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) }
-        return true
-    }
-
-    private func focusInput(id: String) -> Bool {
         guard !isPassivePreview else { return false }
-        if scheduled { update(force: false) }
+        flushForTextInputLookup()
         guard let e = textInputElement(id: id), !e.style.disabled else { return false }
         if let responder = keyFieldResponder(e) ?? materializedInput(e)?.responder {
-            return window?.makeFirstResponder(responder) ?? false
+            guard window?.makeFirstResponder(responder) == true else { return false }
+        } else {
+            guard let field = textField(for: e), field.isEnabled else { return false }
+            if field.currentEditor() == nil {
+                guard window?.makeFirstResponder(field) == true else { return false }
+                field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
+            }
         }
-        if let field = textField(for: e), field.isEnabled {
-            guard field.currentEditor() == nil else { return true }
-            guard window?.makeFirstResponder(field) == true else { return false }
-            field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
-            return true
-        }
-        return false
+        if selectAll { _ = window?.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) }
+        return true
     }
 
     var skipsTextInputLookup: Bool { isPassivePreview }
@@ -2664,9 +2661,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func directTextInputResponder(for e: Element) -> NSResponder? { keyFieldResponder(e) ?? (nativeInput(for: e) ?? materializedInput(e))?.responder }
     func fallbackTextInputResponder(for e: Element) -> NSResponder? { keyFieldResponder(e) ?? materializedInput(e)?.responder ?? textField(for: e) }
 
-    public var focusedFieldId: String? {
-        focusedFieldElement.flatMap { fieldId($0) }
-    }
+    public var focusedFieldId: String? { focusedFieldElement.flatMap(LoomFocusTraversal.fieldId) }
 
     private var focusedFieldElement: Element? {
         guard let first = window?.firstResponder else { return nil }
@@ -2679,10 +2674,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let e = renderer.controls[id] { return e }
         }
         return nil
-    }
-
-    func fieldId(_ e: Element) -> String? {
-        LoomFocusTraversal.fieldId(e)
     }
 
     public func paste(_ text: String) -> Bool {
@@ -2823,7 +2814,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     @discardableResult
     public func adoptNative(_ control: LoomNativeControl, forElementId id: String) -> Bool {
         adoptedNatives[id] = control
-        guard let e = element(id: id) else { return false }
+        guard let e = pageElement(id: id) else { return false }
         if let old = natives[ObjectIdentifier(e)], old !== control {
             releaseNativeControl(for: e)
             old.view.removeFromSuperview()
@@ -2921,7 +2912,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func takesFieldKey(_ selector: Selector, _ e: Element, event: NSEvent?) -> Bool {
-        guard routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = fieldId(e),
+        guard routesShortcutKeys, e.style.secretField.isEmpty, let fieldId = LoomFocusTraversal.fieldId(e),
               let name = LoomView.fieldKeyName(selector, event: event) else { return false }
         return handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.eventModifiers ?? [])],
                             directInput: event.map { !$0.isARepeat } == true)
@@ -3372,8 +3363,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return textCursor(at: p) ?? elementCursor(at: p)
     }
 
-    private func updateLinkCursor(_ p: CGPoint?) {
-        if let cursor = p.flatMap({ resolvedCursor(at: $0) }) { cursor.set(); linkCursor = true }
+    private func updateLinkCursor(_ cursor: NSCursor?) {
+        if let cursor { cursor.set(); linkCursor = true }
         else if linkCursor { NSCursor.arrow.set(); linkCursor = false }
     }
 
@@ -3929,34 +3920,30 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if down, event.keyCode == 53 { releasePointerLock() }
         if plugins.contains(where: { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }) { return }
         let name = LoomPlugins.keyName(event)
-        if down {
-            if focusTakesKey(name) { keyDown(with: event) }
-            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)]) }
-        } else {
-            _ = handle("keyUp", [.string(name)])
-        }
+        if !down { _ = handle("keyUp", [.string(name)]) }
+        else if focusTakesKey(name) { keyDown(with: event) }
+        else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)]) }
     }
 
     public override func keyUp(with event: NSEvent) {
-        if !plugins.isEmpty, plugins.contains(where: { $0.keyUp(self, event: event) }) { return }
-        super.keyUp(with: event)
+        if !plugins.contains(where: { $0.keyUp(self, event: event) }) { super.keyUp(with: event) }
     }
 
     public override func keyDown(with event: NSEvent) {
-        prepareInput()
         if let documentTextInput {
             if !hasMarkedText(), documentTextInput.handleKey(event) { return }
             if inputContext?.handleEvent(event) != true { super.keyDown(with: event) }
             return
         }
         if event.keyCode == 53 { releasePointerLock() }
-        if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
+        if plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
         let name = LoomView.keyName(event)
         if routesKeys, let routed = name ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(routed),
            handleTaking("key", [.string(routed), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)], directInput: routesShortcutKeys && !event.isARepeat) { return }
         if focused == nil, layerScrollMotion.keyDown(event) { return }
         if event.keyCode == 48 {
-            moveFocus(forward: !event.modifierFlags.contains(.shift))
+            let forward = !event.modifierFlags.contains(.shift)
+            if rustPage?.tab(forward: forward) != true { prepareInput(); moveFocus(forward: forward) }
             return
         }
         if let e = focused, let name, LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: { focus(nil) }, activate: {
@@ -5544,7 +5531,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             leaveRustHover()
             prepareInput()
             withPointerHits(at: p) {
-                updateLinkCursor(p)
+                updateLinkCursor(resolvedCursor(at: p))
                 updateTextActionHover(p)
                 updateHover(p)
                 updateChartHover(p)
@@ -5572,9 +5559,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func followPageHover(_ event: NSEvent, at point: CGPoint) -> Bool {
         guard let name = pagePointer(2, event: event, extra: [.null, .bool(false)])?.cursor else { return false }
         rustHover = true
-        let cursor = pointerCursor.map { $0(point) } ?? Self.cursor(named: name)
-        if let cursor { cursor.set(); linkCursor = true }
-        else if linkCursor { updateLinkCursor(nil) }
+        updateLinkCursor(pointerCursor.map { $0(point) } ?? Self.cursor(named: name))
         return true
     }
 
