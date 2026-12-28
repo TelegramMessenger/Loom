@@ -966,6 +966,7 @@ pub(crate) struct Movers {
     pub(super) painted: usize,
     pub(super) runs: usize,
     pub(super) glides: bool,
+    pub(super) fades: bool,
     pub(super) is_turned: bool,
     size: [f64; 2],
     pub is_still: bool,
@@ -1030,6 +1031,7 @@ impl Movers {
         self.restless = 0;
         self.runs = 0;
         self.glides = false;
+        self.fades = false;
         self.is_turned = false;
         self.lettered = false;
         self.paint = self.paint.wrapping_add(1);
@@ -1123,6 +1125,12 @@ impl Movers {
             }
             _ => None,
         }
+    }
+
+    pub(super) fn opacity_track(&self, tree: &Tree, e: u32) -> Option<Track<f64>> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        let is_driven = motion.settling.is_some() || motion.playing.as_ref().is_some_and(|playing| playing.has(|channel| channel == Channel::Opacity));
+        (motion.opacity.runs() && !is_driven && !self.clocks.above(tree, e)).then_some(motion.opacity)
     }
 
     pub fn shown_path(&self, e: u32) -> Option<&Arc<str>> {
@@ -1728,6 +1736,7 @@ impl PageLayout {
         let moving = motion.runs_besides_trim();
         let mut wake = (moving || motion.trim.runs()).then_some(FRAME);
         movers.runs += usize::from(wake.is_some() || motion.playing.is_some());
+        movers.fades |= motion.opacity.runs();
         if motion.glides() {
             movers.glides = true;
             movers.is_turned |= is_turned || motion.starts(played);
