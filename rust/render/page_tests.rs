@@ -5329,6 +5329,23 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
             page.ensure_field_labels().unwrap();
             let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
             capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            if name == "wrapped" && at == 1 {
+                use loom_render::page_text::typing::Typing;
+                let layout = page.snapshot().unwrap().layout;
+                let rows = laid_rows(layout);
+                let first = &rows.rows[0];
+                let end = first.units.end;
+                assert_eq!(end, rows.rows[1].units.start);
+                let point = Point { x: rows.area.x + rows.area.width - 1., y: first.y + first.height / 2. };
+                let offset = laid_spot(layout, point, false).unwrap();
+                assert_eq!(offset, end);
+                let rules = Segmented { clusters, words };
+                let mut field = Typing::new(page.focused_identity().unwrap(), page.field_edit().unwrap().text(), true, 0, System::Linux);
+                field.apply(&rules, &rows, System::Linux, Typed::Caret { offset, clicks: 1 }).unwrap();
+                let home = Typed::Key { code: 115, letter: None, flags: 0 };
+                field.apply(&rules, &rows, System::Linux, home).unwrap();
+                assert_eq!(field.editor.edit.caret(), first.units.start);
+            }
             let view = laid_room(page.snapshot().unwrap().layout).map(|room| room.view);
             let shown = page.typing().zip(view).map_or("-".to_owned(), |(typing, [shift, scroll])| {
                 let edit = &typing.editor.edit;
