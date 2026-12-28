@@ -2,6 +2,7 @@ use crate::{
     input, pixels::Pixels, scripts, tip::Tip, window,
     wire::{self, Host},
 };
+use gio::prelude::CancellableExt;
 use glib::ControlFlow;
 use gtk::{Window, prelude::*};
 use javascriptcore::ValueExt;
@@ -48,6 +49,12 @@ enum Search {
     Replaced(Find),
 }
 
+#[derive(Default)]
+struct Calls {
+    pending: HashSet<u64>,
+    cancellable: Option<gio::Cancellable>,
+}
+
 struct Page {
     id: u32,
     host: Host,
@@ -56,6 +63,7 @@ struct Page {
     pixels: Pixels,
     tip: Rc<Tip>,
     questions: RefCell<HashMap<u64, Question>>,
+    calls: RefCell<Calls>,
     asked: Cell<u64>,
     items: RefCell<HashMap<u64, BackForwardListItem>>,
     numbered: Cell<u64>,
@@ -271,6 +279,7 @@ impl Page {
             tip,
             host,
             questions: RefCell::default(),
+            calls: RefCell::default(),
             asked: Cell::new(0),
             items: RefCell::default(),
             numbered: Cell::new(0),
@@ -397,6 +406,9 @@ impl Page {
                         _ => return,
                     };
                     page.tell(kind, json!({}));
+                    if event == LoadEvent::Committed {
+                        page.cancel_calls();
+                    }
                 });
             }
         });
@@ -679,6 +691,16 @@ impl Page {
         }
     }
 
+    fn cancel_calls(&self) {
+        let calls = self.calls.take();
+        if let Some(cancellable) = calls.cancellable {
+            cancellable.cancel();
+        }
+        for call in calls.pending {
+            self.tell("answer", json!({"call": call, "error": "The page navigated before the script returned."}));
+        }
+    }
+
     fn decide(&self, decision: &PolicyDecision, kind: PolicyDecisionType) {
         if let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>() {
             return if response.is_mime_type_supported() { decision.use_() } else { decision.ignore() };
@@ -782,8 +804,18 @@ impl Page {
                 let (page, call) = (Rc::downgrade(self), command["call"].clone());
                 let world = (command["isolated"] == true).then_some("loom-calls");
                 let body = scripts::called(text(command, "function"), &command["arguments"]);
-                view.call_async_javascript_function(&body, None, world, None, gio::Cancellable::NONE, move |result| {
+                let cancellable = {
+                    let mut calls = self.calls.borrow_mut();
+                    calls.pending.extend(call.as_u64());
+                    calls.cancellable.get_or_insert_with(gio::Cancellable::new).clone()
+                };
+                let token = cancellable.clone();
+                view.call_async_javascript_function(&body, None, world, None, Some(&cancellable), move |result| {
+                    if token.is_cancelled() { return }
                     let Some(page) = page.upgrade() else { return };
+                    if let Some(call) = call.as_u64() {
+                        page.calls.borrow_mut().pending.remove(&call);
+                    }
                     page.tell("answer", match result {
                         Ok(value) => json!({"call": call, "value": serde_json::from_str::<Value>(&value.to_str()).unwrap_or(Value::Null)}),
                         Err(error) => json!({"call": call, "error": error.message()}),
@@ -855,6 +887,9 @@ impl Page {
 
     fn end(&self) {
         self.searching.take();
+        if let Some(cancellable) = self.calls.take().cancellable {
+            cancellable.cancel();
+        }
         self.choose(None);
         self.view.stop_loading();
         for question in self.questions.take().into_values() {

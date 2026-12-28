@@ -366,6 +366,21 @@ fn a_new_search_does_not_get_the_previous_result() {
 }
 
 #[test]
+fn navigation_answers_an_async_script_from_the_old_page() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/first");
+    engine.send(json!({"do": "call", "function": "window.pending = true; return await new Promise(() => {})", "call": 1}));
+    engine.send(json!({"do": "run", "script": "window.pending", "call": 2}));
+    assert_eq!(engine.wait(|event| event["event"] == "answer" && event["call"] == 2)["value"], true);
+    engine.load("app://site/second");
+    let cancelled: Vec<_> = engine.seen.iter().filter(|event| event["event"] == "answer" && event["call"] == 1).collect();
+    assert_eq!(cancelled.len(), 1);
+    assert!(cancelled[0]["error"].is_string());
+    assert_eq!(engine.call("return document.title", json!({}), false)["value"], "Second");
+    assert_eq!(engine.seen.iter().filter(|event| event["event"] == "answer" && event["call"] == 1).count(), 1);
+}
+
+#[test]
 fn a_page_tells_when_an_element_fills_the_screen() {
     let mut engine = Engine::start(json!({}));
     engine.load("app://site/second");
