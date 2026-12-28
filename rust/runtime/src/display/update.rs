@@ -10,6 +10,8 @@ use crate::model::Frame;
 use crate::session::Session;
 use loom_motion::Curve;
 
+const AT_ONCE: f64 = 0.001;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Update {
     pub curve: Curve,
@@ -303,9 +305,11 @@ impl PageLayout {
         let is_structural = self.movers.updates.rearranged;
         let structural = (self.structural_animation > 0.0 && (is_structural || places.iter().any(grows)))
             .then(|| Update { curve: Curve::named("easeOut", self.structural_animation, 0.0), only_moves: true });
-        let faded = self.queue_row_moves(asked.or(structural).map(|update| update.curve));
-        let Some(update) = asked.or(structural) else { return };
-        self.entrances.update_duration = self.entrances.update_duration.max(update.curve.duration);
+        let update = asked.or(structural);
+        self.entrances.update_duration = update.map_or(0., |update| update.curve.duration).max(self.entrances.update_duration);
+        let update = update.filter(|update| update.curve.duration > AT_ONCE);
+        let faded = self.queue_row_moves(update.map(|update| update.curve));
+        let Some(update) = update else { return };
         for (e, old) in places {
             let node = self.layout.tree.n(e);
             if !self.layout.tree.is_live(e) || node.kind.transparent() || !self.was_shown(e) || !faded.is_empty() && self.is_part_of(e, &faded) {
