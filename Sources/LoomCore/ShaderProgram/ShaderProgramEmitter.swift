@@ -1,5 +1,5 @@
 struct LoomShaderSyntax {
-    let prefix, position, color, instance, surface, intType, intSuffix, intMin: String
+    let prefix, position, color, scope, intType, intSuffix, intMin: String
     let splitsSwizzle: Bool
 }
 
@@ -126,34 +126,11 @@ struct LoomShaderEmitter<Target: LoomShaderTarget> {
     }
 
     func input(_ i: LoomShaderInput) -> String {
-        let s = target.syntax
         switch i {
-        case .position: return s.position
-        case .color: return s.color
-        case .size: return "u.size"
-        case .time: return "u.time"
-        case .scale: return "u.scale"
-        case .targetSize: return "u.targetSize"
-        case .instanceUV: return "\(s.instance)uv"
-        case .instanceCellUV: return "\(s.instance)cellUV"
-        case .instanceOpacity: return "\(s.instance)opacity"
-        case .instanceCell: return "\(s.instance)cell"
-        case .instanceIndex: return "\(s.instance)index"
-        case .instanceArgs: return "\(s.instance)args"
-        case .instanceCellRect: return "\(s.instance)cellRect"
-        case .instanceCellBox: return "\(s.instance)cellBox"
-        case .surfaceWorld: return "\(s.surface)world"
-        case .surfaceNormal: return "\(s.surface)normal"
-        case .surfaceColor: return "\(s.surface)color"
-        case .surfaceView: return "\(s.surface)view"
-        case .surfaceScreen: return "\(s.surface)screen"
-        case .surfaceLocal: return "\(s.surface)local"
-        case .surfaceLocalNormal: return "\(s.surface)localNormal"
-        case .surfaceLocalView: return "\(s.surface)localView"
-        case .surfaceModel: return "\(s.surface)model"
-        case .camera: return "u.camera"
-        case .light: return "u.light"
-        case .viewport: return "u.viewport"
+        case .position: target.syntax.position
+        case .color: target.syntax.color
+        case .size, .time, .scale, .targetSize, .camera, .light, .viewport: i.name
+        default: target.syntax.scope + i.name
         }
     }
 

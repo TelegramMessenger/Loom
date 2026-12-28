@@ -90,6 +90,16 @@ public enum LoomShaderInput: Int, CaseIterable, Sendable {
     case camera, light, viewport
     case surfaceLocal, surfaceLocalNormal, surfaceLocalView, surfaceModel
 
+    private static let names = [
+        "position", "color", "u.size", "u.time", "u.scale", "u.targetSize",
+        "instance.uv", "instance.cellUV", "instance.opacity", "instance.cell", "instance.index", "instance.args", "instance.cellRect", "instance.cellBox",
+        "surface.world", "surface.normal", "surface.color", "surface.view", "surface.screen",
+        "u.camera", "u.light", "u.viewport",
+        "surface.local", "surface.localNormal", "surface.localView", "surface.model",
+    ]
+    public var name: String { Self.names[rawValue] }
+    public static let byName: [String: LoomShaderInput] = Dictionary(uniqueKeysWithValues: allCases.map { ($0.name, $0) })
+
     public var type: LoomShaderType {
         switch self {
         case .position, .size, .targetSize, .instanceUV, .instanceCellUV, .surfaceScreen, .viewport: .float2
@@ -241,4 +251,19 @@ public struct LoomShaderProgram: Hashable, Sendable {
     }
 
     public var entry: LoomShaderFunction { functions[functions.count - 1] }
+}
+
+extension LoomShaderExpr {
+    var operands: [LoomShaderExpr] {
+        switch self {
+        case .float, .int, .uint, .bool, .local, .global, .input: []
+        case let .argument(a), let .unary(_, a), let .convert(_, a), let .swizzle(a, _): [a]
+        case let .binary(_, a, b), let .index(a, b): [a, b]
+        case let .select(a, b, c): [a, b, c]
+        case let .call(_, values), let .intrinsic(_, values), let .construct(_, values): values
+        case let .sample(_, at, level): [at] + (level.map { [$0] } ?? [])
+        }
+    }
+
+    public var height: Int { 1 + (operands.map(\.height).max() ?? 0) }
 }

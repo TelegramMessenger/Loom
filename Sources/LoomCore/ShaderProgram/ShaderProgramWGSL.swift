@@ -7,7 +7,7 @@ extension LoomShaderProgram {
 
 struct LoomShaderWGSL: LoomShaderTarget {
     let kind: LoomShaderKind
-    static let syntax = LoomShaderSyntax(prefix: "l", position: "loom_position", color: "loom_color", instance: "loom_instance.", surface: "loom_surface.", intType: "i32", intSuffix: "i", intMin: "i32(-2147483648)", splitsSwizzle: true)
+    static let syntax = LoomShaderSyntax(prefix: "l", position: "loom_position", color: "loom_color", scope: "loom_", intType: "i32", intSuffix: "i", intMin: "i32(-2147483648)", splitsSwizzle: true)
     var syntax: LoomShaderSyntax { Self.syntax }
     var prelude: String { kind == .material ? Self.preludeScene : Self.prelude2D }
     var postlude: String { kind == .place ? Self.placeVertex : "" }

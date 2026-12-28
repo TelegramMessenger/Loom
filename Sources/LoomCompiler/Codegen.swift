@@ -522,7 +522,7 @@ struct Codegen {
     var textureSourceIDs = Set<String>()
     var dynamicTextureSource = false
     var analyzedShaders: [Int: LoomShaderInfo] = [:]
-    var portableShaders: [Int: Result<LoomShaderProgram, ShaderLanguageError>] = [:]
+    var portableShaders: [Int: Result<(program: LoomShaderProgram, deep: ShaderLanguageError?), ShaderLanguageError>] = [:]
     var nodes: [Node] = []
     var exprs: [Expr] = []
     private var exprIndex: Set<IndexedExpression> = []

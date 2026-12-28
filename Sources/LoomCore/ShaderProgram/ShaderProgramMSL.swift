@@ -10,7 +10,7 @@ struct LoomShaderMSL: LoomShaderTarget {
 
     init(kind: LoomShaderKind, name: String) {
         (self.kind, self.name) = (kind, name)
-        syntax = LoomShaderSyntax(prefix: "ls_\(name)_", position: "position", color: "float4(color)", instance: "instance.", surface: "surface.", intType: "int", intSuffix: "", intMin: "(-2147483647 - 1)", splitsSwizzle: false)
+        syntax = LoomShaderSyntax(prefix: "ls_\(name)_", position: "position", color: "float4(color)", scope: "", intType: "int", intSuffix: "", intMin: "(-2147483647 - 1)", splitsSwizzle: false)
     }
 
     var extraCallArguments: [String] { [handleArguments] }

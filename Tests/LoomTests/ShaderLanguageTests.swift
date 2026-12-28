@@ -289,6 +289,33 @@ final class ShaderLanguageTests: XCTestCase {
         XCTAssertEqual(try compiled("float3x3 m = float3x3(sin(position.x));").wgslSource().components(separatedBy: "sin(").count, 2)
     }
 
+    func testAStatementTooDeepForTheReaderIsRefusedAtItsLine() throws {
+        func page(_ body: String) -> String {
+            "shader s \"\"\"\nLOOM_FILL(s) {\nfloat x = u.time;\nfloat v[2];\n\(body)\nreturn half4(x);\n}\n\"\"\"\nMetalView(\"s\")"
+        }
+        let sum = { String(repeating: " + x", count: $0) }
+        let chain = { (n: Int) in (0 ..< n).map { "if (x == \($0).0) { x = 2.0; } else\n" }.joined() + "{ x = 3.0; }" }
+        let families: [(Int) -> (body: String, line: Int)] = [
+            { (chain($0), 4 + $0) },
+            { ("x = x\(sum($0));", 5) },
+            { ("v[int(x\(sum($0)))] = 1.0;", 5) },
+            { ("for (int i = 0; float(i) < x\(sum($0)); i++) { x = 1.0; }", 5) },
+            { ("for (int i = 0; i < 2; i++) {\nif (x > 1.0) {\nx = 1.0;\nx = x\(sum($0));\n}\n}", 8) },
+        ]
+        for (index, family) in families.enumerated() {
+            let first = try XCTUnwrap((1 ..< 128).first { (try? LoomCompiler.compile(page(family($0).body), trust: .app)) == nil })
+            let last = try LoomCompiler.compile(page(family(first - 1).body), trust: .app)
+            XCTAssertNoThrow(try Document(data: last.encoded(), limits: .bundled), "\(index)")
+            for trust in [LoomTrust.untrusted, .app] {
+                XCTAssertThrowsError(try LoomCompiler.compile(page(family(first).body), trust: trust)) { error in
+                    XCTAssertEqual((error as? CompileError)?.line, family(first).line, "\(index)")
+                    XCTAssertTrue("\(error)".hasSuffix("or move inner branches and loops into a function"), "\(error)")
+                }
+            }
+        }
+        XCTAssertNoThrow(try LoomCompiler.compile(page("x = as_type<float>(1);\n" + chain(100)), trust: .app))
+    }
+
     func testDocumentsBelowAppTrustCompileLoomShadersOnly() throws {
         let portable = """
         shader pulse \"\"\"

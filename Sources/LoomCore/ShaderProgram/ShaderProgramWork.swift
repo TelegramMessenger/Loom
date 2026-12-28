@@ -19,15 +19,11 @@ extension LoomShaderProgram {
     }
 
     private static func work(_ value: LoomShaderExpr, _ functions: [Double]) -> Double {
-        func all(_ values: [LoomShaderExpr]) -> Double { values.reduce(1) { $0 + work($1, functions) } }
+        let all = value.operands.reduce(1) { $0 + work($1, functions) }
         switch value {
-        case .float, .int, .uint, .bool, .local, .global, .input: return 1
-        case let .argument(a), let .unary(_, a), let .convert(_, a), let .swizzle(a, _): return all([a])
-        case let .binary(_, a, b), let .index(a, b): return all([a, b])
-        case let .select(a, b, c): return all([a, b, c])
-        case let .intrinsic(_, values), let .construct(_, values): return all(values)
-        case let .call(function, values): return all(values) + (functions.indices.contains(function) ? functions[function] : 0)
-        case let .sample(_, at, level): return 16 + all([at] + (level.map { [$0] } ?? []))
+        case let .call(function, _): return all + (functions.indices.contains(function) ? functions[function] : 0)
+        case .sample: return 16 + all
+        default: return all
         }
     }
 }

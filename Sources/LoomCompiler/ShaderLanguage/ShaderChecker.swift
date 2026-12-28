@@ -2,44 +2,31 @@ import LoomCore
 
 public enum LoomShaderLanguage {
     public static func compile(_ source: String, name: String) throws -> LoomShaderProgram {
+        try measured(source, name: name).program
+    }
+
+    static func measured(_ source: String, name: String) throws -> (program: LoomShaderProgram, deep: ShaderLanguageError?) {
         let syntax = try ShaderParser.parse(source)
         var checker = ShaderChecker()
-        return try checker.program(syntax, name: name)
+        return (try checker.program(syntax, name: name), checker.deep)
     }
 }
 
 enum ShaderTypes {
+    private static let scalars: [(String, LoomShaderType.Scalar)] = [("float", .float), ("half", .float), ("uint", .uint), ("int", .int), ("bool", .bool)]
+
     static func named(_ n: String) -> LoomShaderType? {
-        var name = Substring(n)
-        let scalar: LoomShaderType.Scalar
-        if name.hasPrefix("float") {
-            scalar = .float
-            name = name.dropFirst(5)
-        } else if name.hasPrefix("half") {
-            scalar = .float
-            name = name.dropFirst(4)
-        } else if name.hasPrefix("uint") {
-            scalar = .uint
-            name = name.dropFirst(4)
-        } else if name.hasPrefix("int") {
-            scalar = .int
-            name = name.dropFirst(3)
-        } else if name.hasPrefix("bool") {
-            scalar = .bool
-            name = name.dropFirst(4)
-        } else {
-            return nil
-        }
-        if name.isEmpty { return LoomShaderType(scalar) }
-        let b = Array(name.utf8)
+        guard let (base, scalar) = scalars.first(where: { n.hasPrefix($0.0) }) else { return nil }
+        let b = Array(n.utf8.dropFirst(base.utf8.count))
+        if b.isEmpty { return LoomShaderType(scalar) }
         if b.count == 1, (50 ... 52).contains(b[0]) { return LoomShaderType(scalar, Int(b[0] - 48)) }
         if scalar == .float, b.count == 3, b[1] == 120, (50 ... 52).contains(b[0]), b[0] == b[2] { return .matrix(Int(b[0] - 48)) }
         return nil
     }
 }
 
-private enum ShaderHandle {
-    case uniforms, inputs, layer, instance, surface
+private enum ShaderHandle: String {
+    case uniforms = "u", inputs, layer, instance, surface
 
     static func named(_ n: String) -> ShaderHandle? {
         switch n {
@@ -94,6 +81,8 @@ private struct Signature {
 }
 
 private struct ShaderChecker {
+    static let bodyDepth = 8
+
     var kind = LoomShaderKind.fill
     var globals: [LoomShaderType] = []
     var globalValues: [[LoomShaderExpr]] = []
@@ -105,13 +94,13 @@ private struct ShaderChecker {
     var parameterCount = 0
     var scopes: [[String: Binding]] = []
     var loopSlots: Set<Int> = []
-    var loopDepth = 0
     var iterations = 1
     var returns = LoomShaderType.float4
-    var isEntry = false
     var held: [LoomShaderStmt] = []
     var changed: Set<String> = []
     var ranges: [Int: Span] = [:]
+    var level = 0
+    var deep: ShaderLanguageError?
 
     func fail(_ m: String, _ line: Int, _ column: Int) -> ShaderLanguageError { ShaderLanguageError(message: m, line: line, column: column) }
     func fail(_ m: String, _ e: ShaderSyntax.Expr) -> ShaderLanguageError { fail(m, e.line, e.column) }
@@ -166,7 +155,11 @@ private struct ShaderChecker {
             guard let n = constInt(size), n >= 1, n <= LoomShaderLimits.arrayLength else { throw fail("an array size is a constant from 1 to \(LoomShaderLimits.arrayLength)", size) }
             guard case let .list(items) = value.kind, items.count <= n else { throw fail("array \(d.name) takes a list of at most \(n) values", value) }
             t.count = n
-            for item in items { values.append(try coerce(try expr(item), to: type, item)) }
+            for item in items {
+                let v = try coerce(try expr(item), to: type, item)
+                values.append(v)
+                if !LoomShaderProgram.isConstant(v) { break }
+            }
             while values.count < n { values.append(zero(type)) }
         } else {
             if case let .list(items) = value.kind {
@@ -192,18 +185,16 @@ private struct ShaderChecker {
         }
     }
 
-    mutating func begin(returns: LoomShaderType, entry: Bool, _ body: [ShaderSyntax.Stmt]) {
+    mutating func begin(returns: LoomShaderType, _ body: [ShaderSyntax.Stmt]) {
         changed = body.reduce(into: []) { Self.changes($1, &$0) }
         ranges = [:]
         locals = []
         parameterCount = 0
         scopes = [globalScope, [:]]
         loopSlots = []
-        loopDepth = 0
         iterations = 1
         held = []
         self.returns = returns
-        isEntry = entry
     }
 
     static func changes(_ s: ShaderSyntax.Stmt, _ names: inout Set<String>) {
@@ -253,9 +244,8 @@ private struct ShaderChecker {
         guard let rt = ShaderTypes.named(f.returns) else {
             throw fail(f.returns == "void" ? "shader functions return a value" : "unknown type \(f.returns)", f.line, f.column)
         }
-        begin(returns: rt, entry: false, f.body)
+        begin(returns: rt, f.body)
         var params: [Signature.Either] = []
-        var valueParams: [(ShaderSyntax.Parameter, LoomShaderType)] = []
         for p in f.parameters {
             if let h = ShaderHandle.named(p.type) {
                 params.append(.handle(h))
@@ -264,23 +254,23 @@ private struct ShaderChecker {
             guard !p.reference else { throw fail("references are not part of Loom shaders; return a value instead", p.line, p.column) }
             guard let t = ShaderTypes.named(p.type) else { throw fail("unknown type \(p.type)", p.line, p.column) }
             params.append(.value(t))
-            valueParams.append((p, t))
         }
-        for (p, t) in valueParams {
+        for (p, value) in zip(f.parameters, params) {
+            guard case let .value(t) = value else { continue }
             let slot = try allocate(t, p.line, p.column)
             try bind(p.name, .local(slot, t, readOnly: false, constant: nil), p.line, p.column)
         }
         for (p, h) in zip(f.parameters, params) {
             if case let .handle(h) = h { try bind(p.name, .handle(h), p.line, p.column) }
         }
-        parameterCount = valueParams.count
+        parameterCount = locals.count
         let body = try block(f.body)
         functions.append(LoomShaderFunction(parameters: parameterCount, locals: locals, returns: rt, body: body))
         signatures[f.name] = Signature(index: functions.count - 1, parameters: params, returns: rt)
     }
 
     mutating func entryFunction(_ entry: ShaderSyntax.Entry) throws {
-        begin(returns: kind.returnType, entry: true, entry.body)
+        begin(returns: kind.returnType, entry.body)
         var prologue: [LoomShaderStmt] = []
         if kind != .material && kind != .place {
             let slot = try allocate(.float2, entry.line, entry.column)
@@ -326,8 +316,28 @@ private struct ShaderChecker {
     }
 
     mutating func stmt(_ s: ShaderSyntax.Stmt) throws -> [LoomShaderStmt] {
-        let made = try unheld(s)
-        return release() + made
+        let made = try unheld(s), all = release() + made
+        if case .block = s.kind { return all }
+        measure(all, s)
+        return all
+    }
+
+    mutating func nested(_ body: ShaderSyntax.Stmt) throws -> [LoomShaderStmt] {
+        level += 1
+        defer { level -= 1 }
+        return try block([body])
+    }
+
+    mutating func measure(_ made: [LoomShaderStmt], _ s: ShaderSyntax.Stmt) {
+        let heights = made.map { statement in
+            switch statement {
+            case let .assign(_, path, e): path.reduce(e.height) { if case let .index(i) = $1 { max($0, 2 + i.height) } else { max($0, 3) } }
+            case let .branch(e, _, _), let .result(e?): e.height
+            default: 1
+            }
+        }
+        guard deep == nil, let tallest = heights.max(), Self.bodyDepth + 2 * level + tallest >= DecodeLimits.bundled.maxDepth else { return }
+        deep = fail("this statement is nested deeper than a document can store; split a long expression into variables, or move inner branches and loops into a function", s.line, s.column)
     }
 
     mutating func unheld(_ s: ShaderSyntax.Stmt) throws -> [LoomShaderStmt] {
@@ -341,15 +351,15 @@ private struct ShaderChecker {
             return [try assign(target, delta > 0 ? "+=" : "-=", one)]
         case let .branch(c, yes, no):
             let cond = try condition(c), first = release()
-            let a = try block([yes])
-            let b = try no.map { try block([$0]) } ?? []
+            let a = try nested(yes)
+            let b = try no.map { try nested($0) } ?? []
             return first + [.branch(cond, a, b)]
         case let .loop(initial, cond, step, body): return try loop(initial, cond, step, body, s)
         case let .result(e):
             guard let e else { throw fail("return needs a value of type \(returns)", s.line, s.column) }
             return [.result(try coerce(try expr(e), to: returns, e))]
         case .exit, .skip:
-            guard loopDepth > 0 else { throw fail("break and continue belong in a for loop", s.line, s.column) }
+            guard !loopSlots.isEmpty else { throw fail("break and continue belong in a for loop", s.line, s.column) }
             if case .exit = s.kind { return [.exit] }
             return [.skip]
         }
@@ -367,21 +377,25 @@ private struct ShaderChecker {
         }
         var out: [LoomShaderStmt] = []
         for d in declarators {
-            if constant, d.size != nil, let value = d.value, case let .list(items) = value.kind, let hoisted = try? hoistable(d, type: type, items) {
-                try bind(d.name, hoisted, d.line, d.column)
-                continue
+            if constant, d.size != nil, d.value != nil {
+                let before = held
+                if let hoisted = try? self.constant(d, type: type) {
+                    try bind(d.name, hoisted, d.line, d.column)
+                    continue
+                }
+                held = before
             }
             if let size = d.size {
                 guard let n = constInt(size), n >= 1, n <= LoomShaderLimits.arrayLength else { throw fail("an array size is a constant from 1 to \(LoomShaderLimits.arrayLength)", size) }
                 let slot = try allocate(LoomShaderType(type.scalar, type.size, columns: type.columns, count: n), d.line, d.column)
+                var items: [ShaderSyntax.Expr] = []
                 if let value = d.value {
-                    guard case let .list(items) = value.kind, items.count <= n else { throw fail("array \(d.name) takes a list of at most \(n) values", value) }
-                    for k in 0 ..< n {
-                        let v = k < items.count ? try coerce(try expr(items[k]), to: type, items[k]) : zero(type)
-                        out += release() + [.assign(slot, [.index(.int(Int32(k)))], v)]
-                    }
-                } else {
-                    for k in 0 ..< n { out.append(.assign(slot, [.index(.int(Int32(k)))], zero(type))) }
+                    guard case let .list(given) = value.kind, given.count <= n else { throw fail("array \(d.name) takes a list of at most \(n) values", value) }
+                    items = given
+                }
+                for k in 0 ..< n {
+                    let v = k < items.count ? try coerce(try expr(items[k]), to: type, items[k]) : zero(type)
+                    out += release() + [.assign(slot, [.index(.int(Int32(k)))], v)]
                 }
                 try bind(d.name, .local(slot, locals[slot], readOnly: constant, constant: nil), d.line, d.column)
                 continue
@@ -407,25 +421,6 @@ private struct ShaderChecker {
         return out
     }
 
-    mutating func hoistable(_ d: ShaderSyntax.Declarator, type: LoomShaderType, _ items: [ShaderSyntax.Expr]) throws -> Binding? {
-        guard let size = d.size, let n = constInt(size), n >= 1, n <= LoomShaderLimits.arrayLength, items.count <= n else { return nil }
-        var values: [LoomShaderExpr] = []
-        let before = held
-        for item in items {
-            let v = try coerce(try expr(item), to: type, item)
-            guard LoomShaderProgram.isConstant(v) else {
-                held = before
-                return nil
-            }
-            values.append(v)
-        }
-        while values.count < n { values.append(zero(type)) }
-        guard globals.count < LoomShaderLimits.locals else { return nil }
-        globals.append(LoomShaderType(type.scalar, type.size, columns: type.columns, count: n))
-        globalValues.append(values)
-        return .global(globals.count - 1, globals[globals.count - 1], constant: nil)
-    }
-
     mutating func loop(_ initial: ShaderSyntax.Stmt, _ cond: ShaderSyntax.Expr, _ step: ShaderSyntax.Stmt, _ body: ShaderSyntax.Stmt, _ s: ShaderSyntax.Stmt) throws -> [LoomShaderStmt] {
         let shape = "a for loop declares its counter and moves it by a constant: for (int i = 0; i < n; i++)"
         guard case let .declare(typeName, _, declarators) = initial.kind, declarators.count == 1, let type = ShaderTypes.named(typeName), type == .int || type == .uint,
@@ -445,14 +440,9 @@ private struct ShaderChecker {
         guard let start = constInt(initValue), let (comparison, limit) = comparison(cond, with: d.name), let bound = constInt(limit) else {
             return try openLoop(d, type, initValue, cond, delta, body, s)
         }
-        var count: Int
-        switch comparison {
-        case "<" where delta > 0: count = start < bound ? (bound - start + delta - 1) / delta : 0
-        case "<=" where delta > 0: count = start <= bound ? (bound - start) / delta + 1 : 0
-        case ">" where delta < 0: count = start > bound ? (start - bound - delta - 1) / -delta : 0
-        case ">=" where delta < 0: count = start >= bound ? (start - bound) / -delta + 1 : 0
-        case "!=" where (bound - start) % delta == 0 && (bound - start) / delta >= 0: count = (bound - start) / delta
-        default: throw fail("this for loop never ends or never runs; count towards its bound", cond)
+        let even = comparison == "!=" && (bound - start) % delta == 0 && (bound - start) / delta >= 0
+        guard let count = even ? (bound - start) / delta : Self.count(comparison, from: start, to: bound, delta) else {
+            throw fail("this for loop never ends or never runs; count towards its bound", cond)
         }
         if type == .uint, start < 0 { throw fail("a uint counter starts at 0 or more", initValue) }
         guard count <= LoomShaderLimits.loopIterations else { throw fail("a for loop runs at most \(LoomShaderLimits.loopIterations) times; this one runs \(count)", s.line, s.column) }
@@ -468,12 +458,12 @@ private struct ShaderChecker {
         let saved = iterations
         scopes.append([:])
         loopSlots.insert(slot)
-        loopDepth += 1
+        level += 1
         iterations *= count
         defer {
             scopes.removeLast()
             loopSlots.remove(slot)
-            loopDepth -= 1
+            level -= 1
             iterations = saved
         }
         try bind(d.name, .local(slot, type, readOnly: true, constant: nil), d.line, d.column)
@@ -494,7 +484,9 @@ private struct ShaderChecker {
         let moved = LoomShaderExpr.binary(.multiply, .local(turn), .int(step))
         let inner = try turns(d, slot, type, count) { checker in
             let test = try checker.condition(cond), tested = checker.release()
-            return [.assign(slot, [], .binary(.add, .local(first), type == .int ? moved : .convert(.uint, moved)))] + tested + [.branch(test, [], [.exit])] + (try checker.block([body]))
+            let head = [.assign(slot, [], .binary(.add, .local(first), type == .int ? moved : .convert(.uint, moved)))] + tested + [.branch(test, [], [.exit])]
+            checker.measure(head, s)
+            return head + (try checker.block([body]))
         }
         return before + [start, .loop(turn, start: 0, count: count, step: 1, inner)]
     }
@@ -526,6 +518,10 @@ private struct ShaderChecker {
             return known.min()
         }
         guard let start, let (op, limit) = comparison(cond, with: name), let bound = range(limit), let last = delta > 0 ? bound.high : bound.low else { return nil }
+        return Self.count(op, from: start, to: last, delta)
+    }
+
+    static func count(_ op: String, from start: Int, to last: Int, _ delta: Int) -> Int? {
         let span = delta > 0 ? last - start : start - last, step = abs(delta)
         switch op {
         case "<" where delta > 0, ">" where delta < 0: return max(0, (span + step - 1) / step)
@@ -607,9 +603,7 @@ private struct ShaderChecker {
                 node = base
                 continue
             case let .index(base, i):
-                let it = try expr(i)
-                guard it.t.isInteger, it.t.isScalar else { throw fail("an index is an int", i) }
-                path.insert(.index(it.e), at: 0)
+                path.insert(.index(try index(i)), at: 0)
                 node = base
                 continue
             case let .name(n):
@@ -628,6 +622,12 @@ private struct ShaderChecker {
                 throw fail("only variables and their components can be assigned", node)
             }
         }
+    }
+
+    mutating func index(_ i: ShaderSyntax.Expr) throws -> LoomShaderExpr {
+        let v = try expr(i)
+        guard v.t.isInteger, v.t.isScalar else { throw fail("an index is an int", i) }
+        return v.e
     }
 
     func lvalueType(_ e: ShaderSyntax.Expr) throws -> LoomShaderType {
@@ -761,8 +761,7 @@ private struct ShaderChecker {
     mutating func expr(_ e: ShaderSyntax.Expr) throws -> Typed {
         switch e.kind {
         case let .int(v, unsigned):
-            if unsigned { return Typed(e: .uint(UInt32(v)), t: .uint, literal: true) }
-            if v <= UInt64(Int32.max) { return Typed(e: .int(Int32(v)), t: .int, literal: true) }
+            if !unsigned, let small = Int32(exactly: v) { return Typed(e: .int(small), t: .int, literal: true) }
             return Typed(e: .uint(UInt32(v)), t: .uint, literal: true)
         case let .float(v):
             return Typed(e: .float(Float(v)), t: .float, literal: true)
@@ -791,14 +790,13 @@ private struct ShaderChecker {
             guard b.t.isVector, let c = swizzle(name, size: b.t.size) else { throw fail(b.t.isScalar ? "a \(b.t) has no components" : "\(b.t) has no member \(name)", e) }
             return Typed(e: .swizzle(b.e, c), t: LoomShaderType(b.t.scalar, c.count))
         case let .index(base, i):
-            let it = try expr(i)
-            guard it.t.isInteger, it.t.isScalar else { throw fail("an index is an int", i) }
+            let at = try index(i)
             if case let .member(h, "args") = base.kind, case let .name(n) = h.kind, case .handle(.uniforms)? = lookup(n) {
-                return Typed(e: .argument(it.e), t: .float4)
+                return Typed(e: .argument(at), t: .float4)
             }
             let b = try expr(base)
             guard b.t.isArray || b.t.isVector || b.t.isMatrix else { throw fail("\(b.t) can't be indexed", e) }
-            return Typed(e: .index(b.e, it.e), t: b.t.element)
+            return Typed(e: .index(b.e, at), t: b.t.element)
         case let .method(base, name, args):
             guard case let .name(n) = base.kind, case let .handle(h)? = lookup(n) else {
                 if case let .name(n) = base.kind, lookup(n) == nil { throw fail("unknown name \(n)", base) }
@@ -840,36 +838,8 @@ private struct ShaderChecker {
     }
 
     func field(_ h: ShaderHandle, _ name: String, _ e: ShaderSyntax.Expr) throws -> Typed {
-        let input: LoomShaderInput?
-        switch (h, name) {
-        case (.uniforms, "size"): input = .size
-        case (.uniforms, "time"): input = .time
-        case (.uniforms, "scale"): input = .scale
-        case (.uniforms, "targetSize"): input = .targetSize
-        case (.uniforms, "camera"): input = .camera
-        case (.uniforms, "light"): input = .light
-        case (.uniforms, "viewport"): input = .viewport
-        case (.instance, "uv"): input = .instanceUV
-        case (.instance, "cellUV"): input = .instanceCellUV
-        case (.instance, "opacity"): input = .instanceOpacity
-        case (.instance, "cell"): input = .instanceCell
-        case (.instance, "index"): input = .instanceIndex
-        case (.instance, "args"): input = .instanceArgs
-        case (.instance, "cellRect"): input = .instanceCellRect
-        case (.instance, "cellBox"): input = .instanceCellBox
-        case (.surface, "world"): input = .surfaceWorld
-        case (.surface, "normal"): input = .surfaceNormal
-        case (.surface, "color"): input = .surfaceColor
-        case (.surface, "view"): input = .surfaceView
-        case (.surface, "screen"): input = .surfaceScreen
-        case (.surface, "local"): input = .surfaceLocal
-        case (.surface, "localNormal"): input = .surfaceLocalNormal
-        case (.surface, "localView"): input = .surfaceLocalView
-        case (.surface, "model"): input = .surfaceModel
-        case (.uniforms, "args"): throw fail("read an argument as u.args[i]", e)
-        default: input = nil
-        }
-        guard let input, input.available(in: kind) else { throw fail("\(name) is not available in a \(kind.rawValue) shader", e) }
+        if h == .uniforms, name == "args" { throw fail("read an argument as u.args[i]", e) }
+        guard let input = LoomShaderInput.byName["\(h.rawValue).\(name)"], input.available(in: kind) else { throw fail("\(name) is not available in a \(kind.rawValue) shader", e) }
         return Typed(e: .input(input), t: input.type)
     }
 

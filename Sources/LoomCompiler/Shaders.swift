@@ -7,7 +7,7 @@ extension Codegen {
         if let info = analyzedShaders[index], info.name.utf8.elementsEqual(name.utf8) { return info }
         let shader = file.shaders[index]
         guard var info = LoomShaderCode.analyze(name: name, source: shader.source, line: shader.loc.line) else { return nil }
-        if case let .success(program) = portableShader(at: index) {
+        if case let .success((program, _)) = portableShader(at: index) {
             info.source = program.metalSource(name: name)
             info.program = program.value
         }
@@ -15,17 +15,11 @@ extension Codegen {
         return info
     }
 
-    mutating func portableShader(at index: Int) -> Result<LoomShaderProgram, ShaderLanguageError> {
+    mutating func portableShader(at index: Int) -> Result<(program: LoomShaderProgram, deep: ShaderLanguageError?), ShaderLanguageError> {
         if let cached = portableShaders[index] { return cached }
         let shader = file.shaders[index]
-        let result: Result<LoomShaderProgram, ShaderLanguageError>
-        do {
-            result = .success(try LoomShaderLanguage.compile(shader.source, name: shader.name))
-        } catch let e as ShaderLanguageError {
-            result = .failure(e)
-        } catch {
-            result = .failure(ShaderLanguageError(message: "\(error)", line: 1, column: 1))
-        }
+        let result = Result { try LoomShaderLanguage.measured(shader.source, name: shader.name) }
+            .mapError { $0 as? ShaderLanguageError ?? ShaderLanguageError(message: "\($0)", line: 1, column: 1) }
         portableShaders[index] = result
         return result
     }
@@ -38,11 +32,17 @@ extension Codegen {
     mutating func shaderTable() throws -> Value {
         var table: [String: Value] = [:]
         for (index, s) in file.shaders.enumerated() {
-            if trust < .app, case let .failure(e) = portableShader(at: index) {
+            func refused(_ e: ShaderLanguageError, _ reason: String = "") -> CompileError {
                 var at = s.loc
                 at.line += e.line - 1
                 at.column = e.column
-                throw error("shader \(s.name): \(e.message). A \(trust.name) document runs only Loom shaders, the portable subset described in the shaders docs; custom Metal needs app trust", at)
+                return error("shader \(s.name): \(e.message)\(reason)", at)
+            }
+            switch portableShader(at: index) {
+            case let .failure(e) where trust < .app:
+                throw refused(e, ". A \(trust.name) document runs only Loom shaders, the portable subset described in the shaders docs; custom Metal needs app trust")
+            case let .success((_, deep?)): throw refused(deep)
+            default: break
             }
             guard let info = shaderInfo(at: index, named: s.name) else {
                 throw error("shader \(s.name) must define LOOM_COLOR_EFFECT(\(s.name)), LOOM_DISTORTION_EFFECT(\(s.name)), LOOM_LAYER_EFFECT(\(s.name)) or LOOM_FILL(\(s.name))", s.loc)
