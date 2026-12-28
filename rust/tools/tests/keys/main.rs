@@ -171,7 +171,7 @@ fn a_page_key_ends_the_roll_of_the_wheel() {
         inverted: false,
     };
     screen.inputs(&[Touch::RollsWheel(true), notch]);
-    let mut roll = |screen: &mut Screen, now: f64| {
+    let roll = |screen: &mut Screen, now: f64| {
         screen.wait(now);
         screen.input(Touch::WheelFrame);
         offset(screen)
