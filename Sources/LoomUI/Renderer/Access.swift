@@ -18,12 +18,13 @@ public struct Access {
             case .slider: self = .slider
             case .levelIndicator: self = .meter
             case .progressIndicator: self = .progress
-            case .group: self = .group
+            case .group, .timePicker, .tokens: self = .group
             case .row: self = .row
             case .menuItem: self = .menuItem
             case .tabGroup: self = .tabGroup
-            case .textField: self = .field
+            case .textField, .codeField: self = .field
             case .radioGroup: self = .radioGroup
+            case .scrollBar: self = .scrollBar
             }
         }
 
