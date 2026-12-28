@@ -61,15 +61,15 @@ final class RustHostedPage {
         return runtime.document.nodes.allSatisfy { node in
             switch node.kind {
             case .textField: return !node.props.contains { [.onChange, .onTap, .onFocus, .secure, .limit, .allow, .secretField].contains($0.key) }
-            case .timePicker: return runtime.document.slot(named: "$focusedField") == nil
-            case .searchField, .tokenField, .codeField, .keyEntry: return false
-            default: return !node.kind.isScroll || !holdsTime(node, runtime.document.nodes)
+            case .timePicker, .keyEntry: return runtime.document.slot(named: "$focusedField") == nil && (node.kind == .timePicker || !node.props.contains { $0.key == .onFocus })
+            case .searchField, .tokenField, .codeField: return false
+            default: return !node.kind.isScroll || !holdsPicker(node, runtime.document.nodes)
             }
         }
     }
 
-    private static func holdsTime(_ node: Node, _ nodes: [Node]) -> Bool {
-        node.children.contains { nodes.indices.contains(Int($0)) && (nodes[Int($0)].kind == .timePicker || holdsTime(nodes[Int($0)], nodes)) }
+    private static func holdsPicker(_ node: Node, _ nodes: [Node]) -> Bool {
+        node.children.contains { nodes.indices.contains(Int($0)) && ([.timePicker, .keyEntry].contains(nodes[Int($0)].kind) || holdsPicker(nodes[Int($0)], nodes)) }
     }
 
     private static func opening(_ runtime: LoomRuntime, _ palette: Palette) -> Opening {
@@ -422,8 +422,7 @@ extension Screen {
         if document.uses(.scrollPath), scrollPathPage() !== self { return "scroll path of another page" }
         if let refused = hostedRefusal, refused.runtime == identity { return refused.reason }
         func refuse(_ reason: String) -> String { hostedRefusal = (identity, reason); return reason }
-        if runtime.dropTargets { return refuse("drop target") }
-        if hostedPage == nil, document.uses(.physics) || document.nodes.contains(where: { $0.kind == .scene3D }) { return refuse("game or 3D scene") }
+        if hostedPage == nil, document.uses(.physics), document.uses(.body, .joint, .game) { return refuse("host physics bodies") }
         if painter.isStage { return "stage" }
         if reorder != nil { return "rows are dragged" }
         if painter.swipes.tracks, hostedPage?.shows(runtime, theme) != true { return "scrolling" }
@@ -457,7 +456,8 @@ extension Screen {
         if runtime.hasLoadMore, var more = held.observe([.string("loadMore")]) {
             while let id = more.text() { _ = runtime.handle("loadMore", [.string(id)]) }
         }
-        if probe != nil, var frames = held.observe([.string("openingFrames")]) { _ = runtime.root.adoptPageFrames(&frames) }
+        if probe != nil || runtime.dropTargets || scenes != nil || physicsSimulation != nil, var frames = held.observe([.string("openingFrames")]) { _ = runtime.root.adoptPageFrames(&frames) }
+        physicsSimulation?.sync()
         if !painter.swipes.isEmpty || held.isSwiping {
             held.followSwipes { held.wake { relayout() } }
             if held.holdsSwipes { _ = held.settle() }

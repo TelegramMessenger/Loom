@@ -462,7 +462,7 @@ impl NativePage {
             self.tokens
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
-            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
+            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
             let theme_gen = snapshot.layout.theme.generation();
             if self.palette.as_ref().is_none_or(|(known, _)| *known != theme_gen) {
                 self.palette = None;
@@ -1120,7 +1120,10 @@ fn borrow_children(
         return borrow_children(rest, empty, active >> 1, previous, draw);
     }
     loom_bridge::with_painted_page(*handle, |snapshot| {
-        page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
+        {
+            let _child = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
+            page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
+        }
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {

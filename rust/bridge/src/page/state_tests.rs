@@ -734,6 +734,39 @@ fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
 }
 
 #[test]
+fn page_pointer_observes_native_holds_and_current_topmost_target() {
+    let page = PointerPage::open(r#"
+        state taps = 0
+        state holds = 0
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .trailing) {
+                Rect().frame(width: 20, height: 30).fill(.green).onTap { taps += 100 }
+            }.background(.red).frame(width: 80, height: 30).onTap { taps += 1 }.onLongPress { holds += 1 }.id("target")
+        }.fillWidth().fillHeight()
+    "#);
+    let mut taps = 0;
+    let mut holds = 0;
+    for (x, dx, dy, shown, fired) in [
+        (20., 2., -2., true, true), (20., -2., 0., true, false),
+        (20., 0., 2., true, false), (20., 0., 0., false, false),
+        (59.25, 1.5, 0., true, false), (20., 0., 0., true, true),
+    ] {
+        let down = [x, 15.];
+        let reply = page.send(0, down, &[int(1), vec![2], vec![2]]);
+        assert_ne!(reply[25] & 16, 0);
+        page.send(12, [x + dx, 15. + dy], &[vec![1 + shown as u8]]);
+        page.send(1, down, &[vec![0], vec![1]]);
+        holds += usize::from(fired);
+        taps += usize::from(!fired);
+        assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), int(holds), "{x} {dx} {dy}");
+        assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(taps));
+    }
+    page.send(0, [59.25, 15.], &[int(1), vec![2], vec![2]]);
+    page.send(1, [60.75, 15.], &[vec![0], vec![1]]);
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(taps));
+}
+
+#[test]
 fn page_pointer_checks_the_window_before_releasing() {
     let page = PointerPage::open(r#"
         state taps = 0
@@ -790,6 +823,55 @@ fn page_pointer_hosted_editors() {
             assert!(reply.windows(5).any(|r| r == b"iBeam"), "{target}");
         }
         page.exercise();
+    }
+}
+
+#[test]
+fn page_pointer_color_picker_tracks_the_part_and_reports_changes() {
+    let page = PointerPage::open(r##"
+        state seen = []
+        state color = "#ff0000"
+        ColorPicker(color: color).frame(width: 100, height: 80).id("target")
+            .onChange { color = newValue; seen.append(color) }
+    "##);
+    let release = [vec![0], vec![1]];
+    page.send(0, [50., 20.], &[int(1)]);
+    page.send(6, [50., 20.], &[int(3)]);
+    page.send(6, [50., 58.], &[int(3)]);
+    page.send(1, [50., 58.], &release);
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(),
+        list(&[text("#80ffff"), text("#ffffff"), text("#ffffff")]));
+    page.send(0, [50., 0.], &[int(1)]);
+    page.send(1, [50., 0.], &release);
+    for (x, expected) in [(58., "#000000"), (42., "#00ffff")] {
+        page.send(0, [50., 52.], &[int(1)]);
+        page.send(6, [x, 52.], &[int(3)]);
+        page.send(1, [x, 52.], &release);
+        assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), text(expected));
+    }
+    page.exercise();
+}
+
+#[test]
+fn page_pointer_color_picker_stops_when_temporarily_blocked() {
+    let page = PointerPage::open(r##"
+        state locked = false
+        state busy = false
+        state count = 0
+        VStack {
+            ColorPicker(color: "#ff0000").frame(width: 100, height: 80)
+                .disabled(locked).onChange { count += 1 }
+        }.busy(busy)
+    "##);
+    for slot in 0..2 {
+        page.send(0, [50., 20.], &[int(1)]);
+        for value in [2, 1] {
+            ask(page.0, &[text("send"), int(2), list(&[int(0), int(slot), vec![value]])]).unwrap();
+            ask(page.0, &[text("render"), list(&[100, 80, 2, 1, 1, 0, 0, 0].map(int)), list(&[])]).unwrap();
+        }
+        page.send(6, [80., 15.], &[int(3)]);
+        page.send(1, [80., 15.], &[vec![0], vec![1]]);
+        assert_eq!(ask(page.0, &[text("read"), int(2)]).unwrap(), int(slot + 1));
     }
 }
 
