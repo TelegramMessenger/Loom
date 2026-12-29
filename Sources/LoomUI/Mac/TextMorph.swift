@@ -12,7 +12,6 @@ final class TextMorph {
     let total: Double
     let counts: TextMorphCounts
     let drawn: Drawn?
-    weak var host: TextLayer?
     private(set) var ended = false
 
     #if DEBUG
@@ -348,32 +347,90 @@ final class TextMorph {
                          total: stage.timing.bandTotal(for: timing, keepsLines: plan.keepsLines), counts: counts)
     }
 
-    func run() {
-        guard SnapshotReplay.time == nil else { return SnapshotReplay.queue.schedule(after: total) { [weak self] in self?.end() } }
+    func run(in layer: CALayer, _ done: @escaping () -> Void) {
+        container.opacity = 0
+        container.masksToBounds = true
+        layer.addSublayer(container)
         let clock = CABasicAnimation("opacity", from: 1, to: 1, seconds: total)
         container.add(clock, forKey: "morph.clock")
-        LoomFrameCommit.afterAnimations(on: container, keys: ["morph.clock"]) { [weak self] in self?.end() }
+        guard SnapshotReplay.time == nil else { return SnapshotReplay.queue.schedule(after: total, done) }
+        LoomFrameCommit.afterAnimations(on: container, keys: ["morph.clock"], done)
     }
 
-    func end() {
-        if let h = host, h.morph === self {
-            h.endMorph()
-        } else {
-            finish()
-        }
+    func reveal(from height: CGFloat, curve: LoomCurve?) {
+        guard abs(height - size.height) > 0.5 else { return }
+        let slack: CGFloat = 8, reveal = CALayer()
+        reveal.backgroundColor = CGColor(gray: 0, alpha: 1)
+        reveal.anchorPoint = .zero
+        reveal.frame = CGRect(x: -size.width, y: -slack, width: size.width * 3, height: size.height + slack)
+        let from = NSValue(rect: CGRect(x: 0, y: 0, width: size.width * 3, height: height + slack)), to = NSValue(rect: reveal.bounds)
+        reveal.add(curve?.animation(keyPath: "bounds", from: from, to: to) ?? CABasicAnimation("bounds", from: from, to: to, seconds: 0.2, curve: .init(name: .easeOut)), forKey: "bounds")
+        container.mask = reveal
     }
 
     func finish() {
         guard !ended else { return }
         ended = true
-        host = nil
         container.retireFromSuperlayer()
     }
 }
 
-extension LoomView {
-    public func textMorph(_ element: Element) -> (moved: Int, removed: Int, inserted: Int, lines: Int, duration: Double)? {
-        guard let m = (element.renderObject as? TextLayer)?.morph, !m.ended else { return nil }
-        return (m.counts.moved, m.counts.removed, m.counts.inserted, m.counts.lines, m.total)
+final class LoomMorphingText: LoomInlineEmoji {
+    private static let restKey = "morph.rest"
+    private static let clear = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra)?.makeImage()
+    private(set) var shown: (side: TextMorph.Side, position: CGPoint)?
+    private weak var layer: CALayer?
+    private(set) var morph: TextMorph?
+
+    func show(_ side: TextMorph.Side, in layer: CALayer, scale: CGFloat, space: CGColorSpace, curve: LoomCurve?, plain: Bool) {
+        let old = shown
+        self.layer = layer
+        shown = (side, layer.position)
+        guard let old, old.side.box.string != side.box.string else {
+            if let morph, morph.size == side.bounds.size { rest(layer, morph) } else { end() }
+            return
+        }
+        let drawn = morph?.drawn
+        end()
+        let shift = layer.animation(forKey: "position") != nil ? .zero : CGPoint(x: old.position.x - layer.position.x, y: old.position.y - layer.position.y)
+        guard plain, isEmpty, covers.isEmpty, !TextLayer.reducesMotion(), layer.superlayer != nil, !old.side.bounds.isEmpty, !side.bounds.isEmpty,
+              let next = TextMorph.make(from: old.side, to: side, shift: shift, scale: scale, space: space, curve: curve, drawn: drawn) else {
+            if let swap = LoomContentTransition.text("textMorph", from: old.side.box.string as String, to: side.box.string as String, reducesMotion: TextLayer.reducesMotion()) {
+                layer.add(CATransition(swap), forKey: kCATransition)
+            }
+            return
+        }
+        morph = next
+        next.reveal(from: old.side.bounds.height, curve: curve)
+        next.run(in: layer) { [weak self, weak next] in
+            if let self, let next, self.morph === next { self.end() }
+        }
+        rest(layer, next)
+    }
+
+    private func rest(_ layer: CALayer, _ morph: TextMorph) {
+        guard let left = LoomFrameCommit.timeLeft(on: morph.container, keys: ["morph.clock"]) ?? (layer.animation(forKey: Self.restKey) == nil ? morph.total : nil) else { return }
+        if layer.animation(forKey: Self.restKey) == nil {
+            layer.add(CABasicAnimation("contents", from: Self.clear, to: Self.clear, seconds: left), forKey: Self.restKey)
+        }
+        for ink in layer.sublayers ?? [] where ink !== morph.container && ink.animation(forKey: Self.restKey) == nil {
+            ink.add(CABasicAnimation("opacity", from: 0, to: 0, seconds: left), forKey: Self.restKey)
+        }
+    }
+
+    func end() {
+        guard let morph else { return }
+        self.morph = nil
+        LoomLayerTransaction.still {
+            morph.finish()
+            layer?.removeAnimation(forKey: Self.restKey)
+            layer?.sublayers?.forEach { $0.removeAnimation(forKey: Self.restKey) }
+        }
+    }
+
+    override func removeAll() {
+        end()
+        shown = nil
+        super.removeAll()
     }
 }

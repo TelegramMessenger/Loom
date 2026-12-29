@@ -1,9 +1,28 @@
 import AppKit
 import CoreText
 import XCTest
+import CLoomMacDisplay
 @testable import LoomCompiler
 @testable import LoomCore
 @_spi(LoomBench) @testable import LoomUI
+
+@dynamicMemberLookup
+struct PageText {
+    let layer: CALayer
+    var media: LoomMorphingText? { LoomMacKeptMedia(layer) as? LoomMorphingText }
+    var morph: TextMorph? { media?.morph }
+    var box: TextBox? { media?.shown?.side.box }
+    var rests: Bool { layer.animation(forKey: "morph.rest") != nil }
+    var hasGlyphs: Bool { !rests && (layer.contents != nil || layer.sublayers?.isEmpty == false) }
+
+    init(_ view: LoomView) throws {
+        func texts(_ l: CALayer) -> [CALayer] { (LoomMacKeptMedia(l) != nil || LoomMacKeptPaint(l) != nil || l.contents != nil ? [l] : []) + (l.sublayers ?? []).flatMap(texts) }
+        layer = try XCTUnwrap(texts(try XCTUnwrap(view.rustPage?.shownContent)).first)
+    }
+
+    func endMorph() { media?.end() }
+    subscript<T>(dynamicMember path: KeyPath<CALayer, T>) -> T { layer[keyPath: path] }
+}
 
 final class TextMorphTests: XCTestCase {
     override func tearDown() {
@@ -77,12 +96,10 @@ final class TextMorphTests: XCTestCase {
             Text(t).font(size: 13).frame(width: \(width))\(modifiers).id("t")
         }
         """
-        return try rendered(source, width: 300, height: 300, state: ["t": .string(text)])
+        return try rendered(source, width: 300, height: 300, state: ["t": .string(text)], encoded: true)
     }
 
-    private func layer(_ view: LoomView) throws -> TextLayer {
-        try XCTUnwrap(view.element(id: "t")?.renderObject as? TextLayer)
-    }
+    private func layer(_ view: LoomView) throws -> PageText { try PageText(view) }
 
     private func pixels(_ layer: CALayer) -> Data? {
         func display(_ l: CALayer) {
@@ -107,9 +124,9 @@ final class TextMorphTests: XCTestCase {
         v.runtime.set("t", .string("Hello world, see you at six or a little after that"))
         v.updateNow()
         let morph = try XCTUnwrap(l.morph)
-        XCTAssertTrue(morph.container.superlayer === l)
-        XCTAssertNil(l.contents)
-        let counts = try XCTUnwrap(v.textMorph(try XCTUnwrap(v.element(id: "t"))))
+        XCTAssertTrue(morph.container.superlayer === l.layer)
+        XCTAssertTrue(l.rests)
+        let counts = try XCTUnwrap(l.morph).counts
         XCTAssertGreaterThan(counts.moved, 15)
         XCTAssertGreaterThan(counts.inserted, 10)
         XCTAssertGreaterThan(counts.removed, 0)
@@ -121,14 +138,35 @@ final class TextMorphTests: XCTestCase {
         let fresh = try view("Hello world, see you at six or a little after that")
         let s = try layer(fresh)
         XCTAssertEqual(l.bounds, s.bounds)
-        let a = try XCTUnwrap(pixels(l)), b = try XCTUnwrap(pixels(s))
+        let a = try XCTUnwrap(pixels(l.layer)), b = try XCTUnwrap(pixels(s.layer))
         XCTAssertGreaterThan(a.contains { $0 != 0 } ? 1 : 0, 0)
         XCTAssertEqual(a, b)
     }
 
+    func testTheScreenShowsTheOldTextThenTheLettersOnTheWayThenTheNewText() throws {
+        TextLayer.reducesMotion = { false }
+        let v = try view("Alpha beta gamma"), l = try layer(v), root = try XCTUnwrap(sequence(first: l.layer, next: \.superlayer).first { $0.bounds.size == v.bounds.size })
+        root.isGeometryFlipped = true
+        func shown() throws -> Data { try XCTUnwrap(coreAnimationImage(of: root).cgImage?.dataProvider?.data as Data?) }
+        func distance(_ a: Data, _ b: Data) -> Int { zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) } }
+        let old = try shown()
+        v.runtime.set("t", .string("Alpha delta gamma"))
+        v.updateNow()
+        let first = try shown(), total = try XCTUnwrap(l.morph).total
+        RunLoop.main.run(until: Date().addingTimeInterval(total * 0.2))
+        let middle = try shown()
+        RunLoop.main.run(until: Date().addingTimeInterval(total + 0.2))
+        XCTAssertNil(l.morph)
+        let new = try shown(), whole = distance(old, new)
+        XCTAssertGreaterThan(whole, 0)
+        XCTAssertLessThan(distance(first, old) * 3, whole)
+        XCTAssertGreaterThan(distance(middle, old) * 20, whole)
+        XCTAssertGreaterThan(distance(middle, new) * 20, whole)
+    }
+
     func testColoursWithTheSameHashStillDiffer() throws {
         func style(_ color: String) throws -> Int {
-            let view = try rendered("Text { Span(\"a\").color(\"\(color)\") }.id(\"t\")", width: 40, height: 40)
+            let view = try rendered("Text { Span(\"a\").color(\"\(color)\") }.contentTransition(\"textMorph\").id(\"t\")", width: 40, height: 40, encoded: true)
             let box = try XCTUnwrap(layer(view).box)
             let atlas = LoomGlyphAtlas.make(box: box, color: .black, bounds: CGRect(origin: .zero, size: box.size), scale: 2, inset: Insets(), align: .start, space: LoomRasterSpace.sRGB, limit: 4)
             return try XCTUnwrap(atlas?.glyphs.first).style
@@ -148,7 +186,7 @@ final class TextMorphTests: XCTestCase {
             v.updateNow()
             gone = l.morph
             XCTAssertNotNil(gone)
-            gone?.end()
+            l.endMorph()
         }
         XCTAssertNil(l.morph)
         XCTAssertNil(gone)
@@ -227,7 +265,7 @@ final class TextMorphTests: XCTestCase {
         push.runtime.set("t", .string("Second"))
         push.updateNow()
         XCTAssertNil(p.morph)
-        XCTAssertNotNil(p.animation(forKey: kCATransition))
+        XCTAssertNotNil(p.layer.animation(forKey: kCATransition))
     }
 
     func testStreamKeepsTheLeadingWordsAndMasksTheOutgoingSuffix() throws {
@@ -244,7 +282,7 @@ final class TextMorphTests: XCTestCase {
         let start = try XCTUnwrap(grow.fromValue as? CGFloat)
         XCTAssertGreaterThan(start, 0)
         XCTAssertEqual(try XCTUnwrap(suffix.mask).frame.minX, cover.frame.minX + start, accuracy: 0.5)
-        XCTAssertNil(l.animation(forKey: kCATransition))
+        XCTAssertNil(l.layer.animation(forKey: kCATransition))
         XCTAssertEqual(suffix.animation(forKey: "loom.stream.leave")?.duration, 0.12)
         XCTAssertNotNil(cover.sublayers?.last?.animation(forKey: "loom.stream.show"))
 
@@ -265,22 +303,22 @@ final class TextMorphTests: XCTestCase {
         TextLayer.reducesMotion = { false }
         let v = try view("٩", modifiers: ".contentTransition(\"pushNumeric\")")
         let label = try layer(v)
-        XCTAssertNil(label.animation(forKey: kCATransition))
+        XCTAssertNil(label.layer.animation(forKey: kCATransition))
 
         for (value, direction) in [("١٠", CATransitionSubtype.fromTop), ("٨", .fromBottom)] {
             v.runtime.set("t", .string(value))
             v.updateNow()
-            let push = try XCTUnwrap(label.animation(forKey: kCATransition) as? CATransition)
+            let push = try XCTUnwrap(label.layer.animation(forKey: kCATransition) as? CATransition)
             XCTAssertEqual(push.type, .push)
             XCTAssertEqual(push.subtype, direction)
             XCTAssertEqual(push.duration, 0.2)
         }
 
-        label.removeAnimation(forKey: kCATransition)
+        label.layer.removeAnimation(forKey: kCATransition)
         TextLayer.reducesMotion = { true }
         v.runtime.set("t", .string("١٢"))
         v.updateNow()
-        XCTAssertNil(label.animation(forKey: kCATransition))
+        XCTAssertNil(label.layer.animation(forKey: kCATransition))
     }
 
     func testStreamFadesNumericUpdatesAndRespectsReduceMotion() throws {
@@ -289,7 +327,7 @@ final class TextMorphTests: XCTestCase {
         let l = try layer(v)
         v.runtime.set("t", .string("Downloading 43 MB, 1:02 left"))
         v.updateNow()
-        let tick = try XCTUnwrap(l.animation(forKey: kCATransition) as? CATransition)
+        let tick = try XCTUnwrap(l.layer.animation(forKey: kCATransition) as? CATransition)
         XCTAssertEqual(tick.duration, 0.14)
         XCTAssertEqual(tick.type, .fade)
         XCTAssertNil(l.mask)
@@ -304,7 +342,7 @@ final class TextMorphTests: XCTestCase {
         TextLayer.reducesMotion = { true }
         v.runtime.set("t", .string("Unpacking"))
         v.updateNow()
-        XCTAssertNil(l.animation(forKey: kCATransition))
+        XCTAssertNil(l.layer.animation(forKey: kCATransition))
         XCTAssertNil(l.mask)
         XCTAssertEqual(l.box?.string as String?, "Unpacking")
     }
@@ -317,17 +355,17 @@ final class TextMorphTests: XCTestCase {
         let l = try layer(v)
         v.runtime.set("t", .string(english))
         v.updateNow()
-        XCTAssertNil(l.animation(forKey: kCATransition))
-        let counts = try XCTUnwrap(v.textMorph(try XCTUnwrap(v.element(id: "t"))))
+        XCTAssertNil(l.layer.animation(forKey: kCATransition))
+        let counts = try XCTUnwrap(l.morph).counts
         XCTAssertEqual(counts.moved, 0)
         XCTAssertGreaterThan(counts.lines, 10)
         XCTAssertGreaterThan(counts.removed, 10)
         XCTAssertGreaterThan(counts.inserted, 10)
-        XCTAssertLessThan(counts.duration, 0.75)
+        XCTAssertLessThan(try XCTUnwrap(l.morph).total, 0.75)
         l.endMorph()
         XCTAssertNil(l.morph)
         let fresh = try view(english, width: 290)
-        let a = try XCTUnwrap(pixels(l)), b = try XCTUnwrap(pixels(try layer(fresh)))
+        let a = try XCTUnwrap(pixels(l.layer)), b = try XCTUnwrap(pixels(try layer(fresh).layer))
         XCTAssertEqual(a, b)
     }
 
@@ -338,7 +376,7 @@ final class TextMorphTests: XCTestCase {
         r.runtime.set("t", .string("Typing"))
         r.updateNow()
         XCTAssertNil(rl.morph)
-        XCTAssertNotNil(rl.animation(forKey: kCATransition))
+        XCTAssertNotNil(rl.layer.animation(forKey: kCATransition))
     }
 
     func testANewTextDuringAMorphRestartsFromTheLastTarget() throws {
@@ -412,14 +450,14 @@ final class TextMorphTests: XCTestCase {
             Text(spans: s).offset(x: 10, y: 6).contentTransition("textMorph").id("t")
         }
         """
-        let v = LoomView(document: try LoomCompiler.compile(source), initialState: ["s": .list([.record(["text": .string(original), "host": .string("chat/m1.v1")])])],
+        let v = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), initialState: ["s": .list([.record(["text": .string(original), "host": .string("chat/m1.v1")])])],
                          frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
         v.updateNow()
         let l = try layer(v)
         XCTAssertNotNil(l.box?.key.host)
         v.runtime.set("s", .list([.record(["text": .string(translated), "host": .string("chat/m1.v2")])]))
         v.updateNow()
-        let counts = try XCTUnwrap(v.textMorph(try XCTUnwrap(v.element(id: "t"))))
+        let counts = try XCTUnwrap(l.morph).counts
         XCTAssertGreaterThan(counts.inserted, 30)
         XCTAssertGreaterThan(counts.removed, 30)
         XCTAssertLessThan(counts.moved, 6)
@@ -476,7 +514,7 @@ final class TextMorphTests: XCTestCase {
         v.updateNow()
 
         let morph = try XCTUnwrap(l.morph)
-        let counts = try XCTUnwrap(v.textMorph(try XCTUnwrap(v.element(id: "t"))))
+        let counts = try XCTUnwrap(l.morph).counts
         XCTAssertEqual(counts.removed, 1)
         XCTAssertEqual(counts.inserted, 1)
         XCTAssertGreaterThan(counts.moved, 0)
@@ -487,7 +525,7 @@ final class TextMorphTests: XCTestCase {
         l.endMorph()
         XCTAssertNil(l.morph)
         let fresh = try view(edited, width: 320)
-        XCTAssertEqual(try XCTUnwrap(pixels(l)), try XCTUnwrap(pixels(try layer(fresh))))
+        XCTAssertEqual(try XCTUnwrap(pixels(l.layer)), try XCTUnwrap(pixels(try layer(fresh).layer)))
     }
 
     func testOneLetterEditNearStartAndEndOfLongTextMorphsOnlyEditedToken() throws {
@@ -501,14 +539,14 @@ final class TextMorphTests: XCTestCase {
         vStart.runtime.set("t", .string(startEdited))
         vStart.updateNow()
         let startMorph = try XCTUnwrap(lStart.morph)
-        let startCounts = try XCTUnwrap(vStart.textMorph(try XCTUnwrap(vStart.element(id: "t"))))
+        let startCounts = try XCTUnwrap(lStart.morph).counts
         XCTAssertEqual(startCounts.removed, 1)
         XCTAssertEqual(startCounts.inserted, 1)
         XCTAssertGreaterThan(startCounts.moved, 0)
         XCTAssertLessThanOrEqual(startCounts.moved, 20)
         XCTAssertLessThan(morphSublayerCount(startMorph), 30)
         lStart.endMorph()
-        XCTAssertEqual(try XCTUnwrap(pixels(lStart)), try XCTUnwrap(pixels(try layer(try view(startEdited, width: 320)))))
+        XCTAssertEqual(try XCTUnwrap(pixels(lStart.layer)), try XCTUnwrap(pixels(try layer(try view(startEdited, width: 320)).layer)))
 
         let reflowEdited = original.replacingCharacters(in: startRange, with: "quicks")
         let vReflow = try view(original, width: 290)
@@ -516,13 +554,13 @@ final class TextMorphTests: XCTestCase {
         vReflow.runtime.set("t", .string(reflowEdited))
         vReflow.updateNow()
         let reflowMorph = try XCTUnwrap(lReflow.morph)
-        let reflowCounts = try XCTUnwrap(vReflow.textMorph(try XCTUnwrap(vReflow.element(id: "t"))))
+        let reflowCounts = try XCTUnwrap(lReflow.morph).counts
         XCTAssertEqual(reflowCounts.removed, 0)
         XCTAssertEqual(reflowCounts.inserted, 1)
         XCTAssertGreaterThan(reflowCounts.moved, 0)
         XCTAssertLessThan(morphSublayerCount(reflowMorph), TextMorph.maxGlyphs + 20)
         lReflow.endMorph()
-        XCTAssertEqual(try XCTUnwrap(pixels(lReflow)), try XCTUnwrap(pixels(try layer(try view(reflowEdited, width: 290)))))
+        XCTAssertEqual(try XCTUnwrap(pixels(lReflow.layer)), try XCTUnwrap(pixels(try layer(try view(reflowEdited, width: 290)).layer)))
 
         let endRange = try XCTUnwrap(original.range(of: "morning", options: .backwards))
         let endEdited = original.replacingCharacters(in: endRange, with: "marning")
@@ -531,14 +569,14 @@ final class TextMorphTests: XCTestCase {
         vEnd.runtime.set("t", .string(endEdited))
         vEnd.updateNow()
         let endMorph = try XCTUnwrap(lEnd.morph)
-        let endCounts = try XCTUnwrap(vEnd.textMorph(try XCTUnwrap(vEnd.element(id: "t"))))
+        let endCounts = try XCTUnwrap(lEnd.morph).counts
         XCTAssertEqual(endCounts.removed, 1)
         XCTAssertEqual(endCounts.inserted, 1)
         XCTAssertGreaterThan(endCounts.moved, 0)
         XCTAssertLessThanOrEqual(endCounts.moved, 12)
         XCTAssertLessThan(morphSublayerCount(endMorph), 25)
         lEnd.endMorph()
-        XCTAssertEqual(try XCTUnwrap(pixels(lEnd)), try XCTUnwrap(pixels(try layer(try view(endEdited, width: 320)))))
+        XCTAssertEqual(try XCTUnwrap(pixels(lEnd.layer)), try XCTUnwrap(pixels(try layer(try view(endEdited, width: 320)).layer)))
     }
 
     func testWholeTextRewriteOfLongTextStillMorphsFully() throws {
@@ -549,14 +587,14 @@ final class TextMorphTests: XCTestCase {
         v.runtime.set("t", .string(rewritten))
         v.updateNow()
 
-        let counts = try XCTUnwrap(v.textMorph(try XCTUnwrap(v.element(id: "t"))))
+        let counts = try XCTUnwrap(l.morph).counts
         XCTAssertEqual(counts.moved, 0)
         XCTAssertGreaterThan(counts.lines, 40)
         XCTAssertGreaterThan(counts.removed, 40)
         XCTAssertGreaterThan(counts.inserted, 40)
         l.endMorph()
         XCTAssertNil(l.morph)
-        XCTAssertEqual(try XCTUnwrap(pixels(l)), try XCTUnwrap(pixels(try layer(try view(rewritten, width: 320)))))
+        XCTAssertEqual(try XCTUnwrap(pixels(l.layer)), try XCTUnwrap(pixels(try layer(try view(rewritten, width: 320)).layer)))
     }
 
     func testOneLetterEditInLongHostedBubbleTextMorphsOnlyEditedToken() throws {
@@ -572,14 +610,14 @@ final class TextMorphTests: XCTestCase {
             Text(spans: s).offset(x: 10, y: 6).contentTransition("textMorph").id("t")
         }
         """
-        let v = LoomView(document: try LoomCompiler.compile(source),
+        let v = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()),
                          initialState: ["s": .list([.record(["text": .string(original), "host": .string("chat/long.v1")])])],
                          frame: NSRect(x: 0, y: 0, width: 400, height: 1400), trust: .app)
         v.updateNow()
         let l = try layer(v)
         v.runtime.set("s", .list([.record(["text": .string(edited), "host": .string("chat/long.v2")])]))
         v.updateNow()
-        let counts = try XCTUnwrap(v.textMorph(try XCTUnwrap(v.element(id: "t"))))
+        let counts = try XCTUnwrap(l.morph).counts
         XCTAssertEqual(counts.removed, 1)
         XCTAssertEqual(counts.inserted, 1)
         XCTAssertGreaterThan(counts.moved, 0)
@@ -599,7 +637,7 @@ final class TextMorphTests: XCTestCase {
         let lIns = try layer(vIns)
         vIns.runtime.set("t", .string(insertedText))
         vIns.updateNow()
-        let insCounts = try XCTUnwrap(vIns.textMorph(try XCTUnwrap(vIns.element(id: "t"))))
+        let insCounts = try XCTUnwrap(lIns.morph).counts
         XCTAssertEqual(insCounts.removed, 0)
         XCTAssertEqual(insCounts.inserted, 4)
         lIns.endMorph()
@@ -608,7 +646,7 @@ final class TextMorphTests: XCTestCase {
         let lDel = try layer(vDel)
         vDel.runtime.set("t", .string(original))
         vDel.updateNow()
-        let delCounts = try XCTUnwrap(vDel.textMorph(try XCTUnwrap(vDel.element(id: "t"))))
+        let delCounts = try XCTUnwrap(lDel.morph).counts
         XCTAssertEqual(delCounts.removed, 4)
         XCTAssertEqual(delCounts.inserted, 0)
         lDel.endMorph()
@@ -625,12 +663,12 @@ final class TextMorphTests: XCTestCase {
         v.runtime.set("t", .string(edited))
         v.updateNow()
 
-        let counts = try XCTUnwrap(v.textMorph(try XCTUnwrap(v.element(id: "t"))))
+        let counts = try XCTUnwrap(l.morph).counts
         XCTAssertEqual(counts.removed, 1)
         XCTAssertEqual(counts.inserted, 1)
         XCTAssertGreaterThan(counts.lines, 40)
         l.endMorph()
         XCTAssertNil(l.morph)
-        XCTAssertEqual(try XCTUnwrap(pixels(l)), try XCTUnwrap(pixels(try layer(try view(edited, width: 320, modifiers: ".underline().contentTransition(\"textMorph\")")))))
+        XCTAssertEqual(try XCTUnwrap(pixels(l.layer)), try XCTUnwrap(pixels(try layer(try view(edited, width: 320, modifiers: ".underline().contentTransition(\"textMorph\")")).layer)))
     }
 }

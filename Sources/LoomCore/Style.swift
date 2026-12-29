@@ -740,6 +740,8 @@ struct RareLayout: StylePart {
     public var linear: Value { get { self[dynamicMember: \RareControl.linear] } set { self[dynamicMember: \RareControl.linear] = newValue } }
     public var playback: Value { get { self[dynamicMember: \RareControl.playback] } set { self[dynamicMember: \RareControl.playback] = newValue } }
 
+    public var morphsText: Bool { rare?.v.fx?.v.contentTransition == "textMorph" }
+    public var motionCurve: LoomCurve? { self[dynamicMember: \Rare.animation] > 0 ? self[dynamicMember: \RareMotion.animationCurve] : nil }
     public var pushesContent: Bool {
         guard let f = rare?.v.fx, !f.v.contentTransition.isEmpty else { return false }
         return f.v.contentTransition.hasPrefix("push")
