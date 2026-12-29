@@ -109,6 +109,12 @@ impl Split {
         self.accessory = self.accessory.filter(|accessory| accessory.pane != pane);
     }
 
+    pub fn lose(&mut self, pane: u64) {
+        if let Some(pane) = self.pane(pane) {
+            pane.insets = None;
+        }
+    }
+
     pub fn set_proportion(&mut self, pane: u64, proportion: Proportion) {
         if let Some(pane) = self.pane(pane) {
             pane.proportion = proportion;
@@ -219,12 +225,15 @@ impl Split {
                 accessory_x = x;
             }
             let height = max(0., size.height - insets.top - insets.bottom);
-            pane.frame = if is_last {
+            let frame = if is_last {
                 Rect::new(0., insets.top, size.width, height)
             } else {
                 let inset = if moves { insets.trailing } else { insets.leading };
                 Rect::new(left + inset, insets.top, max(0., width - insets.leading - insets.trailing), height)
             };
+            if pane.insets.is_some() {
+                pane.frame = frame;
+            }
             if is_list {
                 handle = Some(match (accessory.is_some(), list_right) {
                     (true, false) => x + width,
@@ -251,16 +260,16 @@ impl Split {
             );
         }
         let width = self.tokens.handle_width;
-        self.columns = Columns {
-            handle: handle.map_or(Rect::ZERO, |edge| Rect::new(edge - width / 2., 0., width, size.height)),
-            edges: Edges { leading: x, trailing: max(0., size.width - end) },
-            end,
-            available: end - x,
-            overlays: false,
-            content: (!self.panes.is_empty())
-                .then_some(last)
-                .filter(|&last| self.panes[last].insets.is_some() && accessory.is_none_or(|(own, _)| own != last)),
-        };
+        self.columns.handle = handle.map_or(Rect::ZERO, |edge| Rect::new(edge - width / 2., 0., width, size.height));
+        self.columns.overlays = false;
+        self.columns.content = (!self.panes.is_empty())
+            .then_some(last)
+            .filter(|&last| self.panes[last].insets.is_some() && accessory.is_none_or(|(own, _)| own != last));
+        if self.has_content() {
+            self.columns.edges = Edges { leading: x, trailing: max(0., size.width - end) };
+            self.columns.end = end;
+            self.columns.available = end - x;
+        }
         self.reserve_dock();
         self.arrange_dock();
     }
@@ -278,7 +287,7 @@ impl Split {
     }
 
     pub fn has_content(&self) -> bool {
-        self.columns.content.is_some()
+        self.columns.content.and_then(|index| self.panes.get(index)).is_some_and(|pane| pane.insets.is_some())
     }
 
     pub fn place(&self, index: usize) -> PanePlace {

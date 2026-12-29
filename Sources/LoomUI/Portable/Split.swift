@@ -77,6 +77,7 @@ public final class LoomSplit {
     private var isRendering = false
     private var shownWallpaper = Value.null
     private(set) var entries: [Entry] = []
+    private var fixedPanes = LoomWeakSet<AnyObject>()
     private var docked: [UInt64: Docked] = [:]
     private weak var trailingOwner: LoomSplitTrailingOwner?
     private var trailingFocus: LoomFocusReturn?
@@ -111,11 +112,18 @@ public final class LoomSplit {
         LoomView.liveSplits.insert(self)
     }
 
+    private func ask<Answer>(_ call: (UInt64) -> Answer) -> Answer {
+        split.use { id in
+            for index in entries.indices where entries[index].pane == nil { loom_split_lose(id, entries[index].id) }
+            return call(id)
+        }
+    }
+
     private var plan: LoomSplitPlan { split.use(loom_split_plan) }
     public var isAutoMinimisize: Bool { plan.is_automatic }
     public var isFolding: Bool { plan.is_folding }
-    public var fixedPaneCount: Int { plan.fixed_count }
-    public var fixedLeadingWidth: CGFloat { plan.fixed_width }
+    public var fixedPaneCount: Int { ask(loom_split_plan).fixed_count }
+    public var fixedLeadingWidth: CGFloat { ask(loom_split_plan).fixed_width }
     var isAnimating: Bool { plan.is_animating }
     var isHandleActive: Bool { plan.has_handle }
     var handleFrame: CGRect { CGRect(plan.handle) }
@@ -134,11 +142,11 @@ public final class LoomSplit {
     }
 
     private func tell(_ call: (UInt64) -> Void) {
-        split.use { id in
+        ask { id in
             loom_split_host(id, LoomSplitHost(
                 width: frame.width, height: frame.height, now: clockNow?() ?? LoomHostClock.now, folds: mustMinimisize, changes: canChangeState,
                 hides_list: collapseToSingle, list_trails: sidebarSide == .trailing, right_to_left: rightToLeft, resizes: view.inLiveResize,
-                reduces_motion: Host.reducesMotion, has_window: window != nil, is_shown: animationsVisible))
+                reduces_motion: Host.reducesMotion, has_window: window != nil, is_shown: animationsVisible, awaits_layout: needsLayout))
             call(id)
         }
         run()
@@ -171,7 +179,7 @@ public final class LoomSplit {
     }
 
     private func render() {
-        let drawing = split.use(loom_split_draw)
+        let drawing = ask(loom_split_draw)
         let wallpaper = view.theme.wallpaper == nil ? Value.null : .record(["phase": .int(wallpaperPhase), "invert": .bool(wallpaperInverted)])
         if drawing.changed {
             let handle = [drawing.handle.x, drawing.handle.y, drawing.handle.width, drawing.handle.height]
@@ -205,6 +213,7 @@ public final class LoomSplit {
         let insets = pane.splitPaneInsets, index = Swift.max(0, Swift.min(index, entries.count))
         pane.splitPanePrepare(frame: CGRect(x: insets.left, y: insets.top, width: Swift.max(0, proportion.min - insets.left - insets.right), height: Swift.max(0, frame.height - insets.top - insets.bottom)))
         let id = split.use { loom_split_insert($0, index, proportion.min, proportion.max, LoomControlRect(pane.splitPaneView.frame)) }
+        split.use { loom_split_fixed($0, id, fixedPanes.contains(pane)) }
         entries.insert(Entry(pane: pane, id: id), at: index)
         render()
         pane.splitPaneWillAppear(false)
@@ -230,10 +239,16 @@ public final class LoomSplit {
         needsLayout = true
     }
 
-    public func setFixed(pane: LoomSplitPane, fixed: Bool) { change(pane) { loom_split_fixed($0, $1, fixed) } }
+    public func setFixed(pane: LoomSplitPane, fixed: Bool) {
+        if fixed { fixedPanes.insert(pane) } else { fixedPanes.remove(pane) }
+        change(pane) { loom_split_fixed($0, $1, fixed) }
+    }
 
     public func setSidebarAccessory(pane: LoomSplitPane, side: LoomSplitSidebarSide, width: CGFloat, collapsedWidth: CGFloat) {
-        change(pane) { loom_split_accessory($0, $1, side == .trailing, width, collapsedWidth) }
+        change(pane) {
+            fixedPanes.insert(pane)
+            loom_split_accessory($0, $1, side == .trailing, width, collapsedWidth)
+        }
     }
 
     public func updateStartSize(size: CGSize, pane: LoomSplitPane) { change(pane) { loom_split_proportion($0, $1, size.width, size.height) } }
@@ -280,7 +295,7 @@ public final class LoomSplit {
         var navigation: LoomView?
         if plan.has_content, !plan.is_suspended, let trailingOwner {
             navigation = trailingOwner.splitTrailingHost(reservedWidth: plan.reserves ? plan.reserved : nil)
-            if plan.reserves, navigation == nil { _ = trailingOwner.splitTrailingHost(reservedWidth: nil) }
+            if plan.reserves, plan.pane != 0, navigation == nil { _ = trailingOwner.splitTrailingHost(reservedWidth: nil) }
         }
         for index in first..<entries.count {
             let place = split.use { loom_split_place($0, index) }
@@ -373,7 +388,7 @@ public final class LoomSplit {
         if dragged.is_held { showResizeCursor() }
         guard dragged.resizes else { return }
         delegate?.splitViewShouldResize(at: CGPoint(x: dragged.x, y: dragged.y))
-        switch split.use({ loom_split_folds_at($0, dragged.x) }) {
+        switch ask({ loom_split_folds_at($0, dragged.x) }) {
         case 1: slide(animated: true, folds: true, needMinimisize)
         case -1: slide(animated: true, folds: true, needFullsize)
         default: break
@@ -449,7 +464,7 @@ extension LoomSplit {
     }
 
     var resizeCursor: LoomSplitCursor {
-        let plan = plan, handle = handleFrame, point = split.use { loom_split_resize_point($0, handle.midX, handle.midY) }
+        let plan = ask(loom_split_plan), handle = handleFrame, point = split.use { loom_split_resize_point($0, handle.midX, handle.midY) }
         return delegate?.splitResizeCursor(at: CGPoint(x: point.x, y: point.y)) ?? ((state == .minimisize) == plan.list_on_right ? Host.leftCursor : Host.rightCursor)
     }
 

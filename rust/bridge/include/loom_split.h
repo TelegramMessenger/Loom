@@ -21,7 +21,7 @@
 #define LOOM_SPLIT_RESUME 16u
 
 typedef struct { uint64_t pane; uint32_t kind; bool animated, leaves, silent; } LoomSplitStep;
-typedef struct { double width, height, now; bool folds, changes, hides_list, list_trails, right_to_left, resizes, reduces_motion, has_window, is_shown; } LoomSplitHost;
+typedef struct { double width, height, now; bool folds, changes, hides_list, list_trails, right_to_left, resizes, reduces_motion, has_window, is_shown, awaits_layout; } LoomSplitHost;
 typedef struct { double top, leading, bottom, trailing; bool is_live; } LoomSplitInsets;
 typedef struct { LoomControlRect frame; double leading, trailing; bool has_slot; } LoomSplitPlace;
 typedef struct { uint64_t pane; double width, content_minimum; bool animated, floats, is_pop; } LoomSplitRequest;
@@ -48,6 +48,7 @@ void loom_split_mode(uint64_t id, int64_t mode);
 void loom_split_range(uint64_t id, int64_t mode, double min, double max);
 uint64_t loom_split_insert(uint64_t id, intptr_t index, double min, double max, LoomControlRect frame);
 void loom_split_remove(uint64_t id, uint64_t pane);
+void loom_split_lose(uint64_t id, uint64_t pane);
 void loom_split_proportion(uint64_t id, uint64_t pane, double min, double max);
 void loom_split_fixed(uint64_t id, uint64_t pane, bool fixed);
 void loom_split_accessory(uint64_t id, uint64_t pane, bool trails, double width, double collapsed);

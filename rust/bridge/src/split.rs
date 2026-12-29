@@ -54,6 +54,7 @@ pub struct LoomSplitHost {
     reduces_motion: bool,
     has_window: bool,
     is_shown: bool,
+    awaits_layout: bool,
 }
 
 impl From<LoomSplitHost> for Host {
@@ -70,6 +71,7 @@ impl From<LoomSplitHost> for Host {
             reduces_motion: host.reduces_motion,
             has_window: host.has_window,
             is_shown: host.is_shown,
+            awaits_layout: host.awaits_layout,
         }
     }
 }

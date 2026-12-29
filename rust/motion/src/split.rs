@@ -70,6 +70,7 @@ pub struct Host {
     pub reduces_motion: bool,
     pub has_window: bool,
     pub is_shown: bool,
+    pub awaits_layout: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -330,7 +331,9 @@ impl Split {
             moves = true;
         }
         if moves {
-            self.arrange_dock();
+            if self.has_content() && !self.host.awaits_layout {
+                self.arrange_dock();
+            }
             self.steps.push_front(Step::Move);
         }
         self.step_replacement(now);
