@@ -42,6 +42,7 @@ final class LoomShaderTextures {
     private var scheduled = false
     private var cancelFrames: (() -> Void)?
 
+    private(set) lazy var capturesElements = specs.contains { if case .element = $0.source { return true } else { return false } }
     private(set) static var composedCaptures = 0
 
     init(_ specs: [LoomShaderTextureSpec], state: LoomShaderTextureConsumer, replacing previous: LoomShaderTextures? = nil) {
