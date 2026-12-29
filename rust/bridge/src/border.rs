@@ -9809,6 +9809,8 @@ extern "C" fn loom_glide_read(id: u64, times: *mut f64, offsets: *mut f64, count
 }
 
 #[cfg(test)]
+mod glide;
+#[cfg(test)]
 mod scroller;
 
 mod glass_touch {
