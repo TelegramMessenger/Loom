@@ -365,7 +365,7 @@ fn a_drag_stretch_scales_the_pressed_slot_by_one_amount() {
         let rest = l.lifted(l.pill_frames[1]);
         let mut m = SegmentedLens::new(l, 1);
         m.mouse_down(x, 0.0, 0.0);
-        drop(m.state(0.5));
+        let _ = m.state(0.5);
         let mut widest = 0.0_f64;
         for i in 1..=10 {
             let step = f64::from(i);
