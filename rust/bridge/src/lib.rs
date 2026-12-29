@@ -6,6 +6,7 @@ mod asset_values;
 mod audio;
 mod border;
 mod charts;
+mod color_picker;
 mod compiler;
 mod editor_history;
 mod grid_path;
