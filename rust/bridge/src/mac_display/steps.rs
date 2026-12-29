@@ -801,31 +801,6 @@ mod tests {
     }
 
     #[test]
-    fn reordered_segment_pictures_keep_their_layers_even_with_repeated_names() {
-        let document = test_document(r#"
-            state swap = false
-            Segments(titles: [["id": "g", "title": "Gifts", "icons": swap ? ["gift:B", "gift:A", "gift:A"] : ["gift:A", "gift:B", "gift:A"]]], selected: 0).id("tabs")
-        "#);
-        let id = hosted_document(&document, 1);
-        let mut presenter = Presenter::default();
-        let mut pictures = |swap| {
-            let packet = crate::page::motion_tests::packet(Some(swap), None);
-            assert_eq!(crate::page::step(id, Some(&packet), crate::page::Output::Host).state, crate::DONE);
-            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels))).flatten().unwrap();
-            let pictures = tree.nodes.iter().filter(|(_, n)| n.style.kind == 10)
-                .map(|(layer, n)| (*layer, n.name.clone())).collect::<Vec<_>>();
-            presenter.previous = tree;
-            pictures
-        };
-        let before = pictures(false);
-        assert_eq!(before.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(), ["gift:A", "gift:B", "gift:A"]);
-        assert_ne!(before[0].0, before[2].0);
-        assert_eq!(pictures(true), [before[1].clone(), before[0].clone(), before[2].clone()]);
-        assert_eq!(pictures(false), before);
-        assert!(crate::free(id));
-    }
-
-    #[test]
     fn glass_segments_place_gift_pictures_beside_the_label_in_both_directions() {
         for direction in ["leftToRight", "rightToLeft"] {
             let document = test_document(&format!(
@@ -854,6 +829,31 @@ mod tests {
             }
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn reordered_segment_pictures_keep_their_layers_even_with_repeated_names() {
+        let document = test_document(r#"
+            state swap = false
+            Segments(titles: [["id": "g", "title": "Gifts", "icons": swap ? ["gift:B", "gift:A", "gift:A"] : ["gift:A", "gift:B", "gift:A"]]], selected: 0).id("tabs")
+        "#);
+        let id = hosted_document(&document, 1);
+        let mut presenter = Presenter::default();
+        let mut pictures = |swap| {
+            let packet = crate::page::motion_tests::packet(Some(swap), None);
+            assert_eq!(crate::page::step(id, Some(&packet), crate::page::Output::Host).state, crate::DONE);
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels))).flatten().unwrap();
+            let pictures = tree.nodes.iter().filter(|(_, n)| n.style.kind == 10)
+                .map(|(layer, n)| (*layer, n.name.clone())).collect::<Vec<_>>();
+            presenter.previous = tree;
+            pictures
+        };
+        let before = pictures(false);
+        assert_eq!(before.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(), ["gift:A", "gift:B", "gift:A"]);
+        assert_ne!(before[0].0, before[2].0);
+        assert_eq!(pictures(true), [before[1].clone(), before[0].clone(), before[2].clone()]);
+        assert_eq!(pictures(false), before);
+        assert!(crate::free(id));
     }
 
     #[test]
