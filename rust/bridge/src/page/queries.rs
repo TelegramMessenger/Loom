@@ -2190,7 +2190,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     }
                 }
             }
-            let mut lazy = None;
+            let (mut lazy, mut told) = (None, vec![]);
             for (at, item) in instances.iter().enumerate() {
                 if let Some(list) = lazy {
                     if item.parent.is_some_and(|parent| parent >= list) {
@@ -2226,6 +2226,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let f = node.frame;
                 w.floats(&[f.x, f.y, f.width, f.height])?;
                 if let Some(s) = scroll {
+                    told.push((item.identity, [s.offset.x, s.offset.y]));
                     w.floats(&[s.content.width, s.content.height, s.offset.x, s.offset.y, s.lead])?;
                     if placement { w.u64(item.identity.0)?; }
                 }
@@ -2270,6 +2271,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     for index in realized { w.u32(*index)?; }
                 }
             }
+            if host { page.tell_offsets(told); }
         }
         [Input::Text("frame"), way @ Input::List(_)] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
