@@ -63,6 +63,11 @@ double loom_clock_snap(double a, double b, double c, double d, double progress);
 double loom_clock_remaining(double omega, double damping, double velocity, double time);
 double loom_clock_residual(double mass, double stiffness, double damping, double velocity, double time);
 double loom_clock_spring_progress(double mass, double stiffness, double damping, double span, double duration, double time);
+typedef struct { double x, y, width, height; bool starts, moves, changesHeight, changesWidth; } LoomResidualShift;
+LoomResidualShift loom_residual_motion(double fx, double fy, double tx, double ty, double ow, double oh, double nw, double nh);
+LoomResidualShift loom_residual_fold(LoomResidualShift motion, uint8_t side, double first, double second, double left);
+double loom_residual_elapsed(double begin, double now);
+bool loom_residual_disturbs(const uint8_t *path, size_t length);
 double loom_clock_phase(uint8_t curve, double elapsed, double duration, bool repeats);
 double loom_clock_preset(uint8_t preset, double duration, double time);
 
@@ -72,13 +77,13 @@ LoomModalPixels loom_modal_pixels(double width, double height, double scale);
 bool loom_modal_blank(const uint8_t *_Nonnull pixels, size_t count, intptr_t width, intptr_t height, intptr_t stride, uint8_t threshold);
 
 typedef struct { bool visualEffect, contentBelow, redirectsMouse, releasesPointerLock, stripBorder; } LoomModalPresentation;
-typedef struct { bool fullScreen, reposition, refreshAnchor; } LoomModalPlacement;
+typedef struct { bool fullScreen, reposition; } LoomModalPlacement;
 typedef struct { bool installWindowCloseObserver, tryWindowEscapeHandler, monitorKeys, monitorPresses; } LoomModalEvents;
 typedef struct { bool presented, blocksInput, canClose, tryMorph; } LoomModalVisibility;
 typedef struct { bool selectRegion, restoreContainer, holdView, holdRegion; } LoomModalSource;
 LoomModalPresentation loom_modal_presentation(bool effect, bool below, bool redirects, bool passive, bool full);
-LoomModalPlacement loom_modal_placement(bool full, bool below, bool sheet, bool anchored);
-LoomModalEvents loom_modal_events(bool bound, bool overlay, bool window, bool passive, bool redirects, bool anchored);
+LoomModalPlacement loom_modal_placement(bool full, bool below, bool sheet);
+LoomModalEvents loom_modal_events(bool bound, bool overlay, bool window, bool passive, bool redirects);
 LoomModalVisibility loom_modal_visibility(bool attached, bool closing, bool passive, bool common);
 LoomModalSource loom_modal_source(bool started, bool view, bool region);
 bool loom_modal_blocks_scroll(bool redirects);
@@ -178,5 +183,10 @@ LoomTextPathMeasure loom_text_path_measure(LoomVectorRect rect, double radius);
 LoomTextPathPoint loom_text_path_place(LoomVectorRect rect, double radius, double distance, double inset);
 size_t loom_text_path_steps(double length);
 size_t loom_text_path_frames(LoomVectorTextPath input, bool animated);
+
+typedef struct { double due; size_t index; } LoomCommitTime;
+typedef struct { size_t ready, ordered; double next; } LoomCommitSchedule;
+bool loom_commit_due(LoomCommitSchedule schedule, size_t count, double first, double now);
+LoomCommitSchedule loom_commit_times(LoomCommitTime *_Nonnull items, size_t count, size_t ordered, double now, bool check);
 
 #endif

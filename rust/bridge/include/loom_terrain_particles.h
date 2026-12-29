@@ -143,6 +143,20 @@ typedef struct {
     LoomRigQuaternion columns[4];
 } LoomRigMatrix;
 
+typedef struct {
+    double time;
+    LoomRigVector eye, right, up;
+} LoomParticleView;
+
+typedef struct {
+    LoomRigVector centre, across, along, color;
+    uint8_t code, narrow, lit, reserved;
+} LoomParticleCard;
+
+LoomBridgeAnswer loom_particle_flight(LoomParticleView view, const void *_Nonnull systems, size_t count,
+                                      size_t stride, const float *_Nonnull heights, size_t samples);
+uint32_t loom_particle_read(uint64_t id, LoomParticleCard *_Nonnull output, size_t count);
+
 typedef struct { float x, z, cell; } LoomParticleSquare;
 
 LoomParticleSquare loom_particle_square(float x, float z, float cell);
@@ -157,21 +171,33 @@ typedef struct {
     size_t dropped;
 } LoomGlyphList;
 
+typedef struct { uint32_t words[4]; } LoomPackedGlyphs;
+
+typedef struct { LoomPackedGlyphs packed; size_t count; } LoomParticleLetters;
+
 typedef struct {
-    LoomGlyphList glyphs;
-    LoomBridgeAnswer splashes;
+    LoomParticleLetters glyphs, splashGlyphs;
     size_t count, splashCount;
     LoomRigVector at, area, velocityLow, velocityHigh, gravity;
     float wind, drag, wander, life[2], cycle[2], size[2], stretch, spin[2], bounce, splashSize, splashLife, rings, farFade;
     LoomRigVector colorStart, colorEnd;
     uint32_t seed;
     bool followCamera, collide, lit;
+} LoomParticleConfig;
+
+typedef struct {
+    LoomGlyphList glyphs;
+    LoomParticleConfig config;
 } LoomParticleSettings;
+
+LoomParticleConfig loom_particle_default(void);
+bool loom_particle_equal(LoomParticleConfig a, LoomParticleConfig b);
+void loom_particle_prepare(LoomParticleConfig config, size_t count, LoomRigVector centre, LoomRigVector wind,
+                           LoomParticleSquare grid, bool heights, void *_Nonnull output, size_t stride);
 
 LoomGlyphList loom_glyph_codes(const uint8_t *text, size_t length, const uint32_t *assigned, size_t count, bool extended, size_t limit);
 LoomParticleSettings loom_particle_settings(const uint8_t *request, size_t length, const uint32_t *assigned, size_t count, bool extended);
 size_t loom_particle_budget(uint8_t trust);
-typedef struct { uint32_t words[4]; } LoomPackedGlyphs;
 LoomPackedGlyphs loom_particle_codes(const uint8_t *input, size_t length);
 LoomBridgeAnswer loom_particle_letters(LoomPackedGlyphs glyphs, size_t count);
 
@@ -449,6 +475,11 @@ LoomRigResult loom_rig_apply(uint64_t id, LoomRigFrame frame, const LoomRigPose 
                              LoomRigPose *_Nonnull output, size_t count);
 uint32_t loom_rig_globals(uint64_t id, void *_Nonnull output, size_t count);
 uint32_t loom_rig_chains(uint64_t id, LoomRigChain *_Nonnull output, size_t count);
+typedef struct {
+    float x, z, vx, vz;
+} LoomSwayState;
+LoomSwayState loom_sway_step(LoomSwayState state, float x, float z, float stiffness, float damping, float dt);
+LoomRigMatrix loom_sway_matrix(float x, float z);
 LoomRigQuaternion loom_rig_from_to(LoomRigVector from, LoomRigVector to);
 
 #endif

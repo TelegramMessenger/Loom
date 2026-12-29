@@ -21,6 +21,8 @@ mod disabled_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
+mod document_tests;
+#[cfg(test)]
 mod sticky_neighbour;
 pub(crate) mod host;
 mod input;
@@ -2024,6 +2026,12 @@ pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide)
     guard.as_mut()?.page.wheel_blocked(loom_runtime::controls::Point { x, y }, paging, slide.scroll()).ok()
 }
 
+pub(crate) fn multiple_fields(id: u64) -> Option<bool> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    Some(guard.as_mut()?.page.editor_stop(None, true).ok()?.1)
+}
+
 pub(crate) fn bar_at(id: u64, x: f64, y: f64) -> Option<u64> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
@@ -2055,18 +2063,6 @@ pub(crate) fn scroll_instance(id: u64, name: Option<&str>) -> Option<isize> {
     let handle = find::<PageHandle>(id)?;
     let guard = handle.try_lock().ok()?;
     guard.as_ref()?.page.scroll_instance(name).map(|i| i as isize)
-}
-
-pub(crate) fn popover_anchor(id: u64, name: &str, visible: crate::scroll::ControlRect) -> Option<crate::scroll::ControlRect> {
-    let handle = find::<PageHandle>(id)?;
-    let mut guard = handle.try_lock().ok()?;
-    let f = guard.as_mut()?.page.popover_anchor(name).ok()??;
-    Some(crate::menu::clip(crate::scroll::ControlRect {
-        x: f.x,
-        y: f.y,
-        width: f.width,
-        height: f.height,
-    }, visible))
 }
 
 pub(crate) fn menu_frame(id: u64, row: usize) -> Option<crate::scroll::ControlRect> {
@@ -3590,6 +3586,22 @@ HStack {{
     }
 
     #[test]
+    fn code_fields_and_time_pickers_are_spoken_with_and_without_a_label() {
+        use loom_runtime::access::Role;
+        let id = test_page(r#"VStack {
+    CodeField(count: 4)
+    TimePicker(time: 600)
+    TimePicker(time: 600).accessibilityLabel("Opening Time")
+    TimePicker(time: 600).hidden(true)
+}"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        let rows = handle.try_lock().unwrap().as_mut().unwrap().page.spoken_nodes(&Spoken(false, None)).unwrap();
+        let rows: Vec<_> = rows.iter().map(|n| (n.role, n.label.as_str())).collect();
+        assert_eq!(rows, [(Role::Group, ""), (Role::Group, ""), (Role::Group, "Opening Time")]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_control_inside_a_row_is_spoken_while_the_host_has_its_focus_there() {
         let id = test_page(r#"VStack {
     HStack {
@@ -4109,6 +4121,9 @@ VStack(spacing: 0) {
 }
 
 #[cfg(test)]
+mod hit_tests;
+
+#[cfg(test)]
 mod pin_tests;
 
 #[cfg(test)]
@@ -4119,3 +4134,5 @@ mod pointer_tests;
 mod press_tests;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod form_tests;

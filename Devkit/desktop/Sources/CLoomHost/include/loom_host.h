@@ -615,6 +615,9 @@ uint64_t loom_host_page_image_child(void);
 typedef uint8_t (*LoomImageRelation)(const char *_Nonnull oldName, const char *_Nonnull newName);
 void loom_host_page_image_relation(LoomImageRelation _Nullable relation);
 void loom_host_page_image_source(LoomPageImageSource _Nullable source);
+typedef void (*LoomPageModelSource)(const char *_Nonnull name, uint64_t ticket);
+void loom_host_page_model_source(LoomPageModelSource _Nullable source);
+bool loom_ca_scene_asset(uint64_t id, size_t width, size_t height, const uint8_t *_Nonnull data, size_t count);
 typedef struct { uint64_t version; uint32_t handle; } LoomRegisteredAsset;
 typedef LoomRegisteredAsset (*LoomPageImageVersion)(const char *_Nonnull name);
 void loom_host_page_image_versions(LoomPageImageVersion _Nullable source);
@@ -796,6 +799,10 @@ static inline size_t loom_text_size(const uint8_t *_Nonnull text, size_t length)
 }
 static inline bool loom_text_wire(const uint8_t *_Nonnull text, size_t length, uint8_t *_Nonnull bytes, size_t count) {
     return count > 0 && loom_clipboard_text((LoomClipboardBytes){text, length}, (LoomClipboardBuffer){bytes, count});
+}
+size_t loom_clipboard_file_path(LoomClipboardBytes address, LoomClipboardBuffer path);
+static inline size_t loom_file_path(const uint8_t *_Nonnull address, size_t length, uint8_t *_Nonnull path, size_t count) {
+    return count > 0 ? loom_clipboard_file_path((LoomClipboardBytes){address, length}, (LoomClipboardBuffer){path, count}) : 0;
 }
 #endif
 #ifdef _WIN32
