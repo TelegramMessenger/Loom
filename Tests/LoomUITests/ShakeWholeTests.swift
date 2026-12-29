@@ -37,6 +37,8 @@ final class ShakeWholeTests: LoomUITestCase {
                 Text("plain")
             }.id("bare")
             TextField("other", text: $b).id("other").frame(height: 20)
+            if b != "" { Rect().frame(height: 10).background(.accent).id("late") }
+            List { for i in range(0, 3) key i { Text("row").background(.card).id("row_\\(i)") } }.frame(height: 60)
         }
         """)
         var context = LoomUIContext(theme: .light, localize: { $0 })
@@ -79,11 +81,20 @@ final class ShakeWholeTests: LoomUITestCase {
     func testAContainerWithoutItsOwnLayerShakesItsChildrensLayers() throws {
         let (view, window) = try makeView()
         defer { window.close() }
-        let card = try XCTUnwrap(view.rustPage?.layers(id: "card").first)
-        let dot = try XCTUnwrap(view.rustPage?.layers(id: "dot").first)
         view.shakeWhole(id: "bare")
-        XCTAssertEqual([card, dot].map { $0.animation(forKey: "position") != nil }, [false, true])
+        XCTAssertEqual(["card", "dot"].map { view.attachmentLayers(id: $0).first?.animation(forKey: "position") != nil }, [false, true])
         XCTAssertNil(inputs["amount"]?.field.layer?.animation(forKey: "position"))
+    }
+
+    func testRowsOfAListAndViewsThatCameLaterShake() throws {
+        let (view, window) = try makeView()
+        defer { window.close() }
+        view.runtime.set("b", .string("1"))
+        view.updateNow()
+        for id in ["late", "row_1"] {
+            view.shakeWhole(id: id)
+            XCTAssertEqual(Set(view.attachmentLayers(id: id).map { $0.animation(forKey: "position") != nil }), [true], id)
+        }
     }
 
     func testAnUnknownIdOnlyBeeps() throws {

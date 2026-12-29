@@ -2118,7 +2118,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func shake(id: String, silent: Bool = false) {
         if scheduled { update(force: false) }
-        guard let root = runtime.root else {
+        guard let root = element(id: id) ?? runtime.root else {
             if !silent { LoomView.beep() }
             return
         }
@@ -2132,7 +2132,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 field.view = self
                 LoomView.addShake(to: field)
             } else {
-                shakeLayers(of: e, id: id)
+                ((e.renderObject as? CALayer).map { [$0] } ?? attachmentLayers(id: id)).forEach(LoomView.addShake)
             }
             if beep { LoomView.beep() }
         case let .codeFieldEmptyCell(e):
@@ -2153,22 +2153,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func shakeWhole(id: String) {
         if scheduled { update(force: false) }
-        guard let root = runtime.root, case let .whole(container, beep) = LoomShakeMotion.wholePlan(id: id, in: root) else {
+        guard let root = element(id: id) ?? runtime.root, case let .whole(container, beep) = LoomShakeMotion.wholePlan(id: id, in: root) else {
             LoomView.beep()
             return
         }
-        shakeLayers(of: container, id: id)
-        for (key, control) in natives {
-            guard let e = controlElements[key], LoomShakeMotion.isDescendant(e, of: container) else { continue }
-            if control.view.layer == nil { control.view.wantsLayer = true }
-            if let viewLayer = control.view.layer { LoomView.addShake(to: viewLayer) }
+        let shown = attachmentLayers(id: id), area = rect(of: container)
+        shown.forEach(LoomView.addShake)
+        for native in natives.values.map(\.view) where area.contains(convert(CGPoint(x: native.bounds.midX, y: native.bounds.midY), from: native)) {
+            native.wantsLayer = true
+            if let layer = native.layer, !shown.contains(where: { layer.isDescendant(of: $0) }) { LoomView.addShake(to: layer) }
         }
         if beep { LoomView.beep() }
-    }
-
-    private func shakeLayers(of e: Element, id: String) {
-        let shown = (e.renderObject as? CALayer).map { [$0] } ?? attachmentLayers(id: id)
-        if shown.isEmpty { e.children.forEach { shakeLayers(of: $0, id: $0.style.id) } } else { shown.forEach(LoomView.addShake) }
     }
 
     static func addShake(to layer: CALayer) {
