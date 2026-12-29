@@ -8816,6 +8816,18 @@ mod search_field {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub(super) struct Slide { target: f64, from: f64, start: f64, offset: f64, known: bool, focused: bool }
+
+    impl Slide {
+        fn moved(self, x: f64, focused: bool, still: bool, time: f64) -> Self {
+            let mut slide = loom_render::search_slide::Slide::resumed(self.known.then_some(self.target), self.focused, self.from, self.start);
+            let offset = slide.offset(x, focused, still, time);
+            Self { target: x, from: slide.from, start: slide.start, offset, known: true, focused }
+        }
+    }
+
+    #[repr(C)]
     #[derive(Default)]
     struct Frames {
         holder: ControlRect, icon: ControlRect, prompt: ControlRect,
@@ -8874,10 +8886,28 @@ mod search_field {
                 input: layout.input().into(), spinner: layout.spinner().into(), inset: layout.inset(),
             }
         };
+        fn loom_search_slide(slide:Slide,x:f64,focused:bool,still:bool,time:f64) -> Slide = Slide { offset: 0., ..slide }, slide.moved(x, focused, still, time);
         fn loom_search_clear(metrics:Metrics,scale:f64,zone:bool) -> ControlRect = ControlRect::default(), {
             let layout = metrics.layout();
             if zone { layout.clear_zone(scale).into() } else { layout.clear(scale).into() }
         };
+    }
+
+    #[test]
+    fn the_prompt_slides_from_where_it_was_only_when_the_focus_changes() {
+        let step = |slide, x, focused, still, time| loom_search_slide(slide, x, focused, still, time);
+        let first = step(Slide::default(), 110., false, false, 0.);
+        assert_eq!(first, Slide { target: 110., known: true, ..Slide::default() });
+        let moved = step(first, 90., false, false, 1.);
+        assert_eq!((moved.offset, moved.target), (0., 90.));
+        let opened = step(moved, 10., true, false, 2.);
+        assert_eq!(opened, Slide { target: 10., from: 80., start: 2., offset: 80., known: true, focused: true });
+        let middle = step(opened, 10., true, false, 2.1);
+        assert!(middle.offset > 1. && middle.offset < 40., "{}", middle.offset);
+        let back = step(middle, 90., false, false, 2.1);
+        assert_eq!((back.offset, back.start), (middle.offset - 80., 2.1));
+        assert_eq!(step(back, 90., false, false, 2.3).offset, 0.);
+        assert_eq!(step(back, 10., true, true, 3.), Slide { target: 10., start: 2.1, known: true, focused: true, ..Slide::default() });
     }
 }
 

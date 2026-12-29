@@ -1,3 +1,4 @@
+import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -52,31 +53,14 @@ public struct SearchLayout {
 }
 
 final class SearchSlide {
-    private static let duration = 0.2
-    private static let curve = LoomTimingCurve(.named("easeOut"))
-    private var target: Double?
-    private var focused = false
-    private var from = 0.0
-    private var start = 0.0
+    private var slide = LoomSearchSlide()
     var pause = LoomPausedLoop()
 
     static func of(_ e: Element) -> SearchSlide { e.drawn(by: SearchSlide()) }
 
     func offset(to x: Double, focused: Bool, still: Bool, at time: Double) -> Double {
-        if let target, focused != self.focused, !still {
-            from = target + remaining(at: time) - x
-            start = time
-        } else if x != target || still {
-            from = 0
-        }
-        target = x
-        self.focused = focused
-        return remaining(at: time)
-    }
-
-    private func remaining(at time: Double) -> Double {
-        let progress = (time - start) / Self.duration
-        return from == 0 || progress >= 1 ? 0 : from * (1 - Self.curve.value(at: max(0, progress)))
+        slide = loom_search_slide(slide, x, focused, still, time)
+        return slide.offset
     }
 }
 
