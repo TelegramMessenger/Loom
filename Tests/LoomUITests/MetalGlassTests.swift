@@ -1383,7 +1383,7 @@ extension MetalGlassTests {
             let frame = view.rect(of: try XCTUnwrap(view.element(id: "seg")))
             let image = try XCTUnwrap(LoomView.withSoftwareSnapshot { view.snapshotImage(scale: 1) })
             let cropped = try XCTUnwrap(image.cropping(to: frame.integral))
-            return try XCTUnwrap(cropped.dataProvider?.data as Data?)
+            return try XCTUnwrap(NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]))
         }
         func dark() throws -> Bool { try XCTUnwrap(layer(view, id: "glass")?.surface?.metalGlass).look.dark }
         let light = try picture()

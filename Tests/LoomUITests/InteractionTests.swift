@@ -163,10 +163,11 @@ final class InteractionTests: LoomUITestCase {
             let page = try XCTUnwrap(view.rustPage)
             page.reducesMotion = true
             let point = try XCTUnwrap(page.segmentCenter(segments, index: 1)).point
+            let outside = CGPoint(x: point.x, y: view.rect(of: segments).maxY + 30)
             view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
             view.runtime.set("tab", .int(next))
             view.updateNow()
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: inside ? point : CGPoint(x: point.x, y: frame.maxY + 30)))
+            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: inside ? point : outside))
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), "\(start) \(next)\(options)")
             XCTAssertEqual(view.runtime.value(of: "tab"), .int(rests), "\(start) \(next)\(options)")
