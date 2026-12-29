@@ -285,7 +285,7 @@ final class MetalTabBarTests: LoomUITestCase {
             XCTAssertEqual(try pixel(53, 124), [255, 0, 0, 255])
             XCTAssertEqual(try pixel(15, 124)[3], 255)
             let layers = shown.layers
-            let marker = try XCTUnwrap(layers.firstIndex { $0.cornerRadius > 0 && $0.backgroundColor != nil && shown.frame($0).minX == 4 })
+            let marker = try XCTUnwrap(layers.firstIndex { $0.cornerRadius > 0 && $0.backgroundColor != nil && shown.frame($0).minY < 100 && shown.frame($0).maxY > 148 })
             let icon = try XCTUnwrap(layers.firstIndex { $0.backgroundColor != nil && shown.frame($0) == CGRect(x: 43, y: 114, width: 20, height: 20) })
             XCTAssertLessThan(marker, icon)
             XCTAssertTrue(layers.allSatisfy { $0.zPosition <= 0 })
