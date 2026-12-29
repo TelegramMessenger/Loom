@@ -71,12 +71,23 @@ VStack {
         "{:?}",
         compiled.warnings
     );
-    let bytes = compiled.document.encoded().unwrap();
-    let mut session = Session::open(
-        decode(&bytes, DecodeProfile::Bundled).unwrap(),
-        loom_runtime::model::Trust::App,
+    let compiled = compile(
+        source,
+        &Options {
+            lints: false,
+            ..options
+        },
     )
     .unwrap();
+    let bytes = compiled.document.encoded().unwrap();
+    let open = || {
+        Session::open(
+            decode(&bytes, DecodeProfile::Bundled).unwrap(),
+            loom_runtime::model::Trust::App,
+        )
+        .unwrap()
+    };
+    let mut session = open();
     let slot = |name: &str| {
         let index = session
             .document()
@@ -87,40 +98,75 @@ VStack {
         SlotId(index as u32)
     };
     let (on, shown, log) = (slot("on"), slot("shown"), slot("log"));
+    let reset = [Event::Set(log, Input::List(&[]))];
     let mut page = PageLayout::default();
     let mut run = |slot: Option<SlotId>| {
         if let Some(id) = slot {
             session.project_changes(&[]).unwrap();
             session.step(&[Event::Set(id, Input::Bool(false))]).unwrap();
         }
-        session.step(&[Event::Set(log, Input::List(&[]))]).unwrap();
+        session.step(&reset).unwrap();
         if slot.is_some() {
             session.finish_project_changes().unwrap();
         }
-        page.layout(
-            &session,
-            &mut FixedMeasurer,
-            Size {
-                width: 100.,
-                height: 100.,
-            },
-        )
-        .unwrap();
-        session.run_appearance_handlers(&mut page).unwrap();
-        let Value::List(log) = session.state()[log.0 as usize] else {
-            panic!("expected log list")
-        };
-        let values = session.values();
-        let mut entries: Vec<_> = values
-            .list(log)
-            .unwrap()
-            .iter()
-            .map(|&v| values.text(v).unwrap())
-            .collect();
-        entries.sort();
-        entries
+        layout(&mut session, &mut page);
+        entries(&session, log)
     };
     assert_eq!(run(None), ["badge in", "dots in", "pair in"]);
     assert_eq!(run(Some(on)), ["badge", "dots", "pair"]);
     assert_eq!(run(Some(shown)), ["badge out", "dots out", "pair out"]);
+
+    let mut session = open();
+    let mut page = PageLayout::default();
+    session.step(&reset).unwrap();
+    layout(&mut session, &mut page);
+    assert_eq!(entries(&session, log), ["badge in", "dots in", "pair in"]);
+
+    session.step(&[Event::Set(on, Input::Bool(false))]).unwrap();
+    assert_eq!(
+        entries(&session, log),
+        ["badge", "badge in", "dots", "dots in", "pair", "pair in"]
+    );
+    session.step(&reset).unwrap();
+    assert!(entries(&session, log).is_empty());
+    layout(&mut session, &mut page);
+    assert!(entries(&session, log).is_empty());
+
+    session
+        .step(&[Event::Set(shown, Input::Bool(false))])
+        .unwrap();
+    session.step(&reset).unwrap();
+    layout(&mut session, &mut page);
+    assert_eq!(
+        entries(&session, log),
+        ["badge out", "dots out", "pair out"]
+    );
+}
+
+fn layout(session: &mut Session<'_>, page: &mut PageLayout) {
+    page.layout(
+        session,
+        &mut FixedMeasurer,
+        Size {
+            width: 100.,
+            height: 100.,
+        },
+    )
+    .unwrap();
+    session.run_appearance_handlers(page).unwrap();
+}
+
+fn entries(session: &Session<'_>, log: SlotId) -> Vec<String> {
+    let Value::List(log) = session.state()[log.0 as usize] else {
+        panic!("expected log list")
+    };
+    let values = session.values();
+    let mut entries: Vec<_> = values
+        .list(log)
+        .unwrap()
+        .iter()
+        .map(|&v| values.text(v).unwrap())
+        .collect();
+    entries.sort();
+    entries
 }

@@ -2,10 +2,16 @@
 
 use loom_compiler::{CompileError, ModuleSource, Options, Prelude, Trust, compile, libraries::Libraries};
 
-fn warnings(source: &str, modules: &[(&str, &str, &str)], prelude: Option<&Prelude>) -> Vec<CompileError> {
+struct Module<'a> {
+    path: &'a str,
+    id: &'a str,
+    text: &'a str,
+}
+
+fn warnings(source: &str, modules: &[Module<'_>], prelude: Option<&Prelude>) -> Vec<CompileError> {
     let resolve = |path: &str, _: Option<&str>| {
-        let (_, id, text) = modules.iter().find(|entry| entry.0 == path).unwrap();
-        Ok(ModuleSource { id: id.to_string(), text: text.to_string() })
+        let module = modules.iter().find(|entry| entry.path == path).unwrap();
+        Ok(ModuleSource { id: module.id.to_string(), text: module.text.to_string() })
     };
     let options = Options {
         trust: Trust::App,
@@ -19,7 +25,7 @@ fn warnings(source: &str, modules: &[(&str, &str, &str)], prelude: Option<&Prelu
     compile(source, &options).unwrap().warnings
 }
 
-fn dropped(source: &str, modules: &[(&str, &str, &str)]) -> Vec<CompileError> {
+fn dropped(source: &str, modules: &[Module<'_>]) -> Vec<CompileError> {
     warnings(source, modules, None).into_iter().filter(|w| w.message.contains("dropped")).collect()
 }
 
@@ -84,7 +90,7 @@ state on = true
 VStack {
     Outer(on: on)
 }"#,
-        &[("./parts.loom", "/modules/parts.loom", module)],
+        &[Module { path: "./parts.loom", id: "/modules/parts.loom", text: module }],
     );
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].file.as_deref(), Some("/modules/parts.loom"));
@@ -111,14 +117,15 @@ VStack { Tile(on: on); Tile(on: on); Dot(on: on); Dot(on: !on) }"#,
         &[],
         Some(&prelude),
     );
-    let mut sites: Vec<_> = found.iter().map(|w| (w.file.as_deref(), w.line, &w.message[..29])).collect();
+    let mut sites: Vec<_> =
+        found.iter().map(|w| (w.file.as_deref(), w.line, w.message.chars().take(29).collect::<String>())).collect();
     sites.sort();
     assert_eq!(
         sites,
         [
-            (Some("prelude"), 3, ".margin on Badge is dropped: "),
-            (Some("prelude/chat"), 2, ".id on Badge is dropped: its "),
-            (Some("prelude/chat"), 2, "padding after a fixed .frame(")
+            (Some("prelude"), 3, ".margin on Badge is dropped: ".to_owned()),
+            (Some("prelude/chat"), 2, ".id on Badge is dropped: its ".to_owned()),
+            (Some("prelude/chat"), 2, "padding after a fixed .frame(".to_owned())
         ]
     );
 }
@@ -128,7 +135,7 @@ fn padding_names_each_module() {
     let modules = ["A", "B"].map(|name| {
         (format!("./{name}.loom"), format!("component {name}() {{ Rect().frame(width: 6, height: 6).padding(3) }}"))
     });
-    let modules = modules.each_ref().map(|(path, text)| (path.as_str(), path.as_str(), text.as_str()));
+    let modules = modules.each_ref().map(|(path, text)| Module { path, id: path, text });
     let found = warnings(
         r#"import "./A.loom"
 import "./B.loom"
