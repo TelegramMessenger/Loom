@@ -54,15 +54,19 @@ const LOADED: u32 = 2;
 const ENDED: u32 = 4;
 const FAILED: u32 = 8;
 
-fn tick(store: &mut FrameStore<Picture>, is_reduced: bool) {
+fn now() -> f64 {
     static START: OnceLock<Instant> = OnceLock::new();
-    store.clock_at(START.get_or_init(Instant::now).elapsed().as_secs_f64(), true, is_reduced);
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 pub(crate) fn show(element: u64, name: &str, width: u32, height: u32, is_shown: bool, is_reduced: bool, numbers: &mut [u64]) -> LoomReel {
+    show_at(now(), element, name, width, height, is_shown, is_reduced, numbers)
+}
+
+fn show_at(now: f64, element: u64, name: &str, width: u32, height: u32, is_shown: bool, is_reduced: bool, numbers: &mut [u64]) -> LoomReel {
     STORE.with_borrow_mut(|store| {
-        tick(store, is_reduced);
-        let reel = store.reel(0, element, name, width, height, is_shown);
+        store.clock_at(now, true, is_reduced);
+        let reel = store.reel(0, element, name, width, height, is_shown, numbers.len());
         let mut answer = LoomReel { passes: reel.passes, seconds: reel.seconds, elapsed: reel.elapsed, piece: reel.piece as u32, number: reel.number, length: reel.length as u32, ..Default::default() };
         if reel.tintable {
             answer.flags |= TINTABLE;
@@ -179,5 +183,58 @@ mod tests {
         assert_eq!(numbers[..6], taken[..]);
         forget(7);
         assert_eq!(released(&mut numbers), 0, "a loop stays while there is room");
+    }
+
+    fn walk(element: u64, name: &str, side: u32, frames: usize, wanted: usize) -> Vec<u64> {
+        let (mut key, mut numbers) = ([0; 64], vec![0; 1024]);
+        let mut made_for = std::collections::HashMap::new();
+        let mut seen = Vec::new();
+        let mut number = 0;
+        while seen.len() < wanted {
+            let now = 1. + seen.len() as f64 / 30. + if number > 0 { 1. / 60. } else { 0. };
+            let reel = loop {
+                let reel = show_at(now, element, name, side, side, true, false, &mut numbers);
+                let mut asked = false;
+                loop {
+                    let ask = take_ask(&mut key);
+                    match ask.kind {
+                        0 => break,
+                        1 => opened(&key[..ask.key_length as usize], Some(FrameInfo { width: side, height: side, frames, rate: 30, tintable: false })),
+                        2 => {
+                            let mut made = [0; 4];
+                            let size = (side * side * 4) as usize;
+                            assert!(delivered(ask.request, side as usize * 4, &vec![0; size * ask.count as usize], &mut made));
+                            for (at, &picture) in made.iter().take(ask.count as usize).enumerate() {
+                                made_for.insert(picture, u64::from(ask.first + at as u32 * ask.step));
+                            }
+                        }
+                        _ => {}
+                    }
+                    asked = true;
+                }
+                if !asked {
+                    break reel;
+                }
+            };
+            assert!(reel.count > 0 && reel.seconds > 0., "{name} {side}: stands");
+            let shown = numbers[..reel.count as usize].iter().map(|picture| made_for[picture]);
+            if reel.piece == 0 {
+                return shown.cycle().take(wanted).collect();
+            }
+            seen.extend(shown.take(reel.piece as usize));
+            number += 1;
+        }
+        seen.truncate(wanted);
+        seen
+    }
+
+    #[test]
+    fn every_frame_of_a_long_loop_reaches_the_host_in_order() {
+        assert_eq!(walk(11, "frames:long:loop", 8, 1025, 1100), (0..1100).map(|position| position % 1025).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn every_frame_of_a_large_loop_reaches_the_host_in_order() {
+        assert_eq!(walk(12, "frames:large:loop", 1280, 6, 14), (0..14).map(|position| position % 6).collect::<Vec<_>>());
     }
 }

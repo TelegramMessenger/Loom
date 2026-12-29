@@ -83,7 +83,7 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
     private func show(_ pictures: [CGImage], _ shown: LoomReels<CGImage>.Shown) {
         let key = "\(name) \(shown.numbers.first ?? 0) \(pictures.count) \(color?.components ?? [])"
         let end = shown.passes > 0 ? shown.seconds * Double(shown.passes) - shown.elapsed : .infinity
-        guard shown.seconds > 0, pictures.count > 1 else {
+        guard shown.seconds > 0, shown.piece > 0 || pictures.count > 1 else {
             if shown.seconds > 0, end.isFinite { wake(in: end) }
             stop()
             layer.contents = pictures.first
@@ -125,7 +125,11 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
             animation.isRemovedOnCompletion = false
             layer.add(animation, forKey: name)
         }
-        layer.removeAnimation(forKey: "loom.frames.\(shown.number - 2)")
+        for key in layer.animationKeys() ?? [] where key.hasPrefix("loom.frames.") {
+            if let number = Int(key.dropFirst("loom.frames.".count)), number < shown.number - 1 {
+                layer.removeAnimation(forKey: key)
+            }
+        }
         wake(in: min(Double(shown.number + 1) * length - shown.elapsed, end))
     }
 

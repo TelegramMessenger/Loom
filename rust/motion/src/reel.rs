@@ -21,7 +21,7 @@ pub struct Reel {
 }
 
 impl<P> FrameStore<P> {
-    pub fn reel(&mut self, owner: u64, element: u64, name: &str, width: u32, height: u32, is_shown: bool) -> Reel {
+    pub fn reel(&mut self, owner: u64, element: u64, name: &str, width: u32, height: u32, is_shown: bool, room: usize) -> Reel {
         let mut reel = Reel::default();
         let at = (owner, element);
         let Some(source) = MediaSource::read(name) else { return reel };
@@ -68,16 +68,18 @@ impl<P> FrameStore<P> {
             let length = (last - first) / every + 1;
             let step_seconds = every as f64 / f64::from(info.rate);
             let bytes = width as usize * 4 * height as usize;
-            let room = (REEL_BYTES / 2) / bytes;
+            let held = (STORE_BYTES / bytes).min(room);
+            let window = ((REEL_BYTES / 2) / bytes).max(4);
             let per_second = (f64::from(info.rate) / every as f64).ceil() as usize;
-            let piece = if length.saturating_mul(bytes) <= REEL_BYTES { 0 } else { per_second.min(room) };
+            let is_whole = length <= room && length.saturating_mul(bytes) <= REEL_BYTES;
+            let piece = if is_whole { 0 } else { per_second.min(window).min(held / 2).max(1) };
             let clock = self.clocks.entry(id.clone()).or_insert_with(Clock::default);
             let at_position = |seconds: f64| (seconds / step_seconds + 1e-6) as usize;
             let mut number = 0;
             let (moves, stands) = if is_shown {
                 let media = clock.clock.show(&source, timeline, now, self.is_active && !holds);
                 events = media.events;
-                (plays && media.moves && (piece == 0 || piece >= 2), if holds { first } else { media.frame })
+                (plays && media.moves, if holds { first } else { media.frame })
             } else {
                 if matches!(id, ClockId::Own(..)) {
                     clock.clock.leave_sight(now);
@@ -91,10 +93,11 @@ impl<P> FrameStore<P> {
                 (first..=last).step_by(every).collect()
             } else {
                 let started = if clock.shown.is_some() { clock.clock.elapsed(now) } else { 0. };
-                number = (at_position(started) / piece) as u64;
-                let from = number as usize * piece;
                 let end = if source.repeats() { usize::MAX } else { length.saturating_mul(source.passes() as usize) };
-                (from..(from + 2 * piece).min(end)).map(|position| first + position % length * every).collect()
+                number = (at_position(started).min(end.saturating_sub(1)) / piece) as u64;
+                let from = number as usize * piece;
+                let pieces = if held >= 2 { 2 } else { 1 };
+                (from..(from + pieces * piece).min(end)).map(|position| first + position % length * every).collect()
             };
             reel.piece = if moves { piece } else { 0 };
             reel.number = number;
@@ -167,7 +170,7 @@ mod tests {
         let mut log = Vec::new();
         store.clock_at(now, true, false);
         for _ in 0..200 {
-            let reel = store.reel(0, 1, name, side, side, true);
+            let reel = store.reel(0, 1, name, side, side, true, 1024);
             let mut asked = false;
             while let Some(ask) = store.take_ask() {
                 asked = true;
@@ -256,7 +259,7 @@ mod tests {
     fn a_reel_nobody_sees_holds_one_frame() {
         let mut store: FrameStore = FrameStore::default();
         run(&mut store, 1., "frames:a:loop", 8, 10);
-        let hidden = store.reel(0, 1, "frames:a:loop", 8, 8, false);
+        let hidden = store.reel(0, 1, "frames:a:loop", 8, 8, false, 1024);
         assert_eq!((hidden.frames.len(), hidden.seconds), (1, 0.));
         assert_eq!(run(&mut store, 1.5, "frames:a:loop", 8, 10).0.frames.len(), 10);
     }
@@ -273,12 +276,65 @@ mod tests {
         let name = "frames:b:once";
         run(&mut store, 5., name, 8, 10);
         store.clock_at(5.1, true, false);
-        assert_eq!(ends(&store.reel(0, 1, name, 8, 8, false)), 0);
+        assert_eq!(ends(&store.reel(0, 1, name, 8, 8, false, 1024)), 0);
         store.clock_at(9., true, false);
-        assert_eq!(ends(&store.reel(0, 1, name, 8, 8, false)), 0);
+        assert_eq!(ends(&store.reel(0, 1, name, 8, 8, false, 1024)), 0);
         assert_eq!(ends(&run(&mut store, 9.1, name, 8, 10).0), 1);
         run(&mut store, 10., "frames:c:once", 8, 10);
         assert_eq!(ends(&run(&mut store, 10.1, "frames:c:once:paused", 8, 10).0), 0);
         assert_eq!(ends(&run(&mut store, 14., "frames:c:once:paused", 8, 10).0), 0);
+    }
+
+    fn walk(name: &str, side: u32, frames: usize, wanted: usize) -> Vec<usize> {
+        let mut store: FrameStore = FrameStore::default();
+        let mut seen = Vec::new();
+        let mut number = 0;
+        while seen.len() < wanted {
+            let now = 1. + seen.len() as f64 / 30. + if number > 0 { 1. / 60. } else { 0. };
+            let (reel, _) = run(&mut store, now, name, side, frames);
+            assert!(store.bytes() <= STORE_BYTES, "{} bytes", store.bytes());
+            assert!(!reel.frames.is_empty() && reel.seconds > 0., "{name} {side}: stands at {:?}", reel.frames);
+            if reel.piece == 0 {
+                return reel.frames.iter().cycle().take(wanted).copied().collect();
+            }
+            assert_eq!(reel.number, number, "{name} {side}");
+            seen.extend(reel.frames.iter().take(reel.piece).copied());
+            number += 1;
+        }
+        seen.truncate(wanted);
+        seen
+    }
+
+    fn in_order(frames: usize, wanted: usize) -> Vec<usize> {
+        (0..wanted).map(|position| position % frames).collect()
+    }
+
+    #[test]
+    fn a_loop_longer_than_the_room_of_the_host_plays_every_frame() {
+        assert_eq!(walk("frames:a:loop", 8, 1025, 1100), in_order(1025, 1100));
+    }
+
+    #[test]
+    fn a_loop_of_large_frames_plays_every_frame() {
+        assert_eq!(walk("frames:a:loop", 1280, 6, 14), in_order(6, 14));
+    }
+
+    #[test]
+    fn a_loop_of_frames_as_large_as_the_store_plays_every_frame() {
+        assert_eq!(walk("frames:a:loop", 4096, 3, 7), in_order(3, 7));
+    }
+
+    #[test]
+    fn once_in_pieces_ends_on_its_last_short_piece() {
+        let mut store: FrameStore = FrameStore::default();
+        let (mut seen, name) = (Vec::new(), "frames:a:once");
+        for number in 0..3 {
+            let (reel, _) = run(&mut store, 1. + seen.len() as f64 / 30. + if number > 0 { 1. / 60. } else { 0. }, name, 1280, 9);
+            assert!(reel.seconds > 0., "stands at {:?}", reel.frames);
+            seen.extend(reel.frames.iter().take(reel.piece).copied());
+        }
+        assert_eq!(seen, (0..9).collect::<Vec<_>>());
+        let (done, _) = run(&mut store, 1. + 9. / 30. + 0.02, name, 1280, 9);
+        assert_eq!((done.frames, done.events), (vec![8], vec![MediaEvent::Ended { frame: 8 }]));
     }
 }
