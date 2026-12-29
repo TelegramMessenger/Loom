@@ -1,5 +1,7 @@
-use super::effects::{Cap, Fields, Join};
+use super::effects::{Cap, Fields, Join, MaskKind};
+use super::mask::MaskOperand;
 use super::motion::{Paces, Stage, Track, Turn};
+use super::rect_mask::Window;
 use super::scene::{Command, Effect, Pen, Scene, Shell, Step, Stroke};
 use super::theme::Ink;
 use super::{Affine, Grid};
@@ -24,6 +26,7 @@ use std::ops::Range;
 
 const PICKUP_RADIUS: f64 = 28.;
 const INK_REACH: f64 = 16.;
+const INK_SEAM: f64 = 1.;
 const GLASS_FRAME: f64 = 1. / 120.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -820,15 +823,56 @@ impl PageLayout {
 
     pub(super) fn ink_tabs(&self, e: u32, into: &mut Scene) {
         let row = into.tab_parts.marker.end..into.commands.len();
-        if !into.native_loops || !self.tabs.marks_inside(e) || row.end + row.len() + 2 > super::list::MAX_LAYERS {
+        if !into.native_loops || !self.tabs.marks_inside(e) || row.end + 2 * row.len() + 4 > super::list::MAX_LAYERS {
             return;
         }
         let Some(look) = into.tabs.last().copied().filter(|look| into.tab_parts.marker.contains(&(look.command as usize))) else { return };
-        let Some([neutral, selected]) = into.tab_parts.inks_for(&look) else { return };
+        let Some(inks) = into.tab_parts.inks_for(&look) else { return };
+        let lens = look.lens();
+        let bounds = look.reach();
+        let hole = Window {
+            frame: Frame {
+                x: lens.frame.x - bounds.x + INK_SEAM,
+                y: lens.frame.y - bounds.y + INK_SEAM,
+                width: (lens.frame.width - 2. * INK_SEAM).max(0.),
+                height: (lens.frame.height - 2. * INK_SEAM).max(0.),
+            },
+            radius: (lens.radii[0] - INK_SEAM).max(0.),
+            smooth: Some(lens.smooth),
+            is_inverted: true,
+        };
+        let operand = into.masks.len();
+        into.masks.push(MaskOperand::Path {
+            trim: None,
+            data: hole.outside(bounds, lens.smooth).into(),
+            outline: Vec::new(),
+            stroke: 0.,
+            cap: Cap::Butt,
+            join: Join::Miter,
+            even_odd: true,
+        });
+        let around = Effect::Mask { kind: MaskKind::Path, bounds, stencil: u32::MAX, operand: operand as u32 };
         let instance = self.instance_of(e);
-        for effect in [Effect::Replica { transform: Affine::moved(0., 0.), opacity: 1. }, Effect::Clip(look.lens())] {
-            into.commands.push(Command { element: e, instance, step: Step::Group { effect, end: 0 } });
+        for (ink, part) in inks.into_iter().zip([around, Effect::Clip(lens)]) {
+            let first = into.commands.len();
+            for effect in [Effect::Replica { transform: Affine::moved(0., 0.), opacity: 1. }, part] {
+                into.commands.push(Command { element: e, instance, step: Step::Group { effect, end: 0 } });
+            }
+            self.ink_row(row.clone(), ink, into);
+            let end = into.commands.len() as u32;
+            for command in &mut into.commands[first..first + 2] {
+                if let Step::Group { end: slot, .. } = &mut command.step {
+                    *slot = end;
+                }
+            }
         }
+        if into.commands.len() == row.end + 4 {
+            into.commands.truncate(row.end);
+            into.masks.truncate(operand);
+        }
+    }
+
+    fn ink_row(&self, row: Range<usize>, ink: TabInk, into: &mut Scene) {
         let mut open: Vec<(usize, usize, Option<usize>)> = Vec::new();
         let mut at = row.start;
         while at < row.end {
@@ -843,28 +887,20 @@ impl PageLayout {
                 }
                 step => {
                     let is_icon = into.tab_parts.icons.iter().any(|&icon| command.element == icon || self.is_inside(command.element, icon));
-                    if let Some((around, inside)) = neutral.inked(step).zip(selected.inked(step)).filter(|_| is_icon && !is_moved) {
-                        into.commands[at].step = around;
+                    if let Some(inked) = ink.inked(step).filter(|_| is_icon && !is_moved) {
+                        if ink.is_selected {
+                            into.commands[at].step = TabInk { color: [0.; 4], is_selected: false }.inked(step).unwrap_or(step);
+                        }
                         for group in open.iter_mut().filter(|group| group.2.is_none()) {
                             group.2 = Some(into.repeat_group(group.0));
                         }
-                        into.commands.push(Command { step: inside, ..command });
+                        into.commands.push(Command { step: inked, ..command });
                     }
                 }
             }
             at += 1;
         }
         Self::close_inked(&mut open, usize::MAX, into);
-        if into.commands.len() == row.end + 2 {
-            into.commands.truncate(row.end);
-            return;
-        }
-        let end = into.commands.len() as u32;
-        for command in &mut into.commands[row.end..row.end + 2] {
-            if let Step::Group { end: slot, .. } = &mut command.step {
-                *slot = end;
-            }
-        }
     }
 
     fn close_inked(open: &mut Vec<(usize, usize, Option<usize>)>, at: usize, into: &mut Scene) {

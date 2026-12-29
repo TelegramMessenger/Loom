@@ -793,7 +793,7 @@ mod tests {
 
     #[test]
     fn a_hosted_tab_bar_inks_its_icons_around_the_lens_and_again_inside_it() {
-        use loom_runtime::display::{Effect, Scene, Step};
+        use loom_runtime::display::{Effect, MaskKind, MaskOperand, Outline, Scene, Step};
         let source = r##"meta tabGroup = "tabs"
             meta tabGroupState = "group"
             meta tabGroupElasticSelection = true
@@ -836,19 +836,38 @@ mod tests {
         let tree = crate::page::with_display(hosted, |s, labels| {
             let mut own = Scene::default();
             let scene = s.layout.native_display_scene(s.display, &mut own).unwrap();
-            let [copy] = &copies(scene)[..] else { panic!("one copy of the icons: {:?}", copies(scene)) };
-            assert_eq!(copy.end, scene.commands.len());
+            let [outside, inside] = &copies(scene)[..] else { panic!("two copies of the icons: {:?}", copies(scene)) };
+            assert_eq!((outside.end, inside.end), (inside.start, scene.commands.len()));
             let [look] = scene.tabs[..] else { panic!("one lens") };
-            let Step::Group { effect: Effect::Clip(clip), end } = scene.commands[copy.start + 1].step else { panic!("the copy is clipped") };
-            assert_eq!((clip, end as usize), (look.lens(), copy.end));
-            let around = fills(scene, 0..copy.start, text);
+            let Step::Group { effect: Effect::Mask { kind: MaskKind::Path, bounds, operand, .. }, end } = scene.commands[outside.start + 1].step else {
+                panic!("the copy around the lens is masked")
+            };
+            let Some(MaskOperand::Path { data, even_odd: true, .. }) = scene.masks.get(operand as usize) else { panic!("the mask is a path with a hole") };
+            assert_eq!((bounds, end as usize), (look.reach(), outside.end));
+            let hole = Outline::Text(data).with_prefix(|_, points, whole| {
+                assert!(whole);
+                let span = |axis: usize| points[4..].iter().fold([f64::MAX, f64::MIN], |[low, high], point| [low.min(point[axis]), high.max(point[axis])]);
+                let ([left, right], [top, bottom]) = (span(0), span(1));
+                [left + bounds.x, top + bounds.y, right - left, bottom - top]
+            });
+            let lens = look.frame;
+            for (found, wanted) in hole.unwrap().into_iter().zip([lens.x + 1., lens.y + 1., lens.width - 2., lens.height - 2.]) {
+                assert!((found - wanted).abs() < 1e-6, "{found} {wanted}");
+            }
+            let Step::Group { effect: Effect::Clip(clip), end } = scene.commands[inside.start + 1].step else { panic!("the copy is clipped") };
+            assert_eq!((clip, end as usize), (look.lens(), inside.end));
+            let around = fills(scene, outside.clone(), text);
             assert_eq!(around.len(), 4);
-            assert_eq!(fills(scene, copy.clone(), accent), around);
-            assert_eq!(fills(scene, 0..copy.end, gray), [0.; 0]);
+            assert_eq!(fills(scene, inside.clone(), accent), around);
+            assert_eq!(fills(scene, 0..outside.start, text), [0.; 0]);
+            assert_eq!(fills(scene, 0..inside.end, gray), [0.; 0]);
+            let shown = scene.commands[..outside.start].iter().filter(|command| matches!(command.step, Step::Fill { shell, color } if shell.frame.width == 20. && color[3] > 0.));
+            assert_eq!(shown.count(), 0);
             assert!(clip.frame.x < around[0] && clip.frame.x + clip.frame.width > around[0] + 20. && clip.frame.x + clip.frame.width < around[1]);
             presenter.collect_frame(s, 2., &mut None, Some(labels))
         }).flatten().unwrap();
-        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 6 && n.style.flags == 64).count(), 1);
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 6 && n.style.flags == 64).count(), 2);
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 21 && n.style.flags == 6 && n.path.len() > 8).count(), 1);
         crate::free(hosted);
         crate::page::with_display(drawn, |s, _| {
             let scene = s.display.drawing().unwrap();

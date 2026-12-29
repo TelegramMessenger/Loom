@@ -198,7 +198,7 @@ final class MetalTabBarTests: LoomUITestCase {
         XCTAssertNil(try tint(""))
     }
 
-    private func elasticTabs(icons: Bool = false, selects: Bool = false, reorder: Bool = false, fill: String = "#808080", flips: Bool = false) throws -> LoomView {
+    private func elasticTabs(icons: Bool = false, selects: Bool = false, reorder: Bool = false, fill: String = "#808080", flips: Bool = false, selectedInk: String = "accent") throws -> LoomView {
         let shape = flips ? ##"Rect().fill("#000000").frame(width: 10, height: 20).margin(leading: i == 2 && flip ? 10 : 0)"## : "Rect().fill(\"\(fill)\").frame(width: 20, height: 20)"
         let icon = "ZStack(alignment: .topLeading) { \(shape) }.frame(width: 20, height: 20).margin(leading: 39, top: 10).background(\"#00000000\").id(\"tabs.icon.\" + str(i))"
         let view = try view("""
@@ -214,7 +214,7 @@ final class MetalTabBarTests: LoomUITestCase {
         meta tabGroup = "tabs"
         meta tabGroupState = "group"
         meta tabGroupElasticSelection = true
-        \(icons ? "meta tabGroupInk = \"text\"\nmeta tabGroupSelectedInk = \"accent\"" : "")
+        \(icons ? "meta tabGroupInk = \"text\"\nmeta tabGroupSelectedInk = \"\(selectedInk)\"" : "")
         state flip = false
         state group = ["selected": 0, "reorder": \(reorder), "hidden": false]
         \(selects ? "on tabSelect(index, dragged) { group = [\"selected\": index, \"reorder\": false, \"hidden\": false] }" : "")
@@ -258,6 +258,23 @@ final class MetalTabBarTests: LoomUITestCase {
         let rest = try barRow(view)
         XCTAssertEqual(rest[106], [36, 129, 204, 255])
         for x in [151, 249, 347] { XCTAssertEqual(rest[x * 2], [0, 0, 0, 255]) }
+    }
+
+    func testATranslucentSelectedInkIsAloneUnderTheLens() throws {
+        let view = try elasticTabs(icons: true, fill: "#80808080", selectedInk: "#2481cc80")
+        for _ in 0..<4 { spin() }
+        let row = try barRow(view)
+        func check(_ x: Int, _ ink: [Double], _ alpha: Double) {
+            let before = row[(x - 17) * 2], after = row[(x + 17) * 2], found = row[x * 2]
+            XCTAssertEqual(found[3], 255, "x \(x)")
+            for part in 0..<3 {
+                XCTAssertLessThanOrEqual(abs(before[part] - after[part]), 2, "x \(x) \(before) \(after)")
+                let back = Double(before[part] + after[part]) / 2, wanted = ink[part] * alpha + back * (1 - alpha)
+                XCTAssertLessThanOrEqual(abs(Double(found[part]) - wanted), 2, "x \(x) \(found) \(before)")
+            }
+        }
+        check(53, [36, 129, 204], 0.25)
+        for x in [151, 249, 347] { check(x, [0, 0, 0], 0.5) }
     }
 
     func testANewTabTurnsBlueOnlyUnderTheMovingLens() throws {
@@ -523,7 +540,8 @@ final class MetalTabBarTests: LoomUITestCase {
             func checkRest(_ step: String) throws {
                 let row = try barRow(view), shown = mounted(view)
                 let icons = shown.layers.filter { $0.backgroundColor != nil && shown.frame($0).size == CGSize(width: 20, height: 20) }
-                XCTAssertEqual(icons.count, 8, step)
+                XCTAssertEqual(icons.count, 12, step)
+                XCTAssertEqual(icons.filter { ($0.backgroundColor?.alpha ?? 0) > 0 }.count, 8, step)
                 XCTAssertTrue(icons.allSatisfy { $0.mask == nil && !$0.isHidden && $0.opacity == 1 }, step)
                 XCTAssertEqual(row[106], [36, 129, 204, 255], step)
                 for x in [151, 249, 347] { XCTAssertEqual(row[x * 2], [0, 0, 0, 255], step) }
