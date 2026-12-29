@@ -155,6 +155,9 @@ Physics(gravity: [0, 900]) {
     assert!((1..=4).contains(&(next - steps)));
 }
 
+#[path = "scene_2d/stage.rs"]
+mod stage;
+
 fn surface(width: f64, height: f64) -> Surface {
     Surface {
         viewport: Size { width, height },
@@ -951,6 +954,9 @@ Physics(gravity: [0, 900]) {
     assert_eq!(told(source, &[(12., "lift"), (12., "stir"), (12., "")]), whole);
 }
 
+#[path = "scene_2d/letters.rs"]
+mod letters;
+
 #[test]
 fn a_kinematic_body_tells_the_page_when_a_glide_wakes_it() {
     let source = r#"
@@ -1066,6 +1072,9 @@ Physics(bounds: false) {
     assert_eq!(&pic.bgra[..], &[0xe5, 0x88, 0x1e, 255].repeat(64));
 }
 
+#[path = "scene_2d/finder.rs"]
+mod finder;
+
 #[test]
 fn a_static_sprite_delivers_its_first_frame_event_then_sleeps() {
     let bytes = compile(
@@ -1128,6 +1137,9 @@ fn budget() -> loom_runtime::display::physics_plans::Budget {
 fn input(actions: u64) -> loom_runtime::display::physics_plans::BudgetInput {
     loom_runtime::display::physics_plans::BudgetInput { actions, focused: true, visible: true }
 }
+
+#[path = "scene_2d/limits.rs"]
+mod limits;
 
 #[test]
 fn a_limited_surface_grants_a_new_run_only_after_direct_input() {
