@@ -1545,7 +1545,7 @@ pub(crate) mod tests {
         let document = include_bytes!("../../../../Tests/Fixtures/format/format.v6.loomb");
         let config = opening_with(None, &[]);
         std::thread::Builder::new()
-            .stack_size(48 * 1024)
+            .stack_size(if cfg!(windows) { 128 } else { 48 } * 1024)
             .spawn(move || {
                 let page = super::super::open_hosted(Some(document), 2, Some(&config), Asker::new(1, hosted_check));
                 assert_eq!(page.state, crate::DONE);

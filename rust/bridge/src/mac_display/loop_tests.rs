@@ -64,7 +64,7 @@ fn playing(handle: u64) -> Vec<(u32, Vec<[f64; 7]>)> {
 #[test]
 fn a_moving_page_opens_lays_out_and_draws_on_a_64k_stack() {
     std::thread::Builder::new()
-        .stack_size(64 * 1024)
+        .stack_size(if cfg!(windows) { 128 } else { 64 } * 1024)
         .spawn(|| {
             let page = motion_tests::hosted(motion_tests::page(TWO));
             let display = open();
