@@ -343,10 +343,12 @@ crate::border! {
     answer loom_page_fill = crate::page::fill;
     answer loom_compiler_highlight = crate::compiler::highlight;
     answer loom_code_literal = crate::code_editor::literal;
+    answer loom_cli_move = crate::language_server::plan_move;
     answer loom_cli_request = crate::language_server::request;
     answer loom_compiler_format = crate::compiler::format;
     answer loom_compiler_symbols = crate::compiler::symbols::scan;
     answer loom_browser = crate::compiler::browser::browser;
+    answer loom_library_docs = crate::compiler::completion::library_docs;
     answer loom_completion_index = crate::compiler::completion::index;
     answer loom_symbol_query = crate::compiler::symbols::query;
     answer loom_doc_index = crate::compiler::documentation::index;
@@ -372,10 +374,21 @@ crate::border! {
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_compiler_run(call: Option<crate::page::host::Call>) -> LoomBridgeAnswer {
+    compiler_call(call, crate::compiler::request)
+}
+
+crate::border! {
+    answer loom_screen_inputs = crate::compiler::screens::inputs;
+}
+
+fn compiler_call(
+    call: Option<crate::page::host::Call>,
+    run: impl FnOnce(&[u8], &dyn Fn(u32, Vec<u8>) -> Option<Vec<u8>>) -> Option<Vec<u8>>,
+) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::bytes(|| {
         let host = crate::page::host::Asker::new(0, call?);
         let input = host.ask_with(0, &mut Vec::new(), |bytes| Some(bytes.to_vec()))?;
-        crate::compiler::request(&input, &|kind, mut request| {
+        run(&input, &|kind, mut request| {
             host.ask_with(kind, &mut request, |bytes| Some(bytes.to_vec()))
         })
     }))
@@ -3983,6 +3996,62 @@ extern "C" fn loom_confetti_samples(id: u64, output: *mut PaperSample, count: us
 
 use scene::emitter::{self, LoomEmitterInfo, LoomEmitterState};
 use loom_render::scene_pictures::EmitterInstance;
+
+use crate::terrain_particles::grass::{self, DustState, Field as GrassField};
+use loom_render::scene_pictures::GrassBlade;
+
+numbers!(GrassBlade);
+const _: () = assert!(size_of::<GrassBlade>() == 6 * size_of::<f32>());
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grass_budget(trust: u8) -> usize {
+    guard(0, || emitter::trust(trust).detail_limits().grass)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grass_field(
+    input: *const u8,
+    length: usize,
+    glyphs: *const u8,
+    count: usize,
+    budget: usize,
+) -> GrassField {
+    guard(GrassField::failed(), || {
+        lend(input, length, |bytes| {
+            lend(glyphs, count, |codes| {
+                bytes.zip(codes)
+                    .and_then(|(b, g)| grass::field(b, g, budget))
+                    .unwrap_or_else(GrassField::failed)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grass_blades(id: u64, output: *mut GrassBlade, count: usize) -> u32 {
+    guard(FAILED, || {
+        lend_written(output, count, |out| {
+            if out.is_some_and(|v| grass::blades(id, v)) { DONE } else { REFUSED }
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_dust_open() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, grass::dust)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_dust_spawn(id: u64, point: LoomRigVector, color: u32, time: f64) -> DustState {
+    guard(DustState::default(), || grass::spawn(id, point, color, time))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_dust_cards(id: u64, time: f64, output: *mut GrassBlade, count: usize) -> usize {
+    guard(0, || {
+        lend_written(output, count, |out| out.map_or(0, |v| grass::cards(id, time, v)))
+    })
+}
 
 numbers!(EmitterInstance);
 const _: () = assert!(size_of::<EmitterInstance>() == 16 * size_of::<f32>());
@@ -8253,6 +8322,11 @@ control_calls! {
         if count != length || length > 4 * shader::MAX_PIXELS { return REFUSED }
         edit_from_two((rgba, count), (no_input(), 0), (bytes, length), |rgba, _, out| shader::bgra(rgba, covers, out))
     };
+}
+
+control_calls! {
+    fn loom_compiler_build(call:Option<crate::page::host::Call>) -> LoomBridgeAnswer = FAILED_ANSWER,
+        compiler_call(call, crate::compiler::screens::build);
 }
 
 use crate::shader::Grid;
