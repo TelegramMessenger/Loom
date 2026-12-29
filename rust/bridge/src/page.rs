@@ -4094,3 +4094,5 @@ VStack(spacing: 0) {
 mod pin_tests;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod press_tests;
