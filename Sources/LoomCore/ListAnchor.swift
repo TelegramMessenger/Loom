@@ -1,14 +1,7 @@
-import CLoomBridge
 import Foundation
 import LoomGeometry
 
 package enum LoomListAnchor {
-    package static func survivor(count: Int, inGrid: Bool, excluding moved: Set<ObjectIdentifier>, row: (Int) -> Element, at place: (Int) -> CGFloat?) -> (index: Int, y: CGFloat)? {
-        func position(_ index: Int) -> CGFloat? { moved.contains(ObjectIdentifier(row(index))) ? nil : place(index) }
-        let ys = (0..<count).map { Double(position($0) ?? .nan) }, index = loom_pin_survivor(ys, ys.count, inGrid)
-        return index < 0 ? nil : (index, CGFloat(ys[index]))
-    }
-
     package static func stable(_ ranks: [Int?]) -> Int? {
         firstLongest(count: ranks.count, value: { ranks[$0] }, precedes: <)
     }

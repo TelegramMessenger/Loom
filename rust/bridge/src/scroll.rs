@@ -1129,57 +1129,6 @@ pub struct PinRange {
     pub end: usize,
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub struct Pin {
-    edge: bool,
-    populated: bool,
-}
-
-pub fn pin(
-    held: bool,
-    bottom: bool,
-    sticky: bool,
-    rtl: bool,
-    value: f64,
-    limit: f64,
-    height: f64,
-    lead: f64,
-    top: f64,
-    end: f64,
-    padding: f64,
-) -> Pin {
-    let edge = !held
-        && if bottom {
-            sticky
-        } else if rtl {
-            value >= limit - 0.5
-        } else {
-            value <= 0.5
-        };
-    Pin {
-        edge,
-        populated: height - lead > top + end + padding + 0.5,
-    }
-}
-
-pub fn pin_target(
-    value: f64,
-    before: f64,
-    after: f64,
-    elastic: bool,
-    rtl: bool,
-    old: f64,
-    new: f64,
-) -> f64 {
-    let next = value + if rtl { old - new } else { new - old };
-    if elastic && (value < 0. || value > before + 0.5) {
-        next
-    } else {
-        loom_motion::clamped(next, after)
-    }
-}
-
 #[cfg(test)]
 mod wheel_route_tests {
     use super::*;
@@ -1200,10 +1149,7 @@ mod wheel_route_tests {
     }
 
     #[test]
-    fn row_pins_follow_the_visible_edge_and_keep_overscroll() {
-        assert!(pin(false, false, false, true, 199.5, 200., 40., 0., 0., 0., 0.).edge);
-        assert_eq!(pin_target(199., 200., 200., false, true, 10., 1.), 200.);
-        assert_eq!(pin_target(-8., 200., 200., true, false, 10., 1.), -17.);
+    fn a_destination_clamps_or_keeps_the_overscroll() {
         assert_eq!(destination(199., 100., 93., 202., true, 0., false), 202.);
         assert_eq!(destination(199., 100., 93., 202., true, 41., true), 41.);
     }
@@ -1316,36 +1262,6 @@ pub fn stretches(edges: ScrollEdges, scroll: bool, offset: f64, delta: f64) -> b
 
 use loom_runtime::layout::page::PageLayout;
 
-pub fn pin_survivor(positions: &[f64], grid: bool) -> isize {
-    let mut valid = positions
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(_, y)| !y.is_nan());
-    let choice = if grid || positions.len() == 1 {
-        valid.next()
-    } else {
-        PageLayout::stable_row(&valid.collect::<Vec<_>>(), &mut Vec::new())
-    };
-    choice.map_or(-1, |(index, _)| index as isize)
-}
-pub fn pin_window(
-    offset: f64,
-    top: f64,
-    rtl: bool,
-    width: f64,
-    height: f64,
-    across: bool,
-) -> ControlRect {
-    let first = (if rtl { -offset } else { offset }) - top;
-    let last = first + if across { width } else { height };
-    ControlRect {
-        x: first,
-        y: last,
-        ..Default::default()
-    }
-}
-
 pub fn stay(
     plan: Option<&GlidePlan>,
     from: f64,
@@ -1455,10 +1371,7 @@ mod anchor_tests {
         assert_eq!(result.times, [1., 1.2, 1.8, 1.8, 2., 2.2, 2.2, 2.8, 3.]);
     }
     #[test]
-    fn order_preserves_the_earliest_surviving_anchor() {
-        assert_eq!(pin_survivor(&[50., f64::NAN, 5., 8., 8.], false), 2);
-        assert_eq!(pin_survivor(&[50., f64::NAN, 5., 8., 8.], true), 0);
-        assert_eq!(pin_survivor(&[f64::NAN], false), -1);
+    fn a_place_without_a_plan_stays_with_its_row() {
         assert_eq!(stay(None, 50., -10., 30., 55., 5., 0.), 2.5);
     }
 }
