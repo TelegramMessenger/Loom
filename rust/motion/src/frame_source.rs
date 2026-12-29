@@ -150,7 +150,7 @@ pub fn frame_key(name: &str) -> Option<&str> {
     let key = parts.next().filter(|key| !key.is_empty())?;
     parts.next().filter(|mode| ["loop", "once", "still"].contains(mode))?;
     let is_option = |part: &str| {
-        ["tint", "paused"].contains(&part)
+        ["tint", "paused", "keep"].contains(&part)
             || part.split_once('=').is_some_and(|(name, _)| ["count", "end", "from", "to", "rate", "play", "at"].contains(&name))
     };
     parts.all(is_option).then_some(key)
@@ -291,7 +291,7 @@ impl<P> FrameStore<P> {
         let picture = index.map(|index| (frame.clone(), index)).or_else(|| {
             let (old, at) = self.elements.get(&element)?.picture.clone()?;
             let is_there = self.pictures.get(&old).is_some_and(|pictures| pictures.frames.contains_key(&at));
-            ((old.key == frame.key || !is_gone) && is_there).then_some((old, at))
+            ((old.key == frame.key || source.has("keep") && !is_gone) && is_there).then_some((old, at))
         });
         shown.index = picture.as_ref().map(|picture| picture.1);
         if let Some((old, _)) = &picture {
@@ -1019,7 +1019,7 @@ mod tests {
         answer(&mut store);
         pass(&mut store, 0.005, &[(1, name, 16)]);
         assert_eq!(store.pixels(0, 1).map(|pixels| pixels.bytes.len()), Some(16 * 16 * 4));
-        assert_eq!(pass(&mut store, 0.006, &[(1, "frames:b:loop", 16)]).remove(0).index, Some(0));
+        assert_eq!(pass(&mut store, 0.006, &[(1, "frames:b:loop", 16)]).remove(0).index, None);
     }
 
     fn asked(store: &mut FrameStore) -> Vec<String> {
@@ -1239,7 +1239,7 @@ mod tests {
         for mode in ["loop", "once", "still"] {
             let mut store: FrameStore = FrameStore::default();
             let mut log = Vec::new();
-            let [a, b, c] = ["a", "b", "c"].map(|key| format!("frames:{key}:{mode}"));
+            let [a, b, c] = ["a", "b", "c"].map(|key| format!("frames:{key}:{mode}:keep"));
             for tick in 0..5 {
                 step(&mut store, f64::from(tick) / 30., &a, &[], &[], &mut log);
             }
@@ -1272,7 +1272,7 @@ mod tests {
         }
         let mut told = Vec::new();
         for tick in 5..12 {
-            let shown = step(&mut store, f64::from(tick) / 30., "frames:no:loop", &[], &["no"], &mut log);
+            let shown = step(&mut store, f64::from(tick) / 30., "frames:no:loop:keep", &[], &["no"], &mut log);
             assert_eq!(shown.0.as_deref(), (tick == 5).then_some("a"), "{tick}");
             told.extend(shown.2);
         }
@@ -1281,5 +1281,18 @@ mod tests {
             let told: Vec<_> = (20..30).flat_map(|tick| step(&mut store, f64::from(tick) / 30., name, &["late"], &[], &mut log).2).collect();
             assert_eq!(told.len(), usize::from(name.contains("account")), "{name}: {told:?}");
         }
+    }
+
+    #[test]
+    fn a_changed_key_drops_the_old_picture_at_once_unless_the_name_keeps_it() {
+        let mut store: FrameStore = FrameStore::default();
+        let mut log = Vec::new();
+        for tick in 0..5 {
+            step(&mut store, f64::from(tick) / 30., "frames:a:loop", &[], &[], &mut log);
+        }
+        let shown = step(&mut store, 0.2, "frames:b:loop", &["b"], &[], &mut log);
+        assert_eq!((shown.0, shown.1), (None, None));
+        let shown = step(&mut store, 0.3, "frames:b:loop:keep", &["b"], &[], &mut log);
+        assert_eq!((shown.0, shown.1), (None, None));
     }
 }
