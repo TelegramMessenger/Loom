@@ -111,6 +111,21 @@ final class HostWebEngineTests: XCTestCase {
         _ = firstPage
     }
 
+    func testAReopenedHelperDoesNotOwnAnOldPage() {
+        let engine = HostWebEngine.shared
+        engine.startHelper = { _ in true }
+
+        XCTAssertTrue(engine.start("helper-1"))
+        let page = makePage(client: Client())
+        let generation = engine.currentGeneration
+        engine.handleEvent(2, 0, "", generation: generation)
+        XCTAssertFalse(engine.isRunning)
+
+        XCTAssertTrue(engine.start("helper-2"))
+        XCTAssertFalse(engine.owns(page))
+        _ = page
+    }
+
     func testExitWhileMakingPaneDoesNotLeaveAnUnopenedPageAfterRestart() {
         let engine = HostWebEngine.shared
         engine.startHelper = { _ in true }
