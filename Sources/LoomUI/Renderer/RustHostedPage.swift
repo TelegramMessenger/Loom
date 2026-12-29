@@ -36,6 +36,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     private var retiredHostTexts: [String] = []
     private(set) var needsHostTexts = false
     private var page: LoomBridgeObject? { session?.handle }
+    func focusTakes(_ name: String) -> Bool? { page?.focusTakes(name) }
     private(set) var keyTarget: Element?
     func followKeys() { keyTarget = target([.string("keyboardFocus")]) }
     var isAwake = true
@@ -695,6 +696,23 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     func shownShaderFrames(of e: Element) -> Int {
         var answer = path(e).flatMap { observe([.string("shownShaderFrames"), .list($0)]) }
         return Int(clamping: answer?.integer(8) ?? 0)
+    }
+
+    func segmentFrames(of e: Element) -> [CGRect] {
+        guard let path = path(e), var reply = observe([.string("segmentSlots"), .list(path)]) else { return [] }
+        return reply.items(minimum: 32) { $0.rect() } ?? []
+    }
+
+    func scrollsTitles(_ e: Element) -> Bool {
+        guard let path = path(e) else { return false }
+        return observe([.string("scrollsTitles"), .list(path)])?.firstFlag == true
+    }
+
+    func tokenRect(_ e: Element, token id: Int64) -> CGRect? {
+        guard let path = path(e), let id = Int(exactly: id) else { return nil }
+        let removed = (e.textLayout as? TokenList)?.removedIndices(in: e) ?? []
+        var reply = observe([.string("tokenRect"), .list(path), .int(id), .list(removed.map(Value.int))])
+        return reply?.rect()
     }
 
     func hold(_ e: Element?) { holds.append((e?.link, clock.now)) }

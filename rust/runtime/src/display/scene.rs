@@ -237,6 +237,7 @@ pub struct Scene {
     flat_matrices: Vec<Affine>,
     sprite_notes: Vec<sprite::Note>,
     sprites: Map<InstanceId,sprite::Track>,
+    pub sprite_images: Map<u32, (Arc<str>, Frame)>,
     simulations: Arc<std::sync::Mutex<physics::Simulations>>,
     game: game_art::GameQueries,
     game_pictures: game_art::pictures::Pictures,
@@ -760,6 +761,7 @@ impl Scene {
         self.timer_events.clear();
         self.swaps.clear();
         self.sprite_notes.clear();
+        self.sprite_images.clear();
         self.game.clear();
         self.game_pictures.pending = false;
         self.turn_origins.clear();
@@ -5198,6 +5200,7 @@ impl PageLayout {
         scope: &Scope,
         pen: &mut Pen<'_>,
     ) {
+        let frame = if kind == Kind::Segments { super::list::inset(frame, self.insets(e)) } else { frame };
         if let Some(effects) = effects {
             if let Some(pie) = effects.pie().as_ref() {
                 let inks = super::pie::inks(paint, &self.theme);
@@ -5430,7 +5433,6 @@ impl PageLayout {
                 pen.put(Step::Content(op));
             }
             Some(op) => pen.put(Step::Content(op)),
-            None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                 let own = self.layout.tree.n(e).frame;
                 if !pen.into.native_loops && self.search_is_loading(e) {
