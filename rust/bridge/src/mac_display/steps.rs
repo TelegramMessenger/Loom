@@ -541,7 +541,7 @@ pub(super) fn segments(
         });
     }
     let icons = scene.segment_icons(page.layout, cmd.element);
-    let mut pictures = icons.into_iter().enumerate().peekable();
+    let mut pictures = icons.into_iter().peekable();
     for (index, (slot, label)) in layout.slots(offset).zip(bounds).enumerate() {
         let mut node = Node {
             identity,
@@ -564,14 +564,23 @@ pub(super) fn segments(
             scale,
         )?;
         parts.push(node);
-        while let Some((ordinal, icon)) = pictures.next_if(|(_, icon)| icon.tab == index) {
+        while let Some(icon) = pictures.next_if(|icon| icon.tab == index) {
             if icon.opacity <= 0. { continue; }
             let rect = titles.contents(&layout, index, label, origin, scale, Some(&icon));
+            let resource_instance = labels.keep(crate::page::host::segment_picture(&icon.name)?)?;
+            const FRAME_PICTURE: u64 = 1 << 54;
+            const KEPT_PICTURE: u64 = 1 << 55;
+            let copies = u64::from(super::MOST_COPIES) + 1;
+            let picture = if (1..KEPT_PICTURE / copies).contains(&icon.serial) {
+                KEPT_PICTURE | (icon.serial * copies) | (identity >> super::COPY_SHIFT)
+            } else {
+                FRAME_PICTURE | u64::from(resource_instance)
+            };
             let mut image = Node {
-                identity: identity | ((ordinal as u64 + 1) << 40),
+                identity: picture,
                 instance: cmd.instance,
                 resource: page.resources,
-                resource_instance: labels.keep(crate::page::host::segment_picture(&icon.name)?)?,
+                resource_instance,
                 name: icon.name,
                 ..Node::default()
             };
