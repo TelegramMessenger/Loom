@@ -374,7 +374,7 @@ crate::border! {
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_compiler_run(call: Option<crate::page::host::Call>) -> LoomBridgeAnswer {
-    compiler_call(call, crate::compiler::request)
+    guard(FAILED_ANSWER, || compiler_call(call, crate::compiler::request))
 }
 
 crate::border! {
@@ -385,13 +385,13 @@ fn compiler_call(
     call: Option<crate::page::host::Call>,
     run: impl FnOnce(&[u8], &dyn Fn(u32, Vec<u8>) -> Option<Vec<u8>>) -> Option<Vec<u8>>,
 ) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || crate::bytes(|| {
+    crate::bytes(|| {
         let host = crate::page::host::Asker::new(0, call?);
         let input = host.ask_with(0, &mut Vec::new(), |bytes| Some(bytes.to_vec()))?;
         run(&input, &|kind, mut request| {
             host.ask_with(kind, &mut request, |bytes| Some(bytes.to_vec()))
         })
-    }))
+    })
 }
 
 crate::border! {
