@@ -1,0 +1,21 @@
+<svg viewBox='0 0 100 50'>\(definitions)<rect width='9' height='9' fill='url(#g)'/></svg>
+<stop stop-color='red'/><stop offset='1' stop-color='blue'/>
+<radialGradient id='a' y2='1' spreadMethod='reflect'>\(stops)</radialGradient><linearGradient id='g' href='#a' x2='.7'/>
+<linearGradient id='a' cx='1'>\(stops)</linearGradient><radialGradient id='g' href='#a'/>
+<linearGradient id='a' x2='.25'>\(stops)</linearGradient><radialGradient id='b' href='#a' x2='.5'/><linearGradient id='g' href='#b'/>
+<linearGradient id='a' x2='0' y2='1' gradientTransform='rotate(90)'>\(stops)</linearGradient>
+\(upright)<linearGradient id='g' href='#a' x2='wide' y2='nan' gradientTransform='\(value)'/>
+\(upright)<linearGradient id='g' href='#a' gradientTransform=''/>
+<linearGradient id='g' gradientUnits='\(units)' gradientTransform='scale(2)' transform-origin='\(origin)'>\(stops)</linearGradient>
+<linearGradient id='a' gradientTransform='scale(2)'>\(stops)</linearGradient><linearGradient id='g' href='#a' transform-origin='center'/>
+<linearGradient id='g' stop-color='green'><stop stop-color='red'/><stop offset='1' stop-color='inherit'/></linearGradient>
+<g stop-color='green'><linearGradient id='g' stop-color='inherit'><stop stop-color='red'/><stop offset='1' style='stop-color:inherit'/></linearGradient></g>
+<g stop-color='green'><linearGradient id='g'><stop stop-color='red'/><stop offset='1' stop-color='inherit'/></linearGradient></g>
+<stop stop-color='currentColor'/><stop offset='1' color='lime' stop-color='currentColor'/>
+<g color='red'><linearGradient id='g'>\(stops)</linearGradient></g>
+<svg viewBox='0 0 9 9'><linearGradient id='g'>\(stops)</linearGradient><rect width='9' height='9' fill='url(#g)'/></svg>
+<stop stop-color='red' stop-opacity='.5'/><stop offset='1' stop-color='lime'/>
+<defs color-interpolation='linearRGB'><linearGradient id='g'>\(wide)</linearGradient></defs>
+<linearGradient id='g' color-interpolation='linearRGB'>\(wide)</linearGradient>
+<g color-interpolation='linearRGB'><linearGradient id='g' color-interpolation='sRGB'>\(wide)</linearGradient></g>
+<linearGradient id='g' color-interpolation='linearRGB'><stop stop-color='red'/><stop offset='.5' stop-color='red'/><stop offset='.5' stop-color='lime'/><stop offset='1' stop-color='lime'/></linearGradient>

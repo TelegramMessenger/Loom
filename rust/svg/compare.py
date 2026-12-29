@@ -131,13 +131,19 @@ def literals(text):
 
 
 def written_pictures():
-    files = sorted(root.glob("Tests/LoomTests/SVG*.swift")) + [root / "Tests/LoomTests/RuntimeParserTests.swift", root / "Tests/LoomTests/ColorsSVGShadersTests.swift"]
+    gradient_tests = root / "Tests/LoomTests/SVGGradientRulesTests.swift"
+    gradient_inputs = crate / "tests/gradient_comparison_inputs.txt"
+    files = sorted([*root.glob("Tests/LoomTests/SVG*.swift"), gradient_tests]) + [root / "Tests/LoomTests/RuntimeParserTests.swift", root / "Tests/LoomTests/ColorsSVGShadersTests.swift"]
     files += sorted(p for folder in ("Tests", "Devkit/desktop/Tests") for p in (root / folder).rglob("*.swift") if p not in files)
     found = {}
     for path in files:
-        if not path.exists():
+        if path == gradient_tests:
+            inputs = gradient_inputs.read_text().splitlines()
+        elif path.exists():
+            inputs = literals(path.read_text())
+        else:
             continue
-        for text in literals(path.read_text()):
+        for text in inputs:
             if "<" not in text:
                 continue
             if "<svg" not in text:
