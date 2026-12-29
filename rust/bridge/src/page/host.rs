@@ -30,6 +30,7 @@ pub(crate) const IMAGE_SIZE: u8 = 107;
 pub(crate) const REFUSAL: u32 = 4;
 pub(crate) const MEDIA: u32 = 5;
 pub(crate) const CONTROL: u32 = 6;
+pub(crate) const HOSTED_CONTROL: u32 = 27;
 pub(crate) const SLOT_CHUNK: u32 = 7;
 pub(crate) const TEXT_BATCH: u32 = 8;
 pub(crate) const SLOT_SNAPSHOT: u32 = 9;
@@ -832,6 +833,11 @@ fn append_rows(
                         w.value(page.values(), p.value, 0)?;
                     }
                 }
+                if page.is_protected(item.identity) {
+                    count = count.checked_add(1)?;
+                    w.put(&164u16.to_le_bytes())?;
+                    w.value(page.values(), Value::Bool(true), 0)?;
+                }
                 for (key, text) in shown.into_iter().flatten() {
                     count = count.checked_add(1)?;
                     w.put(&key.to_le_bytes())?;
@@ -1020,7 +1026,7 @@ pub(crate) mod tests {
             return;
         }
         let image_size = host == 15 && kind == BUILTIN && question.first() == Some(&IMAGE_SIZE);
-        if !image_size && (!matches!(kind, TEXT | PICTURE | CONTROL) || host == 2) {
+        if !image_size && (!matches!(kind, TEXT | PICTURE | CONTROL | HOSTED_CONTROL) || host == 2) {
             return;
         }
         w.byte(6).unwrap();

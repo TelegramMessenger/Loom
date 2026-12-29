@@ -1700,7 +1700,11 @@ impl Controls {
                         continue;
                     }
                     let mut route = std::mem::take(&mut self.scroll);
-                    let (target, resolved, owner, _) = route.bindings();
+                    let (target, resolved, mut owner, _) = route.bindings();
+                    if self.host_wheel && momentum != Phase::None && target.is_some() {
+                        route.route(Phase::Ended, Phase::None, || None);
+                        owner = target;
+                    }
                     let implicit = self.host_wheel && precise && phase == Phase::None && momentum == Phase::None;
                     if momentum == Phase::None && let Some(last) = self.handler_glide.take()
                         && let ScrollOutcome::Deliver { instance, phase, momentum } = route.route(Phase::None, Phase::Ended, || None)
@@ -1792,6 +1796,7 @@ impl Controls {
                                 }
                             }
                         }
+                        ScrollOutcome::Swallow if self.host_wheel && momentum != Phase::None => self.stop_glide(),
                         ScrollOutcome::Swallow => self.changes.push(Change::Consumed),
                         ScrollOutcome::Deliver {
                             instance,
@@ -1803,13 +1808,15 @@ impl Controls {
                                 && let Some(action) = t.on_scroll
                             {
                                 self.glide = None;
-                                if self.host_wheel { self.changes.push(Change::Consumed); }
                                 let Some(mut local) =
                                     self.walk
                                         .local_point(&scene.tree, scene.root, instance, point)
                                 else {
                                     continue;
                                 };
+                                if self.host_wheel && !matches!(phase, Phase::Ended | Phase::Cancelled) {
+                                    self.changes.push(Change::Consumed);
+                                }
                                 if t.rtl && !t.mirrored_coordinates {
                                     local.x =
                                         scene.tree.nodes[instance as usize].frame.width - local.x;
@@ -2309,11 +2316,15 @@ impl Controls {
         }
     }
 
+    pub(crate) fn bar_at(&mut self, scene: &Scene<'_>, point: Point) -> Option<InstanceId> {
+        scene.bar_at(&mut self.walk, point).map(|bar| scene.targets[bar.0 as usize].identity)
+    }
+
     fn show_bar(&mut self, scene: &Scene<'_>, point: Option<Point>) {
         if !self.holds_bar() {
             let point = point.filter(|_| !self.bars_are_frozen);
-            let found = point.and_then(|point| scene.bar_at(&mut self.walk, point));
-            self.bars.show(found.map(|bar| scene.targets[bar.0 as usize].identity), self.bar_time);
+            let found = point.and_then(|point| self.bar_at(scene, point));
+            self.bars.show(found, self.bar_time);
         }
     }
 
@@ -2469,6 +2480,48 @@ impl Controls {
 
     pub(crate) fn wheel_axis(&self) -> Option<super::wheel::Axis> {
         self.wheel_router.axis
+    }
+
+    pub(crate) fn wheel_targets(&mut self, scene: &Scene<'_>, point: Point, dx: f64, dy: f64, paging: Option<PagerInput>) -> WheelTargets {
+        let tokens = self.tokens_under(scene, point, dx, dy).is_some();
+        let container = self.hit(scene, point, |_, t| t.scroll.is_some())
+            .map(|hit| hit.instance).filter(|&at| !scene.targets[at as usize].control.busy);
+        let handler = self.wheel_handler(scene, point).filter(|&at| !scene.targets[at as usize].control.busy);
+        let above = self.swallower(scene, point);
+        let pager = paging.filter(|_| !tokens && handler.is_none() && above.is_none()).and_then(|input| {
+            let start = if let Some(id) = input.owner {
+                scene.targets.iter().position(|t| t.identity == id)? as u32
+            } else {
+                let start = container?;
+                if self.paging_blocked(scene, point) || !scene.choices.is_empty() && self.hit(scene, point, |id, t| {
+                    t.control.kind == Kind::Segments && ChoiceInput::find(scene.choices, id).is_some_and(|c| c.overflow() > 0.)
+                }).is_some() { return None }
+                start
+            };
+            use super::{chain, wheel::Axis};
+            let mut pagers = Vec::new();
+            for at in scene.above(start) {
+                let target = &scene.targets[at as usize];
+                let Some(scroll) = target.scroll.filter(|s| s.horizontal) else { continue };
+                if target.scroll_policy.pager {
+                    if !target.control.disabled {
+                        pagers.push(chain::Target::new(target.identity, at, Axis::Horizontal, scroll.value, scroll.furthest));
+                    }
+                } else if scroll.furthest > 0. {
+                    break;
+                }
+            }
+            if pagers.is_empty() { return None }
+            let mut route = chain::Router::default();
+            if input.locked && input.precise {
+                route.axis = Some(Axis::Horizontal);
+                route.owner = input.owner;
+            }
+            let mut steps = Vec::new();
+            let (_, rest) = route.turn(&pagers, Point { x: dx, y: dy }, input.precise, |step| steps.push(step));
+            Some(PagerTurn { owner: route.owner, locked: route.axis.is_some(), consumed: !steps.is_empty() || route.owner.is_some() && rest == 0., steps })
+        });
+        WheelTargets { targets: [container, handler, above], tokens, pager }
     }
 
     pub(crate) fn wheel_handler(&mut self, scene: &Scene<'_>, point: Point) -> Option<u32> {
@@ -3354,3 +3407,22 @@ impl Controls {
 #[cfg(test)]
 #[path = "pinch_tests.rs"]
 mod pinch_tests;
+
+pub struct PagerInput {
+    pub owner: Option<InstanceId>,
+    pub locked: bool,
+    pub precise: bool,
+}
+
+pub struct PagerTurn {
+    pub owner: Option<InstanceId>,
+    pub locked: bool,
+    pub consumed: bool,
+    pub steps: Vec<super::chain::Step>,
+}
+
+pub struct WheelTargets {
+    pub targets: [Option<u32>; 3],
+    pub tokens: bool,
+    pub pager: Option<PagerTurn>,
+}

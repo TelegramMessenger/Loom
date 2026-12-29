@@ -6,6 +6,44 @@
 typedef struct { float x, y; } LoomPhysicsPoint;
 
 typedef struct {
+    size_t bodies, joints, particles, containers;
+    double seconds, fps, milliseconds;
+    size_t slowFrames, steps;
+    double hz;
+    size_t moving, fixed;
+    double gameFPS, gameHz;
+    size_t gameSteps;
+    double cpu;
+    size_t overSeconds;
+    double idle;
+    size_t sprites, pixels, frames;
+    bool games;
+} LoomPhysicsBudget;
+typedef struct { uint64_t actions; bool focused, visible; } LoomPhysicsBudgetInput;
+
+enum { LoomPhysicsLive, LoomPhysicsFocus, LoomPhysicsIdle, LoomPhysicsCPU, LoomPhysicsLimit };
+typedef struct {
+    size_t runs, refused;
+    double seconds, cpu;
+    size_t frames, steps;
+    uint8_t pause;
+} LoomPhysicsRunStats;
+typedef struct {
+    size_t bodies, moving, joints, particles;
+    int64_t hz, maxSteps;
+    int32_t substeps;
+} LoomPhysicsUsage;
+
+bool loom_page_physics_budget(uint64_t page, bool enabled, LoomPhysicsBudget limits, LoomPhysicsBudgetInput input);
+LoomPhysicsRunStats loom_page_physics_run(uint64_t page, bool game);
+LoomPhysicsUsage loom_page_physics_usage(uint64_t page);
+LoomBridgeAnswer loom_physics_2d_run_open(void);
+void loom_physics_2d_run_reset(uint64_t id);
+LoomPhysicsRunStats loom_physics_2d_run_begin(uint64_t id, LoomPhysicsBudgetInput input, bool game);
+LoomPhysicsRunStats loom_physics_2d_run_charge(uint64_t id, LoomPhysicsBudget limits, bool game, uint64_t actions,
+                                               double seconds, size_t steps, double milliseconds);
+
+typedef struct {
     double width, height, corner;
     float rotation, scale, x, y;
     uint32_t category, mask;
@@ -157,31 +195,17 @@ LoomControllerState loom_controller_velocity(uint64_t id, float x, float y, floa
 LoomControllerRecord loom_controller_record(uint64_t id, float x, float y, float scale);
 
 typedef struct {
-    int64_t x, y, width, height, outWidth, outHeight;
-} LoomPixelRegion;
+    double x, y, clock;
+    size_t used, limit;
+    float scale;
+} LoomLetterPlacement;
+typedef struct { double x, y, width, height; } LoomLetterBounds;
+typedef struct { double dx, dy, cosine, sine; } LoomLetterPose;
+typedef struct { bool active, snapping, ground, changed; } LoomLetterState;
 
-typedef struct {
-    uint64_t id;
-    uint32_t first;
-    int64_t width, height, columns, count, margin, spacing;
-} LoomTileAtlas;
-
-typedef struct {
-    int64_t width, height, tileWidth, tileHeight;
-    size_t index;
-    LoomPixelRegion region;
-} LoomTileChunk;
-
-typedef struct {
-    int64_t width, height;
-    LoomBridgeAnswer rgba;
-} LoomTileImage;
-
-LoomBridgeAnswer loom_pixels_atlas(int64_t width, int64_t height, const uint8_t *_Nonnull rgba, size_t length);
-bool loom_pixels_sprite(uint64_t atlas, LoomPixelRegion region, bool flip, uint8_t *pixels, size_t length);
-LoomBridgeAnswer loom_pixels_chunk(LoomTileChunk request, const LoomTileAtlas *_Nonnull sets, size_t count);
-uint32_t loom_pixels_layer(uint64_t id, int64_t width, int64_t height, float opacity, const uint32_t *_Nonnull gids, size_t count);
-LoomTileImage loom_pixels_finish(uint64_t id);
+LoomBridgeAnswer loom_physics_2d_letters(uint64_t world, LoomLetterPlacement place, const uint8_t *_Nonnull spec, size_t length,
+                                        const LoomLetterBounds *_Nonnull rects, int32_t *_Nonnull ids, size_t count);
+LoomLetterState loom_physics_2d_letter_poses(uint64_t world, uint64_t id, float alpha, double clock, LoomLetterPose *_Nonnull poses, size_t count);
 
 LoomBridgeAnswer loom_physics_2d_open(void);
 uint32_t loom_physics_2d_run(uint64_t id, const uint32_t *_Nonnull commands, size_t count, uint32_t *_Nonnull answer, size_t length);

@@ -18,6 +18,8 @@ mod state;
 mod text_hit;
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod sticky_neighbour;
 pub(crate) mod host;
 mod input;
 pub(crate) mod interaction;
@@ -1296,6 +1298,10 @@ impl TextHost for Measurements {
         self.hosted.as_mut()?.control_metric(host::CONTROL, instance, width, session)
     }
 
+    fn page_hosts_field(&mut self, instance: u32, width: f64, session: &Session<'_>) -> bool {
+        self.hosted.as_mut().and_then(|host| host.control_metric(host::HOSTED_CONTROL, instance, width, session)).is_some()
+    }
+
     fn page_image(&mut self, item: loom_runtime::layout::page::ImageItem<'_>, session: &Session<'_>) -> Size {
         if let Some(size) = self.hosted.as_mut().and_then(|h| h.picture(item.instance, session)) {
             return size;
@@ -2016,6 +2022,12 @@ pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide)
     guard.as_mut()?.page.wheel_blocked(loom_runtime::controls::Point { x, y }, paging, slide.scroll()).ok()
 }
 
+pub(crate) fn bar_at(id: u64, x: f64, y: f64) -> Option<u64> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    guard.as_mut()?.page.bar_at(loom_runtime::controls::Point { x, y }).ok().flatten().map(|id| id.0)
+}
+
 pub(crate) fn paging_blocked(id: u64, x: f64, y: f64, slide: Slide) -> Option<bool> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
@@ -2413,6 +2425,16 @@ fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields:
         out.byte(4)?;
         out.floats(&[field])?;
     }
+    Some(())
+}
+
+pub(crate) fn physics_budget(
+    id: u64, limits: Option<loom_runtime::display::physics_plans::Budget>,
+    input: loom_runtime::display::physics_plans::BudgetInput,
+) -> Option<()> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    guard.as_mut()?.page.set_physics_budget(limits, input);
     Some(())
 }
 
@@ -4086,3 +4108,8 @@ VStack(spacing: 0) {
 
 #[cfg(test)]
 mod pin_tests;
+
+#[cfg(test)]
+mod first_list_change;
+#[cfg(test)]
+mod pointer_tests;

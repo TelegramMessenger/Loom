@@ -25,9 +25,7 @@ final class FieldTexts {
         return s.binding == nil && s.onChange == nil && !s.id.isEmpty ? .id(s.id) : nil
     }
 
-    static func value(_ text: String, for e: Element) -> String {
-        e.kind == .codeField ? LoomCodeEntry.sanitized(text, limit: Field.limit(e)) : text
-    }
+    static func value(_ text: String, for e: Element) -> String { e.kind == .codeField ? LoomCodeEntry.sanitized(text, limit: Field.limit(e)) : text }
 
     subscript(key: Key) -> String {
         get { kept[key] ?? "" }
@@ -39,8 +37,7 @@ final class FieldTexts {
     func text(_ e: Element) -> String { search(e)?.text ?? source(e) }
 
     public func search(_ e: Element) -> SearchDraft? {
-        guard e.kind == .searchField, !Field.secret(e) else { return nil }
-        return searches.first { $0.element === e }
+        e.kind == .searchField && !Field.secret(e) ? searches.first { $0.element === e } : nil
     }
 
     func keepSearch(_ field: Field, in runtime: LoomRustSession) {
@@ -90,10 +87,17 @@ public final class Field {
     private let texts: FieldTexts
     private let secretName: String
     var ownsInput: Bool { element?.style.secretField == secretName }
+    private var contents: LoomFieldEditor
     var editor: LoomFieldEditor {
-        didSet {
-            let old = oldValue.edit, new = editor.edit
-            if spot != nil || token != nil, old.anchor != new.anchor || old.caret != new.caret || !old.text.utf16.elementsEqual(new.text.utf16) { (spot, token) = (nil, nil) }
+        get { contents }
+        _modify {
+            let before = spot != nil || token != nil ? (contents.edit.anchor, contents.edit.caret, contents.text) : nil
+            defer {
+                if let (anchor, caret, text) = before, anchor != contents.edit.anchor || caret != contents.edit.caret || !text.utf16.elementsEqual(contents.text.utf16) {
+                    (spot, token) = (nil, nil)
+                }
+            }
+            yield &contents
         }
     }
     private(set) var spot: FieldSpot?
@@ -115,7 +119,7 @@ public final class Field {
         self.since = since
         let draft = texts.search(element)
         synced = draft?.binding.text ?? (KeyEntry.holds(element) ? "" : texts.text(element))
-        editor = LoomFieldEditor(text: draft?.text ?? synced, multiline: LoomFieldStep.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
+        contents = LoomFieldEditor(text: draft?.text ?? synced, multiline: LoomFieldStep.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
         editor.edit.allow = element.style.allow
     }
 
@@ -166,7 +170,7 @@ public final class Field {
 
     var edit: LoomTextEdit {
         get { editor.edit }
-        set { editor.edit = newValue }
+        _modify { yield &editor.edit }
     }
 
     private var hidesWords: Bool { element?.style.secure == true }
@@ -206,10 +210,7 @@ public final class Field {
     }
 
     private func matchesSyncedText(_ text: String) -> Bool {
-        if let element, FieldTexts.key(element) != nil {
-            return text.utf16.elementsEqual(synced.utf16)
-        }
-        return text == synced
+        element.flatMap(FieldTexts.key) == nil ? text == synced : text.utf16.elementsEqual(synced.utf16)
     }
 
     func sync(text: String) -> Bool {

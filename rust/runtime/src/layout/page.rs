@@ -291,6 +291,9 @@ pub trait TextHost {
     fn page_control(&mut self, _instance: u32, _width: f64, _: &Session<'_>) -> Option<Size> {
         None
     }
+    fn page_hosts_field(&mut self, instance: u32, width: f64, session: &Session<'_>) -> bool {
+        self.page_control(instance, width, session).is_some()
+    }
     fn text_size_only(&self) -> bool {
         false
     }
@@ -1220,8 +1223,8 @@ impl PageLayout {
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
         let spans = content_into(session.values(), kind, props, text)?;
         if (is_field(kind) || kind == Kind::TextField) && !self.drafts.is_empty() {
-            let field = DraftField::of(session.values(), instance.identity, props);
-            if let Some(draft) = self.drafts.iter().find(|draft| draft.field == field)
+            let field = DraftField::key(session.values(), instance.identity, props);
+            if let Some(draft) = self.drafts.iter().find(|draft| draft.field.matches(&field))
                 && (kind != Kind::SearchField || !props.iter().any(|p| p.key == BINDING && p.binding.is_some())
                     || crate::controls::search::query(&draft.text) == text)
             {
@@ -1234,7 +1237,7 @@ impl PageLayout {
     pub(crate) fn names_draft(&self, session: &Session<'_>, instance: u32) -> Result<bool> {
         let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = instance.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
-        Ok(matches!(DraftField::of(session.values(), instance.identity, props), DraftField::Named(_)))
+        Ok(matches!(DraftField::key(session.values(), instance.identity, props), DraftField::Named(_)))
     }
 
     pub(crate) fn keep_draft(&mut self, session: &Session<'_>, instance: u32, text: &str) -> Result<Option<String>> {
@@ -1251,6 +1254,7 @@ impl PageLayout {
 
     pub(crate) fn take_drafts(&mut self, session: &Session<'_>, given: Vec<Draft>) -> bool {
         let is_replaced = |draft: &Draft| match draft.field {
+            DraftField::Private(..) => false,
             DraftField::Named(_) => given.iter().any(|new| new.field == draft.field),
             DraftField::Nameless(id) => self.given_drafts.contains(&id) || given.iter().any(|new| new.field == draft.field),
         };
@@ -2162,6 +2166,15 @@ impl PageLayout {
         if self.removed.is_empty() {
             return;
         }
+        self.drafts.retain(|draft| {
+            if let DraftField::Private(id, _) = draft.field
+                && self.removed.iter().any(|&e| self.bound[e as usize].identity == id)
+            {
+                self.codes.retain(|code| code.identity != id);
+                return false;
+            }
+            true
+        });
         let has_effects = !self.effects.is_empty();
         let has_row_flights = !self.row_flights.is_empty();
         let has_segment_widths = !self.segment_widths.is_empty();
@@ -2290,6 +2303,24 @@ impl PageLayout {
         self.bound.get(e as usize).map(|bound| (bound.identity.0, bound.described))
     }
 
+    fn follow_private_draft(&mut self, id: InstanceId, name: Option<&str>) {
+        self.drafts.retain_mut(|draft| {
+            match &draft.field {
+                DraftField::Private(owner, old) if *owner == id && Some(old.as_str()) != name => {
+                    self.codes.retain(|code| code.identity != id);
+                    return false;
+                }
+                DraftField::Nameless(owner) if *owner == id => {
+                    if let Some(name) = name {
+                        draft.field = DraftField::Private(id, name.to_owned());
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+
     pub(super) fn refresh(&mut self, session: &Session<'_>, index: usize) -> Result<()> {
         let e = self.elements[index];
         let instance = &session.instances()[index];
@@ -2299,6 +2330,9 @@ impl PageLayout {
             .slice(session.properties())
             .ok_or(Error::InvalidReference)?;
         let kind = self.layout.tree.n(e).kind;
+        if kind.is_input() && !self.drafts.is_empty() {
+            self.follow_private_draft(instance.identity, DraftField::secret_name(session.values(), props).as_deref());
+        }
         if let Some(fast) = self.templates.describe_fast(
             session,
             &mut self.theme,
@@ -2387,6 +2421,11 @@ impl PageLayout {
     ) -> Result<()> {
         if self.is_pointed {
             self.wear_state(session, instance, e, kind, props, &mut next.paint)?;
+        }
+        if session.is_protected(instance.identity) && next.effects.as_ref().is_none_or(|fx| !fx.guarded) {
+            let mut fx = next.effects.as_deref().cloned().unwrap_or_default();
+            fx.guarded = true;
+            next.effects = Some(std::sync::Arc::new(fx));
         }
         self.bound[e as usize].dynamic_layer = next.dynamic_layer;
         let mut side = self.bound[e as usize].side;
@@ -3074,7 +3113,7 @@ impl PageLayout {
                 if self.fields.hosts_text_fields {
                     for (element, node) in self.layout.tree.nodes.iter().enumerate() {
                         if node.kind == Kind::TextField
-                            && host.page_control(self.bound[element].instance, node.frame.width, session).is_some()
+                            && host.page_hosts_field(self.bound[element].instance, node.frame.width, session)
                         {
                             self.hosted_fields.insert(element as u32);
                         }
