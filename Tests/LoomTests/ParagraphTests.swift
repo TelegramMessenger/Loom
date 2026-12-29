@@ -668,15 +668,15 @@ final class ParagraphTests: XCTestCase {
             let last = breaker.lastLine(at: 0, count: breaker.length, width: box, truncation: .end) { mark }.line
             var found = [shown(reserved.line) + (reserved.truncated ? "+" : ""), shown(line.truncated(to: box, token: mark)), shown(last)]
             #if canImport(AppKit) && canImport(CoreText)
-            let menlo = LoomFont(name: "Menlo", size: 13), original = LoomTypesetter.line(text, font: menlo), token = LoomTypesetter.line("\u{2026}", font: menlo)
+            let menlo = CTFontCreateWithName("Menlo" as CFString, 13, nil), original = LoomTypesetter.line(text, font: menlo), token = LoomTypesetter.line("\u{2026}", font: menlo)
             let room = LoomTypesetter.lineWidth(original) * (box / line.metrics.inkWidth)
-            func shown(_ result: CTLine?) -> String {
+            func drawn(_ result: CTLine?) -> String {
                 guard let result else { return "none" }
                 let count = CTLineGetGlyphCount(result)
                 return count == CTLineGetGlyphCount(original) ? "whole" : count == CTLineGetGlyphCount(token) ? "mark" : "cut"
             }
             let fitted = LoomTypesetter.truncate(original, maxWidth: room, truncation: .end, token: { token })
-            found += [shown(fitted.line) + (fitted.truncated ? "+" : ""), shown(LoomTypesetter.truncated(original, width: room, truncation: .end, token: token))]
+            found += [drawn(fitted.line) + (fitted.truncated ? "+" : ""), drawn(LoomTypesetter.truncated(original, width: room, truncation: .end, token: token))]
             #else
             let fitted = LoomTypesetter.truncate(line, maxWidth: box, truncation: .end, token: { mark })
             found += [shown(fitted.line) + (fitted.truncated ? "+" : ""), shown(LoomTypesetter.truncated(line, width: box, truncation: .end, token: mark))]
