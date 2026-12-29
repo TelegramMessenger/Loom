@@ -2,9 +2,7 @@ import Foundation
 import LoomCore
 
 extension LoomView {
-    var scrollsTitles: ((Element) -> Bool)? {
-        rustPage?.isLive == true || renderer.segmentsCount == 0 ? nil : { ($0.renderObject as? SegmentsLayer)?.maximumScrollOffset ?? 0 > 0 }
-    }
+    var scrollsTitles: ((Element) -> Bool)? { nil }
     func topmostHit(at p: CGPoint, hasGuard: (Element) -> Bool) -> Bool {
         LoomWheelGuard.guards(hit(runtime.root, p, { _ in true })?.0, by: hasGuard)
     }

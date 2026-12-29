@@ -255,7 +255,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var editedKeyFields: [LoomLayer] = []
     weak var keyEntryTracking: KeyEntryLayer?, tokenFieldTracking: LoomTokenizedView?, searchFieldTracking: LoomSearchField?
     var tokenFieldControls = 0, searchFieldControls = 0
-    private weak var hoveredSegments: SegmentsLayer?
     private(set) weak var hovered: Element?
     var dropSession: LoomDropSession?, dropRegistered = false
     public weak var hostDrop: LoomHostDropTarget? { didSet { if let types = hostDrop?.dropTypes, !types.isEmpty { registerForDraggedTypes(types) } } }
@@ -2544,11 +2543,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func hoverTargets(at p: CGPoint?) -> LoomHoverTargets {
         let stateful = renderer.statefulTargets
         var found = LoomHoverTargets(.init(in: runtime, color: Self.buttonFeedback && Self.buttonHoverFallback || pointerCensus.contains(.hoverColor),
-                                           content: stateful.count > 0, segments: !renderer.metalGlass.controls.isEmpty))
+                                           content: stateful.count > 0, segments: false))
         guard let p, !found.isComplete else { return found }
         for (e, local) in hits(at: p) {
             found.take(e, at: local, hasFeedback: { $0.defaultHoverFeedback }, changesContent: { stateful.contains($0) },
-                       hasGlass: { ($0.renderObject as? SegmentsLayer)?.native != nil })
+                       hasGlass: { _ in false })
             if found.isComplete { break }
         }
         found.drop(where: isBusy)
@@ -2560,10 +2559,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if scroll == nil { followRustHover(p) }
         let found = hoverTargets(at: p)
         if runtime.scrubHandlers { updateScrubHover(found.scrub, at: p) }
-        let segments = found.segments?.element.renderObject as? SegmentsLayer
-        if let old = hoveredSegments, old !== segments { old.hover(at: nil) }
-        hoveredSegments = segments
-        if let segments, let p { segments.hover(at: segments.convert(p, from: content)) }
         setHovered(found.color?.element)
     }
 
@@ -3373,9 +3368,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func segmentsLayer(at p: CGPoint) -> LoomSegmentsWheelTarget? {
-        if loomRustControls, let page = rustPage, page.isLive { return page.segments(at: projectedPoint(fromView: p)) }
-        guard renderer.segmentsCount > 0, let (e, _) = hit(runtime.root, p, { $0.kind == .segments }) else { return nil }
-        return e.renderObject as? SegmentsLayer
+        guard loomRustControls, let page = rustPage, page.isLive else { return nil }
+        return page.segments(at: projectedPoint(fromView: p))
     }
 
     private func segmentsScrollWheel(_ event: NSEvent, at p: CGPoint) -> Bool {
