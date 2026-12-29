@@ -37,7 +37,9 @@ fn moments(plan: &GlideResult, rate: f64) -> impl Iterator<Item = f64> {
 fn a_bridge_glide_moves_one_way_and_rests() {
     let plan = plan(3000., 100_000., false);
     assert!((offset(&plan, 10.) - 500.).abs() <= 0.001);
-    let offsets: Vec<f64> = moments(&plan, 60.).map(|time| offset(&plan, time)).collect();
+    let offsets: Vec<f64> = moments(&plan, 60.)
+        .map(|time| offset(&plan, time))
+        .collect();
     assert!(offsets.len() > 10);
     assert!(offsets.is_sorted());
     assert_eq!(offset(&plan, plan.finish), plan.rest);
