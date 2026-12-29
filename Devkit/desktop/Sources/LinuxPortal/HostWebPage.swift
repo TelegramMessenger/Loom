@@ -311,6 +311,10 @@ public final class HostWebPage: LinuxWebPage {
     }
 
     private func ask(_ action: String, _ values: [String: Any], _ answer: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
+        guard !ending else {
+            answer(.failure(PlatformWebScriptError("The page didn't answer.")))
+            return
+        }
         lastCall += 1
         answers[lastCall] = answer
         if !send(action, values.merging(["call": lastCall]) { $1 }) { answers.removeValue(forKey: lastCall)?(.failure(PlatformWebScriptError("The page didn't answer."))) }
