@@ -133,6 +133,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         didSet {
             guard effectBudget != oldValue else { return }
             renderer.effectBudget = effectBudget
+            if runtime.document.uses(.physics, .game) { updatePhysicsBudget() }
             if !canPresentSceneEffects, let page = rustPage { page.stop(); rustPage = nil; restRows(false) }
             if committed { redrawAll() }
         }
@@ -1382,6 +1383,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func syncRustPage(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
         guard LoomRustPage.isOn, canPresentSceneEffects else { return }
+        if effectBudget != nil, runtime.document.uses(.physics, .game), !updatePhysicsBudget() { return }
         if rustPage == nil { rustPage = LoomRustPage(self) }
         rustPage?.sync(reason, swift: swift)
     }
@@ -3717,9 +3719,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         super.viewDidMoveToWindow()
         if let window { LoomWindowScale.shared.attach(self, to: window) }
         if window != nil { rustPage?.enterWindow() }
-        #if (DEBUG || LOOM_BENCH) && os(macOS)
-        if let window { LoomGPUIHost.attach(window) }
-        #endif
         if window == nil, gestures.pinchMonitor != nil { updatePinchRouting() }
         updateWindowInputMonitor()
         if window == nil, !windowOverlays.isEmpty { closeWindowOverlays() }
@@ -3758,6 +3757,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public override func viewDidHide() {
         super.viewDidHide()
+        if effectBudget != nil, runtime.document.uses(.physics, .game) { updatePhysicsBudget() }
         anchoredPopover?.close(.noneDelayed(0))
         onHostHide?()
         hostedSubviewPress?.end(in: self)
@@ -3775,6 +3775,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         noteImageVisibility()
         refreshAfterReveal {
             frameClock?.refresh()
+            if effectBudget != nil, runtime.document.uses(.physics, .game) {
+                rustPage?.backingChanged()
+                syncRustPage(.update)
+                rustPage?.flushPendingSync()
+            }
             refreshInlinePlayback()
             refreshFireTimers()
         }
