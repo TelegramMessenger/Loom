@@ -1,4 +1,53 @@
-use loom_runtime::controls::pickers::{TimeKey, TimePicker, TimeValue};
+use crate::scroll::ControlRect;
+use loom_runtime::controls::{
+    Point,
+    pickers::{TimeKey, TimeLayout, TimePicker, TimeValue},
+};
+
+#[derive(Default)]
+#[repr(C)]
+pub struct Metrics {
+    font_size: f64,
+    weight: f64,
+    padding_x: f64,
+    padding_y: f64,
+    radius: f64,
+}
+
+pub fn metrics() -> Metrics {
+    Metrics {
+        font_size: TimeLayout::FONT_SIZE.into(),
+        weight: TimeLayout::FONT_WEIGHT.into(),
+        padding_x: TimeLayout::FIELD_PADDING.x,
+        padding_y: TimeLayout::FIELD_PADDING.y,
+        radius: TimeLayout::FOCUS_RADIUS,
+    }
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct Separators {
+    first: ControlRect,
+    second: ControlRect,
+}
+
+pub fn layout(width: f64, height: f64, colon_width: f64, colon_height: f64, fields: &mut [ControlRect]) -> Separators {
+    let Some(minutes) = fields.get(1) else { return Separators::default() };
+    let (place, [first, second]) = TimeLayout::arrange(
+        Point { x: width, y: height },
+        minutes.width,
+        fields.len() > 2,
+        Point { x: colon_width, y: colon_height },
+    );
+    for (index, field) in fields.iter_mut().enumerate() {
+        *field = place(index, Point { x: field.width, y: field.height }).into();
+    }
+    Separators { first: first.into(), second: second.into() }
+}
+
+pub fn contains(field: ControlRect, x: f64, y: f64) -> bool {
+    TimeLayout::contains(field.into(), Point { x, y })
+}
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -7,6 +56,17 @@ pub struct ClockFields {
     minutes: i64,
     seconds: i64,
     has_seconds: bool,
+}
+
+impl From<TimeValue> for ClockFields {
+    fn from(t: TimeValue) -> Self {
+        Self {
+            hours: t.hours,
+            minutes: t.minutes,
+            seconds: t.seconds.unwrap_or_default(),
+            has_seconds: t.seconds.is_some(),
+        }
+    }
 }
 
 impl From<ClockFields> for TimeValue {
@@ -29,7 +89,26 @@ pub struct PickerEdit {
     advances: bool,
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Press {
+    state: PickerEdit,
+    action: i8,
+}
+
 impl PickerEdit {
+    pub fn ignored(self) -> Press {
+        Press { state: self.rejected(), action: key(TimeKey::Ignore) }
+    }
+
+    pub fn press(self, action: TimeKey) -> Press {
+        let mut picker = self.picker();
+        let previous = picker.focused;
+        let action = picker.press(action);
+        let state = Self::result(picker, action != TimeKey::Ignore, previous != picker.focused);
+        Press { state, action: key(action) }
+    }
+
     pub fn begin(self, field: isize, enabled: bool) -> Self {
         if !enabled {
             return self.rejected();
@@ -72,18 +151,8 @@ impl PickerEdit {
     }
 
     fn result(picker: TimePicker, accepted: bool, advances: bool) -> Self {
-        let TimeValue {
-            hours,
-            minutes,
-            seconds,
-        } = picker.time;
         Self {
-            time: ClockFields {
-                hours,
-                minutes,
-                seconds: seconds.unwrap_or_default(),
-                has_seconds: seconds.is_some(),
-            },
+            time: picker.time.into(),
             focused: picker.focused.map_or(-1, |i| i as isize),
             replaces: picker.replaces,
             accepted,

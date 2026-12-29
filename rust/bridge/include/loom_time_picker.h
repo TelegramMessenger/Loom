@@ -1,10 +1,21 @@
 #ifndef LOOM_TIME_PICKER_H
 #define LOOM_TIME_PICKER_H
-#include "loom_bridge.h"
+#include "loom_scroll.h"
+
+typedef struct { double fontSize, weight, paddingX, paddingY, radius; } LoomTimeMetrics;
+typedef struct { LoomControlRect first, second; } LoomTimeSeparators;
+
+LoomTimeMetrics loom_time_metrics(void);
+LoomTimeSeparators loom_time_layout(double width, double height, double colonWidth, double colonHeight, LoomControlRect *_Nonnull fields, size_t count);
+bool loom_time_contains(LoomControlRect field, double x, double y);
 
 typedef struct { int64_t hours, minutes, seconds; bool hasSeconds; } LoomClockFields;
 typedef struct { LoomClockFields time; intptr_t focused; bool replaces, accepted, advances; } LoomPickerEdit;
 
+typedef struct { LoomPickerEdit state; int8_t action; } LoomTimePress;
+LoomTimePress loom_time_press(LoomPickerEdit state, uint16_t code, bool shift, bool busy, bool enabled);
+LoomTimePress loom_time_press_name(LoomPickerEdit state, const uint8_t *_Nonnull name, size_t count, bool shift, bool busy, bool enabled);
+LoomClockFields loom_time_setting(LoomClockFields time, intptr_t field, int64_t value);
 intptr_t loom_time_limit(intptr_t field);
 int8_t loom_time_key(uint16_t code, bool shift, bool busy, bool enabled);
 int8_t loom_time_key_name(const uint8_t *_Nonnull name, size_t count, bool shift, bool busy, bool enabled);

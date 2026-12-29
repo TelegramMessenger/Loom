@@ -9158,10 +9158,19 @@ use crate::time_picker::{self, ClockFields, PickerEdit};
 use loom_runtime::controls::pickers;
 
 control_calls! {
+    fn loom_time_metrics() -> time_picker::Metrics = Default::default(), time_picker::metrics();
+    fn loom_time_layout(width:f64,height:f64,colon_width:f64,colon_height:f64,fields:*mut ControlRect,count:usize) -> time_picker::Separators = Default::default(),
+        lend_written(fields,count,|rows| rows.map(|r| time_picker::layout(width,height,colon_width,colon_height,r)).unwrap_or_default());
+    fn loom_time_contains(field:ControlRect,x:f64,y:f64) -> bool = false, time_picker::contains(field,x,y);
+    fn loom_time_setting(time:ClockFields,field:isize,value:i64) -> ClockFields = time, pickers::TimeValue::from(time).set(field as usize,value).into();
     fn loom_time_limit(field:isize) -> isize = 0, pickers::TimeValue::limit(field as usize) as isize;
     fn loom_time_key(code:u16,shift:bool,busy:bool,enabled:bool) -> i8 = -4, time_picker::key(pickers::time_key(code,shift,busy,enabled));
     fn loom_time_key_name(name:*const u8,count:usize,shift:bool,busy:bool,enabled:bool) -> i8 = -4,
         shown_string(name,count,|s| Some(time_picker::key(pickers::time_key_name(s,shift,busy,enabled)))).unwrap_or(-4);
+    fn loom_time_press(state:PickerEdit,code:u16,shift:bool,busy:bool,enabled:bool) -> time_picker::Press = state.ignored(),
+        state.press(pickers::time_key(code,shift,busy,enabled));
+    fn loom_time_press_name(state:PickerEdit,name:*const u8,count:usize,shift:bool,busy:bool,enabled:bool) -> time_picker::Press = state.ignored(),
+        shown_string(name,count,|s| Some(state.press(pickers::time_key_name(s,shift,busy,enabled)))).unwrap_or_else(|| state.ignored());
     fn loom_time_begin(state:PickerEdit,field:isize,enabled:bool) -> PickerEdit = state.rejected(),
         state.begin(field, enabled);
     fn loom_time_end(state:PickerEdit) -> PickerEdit = state.rejected(), state.update(|p| { p.end(); true });
