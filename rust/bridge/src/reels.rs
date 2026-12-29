@@ -52,8 +52,8 @@ pub struct LoomReelAsk {
 
 const TINTABLE: u32 = 1;
 const LOADED: u32 = 2;
-const ENDED: u32 = 4;
-const FAILED: u32 = 8;
+pub(crate) const ENDED: u32 = 4;
+pub(crate) const FAILED: u32 = 8;
 const HELD_BACK: u32 = 16;
 
 fn now() -> f64 {
@@ -177,7 +177,7 @@ thread_local! {
 }
 
 pub(crate) fn draws(name: &str) -> bool {
-    name.starts_with("frames:") && loom_motion::MediaSource::read(name).is_some()
+    loom_runtime::page::effects::draws(name)
 }
 
 pub(crate) fn effect_begin(name: &str, flies: bool) -> u64 {

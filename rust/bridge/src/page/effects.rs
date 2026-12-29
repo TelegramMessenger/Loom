@@ -1,0 +1,196 @@
+use loom_runtime::page::Page;
+
+pub(super) fn sync(page: &mut Page<'_>) {
+    for number in page.number_effects(crate::reels::effect_begin) {
+        crate::reels::effect_end(number);
+    }
+}
+
+pub(super) fn note(page: &mut Page<'_>, number: u64, flags: u32) -> bool {
+    let is_over = crate::reels::effect_note(number, flags);
+    if is_over {
+        page.end_effect(number);
+        sync(page);
+    }
+    is_over
+}
+
+pub(super) fn close(page: &mut Page<'_>) {
+    let running: Vec<_> = page.snapshot().map(|s| s.effects.iter().map(|effect| effect.number).collect()).unwrap_or_default();
+    for number in running {
+        crate::reels::effect_end(number);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Output, PageHandle, find, motion_tests, perform};
+    use crate::reels::{ENDED, FAILED, effect_count};
+    use loom_runtime::{model::Value, session::Event};
+
+    fn page() -> u64 {
+        let many = (0..66).map(|_| r#"effects.play("frames:a:loop", "seat", ["then": "missed"])"#).collect::<Vec<_>>().join("\n");
+        let id = motion_tests::test_page(&format!(r##"import effects
+            state done = 0
+            state missed = 0
+            VStack {{
+                Rect().frame(width: 40, height: 20).id("seat")
+                Rect().frame(width: 10, height: 10).id("start")
+            }}
+            on play() {{ effects.play("frames:a:once", "seat", ["then": "finished", "duration": 2, "size": 8, "anchor": "top"]) }}
+            on host() {{
+                effects.play("sticker", "seat", ["then": "finished"])
+                effects.fly("sticker", "start", "seat")
+                effects.play("frames:a:once", "seat")
+            }}
+            on fly() {{ effects.fly("frames:a:loop", "start", "seat", ["then": "finished", "duration": 1]) }}
+            on rect() {{ effects.fly("frames:a:once", [0, 0, 10, 10], "seat", ["then": "finished"]) }}
+            on lost() {{
+                effects.play("frames:a:once", "nowhere", ["then": "finished"])
+                effects.fly("frames:a:once", "nowhere", "seat", ["then": "finished"])
+                effects.fly("frames:a:once", [0, 0, 10], "seat", ["then": "finished"])
+                effects.play("frames:a:once", "seat", ["then": "finished", "size": 0])
+                effects.play("frames:a:once", "seat", ["then": "unknown"])
+            }}
+            on bare() {{ effects.play("frames:a", "seat", ["then": "finished"]) }}
+            on many() {{
+                {many}
+            }}
+            on finished() {{ done = done + 1 }}
+            on missed() {{ missed = missed + 1 }}
+        "##));
+        let int = |n: usize| [&[3][..], &n.to_le_bytes()].concat();
+        let text = |s: &str| [&[5][..], &(s.len() as u32).to_le_bytes(), s.as_bytes()].concat();
+        let list = |items: &[Vec<u8>]| [&[6][..], &(items.len() as u32).to_le_bytes(), &items.concat()].concat();
+        let bound = [("effects.play", 2), ("effects.fly", 3)].map(|(name, least)| list(&[text(name), int(1), int(0), int(least), int(least + 1)]));
+        let packet = [b"LPS1LPI1".to_vec(), list(&[text("bindings"), list(&bound)])].concat();
+        assert_eq!(super::super::step(id, Some(&packet), Output::Advance).state, crate::DONE);
+        id
+    }
+
+    struct Seen {
+        hosted: Vec<String>,
+        running: Vec<(u64, String, [f64; 4], bool)>,
+        counts: [i64; 2],
+        moves: bool,
+        due: f64,
+    }
+
+    fn at(id: u64, now: f64, handler: Option<&str>, reduces_motion: bool) -> Seen {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        live.surface.now = now;
+        live.surface.reduces_motion = reduces_motion;
+        let events: Vec<_> = handler.map(|name| Event::Handler(name, &[])).into_iter().collect();
+        perform(live, live.surface, &events, &[], Output::Advance).unwrap();
+        let (moves, due) = live.page.schedule_without(false);
+        let s = live.page.snapshot().unwrap();
+        let name = |function: u32| s.session.document().functions.get(function as usize).and_then(|id| s.session.document().constants.string(*id)).unwrap().to_owned();
+        let count = |slot: usize| match s.session.state()[slot] {
+            Value::Int(count) => count,
+            _ => -1,
+        };
+        Seen {
+            hosted: s.session.effects().iter().filter_map(|effect| match effect {
+                loom_runtime::host::Effect::Action { function, .. } => Some(name(*function)),
+                _ => None,
+            }).collect(),
+            running: s.effects.iter().map(|effect| {
+                let frame = effect.frame_at(now);
+                (effect.number, effect.name.clone(), [frame.x, frame.y, frame.width, frame.height], effect.flies())
+            }).collect(),
+            counts: [count(0), count(1)],
+            moves,
+            due,
+        }
+    }
+
+    fn seat(id: u64, name: &str) -> [f64; 4] {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let instance = live.page.named_instance(name).unwrap();
+        let frame = live.page.inspected_frame(instance).unwrap();
+        [frame.x, frame.y, frame.width, frame.height]
+    }
+
+    fn noted(id: u64, number: u64, flags: u32) -> bool {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        super::note(&mut guard.as_mut().unwrap().page, number, flags)
+    }
+
+    #[test]
+    fn a_frames_name_is_played_by_the_page_and_other_names_go_to_the_host() {
+        let id = page();
+        let seen = at(id, 1., Some("host"), false);
+        assert_eq!(seen.hosted, ["effects.play", "effects.fly"]);
+        let [x, y, width, _] = seat(id, "seat");
+        assert_eq!(seen.running.len(), 1);
+        let (number, name, frame, flies) = seen.running[0].clone();
+        assert_eq!((name.as_str(), frame, flies, number >> 63, effect_count()), ("frames:a:once", seat(id, "seat"), false, 1, 1));
+        assert_eq!((seen.moves, seen.due, seen.counts), (false, 4., [0, 0]));
+        let seen = at(id, 2., Some("play"), false);
+        assert!(seen.hosted.is_empty());
+        assert_eq!(seen.running[1].2, [x + width / 2. - 4., y - 4., 8., 8.]);
+        assert_eq!((seen.due, effect_count()), (4., 2));
+        let seen = at(id, 3.9, None, false);
+        assert_eq!((seen.running.len(), seen.counts), (2, [0, 0]));
+        let seen = at(id, 4., None, false);
+        assert_eq!((seen.running.len(), seen.counts, effect_count(), seen.due), (0, [1, 0], 0, f64::INFINITY));
+        assert_eq!(at(id, 9., None, false).counts, [1, 0]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_played_effect_ends_with_its_last_frame_and_a_flight_only_with_its_path() {
+        let id = page();
+        let played = at(id, 1., Some("play"), false).running[0].0;
+        let seen = at(id, 1., Some("fly"), false);
+        let (flight, _, frame, flies) = seen.running[1].clone();
+        let start = seat(id, "start");
+        assert_eq!((flies, seen.moves, [frame[0] + frame[2] / 2., frame[1] + frame[3] / 2.]), (true, true, [start[0] + start[2] / 2., start[1] + start[3] / 2.]));
+        assert!(!noted(id, played, 0) && !noted(id, flight, ENDED) && noted(id, played, ENDED));
+        assert_eq!(effect_count(), 1);
+        let seen = at(id, 1.5, None, false);
+        assert_eq!((seen.running.len(), seen.counts[0], seen.running[0].2[2] > frame[2]), (1, 1, true));
+        let seen = at(id, 2., None, false);
+        assert_eq!((seen.running.len(), seen.counts[0], effect_count(), seen.moves), (0, 2, 0, false));
+        let rect = at(id, 3., Some("rect"), false);
+        assert_eq!((rect.running.len(), rect.due), (1, 3.2));
+        assert!(noted(id, rect.running[0].0, FAILED) && noted(id, rect.running[0].0, 0));
+        assert_eq!((at(id, 3.1, None, false).counts[0], effect_count()), (3, 0));
+        let still = at(id, 4., Some("fly"), true);
+        assert_eq!((still.running.len(), still.hosted.len(), still.moves), (0, 0, true));
+        assert_eq!(at(id, 4.1, None, true).counts[0], 4);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn an_effect_without_a_place_a_size_or_a_free_seat_draws_nothing_and_still_calls_then() {
+        let id = page();
+        let seen = at(id, 1., Some("lost"), false);
+        assert_eq!((seen.hosted.len(), seen.running.len(), seen.counts[0], seen.moves, effect_count()), (0, 1, 0, true, 1));
+        assert_eq!(at(id, 1.1, None, false).counts, [4, 0]);
+        assert_eq!((at(id, 4., None, false).running.len(), effect_count()), (0, 0));
+        assert_eq!(at(id, 4.1, None, false).counts, [4, 0]);
+        let seen = at(id, 5., Some("many"), false);
+        assert_eq!((seen.hosted.len(), seen.running.len(), effect_count()), (0, 64, 64));
+        assert_eq!(at(id, 5.1, None, false).counts, [4, 2]);
+        assert!(crate::free(id));
+        assert_eq!(effect_count(), 0);
+    }
+
+    #[test]
+    fn a_bare_frames_key_is_refused_by_the_frame_store_and_then_still_runs() {
+        let id = page();
+        let seen = at(id, 1., Some("bare"), false);
+        assert_eq!((seen.hosted.len(), seen.running.len()), (0, 1));
+        let number = seen.running[0].0;
+        let reel = crate::reels::show(number, "frames:a", 8, 8, true, false, &mut [0; 16]);
+        assert!(reel.flags & FAILED != 0 && noted(id, number, reel.flags));
+        assert_eq!((at(id, 1.1, None, false).counts[0], effect_count()), (1, 0));
+        assert!(crate::free(id));
+    }
+}

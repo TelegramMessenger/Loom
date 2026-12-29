@@ -8,6 +8,7 @@ pub(crate) mod document;
 pub(crate) mod style;
 pub(crate) mod expression;
 pub(crate) mod spans;
+mod effects;
 mod frame;
 pub(crate) mod fonts;
 pub(crate) mod keyframes;
@@ -84,6 +85,12 @@ struct LivePage {
     page: Page<'static>,
     surface: Surface,
     shown: (f64, f64),
+}
+
+impl Drop for LivePage {
+    fn drop(&mut self) {
+        effects::close(&mut self.page);
+    }
 }
 
 #[repr(u32)]
@@ -3069,8 +3076,7 @@ fn perform(
     if let Some(point) = live.page.typing().and_then(|typing| typing.drag.take_scroll(surface.now)) {
         interaction::select_to(live, point, surface);
     }
-    let snap = live
-        .page
+    live.page
         .step(events, scrolls, surface, &mut live.metrics)
         .map_err(|error| {
             if let Some(asker) = asker {
@@ -3078,6 +3084,8 @@ fn perform(
             }
         })
         .ok()?;
+    effects::sync(&mut live.page);
+    let snap = live.page.snapshot().ok()?;
     if live.metrics.missing {
         if let Some(asker) = asker {
             asker.refuse("a text or a picture was not measured".into());
