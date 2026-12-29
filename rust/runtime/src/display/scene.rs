@@ -5191,6 +5191,8 @@ impl PageLayout {
         scope: &Scope,
         pen: &mut Pen<'_>,
     ) {
+        // Keep the strip's viewport and the control that draws its titles the same size.
+        let frame = if kind == Kind::Segments { super::list::inset(frame, self.insets(e)) } else { frame };
         if let Some(effects) = effects {
             if let Some(pie) = effects.pie().as_ref() {
                 let inks = super::pie::inks(paint, &self.theme);
@@ -5423,7 +5425,6 @@ impl PageLayout {
                 pen.put(Step::Content(op));
             }
             Some(op) => pen.put(Step::Content(op)),
-            None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                 let own = self.layout.tree.n(e).frame;
                 if !pen.into.native_loops && self.search_is_loading(e) {
