@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -39,7 +40,8 @@ VStack {
 }
 ''')
         subprocess.run([recorder, "prepare", page, bundle], check=True)
-        reference = subprocess.run([recorder, "record", bundle], check=True, capture_output=True)
+        env = dict(os.environ, LOOM_PROOF_TEXT_MEASURE_FALLBACK="1")
+        reference = subprocess.run([recorder, "record", bundle], env=env, check=True, capture_output=True)
         if b"ASSERT " in reference.stderr:
             raise ValueError(reference.stderr.decode())
         result = dict(page=str(page), bundle=str(bundle))
