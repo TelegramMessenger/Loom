@@ -1206,6 +1206,117 @@ fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
     }
 }
 
+type Fade = (String, Option<[f64; 4]>, f32);
+
+fn draw_page(page: u64, now: f64) {
+    let surface = list(&[int(100), int(80), num(now), int(1), int(1), int(4096), vec![0], int(0)]);
+    ask(page, &[text("render"), surface, list(&[])]).unwrap();
+}
+
+fn image_fades(page: u64) -> (Vec<Fade>, bool) {
+    crate::with_page_snapshot(page, |shown| {
+        let elements = (0..shown.session.instances().len()).filter_map(|at| shown.layout.element(at));
+        let fades = elements.filter_map(|e| shown.layout.image_fade(e)).map(|(name, tint, progress)| (name.to_owned(), tint, progress));
+        (fades.collect(), shown.moves_on)
+    }).unwrap()
+}
+
+const RED: Option<[f64; 4]> = Some([1., 0., 0., 1.]);
+const BLUE: Option<[f64; 4]> = Some([0., 0., 1., 1.]);
+
+fn fading(old: &str, tint: Option<[f64; 4]>, progress: f32) -> (Vec<Fade>, bool) { (vec![(old.to_owned(), tint, progress)], true) }
+
+#[test]
+fn an_image_fades_into_its_look_under_the_pointer_and_back() {
+    let away = [-1., -1.];
+    let up = [vec![0], vec![1]];
+    let still = (Vec::new(), false);
+    for (look, [rest, hover, press]) in [
+        (r##".tint("#ff0000").hoverTint("#0000ff").pressTint("#00ff00")"##, [("dim", RED), ("dim", BLUE), ("dim", Some([0., 1., 0., 1.]))]),
+        (r##".tint("#ff0000").hoverImage("lit").pressImage("pushed")"##, [("dim", RED), ("lit", RED), ("pushed", RED)]),
+    ] {
+        let page = PointerPage::open(&format!(r#"
+            VStack {{ Image("dim"){look}.crossfade(0.2).frame(width: 80, height: 24) }}.onTap {{}}.id("target")
+        "#));
+        let at = page.center();
+        let expect = |now, fade: &(Vec<Fade>, bool)| {
+            draw_page(page.0, now);
+            assert_eq!(&image_fades(page.0), fade, "{look} at {now}");
+        };
+        expect(3., &still);
+        page.send_at(2, at, &up, 4.);
+        expect(4., &fading(rest.0, rest.1, 0.));
+        expect(4.125, &fading(rest.0, rest.1, 0.625));
+        page.send_at(2, away, &up, 4.125);
+        expect(4.125, &fading(hover.0, hover.1, 0.));
+        expect(4.25, &fading(hover.0, hover.1, 0.625));
+        expect(4.375, &still);
+        page.send_at(2, at, &up, 6.);
+        expect(6., &fading(rest.0, rest.1, 0.));
+        expect(6.25, &still);
+        page.send_at(0, at, &[int(1)], 7.);
+        expect(7., &fading(hover.0, hover.1, 0.));
+        expect(7.25, &still);
+        page.send_at(1, at, &up, 8.);
+        expect(8., &fading(press.0, press.1, 0.));
+        expect(8.25, &still);
+    }
+}
+
+#[test]
+fn an_image_without_a_fade_a_name_or_another_look_changes_at_once() {
+    for image in [
+        r##"Image("dim").tint(on ? "#0000ff" : "#ff0000").hoverTint("#0000ff")"##,
+        r##"Image("dim").tint(on ? "#0000ff" : "#ff0000").hoverTint("#0000ff").crossfade(0)"##,
+        r##"Image("dim").hoverImage(on ? "a" : "b")"##,
+        r##"Image("").tint(on ? "#0000ff" : "#ff0000").hoverTint("#0000ff").crossfade(0.2)"##,
+        r##"Image("dim").tint(on ? "#ff0000" : "red").tint("#ff0000").hoverTint("#ff0000").pressTint("#ff0000").crossfade(0.2)"##,
+    ] {
+        let page = PointerPage::open(&format!(r#"
+            state on = false
+            VStack {{ {image}.frame(width: 80, height: 24) }}.onTap {{ on = !on }}.id("target")
+        "#));
+        let at = page.center();
+        draw_page(page.0, 3.);
+        for (now, kind, extra) in [(4., 2, vec![vec![0], vec![1]]), (5., 0, vec![int(1)]), (6., 1, vec![vec![0], vec![1]])] {
+            page.send_at(kind, at, &extra, now);
+            draw_page(page.0, now);
+            assert_eq!(image_fades(page.0).0, [], "{image} at {now}");
+        }
+    }
+}
+
+#[test]
+fn a_theme_fades_only_the_drawn_images_whose_tint_it_changes() {
+    let opened = PointerPage::open(r##"
+        state on = false
+        on show() { on = true }
+        VStack { if on {
+        Image("themed").tint(.accent).crossfade(0.2).frame(width: 20, height: 20)
+        Image("plain").crossfade(0.2).frame(width: 20, height: 20)
+        Image("fixed").tint("#ff0000").crossfade(0.2).frame(width: 20, height: 20)
+        Image("sharp").tint(.accent).frame(width: 20, height: 20)
+        } }
+    "##);
+    let page = opened.0;
+    let wear = |color: Option<[f64; 4]>| {
+        let palette = [vec![7, 1, 0, 0, 0], text("accent")[1..].to_vec(), list(&color.unwrap().map(num))].concat();
+        ask(page, &[text("theme"), palette, vec![0]]).unwrap();
+    };
+    ask(page, &[text("send"), num(1.), list(&[int(1), text("show"), list(&[])])]).unwrap();
+    wear(RED);
+    draw_page(page, 1.);
+    assert_eq!(image_fades(page), (Vec::new(), false));
+    wear(RED);
+    draw_page(page, 2.);
+    assert_eq!(image_fades(page), (Vec::new(), false));
+    wear(BLUE);
+    draw_page(page, 3.);
+    assert_eq!(image_fades(page), fading("themed", RED, 0.));
+    draw_page(page, 3.25);
+    assert_eq!(image_fades(page), (Vec::new(), false));
+}
+
 #[test]
 fn the_host_schedules_holds_from_the_pointer_reply_as_in_swift() {
     let document = include_str!("../../../runtime/tests/fixtures/presses.txt").trim();
@@ -1813,6 +1924,61 @@ fn hosted_app_keeps_local_updates_around_an_uninstalled_action() {
     bind(0);
     assert!(sent(press().unwrap()));
     assert_eq!(count(), int(6));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_question_that_changes_nothing_keeps_the_revision() {
+    extern "C" fn host(_: u64, _: u32, _: u64, _: usize) {}
+    let document = motion_tests::test_document(
+        r#"
+            import haptic
+            state n = 0
+            on claims(x, y) { emit("answer", ["claims": x > y]) }
+            on add() { n += 1; emit("answer", n) }
+            on buzz() { haptic.tap(); emit("answer", true) }
+            on later() { after(0.3) { n = 9 }; emit("answer", true) }
+            on move() { withAnimation(0.4) { n += 1 } }
+            Text(str(n))
+        "#,
+    );
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+    let opened = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, host));
+    assert_eq!(opened.state, crate::DONE);
+    let page = opened.id;
+    ask(page, &[text("theme"), vec![7, 0, 0, 0, 0], vec![0]]).unwrap();
+    let tap = list(&[text("haptic.tap"), int(1), int(0), int(0), int(2)]);
+    ask(page, &[text("bindings"), list(&[tap])]).unwrap();
+    let revision = || {
+        let handle = crate::find::<crate::page::PageHandle>(page).unwrap();
+        let guard = handle.lock().unwrap();
+        guard.as_ref().unwrap().page.snapshot().unwrap().session.revision()
+    };
+    let call = |name: &str, args: &[Vec<u8>]| ask(page, &[text("send"), int(1), list(&[int(1), text(name), list(args)])]).unwrap();
+    let says = |reply: &[u8], word: &str| reply.windows(word.len()).any(|part| part == word.as_bytes());
+    let point = [int(2), int(1)];
+    let opened = revision();
+    for _ in 0..3 {
+        assert!(says(&call("claims", &point), "claims"));
+    }
+    assert_eq!(revision(), opened);
+    for owner in [vec![text("")], vec![text(""), vec![2]], vec![]] {
+        let mut event = vec![int(9), int(0), list(&point)];
+        event.extend(owner);
+        let reply = ask(page, &[text("send"), int(1), list(&event)]).unwrap();
+        assert!(says(&reply, "claims"));
+        assert_eq!(revision(), opened);
+    }
+    for name in ["add", "buzz", "later", "move"] {
+        let before = revision();
+        call(name, &[]);
+        assert_eq!(revision(), before + 1, "{name}");
+    }
+    let animated = revision();
+    call("claims", &point);
+    assert_eq!(revision(), animated + 1);
+    call("claims", &point);
+    assert_eq!(revision(), animated + 1);
     assert!(crate::free(page));
 }
 
@@ -3207,4 +3373,52 @@ fn a_rigid_row_is_swiped_selected_added_and_moved_like_any_other() {
     for action in ["none", "select", "add", "remove", "move", "pin"] {
         assert_eq!(play(action, 4), play(action, 0), "{action}");
     }
+}
+
+#[test]
+fn rows_that_the_mac_moves_itself_are_the_same_in_a_rigid_list() {
+    use loom_runtime::display::{Op, Step};
+    use loom_runtime::session::Input::{Bool, Int, List, Null, Text};
+    let play = |flags: usize, captures: bool| {
+        let page = motion_tests::test_page(r##"
+            meta structuralAnimation = 0.2
+            state pinned = [0]
+            state rest = [1, 2, 3]
+            state badge = 0
+            component Row(k) { HStack(spacing: 0) {
+                Rect().fill("#3366cc").frame(width: 100 - badge, height: 10)
+                Rect().fill("#cc3366").frame(width: 20, height: 10)
+            }.frame(height: 40).fillWidth() }
+            ScrollView { List(spacing: 0) {
+                for k in pinned key k { Row(k: k) }
+                for k in rest key k { Row(k: k) }
+            } }.frame(width: 300, height: 200)
+            on arrive() { rest = [3, 1, 2]; badge = 40 }
+        "##);
+        let frame = |now| {
+            let surface = list(&[int(300), int(200), num(now), int(1), int(1), int(0), int(0), int(0)]);
+            ask(page, &[text("render"), surface, list(&[])]).unwrap();
+            super::with_painted_page(page, |s| {
+                let fills = s.display.drawing().unwrap().commands.iter().filter_map(|c| match c.step {
+                    Step::Fill { shell, .. } => Some(shell.frame),
+                    Step::Content(Op::Fill { frame, .. }) => Some(frame),
+                    _ => None,
+                });
+                fills.map(|f| [f.x, f.y, f.width]).collect::<Vec<_>>()
+            }).unwrap()
+        };
+        assert_eq!(ask(page, &[text("rowMoves"), int(flags), text("card")]), Some(vec![1]));
+        frame(1.);
+        if captures { super::queries::query(page, &[Text("captureMoves"), Int(1), Null, List(&[Int(3)]), Bool(false)]).unwrap(); }
+        ask(page, &[text("send"), int(1), list(&[int(1), text("arrive"), list(&[])])]).unwrap();
+        frame(1.1);
+        if captures { super::queries::query(page, &[Text("presentMoves"), Bool(false), Bool(true)]).unwrap(); }
+        let frames = [1.2, 1.6].map(frame);
+        assert!(crate::free(page));
+        frames
+    };
+    let ([free, end], [rigid, _]) = (play(0, true), play(4, true));
+    assert_eq!((&free[2..], &rigid[2..]), (&end[2..], &end[2..]));
+    assert!(free[..2] != end[..2] && rigid[..2] == end[..2], "{free:?} {rigid:?}");
+    assert_ne!(play(0, false)[0][2..], end[2..]);
 }
