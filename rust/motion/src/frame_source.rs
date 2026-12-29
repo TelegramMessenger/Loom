@@ -120,7 +120,7 @@ pub struct FrameStore<P = FramePixels> {
     request: u64,
     bytes: usize,
     turns: HashMap<u64, u64>,
-    refused: HashMap<(u64, u64), String>,
+    refused: HashMap<(u64, u64), (String, u64)>,
     now: f64,
     is_active: bool,
     is_reduced: bool,
@@ -196,11 +196,13 @@ impl<P> FrameStore<P> {
         let mut shown = FrameShown { index: None, moves: false, tintable: false, events: Vec::new() };
         let Some(source) = MediaSource::read(name) else { return shown };
         let Some(key) = frame_key(name).filter(|key| key.len() <= MAX_KEY_BYTES) else {
-            if self.refused.insert((owner, element), name.to_owned()).as_deref() != Some(name) {
+            let turn = self.turns.get(&owner).copied().unwrap_or(0);
+            if self.refused.insert((owner, element), (name.to_owned(), turn)).is_none_or(|(before, _)| before != name) {
                 shown.events.push(MediaEvent::Failed);
             }
             return shown;
         };
+        self.refused.remove(&(owner, element));
         if !(1..=MAX_FRAME_SIDE).contains(&width)
             || !(1..=MAX_FRAME_SIDE).contains(&height)
             || width as usize * 4 * height as usize > MAX_FRAME_BYTES
@@ -315,6 +317,7 @@ impl<P> FrameStore<P> {
     pub fn end(&mut self, owner: u64) {
         let turn = self.turns.get(&owner).copied().unwrap_or(0);
         self.elements.retain(|&(of, _), element| of != owner || element.turn == turn);
+        self.refused.retain(|&(of, _), &mut (_, shown)| of != owner || shown == turn);
         self.sweep();
     }
 
@@ -1294,5 +1297,19 @@ mod tests {
         assert_eq!((shown.0, shown.1), (None, None));
         let shown = step(&mut store, 0.3, "frames:b:loop:keep", &["b"], &[], &mut log);
         assert_eq!((shown.0, shown.1), (None, None));
+    }
+
+    #[test]
+    fn a_refused_name_is_told_again_after_a_good_one_and_forgotten_with_its_element() {
+        let mut store: FrameStore = FrameStore::default();
+        let (bad, good) = ("frames:account:12:loop", "frames:a:loop");
+        let told: Vec<_> = [bad, bad, good, bad, bad]
+            .iter()
+            .enumerate()
+            .map(|(tick, name)| pass(&mut store, tick as f64, &[(1, name, 8)]).remove(0).events.len())
+            .collect();
+        assert_eq!(told, [1, 0, 0, 1, 0]);
+        pass(&mut store, 6., &[]);
+        assert!(store.refused.is_empty());
     }
 }
