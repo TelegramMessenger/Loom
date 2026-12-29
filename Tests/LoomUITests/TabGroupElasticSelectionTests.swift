@@ -313,7 +313,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
     }
 
     func testStructuralChangesAndProgrammaticSelectionCancelTracking() throws {
-        for change in ["resize", "remove", "replace", "reorder", "hidden", "policy", "selected", "motion"] {
+        for change in ["resize", "remove", "replace", "reorder", "hidden", "policy", "selected", "motion", "transparency", "viewHidden", "viewDetached"] {
             let view = try makeView(selected: 2)
             let shown = tabs(view)
             send(view, .leftMouseDown, center(0), at: 1)
@@ -331,6 +331,10 @@ final class TabGroupElasticSelectionTests: XCTestCase {
             case "motion":
                 LoomTabGroup.reduceMotion = { true }
                 NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            case "transparency":
+                NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            case "viewHidden": view.viewDidHide()
+            case "viewDetached": view.viewDidMoveToWindow()
             default: XCTFail(change)
             }
             view.updateNow()
