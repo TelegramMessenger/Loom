@@ -4957,17 +4957,13 @@ fn a_rejected_press_restores_the_hosted_hit_area() {
 }
 
 #[test]
-fn a_reload_carries_only_the_slots_that_were_written() {
-    let page = motion_tests::test_page(r#"state a = 1
-        state b = 2
-        state c = 3
-        Rect().frame(width: a + b + c, height: 1)"#);
-    let carried = || ask(page, &[text("carried")]).unwrap();
-    let send = |slot, value| ask(page, &[text("send"), int(1), list(&[int(0), int(slot), int(value)])]).unwrap();
-    assert_eq!(carried(), 0u32.to_le_bytes());
-    send(1, 5);
-    send(2, 4);
-    send(2, 3);
-    assert_eq!(carried(), [2u32, 1, 2].map(u32::to_le_bytes).concat());
+fn a_reload_carries_the_slots_written_since_the_page_opened() {
+    let page = motion_tests::test_page("state kept = 10\nstate untouched = 10\nRect().frame(width: kept + untouched, height: 1)");
+    let slots = |ids: &[u32]| [&[ids.len() as u32][..], ids].concat().iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
+    assert_eq!(ask(page, &[text("carried")]).unwrap(), slots(&[]));
+    for value in [9, 10] {
+        ask(page, &[text("send"), int(1), list(&[int(0), int(0), int(value)])]).unwrap();
+    }
+    assert_eq!(ask(page, &[text("carried")]).unwrap(), slots(&[0]));
     assert!(crate::free(page));
 }

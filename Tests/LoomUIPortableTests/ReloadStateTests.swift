@@ -40,19 +40,6 @@ final class ReloadStateTests: XCTestCase {
         XCTAssertEqual(LoomReloadState(page.session.runtime).slots, ["name": "Bob"])
     }
 
-    func testOnlyWhatDiffersFromItsInitializerOrWasWrittenIsTakenAlong() throws {
-        let page = try Page("""
-        state untouched = 1
-        state passed = 1
-        state typed = ""
-        state list = [1, 2]
-        Text(typed)
-        """, state: ["passed": 2])
-        page.session.runtime.set("typed", "x")
-        page.layout()
-        XCTAssertEqual(LoomReloadState(page.session.runtime).slots, ["passed": 2, "typed": "x"])
-    }
-
     private func screen(row: Int = 40, header: Int = 0, first: Int = 0, side: String = "side", strip: String = "strip") -> String {
         """
         VStack(spacing: 0) {

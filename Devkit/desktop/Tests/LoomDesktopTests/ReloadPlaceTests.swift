@@ -86,7 +86,7 @@ final class ReloadPlaceTests: OpenStageTestCase {
         view.runtime.set("back", .int(9))
         view.runtime.set("back", .int(10))
         XCTAssertTrue(view.runtime.handle("go"))
-        for start in [200, 40, 10] {
+        for start in [200, 40, 10, 20] {
             try reload(Self.starts(start))
             XCTAssertEqual(["untouched", "written", "back", "waiting"].map { view.runtime.value(of: $0)?.asInt }, [start, 5, 10, 3], "\(start)")
             XCTAssertEqual(try element("r1").layerFrame.width, CGFloat(start), "a row reads the new start value")

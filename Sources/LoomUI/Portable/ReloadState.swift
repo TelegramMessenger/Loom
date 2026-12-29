@@ -24,7 +24,7 @@ import LoomCore
     }
 
     static func slots(of runtime: LoomRustSession) -> [String: Value] {
-        let secrets = runtime.secretSlotNames, carried = runtime.carriedSlots().map(Set.init)
+        let secrets = runtime.secretSlotNames, carried = runtime.carriedSlots()
         return runtime.document.state.enumerated().reduce(into: [:]) { if !secrets.contains($1.element.name), carried?.contains($1.offset) != false { $0[$1.element.name] = runtime.value(of: $1.element.name) } }
     }
 
