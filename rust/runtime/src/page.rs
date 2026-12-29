@@ -671,18 +671,20 @@ impl<'doc> Page<'doc> {
         self.session.keeps_measured = keeps;
     }
 
-    pub fn project_changes(&mut self, mut rows: Vec<HostRows>) -> Result<()> {
+    pub fn project_changes(&mut self, mut rows: Vec<HostRows>, only: Option<InstanceId>) -> Result<()> {
         let instances = self.session.instances();
         for held in self.interaction.iter().flat_map(|state| state.controls.held_instances()).flatten() {
             let mut at = instances.get(held as usize);
             while let Some(item) = at {
                 at = item.parent.and_then(|list| instances.get(list as usize));
                 if let (Some(row), Some(list)) = (item.row_index, at) {
-                    rows.iter_mut().filter(|host| host.node == list.node.0).for_each(|host| host.keep(row));
+                    if only.is_none_or(|id| id == list.identity) {
+                        rows.iter_mut().filter(|host| host.node == list.node.0).for_each(|host| host.keep(row));
+                    }
                 }
             }
         }
-        self.with_session(|session| session.project_changes(&rows))
+        self.with_session(|session| session.project_list_changes(&rows, only))
     }
 
     pub fn suppress_row_motion(&mut self, suppress: bool) {
@@ -899,6 +901,7 @@ impl<'doc> Page<'doc> {
         } else if opening.1 == 1 {
             self.layout.build_more_rows();
         }
+        self.layout.entrances.clear_edits();
         self.layout.frames_only = true;
         let result = self.session.show(&mut self.layout, host, size).and_then(|_| self.follow_added_tokens(host, size));
         self.layout.host_kept.clear();
@@ -2318,6 +2321,11 @@ impl<'doc> Page<'doc> {
         }
     }
 
+    pub fn host_row_facts(&mut self, id: InstanceId) -> Result<&crate::session::RowFacts> {
+        self.layout.learn(&mut self.session)?;
+        self.layout.row_facts(id, self.session.revision()).ok_or(Error::InvalidReference)
+    }
+
     pub fn prepare_host_rows(&mut self) -> Result<()> {
         let first: Vec<_> = self.session.instances().iter().filter_map(|item| {
             let (count, window) = self.session.lazy_rows(item.identity)?;
@@ -2459,6 +2467,26 @@ impl<'doc> Page<'doc> {
         Ok(hit.map(|h| self.session.instances()[h.instance as usize].identity.0))
     }
 
+    pub fn search_state(&self, identity: InstanceId) -> Option<(std::borrow::Cow<'_, str>, bool, bool)> {
+        let instance = self.layout.mounted_instance(identity)?;
+        let node = self.session.instances().get(instance as usize)?;
+        if node.identity != identity || node.kind != Kind::SearchField as u8
+            || access::is_secret(&self.session, instance).ok()?
+        {
+            return None;
+        }
+        self.search_contents(instance, identity).ok()
+    }
+
+    fn search_contents(&self, instance: u32, identity: InstanceId) -> Result<(std::borrow::Cow<'_, str>, bool, bool)> {
+        let (open, active) = self.layout.search_focus(instance, identity);
+        let text = match active {
+            Some(field) => field.edit.text().into(),
+            None => self.layout.content(&self.session, instance)?.0.into(),
+        };
+        Ok((text, open, active.is_some()))
+    }
+
     fn search_at(
         &mut self,
         identity: InstanceId,
@@ -2469,15 +2497,13 @@ impl<'doc> Page<'doc> {
         if self.session.instances()[instance].kind != Kind::SearchField as u8 { return Ok(None) }
         let frame = self.layout.shifted_frame(element);
         let instance = u32::try_from(instance).map_err(|_| Error::InvalidReference)?;
-        let text = self.layout.active_field(instance).map_or_else(
-            || self.layout.content(&self.session, instance).map(|(text, _)| text),
-            |field| Ok(field.edit.text().to_owned()),
-        )?;
+        let (text, focused, _) = self.search_contents(instance, identity)?;
+        let has_query = !crate::controls::search::query(&text).is_empty();
         let style = self.layout.layout.tree.style(element);
         let layout = crate::controls::search::Layout {
             size: Point { x: frame.width, y: frame.height },
             clear_size: Point { x: 16., y: 16. },
-            left: !crate::controls::search::query(&text).is_empty(),
+            left: has_query,
             bare_insets: style.has(crate::layout::style::flag::BARE_SEARCH).then_some((style.padding.leading, style.padding.trailing)),
             ..Default::default()
         };
@@ -2486,8 +2512,8 @@ impl<'doc> Page<'doc> {
             local.x = frame.width - local.x;
         }
         let search = crate::controls::search::Search {
-            focused: self.layout.search_is_open(instance, identity),
-            text: !crate::controls::search::query(&text).is_empty(),
+            focused,
+            text: has_query,
             loading: self.layout.search_is_loading(element),
             bare: style.has(crate::layout::style::flag::BARE_SEARCH),
             ..Default::default()
