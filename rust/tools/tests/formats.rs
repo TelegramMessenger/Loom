@@ -177,8 +177,8 @@ fn file_sizes_and_relative_dates_follow_named_locales() {
     for (locale, bytes, size, one_byte, past, future, one_past) in [
         ("ru_RU", "1500", "1,5 кБ", "1 байт", "2 часа назад", "через 2 часа", "1 час назад"),
         ("de_DE", "2500000", "2,5 MB", "1 Byte", "vor 2 Stunden", "in 2 Stunden", "vor 1 Stunde"),
-        ("fr_FR", "1500000", "1,5 Mo", "1 octet", "il y a 2 heures", "dans 2 heures", "il y a 1 heure"),
-        ("ja_JP", "1500", "1.5 KB", "1 バイト", "2時間前", "2時間後", "1時間前"),
+        ("fr_FR", "1500000", "1,5\u{a0}Mo", "1\u{a0}octet", "il y a 2 heures", "dans 2 heures", "il y a 1 heure"),
+        ("ja_JP", "1500", "1.5 kB", "1バイト", "2 時間前", "2 時間後", "1 時間前"),
     ] {
         let page = format!(
             r#"import format

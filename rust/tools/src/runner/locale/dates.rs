@@ -766,10 +766,13 @@ pub(super) fn relative(
             let unit = match unit {
                 "year" => form("год", "года", "лет"),
                 "month" => form("месяц", "месяца", "месяцев"),
+                "week" if count == 1 => "неделю",
                 "week" => form("неделя", "недели", "недель"),
                 "day" => form("день", "дня", "дней"),
                 "hour" => form("час", "часа", "часов"),
+                "minute" if count == 1 => "минуту",
                 "minute" => form("минута", "минуты", "минут"),
+                "second" if count == 1 => "секунду",
                 "second" => form("секунда", "секунды", "секунд"),
                 _ => unreachable!(),
             };
@@ -812,7 +815,7 @@ pub(super) fn relative(
                 "second" => "秒",
                 _ => unreachable!(),
             };
-            format!("{number}{unit}")
+            format!("{number} {unit}")
         }
     };
     Ok(match language {

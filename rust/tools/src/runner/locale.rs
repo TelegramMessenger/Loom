@@ -362,6 +362,7 @@ impl FactHost for Formats {
 #[cfg(test)]
 mod tests {
     use super::{Decimal, FileSize, FullDuration, Language, NumberSeparators};
+    use crate::runner::locale::{dates, dates::RelativeLanguage, zones::Zone};
 
     #[test]
     fn russian_integer_grouping_uses_a_nonbreaking_space() {
@@ -533,11 +534,46 @@ mod tests {
             ("ru_RU", 1.5, 1, "1,5 кБ"),
             ("ru_RU", 2.0, 0, "2 байта"),
             ("de_DE", 2.5, 2, "2,5 MB"),
-            ("fr_FR", 1.5, 2, "1,5 Mo"),
-            ("ja_JP", 1.5, 1, "1.5 KB"),
+            ("de_DE", 2.0, 0, "2 Byte"),
+            ("fr_FR", 1.5, 2, "1,5\u{a0}Mo"),
+            ("fr_FR", 0.0, 0, "0\u{a0}octet"),
+            ("ja_JP", 1.5, 1, "1.5 kB"),
+            ("ja_JP", 1.0, 0, "1バイト"),
+            ("hu_HU", 1.0, 0, "1 bájt"),
         ] {
             let locale = FileSize::named(locale).unwrap();
             assert_eq!(super::numbers::file_size(count, exponent, locale), expected);
         }
+    }
+
+    #[test]
+    fn relative_dates_match_swift_direction_and_case() {
+        let zone = Zone::Fixed(0);
+        let russian = NumberSeparators::named("ru_RU").unwrap();
+        for (seconds, reference, expected) in [
+            (1_700_000_060., 1_700_000_000., "через 1 минуту"),
+            (1_699_999_940., 1_700_000_000., "1 минуту назад"),
+            (1_700_000_001., 1_700_000_000., "через 1 секунду"),
+            (1_699_999_999., 1_700_000_000., "1 секунду назад"),
+            (1_700_604_800., 1_700_000_000., "через 1 неделю"),
+            (1_699_395_200., 1_700_000_000., "1 неделю назад"),
+        ] {
+            assert_eq!(
+                dates::relative(seconds, reference, &zone, RelativeLanguage::Russian, russian)
+                    .unwrap(),
+                expected
+            );
+        }
+        assert_eq!(
+            dates::relative(
+                1_700_007_200.,
+                1_700_000_000.,
+                &zone,
+                RelativeLanguage::Japanese,
+                NumberSeparators::named("ja_JP").unwrap(),
+            )
+            .unwrap(),
+            "2 時間後"
+        );
     }
 }

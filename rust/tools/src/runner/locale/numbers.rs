@@ -303,13 +303,13 @@ impl FileSize {
                     }
                 }
                 Self::French => {
-                    if count.round() == 1.0 { "octet" } else { "octets" }
+                    if count.round() <= 1.0 { "octet" } else { "octets" }
                 }
                 Self::German => {
-                    if count.round() == 1.0 { "Byte" } else { "Bytes" }
+                    "Byte"
                 }
                 Self::Japanese => "バイト",
-                Self::Hungarian => "byte",
+                Self::Hungarian => "bájt",
                 Self::Korean => "바이트",
                 Self::Chinese => "字节",
                 Self::English => {
@@ -320,7 +320,7 @@ impl FileSize {
         match self {
             Self::Russian => ["кБ", "МБ", "ГБ", "ТБ", "ПБ"][exponent.min(5) - 1],
             Self::French => ["ko", "Mo", "Go", "To", "Po"][exponent.min(5) - 1],
-            Self::Japanese => ["KB", "MB", "GB", "TB", "PB"][exponent.min(5) - 1],
+            Self::Japanese => ["kB", "MB", "GB", "TB", "PB"][exponent.min(5) - 1],
             _ => ["kB", "MB", "GB", "TB", "PB"][exponent.min(5) - 1],
         }
     }
@@ -328,7 +328,12 @@ impl FileSize {
 
 pub(super) fn file_size(count: f64, exponent: usize, locale: FileSize) -> String {
     let number = Decimal::from(count).write_separated(0, 1, "", "", locale.separators());
-    format!("{number} {}", locale.unit(exponent, count))
+    let separator = match (locale, exponent) {
+        (FileSize::French, _) => "\u{a0}",
+        (FileSize::Japanese, 0) => "",
+        _ => " ",
+    };
+    format!("{number}{separator}{}", locale.unit(exponent, count))
 }
 
 pub(super) fn plural(count: i64, unit: &str) -> String {
