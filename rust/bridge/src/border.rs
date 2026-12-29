@@ -3029,11 +3029,6 @@ extern "C" fn loom_ca_scene_asset(id: u64, width: usize, height: usize, input: *
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ca_open() -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, crate::mac_display::open)
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_ca_open_direct() -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::mac_display::open_with_controls(true))
 }
@@ -3610,32 +3605,32 @@ pub extern "C" fn loom_physics_validated(settings: protocol::Settings) -> protoc
 }
 
 fn physics_field<R: Default>(bytes: *const u8, count: usize, work: impl FnOnce(&[u8]) -> Option<R>) -> R {
-    guard(R::default(), || lend(bytes, count, |data| data.and_then(work).unwrap_or_default()))
+    lend(bytes, count, |data| data.and_then(work).unwrap_or_default())
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_report_field(bytes: *const u8, count: usize, cursor: usize) -> protocol::ReportField {
-    physics_field(bytes, count, |b| protocol::report_field(b, cursor).ok())
+    guard(protocol::ReportField::EMPTY, || physics_field(bytes, count, |b| protocol::report_field(b, cursor).ok()))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_shape_info(bytes: *const u8, count: usize, table: protocol::EventRange, id: i32) -> protocol::ShapeInfo {
-    physics_field(bytes, count, |b| protocol::shape_info(b, table, id))
+    guard(protocol::ShapeInfo::NONE, || physics_field(bytes, count, |b| protocol::shape_info(b, table, id)))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_joint_info(bytes: *const u8, count: usize, table: protocol::EventRange, id: i32, kind: u8) -> protocol::JointInfo {
-    physics_field(bytes, count, |b| protocol::joint_info(b, table, id, kind))
+    guard(protocol::JointInfo::EMPTY, || physics_field(bytes, count, |b| protocol::joint_info(b, table, id, kind)))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_interpolate(bytes: *const u8, count: usize, table: protocol::SnapshotTable, id: i32, alpha: f32) -> protocol::FramePose {
-    physics_field(bytes, count, |b| protocol::interpolate(b, table, id, alpha, camera::frame_rotation))
+    guard(protocol::FramePose::IDENTITY, || physics_field(bytes, count, |b| protocol::interpolate(b, table, id, alpha, camera::frame_rotation)))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_angular_mass(bytes: *const u8, count: usize, table: protocol::SnapshotTable, id: i32, x: f32, y: f32, z: f32) -> f32 {
-    physics_field(bytes, count, |b| protocol::angular_mass(b, table, id, [x, y, z]))
+    guard(0., || physics_field(bytes, count, |b| protocol::angular_mass(b, table, id, [x, y, z])))
 }
 
 impl Number for protocol::FrameContact {}
@@ -3684,8 +3679,7 @@ extern "C" fn loom_scene_body(
     id: u64, setup: camera::BodySetup, spec: *const u8, length: usize,
     pieces: *const camera::BodyPiece, count: usize, vertices: *const loom_terrain_particles::Vertex, vertex_count: usize,
 ) -> camera::InstalledBody {
-    let failed = camera::InstalledBody { id: -1, ..Default::default() };
-    guard(failed, || {
+    guard(camera::InstalledBody::NONE, || {
         lend_short(spec, length, |bytes| {
             let bytes = bytes?;
             lend_optional(pieces, count, |parts| {
@@ -3697,7 +3691,7 @@ extern "C" fn loom_scene_body(
                     })?
                 })
             })
-        }).unwrap_or(failed)
+        }).unwrap_or(camera::InstalledBody::NONE)
     })
 }
 
@@ -10245,12 +10239,12 @@ mod callers;
 mod portable_png;
 mod frame_clock;
 mod inline_media;
-mod display_link;
 mod image_cache;
 mod ink;
 mod inspection;
 mod matrix;
 mod prelude;
+#[cfg(test)]
 mod sections;
 use loom_render::text::letters;
 use crate::clock::ParsedCurve;
@@ -13065,7 +13059,7 @@ control_calls! {
     fn loom_paging_neighbor(selected:i64,offset:f64) -> i64 = selected, loom_runtime::controls::paging::neighbor(selected,offset).unwrap_or(selected);
     fn loom_paging_target(selected:i64,offset:f64,width:f64,speed:f64) -> i64 = selected, loom_runtime::controls::paging::target(selected,offset,width,speed);
     fn loom_fling_open(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::fling_open(id);
-    fn loom_fling_track(id:u64,x:f64,y:f64,time:f64) -> () = (), scroll::fling_track(id,x,y,time);
+    fn loom_fling_track(id:u64,x:f64,y:f64,time:f64,handled:bool) -> () = (), scroll::fling_track(id,x,y,time,handled);
     fn loom_fling_lift(id:u64,time:f64,scale:f64) -> bool = false, scroll::fling_lift(id,time,scale);
     fn loom_fling_step(id:u64,time:f64,advance:bool) -> scroll::FlingStep = Default::default(), scroll::fling_step(id,time,advance);
     fn loom_fling_moving(id:u64) -> bool = false, scroll::fling_moving(id);
