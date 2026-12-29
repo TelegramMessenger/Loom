@@ -282,8 +282,10 @@ public final class HostWebPage: LinuxWebPage {
         withdrawOptions()
         HostWebEngine.shared.close(id)
         id = 0
-        pane?.page = nil
-        pane?.removeFromSuperview()
+        if pane?.page === self {
+            pane?.page = nil
+            pane?.removeFromSuperview()
+        }
         if let picture { loom_image_close(picture) }
         picture = nil
         failAnswers()
