@@ -50,6 +50,14 @@ final class HostWebPageTests: XCTestCase {
         }
     }
 
+    private final class ReplyClient: LinuxWebPageClient {
+        var alert: (() -> Void)?
+
+        func receive(_ event: LinuxWebEvent) {
+            if case let .alert(_, reply) = event { alert = reply }
+        }
+    }
+
     func testEndReleasesFocusAndHoldBeforeCleanupAndCrashedEvent() {
         let pane = Pane()
         let client = Client()
@@ -98,6 +106,28 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertEqual(releasedFocus, [page.id])
         XCTAssertEqual(releasedHold, [page.id])
         XCTAssertEqual(client.crashCount, 1)
+    }
+
+    func testAPlatformReplyAfterEndIsIgnored() throws {
+        try startCommandLogger()
+        let client = ReplyClient()
+        let page = HostWebPage([:], pane: nil, client: client)
+        let id = page.id
+        defer { page.close() }
+
+        page.receive("alert", ["question": 7, "text": "owned"])
+        let owned = try XCTUnwrap(client.alert)
+        owned()
+
+        page.receive("alert", ["question": 8, "text": "stale"])
+        let stale = try XCTUnwrap(client.alert)
+        page.end()
+        stale()
+        page.close()
+
+        let received = try waitForCommands(pageID: id, count: 3)
+        let answers = received.filter { $0["do"] as? String == "answer" }
+        XCTAssertEqual(answers.compactMap { $0["question"] as? Int }, [7])
     }
 
     func testEndAfterCloseDoesNotReleaseZeroID() {

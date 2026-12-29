@@ -355,7 +355,10 @@ public final class HostWebPage: LinuxWebPage {
 
     private func reply<Answer>(_ values: [String: Any], _ value: @escaping (Answer) -> Any) -> (Answer) -> Void {
         let question = values["question"] as? Int ?? 0
-        return { [weak self] in self?.send("answer", ["question": question, "value": value($0)]) }
+        return { [weak self] in
+            guard let self, !self.ending, !self.ended, HostWebEngine.shared.owns(self) else { return }
+            self.send("answer", ["question": question, "value": value($0)])
+        }
     }
 
     private func event(_ name: String, _ values: [String: Any]) -> LinuxWebEvent? {
