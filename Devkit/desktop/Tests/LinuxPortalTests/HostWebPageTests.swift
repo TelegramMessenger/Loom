@@ -550,18 +550,29 @@ final class HostWebPageTests: XCTestCase {
         let engine = HostWebEngine.shared
         let savedStart = engine.startHelper
         engine.startHelper = { _ in true }
-        defer { engine.startHelper = savedStart }
+        defer {
+            if engine.isRunning {
+                _ = engine.send("quit")
+                engine.handleEvent(2, 0, "", generation: engine.currentGeneration)
+                Self.drainMainQueue()
+            }
+            engine.startHelper = savedStart
+        }
         let pane = Pane()
-        let oldPage = HostWebPage([:], pane: pane, client: Client(), pasteText: { "old" })
+        let oldClient = Client()
+        let oldPage = HostWebPage([:], pane: pane, client: oldClient, pasteText: { "old" })
         oldPage.receive("paste", ["question": 11])
         let oldGeneration = engine.currentGeneration
         engine.handleEvent(2, 0, "", generation: oldGeneration)
         XCTAssertFalse(engine.isRunning)
 
         XCTAssertTrue(engine.start("reopened-helper"))
-        let newPage = HostWebPage([:], pane: pane, client: Client(), pasteText: { "new" })
+        let newClient = Client()
+        let newPage = HostWebPage([:], pane: pane, client: newClient, pasteText: { "new" })
         newPage.receive("paste", ["question": 12])
         Self.drainMainQueue()
+        XCTAssertEqual(oldClient.crashCount, 1)
+        XCTAssertEqual(newClient.crashCount, 0)
 
         let choose = try XCTUnwrap(pane.activeCallback)
         choose(0)
@@ -571,6 +582,9 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertEqual(answers.first?["value"] as? String, "new")
         oldPage.close()
         newPage.close()
+        XCTAssertTrue(engine.send("quit"))
+        engine.handleEvent(2, 0, "", generation: engine.currentGeneration)
+        XCTAssertFalse(engine.isRunning)
     }
 
     func testAnOldPageCloseDoesNotClearAReopenedPageOwner() throws {
