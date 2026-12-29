@@ -7448,6 +7448,79 @@ control_calls! {
         lend(words, count, |data| crate::bytes(|| glass::geometry::rings(data?, width, height)));
 }
 
+use glass::fields;
+use loom_glass::sdf as glass_sdf;
+
+numbers!(fields::Stage fields::Member fields::Part fields::Bounds);
+
+control_calls! {
+    fn loom_glass_margin_entry(dark:bool,index:usize) -> fields::Margin = Default::default(), fields::margin(dark, index);
+    fn loom_glass_margin(side:f64,dark:bool) -> f64 = 0., glass_sdf::margin(side, dark);
+    fn loom_glass_group_clamp(side:f64,spacing:f64,dark:bool) -> f64 = 0., glass_sdf::group_clamp(side, spacing, dark);
+    fn loom_glass_image_rect(rect:fields::Bounds,dark:bool) -> fields::Bounds = Default::default(),
+        glass_sdf::image_rect(rect.into(), dark).into();
+    fn loom_glass_group_image_rect(rect:fields::Bounds,side:f64,spacing:f64,dark:bool) -> fields::Bounds = Default::default(),
+        glass_sdf::group_image_rect(rect.into(), side, spacing, dark).into();
+    fn loom_glass_field_size(width:f64,height:f64,scale:f64) -> fields::Pixels = Default::default(), fields::pixels(width, height, scale);
+    fn loom_glass_affordable(width:i64,height:i64,segments:i64) -> bool = false, glass_sdf::affordable(width, height, segments);
+    fn loom_glass_half_bits(value:f32) -> u16 = 0, glass_sdf::half_bits(value);
+    fn loom_glass_halves(values:*const f32,count:usize,bytes:*mut u8,length:usize) -> u32 = FAILED, {
+        if count.checked_mul(2) != Some(length) { return REFUSED; }
+        fill(values, count, bytes, length, glass_sdf::halves_into)
+    };
+    fn loom_glass_jumps(width:i64,height:i64,output:*mut i64,length:usize) -> usize = 0, {
+        let jumps = glass_sdf::jumps(width, height);
+        if length < jumps.len() || length > i64::BITS as usize { return 0; }
+        lend_mut(output, length, |out| {
+            let Some(out) = out else { return 0 };
+            out[..jumps.len()].copy_from_slice(&jumps);
+            jumps.len()
+        })
+    };
+    fn loom_glass_crossings(values:*const f32,count:usize,limit:usize) -> isize = -1,
+        lend(values, count, |data| glass_sdf::intersections(data?, limit)).map_or(-1, |n| n as isize);
+    fn loom_glass_fillable(words:*const u64,count:usize,scale:f64) -> bool = false,
+        lend(words, count, |data| fields::path(data?)).is_some_and(|path| glass_sdf::fillable(&path, scale));
+    fn loom_glass_field_exact(words:*const u64,count:usize,width:i64,height:i64) -> bool = false,
+        lend(words, count, |data| fields::path(data?)).is_some_and(|path| fields::exact(&path, width, height));
+    fn loom_glass_field_buildable(words:*const u64,count:usize,width:i64,height:i64,scale:f64) -> bool = false,
+        lend(words, count, |data| fields::path(data?)).is_some_and(|path| fields::exact(&path, width, height) || glass_sdf::fillable(&path, scale));
+    fn loom_glass_segments(words:*const u64,count:usize,tolerance:f64,limit:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+        lend(words, count, |data| data.map_or(REFUSED_ANSWER, |input| fields::segments(input, tolerance, limit)));
+    fn loom_glass_segments_read(id:u64,values:*mut f32,length:usize) -> bool = false, {
+        let Some(v) = find::<fields::Segments>(id).filter(|v| v.0.len() == length) else { return false };
+        lend_mut(values, length, |out| out.map(|o| o.copy_from_slice(&v.0)).is_some())
+    };
+    fn loom_glass_field_schedule(words:*const u64,count:usize,width:i64,height:i64,stages:*mut fields::Stage,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if length > i64::BITS as usize + 10 { return REFUSED_ANSWER; }
+        let mut plan = None;
+        let status = fill(words, count, stages, length, |words, out| {
+            plan = fields::schedule(words, width, height, out);
+            plan.is_some()
+        });
+        if status == FAILED { FAILED_ANSWER } else { plan.unwrap_or(REFUSED_ANSWER) }
+    };
+    fn loom_glass_field_blur(blur:f64,scale:f64) -> fields::Blur = Default::default(), fields::blur(blur, scale);
+    fn loom_glass_field_layout(boxes:*const fields::Bounds,count:usize,spacing:f64,dark:bool,rects:*mut fields::Bounds,length:usize) -> fields::Layout = Default::default(), {
+        if length != count { return Default::default(); }
+        let mut layout = None;
+        fill(boxes, count, rects, length, |boxes, dst| {
+            layout = fields::layout(boxes, spacing, dark, dst);
+            layout.is_some()
+        });
+        layout.unwrap_or_default()
+    };
+    fn loom_glass_field_union(members:*const fields::Member,count:usize,rect:fields::Bounds,smoothness:f64,clamp:f64,scale:f64,parts:*mut fields::Part,length:usize) -> fields::Union = Default::default(), {
+        if length != count { return Default::default(); }
+        let mut plan = None;
+        fill(members, count, parts, length, |members, dst| {
+            plan = fields::union(members, rect, smoothness, clamp, scale, dst);
+            plan.is_some()
+        });
+        plan.unwrap_or_default()
+    };
+}
+
 use loom_runtime::span_storage::{SpanFields, span_plan};
 
 numbers!(SpanFields);
@@ -7641,6 +7714,22 @@ control_calls! {
     fn loom_glass_segment_slot(kind:u8, first:bool, prior:GlassRect, last:bool, frame:GlassRect, width:f64) -> GlassRect = GlassRect::default(),
         segment_size(kind).slot_frame((!first).then_some(prior), (!last).then_some(frame), width);
     fn loom_glass_segment_text(kind:u8, r:GlassRect, width:f64) -> GlassRect = r, segment_size(kind).label_text_box(r, width);
+}
+
+use crate::color_picker;
+
+control_calls! {
+    fn loom_picker_new() -> color_picker::Selection = color_picker::Selection::new(), color_picker::Selection::new();
+    fn loom_picker_show(state:color_picker::Selection,rgb:u32) -> color_picker::Selection = state, state.show(rgb);
+    fn loom_picker_press(state:color_picker::Selection,x:f64,y:f64,width:f64,height:f64,has_pointer:bool,pointer:ControlRect) -> color_picker::Selection = state, state.press(x,y,width,height,has_pointer.then_some(pointer));
+    fn loom_picker_drag(state:color_picker::Selection,x:f64,y:f64,width:f64,height:f64) -> color_picker::Selection = state, state.drag(x,y,width,height);
+    fn loom_picker_end(state:color_picker::Selection,cancel:bool) -> color_picker::Selection = state, state.end(cancel);
+    fn loom_picker_layout(width:f64,height:f64) -> color_picker::Layout = color_picker::Layout::default(), color_picker::Layout::new(width,height);
+    fn loom_picker_knob(layout:color_picker::Layout,color:color_picker::Color) -> ControlRect = ControlRect::default(), layout.geometry().knob(color.into()).into();
+    fn loom_picker_pointer(layout:color_picker::Layout,brightness:f64) -> ControlRect = ControlRect::default(), layout.geometry().pointer(brightness).into();
+    fn loom_picker_triangles(frame:ControlRect) -> color_picker::Triangles = color_picker::Triangles::default(), color_picker::triangles(frame);
+    fn loom_picker_on_bar(layout:color_picker::Layout,x:f64,y:f64,pointer:ControlRect) -> bool = false, layout.on_bar(x,y,pointer);
+    fn loom_picker_pick(layout:color_picker::Layout,bar:bool,x:f64,y:f64,color:color_picker::Color) -> color_picker::Color = color, layout.pick(bar,x,y,color);
 }
 
 use crate::scroll::{ControlRect, JumpPlan};
@@ -9096,4 +9185,28 @@ extern "C" fn loom_menu_reveal_valid(values:*const f64,count:usize,band:f64)->bo
 #[unsafe(no_mangle)]
 extern "C" fn loom_menu_typed(text:*const u8,count:usize)->menu::Span {
     guard(menu::Span::default(), || if count > 1_048_576 { menu::Span::default() } else { shown_string(text, count, |s| Some(menu::typed_span(s))).unwrap_or_default() })
+}
+
+use crate::time_picker::{self, ClockFields, PickerEdit};
+use loom_runtime::controls::pickers;
+
+control_calls! {
+    fn loom_time_limit(field:isize) -> isize = 0, pickers::TimeValue::limit(field as usize) as isize;
+    fn loom_time_key(code:u16,shift:bool,busy:bool,enabled:bool) -> i8 = -4, time_picker::key(pickers::time_key(code,shift,busy,enabled));
+    fn loom_time_key_name(name:*const u8,count:usize,shift:bool,busy:bool,enabled:bool) -> i8 = -4,
+        shown_string(name,count,|s| Some(time_picker::key(pickers::time_key_name(s,shift,busy,enabled)))).unwrap_or(-4);
+    fn loom_time_begin(state:PickerEdit,field:isize,enabled:bool) -> PickerEdit = state.rejected(),
+        state.begin(field, enabled);
+    fn loom_time_end(state:PickerEdit) -> PickerEdit = state.rejected(), state.update(|p| { p.end(); true });
+    fn loom_time_select(state:PickerEdit,field:isize) -> PickerEdit = state.rejected(), state.update(|p| p.select(field as usize));
+    fn loom_time_show(state:PickerEdit,time:ClockFields) -> PickerEdit = state.rejected(), state.update(|p| p.show(time.into()));
+    fn loom_time_apply(state:PickerEdit,time:ClockFields) -> PickerEdit = state.rejected(), state.update(|p| { p.apply(time.into()); true });
+    fn loom_time_neighbor(state:PickerEdit,right:bool) -> isize = 0, state.picker().neighbor(right) as isize;
+    fn loom_time_tabs_out(state:PickerEdit,forward:bool) -> bool = false, state.picker().tabs_out(forward);
+    fn loom_time_digit(state:PickerEdit,digit:u8,busy:bool,enabled:bool,commit:bool) -> PickerEdit = state.rejected(),
+        state.edit(|p| if commit { p.type_digit(digit,busy,enabled).map(|t| (t,false)) } else { p.digit(digit,busy,enabled) });
+    fn loom_time_adjust(state:PickerEdit,field:isize,up:bool,busy:bool,enabled:bool,commit:bool) -> PickerEdit = state.rejected(),
+        state.edit(|p| if commit { p.step(field as usize,up,busy,enabled) } else { p.adjust(field as usize,up,busy,enabled) }.map(|t| (t,false)));
+    fn loom_time_enter(state:PickerEdit,field:isize,value:f64,busy:bool,enabled:bool,commit:bool) -> PickerEdit = state.rejected(),
+        state.edit(|p| if commit { p.set_field(field as usize,value,busy,enabled) } else { p.enter(field as usize,value,busy,enabled) }.map(|t| (t,false)));
 }

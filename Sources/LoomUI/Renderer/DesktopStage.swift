@@ -290,6 +290,9 @@ extension Screen: LoomViewSurface {
 
     public func tokenRect(_ element: Element, token id: Int64) -> CGRect? {
         guard element.kind == .tokenField else { return nil }
+        #if os(Linux) || os(Windows)
+        if drawsRustPage { return hostedPage?.tokenRect(element, token: id) }
+        #endif
         let list = type.tokens(element), origin = list.origin(element)
         return list.tokens.first { Int64($0.id) == id && !list.removed.contains($0.part) }?.frame.offsetBy(dx: origin.x, dy: origin.y)
     }
@@ -313,7 +316,7 @@ extension Screen: LoomViewSurface {
             background.map { canvas.fill(bounds, $0) }
             let look = painter.look(element)
             guard !look.hidden else { return }
-            if let redacted {
+            if let redacted = redacted ?? (element === runtime.root && drawsRustPage ? hostedPage?.handle : nil) {
                 shown = loom_host_page_public_picture(redacted, Float(size.width), Float(size.height), Float(scale), -Float(frame.minX), -Float(frame.minY))
                 return
             }
@@ -1513,10 +1516,11 @@ public final class DesktopStage: LoomWindowSystem {
                 painted[id] = picture
                 pictureFrame = CGRect(origin: .zero, size: item.whole.size)
             }
-            if let dust = item.dust {
-                screen.wordLayers[id] = dust
-                let size = CGRect(origin: .zero, size: item.frame.size)
-                screen.painter.dusts[id] = LayerPart(shape: size, pictureFrame: size, dust: dust.painted(in: size))
+            let blink = item.host?.blink
+            if item.dust != nil || blink != nil {
+                screen.wordLayers[id] = item.dust
+                let size = CGRect(origin: .zero, size: blink == nil ? item.frame.size : item.ownSize)
+                screen.painter.dusts[id] = LayerPart(fill: blink == nil ? nil : Ink(item.fill), shape: size, pictureFrame: size, dust: item.dust?.painted(in: size), blink: blink)
                 raises = true
             } else if item.raises != nil || item.lifts {
                 if let view = item.document, view.paintsDocument, let surface = view.surface as? Screen {
@@ -1526,12 +1530,7 @@ public final class DesktopStage: LoomWindowSystem {
             } else if let view = item.document {
                 hosts = show(view, as: id) != nil
             }
-            if let blink = item.host?.blink {
-                let size = CGRect(origin: .zero, size: item.ownSize)
-                screen.painter.dusts[id] = LayerPart(fill: Ink(item.fill), shape: size, pictureFrame: size, blink: blink)
-                raises = true
-            }
-            let ink = item.host?.blink == nil ? Ink(item.fill) ?? .clear : .clear
+            let ink = blink == nil ? Ink(item.fill) ?? .clear : .clear
             let rounded = item.shape
             let own = item.ownSize
             var fields: [String: Value] = [

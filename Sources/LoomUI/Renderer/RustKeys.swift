@@ -75,7 +75,7 @@ extension Screen {
             wantedFocus = nil
             if let id = wanted.id { findRustField(.string(id), wanted.selectAll ? 1 : 0) } else if !holdsKeyboard, meta("typeFocus")?.asString.map({ findRustField(.string($0), 0) }) != true { findRustField(.string(""), 0) }
         }
-        guard !wantedShakes.isEmpty, let page = hostedPage?.handle else { return }
+        guard !wantedShakes.isEmpty, let page = hostedPage else { return }
         let wanted = wantedShakes
         wantedShakes = []
         wakeHostedPage()
@@ -101,9 +101,8 @@ extension Screen {
         redraw()
     }
 
-    private func shakeInRust(_ id: String, whole: Bool, _ page: UInt64) {
-        let packet = LoomRustPacket(.list([.list([.int(1), .string(id), .bool(whole), .double(clock.now)])])).bytes
-        if loom_page_point_out(page, packet, packet.count).state == LOOM_BRIDGE_DONE { _ = hostedPage?.readMotion() }
+    private func shakeInRust(_ id: String, whole: Bool, _ page: RustHostedPage) {
+        _ = page.pointOut([.list([.int(1), .string(id), .bool(whole)])])
     }
 
     var rustCodeInput: (element: Element, field: RenderedField)? { Self.typesCode ? rustFieldElement.map { ($0, Self.rustField.shown) } : nil }
@@ -165,10 +164,11 @@ extension Screen {
         RenderWindows.current.publish(RenderedField(session: 0))
     }
 
-    func rustKey(_ name: String, modifiers: UInt32, window: (() -> Bool)?) {
+    func rustKey(_ name: String, modifiers: UInt32, window: (() -> Bool)?, reserved: Bool = false) {
         let composing = Self.rustTypist === self && Self.composesInRust
         let held = Self.rustTypist === self && top.keepsKey(name, modifiers: modifiers, session: Self.rustField.shown.session, marked: composing)
-        if !held, !takesFocusedKey(name), documentTakes(name, typedInto: rustFieldElement, modifiers: modifiers, window: window) == true { return }
+        guard let takes = reserved || focused == nil ? reserved : hostedPage?.focusTakes(name) else { return }
+        if !held, !takes, documentTakes(name, typedInto: rustFieldElement, modifiers: modifiers, window: window) == true { return }
         let flags = [(1, 17), (2, 18), (4, 19), (16, 20)].reduce(UInt32(0)) { modifiers & $1.0 != 0 ? $0 | 1 << $1.1 : $0 }
         if name == "tab" {
             if Self.rustTypist === self, Self.typesCode, sendRust([[.int(11), .string(name), .null, .int(Int(flags))]]) { return }
@@ -187,7 +187,7 @@ extension Screen {
             sendRust([[.int(11), .string(name), name.count == 1 ? .string(name) : .null, .int(Int(flags) | (hostBusy ? 1 << 31 : 0))]])
             return offerRustSelection(unless: before)
         }
-        if !takesFocusedKey(name) { return page(name, back: modifiers & 1 != 0, repeats: modifiers & 32 != 0) }
+        if !takes { return page(name, back: modifiers & 1 != 0, repeats: modifiers & 32 != 0) }
         if let frame = focusRing?.frame { menuPoint = CGPoint(x: frame.midX, y: frame.midY) }
         sendRust([[.int(4), .string(name), .bool(modifiers & 32 != 0)]], modifiers: flags)
     }

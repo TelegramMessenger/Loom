@@ -543,9 +543,9 @@ final class RowReplayTests: ScreenTestCase {
             if step == 9 { screen.move(CGPoint(x: 80, y: 90), held: false) }
             return true
         })
-        let rows = screen.painter.rows.values
+        let rows = screen.painter.rows.values; var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")]))
         if reuses, part.contains("still") { XCTAssertEqual(Set(rows.flatMap(\.pictures).map(\.tint)).subtracting([0]).count, 2, "each color of the mask is kept") }
-        return (picture, screen.painter.replayed, rows.filter { $0.setting != nil && $0.record.end > $0.record.start }.count, rows.filter { $0.rests > 0 }.count)
+        return (picture, try XCTUnwrap(counts.count()), rows.filter { $0.setting != nil && $0.record.end > $0.record.start }.count, try XCTUnwrap(counts.count()))
     }
 
     private let raised = #"Rect().fill("red").frame(width: 50, height: 20).zIndex(1) Rect().fill("accent").frame(width: 30, height: 30)"#
@@ -885,7 +885,7 @@ final class RowReplayTests: ScreenTestCase {
             screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: dy, precise: true)
             return step < 16
         })
-        return (picture, screen.painter.replayed)
+        var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")])); return (picture, try XCTUnwrap(counts.count()))
     }
 
     private func slide(_ places: [CGPoint], width: Double = 200, scale: Double, reuses: Bool) throws -> (picture: Data, replays: [Int]) {
@@ -1003,8 +1003,7 @@ final class RowReplayTests: ScreenTestCase {
         """)
         let size = CGSize(width: 16, height: 32)
         func icon(reusing: Bool, replacing: Bool) throws -> Data {
-            let screen = try Screen(document: document, title: "", size: size, state: [:])
-            screen.runtime.trust = .app
+            let screen = try Screen(document: document, title: "", size: size, state: [:], trust: .app)
             screen.painter.reusesRows = reusing
             let id = loom_image_create()
             defer { loom_image_close(id) }
@@ -1047,7 +1046,7 @@ final class RowReplayTests: ScreenTestCase {
             let picture = try film(screen, size, 2, steps: steps) { step in
                 if step % 3 == 0 { screen.change(0) { $0.set("rows", rows(max(first, 2 + step / 3))) } }
             }
-            return (picture, screen.painter.replayed)
+            var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")])); return (picture, try XCTUnwrap(counts.count()))
         }
         var pictures: Set<Data> = []
         for steps in stride(from: 4, through: 32, by: 4) {

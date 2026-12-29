@@ -34,6 +34,16 @@ fn ask(page: u64, args: &[Vec<u8>]) -> Option<Vec<u8>> {
     read(step(page, Some(&[b"LPS1LPI1".to_vec(), list(args)].concat()), Output::Advance))
 }
 
+pub(super) fn hold(page: u64, scroll: loom_runtime::session::Input<'_>, position: Option<(usize, f64, bool)>) {
+    use loom_runtime::session::Input;
+    let owner = match scroll { Input::Int(at) => int(at as usize), Input::Null => vec![0], _ => panic!() };
+    let mut args = vec![text("holdRow"), owner];
+    if let Some((key, offset, once)) = position {
+        args.extend([int(key), num(offset), vec![if once { 2 } else { 1 }]]);
+    }
+    assert_eq!(ask(page, &args), Some(vec![1]));
+}
+
 fn read(answer: crate::LoomBridgeAnswer) -> Option<Vec<u8>> {
     let bytes = (answer.state == crate::DONE).then(|| crate::find::<Vec<u8>>(answer.id).unwrap().to_vec());
     crate::free(answer.id);
@@ -1272,6 +1282,12 @@ fn page_pointer_color_picker_tracks_the_part_and_reports_changes() {
         page.send(1, [x, 52.], &release);
         assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), text(expected));
     }
+    ask(page.0, &[text("render"), list(&[100, 80, 2, 1, 1, 0, 0, 0].map(int)), list(&[])]).unwrap();
+    crate::with_page_snapshot(page.0, |s| {
+        assert_eq!(s.display.drawing().unwrap().next_wake(), None);
+        assert_eq!(s.session.next_deadline(), None);
+        assert!(!s.moves_on);
+    }).unwrap();
     page.exercise();
 }
 
@@ -2805,7 +2821,7 @@ fn jump_in_list(down: bool, distance: usize, batch: bool) {
     }
     let (old, _, _) = draw(start);
     if !down {
-        super::queries::query(page, &[Input::Text("holdRow"), Input::Int(scroll as i64), Input::Int(if batch { 1015 } else { 15 }), Input::Double(300.), Input::Bool(true)]).unwrap();
+        hold(page, Input::Int(scroll as i64), Some((if batch { 1015 } else { 15 }, 300., true)));
     }
     let (new, writes, tracks) = draw(if down { end } else { start });
     let travel = distance as i64 * if down { 1 } else { -1 };

@@ -399,6 +399,12 @@ pub fn loom_host_page_dust_count(handle: u64) -> i32 {
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
+pub fn loom_host_page_blink(name: char_p::Ref<'_>, color: u32, first: f64, interval: f64) {
+    RUST_PAGE.with_borrow_mut(|pages| pages.blink(name.to_str(), color, first, interval));
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
 pub fn loom_host_page_dust(name: char_p::Ref<'_>, width: f64, height: f64, color: u32, time: f64,
                            x: f64, y: f64, w: f64, h: f64, births: f64, stream: u64, from: f64, until: f64) -> bool {
     let word = loom_render::word_dust::HostedWord { rect: [x, y, w, h], births, stream, from, until };
@@ -503,6 +509,12 @@ pub fn loom_host_painted_image(index: u32) -> LoomPaintedImage {
 }
 
 #[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_guarded() -> bool {
+    RUST_PAGE.with_borrow(|pages| pages.is_guarded())
+}
+
+#[cfg(feature = "desktop")]
 fn note_rust_page_shield(guarded: bool) {
     #[cfg(feature = "capture")]
     IMAGE_WATCH.with_borrow_mut(|watch| {
@@ -590,6 +602,24 @@ pub(super) fn plays_scenes() -> bool {
 pub fn loom_host_scene_parts(plays: bool) {
     #[cfg(feature = "capture")]
     SCENE_PARTS.set(plays);
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_blink_count() -> usize {
+    #[cfg(feature = "capture")]
+    { stage::blink_count() }
+    #[cfg(not(feature = "capture"))]
+    { 0 }
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_blink_tick(index: usize, elapsed: f64) -> f64 {
+    #[cfg(feature = "capture")]
+    { stage::blink_tick(index, elapsed).unwrap_or(-1.) }
+    #[cfg(not(feature = "capture"))]
+    { -1. }
 }
 
 #[cfg(feature = "desktop")]

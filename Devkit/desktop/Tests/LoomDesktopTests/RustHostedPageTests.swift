@@ -247,7 +247,10 @@ final class RustHostedPageTests: XCTestCase {
         XCTAssertEqual(screen.editorSession, session)
         screen.edit(0, session: session, range: nil, text: "文", selected: nil)
         screen.key("tab", modifiers: 0)
-        XCTAssertNotEqual(try XCTUnwrap(screen.editorSession), session)
+        let second = try XCTUnwrap(screen.editorSession)
+        XCTAssertNotEqual(second, session)
+        screen.key("tab", modifiers: 1)
+        XCTAssertNotEqual(try XCTUnwrap(screen.editorSession), second)
         screen.edit(0, session: session, range: nil, text: "late", selected: nil)
         XCTAssertEqual(screen.runtime.value(of: "draft"), .string("a文b")); XCTAssertTrue(screen.drawsRustPage)
     }
@@ -454,6 +457,16 @@ final class RustHostedPageTests: XCTestCase {
                 XCTAssertLessThanOrEqual(zip(a.rgba, b.rgba).map { abs(Int($0) - Int($1)) }.max() ?? 255, 1, "\(steps)", line: line)
             } else if !jumps { XCTAssertTrue(try rust.picture == swift.picture || movesBar && beside(rust.picture) == beside(swift.picture), "\(rows) \(steps)", line: line) }
         }
+    }
+
+    func testRowPartsAreScopedToTheListDuringPlacement() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../Tests/Fixtures/row-owners.loom")
+        let view = LoomView(document: try LoomCompiler.compile(String(contentsOf: source, encoding: .utf8)), frame: CGRect(x: 0, y: 0, width: 200, height: 90), trust: .app)
+        view.set("rows", .list((0..<60).map(Value.int)))
+        view.updateNow()
+        XCTAssertTrue(view.showsRustRows)
+        XCTAssertEqual(view.rowPart(key: .int(1), id: "part", within: "right")?.frame.minX, 138)
+        XCTAssertNil(view.rowPart(key: .int(1), id: "part"))
     }
 
     func testRowsStayBelowTheBarOfAWindowAndItsModalAsInSwift() throws {
