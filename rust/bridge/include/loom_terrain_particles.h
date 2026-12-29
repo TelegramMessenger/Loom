@@ -125,6 +125,39 @@ typedef struct {
     LoomRigQuaternion columns[4];
 } LoomRigMatrix;
 
+typedef struct { float x, z, cell; } LoomParticleSquare;
+
+LoomParticleSquare loom_particle_square(float x, float z, float cell);
+float loom_particle_cell(LoomParticleSquare grid, float x, float z, float extent, double time, LoomRigVector last, double previous);
+float loom_particle_elevation(LoomParticleSquare grid, const float *samples, size_t count, float x, float z);
+uint32_t loom_particle_project(LoomParticleSquare square, LoomTerrainGrid grid, const float *heights, size_t count, LoomRigMatrix world,
+                               const float *obstacles, size_t obstacleCount, float *output, size_t length);
+
+
+typedef struct {
+    LoomBridgeAnswer codes, additions;
+    size_t dropped;
+} LoomGlyphList;
+
+typedef struct {
+    LoomGlyphList glyphs;
+    LoomBridgeAnswer splashes;
+    size_t count, splashCount;
+    LoomRigVector at, area, velocityLow, velocityHigh, gravity;
+    float wind, drag, wander, life[2], cycle[2], size[2], stretch, spin[2], bounce, splashSize, splashLife, rings, farFade;
+    LoomRigVector colorStart, colorEnd;
+    uint32_t seed;
+    bool followCamera, collide, lit;
+} LoomParticleSettings;
+
+LoomGlyphList loom_glyph_codes(const uint8_t *text, size_t length, const uint32_t *assigned, size_t count, bool extended, size_t limit);
+LoomParticleSettings loom_particle_settings(const uint8_t *request, size_t length, const uint32_t *assigned, size_t count, bool extended);
+size_t loom_particle_budget(uint8_t trust);
+typedef struct { uint32_t words[4]; } LoomPackedGlyphs;
+LoomPackedGlyphs loom_particle_codes(const uint8_t *input, size_t length);
+LoomBridgeAnswer loom_particle_letters(LoomPackedGlyphs glyphs, size_t count);
+
+
 typedef struct {
     size_t count;
     uint32_t active;
@@ -174,6 +207,30 @@ LoomConfettiBatch loom_confetti_clear(uint64_t id);
 LoomConfettiParticle loom_confetti_particle(uint64_t id, size_t index);
 uint32_t loom_confetti_instances(uint64_t id, LoomConfettiInstance *_Nonnull output, size_t count);
 uint32_t loom_confetti_samples(uint64_t id, LoomConfettiSample *_Nonnull output, size_t count);
+
+typedef struct {
+    float x, y, z, height;
+    uint32_t color, glyph;
+} LoomGrassCard;
+
+typedef struct {
+    LoomBridgeAnswer blades;
+    LoomRigVector lo, hi;
+    float sway, radius;
+    uint32_t weight;
+} LoomGrassField;
+
+typedef struct {
+    size_t count;
+    double end;
+} LoomDustState;
+
+size_t loom_grass_budget(uint8_t trust);
+LoomGrassField loom_grass_field(const uint8_t *input, size_t length, const uint8_t *glyphs, size_t count, size_t budget);
+uint32_t loom_grass_blades(uint64_t id, LoomGrassCard *output, size_t count);
+LoomBridgeAnswer loom_dust_open(void);
+LoomDustState loom_dust_spawn(uint64_t id, LoomRigVector point, uint32_t color, double time);
+size_t loom_dust_cards(uint64_t id, double time, LoomGrassCard *output, size_t count);
 
 LoomBridgeAnswer loom_emitter_open(void);
 LoomEmitterInfo loom_emitter_update(uint64_t id, const uint8_t *_Nonnull input, size_t length);

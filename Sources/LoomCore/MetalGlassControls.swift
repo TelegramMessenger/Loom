@@ -11,71 +11,9 @@ public struct MetalGlassSpring: Hashable, Sendable {
     public static let drop = MetalGlassSpring(response: 0.2378, dampingFraction: 1.049)
     public static let move = MetalGlassSpring(response: 0.3397, dampingFraction: 1.030)
     public static let flexPress = MetalGlassSpring(response: 0.235, dampingFraction: 0.644)
-    public static let glowRelease = MetalGlassSpring(response: 0.50, dampingFraction: 0.98)
 
     public static func flex(width w: Double) -> MetalGlassSpring {
         MetalGlassSpring(response: 0.2436, dampingFraction: w <= 100 ? 0.6458 : min(0.6155, 0.5432 + 0.00295 * (w - 135.5)))
-    }
-
-    public func settleTime(d0: Double, v0: Double, eps: Double) -> Double {
-        settleTime(eps: eps, from: Self.lastStep(eps: eps, fade: fade(d0: d0, v0: v0))) { evaluate(d0: d0, v0: v0, tau: $0).d.magnitude }
-    }
-
-    public func settleTime(eps: Double, _ remaining: (Double) -> Double) -> Double {
-        settleTime(eps: eps, from: Self.stepLimit, remaining)
-    }
-
-    private static let stepLimit = 10000
-    private static let step = 0.0005
-
-    private func settleTime(eps: Double, from limit: Int, _ remaining: (Double) -> Double) -> Double {
-        var last = limit
-        while last >= 0, !(remaining(Double(last) * Self.step) >= eps) { last -= 1 }
-        return Double(last + 1) * Self.step
-    }
-
-    private static func lastStep(eps: Double, fade: (size: Double, rate: Double)) -> Int {
-        let time = log(fade.size * 1.001 / eps) / fade.rate
-        guard eps > 0, fade.rate > 0, time < Double(stepLimit) * step else { return stepLimit }
-        return min(stepLimit, Int(max(0, time) / step) + 2)
-    }
-
-    private func fade(d0: Double, v0: Double) -> (size: Double, rate: Double) {
-        let w0 = omega0, z = dampingFraction
-        if z < 1 - 1e-9 { return (abs(d0) + abs((v0 + z * w0 * d0) / (w0 * (1 - z * z).squareRoot())), z * w0) }
-        if abs(z - 1) <= 1e-9 { return (abs(d0) + abs(v0 + w0 * d0) / w0, w0 / 2) }
-        let s = (z * z - 1).squareRoot()
-        let r1 = -w0 * (z - s), r2 = -w0 * (z + s)
-        let c2 = (v0 - r1 * d0) / (r2 - r1)
-        return (abs(d0 - c2) + abs(c2), -r1)
-    }
-
-    public var omega0: Double { 2 * .pi / response }
-    public var stiffness: Double { omega0 * omega0 }
-    public var damping: Double { 2 * dampingFraction * omega0 }
-
-    public func evaluate(d0: Double, v0: Double, tau: Double) -> (d: Double, v: Double) {
-        let t = max(0, tau)
-        let w0 = omega0, z = dampingFraction
-        if z < 1 - 1e-9 {
-            let wd = w0 * (1 - z * z).squareRoot()
-            let b = (v0 + z * w0 * d0) / wd
-            let e = exp(-z * w0 * t), c = cos(wd * t), s = sin(wd * t)
-            let d = e * (d0 * c + b * s)
-            let v = e * ((-z * w0) * (d0 * c + b * s) + (-d0 * wd * s + b * wd * c))
-            return (d, v)
-        }
-        if abs(z - 1) <= 1e-9 {
-            let e = exp(-w0 * t)
-            let b = v0 + w0 * d0
-            return (e * (d0 + b * t), e * (b - w0 * (d0 + b * t)))
-        }
-        let s = (z * z - 1).squareRoot()
-        let r1 = -w0 * (z - s), r2 = -w0 * (z + s)
-        let c2 = (v0 - r1 * d0) / (r2 - r1)
-        let c1 = d0 - c2
-        let e1 = exp(r1 * t), e2 = exp(r2 * t)
-        return (c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
     }
 }
 
@@ -153,8 +91,6 @@ public struct MetalGlassSpringValue: Hashable, Sendable {
 
     public mutating func end(after age: Double) { endAge = age }
 
-    func settleTime(eps: Double) -> Double { spring.settleTime(d0: startValue - target, v0: startVelocity, eps: eps) }
-
     public func displacement(tau: Double) -> Double { loom_glass_spring_displacement(input, tau) }
 
     public mutating func set(_ x: Double, velocity v: Double = 0, at t: Double) {
@@ -177,11 +113,6 @@ public struct MetalGlassPress: Sendable {
     public var frameGrid: MetalGlassSegmentedLens.FrameGrid?
     public static let clockStep = 1.0 / 300
     public var settleEpsilon: (d: Double, v: Double) = (0.0095, 0.08)
-    public static let glowRise = MetalGlassSpring(response: 0.088, dampingFraction: 1.13)
-    public static let glowRelease = MetalGlassSpring(response: 0.4894, dampingFraction: 1.0214)
-    public static let glowReleaseGrowth = 3.0
-    public static let glowFollow = MetalGlassSpring(response: 0.16, dampingFraction: 1.0)
-    public static let presentationLeakAge = 0.1925
 
     private var motion = loom_glass_press_initial()
     public var scale: MetalGlassSpringValue { MetalGlassSpringValue(motion.scale) }
@@ -275,11 +206,6 @@ public struct MetalGlassPress: Sendable {
         return CGSize(width: size.width, height: size.height)
     }
 
-    public static func littleGlowShadow(side: Double) -> (sigma: Double, amplitude: Double) {
-        let shadow = loom_glass_press_shadow(side)
-        return (shadow.x, shadow.y)
-    }
-
     public static let bigGlowMatrix: [Double] = [1.1575, -0.1431, -0.0144, 0, 0.05, -0.0425, 1.057, -0.0145, 0, 0.05,
                                                  -0.0426, -0.143, 1.1856, 0, 0.05, 0, 0, 0, 1, 0]
 
@@ -368,11 +294,8 @@ public enum MetalGlassSegmentSize: String, CaseIterable, Sendable {
     private var metrics: LoomSegmentMetrics { Self.metricsByKind[Int(kind) - 1] }
     public var height: Double { metrics.height }
     public var pillInset: Double { metrics.inset }
-    public var labelPadding: Double { metrics.padding }
     public var pillGap: Double { metrics.gap }
     public var pillHeight: Double { metrics.pillHeight }
-    public var liftOutsetX: Double { metrics.liftX }
-    public var liftOutsetY: Double { metrics.liftY }
     public var displacementHeight: Double { metrics.displacement }
 }
 
@@ -475,52 +398,9 @@ public final class MetalGlassSegmentedLens {
             self.period = period
         }
 
-        public init?(targets: [Double]) {
-            let ts = targets.sorted()
-            guard ts.count >= 2 else { return nil }
-            var ds = zip(ts.dropFirst(), ts).map { $0 - $1 }.filter { $0 > 1e-4 }.sorted()
-            guard !ds.isEmpty else { return nil }
-            let med = ds[ds.count / 2]
-            ds = ds.filter { abs($0 - med) < 0.25 * med }
-            var p = ds.reduce(0, +) / Double(max(ds.count, 1))
-            let k = ts.map { (($0 - ts[0]) / p).rounded() }
-            let n = Double(ts.count), sk = k.reduce(0, +), st = ts.reduce(0, +)
-            let skk = k.reduce(0) { $0 + $1 * $1 }, skt = zip(k, ts).reduce(0) { $0 + $1.0 * $1.1 }
-            let den = n * skk - sk * sk
-            if den > 0 { p = (n * skt - sk * st) / den }
-            origin = (st - p * sk) / n
-            period = p
-            known = ts
-        }
-
         public var linkTimes: [Double] = []
 
-        func knownIndex(_ x: Double) -> Int? {
-            let tol = min(5e-4, period / 4)
-            let lo = known.prefixEnd { $0 < x - tol }
-            return lo < known.count && abs(known[lo] - x) < tol ? lo : nil
-        }
-
-        public func linkSteps(from a: Double, to b: Double, rate: Double) -> Int? {
-            guard linkTimes.count == known.count, let ia = knownIndex(a), let ib = knownIndex(b) else { return nil }
-            return Int(((linkTimes[ib] - linkTimes[ia]) * rate).rounded(.down))
-        }
-
         public private(set) var live = false
-
-        public func frame(after t: Double) -> Double {
-            let lo = known.prefixEnd { $0 <= t + 1e-6 }
-            if lo < known.count, lo > 0 || known[lo] - t < 1.5 * period { return known[lo] }
-            if live { return .infinity }
-            if let last = known.last, lo == known.count, abs(last - t) < 1e-6 { return t + period }
-            return origin + (((t + 1e-6 - origin) / period).rounded(.down) + 1) * period
-        }
-
-        public func frame(before t: Double) -> Double {
-            let lo = known.prefixEnd { $0 <= t }
-            if lo > 0, lo < known.count || t - known[lo - 1] < period { return known[lo - 1] }
-            return origin + ((t - origin) / period).rounded(.down) * period
-        }
 
         public mutating func noteFrame(target: Double, timestamp: Double, period p: Double? = nil, limit: Int = 512) {
             if linkTimes.count != known.count {
@@ -556,22 +436,9 @@ public final class MetalGlassSegmentedLens {
             return t0 + startOffset
         }
 
-        public func deliveredTarget(after t: Double, frames n: Int) -> Double {
-            let u0 = origin + (((t - callbackWindow - origin) / period).rounded(.up) + 1) * period
-            let lo = known.prefixEnd { $0 < u0 - period / 4 }
-            guard lo < known.count, known[lo] - u0 < period / 2 else { return target(after: t, frames: n) }
-            if lo + n < known.count { return known[lo + n] + startOffset }
-            return known[known.count - 1] + Double(lo + n - known.count + 1) * period + startOffset
-        }
-
         public func delivered(_ target: Double) -> Bool {
             guard live, let last = known.last else { return false }
             return target <= last + 1e-6
-        }
-
-        public func lastTarget(notAfter t: Double) -> Double? {
-            let lo = known.prefixEnd { $0 <= t }
-            return lo > 0 ? known[lo - 1] : nil
         }
     }
 
@@ -607,7 +474,6 @@ public final class MetalGlassSegmentedLens {
     }
     var pressTxTime: Double { model.use(loom_glass_lens_status).press_time }
     public var onSelectionChange: ((Int) -> Void)?
-    public var platterPresentationLead: Double { frameGrid?.period ?? 1.0 / 160 }
 
     public var frameGrid: FrameGrid? {
         didSet {

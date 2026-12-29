@@ -8,6 +8,8 @@ pub(crate) mod document;
 pub(crate) mod style;
 pub(crate) mod expression;
 pub(crate) mod spans;
+mod effects;
+pub use effects::effect_seen;
 mod frame;
 pub(crate) mod fonts;
 pub(crate) mod keyframes;
@@ -20,7 +22,7 @@ pub(crate) mod host;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
-mod library;
+pub(crate) mod library;
 mod list_moves;
 mod measurements;
 mod media_slots;
@@ -53,9 +55,16 @@ use loom_motion::{Curve, CurveKind};
 use loom_runtime::session::Session;
 use std::{collections::HashMap, sync::Mutex};
 
+struct ScrollAnchor {
+    origin: f64,
+    shift: f64,
+    row: Option<(u32, usize, f64)>,
+    placed: Option<f64>,
+}
+
 #[derive(Default)]
 struct ScrollPlaces {
-    anchor_shifts: HashMap<InstanceId, f64>,
+    anchors: HashMap<InstanceId, ScrollAnchor>,
     row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
@@ -84,6 +93,12 @@ struct LivePage {
     page: Page<'static>,
     surface: Surface,
     shown: (f64, f64),
+}
+
+impl Drop for LivePage {
+    fn drop(&mut self) {
+        effects::close(&mut self.page);
+    }
 }
 
 #[repr(u32)]
@@ -2115,7 +2130,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();
-        live.scrolls.anchor_shifts.clear();
+        live.scrolls.anchors.clear();
         let scan = if live.scrolls.revision == revision {
             live.scrolls.range.clone()
         } else {
@@ -2139,9 +2154,6 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 continue;
             }
             let offset = layout.tree.offset(e);
-            if let Some(scroll) = layout.tree.scroll(e).filter(|s| s.anchor_shift != 0.) {
-                live.scrolls.anchor_shifts.insert(instance.identity, scroll.anchor_shift);
-            }
             let content = layout.tree.content(e);
             let frame = layout.tree.n(e).frame;
             if instance.kind == Element::TokenField as u8 && content.height <= frame.height {
@@ -2151,7 +2163,16 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
             w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
-            if let Some((node, row, place)) = snapshot.layout.row_in_view(e) {
+            let row = snapshot.layout.row_in_view(e);
+            let (shift, lead) = layout.tree.scroll(e).map_or((0., 0.), |s| (s.anchor_shift, s.lead));
+            if lead != 0. {
+                w.u32(u32::MAX - 2)?;
+                w.floats(&[lead])?;
+            }
+            if row.is_some() || shift != 0. {
+                live.scrolls.anchors.insert(instance.identity, ScrollAnchor { origin: offset.y, shift, row, placed: None });
+            }
+            if let Some((node, row, place)) = row {
                 w.u32(u32::MAX)?;
                 w.u32(node)?;
                 w.u32(u32::try_from(row).ok()?)?;
@@ -2395,12 +2416,9 @@ fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields:
 pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
     bytes(|| {
         if phase >= 4 {
-            let (name, label, fields) = with_page_snapshot(id, |s| {
-                s.display.drawing()?.physics_pointer(phase, [x, y], |key| {
-                    let index = s.session.instances().iter().position(|i| i.identity == key)?;
-                    Some(s.layout.element_origin(s.layout.element(index)?))
-                })
-            })??;
+            let handle = find::<PageHandle>(id)?;
+            let mut guard = handle.try_lock().ok()?;
+            let (name, label, fields) = guard.as_mut()?.page.physics_pointer(phase, [x, y])?;
             let mut out = frame::Writer(Vec::new());
             write_physics_event(&mut out, name, &label, fields)?;
             return Some(out.0);
@@ -2674,12 +2692,13 @@ pub(crate) fn spoken_bounds(item: SpokenItem, surface: SpokenSurface, clipped: b
     Some(crate::scroll::ControlRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height })
 }
 
-pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f64)->LoomBridgeAnswer {
+pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f64,focus:u64)->LoomBridgeAnswer {
     bytes(||{
         let handle=find::<PageHandle>(id)?;
         let mut guard=handle.try_lock().ok()?;
         let live=guard.as_mut()?;
         live.page.snapshot().ok()?;
+        live.page.follow_host_focus((focus != u64::MAX).then_some(loom_runtime::identity::InstanceId(focus)));
         let nodes=live.page.spoken_nodes(&Spoken(sensitive, None)).ok()?;
         let mut hit = u32::MAX;
         let mut local = None;
@@ -2730,12 +2749,7 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
             out.byte(u8::from(node.link.is_some()))?;
             out.string(&node.help)?;
             if let Some(on)=node.on {
-                let mut label=node.label.clone();
-                if let Some(value)=node.value.as_ref().filter(|v| !v.is_empty()) {
-                    if !label.is_empty(){label.push_str(", ");}
-                    label.push_str(value);
-                }
-                out.string(&label)?;
+                out.string(&spoken_label(node))?;
                 out.byte(if on {4}else{3})?;
             }else{
                 out.string(&node.label)?;
@@ -2793,7 +2807,22 @@ pub(crate) fn accessibility(id: u64) -> LoomBridgeAnswer {
 
 struct Spoken<'a>(bool, Option<&'a host::Asker>);
 
+fn spoken_label(node: &loom_runtime::access::AccessNode) -> String {
+    let mut label = node.label.clone();
+    if node.on.is_some() && let Some(value) = node.value.as_ref().filter(|v| !v.is_empty()) {
+        if !label.is_empty() {
+            label.push_str(", ");
+        }
+        label.push_str(value);
+    }
+    label
+}
+
 impl AccessHost for Spoken<'_> {
+    fn inherited_label(&self, row: &loom_runtime::access::AccessNode) -> String {
+        spoken_label(row)
+    }
+
     fn hosted_actions(&self, session: &Session<'_>, instance: u32, inner: loom_runtime::model::Frame) -> Vec<(String, loom_runtime::controls::text_actions::TextActionHit)> {
         use loom_runtime::controls::text_actions::TextActionHit;
         let Some(asker) = self.1 else { return Vec::new() };
@@ -3002,6 +3031,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 let mut events = inputs
                     .iter()
                     .copied()
+                    .filter(|&value| !effects::hears(&live.page, value))
                     .map(|value| event(value, &mut batches))
                     .collect::<Option<Vec<_>>>()?;
                 let scrolls = list(*scrolls)?
@@ -3069,8 +3099,7 @@ fn perform(
     if let Some(point) = live.page.typing().and_then(|typing| typing.drag.take_scroll(surface.now)) {
         interaction::select_to(live, point, surface);
     }
-    let snap = live
-        .page
+    live.page
         .step(events, scrolls, surface, &mut live.metrics)
         .map_err(|error| {
             if let Some(asker) = asker {
@@ -3078,6 +3107,8 @@ fn perform(
             }
         })
         .ok()?;
+    effects::sync(&mut live.page);
+    let snap = live.page.snapshot().ok()?;
     if live.metrics.missing {
         if let Some(asker) = asker {
             asker.refuse("a text or a picture was not measured".into());
@@ -3192,6 +3223,56 @@ pub(crate) mod motion_tests {
         let event = if down { Input::Press { point } } else { Input::Release { point, window_local: None, cancelled: false } };
         live.page.step_inputs(&[], &[TimedInput { time, event }], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
         perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+    }
+
+    #[test]
+    fn lifted_tabs_close_their_scale_before_the_next_tabs_opacity() {
+        use loom_runtime::controls::{Point, actions::Tap, batch::{Input, TimedInput}};
+        use loom_runtime::display::{Effect, Scene, Step};
+        let bytes = test_document(r##"meta tabGroup = "tabs"
+            meta tabGroupState = "group"
+            state group = ["selected": 0, "reorder": false, "hidden": false]
+            ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    for i in range(4) key i {
+                        ZStack { Rect().fill("#ff0000").frame(width: 20, height: 20) }.background("#00c000").frame(width: 74, height: 40).margin(leading: 4 + 74 * i, top: 4)
+                            .id("tabs.item." + str(i)).opacity(i == 1 ? 0.5 : 1)
+                    }
+                }.id("tabs.items").frame(width: 304, height: 48)
+            }.id("tabs").frame(width: 304, height: 48) }.fillWidth().fillHeight()"##);
+        let id = hosted(host::tests::hosted_document(&bytes, 1));
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            live.surface.now = 0.1;
+            let event = Input::Press { point: Point { x: 115., y: 24. } };
+            let input = TimedInput { time: live.surface.now, event };
+            live.page.step_inputs(&[], &[input], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
+            perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+        }
+        let time = [b"LPI0".as_slice(), &1.5f64.to_le_bytes()].concat();
+        assert_eq!(step(id, Some(&time), Output::Advance).state, crate::DONE);
+        with_display(id, |s, _| {
+            let mut own = Scene::default();
+            let scene = s.layout.native_display_scene(s.display, &mut own).unwrap();
+            let mut scales = 0;
+            let mut ends = Vec::new();
+            for (at, command) in scene.commands.iter().enumerate() {
+                while ends.last().is_some_and(|&end| end <= at) {
+                    ends.pop();
+                }
+                if let Step::Group { effect, end } = command.step {
+                    assert!(ends.last().is_none_or(|&parent| end as usize <= parent), "crossing group at {at}");
+                    ends.push(end as usize);
+                    if matches!(effect, Effect::Transform(t) if t.a > 1.) {
+                        scales += 1;
+                    }
+                }
+            }
+            assert_eq!(scales, 4);
+        }).unwrap();
+        crate::free(id);
     }
 
     pub(crate) fn hover(id: u64, x: f64, y: f64) {
@@ -3437,7 +3518,7 @@ ZStack {{
                 bounds: crate::scroll::ControlRect { width: 420., height: 1360., ..Default::default() },
                 slide: u32::MAX, shown: 0.,
             };
-            let answer = spoken_tree(id, false, surface, 20., 30.);
+            let answer = spoken_tree(id, false, surface, 20., 30., u64::MAX);
             let data = crate::find::<Vec<u8>>(answer.id).unwrap();
             assert_eq!(data[..4], 2u32.to_le_bytes());
             assert_eq!(data[4..8], expected.to_le_bytes());
@@ -3445,6 +3526,77 @@ ZStack {{
             assert!(position(b"Cover") < position(b"Body"));
             assert!(crate::free(answer.id) && crate::free(id));
         }
+    }
+
+    #[test]
+    fn only_an_unnamed_toggle_inherits_the_full_row_label() {
+        for (label, expected) in [("", "Anna, Accept"), (r#".accessibilityLabel("Anna")"#, "Anna")] {
+            let id = test_page(&format!(r#"state on = true
+HStack {{
+    Rect().frame(width: 40, height: 40).accessibilityLabel("Anna")
+    Rect().frame(width: 40, height: 40).accessibilityLabel("Accept")
+    Toggle(isOn: $on).frame(width: 50, height: 30){label}
+}}.onTap {{ }}"#));
+            let focus = crate::with_page_snapshot(id, |s| {
+                s.session.instances().iter()
+                    .find(|item| item.kind == loom_runtime::layout::tree::Kind::Toggle as u8)
+                    .unwrap().identity.0
+            }).unwrap();
+            let surface = SpokenSurface {
+                bounds: crate::scroll::ControlRect { width: 420., height: 1360., ..Default::default() },
+                slide: u32::MAX, shown: 0.,
+            };
+            let answer = spoken_tree(id, false, surface, f64::NAN, f64::NAN, focus);
+            let data = crate::find::<Vec<u8>>(answer.id).unwrap();
+            assert_eq!(data[..4], 2u32.to_le_bytes());
+            let mut toggle = frame::Writer(Vec::new());
+            toggle.string(expected).unwrap();
+            toggle.byte(4).unwrap();
+            toggle.count(0).unwrap();
+            assert!(data.ends_with(&toggle.0), "{label} should read as {expected}");
+            assert!(crate::free(answer.id) && crate::free(id));
+        }
+    }
+
+    #[test]
+    fn a_control_inside_a_row_is_spoken_while_the_host_has_its_focus_there() {
+        let id = test_page(r#"VStack {
+    HStack {
+        Rect().frame(width: 40, height: 40).accessibilityLabel("Anna")
+        Rect().frame(width: 40, height: 40).accessibilityLabel("Accept").onTap { }
+    }.onTap { }
+    Rect().frame(width: 40, height: 40).accessibilityLabel("Last").onTap { }
+}"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        let surface = SpokenSurface {
+            bounds: crate::scroll::ControlRect { width: 420., height: 1360., ..Default::default() },
+            slide: u32::MAX, shown: 0.,
+        };
+        let told = |focus: u64| {
+            assert!(crate::free(spoken_tree(id, false, surface, f64::NAN, f64::NAN, focus).id));
+            let mut guard = handle.try_lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            let rows = page.spoken_nodes(&Spoken(false, None)).unwrap();
+            let view = page.snapshot().unwrap();
+            rows.into_iter().map(|n| (n.label, n.parent, n.focused, view.session.instances()[n.instance as usize].identity.0)).collect::<Vec<_>>()
+        };
+        let row = |text: &str, parent, focused| (text.to_owned(), parent, focused);
+        let spoken = |rows: Vec<(String, Option<u32>, bool, u64)>| rows.into_iter().map(|(text, parent, focused, _)| (text, parent, focused)).collect::<Vec<_>>();
+        let still = told(u64::MAX);
+        let (anna, last) = (still[0].3, still[1].3);
+        assert_eq!(spoken(still), [row("Anna", None, false), row("Last", None, false)]);
+        assert_eq!(spoken(told(anna)), [row("Anna", None, true), row("Last", None, false)]);
+        let accept = {
+            let guard = handle.try_lock().unwrap();
+            let view = guard.as_ref().unwrap().page.snapshot().unwrap();
+            let all = view.session.instances();
+            let row = all.iter().position(|i| i.identity.0 == anna).unwrap();
+            all[row + 2].identity.0
+        };
+        assert_eq!(spoken(told(accept)), [row("Anna", None, false), row("Accept", Some(0), true), row("Last", None, false)]);
+        assert_eq!(spoken(told(last)), [row("Anna", None, false), row("Last", None, true)]);
+        assert_eq!(spoken(told(u64::MAX)), [row("Anna", None, false), row("Last", None, false)]);
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -3489,6 +3641,37 @@ ZStack {{
         check(id, 1);
         assert!(crate::free(id));
         assert_eq!(request_scroll(id, request, None, true), None);
+    }
+
+    #[test]
+    fn bottom_spacer_motion_preserves_the_row_origin_across_the_viewport_edge() {
+        let page = test_page(r#"
+state gap = 40
+ZStack(alignment: .topLeading) {
+    ScrollView(anchor: .bottom) {
+        VStack(spacing: 0) {
+            Rect().frame(width: 100, height: 176).fill(.accent).id("rows")
+            Spacer().frame(height: gap)
+        }
+    }.frame(width: 100, height: 240).id("view")
+}"#);
+        for (i, gap) in [40, 56, 72, 88, 72, 56, 40].into_iter().enumerate() {
+            change_slot(page, 1. + i as f64 * 0.06, Input::Int(gap));
+            let answer = motion(page);
+            let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+            let (scroll, rest) = bytes[9..].split_at(56);
+            let y = f64::from_le_bytes(scroll[16..24].try_into().unwrap());
+            let lead = if rest.is_empty() {
+                0.
+            } else {
+                assert_eq!(rest[..4], (u32::MAX - 2).to_le_bytes());
+                f64::from_le_bytes(rest[4..].try_into().unwrap())
+            };
+            assert_eq!(lead - y, 64. - gap as f64);
+            assert_eq!(rect(page, "rows").y - rect(page, "view").y, lead - y);
+            assert!(crate::free(answer.id));
+        }
+        assert!(crate::free(page));
     }
 
     #[test]

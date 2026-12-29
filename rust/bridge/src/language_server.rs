@@ -27,6 +27,12 @@ use loom_tools::scenario;
 #[path = "../../tools/src/budget/limits.rs"]
 mod budget;
 mod budgets;
+#[cfg(not(feature = "language-server"))]
+#[allow(dead_code)]
+#[path = "../../tools/src/agent/catalog.rs"]
+mod tool_catalog;
+#[cfg(feature = "language-server")]
+use loom_tools::agent::catalog as tool_catalog;
 pub(crate) mod clock;
 #[cfg(not(feature = "language-server"))]
 #[path = "../../tools/src/runner/deliveries.rs"]
@@ -34,6 +40,13 @@ mod deliveries;
 mod scenarios;
 mod live;
 mod mockups;
+mod manifest;
+#[cfg(not(feature = "language-server"))]
+#[path = "../../tools/src/profile/manifest.rs"]
+mod schema;
+#[cfg(feature = "language-server")]
+use loom_tools::profile::manifest as schema;
+mod sheets;
 #[cfg(feature = "language-server")]
 use loom_tools::budget;
 #[cfg(feature = "language-server")]
@@ -103,6 +116,24 @@ mod discovery;
 #[cfg(feature = "language-server")]
 use loom_tools::check::discovery;
 
+#[cfg(not(feature = "language-server"))]
+#[allow(dead_code)]
+#[path = "../../tools/src/files.rs"]
+mod files;
+#[cfg(feature = "language-server")]
+use loom_tools::files;
+
+fn screens(root: &str) -> String {
+    use loom_compiler::{Record, Value, json};
+    let screens = files::screens(std::path::Path::new(root), true);
+    let mut text = String::new();
+    let names = screens.iter().filter(|(_, path)| {
+        path.strip_prefix(root).is_ok_and(|relative| relative.components().count() == 6)
+    }).map(|(id, path)| (id.as_str().into(), Value::string(&path.to_string_lossy())));
+    json::write_value(&Value::Record(Record::from_pairs(names)), &mut text);
+    text
+}
+
 fn paths(files: Vec<std::path::PathBuf>) -> String {
     use loom_compiler::Value;
     let values = files
@@ -114,12 +145,38 @@ fn paths(files: Vec<std::path::PathBuf>) -> String {
     text
 }
 
+pub(crate) fn plan_move(id: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
+    crate::bytes(|| {
+        let (to, name) = str::from_utf8(input).ok()?.split_once('\n')?;
+        let to = to.parse::<i64>().ok()?;
+        crate::with_page_snapshot(id, |snapshot| {
+            let rows = steps::Rows { runtime: snapshot.session, page: snapshot.layout };
+            let [Some(at), None] = snapshot.layout.unique_instance(snapshot.session, name, None).ok()? else {
+                return None;
+            };
+            Some(match rows.plan(at as usize, to) {
+                Ok(Some((owner, from))) => format!("[6,{owner},{from},{to}]").into_bytes(),
+                Ok(None) => b"[]".to_vec(),
+                Err(reason) => reason.into_bytes(),
+            })
+        })?
+    })
+}
+
 pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
     crate::bytes(|| {
+        if kind == 2 {
+            return Some(manifest::read(input).unwrap_or_else(|message| {
+                let mut bytes = vec![1];
+                bytes.extend_from_slice(message.as_bytes());
+                bytes
+            }));
+        }
         let result = if kind == 1 {
             use loom_compiler::language::Fields;
             let request = loom_compiler::json::read(input, 2_000_032, 12, true)?;
             match request.string("operation")? {
+                "toolSpecs" => tool_catalog::host(request.string("scope")?),
                 "profile" => scenarios::profile(&request),
                 "live" => live::call(&request),
                 "mockup" => mockups::call(&request),
@@ -136,6 +193,12 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                         let request = loom_compiler::json::read(input, 2_000_032, 52, true)?;
                         if request.string("operation") == Some("edits") {
                             return Some(edits::call(&request));
+                        }
+                        if request.string("operation") == Some("sheet") {
+                            return Some(sheets::call(&request));
+                        }
+                        if request.string("operation") == Some("screens") {
+                            return Some(Ok(screens(request.string("root")?)));
                         }
                         if request.string("operation") == Some("testFiles") {
                             let path = std::path::Path::new(request.string("path")?);

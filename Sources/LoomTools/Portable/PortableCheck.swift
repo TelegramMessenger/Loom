@@ -27,11 +27,6 @@ public struct LoomCheckIssue: Equatable {
 
     public var isError: Bool { severity == "error" }
 
-    public var formattedLine: String {
-        let location = line.map { ":\($0)" + (column.map { $0 > 0 ? ":\($0)" : "" } ?? "") } ?? ""
-        return "\(file)\(location) \(message)"
-    }
-
     public var dictionary: [String: Any] {
         var dict: [String: Any] = ["file": file, "severity": severity, "message": message]
         if let line { dict["line"] = line }
@@ -105,25 +100,9 @@ public struct LoomCheckReport {
 
 public enum LoomPortableCheck {
     public static func repositoryScreens(root: URL) -> [String: URL] {
-        var out: [String: URL] = [:]
-        let packages = root.appendingPathComponent("packages")
-        for package in (try? FileManager.default.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil)) ?? [] {
-            let sources = package.appendingPathComponent("Sources")
-            for target in (try? FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)) ?? [] {
-                let dir = target.appendingPathComponent("Loom")
-                for file in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-                    where file.pathExtension == "loom" && !file.lastPathComponent.hasSuffix(".test.loom") && !file.lastPathComponent.hasSuffix(".mock.loom") {
-                    if !FileManager.default.fileExists(atPath: file.deletingPathExtension().appendingPathExtension("loomb").path),
-                       let source = try? String(contentsOf: file, encoding: .utf8), LoomCompiler.isModuleSource(source) { continue }
-                    out[file.deletingPathExtension().lastPathComponent] = file
-                }
-            }
-        }
-        return out
-    }
-
-    static func followingLink(_ folder: URL) -> URL {
-        (try? FileManager.default.destinationOfSymbolicLink(atPath: folder.path)) == nil ? folder : folder.resolvedFile
+        guard let data = try? LoomToolRequest.run("screens", ["root": root.path]),
+              let paths = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return paths.mapValues { URL(fileURLWithPath: $0) }
     }
 
     public static func resolveScreen(_ value: String, root: URL?, currentDirectory: URL) throws -> URL {
@@ -134,7 +113,7 @@ public enum LoomPortableCheck {
     }
 
     public static func checkFiles(_ path: URL?, root: URL?, currentDirectory: URL) throws -> [URL] {
-        var request = ["directory": followingLink(path ?? currentDirectory).path]
+        var request = ["directory": (path ?? currentDirectory).path]
         if path == nil { request["repository"] = root?.path }
         let data = try LoomToolRequest.run("checkFiles", request)
         return try JSONDecoder().decode([String].self, from: data).map { URL(fileURLWithPath: $0) }

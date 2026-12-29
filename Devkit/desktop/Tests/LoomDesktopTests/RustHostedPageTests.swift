@@ -22,7 +22,7 @@ struct HostedFrames {
     }
     private static let swiftFrames = Result { () throws -> [String: [Frame]] in
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/RustHostedPage.json.zst")
-        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: url))[...], expected: 32963862))
+        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: url))[...], expected: 32972922))
         return try JSONDecoder().decode([String: [Frame]].self, from: Data(bytes))
     }
     private var frameIndex = 0
@@ -40,7 +40,6 @@ final class RustHostedPageTests: XCTestCase {
     override func setUp() {
         super.setUp()
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
-        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
         hold(Screen.rustKeys, true) { Screen.rustKeys = $0 }
         hold(Screen.copy, Screen.copy) { Screen.copy = $0 }
     }
@@ -313,7 +312,6 @@ final class RustHostedPageTests: XCTestCase {
         screen.perform(try XCTUnwrap(old.first), .named, value: 1, text: "")
         screen.perform(held, .named, value: 0, text: "")
         XCTAssertEqual(screen.runtime.value(of: "count"), .int(0))
-        screen.runtime.set("rows", .list([.int(2), .int(1)]))
         let moved = try XCTUnwrap(read().first); XCTAssertEqual(moved.id, held.id)
         screen.perform(held, .named, value: 0, text: "")
         screen.runtime.set("rows", .list([.int(1)]))

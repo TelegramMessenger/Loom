@@ -12,7 +12,6 @@ typedef NS_ENUM(uint32_t, LoomMacResource) {
     LoomMacResourceVector, LoomMacResourceControl, LoomMacResourceShader = 29, LoomMacResourceGlass = 40, LoomMacResourceGlassGroup = 46
 };
 
-void LoomMacMatchResize(CALayer *layer, CABasicAnimation *bounds);
 id LoomMacPaintImage(CGImageRef _Nullable image, CGFloat scale, CALayerContentsGravity gravity, BOOL clips, CGRect center, BOOL antialiased);
 id LoomMacPaintPair(CGImageRef _Nullable image, CGFloat scale, CGImageRef _Nullable overlay, CGFloat overlayScale);
 id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gravity);
@@ -22,6 +21,7 @@ typedef NSArray * _Nonnull (^LoomMacRevealPaths)(NSArray<NSNumber *> *counts);
 id LoomMacRevealText(id ink, CAShapeLayer *mask, LoomMacRevealPaths paths);
 id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding mount);
 id _Nullable LoomMacKeptPaint(CALayer *layer);
+id _Nullable LoomMacKeptMedia(CALayer *layer);
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint);
 
 @interface LoomMacDisplay : NSObject

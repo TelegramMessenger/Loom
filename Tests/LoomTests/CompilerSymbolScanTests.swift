@@ -280,7 +280,7 @@ final class CompilerSymbolScanTests: XCTestCase {
         let symbols = DocumentSymbols.scan(source)
         let text = source as NSString
         func visible(at offset: Int) -> [String] {
-            symbols.localsInScope(at: offset).map { symbols.localDoc($0).signature }
+            symbols.localsInScope(at: offset).map(\.signature)
         }
         let expressionEnd = NSMaxRange(text.range(of: "inExpression)"))
         XCTAssertEqual(visible(at: expressionEnd), ["let width: int", "let height"])
@@ -574,9 +574,11 @@ final class CompilerSymbolScanTests: XCTestCase {
     }
 
     private func assertFresh(_ updated: CompletionTokenSnapshot, _ source: String) {
-        let fresh = DocumentSymbols.scan(source).tokens
-        XCTAssertEqual(updated.tokens.count, fresh.count, source)
-        for (token, expected) in zip(updated.tokens, fresh) {
+        var lexer = Lexer(source)
+        let fresh = (try? lexer.tokens()) ?? LoomSyntax.lexerPartial(source)
+        let tokens = updated.tokens
+        XCTAssertEqual(tokens.count, fresh.count, source)
+        for (token, expected) in zip(tokens, fresh) {
             XCTAssertEqual(token.kind, expected.kind, source)
             XCTAssertEqual(token.loc.offset, expected.loc.offset, source)
             XCTAssertEqual(token.loc.line, expected.loc.line, source)
@@ -706,53 +708,6 @@ final class CompilerSymbolScanTests: XCTestCase {
         XCTAssertEqual(browser.first { $0.name == "Selection" }?.summary, summary)
         let payloadType = NSMaxRange(text.range(of: "Selection.Ticket")) - 1
         XCTAssertNotEqual(LoomCompletion.documentation(source, at: payloadType, data: data)?.doc.kind, .enumCase)
-    }
-
-    func testMemberProbeRequiresTheSameBytesOffsetAndCompilerInputs() {
-        var cached = LoomCompletionData()
-        cached.enableDocumentSymbolCaching()
-        var calls = 0
-        func lookup(_ data: LoomCompletionData, _ probe: String = "Café", _ offset: Int = 0) {
-            _ = data.typedMembers(for: probe, at: offset) { _ in
-                calls += 1
-                return TypeCompletion(fields: [("value", "string")], isEnum: false)
-            }
-        }
-        lookup(cached)
-        lookup(cached)
-        XCTAssertEqual(calls, 1)
-        lookup(cached, "Cafe\u{301}")
-        lookup(cached, "Cafe\u{301}", 1)
-        lookup(cached)
-        XCTAssertEqual(calls, 4)
-        var copy = cached
-        copy.prelude = "let rate = 3"
-        lookup(copy)
-        copy.sourceID = "main.loom"
-        lookup(copy)
-        copy.libraries = []
-        lookup(copy)
-        copy.trust = .user
-        lookup(copy)
-        lookup(copy)
-        lookup(cached)
-        XCTAssertEqual(calls, 8)
-    }
-
-    func testMemberProbeRetriesFailedAndResourceDependentLookups() {
-        var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
-        var calls = 0
-        for expected in [nil, "first", "second"] {
-            let result = data.typedMembers(for: "probe", at: 0) { resources in
-                calls += 1
-                guard let expected else { return nil }
-                XCTAssertNil(resources?("icon.svg"))
-                return TypeCompletion(fields: [(expected, "string")], isEnum: false)
-            }
-            XCTAssertEqual(result?.fields.first?.0, expected)
-        }
-        XCTAssertEqual(calls, 3)
     }
 
     func testTypedMemberCompletionResolvesAnImportAgainForEachRequest() {

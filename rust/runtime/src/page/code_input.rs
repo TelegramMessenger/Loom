@@ -90,7 +90,7 @@ impl Page<'_> {
 
     pub(super) fn type_code(
         &mut self,
-        instance: u32,
+        mut instance: u32,
         input: Typed<'_>,
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
@@ -142,26 +142,26 @@ impl Page<'_> {
                     entry.set(Some(digit - b'0'), cell);
                     let (next, submits) = entry.advance(cell);
                     entry.focused = Some(next.unwrap_or(cell));
-                    if !self.tell_code(instance, &entry, "type", surface, host, &mut outcome)? {
-                        break;
-                    }
+                    let Some(at) = self.tell_code(instance, &entry, "type", surface, host, &mut outcome)? else { break };
+                    instance = at;
                     entry = self.layout.typed_code(&self.session, instance)?;
                     if submits {
                         self.submit_code(instance, entry, surface, host, &mut outcome)?;
+                        break;
+                    }
+                    let target = self.interaction.as_ref().and_then(|state| state.view.targets().get(instance as usize));
+                    if target.is_none_or(|t| t.control.disabled) {
                         break;
                     }
                 }
             }
             Typed::Paste(text) if is_open => {
                 let digits = digits(text)?;
-                if digits.len() == entry.cells().len() {
-                    for (cell, digit) in digits.bytes().enumerate() {
-                        entry.set(Some(digit - b'0'), cell);
-                    }
-                    entry.focused = Some(digits.len() - 1);
-                    if self.tell_code(instance, &entry, "paste", surface, host, &mut outcome)? {
-                        self.submit_code(instance, entry, surface, host, &mut outcome)?;
-                    }
+                if apply_paste(&mut entry, &digits)
+                    && let Some(instance) = self.tell_code(instance, &entry, "paste", surface, host, &mut outcome)?
+                {
+                    let entry = self.layout.typed_code(&self.session, instance)?;
+                    self.submit_code(instance, entry, surface, host, &mut outcome)?;
                 }
             }
             Typed::Focus(..) => {}
@@ -230,7 +230,20 @@ impl Page<'_> {
         let code = entry.code();
         let sent = if has_secret_name(&self.session, instance)? { Input::Null } else { Input::Text(&code) };
         outcome.reports.push((instance as usize, Report::Submit(code.clone())));
-        self.run_field(instance, &[(ON_TAP, sent)], None, surface, host).map(|_| ())
+        let identity = self.session.instances()[instance as usize].identity;
+        if !self.run_field(instance, &[(ON_TAP, sent)], None, surface, host)? {
+            self.rebind_code_reports(identity, outcome);
+        }
+        Ok(())
+    }
+
+    fn rebind_code_reports(&self, identity: crate::identity::InstanceId, outcome: &mut Outcome<'_>) -> Option<u32> {
+        let Some(at) = self.layout.mounted_instance(identity) else {
+            outcome.reports.clear();
+            return None;
+        };
+        for (index, _) in &mut outcome.reports { *index = at as usize; }
+        Some(at)
     }
 
     fn tell_code(
@@ -241,12 +254,12 @@ impl Page<'_> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
         outcome: &mut Outcome<'_>,
-    ) -> Result<bool> {
+    ) -> Result<Option<u32>> {
         self.layout.keep_code(&self.session, instance, entry);
+        let identity = self.session.instances()[instance as usize].identity;
         let code = entry.code();
         if self.layout.names_draft(&self.session, instance)? {
             self.layout.keep_draft(&self.session, instance, &code)?;
-            let identity = self.session.instances()[instance as usize].identity;
             self.layout.codes.iter_mut().filter(|typed| typed.identity == identity).for_each(|typed| typed.is_draft = true);
         }
         outcome.reports.push((instance as usize, Report::Code(code.clone(), kind)));
@@ -254,7 +267,11 @@ impl Page<'_> {
         if has_secret_name(&self.session, instance)? {
             told = secret::Report::new(&code, kind).fields();
         }
-        self.run_field(instance, &[(ON_CHANGE, Input::Record(&told))], Some(&code), surface, host)
+        let stayed = self.run_field(instance, &[(ON_CHANGE, Input::Record(&told))], Some(&code), surface, host)?;
+        let current = if stayed { Some(instance) } else { self.rebind_code_reports(identity, outcome) };
+        let Some(at) = current.filter(|&at| self.focus() == Some(at)) else { return Ok(None) };
+        let target = self.interaction.as_ref().and_then(|state| state.view.targets().get(at as usize));
+        Ok(target.filter(|t| !t.control.busy).map(|_| at))
     }
 
     pub fn write_host_field(&mut self, identity: crate::identity::InstanceId, text: &str, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
@@ -309,5 +326,41 @@ impl Page<'_> {
         self.present_with_field(surface, host, false, None, Some(captured))?;
         self.leave_unseen_focus(host)?;
         Ok(self.session.instances().get(instance as usize).is_some_and(|node| node.identity == identity))
+    }
+}
+
+fn apply_paste(entry: &mut CodeEntry, digits: &str) -> bool {
+    if digits.is_empty() || digits.len() != entry.cells().len() {
+        return false;
+    }
+    for (cell, digit) in digits.bytes().enumerate() {
+        entry.set(Some(digit - b'0'), cell);
+    }
+    entry.focused = Some(digits.len() - 1);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_ignores_empty_code_entry_without_underflow() {
+        let mut entry = CodeEntry::default();
+        assert!(!apply_paste(&mut entry, ""));
+        assert!(entry.cells().is_empty());
+        assert_eq!(entry.focused, None);
+    }
+
+    #[test]
+    fn paste_fills_matching_cells_and_ignores_mismatch() {
+        let mut entry = CodeEntry::default();
+        entry.resize(3).unwrap();
+        assert!(!apply_paste(&mut entry, ""));
+        assert!(!apply_paste(&mut entry, "70"));
+        assert_eq!(entry.code(), "");
+        assert!(apply_paste(&mut entry, "708"));
+        assert_eq!(entry.cells(), [Some(7), Some(0), Some(8)]);
+        assert_eq!(entry.focused, Some(2));
     }
 }

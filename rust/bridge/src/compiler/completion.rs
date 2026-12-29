@@ -21,9 +21,48 @@ struct EditorIndex {
     hints: Hints,
     completions: Index,
     libraries: Libraries,
+    declared: Vec<Arc<Library>>,
     prelude: Option<String>,
     keys: Vec<Search>,
     signatures: BTreeMap<String, String>,
+}
+
+pub(crate) fn library_docs(id: u64, input: &[u8]) -> LoomBridgeAnswer {
+    use Input::{Int, List, Text};
+    crate::bytes(|| {
+        packet::page(input, |fields| {
+            let List([which, Int(function)]) = fields else {
+                return None;
+            };
+            let library = match which {
+                Int(index) => find::<EditorIndex>(id)?
+                    .declared
+                    .get(usize::try_from(*index).ok()?)?
+                    .clone(),
+                Text(json) if id == 0 => Arc::new(Library::declared(&json::read(
+                    json.as_bytes(),
+                    2_000_000,
+                    48,
+                    true,
+                )?)),
+                _ => return None,
+            };
+            let mut out = Output::default();
+            if *function == -2 {
+                out.count(1);
+                out.catalog_entry(None, &library.entry());
+            } else {
+                let functions = match *function {
+                    -1 => library.functions.as_slice(),
+                    i => std::slice::from_ref(library.functions.get(usize::try_from(i).ok()?)?),
+                };
+                out.list(functions, |out, function| {
+                    out.catalog_entry(Some(&function.name), &function.entry(&library));
+                });
+            }
+            Some(out.0)
+        })?
+    })
 }
 
 pub(crate) fn index(_: u64, input: &[u8]) -> LoomBridgeAnswer {
@@ -35,16 +74,20 @@ pub(crate) fn index(_: u64, input: &[u8]) -> LoomBridgeAnswer {
             let libraries = service::libraries(Some(manifests)).ok()?;
             let user = config.integer("trust") == Some(1);
             let grants = config.field("grants").as_list();
-            let available = manifests.as_list()?.iter().map(|manifest| {
-                let mut lib = Library::read(manifest);
+            let declared: Vec<_> = manifests
+                .as_list()?
+                .iter()
+                .map(|m| Arc::new(Library::declared(m)))
+                .collect();
+            let available = declared.iter().cloned().map(|mut lib| {
                 if user && let Some(grants) = grants {
-                    lib.functions.retain(|item| {
+                    Arc::make_mut(&mut lib).functions.retain(|item| {
                         item.permission.as_deref().is_none_or(|word| {
                             word.is_empty() || grants.iter().any(|g| g.as_str() == Some(word))
                         })
                     });
                 }
-                Arc::new(lib)
+                lib
             });
             let prelude = config.string("prelude").map(str::to_owned);
             let name = config.string("name").unwrap_or_default();
@@ -79,6 +122,7 @@ pub(crate) fn index(_: u64, input: &[u8]) -> LoomBridgeAnswer {
             Some(EditorIndex {
                 hints,
                 completions,
+                declared,
                 libraries,
                 prelude,
                 keys,
@@ -88,8 +132,19 @@ pub(crate) fn index(_: u64, input: &[u8]) -> LoomBridgeAnswer {
     )
 }
 
+fn library_call(entry: &Entry) -> Option<(&str, &str)> {
+    entry.access?;
+    if !matches!(entry.kind, "pure" | "source" | "action" | "async") {
+        return None;
+    }
+    let call = entry.insert.as_deref()?.strip_suffix(')')?;
+    let (function, _) = call.split_once('(')?;
+    let (library, member) = function.split_once('.')?;
+    (!library.is_empty() && !member.is_empty()).then_some((library, function))
+}
+
 impl Output {
-    fn entry(&mut self, entry: &Entry) {
+    fn entry_fields(&mut self, entry: &Entry) {
         self.text(&entry.name);
         self.text(entry.kind);
         self.text(&entry.signature);
@@ -107,9 +162,25 @@ impl Output {
         self.text(&entry.detail);
         self.optional(entry.example.as_deref());
         self.optional(entry.insert.as_deref());
-        self.0.push(u8::from(entry.declaration.is_some()));
+    }
+
+    fn catalog_entry(&mut self, function: Option<&str>, entry: &Entry) {
+        self.optional(function);
+        self.entry_fields(entry);
+        self.0.push(0);
+    }
+
+    pub(super) fn entry(&mut self, entry: &Entry) {
+        self.entry_fields(entry);
         if let Some(range) = &entry.declaration {
+            self.0.push(1);
             self.range(range);
+        } else if let Some((library, function)) = library_call(entry) {
+            self.0.push(2);
+            self.text(library);
+            self.text(function);
+        } else {
+            self.0.push(0);
         }
     }
 }
@@ -237,4 +308,37 @@ pub(super) fn query(
         }
         Some(out.0)
     })?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_complete_library_call_identifies_an_editor_entry() {
+        let manifest = json::parse(
+            r#"{"name":"inbox","functions":[{"name":"inbox.messages.read","kind":"async","parameters":["id"]}]}"#,
+        )
+        .unwrap();
+        let library = Library::declared(&manifest);
+        let mut entry = library.functions[0].entry(&library);
+        assert_eq!(entry.name, "read");
+        assert_eq!(library_call(&entry), Some(("inbox", "inbox.messages.read")));
+        entry.kind = "string";
+        assert_eq!(library_call(&entry), None);
+        entry.kind = "pure";
+        for call in [
+            "read(id: )",
+            "inbox.read",
+            "inbox.read(",
+            ".read()",
+            "inbox.()",
+        ] {
+            entry.insert = Some(call.into());
+            assert_eq!(library_call(&entry), None);
+        }
+        entry.access = None;
+        entry.insert = Some("module.read(id: )".into());
+        assert_eq!(library_call(&entry), None);
+    }
 }

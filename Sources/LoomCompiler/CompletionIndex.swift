@@ -7,11 +7,6 @@ package struct LoomBrowserSearch {
     package init() {}
 }
 
-package final class LoomCompletionSession {
-    package init() { LoomCompletionIndex.beginSession() }
-    deinit { LoomCompletionIndex.endSession() }
-}
-
 package final class LoomCompletionScope {
     package init() { LoomCompletionIndex.observeMemoryPressure() }
     deinit { LoomCompletionIndex.purge(owner: ObjectIdentifier(self)) }
@@ -52,7 +47,6 @@ final class LoomCompletionIndex {
 
     private static let cacheLock = NSLock()
     private static var cache: (key: CacheKey, index: LoomCompletionIndex)?
-    private static var sessionCount = 0
     #if canImport(Darwin)
     private static let pressure: DispatchSourceMemoryPressure = {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
@@ -64,7 +58,7 @@ final class LoomCompletionIndex {
 
     let preludeEntries: [LoomDocEntry]
     private let libraries: [LoomLibrary], hints: LoomCompletionHints
-    private let docByName: [String: LoomDocEntry], functionDocs: [String: (LoomFunction, LoomLibrary)]
+    let docByName: [String: LoomDocEntry]
     private let browserLock = NSLock()
     private var browser: (LoomBridgeObject, [LoomDocEntry])?
     let modifierDocs: [String: LoomDocEntry]
@@ -81,20 +75,6 @@ final class LoomCompletionIndex {
         #endif
     }
 
-    static func beginSession() {
-        observeMemoryPressure()
-        cacheLock.lock()
-        sessionCount += 1
-        cacheLock.unlock()
-    }
-
-    static func endSession() {
-        cacheLock.lock()
-        sessionCount -= 1
-        if sessionCount == 0, cache?.key.owner == nil { cache = nil }
-        cacheLock.unlock()
-    }
-
     static func purge(owner: ObjectIdentifier? = nil) {
         cacheLock.lock()
         if owner == nil || cache?.key.owner == owner { cache = nil }
@@ -108,7 +88,7 @@ final class LoomCompletionIndex {
         defer { cacheLock.unlock() }
         if let cache, cache.key == key { return cache.index }
         let reusable = cache.flatMap { key.prelude == $0.key.prelude ? $0.index.preludeEntries : nil }
-        let shouldCache = sessionCount > 0 || key.owner != nil
+        let shouldCache = key.owner != nil
         if shouldCache { cache = nil }
         let entries = reusable ?? key.prelude.map(LoomDocCatalog.preludeEntries) ?? []
         let index = LoomCompletionIndex(data: data, preludeEntries: entries)
@@ -144,21 +124,13 @@ final class LoomCompletionIndex {
         self.preludeEntries = preludeEntries
         for entry in preludeEntries { docs[entry.name] = entry }
 
-        var functions: [String: (LoomFunction, LoomLibrary)] = [:]
-        for lib in data.libraries {
-            docs[lib.name] = LoomDocCatalog.libraryEntry(lib)
-            for function in lib.functions { functions[function.name] = (function, lib) }
+        for (index, lib) in data.libraries.enumerated() {
+            docs[lib.name] = LoomDocCatalog.entries(lib, at: index, editor: editor, function: -2).first
         }
         libraries = data.libraries
         hints = data.hints
         docByName = docs
-        functionDocs = functions
         modifierDocs = modDocs
-    }
-
-    func doc(named name: String) -> LoomDocEntry? {
-        guard let (function, lib) = functionDocs[name] else { return docByName[name] }
-        return LoomDocCatalog.entry(for: function, library: lib, recordShapes: hints.recordShapes)
     }
 
     private static func metadata(_ entry: LoomDocEntry) -> Value {
@@ -177,8 +149,8 @@ final class LoomCompletionIndex {
         let language = group(LoomDocCatalog.keywordEntries + LoomDocCatalog.builtinTypeEntries)
         let plugins = group(points)
         let ranks = hints.libraryRanks
-        let hosts: [Value] = libraries.map { library in
-            let entries = library.functions.map { LoomDocCatalog.entry(for: $0, library: library, recordShapes: hints.recordShapes) }
+        let hosts: [Value] = libraries.enumerated().map { index, library in
+            let entries = LoomDocCatalog.entries(library, at: index, editor: editor, shapes: hints.recordShapes)
             return .list([.string(library.name), .int(ranks[library.name] ?? 100), group(entries)])
         }
         let input = LoomRustPacket(.list([language, plugins, .list(hosts), group(preludeEntries), group(LoomDocCatalog.stdlibEntries),

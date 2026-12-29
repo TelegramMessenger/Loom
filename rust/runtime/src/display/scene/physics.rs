@@ -1,8 +1,12 @@
+pub mod plans;
 mod commands;
 mod confetti;
 mod grab;
 pub(crate) mod events;
 mod layers;
+mod tiles;
+mod camera;
+pub(super) use tiles::{MapSource, Material};
 pub(in crate::display) mod letters;
 mod movement;
 pub(in crate::display) mod links;
@@ -31,12 +35,13 @@ fn number(f: &Fields<'_>, name: &str, fallback: f32, low: f32, high: f32) -> Res
 }
 
 fn pair(f: &Fields<'_>, name: &str, fallback: V2, limit: f32) -> Result<V2> {
-    Ok(f.point(name)?.map_or(fallback, |[x, y]| {
-        V2::new(
-            (x as f32).clamp(-limit, limit),
-            (y as f32).clamp(-limit, limit),
-        )
-    }))
+    let Some(&[x, y]) = f.list(name)? else {
+        return Ok(fallback);
+    };
+    let component = |v, default| {
+        f.values.double(v).filter(|n| n.is_finite()).map_or(default, |n| (n as f32).clamp(-limit, limit))
+    };
+    Ok(V2::new(component(x, fallback.x), component(y, fallback.y)))
 }
 
 fn flag(f: &Fields<'_>, name: &str, fallback: bool) -> Result<bool> {
@@ -66,6 +71,19 @@ pub(in crate::display) struct Config {
 }
 
 impl Config {
+    fn timing(&self, clock: &mut FixedClock, trust: Trust) -> i64 {
+        let speed = if trust == Trust::Untrusted { self.time_scale.min(1.) } else { self.time_scale };
+        clock.set_hz(self.hz);
+        clock.set_max_steps((4 * speed.ceil().max(1.) as i64).min(16));
+        clock.set_time_scale(speed);
+        let cap = match trust {
+            Trust::App => 60.,
+            Trust::User => 30.,
+            Trust::Untrusted => 15.,
+        };
+        FixedClock::ticks_every(self.hz, self.tick_hz.min(cap))
+    }
+
     pub(super) fn focused(&self, focused: bool) -> Self {
         let mut config = self.clone();
         config.paused |= config.continuous && !focused;
@@ -186,6 +204,11 @@ impl Body {
 
 impl Body {
     fn geometry(&self, size: [f64; 2], scale: f32, circle: bool, corner: f64) -> Geometry {
+        let shape = if self.platformer.is_some() { Some(Shape::Box) } else { self.shape };
+        Self::solid(shape, self.radius, size, scale, circle, corner)
+    }
+
+    fn solid(shape: Option<Shape>, radius: Option<f32>, size: [f64; 2], scale: f32, circle: bool, corner: f64) -> Geometry {
         let half = size.map(|side| side as f32 / scale / 2.);
         let least = half[0].min(half[1]);
         let boxed = |radius: f32| Geometry::Box {
@@ -195,24 +218,21 @@ impl Body {
             angle: 0.,
             radius,
         };
-        if self.platformer.is_some() {
-            return boxed(0.);
-        }
-        let shape = self.shape.unwrap_or(match () {
+        let shape = shape.unwrap_or(match () {
             _ if circle => Shape::Circle,
             _ if corner > 0. => Shape::Rounded,
             _ => Shape::Box,
         });
         match shape {
             Shape::Circle => {
-                let radius = self.radius.map_or(least, |r| r / scale).max(0.001);
+                let radius = radius.map_or(least, |r| r / scale).max(0.001);
                 Geometry::Circle { center: V2::ZERO, radius }
             }
             Shape::Capsule => {
                 let reach = V2::new(half[0] - least, half[1] - least);
                 Geometry::Capsule { a: V2::ZERO - reach, b: reach, radius: least }
             }
-            Shape::Rounded => boxed((self.radius.unwrap_or(corner as f32) / scale).min(least - 0.001).max(0.)),
+            Shape::Rounded => boxed((radius.unwrap_or(corner as f32) / scale).min(least - 0.001).max(0.)),
             Shape::Box => boxed(0.),
         }
     }
@@ -350,9 +370,11 @@ impl super::Scene {
 struct Simulation {
     config: Config,
     camera: Option<[f64; 3]>,
+    tracking: Option<Box<camera::Tracking>>,
     size: [f64; 2],
     names: LayerNames,
     world: World,
+    maps: Vec<Arc<std::sync::Mutex<loom_scene_2d::Tiles>>>,
     controllers: loom_scene_2d::Controllers,
     held: loom_game::PlatformerInput,
     clock: FixedClock,
@@ -363,6 +385,7 @@ struct Simulation {
     shattered: Map<InstanceId, (Body, bool)>,
     drawn: bool,
     reset_pending: bool,
+    refused_at_limit: bool,
     joints: usize,
     joint_limit: usize,
     limit: usize,
@@ -432,7 +455,14 @@ impl Simulations {
             sim.config.paused = config.paused;
             sim.time = time;
         }
+        if (sim.config.hz, sim.config.tick_hz, sim.config.time_scale) != (config.hz, config.tick_hz, config.time_scale) {
+            sim.tick_every = config.timing(&mut sim.clock, trust);
+            sim.config.hz = config.hz;
+            sim.config.tick_hz = config.tick_hz;
+            sim.config.time_scale = config.time_scale;
+        }
         if sim.reset_pending || sim.config != config || sim.size != size || time < sim.time {
+            sim.release_maps();
             **sim = Simulation::new(config, size, trust, time);
         }
         sim.camera = None;
@@ -564,10 +594,16 @@ impl Simulations {
         self.primary = self.first.take();
         self.worlds.retain(|_, sim| {
             if !std::mem::take(&mut sim.drawn) {
+                sim.release_maps();
                 return false;
             }
             sim.release();
             sim.release_letters();
+            if std::mem::take(&mut sim.refused_at_limit) && sim.has_space() {
+                self.changed = true;
+                moving = true;
+            }
+            if sim.camera.is_none() { sim.tracking = None; }
             sim.shattered.retain(|_, (_, drawn)| std::mem::take(drawn));
             for m in sim.members.values_mut() {
                 m.drawn = false;
@@ -590,7 +626,10 @@ impl Simulations {
 impl Simulation {
     fn active(&self) -> bool {
         !self.config.paused && (self.world.awake_body_count() > 0 || self.softs_move()
+            || self.tracking.as_ref().is_some_and(|t| t.state.moving() || t.reaim || t.pending > 0.)
             || self.heard.keeps_time() || self.held != Default::default()
+            || self.controllers.iter().any(|c| c.input != Default::default() || c.state.velocity != [0.; 2]
+                || !c.state.grounded && self.world.def().gravity.y * c.gravity_scale != 0.)
             || !self.drives.is_empty() || self.confetti.active() || self.letters_active())
     }
 
@@ -611,6 +650,7 @@ impl Simulation {
         self.world.step(self.clock.dt() as f32, self.config.substeps);
         self.drive(true);
         self.break_ties();
+        self.step_camera();
     }
 
     fn show(&mut self) {
@@ -642,13 +682,8 @@ impl Simulation {
             Trust::User => (1000, 1000),
             Trust::App => (4000, 4000),
         };
-        let speed = if trust == Trust::Untrusted {
-            config.time_scale.min(1.)
-        } else {
-            config.time_scale
-        };
-        let mut clock = FixedClock::new(config.hz, (4 * speed.ceil().max(1.) as i64).min(16));
-        clock.set_time_scale(speed);
+        let mut clock = FixedClock::new(config.hz, 4);
+        let tick_every = config.timing(&mut clock, trust);
         let mut world = World::new(WorldDef {
             gravity: config.gravity / config.scale,
             max_bodies: limit + 2,
@@ -681,19 +716,14 @@ impl Simulation {
         }
         Self {
             camera: None,
+            tracking: None,
             names: LayerNames::declared(&config.layers),
             size,
             world,
+            maps: Vec::new(),
             controllers: Default::default(),
             held: Default::default(),
-            tick_every: FixedClock::ticks_every(
-                config.hz,
-                config.tick_hz.min(match trust {
-                    Trust::App => 60.,
-                    Trust::User => 30.,
-                    Trust::Untrusted => 15.,
-                }),
-            ),
+            tick_every,
             clock,
             time,
             members: Map::default(),
@@ -701,6 +731,7 @@ impl Simulation {
             shattered: Map::default(),
             drawn: true,
             reset_pending: false,
+            refused_at_limit: false,
             joints: 0,
             joint_limit,
             limit: limit as usize,
@@ -748,40 +779,27 @@ impl Simulation {
         }
     }
 
+    fn has_space(&self) -> bool {
+        self.members.len() + self.letter_count() < self.config.limit.min(self.limit)
+    }
+
     fn add(&mut self, key: InstanceId, item: Item, position: V2, angle: f32) -> Option<i32> {
         let Item { body, links, label, circle, corner, size, layout, .. } = item;
-        if self.members.len() + self.letter_count() >= self.config.limit.min(self.limit) || !(size[0] > 0. && size[1] > 0.) {
+        if !(size[0] > 0. && size[1] > 0.) {
+            return None;
+        }
+        if !self.has_space() {
+            self.refused_at_limit = true;
             return None;
         }
         let s = self.config.scale;
         let geometry = body.geometry(size, s, circle, corner);
-        let id = self.world.create_body(&BodyDef {
-            angle,
-            linear_velocity: body.velocity / s,
-            angular_velocity: body.spin,
-            linear_damping: body.linear,
-            angular_damping: body.angular,
-            gravity_scale: body.gravity,
-            fixed_rotation: body.fixed || body.platformer.is_some(),
-            bullet: body.bullet,
-            ..BodyDef::new(body.kind, position)
-        });
+        let id = self.world.create_body(&body.definition(position, angle, s));
         if !self.world.is_valid(id) {
             return None;
         }
         let sides = if body.collide { body.sides.bits(&mut self.names) } else { (0x40000000, 0) };
-        let shape = ShapeDef {
-            density: body.density,
-            friction: body.friction,
-            restitution: body.restitution,
-            rolling_resistance: body.rolling,
-            sensor: body.sensor,
-            one_way: body.one_way,
-            events: body.events && self.heard.contacts(),
-            category: sides.0,
-            mask: sides.1,
-            ..ShapeDef::default()
-        };
+        let shape = body.shape(sides, self.heard.contacts());
         if self.world.add_shape(id, &geometry, &shape) < 0 {
             self.world.destroy_body(id);
             return None;

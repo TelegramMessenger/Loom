@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+mod dust;
+pub use dust::Dust;
+pub use document::glyphs::Meadow;
+pub use document::particles::{Alphabet, ParticleSettings, particle_budget};
 mod demo;
 pub use demo::demo_model;
 mod tree;
@@ -98,6 +102,7 @@ impl Bounds {
             hi: add(c, d),
         }
     }
+    #[inline]
     pub fn union(self, b: Self) -> Self {
         let minimum = |a: f32, b: f32| {
             if cfg!(target_vendor = "apple") {
