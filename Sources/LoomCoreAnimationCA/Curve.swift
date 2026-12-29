@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
@@ -42,24 +43,13 @@ public extension CAKeyframeAnimation {
     }
 }
 
-private extension LoomAnimationTiming.Preset {
-    var mediaName: CAMediaTimingFunctionName {
-        switch self {
-        case .linear: return .linear
-        case .easeIn: return .easeIn
-        case .easeOut: return .easeOut
-        case .easeInOut: return .easeInEaseOut
-        case .default: return .default
-        }
-    }
-}
-
 public extension LoomTiming {
     var function: CAMediaTimingFunction {
         switch self {
         case let .named(name):
-            let preset = LoomAnimationTiming.Preset(rawValue: name) ?? .default
-            return CAMediaTimingFunction(name: preset.mediaName)
+            var curve = loom_curve_name(name, name.utf8.count, true)
+            if !(1...5).contains(curve.kind) { curve = loom_curve_name("default", 7, true) }
+            return CAMediaTimingFunction(controlPoints: Float(curve.a), Float(curve.b), Float(curve.c), Float(curve.d))
         case let .bezier(a, b, c, d):
             return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
         }
@@ -278,8 +268,6 @@ package enum LoomCubeTurn {
 }
 
 public extension LoomRevealMotion {
-    static func position(near: Bool) -> CABasicAnimation { curve(near: near).basic(keyPath: "position") }
-
     static func flash(frame: CGRect, color: CGColor?, delay: Double, in host: CALayer) -> CALayer {
         let flash = CALayer()
         flash.actions = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull()]
