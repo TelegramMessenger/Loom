@@ -394,7 +394,7 @@ fn focus_survives_a_control_action_and_a_new_presentation() {
         .unwrap();
     assert!(matches!(
         changes,
-        [Change::Focus(Some(_)), Change::Activate { .. }]
+        [Change::Focus { next: Some(_), .. }, Change::Activate { .. }]
     ));
     assert!(after.revision > initial);
     surface.dark = true;

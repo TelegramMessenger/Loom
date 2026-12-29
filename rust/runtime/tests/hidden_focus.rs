@@ -159,7 +159,7 @@ fn a_key_that_repeats_presses_a_button_that_turns_its_own_page_once() {
     tab(&mut page, 400.);
     let space = [TimedInput { time: 0., event: Input::Key("space") }];
     let (_, changes) = page.step_inputs(&[], &space, surface(400.), &mut Lines, |_, _, _| Tap::default()).unwrap();
-    assert!(matches!(changes, [Change::Activate { .. }, Change::Focus(None)]));
+    assert!(matches!(changes, [Change::Activate { .. }, Change::Focus { next: None, .. }]));
     assert_eq!(sent(&page), ["accept"]);
     assert_eq!(rings(&page), 0);
     show(&mut page, Some(Given::Int(0)), 400.);

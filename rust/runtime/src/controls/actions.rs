@@ -14,6 +14,7 @@ use crate::{
 };
 use std::ops::Range;
 
+pub(super) const ON_FOCUS: u16 = 204;
 const ON_LINK: u16 = 68;
 const LINK_HANDLER: &str = "link";
 const FLAGS: [u32; 4] = [SHIFT, COMMAND, OPTION, CONTROL];
@@ -78,6 +79,7 @@ enum Call {
     },
     Focus(SlotId, String),
     LeaveHovered,
+    LeaveFocused,
     Write(SlotId, Input<'static>),
     WriteList(SlotId, usize),
     RunList(u32, usize),
@@ -95,8 +97,10 @@ pub struct Actions {
     swipe_reports: Vec<[(&'static str, Input<'static>); 4]>,
     arguments: Vec<Input<'static>>,
     pub(super) links: Vec<String>,
-    pub(crate) unhandled_link: Option<String>,
+    pub(crate)     unhandled_link: Option<String>,
     lists: Vec<List>,
+    skip_focus_blur: bool,
+    leave_focused: bool,
     pub(super) chose: Vec<ToggleChoice>,
 }
 
@@ -122,6 +126,12 @@ fn slot(props: &[EvaluatedProperty]) -> Option<SlotId> {
 
 fn action(props: &[EvaluatedProperty], key: u16) -> Option<ActionId> {
     property(props, key).and_then(|p| p.action)
+}
+
+fn text_field(s: &Session<'_>, id: u32) -> bool {
+    s.instances()
+        .get(id as usize)
+        .is_some_and(|node| node.kind == crate::layout::tree::Kind::TextField as u8)
 }
 
 fn number(s: &Session<'_>, props: &[EvaluatedProperty], key: u16) -> Option<f64> {
@@ -151,6 +161,14 @@ pub(crate) fn answers_link(session: &Session<'_>, text: u32) -> Result<bool> {
 }
 
 impl Actions {
+    pub(crate) fn skip_focus_blur(&mut self) {
+        self.skip_focus_blur = true;
+    }
+
+    pub(crate) fn leave_focused(&mut self) {
+        self.leave_focused = true;
+    }
+
     fn call(&mut self, instance: u32, property: u16, args: &[Input<'static>]) {
         let from = self.arguments.len();
         self.arguments.extend_from_slice(args);
@@ -363,6 +381,9 @@ impl Actions {
     ) -> Result<()> {
         use Input::{Bool, Double};
         self.calls.clear();
+        if std::mem::take(&mut self.leave_focused) {
+            self.calls.push(Call::LeaveFocused);
+        }
         self.reveal_ids.clear();
         self.swipe_reports.clear();
         self.arguments.clear();
@@ -637,29 +658,44 @@ impl Actions {
                         ],
                     )?;
                 }
-                Change::Focus(id) => {
-                    let Some(slot) = super::focus::focused_slot(s)? else {
-                        continue;
-                    };
-                    let name = if let Some(id) = id
-                        && target(id)?.control.kind == Kind::Field
+                Change::Focus { previous, next } => {
+                    let skip_focus_blur = std::mem::take(&mut self.skip_focus_blur);
+                    if !skip_focus_blur
+                        && previous != next
+                        && let Some(id) = previous
+                        && text_field(s, id)
+                        && action(properties(s, id)?, ON_FOCUS).is_some()
                     {
-                        super::focus::field_id(s, id)?
-                    } else {
-                        None
-                    };
-                    let last = if let Some(Call::Focus(_, text)) =
-                        previous_focus.and_then(|i| self.calls.get(i))
+                        self.call(id, ON_FOCUS, &[Bool(false), Bool(false), Bool(true)]);
+                    }
+                    if let Some(slot) = super::focus::focused_slot(s)? {
+                        let name = if let Some(id) = next
+                            && target(id)?.control.kind == Kind::Field
+                        {
+                            super::focus::field_id(s, id)?
+                        } else {
+                            None
+                        };
+                        let last = if let Some(Call::Focus(_, text)) =
+                            previous_focus.and_then(|i| self.calls.get(i))
+                        {
+                            text.as_str()
+                        } else if let Some(Value::String(id)) = s.state().get(slot.0 as usize) {
+                            s.values().string(*id)?
+                        } else {
+                            ""
+                        };
+                        if let Some(value) = super::focus::published(name, last) {
+                            previous_focus = Some(self.calls.len());
+                            self.calls.push(Call::Focus(slot, value.into()));
+                        }
+                    }
+                    if previous != next
+                        && let Some(id) = next
+                        && text_field(s, id)
+                        && action(properties(s, id)?, ON_FOCUS).is_some()
                     {
-                        text.as_str()
-                    } else if let Some(Value::String(id)) = s.state().get(slot.0 as usize) {
-                        s.values().string(*id)?
-                    } else {
-                        ""
-                    };
-                    if let Some(value) = super::focus::published(name, last) {
-                        previous_focus = Some(self.calls.len());
-                        self.calls.push(Call::Focus(slot, value.into()));
+                        self.call(id, ON_FOCUS, &[Bool(true), Bool(true), Bool(true)]);
                     }
                 }
                 Change::RemoveToken { instance, id } => {
@@ -785,6 +821,7 @@ impl Actions {
                 },
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
                 Call::LeaveHovered => Event::LeaveHovered,
+                Call::LeaveFocused => Event::LeaveFocused,
                 Call::Run {
                     instance,
                     property,

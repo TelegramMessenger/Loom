@@ -2973,7 +2973,10 @@ mod tests {
         assert_eq!(
             changes,
             &[
-                Change::Focus(Some(row)),
+                Change::Focus {
+                    previous: None,
+                    next: Some(row)
+                },
                 Change::PressLook(Some(row)),
                 Change::PressLook(None),
                 Change::Activate {

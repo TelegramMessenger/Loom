@@ -548,7 +548,7 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                     live.swipe_calls.extend(changes.iter().filter_map(|change| super::swipes::call(snap.session, change)));
                 }
                 looks.extend(changes.iter().filter_map(|change| match *change {
-                    Change::Focus(i) => Some((0, i)),
+                    Change::Focus { next, .. } => Some((0, next)),
                     Change::PressLook(i) => Some((1, i)),
                     Change::HoverColor(i) => Some((2, i)),
                     Change::HoverContent(i) => Some((3, i)),

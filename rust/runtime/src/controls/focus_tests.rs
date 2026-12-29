@@ -25,7 +25,13 @@ fn preview_and_disabled_fields_keep_focus() {
         time: 0.,
         event: Input::Focus(Some(id)),
     });
-    assert_eq!(c.batch(&mut scene, &events), [Change::Focus(Some(2))]);
+    assert_eq!(
+        c.batch(&mut scene, &events),
+        [Change::Focus {
+            previous: None,
+            next: Some(2)
+        }]
+    );
 }
 
 #[test]

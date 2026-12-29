@@ -38,7 +38,10 @@ impl KeyboardOutline {
                                     .dispatch(
                                         s,
                                         &scene.targets,
-                                        &[Change::Focus(Some(i))],
+                                        &[Change::Focus {
+                                            previous: None,
+                                            next: Some(i),
+                                        }],
                                         |_, _, _| Tap {
                                             local: Default::default(),
                                             window: Default::default(),

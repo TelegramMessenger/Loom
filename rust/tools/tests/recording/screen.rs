@@ -114,7 +114,7 @@ impl Screen {
             .step_inputs(&[], &inputs, self.surface, &mut Host, tap)
             .unwrap();
         let focus = changes.iter().rev().find_map(|change| match change {
-            Change::Focus(next) => Some(*next),
+            Change::Focus { next, .. } => Some(*next),
             _ => None,
         });
         self.collect();

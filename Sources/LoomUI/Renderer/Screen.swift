@@ -3179,7 +3179,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func isShown(_ e: Element) -> Bool { e.isShown(in: runtime.root) }
 
     private func reportFocus(_ e: Element, focused: Bool, responder: Bool) {
-        guard let action = e.style.onFocus else { return }
+        guard !(hostedPage?.takesKeys == true && e.kind == .textField), let action = e.style.onFocus else { return }
         runtime.perform(action: action, on: e, arguments: [.bool(focused), .bool(responder), .bool(true)])
     }
 

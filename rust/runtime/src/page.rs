@@ -1087,8 +1087,12 @@ impl<'doc> Page<'doc> {
                     self.layout.measure_tokens(&self.session, host)?;
                     self.layout.choose_token(&self.session, instance, Some(token), &mut Vec::new())?;
                     if state.controls.focus != Some(instance) {
+                        let previous = state.controls.focus;
                         state.controls.set_focus(Some(instance));
-                        change = Some(Change::Focus(Some(instance)));
+                        change = Some(Change::Focus {
+                            previous,
+                            next: Some(instance),
+                        });
                     }
                 }
             }
@@ -3208,7 +3212,7 @@ impl<'doc> Page<'doc> {
                     }
                     changed |= matches!(
                         change,
-                        Change::Focus(_)
+                        Change::Focus { .. }
                             | Change::PressLook(_)
                             | Change::HoverColor(_)
                             | Change::HoverContent(_)
@@ -3488,11 +3492,20 @@ impl<'doc> Page<'doc> {
 
     fn leave_unseen_focus(&mut self, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
         let Some(state) = &mut self.interaction else { return Ok(()) };
-        let removed = std::mem::take(&mut state.controls.focus_is_removed) && state.controls.focus.is_none();
+        let removed_focus = state.controls.removed_focus.take();
+        let removed = removed_focus.is_some() && state.controls.focus.is_none();
         let closed = state.controls.focus.is_some_and(|instance| self.layout.closes_field(&state.view, instance));
         let focused = state.controls.focus.and_then(|instance| self.layout.element(instance as usize));
         if !removed && !closed && !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
+            self.session.discard_focused();
             return Ok(());
+        }
+        if removed {
+            state.controls.focus = removed_focus;
+            state.actions.leave_focused();
+            state.actions.skip_focus_blur();
+        } else {
+            self.session.discard_focused();
         }
         self.move_focus(None, self.surface, host)
     }
@@ -3501,12 +3514,25 @@ impl<'doc> Page<'doc> {
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| {
             let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
-            state.controls.set_focus(next);
+            let previous = state.controls.focus;
+            if previous != next {
+                state.controls.pending_field = None;
+                state.controls.focus = next;
+            }
             let captured = state.controls.capture(&mut self.session);
             self.session.project(|session| {
-                state.actions.dispatch(session, state.view.targets(), &[Change::Focus(next)], |_, _, _| Tap::default())
+                state.actions.dispatch(
+                    session,
+                    state.view.targets(),
+                    &[Change::Focus { previous, next }],
+                    |_, _, _| Tap::default(),
+                )
             })?;
-            self.present_with_field(surface, host, false, None, Some(captured))
+            self.present_with_field(surface, host, false, None, Some(captured))?;
+            if next.is_none() {
+                self.session.discard_focused();
+            }
+            Ok(())
         }))
         .unwrap_or(Err(Error::PageFault));
         self.settle(&result);

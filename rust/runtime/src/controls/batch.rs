@@ -483,7 +483,10 @@ pub enum Change {
         side: bool,
         local: Point,
     },
-    Focus(Option<u32>),
+    Focus {
+        previous: Option<u32>,
+        next: Option<u32>,
+    },
     DoubleTap {
         instance: u32,
         action: ActionId,
@@ -619,7 +622,7 @@ pub struct Controls {
     press_handler: Option<(u32, Point)>,
     finger: FingerDrag,
     pub focus: Option<u32>,
-    pub(crate) focus_is_removed: bool,
+    pub(crate) removed_focus: Option<u32>,
     pub(crate) pending_field: Option<usize>,
     pub(crate) tips: Option<TooltipState>,
     pub(crate) bars: super::scroll_bar::Bars,
@@ -2733,10 +2736,12 @@ impl Controls {
     }
 
     pub(crate) fn set_focus(&mut self, next: Option<u32>) {
-        if self.focus != next {
+        let previous = self.focus;
+        if previous != next {
             self.pending_field = None;
             self.focus = next;
-            self.changes.push(Change::Focus(next));
+            self.removed_focus = None;
+            self.changes.push(Change::Focus { previous, next });
         }
     }
 
@@ -2994,6 +2999,7 @@ impl Controls {
         if self.keeps_hovered {
             session.hold_hovered(self.hover, self.hover_point);
         }
+        session.hold_focused(self.focus);
         self.capture_instances(session.instances())
     }
 
@@ -3114,7 +3120,11 @@ impl Controls {
         self.hover_color = color;
         self.pinches[0].instance = magnify;
         self.pinches[1].instance = rotate;
-        self.focus_is_removed |= self.focus.is_some() && focus.is_none();
+        if focus.is_some() {
+            self.removed_focus = None;
+        } else if self.focus.is_some() {
+            self.removed_focus = self.focus;
+        }
         self.focus = focus;
         self.hover = hover;
         if let Some((p, id)) = self.press.as_mut().zip(press) {
