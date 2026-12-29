@@ -2,23 +2,64 @@ use crate::builtins;
 use crate::model::Value;
 use crate::values::{Result, Values};
 use std::borrow::Cow;
-use std::io::Write;
+use std::fmt::{self, Write};
 
-pub(super) fn text<'a>(
+struct Buffer<'a> {
+    bytes: &'a mut [u8],
+    len: usize,
+}
+
+impl Write for Buffer<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let dest = self.bytes[self.len..]
+            .get_mut(..s.len())
+            .ok_or(fmt::Error)?;
+        dest.copy_from_slice(s.as_bytes());
+        self.len += s.len();
+        Ok(())
+    }
+}
+
+impl super::Machine<'_, '_> {
+    #[inline(never)]
+    pub(super) fn concat(
+        &mut self,
+        start: usize,
+        slice: &mut usize,
+        left: &mut usize,
+    ) -> Result<Value> {
+        let mut buffer = [0; 96];
+        let Some(text) = text(self.values(), &self.stack[start..], &mut buffer)? else {
+            return Ok(Value::Null);
+        };
+        let extra = text.len() >> 5;
+        if extra <= *left {
+            *left -= extra;
+        } else {
+            *slice = self.budget.step_slow(*slice - *left, extra)?;
+            *left = *slice;
+        }
+        self.arena.push_text(&text)
+    }
+}
+
+fn text<'a>(
     values: Values<'_>,
     args: &[Value],
     buffer: &'a mut [u8],
 ) -> Result<Option<Cow<'a, str>>> {
     let fallback = || builtins::join(values, args, "").map(|s| s.map(Cow::Owned));
-    let size = buffer.len();
-    let mut out = &mut buffer[..];
+    let mut out = Buffer {
+        bytes: buffer,
+        len: 0,
+    };
     for &value in args {
         let written = match value {
-            Value::String(id) => out.write_all(values.string(id)?.as_bytes()),
+            Value::String(id) => out.write_str(values.string(id)?),
             Value::Int(i) => write!(out, "{i}"),
             Value::Double(d) if d.trunc() == d && d.abs() < 9.2e18 => write!(out, "{}", d as i64),
             Value::Double(d) if (0.0001..1e15).contains(&d.abs()) => write!(out, "{d}"),
-            Value::Bool(b) => out.write_all(if b { b"true" } else { b"false" }),
+            Value::Bool(b) => out.write_str(if b { "true" } else { "false" }),
             Value::Null => continue,
             _ => return fallback(),
         };
@@ -26,7 +67,7 @@ pub(super) fn text<'a>(
             return fallback();
         }
     }
-    let len = size - out.len();
+    let len = out.len;
     Ok(Some(Cow::Borrowed(
         std::str::from_utf8(&buffer[..len]).unwrap(),
     )))

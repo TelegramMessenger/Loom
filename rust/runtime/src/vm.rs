@@ -690,17 +690,8 @@ impl Machine<'_, '_> {
                         } else {
                             list
                         }
-                    } else if let Some(text) = concat::text(self.values(), args, &mut [0; 96])? {
-                        let extra = text.len() >> 5;
-                        if extra <= left {
-                            left -= extra;
-                        } else {
-                            slice = self.budget.step_slow(slice - left, extra)?;
-                            left = slice;
-                        }
-                        self.arena.push_text(&text)?
                     } else {
-                        Value::Null
+                        self.concat(start, &mut slice, &mut left)?
                     };
                     self.stack.truncate(start);
                     value
