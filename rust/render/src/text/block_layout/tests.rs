@@ -97,3 +97,17 @@ fn paragraph_cutout_shifts_the_last_line_but_rtl_omits_its_extra_width() {
         assert_eq!((f.width, f.flush), if rtl { (35., 1.) } else { (50., 0.) });
     }
 }
+
+#[test]
+fn a_line_starting_in_a_gap_and_reaching_a_header() {
+    let blocks = [block(0, 3, 0), Block { start: 4, ..headed() }];
+    for quote in [false, true] {
+        let o = options(quote);
+        let mut f = Flow::new(&o, &blocks);
+        f.advance(&o, &blocks, 3, 30., false);
+        assert_eq!(f.slot.index, -1);
+        f.advance(&o, &blocks, 3, 30., false);
+        assert_eq!(f.backdrop.index, 1);
+        assert_eq!(f.backdrop.height, if quote { 42. } else { 22. });
+    }
+}

@@ -73,7 +73,6 @@ pub struct Options {
     pub quote: bool,
     pub clips: bool,
     pub text_view: bool,
-    pub fills_width: bool,
 }
 
 #[repr(C)]
@@ -158,7 +157,7 @@ impl Flow {
         let position = if o.quote { start.min(o.length.saturating_sub(1)) } else { start };
         let index = if o.length > 0 { blocks.at(position) } else { None };
         let block = index.map(|i| blocks.items[i]);
-        let opens = block.map(|b| b.id) != previous.map(|b| b.id);
+        let opens = (o.quote || block.is_some()) && block.map(|b| b.id) != previous.map(|b| b.id);
         let fit = self.rows == o.limit.saturating_sub(1) && !o.clips;
         let mut slot = Slot { start, index: index.map_or(-1, |i| i as isize), opens, fit, ..Default::default() };
         if let Some(b) = block {
@@ -194,9 +193,6 @@ impl Flow {
         } else if o.quote {
             self.height = o.line_height + o.spacing;
         }
-        if o.fills_width {
-            self.width = self.width.max(o.width);
-        }
         self.done = true;
     }
 
@@ -226,9 +222,6 @@ impl Flow {
                 self.height += o.line_height;
                 self.height += o.spacing;
             }
-            if o.fills_width {
-                self.width = self.width.max(o.width);
-            }
             self.done = true;
             return;
         }
@@ -242,7 +235,7 @@ impl Flow {
         if let Some(b) = previous
             && ((o.quote && end >= o.length) || blocks.at(end).map(|i| items[i].id) != Some(b.id))
         {
-            self.height += b.padding * 1.5;
+            self.height += if o.quote { b.padding + b.padding / 2. } else { b.padding * 1.5 };
         }
         if o.clips && self.rows == o.limit {
             self.truncated = end < o.length;

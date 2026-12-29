@@ -111,7 +111,7 @@ typedef struct {
 typedef struct {
     intptr_t length, limit;
     double width, lineHeight, spacing, lift, offset, flush, cutWidth, cutHeight;
-    bool leadingCut, hasCut, quote, clips, textView, fillsWidth;
+    bool leadingCut, hasCut, quote, clips, textView;
 } LoomBlockOptions;
 typedef struct {
     intptr_t index, start, length;

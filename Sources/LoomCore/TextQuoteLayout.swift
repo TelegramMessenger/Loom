@@ -96,7 +96,7 @@ public struct TextQuoteLayout<Line: LoomFlowLine> {
         }
         let options = LoomBlockOptions(length: length, limit: limit, width: width, lineHeight: lineHeight,
                                        spacing: spacing, lift: lift, offset: 0, flush: 0, cutWidth: 0, cutHeight: 0,
-                                       leadingCut: false, hasCut: false, quote: true, clips: clips, textView: false, fillsWidth: false)
+                                       leadingCut: false, hasCut: false, quote: true, clips: clips, textView: false)
         var layout = BlockLayout(blocks, options: options)
         while !layout.flow.done {
             let slot = layout.flow.slot
