@@ -245,7 +245,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return layer.convert(convert(point, from: nil), from: content)
     }
     private var knobGrab: CGPoint?, sliderPending: (id: ObjectIdentifier, fraction: Double)?
-    var editedKeyFields: [LoomLayer] = [] { didSet { if !editedKeyFields.isEmpty { rustPage?.inputsChanged = true } } }
+    var editedKeyFields: [LoomLayer] = []
     weak var keyEntryTracking: KeyEntryLayer?, tokenFieldTracking: LoomTokenizedView?, searchFieldTracking: LoomSearchField?
     var tokenFieldControls = 0, searchFieldControls = 0
     private(set) weak var hovered: Element?
