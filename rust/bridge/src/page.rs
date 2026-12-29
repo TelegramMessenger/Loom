@@ -4119,3 +4119,5 @@ mod pointer_tests;
 mod press_tests;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod form_tests;
