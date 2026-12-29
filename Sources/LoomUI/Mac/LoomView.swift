@@ -2131,8 +2131,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let field = e.renderObject as? CodeFieldLayer {
                 field.view = self
                 LoomView.addShake(to: field)
-            } else if let layer = e.renderObject as? CALayer {
-                LoomView.addShake(to: layer)
+            } else {
+                shakeLayers(of: e, id: id)
             }
             if beep { LoomView.beep() }
         case let .codeFieldEmptyCell(e):
@@ -2157,20 +2157,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             LoomView.beep()
             return
         }
-        func shakeLayers(_ e: Element) {
-            if let layer = e.renderObject as? CALayer {
-                LoomView.addShake(to: layer)
-            } else {
-                e.children.forEach(shakeLayers)
-            }
-        }
-        shakeLayers(container)
+        shakeLayers(of: container, id: id)
         for (key, control) in natives {
             guard let e = controlElements[key], LoomShakeMotion.isDescendant(e, of: container) else { continue }
             if control.view.layer == nil { control.view.wantsLayer = true }
             if let viewLayer = control.view.layer { LoomView.addShake(to: viewLayer) }
         }
         if beep { LoomView.beep() }
+    }
+
+    private func shakeLayers(of e: Element, id: String) {
+        let shown = (e.renderObject as? CALayer).map { [$0] } ?? attachmentLayers(id: id)
+        if shown.isEmpty { e.children.forEach { shakeLayers(of: $0, id: $0.style.id) } } else { shown.forEach(LoomView.addShake) }
     }
 
     static func addShake(to layer: CALayer) {

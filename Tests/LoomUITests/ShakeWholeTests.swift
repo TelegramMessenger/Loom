@@ -60,7 +60,7 @@ final class ShakeWholeTests: LoomUITestCase {
         defer { window.close() }
         let inside = try XCTUnwrap(inputs["amount"])
         let outside = try XCTUnwrap(inputs["other"])
-        let card = try XCTUnwrap(view.element(id: "card")?.renderObject as? CALayer)
+        let card = try XCTUnwrap(view.rustPage?.layers(id: "card").first)
         view.shakeWhole(id: "card")
         let fieldLayer = try XCTUnwrap(inside.field.layer)
         for layer in [card, fieldLayer] {
@@ -79,10 +79,10 @@ final class ShakeWholeTests: LoomUITestCase {
     func testAContainerWithoutItsOwnLayerShakesItsChildrensLayers() throws {
         let (view, window) = try makeView()
         defer { window.close() }
-        XCTAssertNil(view.element(id: "bare")?.renderObject as? CALayer)
-        let dot = try XCTUnwrap(view.element(id: "dot")?.renderObject as? CALayer)
+        let card = try XCTUnwrap(view.rustPage?.layers(id: "card").first)
+        let dot = try XCTUnwrap(view.rustPage?.layers(id: "dot").first)
         view.shakeWhole(id: "bare")
-        XCTAssertNotNil(dot.animation(forKey: "position"))
+        XCTAssertEqual([card, dot].map { $0.animation(forKey: "position") != nil }, [false, true])
         XCTAssertNil(inputs["amount"]?.field.layer?.animation(forKey: "position"))
     }
 
