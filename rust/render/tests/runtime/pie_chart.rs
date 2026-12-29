@@ -109,6 +109,7 @@ fn tiny_text_is_cut_and_never_smaller_than_one_point() {
     for (side, limit) in [(100., 40.), (20., 8.)] {
         labels(&[1], "aaaaaaaaaa", side, side, |pie, frame| {
             assert_eq!(pie.layout.total_limit(), limit);
+            let mut measured_digits = false;
             let mut tries = Vec::new();
             let mut widths = Vec::new();
             let mut fitted = None;
@@ -117,12 +118,15 @@ fn tiny_text_is_cut_and_never_smaller_than_one_point() {
                 frame,
                 |glyph, size, remaining, _, _| {
                     let width = if glyph == "a" {
-                        if tries.last() != Some(&size) {
+                        if measured_digits {
+                            measured_digits = false;
                             tries.push(size);
                             widths.push(remaining);
                         }
                         f64::from(size)
                     } else {
+                        assert!(matches!(glyph.as_bytes(), [b'0'..=b'9']));
+                        measured_digits = true;
                         0.
                     };
                     Ok(Label {
