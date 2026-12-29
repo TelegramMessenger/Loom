@@ -14,7 +14,7 @@ extension TextBox {
                                 spoilers: !spoilers.isEmpty, shown: spoiler == .shown, only: spoiler == .only, piece: piece != nil, strikes: !legacyStrikes.isEmpty, underlined: underlined, images: !images.isEmpty)
         let colors = plan.hosted ? [] : colorRanges, ranges = colors.map { LoomPaintRange(start: $0.range.location, length: $0.range.length) }
         let spans = visible == nil || plan.hosted || plan.piece ? [] : inkSpans()
-        let inputs = plan.hosted || plan.piece ? [] : lines.enumerated().map { i, line in
+        let inputs: [LoomPaintLine] = plan.hosted || plan.piece ? [] : lines.enumerated().map { i, line in
             let span = i < spans.count ? spans[i] : (top: -CGFloat.infinity, bottom: CGFloat.infinity)
             return LoomPaintLine(span: LoomPaintRange(start: line.characterRange.location, length: line.characterRange.length), top: span.top, bottom: span.bottom,
                                  min_y: Double(visible?.lowerBound ?? -.infinity), max_y: Double(visible?.upperBound ?? .infinity),
