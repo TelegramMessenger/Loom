@@ -189,7 +189,7 @@ impl Labels {
     }
 }
 impl DocumentScene {
-    fn name_of(&self, snapshot: &Snapshot<'_>, mut id: Id) -> &str {
+    pub(super) fn name_of(&self, snapshot: &Snapshot<'_>, mut id: Id) -> &str {
         loop {
             if let Some((_, s)) = snapshot
                 .key(id)
@@ -203,7 +203,7 @@ impl DocumentScene {
             id = parent;
         }
     }
-    pub fn take_events(&mut self) -> Vec<loom_runtime::host::SceneEvent> {
+    pub(super) fn take_body_events(&mut self) -> Vec<loom_runtime::host::SceneEvent> {
         use loom_runtime::host::SceneEvent;
         let reports = &mut self.driver.scene.bodies().reports;
         let settled = std::mem::take(&mut reports.settled);

@@ -24,6 +24,7 @@ impl ModelBuilder for Rest {
 #[derive(Clone, PartialEq)]
 pub struct Play {
     pub clip: String,
+    pub events: Vec<(String, f32, String)>,
     pub looped: bool,
     pub blend: f32,
     pub speed: Option<f32>,
@@ -49,6 +50,7 @@ pub trait ModelPlayer: Send + Sync {
     fn command(&mut self, command: ModelCommand<'_>) -> bool;
     fn advance(&mut self, dt: f32) -> Option<Bounds>;
     fn moving(&self) -> bool;
+    fn take_events(&mut self) -> Vec<(String, String)>;
     fn skin(&self) -> Option<&Arc<[Matrix]>>;
 }
 

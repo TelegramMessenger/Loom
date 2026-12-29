@@ -176,6 +176,7 @@ pub enum SceneEvent {
     Collision(String, String, f64),
     Sensor(String, String),
     Arrive(String),
+    Animation(String, String, String),
     Settled,
 }
 

@@ -1961,6 +1961,9 @@ impl<'a> Session<'a> {
                     SceneEvent::Arrive(id) if session.has_handler("arrive3d") => {
                         session.step(&[Event::Handler("arrive3d", &[Input::Text(&id)])])?;
                     }
+                    SceneEvent::Animation(name, id, clip) if session.has_handler("animationEvent") => {
+                        session.step(&[Event::Handler("animationEvent", &[Input::Text(&name), Input::Text(&id), Input::Text(&clip)])])?;
+                    }
                     SceneEvent::Settled if session.has_handler("settle3d") => session.step(&[Event::Handler("settle3d", &[])])?,
                     _ => (),
                 }
