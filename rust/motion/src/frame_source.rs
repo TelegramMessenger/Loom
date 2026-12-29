@@ -128,6 +128,7 @@ pub struct FrameStore<P = FramePixels> {
     now: f64,
     is_active: bool,
     is_reduced: bool,
+    playing: HashMap<(u64, u64), reel::Playing>,
 }
 
 impl<P> Default for FrameStore<P> {
@@ -145,6 +146,7 @@ impl<P> Default for FrameStore<P> {
             now: 0.,
             is_active: false,
             is_reduced: false,
+            playing: HashMap::new(),
         }
     }
 }

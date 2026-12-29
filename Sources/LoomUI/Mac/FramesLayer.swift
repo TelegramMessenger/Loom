@@ -107,7 +107,7 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
         }
         let frame = shown.seconds / Double(max(1, shown.length))
         let length = Double(shown.piece) * frame
-        let identity = "\(name) \(pixels) \(color?.components ?? [])"
+        let identity = "\(name) \(pixels) \(shown.piece) \(color?.components ?? [])"
         if installed != identity {
             layer.removeAllAnimations()
             installed = identity
