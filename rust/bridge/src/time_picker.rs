@@ -189,3 +189,83 @@ pub fn key(key: TimeKey) -> i8 {
         TimeKey::Ignore => -4,
     }
 }
+
+#[test]
+fn time_picker_key_edits_commit_once_and_keep_pending_digits_when_blocked() {
+    use loom_runtime::controls::pickers::{time_key, time_key_name};
+
+    let start = PickerEdit::result(TimePicker::default(), false, false);
+    let press = |state: PickerEdit, code| state.press(time_key(code, false, false, true));
+    assert!(!press(start, 18).state.accepted);
+    let first = press(start.begin(0, true), 18);
+    assert_eq!(first.action, 1);
+    assert_eq!(first.state.time.hours, 1);
+    assert!(!first.state.advances);
+    assert!(!first.state.replaces);
+
+    for (busy, enabled) in [(true, true), (false, false)] {
+        for key in [time_key(25, false, busy, enabled), time_key_name("right", false, busy, enabled)] {
+            let refused = first.state.press(key);
+            assert_eq!(refused.action, -4);
+            assert!(!refused.state.accepted);
+            assert_eq!(refused.state.picker(), first.state.picker());
+        }
+    }
+
+    let second = press(first.state, 26);
+    assert_eq!(second.action, 7);
+    assert_eq!(second.state.time.hours, 17);
+    assert_eq!(second.state.focused, 1);
+    assert!(second.state.advances && second.state.replaces);
+    let zero = press(second.state, 82);
+    let next = press(zero.state, 87);
+    assert_eq!(next.state.time.minutes, 5);
+    assert_eq!(next.state.focused, 0);
+    let back = next.state.press(time_key_name("tab", true, true, true));
+    assert_eq!(back.action, -1);
+    assert_eq!(back.state.focused, 1);
+    assert_eq!(press(back.state, 53).action, -3);
+}
+
+#[test]
+fn time_picker_field_frames_and_pointer_edges_match_measured_layout() {
+    use loom_runtime::{layout::box_model::Size, model::Frame};
+
+    let style = metrics();
+    assert_eq!((style.font_size, style.weight, style.radius), (13., 400., 4.));
+    for scale in [1., 1.5, 2.] {
+        for seconds in [None, Some(7)] {
+            let time = TimeValue { hours: 9, minutes: 41, seconds };
+            let size = Point { x: 119.5 * scale, y: 29.5 * scale };
+            let measure = |text: &str| {
+                let (width, height) = match text {
+                    "09" => (16.25, 16.),
+                    "41" => (15., 17.),
+                    "07" => (17., 16.5),
+                    ":" => (3.25, 15.5),
+                    _ => unreachable!(),
+                };
+                Size { width: width * scale, height: height * scale }
+            };
+            let reference = TimeLayout::measured(time, size, |s| Ok::<_, ()>(measure(s))).unwrap();
+            let mut fields: Vec<_> = time.digits().map(|digits| {
+                let line = measure(&digits);
+                ControlRect {
+                    width: line.width.ceil() + style.padding_x,
+                    height: line.height + style.padding_y,
+                    ..ControlRect::default()
+                }
+            }).collect();
+            let colon = measure(":");
+            let pair = layout(size.x, size.y, colon.width.ceil(), colon.height, &mut fields);
+            assert_eq!(reference.separators, [Frame::from(pair.first), Frame::from(pair.second)]);
+            for (index, field) in fields.into_iter().enumerate() {
+                assert_eq!(reference.fields[index], Frame::from(field));
+                assert!(contains(field, field.x, field.y));
+                assert!(!contains(field, field.x + field.width, field.y));
+                assert!(!contains(field, field.x, field.y + field.height));
+                assert!(!contains(field, pair.first.x, pair.first.y));
+            }
+        }
+    }
+}
