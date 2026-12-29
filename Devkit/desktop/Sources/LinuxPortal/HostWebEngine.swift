@@ -11,8 +11,7 @@ final class HostWebEngine {
     private var starting = false
     private var generation: UInt64 = 0
     var startHelper: (String) -> Bool = { helper in
-        let generation = HostWebEngine.shared.currentGeneration
-        loom_webkit_start(helper) { kind, page, text in
+        return loom_webkit_start(helper, HostWebEngine.shared.currentGeneration) { generation, kind, page, text in
             HostWebEngine.shared.handleEvent(kind, page, String(cString: text), generation: generation)
         }
     }
