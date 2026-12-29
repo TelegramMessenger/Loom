@@ -144,6 +144,24 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertEqual(client.crashCount, 0)
     }
 
+    func testCommandsAfterEndAndCloseAreIgnoredUntilStarted() throws {
+        try startCommandLogger()
+        let page = HostWebPage([:], pane: nil, client: Client())
+        let id = page.id
+
+        page.end()
+        page.reload()
+        page.stop()
+
+        page.receive("started", [:])
+        page.reload()
+        page.close()
+        page.reload()
+
+        let commands = try waitForCommands(pageID: id, count: 3)
+        XCTAssertEqual(commands.compactMap { $0["do"] as? String }, ["open", "reload", "close"])
+    }
+
     private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-host-webpage-\(UUID().uuidString)")
     private static let logURL = folder.appendingPathComponent("commands.jsonl")
     private static let helperURL = folder.appendingPathComponent("helper.py")

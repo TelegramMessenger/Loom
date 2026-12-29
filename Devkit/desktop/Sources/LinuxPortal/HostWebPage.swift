@@ -100,7 +100,10 @@ public final class HostWebPage: LinuxWebPage {
     }
 
     @discardableResult
-    func send(_ action: String, _ values: [String: Any] = [:]) -> Bool { HostWebEngine.shared.send(action, page: id, values) }
+    func send(_ action: String, _ values: [String: Any] = [:]) -> Bool {
+        guard id != 0, !ending, !ended else { return false }
+        return HostWebEngine.shared.send(action, page: id, values)
+    }
 
     public func show(in _: UInt32, area: CGRect, clip _: CGRect, under _: [CGRect] = [], isReachable _: Bool = true) {
         guard let pane, case let width = pane.bounds.width, width > 0 else { return }
