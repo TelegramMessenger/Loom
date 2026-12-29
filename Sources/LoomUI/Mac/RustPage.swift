@@ -521,7 +521,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
 
     private let keptSpans = LoomRustSpans()
 
-    fileprivate static func directLeaf(_ pipeline: LoomPipeline, page: LoomRustPage? = nil, _ kind: LoomMacResource, _ s: borrowing Style, _ font: FontSpec, _ foreground: ColorRef?, _ size: CGSize, _ textFlags: UInt32) -> Any? {
+    fileprivate static func directLeaf(_ pipeline: LoomPipeline, page: LoomRustPage? = nil, _ kind: LoomMacResource, _ s: borrowing Style, _ font: FontSpec, _ foreground: ColorRef?, _ size: CGSize, _ textFlags: UInt32, slides: @autoclosure () -> Bool) -> Any? {
         let text = pipeline.textSystem, scale = text.scale, theme = text.theme
         if kind == .text {
             guard s.isDirectText else { return nil }
@@ -529,13 +529,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             guard !GPUIText.enabled else { return nil }
             #endif
             let color = theme.color(foreground, default: "text"), revealed = textFlags & 1 != 0, space = pipeline.renderer.space
-            let entry = page?.isLive != false || s.pushesContent || s.morphsText ? nil : page?.openingText(text.key(s, font: font, foreground: foreground))
+            let entry = page?.isLive != false || s.pushesContent || s.keepsShownText ? nil : page?.openingText(text.key(s, font: font, foreground: foreground))
             func paint(_ image: CGImage?, _ gravity: CALayerContentsGravity) -> Any { LoomMacPaintImage(image, scale, gravity, false, ImageLayer.fullCenter, true) }
             if textFlags & 16 == 0, let hit = entry?.raster, hit.size == size, hit.scale == scale, hit.color == color, hit.image.colorSpace == space, (!TextLayer.drawsIntoStores || pipeline.renderer.prefersSharedTextRasters), !LoomRasterSpace.isChromatic(color) { return paint(hit.image, hit.gravity) }
             let box = text.box(s, font: font, foreground: foreground, maxWidth: size.width)
             guard TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) == nil else { return nil }
-            guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else { return paint(nil, .center) }
-            let morphs = s.morphsText, align = s.textAlign, curve = s.motionCurve
+            let keepsText = s.keepsShownText, morphs = s.morphsText, slides = morphs && slides(), align = s.textAlign, curve = s.motionCurve
             func attached(_ paint: Any) -> Any {
                 let ink: Any
                 if textFlags & 16 != 0 {
@@ -545,18 +544,19 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                         box.revealPaths(counts.map(\.intValue), origin: origin, bounds: bounds)
                     }
                 } else { ink = paint }
-                guard morphs || !box.emojis.isEmpty || !box.spoilers.isEmpty && !revealed else { return ink }
+                guard keepsText || !box.emojis.isEmpty || !box.spoilers.isEmpty && !revealed else { return ink }
                 return LoomMacTextMedia(ink, box.size, box.key.smooth && box.key.host == nil) { [weak renderer = pipeline.renderer] layer, kept, origin in
-                    var media = kept as? LoomInlineEmoji ?? (morphs ? LoomMorphingText() : LoomInlineEmoji())
-                    if morphs != (media is LoomMorphingText) { media.removeAll(); media = morphs ? LoomMorphingText() : LoomInlineEmoji() }
+                    var media = kept as? LoomInlineEmoji ?? (keepsText ? LoomMorphingText() : LoomInlineEmoji())
+                    if keepsText != (media is LoomMorphingText) { media.removeAll(); media = keepsText ? LoomMorphingText() : LoomInlineEmoji() }
                     let plain = media.isEmpty
-                    if !plain || !box.emojis.isEmpty || !morphs { media.host(box, in: layer, at: origin, renderer: renderer, tint: color, revealed: revealed) }
+                    if !plain || !box.emojis.isEmpty || !keepsText { media.host(box, in: layer, at: origin, renderer: renderer, tint: color, revealed: revealed) }
                     if !revealed && !box.spoilers.isEmpty { TextLayer.placeDust(&media.covers, in: layer, box: box, at: origin, color: color, frozen: renderer?.dustFrozen == true) }
                     else { media.covers.forEach { $0.removeFromSuperlayer() }; media.covers = [] }
-                    (media as? LoomMorphingText)?.show(TextMorph.Side(box: box, color: color, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: align), in: layer, scale: scale, space: space, curve: curve, plain: plain && textFlags & 16 == 0)
+                    (media as? LoomMorphingText)?.show(TextMorph.Side(box: box, color: color, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: align), in: layer, scale: scale, space: space, curve: curve, morphs: morphs, slides: slides, plain: plain && textFlags & 16 == 0)
                     return media
                 }
             }
+            guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else { return keepsText ? attached(paint(nil, .center)) : paint(nil, .center) }
             let liveSpoiler = !revealed && !box.spoilers.isEmpty && box.hostDecoration?.drawsLiveWithConcealedSpoilers == true
             if !box.spoilers.isEmpty && !liveSpoiler {
                 let concealed = !revealed && box.spoilers.contains(NSRange(location: 0, length: box.string.length))
@@ -746,7 +746,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
         var fast = reader, style = Style()
         if kind == .text || kind == .picture, let leaf = fast.readLeaf(into: &style, keeping: keptSpans) {
-            if let paint = Self.directLeaf(view.pipeline, page: self, kind, style, leaf.font, leaf.foreground, frame.size, textFlags) {
+            if let paint = Self.directLeaf(view.pipeline, page: self, kind, style, leaf.font, leaf.foreground, frame.size, textFlags, slides: loom_page_text_slides(page.id, instance)) {
                 if let old { drawn[id] = nil; clear(old) }
                 return paint
             }
@@ -2787,7 +2787,7 @@ final class LoomRustLayerPage {
             parts[key] = (layer, element); return layer
         }
         if kind == .text || kind == .picture, let leaf = reader.readLeaf(into: &style),
-           let paint = LoomRustPage.directLeaf(pipeline, kind, style, leaf.font, leaf.foreground, frame.size, textFlags) { return paint }
+           let paint = LoomRustPage.directLeaf(pipeline, kind, style, leaf.font, leaf.foreground, frame.size, textFlags, slides: loom_page_text_slides(page.id, instance)) { return paint }
         host.runtime.document.refused("draw.layer.\(kind)", "resource", String(instance))
         return nil
     }

@@ -164,6 +164,80 @@ final class TextMorphTests: XCTestCase {
         XCTAssertGreaterThan(distance(middle, new) * 20, whole)
     }
 
+    private func travel(_ motion: String = "", around: String = "", stack: String = "", event: String = "move", steps: [Double]) throws -> CGFloat {
+        TextLayer.reducesMotion = { false }
+        let source = """
+        state step = 0
+        on move(to) { step = to }
+        on slide(to) { withAnimation(0.3) { step = to } }
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ffffff").frame(width: 300, height: 5)
+            VStack(spacing: 0) {
+                Rect().fill("#ffffff").frame(width: 200, height: step > 0 ? 25 : 10)
+                \(around.isEmpty ? "" : "ZStack {") Text(step > 1 ? "Alpha delta" : "Alpha beta").frame(width: 200, height: 20)\(motion).contentTransition("textMorph").id("t") \(around.isEmpty ? "" : "}" + around)
+            }\(stack)
+        }
+        """
+        let v = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        let window = makeWindow(v, deferred: false)
+        defer { window.close() }
+        v.updateNow()
+        for step in steps {
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertTrue(v.handle(event, [.double(step)]))
+            v.updateNow()
+        }
+        func layers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(layers) }
+        let morph = try XCTUnwrap(layer(v).morph)
+        return layers(morph.container).compactMap { l in
+            (l.animation(forKey: "morph.position") as? CABasicAnimation).flatMap { ($0.fromValue as? NSValue)?.pointValue }.map { abs($0.y - l.position.y) }
+        }.max() ?? 0
+    }
+
+    func testLettersStartWhereTheTextIsOnTheScreen() throws {
+        XCTAssertEqual(try travel(steps: [2]), 15, accuracy: 3)
+        XCTAssertLessThan(try travel(steps: [1, 2]), 3)
+        XCTAssertEqual(try travel(stack: ".animation(0.3)", steps: [2]), 15, accuracy: 3)
+    }
+
+    func testLettersDoNotRepeatTheSlideOfTheirText() throws {
+        XCTAssertLessThan(try travel(".animation(duration: 0.3)", steps: [2]), 3)
+        XCTAssertLessThan(try travel(".animation(0.3)", steps: [2]), 3)
+        XCTAssertLessThan(try travel(around: ".animation(0.3)", steps: [2]), 3)
+        XCTAssertLessThan(try travel(event: "slide", steps: [2]), 3)
+    }
+
+    func testATextMorphsAfterAChangeWithoutATransition() throws {
+        TextLayer.reducesMotion = { false }
+        let source = """
+        state t = "Alpha"
+        state quick = true
+        ZStack { Text(t).frame(width: 200).contentTransition(quick ? "" : "textMorph").id("t") }
+        """
+        let v = try rendered(source, width: 300, height: 300, encoded: true), l = try layer(v)
+        v.runtime.set("t", .string("Alpha beta"))
+        v.updateNow()
+        XCTAssertNil(l.morph)
+        XCTAssertNil(l.layer.animation(forKey: kCATransition))
+        v.runtime.set("quick", .bool(false))
+        v.runtime.set("t", .string("Alpha delta"))
+        v.updateNow()
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(l.morph).counts.moved, 8)
+    }
+
+    func testAnEmptyTextFadesIntoTheNextOne() throws {
+        TextLayer.reducesMotion = { false }
+        let v = try view("Alpha")
+        v.runtime.set("t", .string(""))
+        v.updateNow()
+        XCTAssertEqual(try layer(v).layer.bounds.height, 0)
+        try layer(v).layer.removeAnimation(forKey: kCATransition)
+        v.runtime.set("t", .string("Beta"))
+        v.updateNow()
+        XCTAssertNotNil(try layer(v).layer.animation(forKey: kCATransition))
+    }
+
     func testLeavingLettersClipTheFillsOfTheirLines() {
         func glyph(_ line: Int, x: CGFloat, y: CGFloat) -> TextMorphGlyph {
             TextMorphGlyph(location: 0, line: line, ink: .zero, frame: CGRect(x: x, y: y, width: 8, height: 10), cell: .zero, style: 0)

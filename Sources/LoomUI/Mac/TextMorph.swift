@@ -352,8 +352,8 @@ final class LoomMorphingText: LoomInlineEmoji {
     private weak var layer: CALayer?
     private(set) var morph: TextMorph?
 
-    func show(_ side: TextMorph.Side, in layer: CALayer, scale: CGFloat, space: CGColorSpace, curve: LoomCurve?, plain: Bool) {
-        let old = shown
+    func show(_ side: TextMorph.Side, in layer: CALayer, scale: CGFloat, space: CGColorSpace, curve: LoomCurve?, morphs: Bool, slides: Bool, plain: Bool) {
+        let old = shown, place = layer.presentation()?.position ?? shown?.position ?? layer.position
         self.layer = layer
         shown = (side, layer.position)
         guard let old, old.side.box.string != side.box.string else {
@@ -362,7 +362,9 @@ final class LoomMorphingText: LoomInlineEmoji {
         }
         let drawn = morph?.drawn
         end()
-        let shift = layer.animation(forKey: "position") != nil ? .zero : CGPoint(x: old.position.x - layer.position.x, y: old.position.y - layer.position.y)
+        guard morphs else { return }
+        let by = CGPoint(x: place.x - layer.position.x, y: place.y - layer.position.y), near = max(old.side.bounds.width, side.bounds.width)
+        let shift = slides || abs(by.x) > near || abs(by.y) > max(old.side.bounds.height, side.bounds.height) ? .zero : by
         guard plain, isEmpty, covers.isEmpty, !TextLayer.reducesMotion(), layer.superlayer != nil, !old.side.bounds.isEmpty, !side.bounds.isEmpty,
               let next = TextMorph.make(from: old.side, to: side, shift: shift, scale: scale, space: space, curve: curve, drawn: drawn) else {
             if let swap = LoomContentTransition.text("textMorph", from: old.side.box.string as String, to: side.box.string as String, reducesMotion: TextLayer.reducesMotion()) {

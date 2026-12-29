@@ -2091,6 +2091,13 @@ use crate::text_morph::{
 numbers!(LoomTextMorphLine LoomTextMorphSlice LoomTextMorphLetter LoomTextMorphTrack);
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_text_slides(id: u64, instance: u32) -> bool {
+    guard(false, || crate::with_page_snapshot(id, |s| {
+        s.layout.element(instance as usize).is_some_and(|e| s.layout.slides(e))
+    }).unwrap_or(false))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_text_morph_edit(
     units: *const u16,
     count: usize,
@@ -2123,18 +2130,20 @@ extern "C" fn loom_text_morph_slices(
     output: *mut LoomTextMorphSlice,
     capacity: usize,
 ) -> isize {
-    let mut found = None;
-    change(
-        (units, count),
-        (lines, line_count),
-        (carets, caret_count),
-        (output, capacity),
-        |units, lines, carets, output| {
-            found = text_morph::slices(units, lines, carets, size, [old, new], [x, y], bands, output);
-            found.is_some()
-        },
-    );
-    found.map_or(-1, |count| count as isize)
+    guard(-1, || {
+        let mut found = None;
+        change(
+            (units, count),
+            (lines, line_count),
+            (carets, caret_count),
+            (output, capacity),
+            |units, lines, carets, output| {
+                found = text_morph::slices(units, lines, carets, size, [old, new], [x, y], bands, output);
+                found.is_some()
+            },
+        );
+        found.map_or(-1, |count| count as isize)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2149,18 +2158,20 @@ extern "C" fn loom_text_morph_tracks(
     output: *mut LoomTextMorphTrack,
     capacity: usize,
 ) -> LoomTextMorphTiming {
-    let mut timing = None;
-    change(
-        (units, count),
-        (letters, letter_count),
-        (kept, kept_count),
-        (output, capacity),
-        |units, letters, kept, output| {
-            timing = text_morph::tracks(units, letters, kept, motion, output);
-            timing.is_some()
-        },
-    );
-    timing.unwrap_or_default()
+    guard(LoomTextMorphTiming::default(), || {
+        let mut timing = None;
+        change(
+            (units, count),
+            (letters, letter_count),
+            (kept, kept_count),
+            (output, capacity),
+            |units, letters, kept, output| {
+                timing = text_morph::tracks(units, letters, kept, motion, output);
+                timing.is_some()
+            },
+        );
+        timing.unwrap_or_default()
+    })
 }
 
 impl Number for text_tools::LoomTextEditMark {}

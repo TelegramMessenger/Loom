@@ -239,6 +239,7 @@ typedef struct {
 typedef struct { size_t count; double total, fade_out, lead, fade_in; } LoomTextMorphTiming;
 
 // Every array holds the old text's items, then the new text's. A line has one caret more than it has units.
+bool loom_page_text_slides(uint64_t id, uint32_t instance);
 LoomTextMorphEdit loom_text_morph_edit(const uint16_t *_Nonnull units, size_t count, const LoomTextMorphLine *_Nonnull lines, size_t line_count, LoomTextMorphSize size);
 // place: 0 kept, 1 uncovered, 2 old band, 3 new band. A negative answer means that it can't be cut this way.
 intptr_t loom_text_morph_slices(const uint16_t *_Nonnull units, size_t count, const LoomTextMorphLine *_Nonnull lines, size_t line_count, const double *_Nonnull carets, size_t caret_count,
