@@ -1,6 +1,6 @@
 use super::effects::{Cap, Fields, Join};
 use super::motion::{Paces, Stage, Track, Turn};
-use super::scene::{Effect, Pen, Scene, Shell, Step, Stroke};
+use super::scene::{Command, Effect, Pen, Scene, Shell, Step, Stroke};
 use super::theme::Ink;
 use super::{Affine, Grid};
 use crate::{
@@ -75,6 +75,31 @@ impl TabParts {
         self.whole = false;
         self.marker = 0..0;
     }
+
+    pub fn inks_for(&self, look: &TabLook) -> Option<[TabInk; 2]> {
+        let colors = self.inks.filter(|_| !look.picked && !look.whole)?;
+        Some([false, true].map(|is_selected| TabInk { color: colors[usize::from(is_selected)], is_selected }))
+    }
+}
+
+impl TabInk {
+    pub fn inked(&self, step: Step) -> Option<Step> {
+        let [red, green, blue, alpha] = self.color;
+        let mix = |color: super::Rgba| [red, green, blue, alpha * color[3]];
+        match step {
+            Step::Fill { shell, color } => Some(Step::Fill { shell, color: mix(color) }),
+            Step::Border { shell, stroke } => Some(Step::Border { shell, stroke: Stroke { color: mix(stroke.color), ..stroke } }),
+            Step::Path { path, frame, fits, fill, even_odd, stroke } => Some(Step::Path {
+                path,
+                frame,
+                fits,
+                fill: fill.map(mix),
+                even_odd,
+                stroke: stroke.map(|stroke| Stroke { color: mix(stroke.color), ..stroke }),
+            }),
+            _ => None,
+        }
+    }
 }
 
 impl TabLook {
@@ -89,6 +114,10 @@ impl TabLook {
 
     pub fn is_raised(&self) -> bool {
         self.optics > 0.001
+    }
+
+    pub fn lens(&self) -> Shell {
+        shell(self.frame, f64::INFINITY)
     }
 }
 
@@ -786,6 +815,64 @@ impl PageLayout {
         if self.tabs.marks_below(e) {
             let frame = self.layout.tree.n(e).frame;
             self.mark_tabs(e, [x + frame.x, y + frame.y], into);
+        }
+    }
+
+    pub(super) fn ink_tabs(&self, e: u32, into: &mut Scene) {
+        let row = into.tab_parts.marker.end..into.commands.len();
+        if !into.native_loops || !self.tabs.marks_inside(e) || row.end + row.len() + 2 > super::list::MAX_LAYERS {
+            return;
+        }
+        let Some(look) = into.tabs.last().copied().filter(|look| into.tab_parts.marker.contains(&(look.command as usize))) else { return };
+        let Some([neutral, selected]) = into.tab_parts.inks_for(&look) else { return };
+        let instance = self.instance_of(e);
+        for effect in [Effect::Replica { transform: Affine::moved(0., 0.), opacity: 1. }, Effect::Clip(look.lens())] {
+            into.commands.push(Command { element: e, instance, step: Step::Group { effect, end: 0 } });
+        }
+        let mut open: Vec<(usize, usize, Option<usize>)> = Vec::new();
+        let mut at = row.start;
+        while at < row.end {
+            Self::close_inked(&mut open, at, into);
+            let command = into.commands[at];
+            let is_moved = into.loop_at(at).is_some();
+            match command.step {
+                Step::Group { effect: Effect::Transform(_) | Effect::Clip(_) | Effect::Opacity(_), end } if !is_moved => open.push((at, end as usize, None)),
+                Step::Group { end, .. } => {
+                    at = (end as usize).max(at + 1);
+                    continue;
+                }
+                step => {
+                    let is_icon = into.tab_parts.icons.iter().any(|&icon| command.element == icon || self.is_inside(command.element, icon));
+                    if let Some((around, inside)) = neutral.inked(step).zip(selected.inked(step)).filter(|_| is_icon && !is_moved) {
+                        into.commands[at].step = around;
+                        for group in open.iter_mut().filter(|group| group.2.is_none()) {
+                            group.2 = Some(into.repeat_group(group.0));
+                        }
+                        into.commands.push(Command { step: inside, ..command });
+                    }
+                }
+            }
+            at += 1;
+        }
+        Self::close_inked(&mut open, usize::MAX, into);
+        if into.commands.len() == row.end + 2 {
+            into.commands.truncate(row.end);
+            return;
+        }
+        let end = into.commands.len() as u32;
+        for command in &mut into.commands[row.end..row.end + 2] {
+            if let Step::Group { end: slot, .. } = &mut command.step {
+                *slot = end;
+            }
+        }
+    }
+
+    fn close_inked(open: &mut Vec<(usize, usize, Option<usize>)>, at: usize, into: &mut Scene) {
+        while let Some(group) = open.pop_if(|group| group.1 <= at) {
+            let now = into.commands.len() as u32;
+            if let Some(Step::Group { end, .. }) = group.2.map(|copy| &mut into.commands[copy].step) {
+                *end = now;
+            }
         }
     }
 

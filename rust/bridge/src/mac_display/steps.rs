@@ -792,6 +792,74 @@ mod tests {
     }
 
     #[test]
+    fn a_hosted_tab_bar_inks_its_icons_around_the_lens_and_again_inside_it() {
+        use loom_runtime::display::{Effect, Scene, Step};
+        let source = r##"meta tabGroup = "tabs"
+            meta tabGroupState = "group"
+            meta tabGroupElasticSelection = true
+            meta tabGroupInk = "text"
+            meta tabGroupSelectedInk = "accent"
+            state group = ["selected": 0, "reorder": false, "hidden": false]
+            ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    for i in range(4) key i {
+                        ZStack(alignment: .topLeading) {
+                            ZStack(alignment: .topLeading) { Rect().fill("#808080").frame(width: 20, height: 20) }
+                                .frame(width: 20, height: 20).margin(leading: 27, top: 10).id("tabs.icon." + str(i))
+                        }.frame(width: 74, height: 40).margin(leading: 4 + i * 74, top: 4).background("#00000000").id("tabs.item." + str(i))
+                            .accessibility(str(i), role: "radioButton", value: i == 0)
+                    }
+                }.id("tabs.items").frame(width: 304, height: 48)
+            }.id("tabs").frame(width: 304, height: 48).glass(radius: 24).accessibility("Tabs", role: "tabGroup") }.frame(width: 320, height: 100)"##;
+        let [gray, text, accent] = [[128. / 255.; 3], [0.; 3], [0x24, 0x81, 0xcc].map(|part| f64::from(part) / 255.)];
+        let fills = |scene: &Scene, range: std::ops::Range<usize>, ink: [f64; 3]| {
+            let icons = scene.commands[range].iter().filter_map(|command| match command.step {
+                Step::Fill { shell, color } if shell.frame.width == 20. && color[..3] == ink && color[3] == 1. => Some(shell.frame.x),
+                _ => None,
+            });
+            icons.collect::<Vec<_>>()
+        };
+        let copies = |scene: &Scene| {
+            let groups = scene.commands.iter().enumerate().filter_map(|(at, command)| match command.step {
+                Step::Group { effect: Effect::Replica { .. }, end } => Some(at..end as usize),
+                _ => None,
+            });
+            groups.collect::<Vec<_>>()
+        };
+        let hosted = crate::page::host::tests::hosted_surface(&test_document(source), 1, 0);
+        let drawn = crate::page::motion_tests::test_page(source);
+        for id in [hosted, drawn] {
+            let time = [b"LPI0".as_slice(), &0.1f64.to_le_bytes()].concat();
+            assert_eq!(crate::page::step(id, Some(&time), crate::page::Output::Advance).state, crate::DONE);
+        }
+        let mut presenter = Presenter::default();
+        let tree = crate::page::with_display(hosted, |s, labels| {
+            let mut own = Scene::default();
+            let scene = s.layout.native_display_scene(s.display, &mut own).unwrap();
+            let [copy] = &copies(scene)[..] else { panic!("one copy of the icons: {:?}", copies(scene)) };
+            assert_eq!(copy.end, scene.commands.len());
+            let [look] = scene.tabs[..] else { panic!("one lens") };
+            let Step::Group { effect: Effect::Clip(clip), end } = scene.commands[copy.start + 1].step else { panic!("the copy is clipped") };
+            assert_eq!((clip, end as usize), (look.lens(), copy.end));
+            let around = fills(scene, 0..copy.start, text);
+            assert_eq!(around.len(), 4);
+            assert_eq!(fills(scene, copy.clone(), accent), around);
+            assert_eq!(fills(scene, 0..copy.end, gray), [0.; 0]);
+            assert!(clip.frame.x < around[0] && clip.frame.x + clip.frame.width > around[0] + 20. && clip.frame.x + clip.frame.width < around[1]);
+            presenter.collect_frame(s, 2., &mut None, Some(labels))
+        }).flatten().unwrap();
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 6 && n.style.flags == 64).count(), 1);
+        crate::free(hosted);
+        crate::page::with_display(drawn, |s, _| {
+            let scene = s.display.drawing().unwrap();
+            assert_eq!(scene.tabs.len(), 1);
+            assert_eq!(copies(scene), []);
+            assert_eq!(fills(scene, 0..scene.commands.len(), gray).len(), 4);
+        }).unwrap();
+        crate::free(drawn);
+    }
+
+    #[test]
     fn glass_segments_place_gift_pictures_beside_the_label_in_both_directions() {
         for direction in ["leftToRight", "rightToLeft"] {
             let document = test_document(&format!(

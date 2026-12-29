@@ -769,6 +769,15 @@ impl Scene {
         }
     }
 
+    pub(super) fn repeat_group(&mut self, at: usize) -> usize {
+        let copy = self.commands.len();
+        if let Some(origin) = self.known_turn_origin(at) {
+            self.turn_origins.push((copy, origin));
+        }
+        self.commands.push(self.commands[at]);
+        copy
+    }
+
     fn clear(&mut self) {
         self.timer_wall = None;
         self.timer_events.clear();
@@ -4654,6 +4663,9 @@ impl Traversal<'_> {
                 }
             }
             into.order.truncate(first);
+        }
+        if has_tabs {
+            self.ink_tabs(e, into);
         }
         if let Some(tab) = picked.filter(|&tab| self.hosts_tab(e, tab)) {
             self.show_picked_tab(e, tab, inner, into);
