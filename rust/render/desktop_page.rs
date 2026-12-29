@@ -2222,6 +2222,23 @@ mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
+    fn a_running_effect_is_left_out_of_the_public_scene_of_a_protected_page() {
+        use crate::desktop::window::tests::open_page;
+        use loom_render::runtime::effects::{Options, Plan, Running};
+        let _guard = exclusive();
+        let handle = open_page("4c4f4f4d0400030007236666303030300723303066663030000000000004110003110005010a00033c0b00033c00020001a400020100110003110005020a00033c0b00033c000100000201020300000700", 1., false, false);
+        let plan = Plan::play(Frame { x: 0., y: 0., width: 60., height: 60. }, &Options::default(), false).unwrap();
+        let running = [Running::new(1 << 63 | 9, "frames:fx:loop", plan, 0.)];
+        loom_bridge::with_page_snapshot(handle, |s| {
+            let own = Snapshot { effects: &running, ..s };
+            assert_eq!(protection::snapshot(&own, None).effects.len(), 1);
+            assert!(protection::snapshot(&own, Some(own.display)).effects.is_empty());
+        }).unwrap();
+        assert!(loom_bridge::loom_bridge_free(handle));
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
     fn a_guarded_group_only_reaches_a_confirmed_surface() {
         use crate::desktop::window::tests::open_page;
         let _guard = exclusive();
