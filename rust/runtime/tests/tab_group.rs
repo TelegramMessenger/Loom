@@ -675,6 +675,9 @@ fn a_lens_inks_what_it_covers_in_the_selected_colour_unless_it_is_whole_or_its_t
     let shell = look.lens();
     let half = look.frame.width.min(look.frame.height) / 2.;
     assert_eq!((shell.frame, shell.radii, shell.smooth), (look.frame, [half; 4], true));
+    assert!(look.is_raised() && look.lift > 0.5);
+    assert_eq!(look.magnification(), 1. + 0.16 * look.lift);
+    assert_eq!(TabLook { lift: 0., ..look }.magnification(), 1.);
     let mut parts = TabParts::default();
     assert_eq!(parts.inks_for(&look), None);
     parts.inks = Some([[0., 0., 0., 1.], [0., 0.5, 1., 0.5]]);

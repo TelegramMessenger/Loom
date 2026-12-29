@@ -336,7 +336,8 @@ final class MetalTabBarTests: LoomUITestCase {
                 let picture = try bytes(XCTUnwrap(view.snapshotImage(scale: 2))), i = (Int(y * 2) * picture.width + Int(x * 2)) * 4
                 return picture.data[i..<i + 4].map(Int.init)
             }
-            let above = try pixel(53, 98), below = try pixel(53, 150), beside = try pixel(120, 98)
+            let above = try pixel(53, 98), below = try pixel(53, 150), beside = try pixel(120, 98), edge = try pixel(43 - 0.5, 124)
+            XCTAssertLessThan(edge[0] - edge[1], 10)
             view.mouseDown(with: try mouse(view, .leftMouseDown, 53))
             for _ in 0..<4 { spin() }
             XCTAssertTrue(shown.isHeld)
@@ -344,6 +345,8 @@ final class MetalTabBarTests: LoomUITestCase {
             XCTAssertGreaterThan(below[0] - (try pixel(53, 150))[0], 10)
             XCTAssertEqual(try pixel(120, 98), beside)
             XCTAssertEqual(try pixel(53, 124), [255, 0, 0, 255])
+            let grown = try pixel(43 - 0.5, 124)
+            XCTAssertGreaterThan(grown[0] - grown[1], 60)
             XCTAssertEqual(try pixel(15, 124)[3], 255)
             let layers = shown.layers
             let marker = try XCTUnwrap(layers.firstIndex { $0.cornerRadius > 0 && $0.backgroundColor != nil && shown.frame($0).minY < 100 && shown.frame($0).maxY > 148 })
@@ -355,6 +358,7 @@ final class MetalTabBarTests: LoomUITestCase {
             for _ in 0..<6 { spin() }
             XCTAssertEqual(try pixel(53, 98), above)
             XCTAssertEqual(try pixel(53, 150), below)
+            XCTAssertEqual(try pixel(43 - 0.5, 124), edge)
             view.removeFromSuperview()
         }
     }
