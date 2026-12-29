@@ -125,9 +125,6 @@ final class HostWebEngine {
             }
             return
         }
-        lock.lock()
-        let eventGeneration = generation
-        lock.unlock()
         HostMainQueue.async { [weak self] in
             self?.receive(kind, page, text, generation: eventGeneration)
         }

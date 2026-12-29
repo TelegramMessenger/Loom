@@ -463,4 +463,23 @@ final class HostWebEngineTests: XCTestCase {
         XCTAssertEqual(secondResult, true)
         XCTAssertTrue(engine.isRunning)
     }
+
+    func testTextAndDrawnEventsWithAnOldGenerationAreIgnored() {
+        let engine = HostWebEngine.shared
+        engine.startHelper = { _ in true }
+
+        XCTAssertTrue(engine.start("helper"))
+        let client = Client()
+        let page = makePage(client: client)
+        let oldGeneration = engine.currentGeneration &- 1
+
+        engine.handleEvent(0, 0, "{\"event\":\"started\",\"page\":\(page.id)}", generation: oldGeneration)
+        engine.handleEvent(1, page.id, "", generation: oldGeneration)
+        drainMainQueue()
+
+        XCTAssertTrue(client.stages.isEmpty)
+        XCTAssertNil(page.picture)
+        _ = page
+    }
+
 }
