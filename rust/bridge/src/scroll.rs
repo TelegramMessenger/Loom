@@ -3253,3 +3253,349 @@ fn view_swipe_waits_for_changes_and_rechecks_the_target_on_lift() {
     assert_eq!(view_swipe(8, 0., 0., 51., true, false, true).direction, 0);
     assert!(!step(16, 0., 0., 51.).consumed);
 }
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    struct Rows {
+        top: f64,
+        keys: Vec<i64>,
+        offsets: Vec<f64>,
+        sizes: Vec<f64>,
+        columns: usize,
+    }
+
+    struct View {
+        span: f64,
+        rtl: bool,
+        limit: usize,
+        sticky: Option<i64>,
+        missing: Option<i64>,
+    }
+
+    fn rows(top: f64, keys: &[i64], size: impl Fn(i64) -> f64) -> Rows {
+        let sizes: Vec<f64> = keys.iter().map(|&key| size(key)).collect();
+        let mut next = 0.;
+        let mut offsets = Vec::new();
+        for size in &sizes {
+            offsets.push(next);
+            next += size;
+        }
+        Rows {
+            top,
+            keys: keys.to_vec(),
+            offsets,
+            sizes,
+            columns: 1,
+        }
+    }
+
+    fn column(keys: &[i64]) -> Rows {
+        rows(35., keys, |key| 10. + key as f64 * 2.)
+    }
+
+    fn strip(top: f64, keys: &[i64]) -> Rows {
+        rows(top, keys, |key| 40. + key as f64 * 2.)
+    }
+
+    fn grid(keys: &[i64]) -> Rows {
+        Rows {
+            top: 0.,
+            keys: keys.to_vec(),
+            offsets: (0..keys.len()).map(|index| (index / 3) as f64 * 30.).collect(),
+            sizes: vec![30.; keys.len()],
+            columns: 3,
+        }
+    }
+
+    fn view(limit: usize) -> View {
+        View {
+            span: 100.,
+            rtl: false,
+            limit,
+            sticky: None,
+            missing: None,
+        }
+    }
+
+    fn across(rtl: bool, limit: usize) -> View {
+        View {
+            span: 200.,
+            rtl,
+            limit,
+            sticky: None,
+            missing: None,
+        }
+    }
+
+    fn pinned(list: &Rows, shown: f64, view: &View) -> Vec<(i64, f64)> {
+        let window = pin_window(shown, list.top, view.rtl, view.span, view.span, false);
+        let low = list.offsets.partition_point(|&offset| offset < window.x);
+        let start = low.saturating_sub(1);
+        let mut index = start - start % list.columns;
+        let mut pins = Vec::new();
+        while index < list.offsets.len() && list.offsets[index] < window.y && pins.len() < view.limit {
+            let key = list.keys[index];
+            let sticky = view.sticky == Some(key);
+            if view.missing != Some(key)
+                && PageLayout::can_pin_row(list.offsets[index], list.sizes[index], window.x, sticky, false)
+            {
+                pins.push((key, list.top + list.offsets[index]));
+            }
+            index += 1;
+        }
+        pins
+    }
+
+    fn keys(pins: &[(i64, f64)]) -> Vec<i64> {
+        pins.iter().map(|pin| pin.0).collect()
+    }
+
+    fn places(pins: &[(i64, f64)]) -> Vec<f64> {
+        pins.iter().map(|pin| pin.1).collect()
+    }
+
+    fn kept(pins: &[(i64, f64)], lists: &[&Rows], gone: &[i64]) -> Option<(i64, f64, f64)> {
+        let place = |key: i64| {
+            lists
+                .iter()
+                .filter(|_| !gone.contains(&key))
+                .find_map(|list| {
+                    let index = list.keys.iter().position(|&other| other == key)?;
+                    Some(list.top + list.offsets[index])
+                })
+                .unwrap_or(f64::NAN)
+        };
+        let now: Vec<f64> = pins.iter().map(|pin| place(pin.0)).collect();
+        let index = pin_survivor(&now, lists[0].columns > 1);
+        (index >= 0).then(|| (pins[index as usize].0, pins[index as usize].1, now[index as usize]))
+    }
+
+    fn range(from: i64, through: i64) -> Vec<i64> {
+        (from..=through).collect()
+    }
+
+    #[test]
+    fn a_scroll_at_its_edge_keeps_the_edge() {
+        for (offset, edge) in [(0., true), (0.5, true), (0.6, false), (-3., true), (40., false)] {
+            assert_eq!(pin(false, false, false, false, offset, 211., 311., 0., 0., 0., 0.).edge, edge, "{offset}");
+            assert!(!pin(true, false, false, false, offset, 211., 311., 0., 0., 0., 0.).edge);
+        }
+    }
+
+    #[test]
+    fn a_chat_stays_at_the_bottom_only_with_content() {
+        let chat = pin(false, true, true, false, 60., 211., 311., 0., 0., 0., 0.);
+        assert!(chat.edge);
+        assert!(chat.populated);
+        assert!(!pin(true, true, true, false, 85., 211., 311., 0., 0., 0., 0.).edge);
+        assert!(!pin(false, true, false, false, 85., 211., 311., 0., 0., 0., 0.).edge);
+        let end = 311. - 100. - 0. - 0.5;
+        let empty = pin(false, true, true, false, 85., 211., 311., 0., 100., end, 0.);
+        assert!(!empty.populated);
+        assert!(empty.edge);
+        assert!(pin(false, true, true, false, 85., 211., 311., 0., 100., end - 0.1, 0.).populated);
+        assert!(!pin(false, true, true, false, 85., 211., 311., 0.2, 100., end - 0.1, 0.).populated);
+    }
+
+    #[test]
+    fn the_rows_on_screen_are_pinned() {
+        let list = column(&range(1, 12));
+        assert_eq!(list.offsets, [0., 12., 26., 42., 60., 80., 102., 126., 152., 180., 210., 242.]);
+        let pins = pinned(&list, 80., &view(160));
+        assert_eq!(keys(&pins), [4, 5, 6, 7, 8]);
+        assert_eq!(places(&pins), [77., 95., 115., 137., 161.]);
+        assert_eq!(keys(&pinned(&list, 80., &view(1))), [4]);
+        assert_eq!(keys(&pinned(&list, 80., &view(3))), [4, 5, 6]);
+        assert_eq!(keys(&pinned(&list, 160., &view(160))), [7, 8, 9, 10, 11]);
+        assert_eq!(keys(&pinned(&list, 94.5, &view(1))), [5]);
+        assert_eq!(keys(&pinned(&list, 94.4, &view(1))), [4]);
+        assert_eq!(keys(&pinned(&list, 0., &view(160))), [1, 2, 3, 4, 5]);
+        assert!(pinned(&list, -500., &view(160)).is_empty());
+        assert!(pinned(&list, 5000., &view(160)).is_empty());
+    }
+
+    #[test]
+    fn sticky_missing_and_empty_rows_are_not_pinned() {
+        let list = column(&range(1, 12));
+        let mut seen = view(2);
+        seen.sticky = Some(4);
+        assert_eq!(keys(&pinned(&list, 80., &seen)), [5, 6]);
+        seen.missing = Some(5);
+        assert_eq!(keys(&pinned(&list, 80., &seen)), [6, 7]);
+        let flat = rows(0., &range(0, 11), |key| if key % 2 == 0 { 0. } else { 20. });
+        assert_eq!(keys(&pinned(&flat, 30., &view(160))), [3, 5, 7, 9, 11]);
+    }
+
+    #[test]
+    fn the_first_row_on_screen_stays_when_rows_above_change() {
+        for limit in [1, 160] {
+            let pins = pinned(&column(&range(1, 12)), 80., &view(limit));
+            let same = kept(&pins, &[&column(&range(1, 12))], &[]).unwrap();
+            assert_eq!(pin_target(80., 211., 211., false, false, same.1, same.2), 80.);
+            let added = kept(&pins, &[&column(&[vec![20, 21], range(1, 12)].concat())], &[]).unwrap();
+            assert_eq!(added.0, 4);
+            assert_eq!(pin_target(80., 211., 313., false, false, added.1, added.2), 80. + 50. + 52.);
+            let removed = kept(&pins, &[&column(&range(3, 12))], &[]).unwrap();
+            assert_eq!(removed.0, 4);
+            assert_eq!(pin_target(80., 211., 185., false, false, removed.1, removed.2), 80. - 12. - 14.);
+        }
+    }
+
+    #[test]
+    fn the_next_row_takes_over_when_the_first_one_is_gone() {
+        let pins = pinned(&column(&range(1, 12)), 80., &view(160));
+        let single = pinned(&column(&range(1, 12)), 80., &view(1));
+        let now = column(&[range(1, 3), range(5, 12)].concat());
+        let next = kept(&pins, &[&now], &[]).unwrap();
+        assert_eq!(next.0, 5);
+        assert_eq!(pin_target(80., 211., 193., false, false, next.1, next.2), 80. - 18.);
+        assert!(kept(&single, &[&now], &[]).is_none());
+        let other = kept(&pins, &[&now], &[5]).unwrap();
+        assert_eq!(other.0, 6);
+        assert_eq!(pin_target(80., 211., 193., false, false, other.1, other.2), 80. - 18.);
+        assert!(kept(&pins, &[&column(&[1, 2, 3])], &[]).is_none());
+    }
+
+    #[test]
+    fn rows_that_kept_their_order_hold_the_list_when_others_move() {
+        let pins = pinned(&column(&range(1, 12)), 80., &view(160));
+        let now = column(&[1, 2, 3, 5, 6, 7, 8, 9, 4, 10, 11, 12]);
+        let held = kept(&pins, &[&now], &[]).unwrap();
+        assert_eq!(held.0, 5);
+        assert_eq!(pin_target(80., 211., 211., false, false, held.1, held.2), 80. - 18.);
+    }
+
+    #[test]
+    fn the_offset_stays_inside_the_content_unless_it_was_beyond_it() {
+        let whole = column(&range(1, 12));
+        let pins = pinned(&whole, 200., &view(160));
+        let short = kept(&pins, &[&column(&range(1, 9))], &[]).unwrap();
+        assert_eq!(pin_target(200., 211., 115., false, false, short.1, short.2), 115.);
+        for (offset, free) in [(211.5, false), (241., true)] {
+            let pins = pinned(&whole, offset, &view(160));
+            let less = kept(&pins, &[&column(&range(2, 12))], &[]).unwrap();
+            let loose = pin_target(offset, 211., 199., true, false, less.1, less.2);
+            assert_eq!(loose, if free { offset - 12. } else { 199. }, "{offset}");
+            assert_eq!(pin_target(offset, 211., 199., false, false, less.1, less.2), 199.);
+        }
+        let above = pinned(&whole, -20., &view(160));
+        let more = kept(&above, &[&column(&[vec![30], range(1, 12)].concat())], &[]).unwrap();
+        assert_eq!(pin_target(-20., 211., 281., true, false, more.1, more.2), 50.);
+        assert_eq!(pin_target(-20., 211., 281., false, false, more.1, more.2), 50.);
+        let same = kept(&above, &[&whole], &[]).unwrap();
+        assert_eq!(pin_target(-20., 211., 211., false, false, same.1, same.2), 0.);
+        assert_eq!(pin_target(-20., 211., 211., true, false, same.1, same.2), -20.);
+    }
+
+    #[test]
+    fn rows_of_two_lists_are_kept_from_top_to_bottom() {
+        let first = rows(0., &[1, 2, 3], |_| 20.);
+        let second = rows(60., &[11, 12, 13, 14], |_| 30.);
+        let mut pins = pinned(&second, 30., &view(160));
+        pins.extend(pinned(&first, 30., &view(160)));
+        assert_eq!(keys(&pins), [11, 12, 13, 2, 3]);
+        pins.sort_by(|a, b| a.1.total_cmp(&b.1));
+        assert_eq!(keys(&pins), [2, 3, 11, 12, 13]);
+        assert_eq!(places(&pins), [20., 40., 60., 90., 120.]);
+        let grown = rows(0., &[1, 4, 2, 3], |_| 20.);
+        let lower = rows(80., &[11, 12, 13, 14], |_| 30.);
+        let held = kept(&pins, &[&grown, &lower], &[]).unwrap();
+        assert_eq!(held.0, 2);
+        assert_eq!(pin_target(30., 80., 100., false, false, held.1, held.2), 50.);
+    }
+
+    #[test]
+    fn a_grid_keeps_the_first_cell_that_is_left() {
+        let pins = pinned(&grid(&range(1, 18)), 45., &view(160));
+        assert_eq!(pins[0].0, 4);
+        let fewer = grid(&[range(1, 3), range(6, 18)].concat());
+        let left = kept(&pins, &[&fewer], &[]).unwrap();
+        assert_eq!(left.0, 6);
+        assert_eq!(pin_target(45., 80., 80., false, false, left.1, left.2), 45.);
+        assert_eq!(kept(&pins, &[&fewer], &[6]).unwrap().0, 7);
+        let mixed = grid(&[range(1, 3), range(5, 12), vec![4], range(13, 18)].concat());
+        let moved = pinned(&mixed, 45., &view(160));
+        assert_eq!(moved[0].0, 5);
+        let last = grid(&[range(1, 3), range(6, 18), vec![5, 4]].concat());
+        let far = kept(&moved, &[&last], &[]).unwrap();
+        assert_eq!(far.0, 5);
+        assert_eq!(pin_target(45., 80., 80., false, false, far.1, far.2), (45f64 + 120.).min(80.));
+    }
+
+    #[test]
+    fn a_strip_keeps_its_first_item() {
+        for rtl in [false, true] {
+            let end = 300.;
+            let top = |end: f64| if rtl { 25. - end } else { 25. };
+            let offset = if rtl { end - 125. } else { 125. };
+            let list = strip(top(end), &range(1, 9));
+            assert_eq!(list.offsets, [0., 42., 86., 132., 180., 230., 282., 336., 392.]);
+            let pins = pinned(&list, offset, &across(rtl, 1));
+            assert_eq!(keys(&pins), [3]);
+            assert_eq!(pins[0].1, if rtl { 111. - end } else { 111. });
+            let same = kept(&pins, &[&list], &[]).unwrap();
+            assert_eq!(pin_target(offset, end, end, false, rtl, same.1, same.2), offset);
+            let wide = strip(top(end + 38.), &[20, 2, 3, 4, 5, 6, 7, 8, 9]);
+            let held = kept(&pins, &[&wide], &[]).unwrap();
+            let grown = pin_target(offset, end, end + 38., false, rtl, held.1, held.2);
+            assert!(((if rtl { end + 38. - grown } else { grown }) - (125. + 38.)).abs() <= 1e-9);
+        }
+    }
+
+    #[test]
+    fn the_item_at_the_edge_and_the_first_one_are_anchored() {
+        let list = strip(25., &range(1, 9));
+        let cases = [(0., 0), (25., 0), (66.4, 0), (66.9, 1), (67., 1), (111., 2), (416.4, 7), (416.9, 8), (417., 8)];
+        for (offset, row) in cases {
+            assert_eq!(keys(&pinned(&list, offset, &across(false, 1))), [row + 1], "{offset}");
+        }
+    }
+
+    #[test]
+    fn a_strip_stays_inside_its_content() {
+        let list = strip(25., &range(1, 9));
+        let last = pinned(&list, 300., &across(false, 160));
+        assert!(last[0].0 > 1);
+        let short = kept(&last, &[&strip(25., &range(1, 6))], &[]).unwrap();
+        assert_eq!(pin_target(300., 300., 132., false, false, short.1, short.2), 132.);
+        let wide = strip(25., &[30, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(keys(&pinned(&wide, 30., &across(false, 1))), [30]);
+        let second = pinned(&wide, 150., &across(false, 1));
+        assert_eq!(keys(&second), [2]);
+        let narrow = kept(&second, &[&strip(25., &[-19, 2, 3, 4, 5, 6, 7, 8, 9])], &[]).unwrap();
+        assert_eq!(pin_target(150., 358., 260., false, false, narrow.1, narrow.2), 150. - 98.);
+        let first = pinned(&list, 40., &across(false, 160));
+        let fewer = kept(&first, &[&strip(25., &range(2, 9))], &[]).unwrap();
+        assert_eq!(fewer.0, 2);
+        assert_eq!(pin_target(40., 300., 258., false, false, fewer.1, fewer.2), 0.);
+    }
+
+    #[test]
+    fn the_earliest_longest_run_survives_missing_rows_and_tied_positions() {
+        let choices = [None, Some(0), Some(1), Some(2)];
+        for length in 0..=7usize {
+            for pattern in 0..1usize << (length * 2) {
+                let values: Vec<Option<i32>> = (0..length).map(|at| choices[(pattern >> (at * 2)) & 3]).collect();
+                let positions: Vec<f64> = values
+                    .iter()
+                    .map(|value| value.map_or(f64::NAN, |value| value as f64 * 0.5 - 1.))
+                    .collect();
+                let mut lengths = vec![0; length];
+                for i in (0..length).rev() {
+                    let Some(start) = values[i] else { continue };
+                    lengths[i] = 1;
+                    for j in i + 1..length {
+                        if values[j].is_some_and(|next| start <= next) {
+                            lengths[i] = lengths[i].max(lengths[j] + 1);
+                        }
+                    }
+                }
+                let best = lengths.iter().copied().max().filter(|&best| best > 0);
+                let expected = best.map_or(-1, |best| lengths.iter().position(|&other| other == best).unwrap() as isize);
+                assert_eq!(pin_survivor(&positions, false), expected, "{values:?}");
+            }
+        }
+    }
+}
