@@ -3010,6 +3010,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 let mut events = inputs
                     .iter()
                     .copied()
+                    .filter(|&value| !effects::hears(&live.page, value))
                     .map(|value| event(value, &mut batches))
                     .collect::<Option<Vec<_>>>()?;
                 let scrolls = list(*scrolls)?

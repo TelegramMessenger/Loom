@@ -1,4 +1,4 @@
-use loom_runtime::page::Page;
+use loom_runtime::{page::Page, session::Input};
 
 pub(super) fn sync(page: &mut Page<'_>) {
     for number in page.number_effects(crate::reels::effect_begin, |number| crate::reels::effect_note(number, 0)) {
@@ -8,6 +8,20 @@ pub(super) fn sync(page: &mut Page<'_>) {
 
 pub fn effect_seen(number: u64, has_ended: bool, has_failed: bool) {
     crate::reels::effect_note(number, if has_ended { crate::reels::ENDED } else { 0 } | if has_failed { crate::reels::FAILED } else { 0 });
+}
+
+pub(super) fn hears(page: &Page<'_>, value: Input<'_>) -> bool {
+    let Input::List([Input::Int(3), Input::Int(instance), Input::Int(36), Input::List([Input::Record(fields)])]) = value else { return false };
+    let Some(instance) = u32::try_from(*instance).ok().filter(|&instance| super::host::effect_instance(0) & instance == super::host::effect_instance(0)) else { return false };
+    let flags = match fields.iter().find(|field| field.0 == "event") {
+        Some((_, Input::Text("end"))) => crate::reels::ENDED,
+        Some((_, Input::Text("failed"))) => crate::reels::FAILED,
+        _ => 0,
+    };
+    if let Some(number) = page.snapshot().ok().and_then(|snapshot| super::host::effect_number(&snapshot, instance)) {
+        crate::reels::effect_note(number, flags);
+    }
+    true
 }
 
 pub(super) fn close(page: &mut Page<'_>) {
@@ -23,6 +37,10 @@ mod tests {
     use loom_runtime::{model::Value, session::Event};
 
     fn page() -> u64 {
+        page_with("")
+    }
+
+    fn page_with(guarded: &str) -> u64 {
         let many = (0..66).map(|_| r#"effects.play("frames:a:loop", "seat", ["then": "missed"])"#).collect::<Vec<_>>().join("\n");
         let flood = many.repeat(5);
         let id = motion_tests::test_page(&format!(r##"import effects
@@ -31,6 +49,7 @@ mod tests {
             VStack {{
                 Rect().frame(width: 40, height: 20).id("seat")
                 Rect().frame(width: 10, height: 10).id("start")
+                {guarded}
             }}
             on play() {{ effects.play("frames:a:once", "seat", ["then": "finished", "duration": 2, "size": 8, "anchor": "top"]) }}
             on host() {{
@@ -119,6 +138,76 @@ mod tests {
         let is_over = crate::reels::effect_note(number, flags);
         super::sync(&mut guard.as_mut().unwrap().page);
         is_over
+    }
+
+    extern "C" fn sink(_: usize, _: u32, _: u64, _: u64, _: u32, _: &crate::mac_display::Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+
+    fn mounted(id: u64, handle: u64) -> Vec<(u32, String, [f64; 4], bool)> {
+        assert!(crate::mac_display::present(handle, id, 2., 0, sink).is_some());
+        crate::mac_display::effects::mounted(handle)
+    }
+
+    fn told(id: u64, instance: u32, event: &str) {
+        let int = |n: i64| [&[3][..], &n.to_le_bytes()].concat();
+        let text = |s: &str| [&(s.len() as u32).to_le_bytes()[..], s.as_bytes()].concat();
+        let list = |items: &[Vec<u8>]| [&[6][..], &(items.len() as u32).to_le_bytes(), &items.concat()].concat();
+        let record = [&[7][..], &1u32.to_le_bytes(), &text("event"), &[5], &text(event)].concat();
+        let heard = list(&[int(3), int(i64::from(instance)), int(36), list(&[record])]);
+        let mut packet = motion_tests::packet(None, None);
+        packet.truncate(packet.len() - 10);
+        packet.extend([list(&[heard]), list(&[])].concat());
+        assert_eq!(super::super::step(id, Some(&packet), Output::Advance).state, crate::DONE);
+    }
+
+    #[test]
+    fn the_mac_display_mounts_a_running_frames_effect_at_its_rect_until_its_layer_says_it_ended() {
+        let id = page();
+        let handle = crate::mac_display::open().id;
+        at(id, 1., None, false);
+        assert!(mounted(id, handle).is_empty());
+        let seen = at(id, 1., Some("play"), false);
+        let (number, name, frame, _) = seen.running[0].clone();
+        let instance = super::super::host::effect_instance(number);
+        assert_eq!(mounted(id, handle), [(instance, name.clone(), frame, false)]);
+        let mut bytes = [0u8; 64];
+        let answer = super::super::element_into(id, instance, &mut bytes);
+        let leaf = [&[loom_runtime::layout::tree::Kind::Media as u8][..], &1u32.to_le_bytes(), &29u16.to_le_bytes(), &[5], &(name.len() as u32).to_le_bytes(), name.as_bytes()].concat();
+        assert_eq!((answer.state, &bytes[..answer.length]), (crate::DONE, &leaf[..]));
+        assert_eq!(super::super::element_into(id, instance ^ 1, &mut bytes).state, crate::REFUSED_ANSWER.state);
+        told(id, instance, "frame");
+        told(id, instance ^ 1, "end");
+        assert_eq!(mounted(id, handle).len(), 1);
+        let flight = at(id, 1., Some("fly"), false).running[1].clone();
+        let flying = super::super::host::effect_instance(flight.0);
+        assert_eq!(mounted(id, handle)[1], (flying, flight.1, flight.2, false));
+        told(id, flying, "end");
+        told(id, instance, "end");
+        let seen = at(id, 1.5, None, false);
+        assert_eq!((seen.running.len(), seen.counts[0], effect_count()), (1, 1, 1));
+        let moved = mounted(id, handle);
+        assert_eq!((moved.len(), moved[0].0, moved[0].2 == seen.running[0].2, moved[0].2 != flight.2), (1, flying, true, true));
+        told(id, flying, "failed");
+        assert_eq!((at(id, 1.6, None, false).counts[0], effect_count()), (2, 0));
+        assert!(mounted(id, handle).is_empty());
+        at(id, 2., Some("lost"), false);
+        assert_eq!(mounted(id, handle).len(), 1);
+        assert_eq!((at(id, 9., None, false).running.len(), mounted(id, handle).len()), (0, 0));
+        assert!(crate::free(handle) && crate::free(id));
+    }
+
+    #[test]
+    fn the_mac_display_keeps_an_effect_of_a_page_with_guarded_content_out_of_captures() {
+        let id = page_with("Rect().frame(width: 5, height: 5).preventsCapture()");
+        let handle = crate::mac_display::open().id;
+        at(id, 1., None, false);
+        assert!(mounted(id, handle).is_empty());
+        let seen = at(id, 1., Some("play"), false);
+        let (number, name, frame, _) = seen.running[0].clone();
+        assert_eq!(mounted(id, handle), [(super::super::host::effect_instance(number), name, frame, true)]);
+        assert_eq!((at(id, 9., None, false).running.len(), mounted(id, handle).len()), (0, 0));
+        assert!(crate::free(handle) && crate::free(id));
     }
 
     #[test]
