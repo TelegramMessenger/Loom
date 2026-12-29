@@ -1,42 +1,40 @@
+import CLoomBridge
 import Foundation
 
 struct LoomBitmapPlan {
-    static let ownedLimit = 32 << 10
+    static let ownedLimit = loom_bitmap_owned_limit()
 
     let bytesPerRow: Int
     let reusesSurface: Bool
 
     init?(width: Int, height: Int, bitsPerComponent: Int = 8) {
-        let bytesPerPixel = bitsPerComponent == 16 ? 8 : 4
-        guard width > 0, height > 0, width <= Int(Int32.max) / bytesPerPixel else { return nil }
-        let row = LoomBitmapPlan.rowBytes(width, bytesPerPixel: bytesPerPixel)
-        let (total, overflow) = row.multipliedReportingOverflow(by: height)
-        guard !overflow, bitsPerComponent == 8 || bitsPerComponent == 16 else { return nil }
-        bytesPerRow = row
-        reusesSurface = total < LoomBitmapPlan.ownedLimit
+        let plan = loom_bitmap_plan(width, height, bitsPerComponent)
+        guard plan.known else { return nil }
+        bytesPerRow = plan.bytes_per_row
+        reusesSurface = plan.reuses_surface
     }
 
     static func rowBytes(_ width: Int, bytesPerPixel: Int = 4) -> Int {
-        (width * bytesPerPixel + 63) & ~63
+        let row = loom_bitmap_row_bytes(width, bytesPerPixel)
+        precondition(row.known)
+        return row.value
     }
 
     static func canvasWidth(_ width: Int, height: Int, sharingStride: Bool) -> Int {
-        guard sharingStride, width > 0, width < ownedLimit / 4, height > 0, height <= (ownedLimit - 1) / rowBytes(width) else { return width }
-        return rowBytes(width) / 4
+        loom_bitmap_canvas_width(width, height, sharingStride)
     }
 
     static func side(_ points: CGFloat, scale: CGFloat) -> Int {
-        max(1, Int(max(1, points) * scale))
+        Int(loom_bitmap_side(Double(points), Double(scale)))
     }
 
     static func holds(_ byteCount: Int, width: Int, height: Int, bytesPerRow: Int) -> Bool {
-        width > 0 && height > 0 && bytesPerRow / 4 >= width && byteCount / bytesPerRow >= height
+        loom_bitmap_holds(byteCount, width, height, bytesPerRow)
     }
 
     static func offset(of point: CGPoint, scale: CGFloat, width: Int, height: Int, bytesPerRow: Int) -> Int? {
-        let x = point.x * scale, y = point.y * scale
-        guard x >= 0, x < CGFloat(width), y >= 0, y < CGFloat(height) else { return nil }
-        return Int(y) * bytesPerRow + Int(x) * 4
+        let offset = loom_bitmap_offset(Double(point.x), Double(point.y), Double(scale), width, height, bytesPerRow)
+        return offset.known ? offset.value : nil
     }
 }
 
@@ -54,11 +52,10 @@ struct LoomLineBitmapPlan: Equatable {
     let height: Int
 
     init(_ line: LoomLineExtent, scale: CGFloat) {
-        let scale = max(1, scale)
-        func side(_ points: CGFloat) -> Int { max(1, Int((points * scale).rounded(.up))) }
-        self.scale = scale
-        width = side(line.width)
-        height = side(line.height)
+        let plan = loom_bitmap_line(Double(line.width), Double(line.height), Double(scale))
+        self.scale = CGFloat(plan.scale)
+        width = Int(plan.width)
+        height = Int(plan.height)
     }
 
     var size: CGSize { CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale) }

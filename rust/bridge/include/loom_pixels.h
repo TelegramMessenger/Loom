@@ -25,4 +25,17 @@ uint32_t loom_pixels_floats(const uint8_t *_Nonnull bytes, size_t count, size_t 
                            float *_Nonnull pixels, size_t length);
 uint32_t loom_pixels_bytes(const float *_Nonnull pixels, size_t count, uint8_t *_Nonnull bytes, size_t length);
 
+typedef struct { intptr_t bytes_per_row; bool reuses_surface, known; } LoomBitmapPlanned;
+typedef struct { intptr_t value; bool known; } LoomBitmapNumber;
+typedef struct { double scale; uint64_t width, height; } LoomBitmapLine;
+
+intptr_t loom_bitmap_owned_limit(void);
+LoomBitmapPlanned loom_bitmap_plan(intptr_t width, intptr_t height, intptr_t bits_per_component);
+LoomBitmapNumber loom_bitmap_row_bytes(intptr_t width, intptr_t bytes_per_pixel);
+intptr_t loom_bitmap_canvas_width(intptr_t width, intptr_t height, bool sharing_stride);
+uint64_t loom_bitmap_side(double points, double scale);
+bool loom_bitmap_holds(intptr_t byte_count, intptr_t width, intptr_t height, intptr_t bytes_per_row);
+LoomBitmapNumber loom_bitmap_offset(double x, double y, double scale, intptr_t width, intptr_t height, intptr_t bytes_per_row);
+LoomBitmapLine loom_bitmap_line(double width, double height, double scale);
+
 #endif

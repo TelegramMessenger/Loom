@@ -4138,6 +4138,112 @@ extern "C" fn loom_pixels_kernel(
     })
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct LoomBitmapPlanned {
+    bytes_per_row: isize,
+    reuses_surface: bool,
+    known: bool,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct LoomBitmapNumber {
+    value: isize,
+    known: bool,
+}
+
+#[repr(C)]
+struct LoomBitmapLine {
+    scale: f64,
+    width: u64,
+    height: u64,
+}
+
+fn bitmap_number(value: Option<isize>) -> LoomBitmapNumber {
+    value.map_or_else(LoomBitmapNumber::default, |value| LoomBitmapNumber {
+        value,
+        known: true,
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_bitmap_owned_limit() -> isize {
+    guard(0, || loom_render::bitmap_plan::OWNED_LIMIT)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_bitmap_plan(width: isize, height: isize, bits_per_component: isize) -> LoomBitmapPlanned {
+    guard(LoomBitmapPlanned::default(), || {
+        loom_render::bitmap_plan::plan(width, height, bits_per_component).map_or_else(
+            LoomBitmapPlanned::default,
+            |plan| LoomBitmapPlanned {
+                bytes_per_row: plan.bytes_per_row,
+                reuses_surface: plan.reuses_surface,
+                known: true,
+            },
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_bitmap_row_bytes(width: isize, bytes_per_pixel: isize) -> LoomBitmapNumber {
+    guard(LoomBitmapNumber::default(), || {
+        bitmap_number(loom_render::bitmap_plan::row_bytes(width, bytes_per_pixel))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_bitmap_canvas_width(width: isize, height: isize, sharing_stride: bool) -> isize {
+    guard(width, || {
+        loom_render::bitmap_plan::canvas_width(width, height, sharing_stride)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_bitmap_side(points: f64, scale: f64) -> u64 {
+    guard(u64::MAX, || {
+        loom_render::bitmap_plan::side(points, scale).unwrap_or(u64::MAX)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_bitmap_holds(byte_count: isize, width: isize, height: isize, bytes_per_row: isize) -> bool {
+    guard(false, || {
+        loom_render::bitmap_plan::holds(byte_count, width, height, bytes_per_row)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_bitmap_offset(
+    x: f64,
+    y: f64,
+    scale: f64,
+    width: isize,
+    height: isize,
+    bytes_per_row: isize,
+) -> LoomBitmapNumber {
+    guard(LoomBitmapNumber::default(), || {
+        bitmap_number(loom_render::bitmap_plan::offset([x, y], scale, width, height, bytes_per_row))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_bitmap_line(width: f64, height: f64, scale: f64) -> LoomBitmapLine {
+    let refused = || LoomBitmapLine {
+        scale,
+        width: u64::MAX,
+        height: u64::MAX,
+    };
+    guard(refused(), || {
+        loom_render::bitmap_plan::line(width, height, scale).map_or_else(refused, |plan| LoomBitmapLine {
+            scale: plan.scale,
+            width: plan.width,
+            height: plan.height,
+        })
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_pixels_floats(
     bytes: *const u8,

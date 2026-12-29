@@ -7,6 +7,7 @@ pub mod hosted_exit;
 
 pub use loom_runtime::model::{Frame, TableRange};
 pub mod bindings;
+pub mod bitmap_plan;
 pub mod border;
 pub use loom_runtime::{display as drawing, layout::tree::Kind};
 pub mod extent;
