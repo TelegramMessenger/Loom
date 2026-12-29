@@ -407,7 +407,7 @@ public final class TextBlock {
     }
 }
 
-public final class Typesetter: LoomHostLinkMeasurer, LoomHostedControlMeasurer, LoomSpanTextLayout {
+public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
     enum Truncation: Int {
         case end, middle, start, balance, clip
 
@@ -1039,12 +1039,10 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomHostedControlMeasurer, 
 
     public func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureChild?(element, offered) }
 
-    package func measureHostedControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
-        measureNative?(element, maxWidth)
-    }
+    package func hostedControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { measureNative?(element, maxWidth) }
 
     public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
-        if let size = measureHostedControl(element, maxWidth: maxWidth) { return size }
+        if let size = hostedControl(element, maxWidth: maxWidth) { return size }
         let s = element.style
         switch element.kind {
         case .segments:

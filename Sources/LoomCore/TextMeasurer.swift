@@ -41,20 +41,15 @@ package protocol LoomRustMeasurer: TextMeasurer {
     func pageMeasurement(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]?
 }
 
-package protocol LoomHostedControlMeasurer: TextMeasurer {
-    func measureHostedControl(_ element: Element, maxWidth: CGFloat) -> CGSize?
-}
-
 package protocol LoomHostLinkMeasurer: TextMeasurer {
+    func hostedControl(_ element: Element, maxWidth: CGFloat) -> CGSize?
     func hostedLetters(_ element: Element, _ bytes: [Int]) -> [Value]
     func hostedParts(_ element: Element, in area: CGRect, actions: Bool) -> [Value]
 }
 
 package extension TextMeasurer {
     func pageMeasurement(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
-        if let host = self as? LoomRustMeasurer {
-            return host.pageMeasurement(kind == 22 ? 0 : kind == 27 ? 6 : kind, request)
-        }
+        if let host = self as? LoomRustMeasurer { return host.pageMeasurement(kind == 22 ? 0 : kind == 27 ? 6 : kind, request) }
         var request = request
         let area = kind == 20 || kind == 25 || kind == 26 ? request.rect() : nil
         let ranges = kind == 25 ? request.counts() : nil
@@ -74,11 +69,7 @@ package extension TextMeasurer {
         case 1: return LoomRustPacket.size(imageSize(item))
         case 5: return mediaSize(item, offered: CGSize(width: width, height: height ?? 0)).map(LoomRustPacket.size)
         case 6: return measureControl(item, maxWidth: limit).map(LoomRustPacket.size)
-        case 27:
-            if let host = self as? LoomHostedControlMeasurer {
-                return host.measureHostedControl(item, maxWidth: limit).map(LoomRustPacket.size)
-            }
-            return measureControl(item, maxWidth: limit).map(LoomRustPacket.size)
+        case 27: return (self as? LoomHostLinkMeasurer)?.hostedControl(item, maxWidth: limit).map(LoomRustPacket.size)
         case 10:
             if item.kind != .textField { _ = measureText(item, maxWidth: .greatestFiniteMagnitude) }
             let baseline = item.kind == .textField ? fieldBaseline(item, height: limit) : firstBaseline(item)
