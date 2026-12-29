@@ -3694,9 +3694,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if window != nil {
             joinedWindow = true
             LoomShaderTicker.shared.wake()
-            refreshAfterReveal { frameClock?.reattach(); refreshFireTimers() }
+            refreshAfterReveal { frameClock?.reattach() }
         } else {
-            frameClock?.reattach(); refreshInlinePlayback(); refreshFireTimers()
+            frameClock?.reattach(); refreshInlinePlayback()
         }
         notifyWindowAttachment()
         observeVisibleRect()
@@ -3717,7 +3717,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         releasePointerLock()
         frameClock?.refresh()
         refreshInlinePlayback()
-        refreshFireTimers()
     }
 
     public override func viewDidUnhide() {
@@ -3732,13 +3731,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 rustPage?.flushPendingSync()
             }
             refreshInlinePlayback()
-            refreshFireTimers()
         }
-    }
-
-    func refreshFireTimers() {
-        renderer.fireTimersVisible = window != nil && !isHiddenOrHasHiddenAncestor
-        rustPage?.showResources(renderer.fireTimersVisible)
     }
 
     public override func responds(to aSelector: Selector!) -> Bool {

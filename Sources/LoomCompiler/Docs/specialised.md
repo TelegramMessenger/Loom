@@ -53,7 +53,6 @@ The arguments other than `level` are stored as one record in the `glassWave` pro
 - `seed: n` makes the shapes repeatable for tests: every draw comes from `LoomGlassWaveRandom(seed: n)`, crest by crest from the back, first all the current shape's points and then the next one's, two draws a point (position, height). Without it they are random.
 - `disc: 60` draws a round button instead of a bar: a circle of that diameter with two translucent rings around it that grow, wobble and speed up with the level (a voice recording button). It takes `level`, `max`, `colors`, `flat`, `animated` and `seed`; the bar's other metrics do nothing. Without a `.frame` it is large enough for the widest rings and the shadow.
 - A disc smooths the level by 0.9 per 60 Hz frame. `animated: false` draws the rings back to three quarters of their size in 0.15 s and stops, `true` lets them out in 0.35 s. `flat: true` leaves only the circle. It keeps moving while the app is inactive.
-- The wave is drawn by Metal, so it stays blank in `loom shot`.
 
 ### FireTimer
 
