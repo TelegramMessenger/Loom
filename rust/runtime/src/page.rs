@@ -2070,7 +2070,9 @@ impl<'doc> Page<'doc> {
             let mut rect = |place: &effects::Place| match place {
                 effects::Place::Named(id) => {
                     budget.charge(1 + self.session.instances().len() + id.len()).ok()?;
-                    self.named_instance(id).and_then(|at| self.inspected_frame(at).ok())
+                    let at = self.named_instance(id).filter(|_| !id.is_empty())?;
+                    let laid = self.layout.laid_instance(&self.session, at)?;
+                    self.inspected_frame(laid).ok()
                 }
                 effects::Place::Rect(rect) => Some(*rect),
                 effects::Place::Nowhere => None,

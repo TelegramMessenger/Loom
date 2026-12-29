@@ -66,6 +66,10 @@ mod tests {
                 effects.play("frames:a:once", "seat", ["then": "finished", "size": 0])
                 effects.play("frames:a:once", "seat", ["then": "unknown"])
             }}
+            on worded() {{
+                effects.play("frames:a:once", "seat", ["then": "finished", "size": "8", "duration": true])
+                effects.play("frames:a:once", "", ["then": "finished"])
+            }}
             on bare() {{ effects.play("frames:a", "seat", ["then": "finished"]) }}
             on many() {{
                 {many}
@@ -208,6 +212,18 @@ mod tests {
         assert_eq!(mounted(id, handle), [(super::super::host::effect_instance(number), name, frame, true)]);
         assert_eq!((at(id, 9., None, false).running.len(), mounted(id, handle).len()), (0, 0));
         assert!(crate::free(handle) && crate::free(id));
+    }
+
+    #[test]
+    fn options_take_a_number_as_text_or_a_flag_and_an_empty_place_is_nowhere() {
+        let id = page();
+        let seen = at(id, 1., Some("worded"), false);
+        let [x, y, width, height] = seat(id, "seat");
+        assert_eq!(seen.running.len(), 1);
+        assert_eq!((seen.running[0].2, seen.due), ([x + width / 2. - 4., y + height / 2. - 4., 8., 8.], 2.));
+        assert_eq!(at(id, 1.1, None, false).counts[0], 1);
+        assert_eq!((at(id, 2., None, false).counts[0], effect_count()), (2, 0));
+        assert!(crate::free(id));
     }
 
     #[test]

@@ -1,16 +1,18 @@
 use super::*;
 use crate::page::effects::{Call, Options, Place, Sides, draws};
 
-fn number(value: Option<Value>) -> Option<f64> {
+fn number(values: Values<'_>, value: Option<Value>) -> Option<f64> {
     match value? {
         Value::Int(whole) => Some(whole as f64),
         Value::Double(real) => Some(real),
+        Value::Bool(flag) => Some(f64::from(u8::from(flag))),
+        Value::String(id) => values.string(id).ok()?.parse().ok(),
         _ => None,
     }
 }
 
-fn finite(value: Option<Value>) -> Option<f64> {
-    number(value).filter(|n| n.is_finite())
+fn finite(values: Values<'_>, value: Option<Value>) -> Option<f64> {
+    number(values, value).filter(|n| n.is_finite())
 }
 
 fn text(values: Values<'_>, value: Option<Value>) -> Option<&str> {
@@ -25,7 +27,7 @@ fn place(values: Values<'_>, value: Value) -> Place {
         return Place::Named(id.to_owned());
     }
     let Value::List(range) = value else { return Place::Nowhere };
-    match values.list(range).ok().map(|sides| sides.iter().map(|&side| finite(Some(side))).collect::<Option<Vec<_>>>()) {
+    match values.list(range).ok().map(|sides| sides.iter().map(|&side| finite(values, Some(side))).collect::<Option<Vec<_>>>()) {
         Some(Some(sides)) if sides.len() == 4 => Place::Rect(Frame { x: sides[0], y: sides[1], width: sides[2], height: sides[3] }),
         _ => Place::Nowhere,
     }
@@ -46,15 +48,15 @@ fn options(values: Values<'_>, value: Option<Value>) -> Options {
         let field = Some(field);
         match values.string(key).unwrap_or_default() {
             "then" => options.then = text(values, field).filter(|name| !name.is_empty()).map(str::to_owned),
-            "elevation" => options.elevation = finite(field).unwrap_or(50.),
-            "scale" => options.scale = finite(field).unwrap_or(2.),
+            "elevation" => options.elevation = finite(values, field).unwrap_or(50.),
+            "scale" => options.scale = finite(values, field).unwrap_or(2.),
             "anchor" => options.anchor = text(values, field).unwrap_or("center").to_owned(),
-            "inset" => options.inset = finite(field).unwrap_or(0.),
-            "duration" => options.duration = number(field),
+            "inset" => options.inset = finite(values, field).unwrap_or(0.),
+            "duration" => options.duration = number(values, field),
             "size" => {
                 options.size = match field {
-                    Some(Value::List(range)) => values.list(range).ok().map(|sides| Sides::Two(finite(sides.first().copied()), finite(sides.get(1).copied()))),
-                    _ => finite(field).map(Sides::One),
+                    Some(Value::List(range)) => values.list(range).ok().map(|sides| Sides::Two(finite(values, sides.first().copied()), finite(values, sides.get(1).copied()))),
+                    _ => finite(values, field).map(Sides::One),
                 }
             }
             _ => {}
