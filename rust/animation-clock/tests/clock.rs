@@ -1,6 +1,6 @@
 use loom_animation_clock::{
-    Change, Completion, Easing, FrameClockRegistry, FramePacer, Frames, Keyframe, Kind, LayerId, LayerState, Output, Preset, Property,
-    Segment, StrokeKeyframes, Timeline, Timing,
+    Change, Completion, Easing, FrameClockRegistry, FramePacer, Frames, Keyframe, Kind, LayerId, LayerState, Output, Preset, Property, Reason,
+    Segment, StrokeKeyframes, Timeline, Timing, bezier, residual_spring,
 };
 use std::sync::Arc;
 
@@ -73,6 +73,106 @@ fn a_pacer_halves_under_load_and_returns_when_calm() {
         pacer.frame(now, paced, now + paced, period * 0.1, period);
     }
     assert_eq!(pacer.divisor, 1);
+}
+
+const PACED: f64 = 1.0 / 60.0;
+const NATIVE: f64 = 1.0 / 120.0;
+
+fn feed(pacer: &mut FramePacer, frames: usize, work: f64, start: f64) -> f64 {
+    let mut time = start;
+    for _ in 0..frames {
+        time += PACED;
+        pacer.frame(time, PACED, time, work, NATIVE);
+    }
+    time
+}
+
+#[test]
+fn light_load_keeps_the_native_rate() {
+    let mut pacer = FramePacer::default();
+    let mut time = feed(&mut pacer, 240, 0.004, 0.0);
+    assert_eq!(pacer.divisor, 1);
+    assert_eq!(pacer.transitions, 0);
+    assert_eq!(pacer.reason, Reason::None as u8);
+    assert_eq!(pacer.missed_frames(), 0);
+    time = feed(&mut pacer, 60, 0.010, time);
+    assert!(time > 4.0);
+    assert_eq!(pacer.divisor, 1);
+}
+
+#[test]
+fn sustained_overrun_steps_down_the_rate() {
+    let mut pacer = FramePacer::default();
+    feed(&mut pacer, 12, 0.030, 0.0);
+    assert!(pacer.divisor >= 2);
+    assert!(pacer.transitions > 0);
+    assert_ne!(pacer.reason, Reason::None as u8);
+}
+
+#[test]
+fn recovery_returns_to_the_native_rate_after_calm_frames() {
+    let mut pacer = FramePacer::default();
+    let mut time = feed(&mut pacer, 12, 0.030, 0.0);
+    assert!(pacer.divisor >= 2);
+    let stepped = pacer.divisor;
+    time = feed(&mut pacer, 1200, 0.001, time);
+    assert!(time > 8.0);
+    assert!(pacer.divisor < stepped);
+    assert_eq!(pacer.divisor, 1);
+}
+
+#[test]
+fn fitting_grows_with_the_peak_demand() {
+    let pacer = FramePacer::default();
+    assert_eq!(pacer.fitting(0.001, NATIVE), 2);
+    assert_eq!(pacer.fitting(0.050, NATIVE), FramePacer::LOWEST);
+}
+
+#[test]
+fn stale_history_is_forgotten_on_resume() {
+    let mut pacer = FramePacer::default();
+    let time = feed(&mut pacer, 30, 0.004, 0.0);
+    assert!(pacer.level > 0.0);
+    pacer.resume(time + 5.0);
+    assert_eq!(pacer.level, 0.0);
+    assert_eq!(pacer.trend, 0.0);
+    assert_eq!(pacer.peak, 0.0);
+}
+
+fn near(left: f64, right: f64, accuracy: f64) -> bool {
+    (left - right).abs() <= accuracy
+}
+
+#[test]
+fn bezier_holds_its_ends_and_the_linear_diagonal() {
+    assert_eq!(bezier(0.42, 0.0, 0.58, 1.0, -1.0), 0.0);
+    assert_eq!(bezier(0.42, 0.0, 0.58, 1.0, 2.0), 1.0);
+    assert!(near(bezier(0.42, 0.0, 0.58, 1.0, 0.5), 0.5, 1e-6));
+    for step in 0..9 {
+        let x = 0.1 + f64::from(step) * 0.1;
+        assert!(near(bezier(1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, x), x, 1e-6), "{x}");
+    }
+}
+
+#[test]
+fn a_residual_spring_solves_its_equation_of_motion() {
+    let (m, k, v0, h) = (1.0, 170.0f64, 3.0, 1e-4);
+    for c in [12.0, 2.0 * k.sqrt()] {
+        let left = |t: f64| 1.0 - residual_spring(m, k, c, v0, t);
+        assert!(near(left(0.0), 1.0, 1e-12));
+        assert!(near((left(h) - left(0.0)) / h, -v0, 0.05));
+        for t in [0.05, 0.2, 0.5] {
+            let speed = (left(t + h) - left(t - h)) / (2.0 * h);
+            let acceleration = (left(t + h) - 2.0 * left(t) + left(t - h)) / (h * h);
+            assert!(near(m * acceleration + c * speed + k * left(t), 0.0, 1e-2), "{c} {t}");
+        }
+    }
+}
+
+#[test]
+fn a_residual_spring_without_mass_or_stiffness_is_settled() {
+    assert_eq!(residual_spring(0.0, 170.0, 12.0, 0.0, 0.1), 1.0);
+    assert_eq!(residual_spring(1.0, 0.0, 12.0, 0.0, 0.1), 1.0);
 }
 
 #[test]
