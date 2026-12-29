@@ -76,6 +76,7 @@ public final class HostWebPage: LinuxWebPage {
     private var denyPaste: (() -> Void)?
     private var offering = false
     private var ending = false
+    private var ended = false
     private let pasteText: () -> String
     private let releaseFocus: (UInt32) -> Void
     private let releaseHold: (UInt32) -> Void
@@ -251,8 +252,9 @@ public final class HostWebPage: LinuxWebPage {
     }
 
     func end() {
-        guard !ending else { return }
+        guard !ending, !ended else { return }
         ending = true
+        ended = true
         invalidateOptions()
         offering = false
         if id != 0 {
