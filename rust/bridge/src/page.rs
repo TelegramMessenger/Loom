@@ -20,7 +20,7 @@ pub(crate) mod host;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
-mod library;
+pub(crate) mod library;
 mod list_moves;
 mod measurements;
 mod media_slots;
@@ -53,9 +53,16 @@ use loom_motion::{Curve, CurveKind};
 use loom_runtime::session::Session;
 use std::{collections::HashMap, sync::Mutex};
 
+struct ScrollAnchor {
+    origin: f64,
+    shift: f64,
+    row: Option<(u32, usize, f64)>,
+    placed: Option<f64>,
+}
+
 #[derive(Default)]
 struct ScrollPlaces {
-    anchor_shifts: HashMap<InstanceId, f64>,
+    anchors: HashMap<InstanceId, ScrollAnchor>,
     row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
@@ -2115,7 +2122,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();
-        live.scrolls.anchor_shifts.clear();
+        live.scrolls.anchors.clear();
         let scan = if live.scrolls.revision == revision {
             live.scrolls.range.clone()
         } else {
@@ -2139,9 +2146,6 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 continue;
             }
             let offset = layout.tree.offset(e);
-            if let Some(scroll) = layout.tree.scroll(e).filter(|s| s.anchor_shift != 0.) {
-                live.scrolls.anchor_shifts.insert(instance.identity, scroll.anchor_shift);
-            }
             let content = layout.tree.content(e);
             let frame = layout.tree.n(e).frame;
             if instance.kind == Element::TokenField as u8 && content.height <= frame.height {
@@ -2151,7 +2155,16 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
             w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
-            if let Some((node, row, place)) = snapshot.layout.row_in_view(e) {
+            let row = snapshot.layout.row_in_view(e);
+            let (shift, lead) = layout.tree.scroll(e).map_or((0., 0.), |s| (s.anchor_shift, s.lead));
+            if lead != 0. {
+                w.u32(u32::MAX - 2)?;
+                w.floats(&[lead])?;
+            }
+            if row.is_some() || shift != 0. {
+                live.scrolls.anchors.insert(instance.identity, ScrollAnchor { origin: offset.y, shift, row, placed: None });
+            }
+            if let Some((node, row, place)) = row {
                 w.u32(u32::MAX)?;
                 w.u32(node)?;
                 w.u32(u32::try_from(row).ok()?)?;
@@ -3621,6 +3634,37 @@ HStack {{
         check(id, 1);
         assert!(crate::free(id));
         assert_eq!(request_scroll(id, request, None, true), None);
+    }
+
+    #[test]
+    fn bottom_spacer_motion_preserves_the_row_origin_across_the_viewport_edge() {
+        let page = test_page(r#"
+state gap = 40
+ZStack(alignment: .topLeading) {
+    ScrollView(anchor: .bottom) {
+        VStack(spacing: 0) {
+            Rect().frame(width: 100, height: 176).fill(.accent).id("rows")
+            Spacer().frame(height: gap)
+        }
+    }.frame(width: 100, height: 240).id("view")
+}"#);
+        for (i, gap) in [40, 56, 72, 88, 72, 56, 40].into_iter().enumerate() {
+            change_slot(page, 1. + i as f64 * 0.06, Input::Int(gap));
+            let answer = motion(page);
+            let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+            let (scroll, rest) = bytes[9..].split_at(56);
+            let y = f64::from_le_bytes(scroll[16..24].try_into().unwrap());
+            let lead = if rest.is_empty() {
+                0.
+            } else {
+                assert_eq!(rest[..4], (u32::MAX - 2).to_le_bytes());
+                f64::from_le_bytes(rest[4..].try_into().unwrap())
+            };
+            assert_eq!(lead - y, 64. - gap as f64);
+            assert_eq!(rect(page, "rows").y - rect(page, "view").y, lead - y);
+            assert!(crate::free(answer.id));
+        }
+        assert!(crate::free(page));
     }
 
     #[test]
