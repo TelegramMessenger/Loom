@@ -26,6 +26,10 @@ public struct LoomMenuEntry {
 
     public var hasSubmenu: Bool { loom_menu_has_submenu(submenu.isEmpty, loadSubmenu != nil) }
 
+    package func opensSubmenu(titled title: String, from source: AnyObject?) -> Bool {
+        loom_menu_opens(hasSubmenu, self.source === source, source != nil, self.title == title)
+    }
+
     var titleWithoutEmoji: String { title.filter { $0.isASCII || !$0.unicodeScalars.contains(where: \.properties.isEmoji) } }
     public var searchable: String { titleWithoutEmoji.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
 

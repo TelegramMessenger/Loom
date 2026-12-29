@@ -26,6 +26,10 @@ public enum LoomScrollGlideTimingPlan {
         loom_glide_reach(travel, speed, interval, remainingDistance, forward)
     }
 
+    public static func needsRebase(delta: CGFloat, maxY: CGFloat, lastMaxY: CGFloat) -> Bool {
+        loom_glide_shifted(delta, maxY, lastMaxY)
+    }
+
     public enum RebaseAction: UInt8, Equatable {
         case none, releaseAfterImpact, reissueAtEdge, invalidateEdge, invalidateRebase
     }

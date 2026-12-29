@@ -64,6 +64,7 @@ bool loom_glide_matches(double moved, double requested, bool hasRequest);
 double loom_glide_blend_start(double target, double period, intptr_t divisor, double now);
 bool loom_glide_refresh(double now, double interval, double fraction, double until);
 double loom_glide_reach(double travel, double speed, double interval, double remaining, bool forward);
+bool loom_glide_shifted(double moved, double limit, double previous);
 LoomGlideRebase loom_glide_rebase(double old, double next, double rest, double nextRest, double moved, bool lazy);
 double loom_tracking_blend(double from, double begin, double duration, double now);
 LoomGlideResult loom_glide_new(double time, double anchor, double velocity, LoomScrollEdges edges, double scale, double phase, double period);
@@ -77,11 +78,13 @@ LoomBridgeAnswer loom_glide_samples(uint64_t id, double start, double limit);
 bool loom_glide_read(uint64_t id, double *_Nonnull times, double *_Nonnull offsets, size_t count);
 
 typedef struct { double start, track, visible, content; } LoomScrollBar;
+typedef struct { double amount; bool holds, moves; } LoomScrollPress;
 bool loom_bar_needed(LoomScrollBar bar);
 double loom_bar_length(LoomScrollBar bar, double offset);
 double loom_bar_position(LoomScrollBar bar, double offset, double length);
 double loom_bar_offset(LoomScrollBar bar, double point, double grab, double length);
 double loom_bar_strength(double age, double hold, double fade);
+LoomScrollPress loom_bar_press(double point, double knob, double length, bool jumps, double page);
 
 typedef struct { double x, y, width, height; } LoomControlRect;
 typedef struct { double a, b, c, d, tx, ty, width, height, scale; } LoomBendView;
@@ -136,6 +139,7 @@ double loom_scroll_remaining(double deadline, double now, double duration, bool 
 double loom_scroll_left(double end, double now);
 LoomControlRect loom_scroll_spring(double duration, double settle);
 double loom_scroll_max(double content, double viewport);
+double loom_scroll_offset(double value, double content, double viewport);
 double loom_scroll_leading(double value, double limit, bool horizontal, bool rtl, bool pager);
 typedef struct { double width, expanded, inset, radius, top, bottom; bool styled; } LoomIndicatorStyle;
 typedef struct { double top, length, start, track; bool needed; } LoomIndicatorTrack;

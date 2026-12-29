@@ -70,6 +70,13 @@ final class MotionModelTests: XCTestCase {
         XCTAssertEqual(motion.opacities[1].value, 0)
     }
 
+    func testOnlySpeedTowardTheTargetGoesOverToTheSpring() {
+        XCTAssertEqual(LoomSwipeMotion.transferredVelocity(500, position: 0, target: 100), 500)
+        XCTAssertEqual(LoomSwipeMotion.transferredVelocity(-500, position: 0, target: 100), 0)
+        XCTAssertEqual(LoomSwipeMotion.transferredVelocity(500, position: 99, target: 100), 100)
+        XCTAssertEqual(LoomSwipeMotion.transferredVelocity(500, position: 100, target: 100), 0)
+    }
+
     func testAResetRowKeepsItsMeasures() {
         var motion = swipe(104)
         motion.reset()

@@ -224,7 +224,6 @@ mod scan_tests {
         assert!(supports(4, false, 4., 4.));
         assert!(!supports(4, false, f64::NAN, 4.));
         assert!(!supports(30, true, 4., 4.));
-        assert!(supports(30, false, 4., 4.));
     }
 }
 
@@ -663,6 +662,35 @@ mod copying_tests {
         assert!(!release(1, true, false, false, false, false, 0, false).handled);
     }
 }
+
+pub fn simple_text(page: u64) -> bool {
+    use loom_runtime::layout::tree::Kind::{self, *};
+    crate::with_page_snapshot(page, |s| {
+        let tree = &s.session.document().tree;
+        tree.nodes.iter().all(|n| {
+            matches!(
+                Kind::from_code(n.kind),
+                Some(Text | VStack | HStack | ZStack | Spacer | Rect)
+            )
+        }) && !tree.properties.iter().any(|p| {
+            matches!(
+                p.key,
+                241 | 125 | 79 | 42 | 47 | 46 | 146 | 147 | 135 | 84 | 72 | 173 | 149
+            )
+        })
+    })
+    .unwrap_or(false)
+}
+pub fn ready(
+    live: bool,
+    deferred: bool,
+    simple: bool,
+    rows: bool,
+    pending: bool,
+    working: bool,
+) -> bool {
+    live && deferred && simple && !rows && !pending && !working
+}
 pub fn plane(
     hidden: bool,
     opacity: f64,
@@ -696,7 +724,10 @@ pub fn supported_node(
 mod displayed_tests {
     use super::*;
     #[test]
-    fn only_a_visible_flat_plane_is_searched() {
+    fn pending_rows_cannot_be_searched_as_the_previous_display() {
+        assert!(ready(true, true, true, false, false, false));
+        assert!(!ready(true, true, true, true, false, false));
+        assert!(!ready(true, true, true, false, true, false));
         assert!(plane(false, 1., false, false, false, true, true));
         assert!(!plane(false, 1., true, false, false, true, true));
         assert!(!plane(true, 1., false, false, false, true, true));

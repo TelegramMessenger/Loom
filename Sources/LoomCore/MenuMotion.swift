@@ -46,6 +46,11 @@ public struct LoomMenuBubble {
         return key.fraction < 0 ? nil : Frame(fraction: key.fraction, scale: key.scale, opacity: key.opacity, radius: key.radius)
     }
 
+    public static func fadeOpacity(at time: Double) -> Double? {
+        let alpha = loom_bubble_fade(time)
+        return alpha < 0 ? nil : alpha
+    }
+
     public static func pose(opened: Double?, closed: Double?, at time: Double, still: Bool, restingRadius: CGFloat, size: CGSize) -> (scale: Double, opacity: Double, radius: Double, isMoving: Bool)? {
         let pose = loom_menu_pose(opened ?? .nan, closed ?? .nan, time, still, restingRadius, size.width, size.height)
         return pose.fraction < 0 ? nil : (pose.scale, pose.opacity, pose.radius, pose.fraction > 0)

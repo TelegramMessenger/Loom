@@ -10,7 +10,12 @@ final class LazyTextFindBufferTests: XCTestCase {
         XCTAssertEqual(buffer.totalRows, 10)
     }
 
-    func testCompletionAfterTheLastRow() {
+    func testBatchRowClampingAndCompletion() {
+        var buffer = LoomLazyTextFindBuffer(totalRows: 100, emptyQuery: false)
+        XCTAssertEqual(buffer.batchEnd(maximumRows: 0), 1)
+        XCTAssertEqual(buffer.batchEnd(maximumRows: 8), 8)
+        XCTAssertEqual(buffer.batchEnd(maximumRows: 200), 64)
+
         var small = LoomLazyTextFindBuffer(totalRows: 2, emptyQuery: false)
         XCTAssertEqual(small.advanceRow(), 0)
         XCTAssertEqual(small.append(key: .string("a"), row: 0, path: [1, 0], location: 2, length: 4, text: "loom"), 0)
@@ -25,6 +30,7 @@ final class LazyTextFindBufferTests: XCTestCase {
 
     func testGlyphAndOmittedBudgetsAndCancellation() {
         var exhausted = LoomLazyTextFindBuffer(totalRows: 2, emptyQuery: false, glyphBudget: 0)
+        XCTAssertFalse(exhausted.canScanNextRow)
         exhausted.markOmittedAndIncomplete()
         XCTAssertTrue(exhausted.omitted)
         XCTAssertEqual(exhausted.status, .incomplete)

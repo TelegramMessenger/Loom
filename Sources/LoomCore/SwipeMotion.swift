@@ -151,6 +151,12 @@ public struct LoomSwipeMotion {
         _ = loom_swipe_command(writing(), 3, target, velocity, 0, animated, filling)
     }
 
+    public static func transferredVelocity(_ velocity: Double, position: Double, target: Double) -> Double {
+        let remaining = target - position
+        guard abs(remaining) > 0.000001 else { return 0 }
+        return min(100, max(0, velocity / remaining)) * remaining
+    }
+
     public mutating func snapToTargets() {
         _ = loom_swipe_command(writing(), 4, 0, 0, 0, false, false)
     }

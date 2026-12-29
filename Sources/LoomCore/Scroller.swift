@@ -23,6 +23,13 @@ public struct LoomScroller {
         loom_bar_offset(bar, point, grab, length)
     }
 }
+public enum LoomScrollerPress: Equatable {
+    case holds(grab: CGFloat, moves: Bool), pages(CGFloat)
+    public init(at point: CGFloat, knob: CGFloat, length: CGFloat, jumps: Bool, page: CGFloat) {
+        let r = loom_bar_press(point, knob, length, jumps, page)
+        self = r.holds ? .holds(grab: r.amount, moves: r.moves) : .pages(r.amount)
+    }
+}
 
 public struct LoomScrollTrack {
     public let width: CGFloat, top: CGFloat, length: CGFloat

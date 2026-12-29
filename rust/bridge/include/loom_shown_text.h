@@ -29,6 +29,7 @@ LoomBridgeAnswer loom_shown_copy(const uint8_t *_Nonnull text, size_t count, int
 LoomBridgeAnswer loom_shown_matches(const uint8_t *_Nonnull text, size_t count, const uint8_t *_Nonnull query, size_t length);
 typedef struct { intptr_t end; bool canScan, canAppend, done, incomplete; } LoomFindScan;
 LoomFindScan loom_find_scan(intptr_t total, intptr_t processed, intptr_t rows, intptr_t glyphs, intptr_t results, bool omitted);
+bool loom_find_supports(uint8_t code, bool pager, double width, double height);
 bool loom_find_style(bool plain, bool counterEmpty, bool rollNull, bool effects, bool frames, bool above, bool below);
 bool loom_find_keep(bool complete, intptr_t size, intptr_t room);
 bool loom_find_notify(bool observed, bool notifying);
@@ -94,6 +95,8 @@ bool loom_selection_spans(bool host, bool empty);
 LoomControlRect loom_selection_local(double x, double y, double left, double top);
 bool loom_text_menu_passive(bool text, bool selectable, bool disabled, bool direct);
 bool loom_text_menu_yields(bool opens, bool yields);
+bool loom_find_simple(uint64_t page);
+bool loom_find_ready(bool live, bool deferred, bool simple, bool rows, bool pending, bool working);
 bool loom_find_plane(bool hidden, double opacity, bool mask, bool shader, bool filters, bool affine, bool identity);
 uint8_t loom_find_node(size_t count, uint8_t kind, bool pager, double width, double height, bool plain, bool runs);
 bool loom_find_runs(bool images, bool host);
