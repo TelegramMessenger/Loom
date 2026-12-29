@@ -13288,12 +13288,8 @@ control_calls! {
         look.text(size, label, scale);
     fn loom_segments_icon(look:Look,index:isize,text_width:f64,label:LoomVectorPoint,scale:f64) -> ControlRect = Default::default(),
         look.icon(index, text_width, label, scale);
-    fn loom_segments_fit(widths:*mut f64,count:usize,space:f64,allowance:f64) -> bool = false,
-        lend_written(widths, count, |widths| segments::fit(widths.unwrap_or_default(), space, allowance));
     fn loom_segments_selection(position:f64,slots:*const ControlRect,count:usize) -> ControlRect = Default::default(),
         lend(slots, count, |slots| segments::selection(position, slots.unwrap_or_default()));
-    fn loom_segments_position(x:f64,slots:*const ControlRect,count:usize) -> f64 = 0.,
-        lend(slots, count, |slots| segments::position(x, slots.unwrap_or_default()));
 }
 
 use crate::segments::state::{Picked, Record, Step, whole};
