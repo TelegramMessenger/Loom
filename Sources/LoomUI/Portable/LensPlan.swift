@@ -52,7 +52,7 @@ struct LoomLensStage {
     private var plan = LoomLensStagePlan()
     var generation: Int { plan.generation }
     private(set) var state: LoomLensState? {
-        didSet { plan = loom_lens_advance(plan, state != nil, state?.progress ?? 0) }
+        didSet { plan = loom_lens_advance(plan, state != nil, Double(state?.progress ?? 0)) }
     }
 
     mutating func advance(to next: LoomLensState) -> LoomLensChange? {
