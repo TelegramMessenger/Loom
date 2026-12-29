@@ -544,4 +544,32 @@ final class HostWebPageTests: XCTestCase {
             XCTAssertEqual(answers.compactMap { $0["value"] as? Bool }, [false, false], action)
         }
     }
+
+    func testAnOldPageEndDoesNotWithdrawAReopenedPagePastePrompt() throws {
+        try startCommandLogger()
+        let engine = HostWebEngine.shared
+        let savedStart = engine.startHelper
+        engine.startHelper = { _ in true }
+        defer { engine.startHelper = savedStart }
+        let pane = Pane()
+        let oldPage = HostWebPage([:], pane: pane, client: Client(), pasteText: { "old" })
+        oldPage.receive("paste", ["question": 11])
+        let oldGeneration = engine.currentGeneration
+        engine.handleEvent(2, 0, "", generation: oldGeneration)
+        XCTAssertFalse(engine.isRunning)
+
+        XCTAssertTrue(engine.start("reopened-helper"))
+        let newPage = HostWebPage([:], pane: pane, client: Client(), pasteText: { "new" })
+        newPage.receive("paste", ["question": 12])
+        Self.drainMainQueue()
+
+        let choose = try XCTUnwrap(pane.activeCallback)
+        choose(0)
+        let received = try waitForCommands(pageID: newPage.id, count: 2)
+        let answers = received.filter { $0["do"] as? String == "answer" }
+        XCTAssertEqual(answers.compactMap { $0["question"] as? Int }, [12])
+        XCTAssertEqual(answers.first?["value"] as? String, "new")
+        oldPage.close()
+        newPage.close()
+    }
 }
