@@ -27,15 +27,27 @@ final class ToggleLensTests: LoomUITestCase {
         return NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
-    private func expectingTheLens(_ checks: () -> Void) {
-        guard LoomLensRuntime.shared != nil else { return }
-        XCTExpectFailure("the Mac display does not mount the switch lens yet (#6236)", strict: true, failingBlock: checks)
+    private func show(_ view: LoomView, at time: Double) {
+        view.rustPage?.clock = { time }
+        view.rustPage?.sync(.motion)
+        view.rustPage?.flushPendingSync()
+    }
+
+    private func assertOver(_ lens: CGRect?, _ knob: CGRect?, _ note: String = "", line: UInt = #line) {
+        guard let lens, let knob else { return XCTFail("no lens or no knob \(note)", line: line) }
+        XCTAssertEqual(lens.minX, knob.minX, accuracy: 1e-6, note, line: line)
+        XCTAssertEqual(lens.minY, knob.minY, accuracy: 1e-6, note, line: line)
+        XCTAssertEqual(lens.width, knob.width, accuracy: 1e-6, note, line: line)
+        XCTAssertEqual(lens.height, knob.height, accuracy: 1e-6, note, line: line)
     }
 
     func testPressShowsTheGlassLensOverTheLiftedThumbAndReleaseDropsIt() throws {
         for lens in [true, false] {
             LoomControlLens.enabled = { lens }
+            let glassy = lens && LoomLensLayers.available
             let (view, toggle, shown) = try makeView()
+            let start = Date().timeIntervalSince1970
+            show(view, at: start)
             let rest = try XCTUnwrap(shown.knobFrame)
             XCTAssertEqual(rest.size, shown.pose(lifted: false).size)
             XCTAssertNil(shown.lens)
@@ -44,32 +56,54 @@ final class ToggleLensTests: LoomUITestCase {
             XCTAssertEqual(lifted.size, shown.pose(lifted: true).size)
             XCTAssertEqual(lifted.midY, rest.midY)
             XCTAssertEqual(shown.knob?.cornerRadius, lifted.height / 2)
-            if lens {
-                expectingTheLens {
-                    XCTAssertEqual(shown.lensFrame, lifted)
-                    XCTAssertEqual(shown.knob?.opacity, 0)
-                }
+            XCTAssertEqual(shown.knob?.opacity, 1)
+            XCTAssertEqual(shown.lens != nil, glassy)
+            show(view, at: start + 0.1)
+            XCTAssertEqual(Double(try XCTUnwrap(shown.knob).opacity), glassy ? 0.5 : 1, accuracy: 0.01)
+            show(view, at: start + 0.2)
+            XCTAssertEqual(shown.knob?.opacity, glassy ? 0 : 1)
+            XCTAssertNil(shown.knob?.animation(forKey: "opacity"))
+            show(view, at: start + 2)
+            XCTAssertEqual(shown.knob?.opacity, glassy ? 0 : 1)
+            if glassy {
+                let glass = try XCTUnwrap(shown.glass)
+                XCTAssertTrue(glass.root.superlayer === shown.lens)
+                XCTAssertEqual(try XCTUnwrap(glass.currentProgress), 1, accuracy: 1e-3)
+                XCTAssertTrue(glass.hasSurface)
+                assertOver(shown.lensFrame, lifted)
             } else {
                 XCTAssertNil(shown.lens)
             }
-            XCTAssertEqual(shown.knob?.opacity, 1)
             view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "on"), .bool(true))
             XCTAssertTrue(shown.isOn)
             XCTAssertEqual(try XCTUnwrap(shown.knobFrame).size, rest.size)
+            XCTAssertEqual(shown.knob?.opacity, glassy ? 0 : 1)
+            XCTAssertEqual(shown.lens != nil, glassy)
+            show(view, at: start + 2.1)
+            XCTAssertEqual(Double(try XCTUnwrap(shown.knob).opacity), glassy ? 0.5 : 1, accuracy: 0.01)
+            show(view, at: start + 2.2)
+            XCTAssertEqual(shown.knob?.opacity, 1)
+            show(view, at: start + 5)
             XCTAssertEqual(shown.knob?.opacity, 1)
             XCTAssertNil(shown.lens, "lens \(lens)")
+            XCTAssertEqual(view.rustPage?.thumbLenses.count, 0)
         }
     }
 
     func testDragMovesTheLensWithTheThumb() throws {
         for lens in [true, false] {
             LoomControlLens.enabled = { lens }
+            let glassy = lens && LoomLensLayers.available
             let (view, toggle, shown) = try makeView()
+            let start = Date().timeIntervalSince1970
+            show(view, at: start)
             let rest = try XCTUnwrap(shown.knobFrame)
             view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
+            show(view, at: start + 1)
             let held = try XCTUnwrap(shown.knobFrame)
+            if glassy { assertOver(shown.lensFrame, held, "held") }
             let from = view.rect(of: toggle)
             var drag = LoomToggleDrag.Session(element: toggle, at: CGPoint(x: from.midX, y: from.midY), shown: false, value: false)
             XCTAssertTrue(drag.move(to: CGPoint(x: from.midX + 6, y: from.midY), unit: shown.unit, mirrored: false))
@@ -78,13 +112,21 @@ final class ToggleLensTests: LoomUITestCase {
             let dragged = try XCTUnwrap(shown.knobFrame)
             XCTAssertEqual(dragged.midX - held.midX, drag.motion.offset, accuracy: 1e-6)
             XCTAssertEqual(dragged.size, held.size)
-            if lens {
-                expectingTheLens { XCTAssertEqual(shown.lensFrame, dragged) }
+            if glassy {
+                assertOver(shown.lensFrame, dragged, "dragged")
+                view.mouseDragged(with: mouse(.leftMouseDragged, at: toggle, dx: 3, in: view))
+                let back = try XCTUnwrap(shown.knobFrame)
+                XCTAssertNotEqual(back.midX, dragged.midX)
+                assertOver(shown.lensFrame, back, "dragged back")
+                XCTAssertEqual(shown.knob?.opacity, 0)
             } else {
                 XCTAssertNil(shown.lens)
             }
             view.mouseUp(with: mouse(.leftMouseUp, at: toggle, dx: 6, in: view))
             XCTAssertEqual(shown.knobFrame, rest)
+            show(view, at: start + 4)
+            XCTAssertEqual(shown.knobFrame, rest)
+            XCTAssertEqual(shown.knob?.opacity, 1)
             XCTAssertNil(shown.lens, "lens \(lens)")
         }
     }
@@ -105,10 +147,18 @@ final class ToggleLensTests: LoomUITestCase {
     func testNoLensWhenTheHostTurnsItOff() throws {
         LoomControlLens.enabled = { false }
         let (view, toggle, shown) = try makeView()
+        let start = Date().timeIntervalSince1970
+        show(view, at: start)
         view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
         XCTAssertTrue(shown.isLifted)
         XCTAssertNil(shown.lens)
         XCTAssertEqual(shown.knob?.opacity, 1)
+        for later in [0.1, 0.2, 1] {
+            show(view, at: start + later)
+            XCTAssertNil(shown.lens)
+            XCTAssertEqual(shown.knob?.opacity, 1)
+        }
+        XCTAssertEqual(view.rustPage?.thumbLenses.count, 0)
         view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
         XCTAssertNil(shown.lens)
         XCTAssertEqual(shown.knob?.opacity, 1)
@@ -321,10 +371,17 @@ final class ToggleLensTests: LoomUITestCase {
     func testReuseClearsTheLens() throws {
         LoomControlLens.enabled = { true }
         let (view, toggle, shown) = try hostedView("state on = false\nstate round = 0\nVStack { for i in [round] key i { Toggle(value: on).onTap { on = !on } } }")
+        let start = Date().timeIntervalSince1970
+        show(view, at: start)
         let rest = try XCTUnwrap(shown.knobFrame)
         view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
         XCTAssertTrue(shown.isLifted)
-        expectingTheLens { XCTAssertEqual(shown.lensFrame, shown.knobFrame) }
+        show(view, at: start + 1)
+        if LoomLensLayers.available {
+            assertOver(shown.lensFrame, shown.knobFrame)
+            XCTAssertEqual(shown.knob?.opacity, 0)
+            XCTAssertEqual(view.rustPage?.thumbLenses.count, 1)
+        }
         view.runtime.set("round", .int(1))
         view.updateNow()
         var found: Element?
@@ -334,8 +391,12 @@ final class ToggleLensTests: LoomUITestCase {
         XCTAssertEqual(reused.knobFrame, rest)
         XCTAssertNil(reused.lens)
         XCTAssertEqual(reused.knob?.opacity, 1)
+        XCTAssertEqual(view.rustPage?.thumbLenses.count, 0)
         view.mouseUp(with: mouse(.leftMouseUp, at: next, in: view))
         XCTAssertEqual(reused.knobFrame, rest)
+        show(view, at: start + 2)
+        XCTAssertNil(reused.lens)
+        XCTAssertEqual(reused.knob?.opacity, 1)
     }
 }
 
@@ -349,10 +410,11 @@ struct MountedSwitch {
         guard let root = view.layer else { return [] }
         let area = view.rect(of: toggle).insetBy(dx: -12, dy: -12)
         var found: [CALayer] = []
+        let hosts = view.rustPage?.thumbLenses.values.map(\.host) ?? []
         func visit(_ layer: CALayer) {
             let frame = root.convert(layer.bounds, from: layer)
             if layer !== root, !frame.isEmpty, area.contains(frame) { found.append(layer) }
-            layer.sublayers?.forEach(visit)
+            if !hosts.contains(where: { $0 === layer }) { layer.sublayers?.forEach(visit) }
         }
         visit(root)
         return found
@@ -364,7 +426,11 @@ struct MountedSwitch {
     var knob: CALayer? { parts.last { $0.shadowOpacity > 0 } }
     var track: CALayer? { parts.first { $0.shadowOpacity == 0 } }
     var lens: CALayer? { layers.first { $0 !== knob && $0 !== track } }
-    var lensFrame: CGRect? { frame(lens) }
+    var glass: LoomLensLayers? { view.rustPage?.thumbLenses.values.first { $0.host === lens }?.lens }
+    var lensFrame: CGRect? {
+        guard let lens, let frame = glass?.currentFrame else { return nil }
+        return view.layer?.convert(frame, from: lens)
+    }
     var knobFrame: CGRect? { frame(knob) }
     var trackFrame: CGRect? { frame(track) }
     var unit: CGFloat { LoomToggleDrag.unit(view.rect(of: toggle).size) }
