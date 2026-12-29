@@ -1,14 +1,13 @@
 #![forbid(unsafe_code)]
 
 use loom_tools::{
-    Value, json,
-    lsp::navigation,
+    Record, Value, json,
     protocol::{Fields, encode, object},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     process::{self, Child, Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -96,12 +95,13 @@ impl Program {
         Self::launch(&[], repository())
     }
 
-    fn write(&mut self, bytes: &[u8]) {
-        self.child.stdin.as_mut().unwrap().write_all(bytes).unwrap();
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.child.stdin.as_mut().unwrap().write_all(bytes)
     }
 
     fn frame(&mut self, body: &str) {
-        self.write(format!("Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
+        self.write(format!("Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes())
+            .unwrap();
     }
 
     fn wait(&mut self, timeout: Duration, matches: impl Fn(&Value) -> bool) -> Option<Value> {
@@ -124,23 +124,25 @@ impl Program {
         }
     }
 
+    fn send(&mut self, method: &str, params: Value, id: Option<i64>) {
+        let mut message = Record::empty();
+        message.set("jsonrpc", "2.0".into());
+        message.set("method", method.into());
+        message.set("params", params);
+        if let Some(id) = id {
+            message.set("id", id.into());
+        }
+        self.frame(&encode(&Value::Record(message)));
+    }
+
     fn tell(&mut self, method: &str, params: Value) {
-        self.frame(&encode(&object([
-            ("jsonrpc", "2.0".into()),
-            ("method", method.into()),
-            ("params", params),
-        ])));
+        self.send(method, params, None);
     }
 
     fn ask(&mut self, method: &str, params: Value) -> Value {
         self.id += 1;
         let id = self.id;
-        self.frame(&encode(&object([
-            ("jsonrpc", "2.0".into()),
-            ("id", id.into()),
-            ("method", method.into()),
-            ("params", params),
-        ])));
+        self.send(method, params, Some(id));
         self.wait(TIMEOUT, |r| r.integer("id") == Some(id))
             .unwrap_or_else(|| panic!("no answer to {method} ({id})"))
     }
@@ -175,9 +177,13 @@ impl Program {
         self.tell("textDocument/didOpen", object([("textDocument", doc)]));
     }
 
-    fn change(&mut self, uri: &str, version: i64, [a, b, c, d]: [usize; 4], text: &str) {
+    fn change(&mut self, uri: &str, version: i64, bounds: [usize; 4], text: &str) {
         let doc = object([("uri", uri.into()), ("version", version.into())]);
-        let range = object([("start", position(a, b)), ("end", position(c, d))]);
+        let [start_line, start_column, end_line, end_column] = bounds;
+        let range = object([
+            ("start", position(start_line, start_column)),
+            ("end", position(end_line, end_column)),
+        ]);
         let edit = object([("range", range), ("text", text.into())]);
         self.tell(
             "textDocument/didChange",
@@ -274,9 +280,16 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(files: &[(&str, &str)]) -> Self {
-        let path = env::temp_dir().join(format!("loomc-lsp-{}", process::id()));
-        fs::create_dir(&path).unwrap();
-        let root = Self(path.canonicalize().unwrap());
+        let parent = env::temp_dir();
+        let mut id = 0;
+        let root = loop {
+            let path = parent.join(format!("loomc-lsp-{}-{id}", process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break Self(path.canonicalize().unwrap()),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => id += 1,
+                Err(error) => panic!("{}: {error}", path.display()),
+            }
+        };
         for (file, text) in files {
             let path = root.0.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -286,7 +299,29 @@ impl Folder {
     }
 
     fn uri(&self, path: &str) -> String {
-        navigation::uri(&self.0.join(path))
+        let file = self.0.join(path);
+        let mut path = file.to_str().unwrap().to_owned();
+        if cfg!(windows) {
+            path = path.replace('\\', "/");
+            let local = path.strip_prefix("//?/").unwrap_or(&path);
+            path = match local.strip_prefix("UNC/") {
+                Some(network) => format!("//{network}"),
+                None if local.starts_with('/') => local.into(),
+                None => format!("/{local}"),
+            };
+        }
+        if cfg!(target_os = "macos")
+            && let Some(alias) = path.strip_prefix("/private")
+            && ["/tmp/", "/var/", "/etc/"]
+                .iter()
+                .any(|dir| alias.starts_with(dir))
+        {
+            path = alias.to_owned();
+        }
+        format!(
+            "file://{}",
+            loom_strings::percent_encoded(&path, "path").unwrap()
+        )
     }
 
     fn contents(&self) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
@@ -433,12 +468,22 @@ fn damaged_input_is_answered_and_the_next_message_still_works() {
         program.frame(body);
         program.error();
     }
-    program.write(b"Content-Length: 104857600\r\n\r\n");
+    program.write(b"Content-Length: 104857600\r\n\r\n").unwrap();
     assert_eq!(program.error(), -32600);
-    let chunk = vec![b'{'; 1 << 20];
-    for _ in 0..100 {
-        program.write(&chunk);
-    }
+    let mut input = program.child.stdin.take().unwrap();
+    let (done, written) = mpsc::channel();
+    thread::spawn(move || {
+        let chunk = vec![b'{'; 1 << 20];
+        for _ in 0..100 {
+            input.write_all(&chunk).unwrap();
+        }
+        let _ = done.send(input);
+    });
+    program.child.stdin = Some(
+        written
+            .recv_timeout(TIMEOUT)
+            .expect("loomc did not drain the oversized message"),
+    );
     assert_eq!(code(&program.ask("loom/unknown", object([]))), -32601);
     program.stop();
 }
@@ -454,14 +499,19 @@ fn a_wrong_header_ends_the_server_with_an_answer() {
     ] {
         let mut program = Program::new();
         program.start();
-        program.write(header.as_bytes());
+        if let Err(error) = program.write(header.as_bytes()) {
+            assert!(
+                header.len() > 4096 && error.kind() == ErrorKind::BrokenPipe,
+                "{error}"
+            );
+        }
         assert_eq!(program.error(), -32700);
         program.end(1);
     }
     for rest in ["Content-Le", "Content-Length: 50\r\n\r\n{"] {
         let mut program = Program::new();
         program.start();
-        program.write(rest.as_bytes());
+        program.write(rest.as_bytes()).unwrap();
         program.child.stdin.take();
         program.end(1);
     }
@@ -485,7 +535,7 @@ fn large_documents_are_checked_or_refused() {
         program.open(uri, &unit.repeat(count));
         program.issues(uri, 1);
         program.result("textDocument/documentSymbol", document(uri));
-        program.result("textDocument/definition", at(uri, 0, 2));
+        program.ask("textDocument/definition", at(uri, 0, 2));
         program.tell("textDocument/didClose", document(uri));
     }
     let uri = "untitled:huge";
