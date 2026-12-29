@@ -7,7 +7,27 @@ package enum LoomGlyphCaretRules {
     }
 
     package static func keepsGlyphs(recoloredAt borders: [Int], in text: String) -> Bool {
-        loom_glyph_reuse(text, text.utf8.count, borders, borders.count)
+        for b in borders where b <= 0 { return false }
+        if #available(macOS 26, *) {
+            let bytes = text.utf8.span
+            let n = bytes.count
+            var ascii = true
+            var i = 0
+            while i < n {
+                let b = bytes[i]
+                if b < 0x20 || b > 0x7E {
+                    ascii = false
+                    break
+                }
+                i += 1
+            }
+            if ascii {
+                for b in borders where b >= n { return false }
+                return true
+            }
+        }
+        let length = text.utf8.count
+        return text.withCString { loom_glyph_reuse($0, length, borders, borders.count) }
     }
 
     static func startsVisibleCharacter(in text: NSString, at index: Int) -> Bool {
