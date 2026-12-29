@@ -118,26 +118,33 @@ final class TabGroupSegmentsTests: XCTestCase {
         XCTAssertEqual(children.compactMap { $0 as? LoomSegmentAccessibilityItem }.count, 0)
     }
 
-    private func pick(_ view: LoomView, segment index: Int) throws -> CGRect {
+    private func checkSlide(_ view: LoomView, segment index: Int, echo: () -> Void = {}) throws -> CGRect {
         let page = try XCTUnwrap(view.rustPage), now = Date().timeIntervalSince1970
         page.clock = { now }
         page.reducesMotion = false
         let element = try XCTUnwrap(view.element(id: "s"))
         click(view, try XCTUnwrap(page.segmentCenter(element, index: index)).point)
-        let state = try segmentSelection(view, "s")
-        XCTAssertEqual(state.index, index)
-        XCTAssertTrue(state.moving)
-        return try XCTUnwrap(state.frame)
+        let start = try segmentSelection(view, "s"), target = try XCTUnwrap(view.segmentFrames(id: "s").dropFirst(index).first)
+        XCTAssertEqual(start.index, index)
+        XCTAssertTrue(start.moving)
+        echo()
+        view.updateNow()
+        XCTAssertEqual(try segmentSelection(view, "s").frame, start.frame)
+        page.clock = { now + 0.05 }
+        page.sync(.motion)
+        let slide = try segmentSelection(view, "s"), frame = try XCTUnwrap(slide.frame)
+        XCTAssertEqual(slide.index, index)
+        XCTAssertTrue(slide.moving, "the echoed selection must not cut the slide short")
+        XCTAssertGreaterThan(frame.midX, try XCTUnwrap(start.frame).midX)
+        XCTAssertLessThan(frame.midX, target.midX)
+        XCTAssertEqual(view.segmentFrames(id: "s").dropFirst(index).first, target)
+        return target
     }
 
     func testAClickedSegmentKeepsSlidingWhenItsBoundSelectionCatchesUp() throws {
-        let view = try makeView(overlapping: false), start = try pick(view, segment: 2)
-        view.updateNow()
+        let view = try makeView(overlapping: false)
+        _ = try checkSlide(view, segment: 2)
         XCTAssertEqual(view.runtime.value(of: "selected"), .int(2))
-        let echo = try segmentSelection(view, "s")
-        XCTAssertEqual(echo.index, 2)
-        XCTAssertTrue(echo.moving, "the echoed selection must not cut the slide short")
-        XCTAssertEqual(echo.frame, start)
     }
 
     func testAClickedSegmentKeepsSlidingWhenTheHostEchoesTheSelection() throws {
@@ -153,27 +160,20 @@ final class TabGroupSegmentsTests: XCTestCase {
             }
         }
         """)
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 600, height: 200))
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         addTeardownBlock { window.contentView = nil; window.close() }
         var picked: [Value] = []
-        view.onEmit = { event, args in
-            if event == "selectTab", let index = args.first { picked.append(index) }
+        view.onEmit = { event, args in if event == "selectTab", let index = args.first { picked.append(index) } }
+        let target = try checkSlide(view, segment: 3) {
+            XCTAssertEqual(picked, [.int(3)])
+            view.runtime.set("selected", .int(3))
         }
-        let start = try pick(view, segment: 3)
-        XCTAssertEqual(picked, [.int(3)])
-        view.runtime.set("selected", .int(3))
-        view.updateNow()
-        let echo = try segmentSelection(view, "s")
-        XCTAssertEqual(echo.index, 3)
-        XCTAssertTrue(echo.moving, "the host's state echo must not cut the slide short")
-        XCTAssertEqual(echo.frame, start)
         view.runtime.set("titles", .list(["For You", "Apps · 12", "Services · 4", "VM Add-ons · 2"].map(Value.string)))
         view.updateNow()
         let moved = try segmentSelection(view, "s")
-        XCTAssertNotEqual(moved.frame, start)
+        XCTAssertNotEqual(moved.frame, target)
         XCTAssertEqual(moved.frame, try XCTUnwrap(view.segmentFrames(id: "s").last))
         XCTAssertFalse(moved.moving, "a selection that moves without a pick still jumps")
     }

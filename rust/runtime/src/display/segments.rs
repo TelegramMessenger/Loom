@@ -405,6 +405,7 @@ pub(super) struct Strip {
     state: Segments,
     glass: std::sync::OnceLock<Vec<Frame>>,
     track: Option<Track<f64>>,
+    previous_destination: Option<(f64, Frame)>,
     position: Option<f64>,
     icons: Vec<Icons>,
     widths: Vec<f64>,
@@ -417,15 +418,11 @@ impl Strip {
         if self.state.layout.style == style && self.widths == widths {
             return;
         }
-        let offset = self.state.scroll_offset;
-        let target = self.track.as_ref().filter(|track| track.runs()).map(|track| *track.target());
-        let before = target.and_then(|position| self.state.layout.pill(offset, position));
+        self.previous_destination = self.track.as_ref().filter(|track| track.runs()).and_then(|track| {
+            let position = *track.target();
+            self.state.layout.pill(self.state.scroll_offset, position).map(|frame| (position, frame))
+        });
         self.state.layout.set(style, widths);
-        if let Some(position) = target
-            && self.state.layout.pill(offset, position) != before
-        {
-            self.track = Some(Track::new(position));
-        }
         self.widths.clear();
         self.widths.extend_from_slice(widths);
     }
@@ -486,6 +483,12 @@ impl Strip {
         );
         self.perform(change, time.filter(|_| !resets));
         self.state.fit_viewport();
+        if let Some((position, before)) = self.previous_destination.take()
+            && self.track.as_ref().is_some_and(|track| track.runs() && *track.target() == position)
+            && self.state.layout.pill(self.state.scroll_offset, position) != Some(before)
+        {
+            self.track = Some(Track::new(position));
+        }
         self.position = self
             .track
             .as_mut()
@@ -721,7 +724,8 @@ fn the_slide_uses_the_destination_after_scroll_clamping() {
         widths[shorter] = 24.;
         strip.place(&titles, frame, false, &widths);
         let moving = strip.update(&titles, Some(1.1));
-        assert_eq!(strip.state.layout.pill(strip.state.scroll_offset, 2.), Some(if keeps_sliding { target } else { Frame { x: target.x + 12., ..target } }));
+        let expected = if keeps_sliding { target } else { Frame { x: target.x + 12., ..target } };
+        assert_eq!(strip.state.layout.pill(strip.state.scroll_offset, 2.), Some(expected));
         assert_eq!(moving, keeps_sliding);
     }
 }
