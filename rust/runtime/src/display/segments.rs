@@ -692,6 +692,32 @@ fn pill_slides_from_visible_selection_and_tracks_fractional_positions_immediatel
 }
 
 #[test]
+fn the_clicked_pill_keeps_its_spring_only_until_its_target_frame_changes() {
+    let mut titles = SegmentTitles {
+        labels: vec!["All".into(), "New".into()],
+        ..Default::default()
+    };
+    let frame = Frame { width: 206., height: 40., ..Default::default() };
+    let mut strip = Strip::default();
+    strip.place(&titles, frame, false, &[24., 24.]);
+    strip.update(&titles, Some(0.));
+    let point = Point { x: 150., y: 20. };
+    strip.touch(Touch::Press(point), Some(1.));
+    strip.touch(Touch::Release(point), Some(1.));
+    let spring = strip.interval().unwrap();
+    titles.value = 1.;
+    strip.place(&titles, frame, false, &[30., 24.]);
+    assert!(strip.update(&titles, Some(1.1)));
+    assert_eq!(strip.interval(), Some(spring));
+    assert!(strip.position.is_some_and(|p| p > 0. && p < 1.));
+    titles.labels[1] = "New messages".into();
+    strip.place(&titles, frame, false, &[30., 106.]);
+    assert!(!strip.update(&titles, Some(1.1)));
+    assert_eq!(strip.position, Some(1.));
+    assert_eq!(strip.interval(), None);
+}
+
+#[test]
 fn replacing_the_layout_before_following_titles_still_cancels_a_press_on_shrink() {
     for (counts, holds) in [(&[2][..], false), (&[3], true), (&[4], true), (&[4, 3], false)] {
         let mut titles = SegmentTitles {
