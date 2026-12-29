@@ -3,7 +3,9 @@ import LoomCore
 
 extension LoomView: @MainActor LoomMenuPointHost {
     func menuSegments(_ e: Element, at point: CGPoint) -> (x: CGFloat, slots: [CGRect])? {
-        rustPage?.segmentSlots(e, at: point)
+        if let slots = rustPage?.segmentSlots(e, at: point) { return slots }
+        guard let layer: SegmentsLayer = pressLayer(e) else { return nil }
+        return (layer.convert(point, from: content).x, layer.slotFrames)
     }
 
     func tapModifiers(onPress: Bool) -> Value {

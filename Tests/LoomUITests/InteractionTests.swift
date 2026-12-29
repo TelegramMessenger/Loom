@@ -109,7 +109,7 @@ final class InteractionTests: LoomUITestCase {
         let frame = view.renderedFrame(segments)
         let point = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
         view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
-        XCTAssertTrue(try segmentInteraction(view).tracking)
+        XCTAssertTrue(try XCTUnwrap(segments.renderObject as? SegmentsLayer).isTracking)
         view.runtime.set("locked", .bool(true))
         view.updateNow()
         view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
@@ -118,6 +118,9 @@ final class InteractionTests: LoomUITestCase {
     }
 
     func testAPressOutlivesNewTitlesUnlessASegmentGoesAway() throws {
+        let saved = (LoomMetalGlass.enabled, LoomSegmentsLens.enabled, LoomSelectionLens.reduceMotion)
+        (LoomMetalGlass.enabled, LoomSegmentsLens.enabled, LoomSelectionLens.reduceMotion) = (false, { true }, { false })
+        defer { (LoomMetalGlass.enabled, LoomSegmentsLens.enabled, LoomSelectionLens.reduceMotion) = saved }
         let window = window()
         let titles = "[\"One\", \"Two\", \"Three\"]", renamed = "[\"One\", \"Two\", \"Three new\"]"
         for (next, options, picks, rests) in [
@@ -131,21 +134,20 @@ final class InteractionTests: LoomUITestCase {
             ZStack { Segments(titles: later ? \(next) : \(titles), selected: tab\(options)).onChange { picks = picks + "\\(newValue)"; tab = newValue }.id("tabs") }
             """, window: window)
             let segments = try XCTUnwrap(view.element(id: "tabs"))
-            let page = try XCTUnwrap(view.rustPage)
-            page.reducesMotion = true
-            let point = try XCTUnwrap(page.segmentCenter(segments, index: 1)).point
+            let layer = try XCTUnwrap(segments.renderObject as? SegmentsLayer)
+            let frame = view.renderedFrame(segments)
+            let point = CGPoint(x: frame.minX + layer.slotFrames[1].midX, y: frame.midY)
             view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
-            XCTAssertTrue(try segmentInteraction(view).tracking)
+            XCTAssertTrue(layer.isTracking)
             view.runtime.set("later", .bool(true))
             view.updateNow()
-            let state = try segmentInteraction(view)
-            XCTAssertEqual(state.tracking, rests == 1, next + options)
-            if !options.isEmpty, rests == 0 { XCTAssertFalse(state.lifted) }
-            XCTAssertEqual(try XCTUnwrap(segmentSelection(view).frame).midX, try XCTUnwrap(view.segmentFrames(id: "tabs").dropFirst(rests).first).midX, accuracy: 0.5, next + options)
+            XCTAssertEqual(layer.isTracking, rests == 1, next + options)
+            XCTAssertEqual(layer.stage.selection.frame.midX, layer.slotFrames[rests].midX, accuracy: 0.5, next + options)
+            if !options.isEmpty, rests == 0 { XCTAssertFalse(layer.lens.isLifted) }
             view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), next + options)
-            XCTAssertEqual(try XCTUnwrap(segmentSelection(view).frame).midX, try XCTUnwrap(view.segmentFrames(id: "tabs").dropFirst(rests).first).midX, accuracy: 0.5, next + options)
+            XCTAssertEqual(layer.stage.selection.frame.midX, layer.slotFrames[rests].midX, accuracy: 0.5, next + options)
         }
     }
 
@@ -160,18 +162,17 @@ final class InteractionTests: LoomUITestCase {
             ZStack { Segments(titles: ["One", "Two", "Three"], selected: tab\(options)).onChange { picks = picks + "\\(newValue)"; tab = newValue }.id("tabs") }
             """, window: window)
             let segments = try XCTUnwrap(view.element(id: "tabs"))
-            let page = try XCTUnwrap(view.rustPage)
-            page.reducesMotion = true
-            let point = try XCTUnwrap(page.segmentCenter(segments, index: 1)).point
-            let outside = CGPoint(x: point.x, y: view.rect(of: segments).maxY + 30)
+            let layer = try XCTUnwrap(segments.renderObject as? SegmentsLayer)
+            let frame = view.renderedFrame(segments)
+            let point = CGPoint(x: frame.minX + layer.slotFrames[1].midX, y: frame.midY)
             view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
             view.runtime.set("tab", .int(next))
             view.updateNow()
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: inside ? point : outside))
+            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: inside ? point : CGPoint(x: point.x, y: frame.maxY + 30)))
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), "\(start) \(next)\(options)")
             XCTAssertEqual(view.runtime.value(of: "tab"), .int(rests), "\(start) \(next)\(options)")
-            XCTAssertEqual(try XCTUnwrap(segmentSelection(view).frame).midX, try XCTUnwrap(view.segmentFrames(id: "tabs").dropFirst(rests).first).midX, accuracy: 0.5, "\(start) \(next)\(options)")
+            XCTAssertEqual(layer.stage.selection.frame.midX, layer.slotFrames[rests].midX, accuracy: 0.5, "\(start) \(next)\(options)")
         }
     }
 

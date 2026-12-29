@@ -115,19 +115,6 @@ final class LoomLensRuntime {
 
 typealias LoomLensAnimation = LoomGlassLensAnimation
 
-extension LoomSegmentsTransition {
-    var lens: LoomLensAnimation {
-        switch self {
-        case .immediate, .easeOut: return .immediate
-        case let .spring(d): return .spring(duration: d)
-        }
-    }
-}
-
-public enum LoomSegmentsLens {
-    public static var enabled: () -> Bool = { !LoomView.input.reducesTransparency }
-}
-
 public enum LoomControlLens {
     public static var enabled: () -> Bool = { !LoomView.input.reducesTransparency }
 }
@@ -495,9 +482,66 @@ final class LoomLensLayers {
 }
 
 extension LoomLensLayers {
+    static func shown(_ layer: CALayer) -> LoomSegmentsPillMotion.Place {
+        let shown = layer.presentation() ?? layer
+        let resizes = layer.animation(forKey: "bounds") != nil || layer.animation(forKey: "bounds.size.height") != nil
+        return LoomSegmentsPillMotion.Place(origin: layer.animation(forKey: "position") != nil ? shown.position : layer.position,
+                                            size: resizes ? shown.bounds.size : layer.bounds.size)
+    }
+
+    static func run(_ motion: LoomSegmentsPillMotion, on layer: CALayer) {
+        layer.position = motion.target.origin
+        layer.bounds = CGRect(origin: .zero, size: motion.target.size)
+        if motion.stops { for key in ["position", "bounds", "bounds.size.height"] { layer.removeAnimation(forKey: key) } }
+        if let from = motion.movesFrom {
+            layer.add(animation("position", from: NSValue(point: from), to: NSValue(point: motion.target.origin), motion.transition), forKey: "position")
+        }
+        switch motion.resize {
+        case let .height(from)?:
+            layer.removeAnimation(forKey: "bounds")
+            layer.add(animation("bounds.size.height", from: NSNumber(value: Double(from)), to: NSNumber(value: Double(motion.target.size.height)), motion.transition),
+                      forKey: "bounds.size.height")
+        case let .bounds(from)?:
+            layer.removeAnimation(forKey: "bounds.size.height")
+            layer.add(animation("bounds", from: NSValue(rect: CGRect(origin: .zero, size: from)), to: NSValue(rect: layer.bounds), motion.transition),
+                      forKey: "bounds")
+        case nil:
+            break
+        }
+    }
+
+    private static func animation(_ key: String, from: Any, to: Any, _ transition: LoomSegmentsTransition) -> CAAnimation {
+        if case let .spring(duration) = transition { return SegmentsLayer.spring(key, from: from, to: to, duration: duration) }
+        let move = CABasicAnimation(keyPath: key)
+        if case let .easeOut(duration) = transition { move.duration = duration }
+        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        move.fromValue = from
+        move.toValue = to
+        return move
+    }
+
+    static func pop(_ layer: CALayer, from: Float, to: Float, duration: TimeInterval) {
+        let alpha = CABasicAnimation("opacity", from: from, to: to)
+        let scale = CABasicAnimation("transform.scale", from: from == 0 ? 0.01 : 1, to: to == 0 ? 0.01 : 1)
+        let group = CAAnimationGroup()
+        group.animations = [alpha, scale]
+        group.duration = duration
+        group.isRemovedOnCompletion = true
+        layer.add(group, forKey: "pop")
+    }
+
+    static func fadeContents(of layer: CALayer, duration: TimeInterval) {
+        layer.add(CATransition(.container("fade", animation: duration, rightToLeft: false)), forKey: kCATransition)
+    }
+}
+
+extension SegmentsLayer {
     static func spring(_ keyPath: String, from: Any, to: Any, duration: TimeInterval) -> CASpringAnimation {
         let a = CASpringAnimation.slide(keyPath, from: from, to: to, playedIn: duration)
         a.fillMode = .forwards
         return a
     }
+
+    var labelLayers: [CALayer] { labels.map(\.layer) }
+    var selectionLayer: CALayer { stage.selection }
 }

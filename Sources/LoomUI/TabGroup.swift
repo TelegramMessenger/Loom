@@ -293,7 +293,7 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
     private func animate(_ l: LoomPluginLayer, _ keyPath: String, from: Any, to: Any, _ transition: LoomSegmentsTransition, forKey key: String) {
         switch transition {
         case .immediate: break
-        case let .spring(duration): l.add(LoomLensLayers.spring(keyPath, from: from, to: to, duration: duration), forKey: key)
+        case let .spring(duration): l.add(SegmentsLayer.spring(keyPath, from: from, to: to, duration: duration), forKey: key)
         case let .easeOut(duration): l.add(LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0).animation(keyPath: keyPath, from: from, to: to), forKey: key)
         }
     }
@@ -352,8 +352,12 @@ extension LoomView {
     func tabGroupChildren(of group: Element, parent: LoomAccessibilityElement) -> [Any] {
         var out: [Any] = []
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]
-        let exposed = LoomTabGroupElements.exposed(in: group, hasPagers: runtime.hasPagers) { accessibilityRole(for: $0) != nil }
+        let exposed = LoomTabGroupElements.exposed(in: group, hasPagers: runtime.hasPagers) { ($0.kind == .segments && $0.renderObject is SegmentsLayer) || accessibilityRole(for: $0) != nil }
         for e in exposed {
+            if e.kind == .segments, let layer = e.renderObject as? SegmentsLayer {
+                out.append(contentsOf: layer.accessibilityItems(view: self, element: e, parent: parent))
+                continue
+            }
             let id = ObjectIdentifier(e)
             let ax: LoomAccessibilityElement
             if let cached = parent.tabChildren[id], cached.element === e {
