@@ -9,7 +9,6 @@ typedef struct {
 } LoomParsedCurve;
 
 LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nonnull input, size_t count, bool copies, uint8_t *_Nonnull out, size_t capacity);
-size_t loom_frame_grid(double start, double end, double step, size_t limit, double *_Nonnull out);
 typedef struct { double omega, damping, fall, turn, lean, peak, scale; } LoomHostSpring;
 LoomHostSpring loom_host_spring(double omega, double damping);
 LoomHostSpring loom_host_settling_spring(double mass, double stiffness, double damping, double duration);

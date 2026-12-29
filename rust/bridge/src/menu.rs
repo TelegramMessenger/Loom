@@ -725,10 +725,6 @@ pub fn frame(time: f64, scale: f64, radius: f64, width: f64, height: f64) -> Bub
     motion::frame(time, scale, radius, MenuSize { width, height }).into()
 }
 
-pub fn fade(time: f64) -> f64 {
-    motion::fade(time).unwrap_or(-1.)
-}
-
 pub fn unfold(fraction: f64, share: f64) -> f64 {
     if !(fraction < share) {
         return 1.;
@@ -972,10 +968,6 @@ pub fn arrow_origin(body: ControlRect, arrow: ControlRect) -> ControlRect {
         y: origin.y,
         ..ControlRect::default()
     }
-}
-
-pub fn source(window: bool, same: bool) -> bool {
-    popover::valid_source(window.then_some(1), same.then_some(1))
 }
 
 pub fn pose(
@@ -1268,19 +1260,7 @@ fn hits_and_highlights_only_the_named_menu_rows_on_the_live_page() {
     let page = crate::page::motion_tests::test_page(
         r#"ZStack { Rect().frame(width: 80, height: 80).id("menu.1") }"#,
     );
-    let r = crate::page::popover_anchor(
-        page,
-        "menu.1",
-        ControlRect {
-            x: 0.,
-            y: 0.,
-            width: 420.,
-            height: 1360.,
-        },
-    )
-    .unwrap();
-    assert_eq!((r.width, r.height), (80., 80.));
-    let at = |dx: f64, flags: u8| live_rows(page, &[0, flags], r.x + dx, r.y + 20., true);
+    let at = |dx: f64, flags: u8| live_rows(page, &[0, flags], 170. + dx, 660., true);
     assert_eq!(at(1., 4).hovered, 1);
     assert_eq!(at(1., 4).highlighted, -1);
     assert_eq!(at(10., 4).highlighted, 1);
@@ -1376,17 +1356,9 @@ pub fn child_focus(keyboard: bool, row: isize, parent: isize, flags: &[u8], wrap
 
 #[test]
 fn submenu_uses_the_current_parent_and_skips_separator_rows() {
-    let page = crate::page::motion_tests::test_page(
-        r#"ZStack { Rect().frame(width: 80, height: 60).id("menu.4") }"#,
-    );
-    assert!(crate::page::menu_frame(page, 3).is_none());
-    let r = crate::page::menu_frame(page, 4).unwrap();
-    assert_eq!((r.x, r.y, r.width, r.height), (170., 650., 80., 60.));
     assert_eq!(child_focus(true, 4, 4, &[1, 4], false), 1);
     assert_eq!(child_focus(false, 4, 4, &[1, 4], true), -2);
     assert_eq!(child_focus(true, 4, 3, &[1, 4], true), -2);
-    assert!(crate::free(page));
-    assert!(crate::page::menu_frame(page, 4).is_none());
 }
 
 #[repr(C)]

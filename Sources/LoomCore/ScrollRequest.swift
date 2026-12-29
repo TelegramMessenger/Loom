@@ -48,10 +48,6 @@ extension LoomControlRect {
 public enum LoomScrollTargeting {
     private static func code(_ anchor: String) -> UInt32 { loom_scroll_anchor(Array(anchor.utf8.prefix(9)), anchor.utf8.prefix(9).count) }
 
-    public static func clampedOffset(_ offset: CGFloat, contentLength: CGFloat, viewportLength: CGFloat) -> CGFloat {
-        loom_scroll_offset(offset, contentLength, viewportLength)
-    }
-
     public static func isEndAnchor(_ anchor: String) -> Bool { code(anchor) == 3 }
 
     public static func revealRowOffset(rowFrame: CGRect, viewportFrame: CGRect, scrollOffsetY: CGFloat, insetTop: CGFloat, insetBottom: CGFloat, gap: CGFloat) -> CGFloat? {

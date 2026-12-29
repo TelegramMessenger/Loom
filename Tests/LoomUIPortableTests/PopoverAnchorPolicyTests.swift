@@ -20,8 +20,6 @@ final class PopoverAnchorPolicyTests: XCTestCase {
             hasParent: true, isDescendant: false, hasSuperview: false, hasAnchor: true,
             size: CGSize(width: 0, height: 80)
         ))
-        XCTAssertTrue(LoomPopoverAnchorPolicy.hasValidSourceWindow(sourceHasWindow: true, sameWindow: true))
-        XCTAssertFalse(LoomPopoverAnchorPolicy.hasValidSourceWindow(sourceHasWindow: true, sameWindow: false))
         XCTAssertEqual(
             LoomPopoverAnchorPolicy.clippedAnchor(
                 CGRect(x: -10, y: 10, width: 50, height: 40),

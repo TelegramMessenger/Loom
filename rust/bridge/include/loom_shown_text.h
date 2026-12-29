@@ -29,8 +29,6 @@ LoomBridgeAnswer loom_shown_copy(const uint8_t *_Nonnull text, size_t count, int
 LoomBridgeAnswer loom_shown_matches(const uint8_t *_Nonnull text, size_t count, const uint8_t *_Nonnull query, size_t length);
 typedef struct { intptr_t end; bool canScan, canAppend, done, incomplete; } LoomFindScan;
 LoomFindScan loom_find_scan(intptr_t total, intptr_t processed, intptr_t rows, intptr_t glyphs, intptr_t results, bool omitted);
-bool loom_find_supports(uint8_t code, bool pager, double width, double height);
-bool loom_find_measure(double width, double height);
 bool loom_find_style(bool plain, bool counterEmpty, bool rollNull, bool effects, bool frames, bool above, bool below);
 bool loom_find_keep(bool complete, intptr_t size, intptr_t room);
 bool loom_find_notify(bool observed, bool notifying);
@@ -85,7 +83,6 @@ intptr_t loom_find_within(intptr_t start, intptr_t count, intptr_t offset, intpt
 intptr_t loom_find_balance(intptr_t glyphs, intptr_t spent);
 bool loom_find_reuse(intptr_t cost, intptr_t glyphs);
 bool loom_find_retain(bool cached, bool spoiler);
-bool loom_find_accepts(bool accepted, bool selection, bool included);
 double loom_find_strip_delta(double mid, double parent);
 typedef struct { bool multiple, compare, extend, seek, handled; } LoomSelectionRelease;
 bool loom_selection_matches(const uint8_t *_Nonnull source, size_t n, const uint8_t *_Nonnull shown, size_t count);
@@ -97,8 +94,6 @@ bool loom_selection_spans(bool host, bool empty);
 LoomControlRect loom_selection_local(double x, double y, double left, double top);
 bool loom_text_menu_passive(bool text, bool selectable, bool disabled, bool direct);
 bool loom_text_menu_yields(bool opens, bool yields);
-bool loom_find_simple(uint64_t page);
-bool loom_find_ready(bool live, bool deferred, bool simple, bool rows, bool pending, bool working);
 bool loom_find_plane(bool hidden, double opacity, bool mask, bool shader, bool filters, bool affine, bool identity);
 uint8_t loom_find_node(size_t count, uint8_t kind, bool pager, double width, double height, bool plain, bool runs);
 bool loom_find_runs(bool images, bool host);

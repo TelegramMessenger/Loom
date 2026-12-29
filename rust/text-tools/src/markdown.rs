@@ -321,10 +321,6 @@ pub fn marks<U: Unit>(units: &[U], code: &[Range<usize>]) -> Vec<Mark> {
     found
 }
 
-pub fn each_mark_with_edges<U: Unit>(units: &[U], code: &[[usize; 2]], found: impl FnMut(Mark)) {
-    scan_marks(units, code, found);
-}
-
 fn each_mark<U: Unit>(units: &[U], code: &[Range<usize>], found: impl FnMut(Mark)) {
     scan_marks(units, code, found);
 }

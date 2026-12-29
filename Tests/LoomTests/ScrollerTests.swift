@@ -4,10 +4,6 @@ import XCTest
 final class ScrollerTests: XCTestCase {
     private let scroller = LoomScroller(start: 10, track: 200, visible: 300, content: 1200)
 
-    private func press(_ point: CGFloat, jumps: Bool) -> LoomScrollerPress {
-        LoomScrollerPress(at: point, knob: 85, length: 50, jumps: jumps, page: 276)
-    }
-
     func testTheKnobTakesTheVisibleShareOfTheTrack() {
         XCTAssertEqual(scroller.length(at: 0), 50)
         XCTAssertEqual(scroller.length(at: 900), 50)
@@ -33,15 +29,6 @@ final class ScrollerTests: XCTestCase {
         XCTAssertEqual(scroller.offset(dragging: 0, grab: 0.5, length: 50), 0)
         XCTAssertEqual(scroller.offset(dragging: 500, grab: 0.5, length: 50), 900)
         XCTAssertEqual(LoomScroller(start: 0, track: 24.5, visible: 30, content: 90).offset(dragging: 0.5, grab: 0, length: 24), 30)
-    }
-
-    func testAPressHoldsTheKnobJumpsOrPages() {
-        XCTAssertEqual(press(85, jumps: false), .holds(grab: 0, moves: false))
-        XCTAssertEqual(press(95, jumps: true), .holds(grab: 0.2, moves: false))
-        XCTAssertEqual(press(135, jumps: false), .holds(grab: 1, moves: false))
-        XCTAssertEqual(press(40, jumps: true), .holds(grab: 0.5, moves: true))
-        XCTAssertEqual(press(40, jumps: false), .pages(-276))
-        XCTAssertEqual(press(136, jumps: false), .pages(276))
     }
 
     func testTheBarIsNeededForMoreThanAPointOfOverflow() {

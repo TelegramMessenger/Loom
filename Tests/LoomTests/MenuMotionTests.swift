@@ -126,14 +126,6 @@ final class MenuMotionTests: XCTestCase {
         XCTAssertNil(frame(LoomMenuBubble.duration))
     }
 
-    func testAClosedMenuFadesOnceAndIsGone() throws {
-        XCTAssertEqual(LoomMenuBubble.fadeOpacity(at: 0), 1)
-        let early = try XCTUnwrap(LoomMenuBubble.fadeOpacity(at: 0.05)), late = try XCTUnwrap(LoomMenuBubble.fadeOpacity(at: 0.15))
-        XCTAssertGreaterThan(early, late)
-        XCTAssertGreaterThan(late, 0)
-        XCTAssertNil(LoomMenuBubble.fadeOpacity(at: 0.2))
-    }
-
     func testPlanCarriesTheDocumentFadeAndRejectsEmptyShapesOrDurations() throws {
         let motion = LoomMenuMotion(show: -1, hide: 0.15, reveal: ["frames": [[0.25, 0.5, 0.75, 0.125], complete], "band": 0.25])
         XCTAssertEqual(motion.show, 0)
