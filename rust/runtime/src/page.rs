@@ -1584,6 +1584,9 @@ impl<'doc> Page<'doc> {
         self.layout.answers.is_paused = surface.renders_frames;
         result?;
         self.begin_effects(surface);
+        if self.effects.take_changed() {
+            self.revision = self.revision.checked_add(1).ok_or(Error::Limit("revision"))?;
+        }
         self.snapshot()
     }
 
@@ -2060,29 +2063,38 @@ impl<'doc> Page<'doc> {
     }
 
     fn begin_effects(&mut self, surface: Surface) {
+        let limit = effects::limit(self.session.trust());
+        let mut budget = crate::vm::Budget::for_trust(self.session.trust());
         for call in self.session.take_overlays() {
+            let is_full = call.name.is_empty() || self.effects.running().len() >= limit;
             let mut rect = |place: &effects::Place| match place {
-                effects::Place::Named(id) => self.named_instance(id).and_then(|at| self.inspected_frame(at).ok()),
+                effects::Place::Named(id) => {
+                    budget.charge(1 + self.session.instances().len() + id.len()).ok()?;
+                    self.named_instance(id).and_then(|at| self.inspected_frame(at).ok())
+                }
                 effects::Place::Rect(rect) => Some(*rect),
                 effects::Place::Nowhere => None,
             };
-            let target = rect(&effects::Place::Named(call.at.clone()));
+            let target = if is_full { None } else { rect(&effects::Place::Named(call.at.clone())) };
             let plan = match (call.flies, target) {
                 (false, Some(target)) => effects::Plan::play(target, &call.options, surface.right_to_left),
                 (true, Some(target)) if !surface.reduces_motion => rect(&call.from).and_then(|start| effects::Plan::fly(start, target, &call.options)),
                 _ => None,
             };
-            self.effects.begin(call, plan, effects::limit(self.session.trust()), surface.now);
+            self.effects.begin(call, plan, limit, surface.now);
         }
     }
 
-    pub fn number_effects(&mut self, begin: impl FnMut(&str, bool) -> u64) -> Vec<u64> {
-        self.effects.number(begin);
-        self.effects.take_ended()
+    pub fn drain_effects(&mut self) -> Vec<u64> {
+        self.effects.drain()
     }
 
-    pub fn end_effect(&mut self, number: u64) {
-        self.effects.end(number);
+    pub fn number_effects(&mut self, begin: impl FnMut(&str, bool) -> u64, is_over: impl FnMut(u64) -> bool) -> Vec<u64> {
+        self.effects.number(begin, is_over);
+        if self.effects.take_changed() {
+            self.revision = self.revision.saturating_add(1);
+        }
+        self.effects.take_ended()
     }
 
     pub fn named_instance(&self, name: &str) -> Option<u32> {

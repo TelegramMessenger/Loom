@@ -1,23 +1,17 @@
 use loom_runtime::page::Page;
 
 pub(super) fn sync(page: &mut Page<'_>) {
-    for number in page.number_effects(crate::reels::effect_begin) {
+    for number in page.number_effects(crate::reels::effect_begin, |number| crate::reels::effect_note(number, 0)) {
         crate::reels::effect_end(number);
     }
 }
 
-pub(super) fn note(page: &mut Page<'_>, number: u64, flags: u32) -> bool {
-    let is_over = crate::reels::effect_note(number, flags);
-    if is_over {
-        page.end_effect(number);
-        sync(page);
-    }
-    is_over
+pub fn effect_seen(number: u64, has_ended: bool, has_failed: bool) {
+    crate::reels::effect_note(number, if has_ended { crate::reels::ENDED } else { 0 } | if has_failed { crate::reels::FAILED } else { 0 });
 }
 
 pub(super) fn close(page: &mut Page<'_>) {
-    let running: Vec<_> = page.snapshot().map(|s| s.effects.iter().map(|effect| effect.number).collect()).unwrap_or_default();
-    for number in running {
+    for number in page.drain_effects() {
         crate::reels::effect_end(number);
     }
 }
@@ -30,6 +24,7 @@ mod tests {
 
     fn page() -> u64 {
         let many = (0..66).map(|_| r#"effects.play("frames:a:loop", "seat", ["then": "missed"])"#).collect::<Vec<_>>().join("\n");
+        let flood = many.repeat(5);
         let id = motion_tests::test_page(&format!(r##"import effects
             state done = 0
             state missed = 0
@@ -55,6 +50,9 @@ mod tests {
             on bare() {{ effects.play("frames:a", "seat", ["then": "finished"]) }}
             on many() {{
                 {many}
+            }}
+            on flood() {{
+                {flood}
             }}
             on finished() {{ done = done + 1 }}
             on missed() {{ missed = missed + 1 }}
@@ -118,7 +116,9 @@ mod tests {
     fn noted(id: u64, number: u64, flags: u32) -> bool {
         let handle = find::<PageHandle>(id).unwrap();
         let mut guard = handle.lock().unwrap();
-        super::note(&mut guard.as_mut().unwrap().page, number, flags)
+        let is_over = crate::reels::effect_note(number, flags);
+        super::sync(&mut guard.as_mut().unwrap().page);
+        is_over
     }
 
     #[test]
@@ -192,5 +192,28 @@ mod tests {
         assert!(reel.flags & FAILED != 0 && noted(id, number, reel.flags));
         assert_eq!((at(id, 1.1, None, false).counts[0], effect_count()), (1, 0));
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_step_that_asks_for_far_more_effects_than_the_limit_begins_the_limit_and_keeps_twice_as_many_calls() {
+        let id = page();
+        let seen = at(id, 1., Some("flood"), false);
+        assert_eq!((seen.hosted.len(), seen.running.len(), effect_count()), (0, 64, 64));
+        assert_eq!(at(id, 1.1, None, false).counts, [0, 64]);
+        assert_eq!((at(id, 1.2, Some("flood"), false).running.len(), at(id, 1.3, None, false).counts), (64, [0, 192]));
+        assert!(crate::free(id));
+        assert_eq!(effect_count(), 0);
+    }
+
+    #[test]
+    fn a_page_dropped_after_a_fault_ends_every_effect_it_began() {
+        let id = page();
+        assert_eq!((at(id, 1., Some("play"), false).running.len(), effect_count()), (1, 1));
+        let handle = find::<PageHandle>(id).unwrap();
+        let faulted = handle.lock().unwrap().as_mut().unwrap().page.with_session(|_| -> loom_runtime::values::Result<()> { std::panic::resume_unwind(Box::new(())) });
+        assert!(faulted.is_err() && handle.lock().unwrap().as_ref().unwrap().page.snapshot().is_err());
+        drop(handle);
+        assert!(crate::free(id));
+        assert_eq!(effect_count(), 0);
     }
 }

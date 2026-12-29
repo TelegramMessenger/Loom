@@ -151,6 +151,10 @@ pub struct Running {
 }
 
 impl Running {
+    pub fn new(number: u64, name: &str, plan: Plan, started: f64) -> Self {
+        Self { number, name: name.to_owned(), plan, started, then: None }
+    }
+
     pub fn frame_at(&self, now: f64) -> Frame {
         self.plan.frame_at(now - self.started)
     }
@@ -165,6 +169,7 @@ pub(crate) struct Effects {
     running: Vec<Running>,
     ended: Vec<u64>,
     thens: Vec<String>,
+    changed: bool,
 }
 
 impl Effects {
@@ -174,7 +179,10 @@ impl Effects {
 
     pub(crate) fn begin(&mut self, call: Call, plan: Option<Plan>, limit: usize, now: f64) {
         match plan.filter(|_| self.running.len() < limit) {
-            Some(plan) => self.running.push(Running { number: 0, name: call.name, plan, started: now, then: call.options.then }),
+            Some(plan) => {
+                self.running.push(Running { number: 0, name: call.name, plan, started: now, then: call.options.then });
+                self.changed = true;
+            }
             None => self.thens.extend(call.options.then),
         }
     }
@@ -183,6 +191,7 @@ impl Effects {
         let (over, running) = std::mem::take(&mut self.running).into_iter().partition(|effect| is_over(effect));
         self.running = running;
         for effect in over {
+            self.changed = true;
             self.ended.extend((effect.number != 0).then_some(effect.number));
             self.thens.extend(effect.then);
         }
@@ -192,15 +201,21 @@ impl Effects {
         self.end_where(|effect| now - effect.started >= effect.plan.duration);
     }
 
-    pub(crate) fn end(&mut self, number: u64) {
-        self.end_where(|effect| effect.number == number);
-    }
-
-    pub(crate) fn number(&mut self, mut begin: impl FnMut(&str, bool) -> u64) {
+    pub(crate) fn number(&mut self, mut begin: impl FnMut(&str, bool) -> u64, mut is_over: impl FnMut(u64) -> bool) {
         for effect in self.running.iter_mut().filter(|effect| effect.number == 0) {
             effect.number = begin(&effect.name, effect.plan.flight.is_some());
         }
-        self.end_where(|effect| effect.number == 0);
+        self.end_where(|effect| effect.number == 0 || is_over(effect.number));
+    }
+
+    pub(crate) fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed) || self.running.iter().any(Running::flies)
+    }
+
+    pub(crate) fn drain(&mut self) -> Vec<u64> {
+        self.end_where(|_| true);
+        self.thens.clear();
+        self.take_ended()
     }
 
     pub(crate) fn take_ended(&mut self) -> Vec<u64> {
@@ -289,13 +304,15 @@ mod tests {
             next += 1;
             assert_eq!((name, flies), ("frames:a:once", false));
             next
-        });
-        effects.number(|_, _| unreachable!());
+        }, |_| false);
+        effects.number(|_, _| unreachable!(), |_| false);
         assert_eq!(effects.running().iter().map(|effect| effect.number).collect::<Vec<_>>(), [1, 2]);
         effects.expire(12.9);
         assert_eq!((effects.running().len(), effects.take_thens().len()), (2, 0));
-        effects.end(2);
-        effects.end(2);
+        assert!(effects.take_changed() && !effects.take_changed());
+        effects.number(|_, _| unreachable!(), |number| number == 2);
+        effects.number(|_, _| unreachable!(), |number| number == 2);
+        assert!(effects.take_changed() && !effects.take_changed());
         assert_eq!((effects.take_thens(), effects.take_ended(), effects.due()), (vec!["second".to_owned()], vec![2], Some(13.)));
         effects.expire(13.);
         assert!(effects.moves(false));
@@ -317,7 +334,7 @@ mod tests {
         effects.number(|_, _| {
             asked += 1;
             if asked == 3 { 0 } else { asked }
-        });
+        }, |_| false);
         assert_eq!((effects.running().len(), effects.take_thens(), effects.take_ended()), (7, vec!["kept".to_owned()], vec![]));
         let flight = Plan::fly(Frame { x: 0., y: 0., width: 2., height: 2. }, TARGET, &Options::default());
         effects.begin(Call { flies: true, ..call("flown") }, flight, 64, 5.);

@@ -344,6 +344,22 @@ impl NativePage {
         Ok(())
     }
 
+    fn play_effects(players: &mut resources::MediaPlayers, drawn: &mut Vec<super::Picture>, snapshot: &Snapshot<'_, '_>) {
+        let scale = f64::from(snapshot.layout.layout.scale);
+        for effect in snapshot.effects {
+            let pixels = |side: f64| (side * scale).round().clamp(1., 8192.) as u32;
+            let (image, has_ended, has_failed) = players.effect_picture(effect.number, &effect.name, [pixels(effect.plan.frame.width), pixels(effect.plan.frame.height)]);
+            if has_ended || has_failed {
+                loom_bridge::effect_seen(effect.number, has_ended, has_failed);
+            }
+            let frame = effect.frame_at(snapshot.seconds);
+            let picture = super::Picture { handle: image.id, time: 0., shape: super::BoxShape { frame, radii: [0.; 4], smooth: false }, image: frame, tint: None, opacity: 1., grows: 0. };
+            if image.id != 0 && picture.valid() {
+                drawn.push(picture);
+            }
+        }
+    }
+
     fn play_reels(
         mounted: &[desktop_text::InlineMedia],
         players: &mut resources::MediaPlayers,
@@ -419,6 +435,7 @@ impl NativePage {
         let visible = protection::snapshot(snapshot, self.public.as_ref());
         Self::prepare_slots(&mut self.slots, &mut self.slot_samplings, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, &visible, |_| Ok(()), |name, id| self.attached.contains(&id) || bound(name))
             .map_err(|_| Error::Resource)?;
+        Self::play_effects(&mut self.players, &mut self.resources.departing_pictures, &visible);
         Self::play_reels(&self.media, &mut self.players, &mut self.resources.text, &visible);
         Ok(())
     }
@@ -461,6 +478,7 @@ impl NativePage {
             return Err("protected capture".into());
         }
         Self::prepare_slots(&mut self.slots, &mut self.slot_samplings, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, snapshot, missing, |_, _| false)?;
+        Self::play_effects(&mut self.players, &mut self.resources.departing_pictures, snapshot);
         Self::play_reels(&self.media, &mut self.players, &mut self.resources.text, snapshot);
         self.prepare_overlays(snapshot).map_err(|error| format!("menus and tooltip: {error:?}"))?;
         Ok(self.resources.scene(

@@ -9,6 +9,7 @@ pub(crate) mod style;
 pub(crate) mod expression;
 pub(crate) mod spans;
 mod effects;
+pub use effects::effect_seen;
 mod frame;
 pub(crate) mod fonts;
 pub(crate) mod keyframes;

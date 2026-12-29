@@ -31,6 +31,13 @@ fn place(values: Values<'_>, value: Value) -> Place {
     }
 }
 
+fn then(values: Values<'_>, value: Option<Value>) -> Option<String> {
+    let Some(Value::Record(id)) = value else { return None };
+    let (keys, fields) = values.record(id).ok()?;
+    let at = keys.iter().rposition(|&key| values.string(key) == Ok("then"))?;
+    text(values, Some(fields[at])).filter(|name| !name.is_empty()).map(str::to_owned)
+}
+
 fn options(values: Values<'_>, value: Option<Value>) -> Options {
     let mut options = Options::default();
     let Some(Value::Record(id)) = value else { return options };
@@ -56,7 +63,7 @@ fn options(values: Values<'_>, value: Option<Value>) -> Options {
     options
 }
 
-fn call(values: Values<'_>, function: &str, args: &[Value]) -> Option<Option<Call>> {
+fn call(values: Values<'_>, function: &str, args: &[Value], is_whole: bool) -> Option<Option<Call>> {
     let flies = match function {
         "effects.play" => false,
         "effects.fly" => true,
@@ -65,12 +72,11 @@ fn call(values: Values<'_>, function: &str, args: &[Value]) -> Option<Option<Cal
     let name = text(values, args.first().copied()).filter(|name| draws(name))?;
     let to = if flies { 2 } else { 1 };
     let Some(at) = text(values, args.get(to).copied()) else { return Some(None) };
-    Some(Some(Call {
-        flies,
-        name: name.to_owned(),
-        from: if flies { place(values, args[1]) } else { Place::Nowhere },
-        at: at.to_owned(),
-        options: options(values, args.get(to + 1).copied()),
+    let given = args.get(to + 1).copied();
+    Some(Some(if is_whole {
+        Call { flies, name: name.to_owned(), from: if flies { place(values, args[1]) } else { Place::Nowhere }, at: at.to_owned(), options: options(values, given) }
+    } else {
+        Call { flies, name: String::new(), from: Place::Nowhere, at: String::new(), options: Options { then: then(values, given), ..Options::default() } }
     }))
 }
 
@@ -81,12 +87,15 @@ impl Session<'_> {
         }
         let mut kept = Vec::new();
         let mut taken = Vec::new();
+        let limit = crate::page::effects::limit(self.trust);
+        let mut queued = self.overlays.len();
         for (index, effect) in self.frame.effects.iter().enumerate() {
             let Effect::Action { function, args, .. } = effect else { continue };
             let name = self.document.functions.get(*function as usize).and_then(|id| self.document.constants.string(*id));
-            if let Some(found) = name.and_then(|name| call(self.values(), name, args)) {
+            if let Some(found) = name.and_then(|name| call(self.values(), name, args, queued < limit)) {
                 taken.push(index);
-                kept.extend(found);
+                kept.extend(found.filter(|_| queued < limit * 2));
+                queued += 1;
             }
         }
         for index in taken.into_iter().rev() {
