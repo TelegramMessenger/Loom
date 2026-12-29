@@ -4,7 +4,8 @@ use std::{
     collections::HashMap,
     env, fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    process::Command,
+    sync::{Arc, LazyLock, Mutex, OnceLock},
 };
 
 #[derive(Clone, Debug)]
@@ -285,6 +286,11 @@ impl Rules {
         })
     }
 
+    fn standard(&self) -> i64 {
+        let latest = self.changes.last().map_or(self.first, |change| change.1);
+        self.last.map_or(latest, |(_, yearly)| yearly.standard)
+    }
+
     pub(super) fn offset(&self, at: i64) -> i64 {
         let after = self.changes.partition_point(|&(time, _)| time <= at);
         match self.last {
@@ -381,14 +387,36 @@ fn folder() -> PathBuf {
         .map_or_else(|| "/usr/share/zoneinfo".into(), PathBuf::from)
 }
 
-fn windows() -> Option<PathBuf> {
+fn windows(path: &[&str]) -> Option<PathBuf> {
     let system = PathBuf::from(env::var_os("SystemRoot")?);
-    Some(
-        system
-            .join("Globalization")
-            .join("ICU")
-            .join("zoneinfo64.res"),
-    )
+    Some(path.iter().fold(system, |folder, name| folder.join(name)))
+}
+
+fn computer() -> Option<Zone> {
+    if let Some(rules) = fs::read("/etc/localtime")
+        .ok()
+        .and_then(|file| Rules::read(&file))
+    {
+        return Some(Zone::Rules(Arc::new(rules)));
+    }
+    let mut question = Command::new(windows(&["System32", "tzutil.exe"])?);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut question, 0x0800_0000);
+    let answer = question.arg("/g").output().ok()?.stdout;
+    let names = fs::read(windows(&["Globalization", "ICU", "windowsZones.res"])?).ok()?;
+    set_in_windows(std::str::from_utf8(&answer).ok()?.trim(), |name| {
+        Zone::named(&bundle::usual_name(&names, name)?).ok()?
+    })
+}
+
+fn set_in_windows(setting: &str, zone: impl Fn(&str) -> Option<Zone>) -> Option<Zone> {
+    match setting.strip_suffix("_dstoff") {
+        Some(name) => zone(name).map(|zone| match zone {
+            Zone::Rules(rules) => Zone::Fixed(rules.standard()),
+            fixed => fixed,
+        }),
+        None => zone(setting),
+    }
 }
 
 fn find(name: &str, folder: &Path, windows: Option<PathBuf>) -> Result<Option<Zone>> {
@@ -430,7 +458,8 @@ impl Zone {
         if let Some(zone) = known.get(name) {
             return zone.clone();
         }
-        let zone = find(name, &folder(), windows());
+        let file = windows(&["Globalization", "ICU", "zoneinfo64.res"]);
+        let zone = find(name, &folder(), file);
         known.insert(name.to_owned(), zone.clone());
         zone
     }
@@ -457,9 +486,8 @@ impl Zone {
                 }
             }
         }
-        let file = fs::read("/etc/localtime").ok();
-        let rules = file.and_then(|file| Rules::read(&file));
-        Ok(rules.map_or(Self::Fixed(0), |rules| Self::Rules(Arc::new(rules))))
+        static COMPUTER: LazyLock<Option<Zone>> = LazyLock::new(computer);
+        Ok(COMPUTER.clone().unwrap_or(Self::Fixed(0)))
     }
 
     pub(super) fn offset(&self, at: i64) -> i64 {
@@ -633,6 +661,33 @@ mod tests {
         }
         for setting in ["GMT0", "EST5EDT", "Asia/Tokyo", "UTC", "ABC25", "AB0"] {
             assert!(!unlisted_posix_fixed_offset(setting), "{setting}");
+        }
+    }
+
+    #[test]
+    fn a_computer_without_summer_time_keeps_its_standard_time() {
+        let yearly = Yearly::parse("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+        let with_summer = Rules::new(vec![(0, 7_200)], 3_600, Some((1_970, yearly)));
+        let without_rule = Rules::new(vec![(0, 7_200), (100, 10_800)], 3_600, None);
+        let zones = [with_summer, without_rule].map(|rules| Zone::Rules(Arc::new(rules)));
+        let zone = |name: &str| match name {
+            "Summer Standard Time" => Some(zones[0].clone()),
+            "Moved Standard Time" => Some(zones[1].clone()),
+            "UTC" => Some(Zone::Fixed(0)),
+            _ => None,
+        };
+        let july = 1_720_000_000;
+        for (setting, offset) in [
+            ("Summer Standard Time", Some(7_200)),
+            ("Summer Standard Time_dstoff", Some(3_600)),
+            ("Moved Standard Time_dstoff", Some(10_800)),
+            ("UTC", Some(0)),
+            ("UTC_dstoff", Some(0)),
+            ("Other Standard Time", None),
+            ("", None),
+        ] {
+            let found = set_in_windows(setting, zone).map(|zone| zone.offset(july));
+            assert_eq!(found, offset, "{setting}");
         }
     }
 

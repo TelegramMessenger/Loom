@@ -17,7 +17,7 @@ use loom_runtime::{
 use numbers::{Decimal, FullDuration, NumberSeparators};
 use std::{
     env,
-    sync::{Arc, OnceLock},
+    sync::{Arc, LazyLock, OnceLock},
 };
 use zones::Zone;
 
@@ -114,8 +114,8 @@ pub(super) struct Formats {
     language: Option<Language>,
     full_duration: Option<FullDuration>,
     clock: Option<Language>,
-    zone: Result<Zone>,
-    local: Result<Zone>,
+    zone: LazyLock<Result<Zone>>,
+    local: LazyLock<Result<Zone>>,
 }
 
 impl Formats {
@@ -143,8 +143,8 @@ impl Formats {
                 language,
                 full_duration,
                 clock: chosen_locale("LOOM_CLOCK_LOCALE", "LC_TIME", Language::named),
-                zone: Zone::chosen(&["LOOM_TIMEZONE", "TZFILE", "TZ"]),
-                local: Zone::chosen(&["TZFILE", "TZ"]),
+                zone: LazyLock::new(|| Zone::chosen(&["LOOM_TIMEZONE", "TZFILE", "TZ"])),
+                local: LazyLock::new(|| Zone::chosen(&["TZFILE", "TZ"])),
             })
         })
     }
