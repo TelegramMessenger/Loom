@@ -87,6 +87,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         Screen.placingRustPage = self
         defer { Screen.placingRustPage = previous }
         loom_host_page_begin_at(time)
+        for (name, layer) in painter.dusts {
+            if let blink = layer.blink, let ink = layer.fill, !isReadSecretly { loom_host_page_blink(name, ink.packed, blink.lowerBound - clock.mediaOffset, blink.upperBound - blink.lowerBound) }
+        }
         for (name, layer) in wordLayers {
             guard let ink = layer.contentsTint.flatMap(Ink.init) else { continue }
             let now = layer.time()
@@ -219,9 +222,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if embedded != nil || !inLayers.isEmpty || !nested.isEmpty {
             (nestedBefore, nested) = (nested, [:])
             runtime.root.forEachInSubtree { item in
-                guard item.kind == .media, reach(item).isVisible else { return }
+                guard item.kind == .media else { return }
                 let name = Painter.source(item)
-                guard let child = inLayers[name] ?? embedded?(name), nested[name] == nil, !child.isDrawn(with: frameRoot ?? self) else { return }
+                guard document.hasScrollPaths && inLayers[name] != nil || reach(item).isVisible, let child = inLayers[name] ?? embedded?(name), nested[name] == nil, !child.isDrawn(with: frameRoot ?? self) else { return }
                 prepare(child, for: item)
                 let place = window(item), inner = Painter.inner(CGRect(origin: .zero, size: item.frame.size), item.style.padding)
                 (child.parent, child.hostElement, child.layoutOriginAtPaint) = (self, item, place.apply(.zero))
@@ -4643,7 +4646,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage, let hostedPage {
             let move = { [weak hostedPage] in _ = hostedPage?.send([[.int(4), .string(name), .bool(repeats)]], at: .zero, modifiers: back ? UInt32(LoomModifierFlags.shift.rawValue) : 0) }
-            if glides { clock.schedule(0, move) } else { move(); _ = runtime.pageSession?.adoptFrames(runtime) }
+            if glides { (frameRoot ?? self).clock.schedule(0, move) } else { move(); _ = runtime.pageSession?.adoptFrames(runtime) }
             return
         }
         #endif

@@ -301,6 +301,7 @@ pub struct Scene {
     pub guarded: bool,
     guarded_before: bool,
     pub(crate) focused_field_seen: bool,
+    pub(crate) field_wake: Option<f64>,
     reduced_transparency: bool,
     glass_tints: super::GlassTints,
     pub wake: Option<f64>,
@@ -329,6 +330,9 @@ pub struct Scene {
     renumbered: bool,
     keeps: bool,
     records: bool,
+    changing_width: bool,
+    pub resting_rows: usize,
+    pub replayed_rows: usize,
     pictures: usize,
     theme_gen: u64,
     turn: u64,
@@ -410,6 +414,10 @@ impl Scene {
     }
 
     pub fn next_wake(&self) -> Option<f64> {
+        self.frame_wake().into_iter().chain(self.field_wake).reduce(f64::min)
+    }
+
+    pub fn frame_wake(&self) -> Option<f64> {
         self.wake.into_iter().chain(self.turns_at).reduce(f64::min)
     }
 
@@ -820,7 +828,7 @@ impl Scene {
         #[cfg(test)]
         self.visited.clear();
         self.kept_ranges.clear();
-        (self.wake, self.turns_at, self.due) = (None, None, f64::INFINITY);
+        (self.wake, self.turns_at, self.field_wake, self.due) = (None, None, None, f64::INFINITY);
     }
 }
 
@@ -1423,6 +1431,7 @@ impl PageLayout {
             let passed = into.drawn - now;
             into.wake = into.wake.map(|wake| wake + passed);
             into.turns_at = into.turns_at.map(|at| at + passed);
+            into.field_wake = into.field_wake.map(|at| at + passed);
             into.drawn = now;
             return false;
         }
@@ -1468,7 +1477,9 @@ impl PageLayout {
         if self.follow_tabs(stage, grid, into.allows_lenses()) {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
-        let quiet = allow_keep
+        into.changing_width = into.shown.is_some_and(|(_, previous, ..)| previous.width != viewport.width);
+        into.resting_rows = 0;
+        let quiet = allow_keep && self.reuses_rows
             && !self.matching.watches()
             && self.row_flights.is_empty()
             && self.row_drag.is_none()
@@ -2508,11 +2519,21 @@ impl Traversal<'_> {
             let vy = scope.clip.y - scope.origin[1];
             let view = [vx, vy, vx + scope.clip.width, vy + scope.clip.height];
             let place = [0, 1].map(|at| Place::of([sides, drawn].map(|sides| [sides[at], sides[at + 2]]), [view[at], view[at + 2]]));
-            if into.keeps && let Some(index) = keep::keep_scene_subtree(page, e, scope, scope.grid().density(), content, view, place, into) {
-                page.reaches[e as usize].scene_seen = index;
-                return;
+            let tree = &page.layout.tree;
+            let mut parent = tree.n(e).parent;
+            while parent != NIL && tree.n(parent).kind == Kind::Group {
+                parent = tree.n(parent).parent;
             }
-            if into.records {
+            let row = parent != NIL && tree.n(parent).kind == Kind::ForEach;
+            if row && into.changing_width {
+                into.resting_rows += 1;
+            } else if into.keeps && let Some(index) = keep::keep_scene_subtree(page, e, scope, scope.grid().density(), content, view, place, into) {
+                page.reaches[e as usize].scene_seen = index;
+                if row {
+                    into.replayed_rows = into.replayed_rows.saturating_add(1);
+                }
+                return;
+            } else if into.records {
                 tracked = Some((into.snapshot_mark(&page.movers), content, view, place));
             }
         }
