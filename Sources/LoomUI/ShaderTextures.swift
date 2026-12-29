@@ -45,7 +45,6 @@ final class LoomShaderTextures {
     let capturesElements: Bool
     private(set) static var elementCaptures = 0
     private(set) static var composedCaptures = 0
-    private(set) static var captureSeconds = 0.0
 
     init(_ specs: [LoomShaderTextureSpec], state: LoomShaderTextureConsumer, replacing previous: LoomShaderTextures? = nil) {
         self.specs = specs
@@ -179,10 +178,8 @@ final class LoomShaderTextures {
             guard let reservation = LoomTextureReservation(width: width, height: height, mipmapped: slot.spec.mipmapped) else { clear(slot); continue }
             var copy: LoomLayerCopy?
             if let composed {
-                let start = CACurrentMediaTime()
                 guard let made = LoomLayerCopy(composed.layer, presentation: composed.active) else { clear(slot); continue }
                 copy = made
-                Self.captureSeconds += CACurrentMediaTime() - start
                 Self.composedCaptures += 1
             } else if let source {
                 guard let ctx = LoomShaderState.context(width, height) else { clear(slot); continue }
@@ -280,11 +277,11 @@ final class LoomShaderTextures {
         h.combine(ObjectIdentifier(layer)); h.combine(layer.shownContents.map(ObjectIdentifier.init))
         h.combine(layer.backgroundColor); h.combine(layer.borderColor); h.combine(layer.borderWidth)
         h.combine(layer.cornerRadius); h.combine(layer.opacity); h.combine(layer.isHidden)
+        (layer.filters as? [NSObject])?.forEach { h.combine(ObjectIdentifier($0)) }
         let bounds = layer.bounds
         h.combine(bounds.origin.x); h.combine(bounds.origin.y); h.combine(bounds.width); h.combine(bounds.height)
         if let loom = layer as? LoomLayer {
             h.combine(loom.owner?.styleStamp)
-            if let morphology = loom.surface?.morphology { h.combine(morphology.tint) }
             if loom.modelShadowOpacity > 0 { h.combine(loom.shadowColor) }
             if loom.hostedPlaying { playing = true }
         }
