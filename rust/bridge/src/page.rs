@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod audio;
+pub(crate) mod color;
+pub(crate) mod dependencies;
+pub(crate) mod document;
 pub(crate) mod expression;
 mod frame;
 pub(crate) mod flights;
@@ -56,6 +59,7 @@ struct ScrollPlaces {
 struct LivePage {
     art: queries::Art,
     presented: Option<u64>,
+    shown_rects: Vec<queries::ShownRect>,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
     drag_revision: Option<u64>,
@@ -66,6 +70,7 @@ struct LivePage {
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
     activation: Option<(u64, u32)>,
+    spoken_step: Option<interaction::SpokenStep>,
     media: media_slots::Changes,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
@@ -122,6 +127,34 @@ fn answer(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) ->
 }
 
 impl LivePage {
+    #[inline(never)]
+    fn boxed(page: Box<Page<'static>>, surface: Surface, metrics: Measurements, library: std::sync::Arc<library::Library>) -> Box<Self> {
+        Box::new(Self {
+            art: queries::Art::default(),
+            presented: None,
+            shown_rects: Vec::new(),
+            audio: audio::Audio::default(),
+            selection: None,
+            drag_revision: None,
+            editing: (None, 0),
+            pressed_search: None,
+            scrolls: ScrollPlaces::default(),
+            moves: Default::default(),
+            swipe_calls: Vec::new(),
+            key_calls: Vec::new(),
+            activation: None,
+            spoken_step: None,
+            media: Default::default(),
+            element_scratch: Vec::new(),
+            control_resources: Vec::new(),
+            metrics,
+            library,
+            page: *page,
+            surface,
+            shown: (f64::NAN, 0.),
+        })
+    }
+
     fn stamp(&self, id: u64, revision: u64) -> frame::Writer {
         let mut out = Vec::with_capacity(36);
         for field in [id, revision, self.presented.unwrap_or_default()] { out.extend(field.to_le_bytes()); }
@@ -133,6 +166,8 @@ impl LivePage {
         if success {
             if self.presented == Some(revision) { self.page.repeat_rows(); }
             self.presented = Some(revision);
+            let page = &mut self.page;
+            self.shown_rects.retain_mut(|shown| shown.follow(page).is_some());
         }
         Some(())
     }
@@ -186,6 +221,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         reduces_transparency: flags & 32 != 0,
         flat_glass: flags & 65536 != 0,
         nests_glass: flags & 1024 != 0,
+        raises_thumbs: flags & 1048576 != 0,
         overflows_viewport: flags & 524288 != 0,
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0 },
         inactive: flags & 64 != 0,
@@ -306,6 +342,19 @@ struct Measurements {
 }
 
 impl Measurements {
+    fn proposal(&mut self, page: &mut Page<'_>, surface: &Surface, limit: Size, settled: Option<&mut Vec<(u32, loom_runtime::model::Frame)>>, reason: &mut Reason) -> Option<Size> {
+        page.validate_render(*surface, &[], None).ok()?;
+        if let Some(hosted) = &mut self.hosted { hosted.prepare(page, surface); }
+        let prior = std::mem::take(&mut self.missing);
+        let result = page.measure_proposal(self, limit, surface, settled);
+        if std::mem::replace(&mut self.missing, prior) {
+            *reason = Reason::Pending;
+            page.invalidate_host_layout();
+            return None;
+        }
+        result.ok().filter(|size| size.width.is_finite() && size.height.is_finite())
+    }
+
     pub(super) fn forget_hosted_texts(&mut self, session: &Session<'_>, instances: &[u32]) {
         if instances.is_empty() {
             return;
@@ -452,9 +501,11 @@ fn bytes_hash(line_limit: i64, bytes: &[u8]) -> u64 {
 }
 
 struct Hosted {
+    #[cfg(feature = "language-server")]
+    opening_profile: Vec<u8>,
     asker: host::Asker,
     raw_inputs: bool,
-    resources: u64,
+    context: Option<(u64, Grid, bool, bool, FieldHost)>,
     bytes: usize,
     texts: Map<Box<[u8]>, TextCache>,
     pictures: Map<Box<[u8]>, Size>,
@@ -471,11 +522,13 @@ struct Hosted {
 }
 
 impl Hosted {
-    fn new(asker: host::Asker, raw_inputs: bool, resources: u64) -> Self {
+    fn new(asker: host::Asker, raw_inputs: bool) -> Self {
         Self {
+            #[cfg(feature = "language-server")]
+            opening_profile: Vec::new(),
             asker,
             raw_inputs,
-            resources,
+            context: None,
             bytes: 0,
             texts: Map::default(),
             pictures: Map::default(),
@@ -492,9 +545,11 @@ impl Hosted {
         }
     }
 
-    fn use_resources(&mut self, resources: u64) {
-        if self.resources != resources {
-            self.resources = resources;
+    fn prepare(&mut self, page: &mut Page<'_>, surface: &Surface) {
+        let context = Some((surface.resources, surface.grid, surface.right_to_left, surface.dark, surface.fields));
+        if self.context != context {
+            self.context = context;
+            page.invalidate_host_layout();
             self.bytes = 0;
             self.texts.clear();
             self.pictures.clear();
@@ -1012,7 +1067,7 @@ impl TextHost for Measurements {
         loom_render::scene_pictures::opening_scene(session, instance, frame)
     }
 
-    fn projected_leaf(&mut self, session: &Session<'_>, instance: u32, frame: loom_runtime::model::Frame, width: Option<f64>, placed: bool) -> Option<Size> {
+    fn projected_leaf(&mut self, session: &Session<'_>, instance: u32, frame: loom_runtime::model::Frame, text: Option<(f64, bool)>, placed: bool) -> Option<Size> {
         let host = self.hosted.as_mut()?;
         let item = session.instances().get(instance as usize)?;
         host.reset_scratch();
@@ -1021,12 +1076,16 @@ impl TextHost for Measurements {
         let row = std::iter::successors(Some(item), |item| session.instances().get(item.parent? as usize))
             .find_map(|item| item.row_index);
         host.scratch.extend_from_slice(&row.unwrap_or(u32::MAX).to_le_bytes());
-        host.scratch.push(if width.is_some() { 0 } else if placed { 2 } else { 1 });
-        for value in [frame.x, frame.y, frame.width, frame.height, width.unwrap_or_default()] {
+        let (operation, width) = match text {
+            Some((width, breaks)) => (if breaks { 0 } else { 3 }, width),
+            None => (if placed { 2 } else { 1 }, 0.),
+        };
+        host.scratch.push(operation);
+        for value in [frame.x, frame.y, frame.width, frame.height, width] {
             host.scratch.extend_from_slice(&value.to_le_bytes());
         }
         let ([w, h], broke) = host.asker.ask_with(host::PROJECTED_LEAF, &mut host.scratch, input::text_size)?;
-        if width.is_some() { host.last_broke = Some((item.identity, broke)); }
+        if text.is_some() { host.last_broke = Some((item.identity, broke)); }
         Some(Size { width: w, height: h })
     }
 
@@ -1297,16 +1356,7 @@ fn environment(
     )?);
     let mut env = library.environment();
     if let Some(palette) = palette {
-        let colors = palette
-            .iter()
-            .map(|&(name, value)| {
-                let &[r, g, b, a] = list(value)? else {
-                    return None;
-                };
-                Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        env = env.with_palette(colors).ok()?;
+        env = input::appearance(env, palette)?;
     }
     if let Some(translations) = translations {
         env = env.with_translations(translations);
@@ -1366,26 +1416,7 @@ fn configured(
                 let requests = host.requests.take();
                 let missing = host.missing;
                 (
-                    Box::new(LivePage {
-                        art: queries::Art::default(),
-                        presented: None,
-                        audio: audio::Audio::default(),
-                        selection: None,
-                        drag_revision: None, editing: (None, 0), pressed_search: None,
-                        scrolls: ScrollPlaces::default(),
-                        moves: Default::default(),
-                        media: Default::default(),
-                        element_scratch: Vec::new(),
-                        control_resources: Vec::new(),
-                        swipe_calls: Vec::new(),
-                        key_calls: Vec::new(),
-                        activation: None,
-                        page,
-                        surface,
-                        shown: (f64::NAN, 0.),
-                        metrics: host,
-                        library: library.clone(),
-                    }),
+                    LivePage::boxed(Box::new(page), surface, host, library.clone()),
                     missing,
                     requests,
                 )
@@ -1452,6 +1483,16 @@ pub(crate) fn open_hosted(
                 let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
                 };
+                let (mode, _profile) = match mode {
+                    [mode @ .., Input::Text("profile")] => (mode, true),
+                    _ => (mode, false),
+                };
+                #[cfg(feature = "language-server")]
+                let probe = _profile.then(loom_runtime::probe::Probe::start);
+                let (mode, eager) = match mode {
+                    [mode @ .., Input::Text("eagerRows")] => (mode, true),
+                    _ => (mode, false),
+                };
                 let (mode, limit) = match mode {
                     [mode @ .., Input::Text("elementLimit"), limit] => (mode, Some(integer::<usize>(*limit)?)),
                     _ => (mode, None),
@@ -1494,19 +1535,10 @@ pub(crate) fn open_hosted(
                 let Input::Record(colors) = colors else {
                     return None;
                 };
-                let colors = colors
-                    .iter()
-                    .map(|&(name, color)| {
-                        let &[r, g, b, a] = list(color)? else {
-                            return None;
-                        };
-                        Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
-                    })
-                    .collect::<Option<Vec<(&str, [f64; 4])>>>()?;
                 let (backdrop, phase) = wallpaper(backdrop)?;
                 let library = std::sync::Arc::new(library::Library::hosted(asker, lookup));
                 let mut metrics = Measurements {
-                    hosted: Some(Hosted::new(asker, lookup, surface.resources)),
+                    hosted: Some(Hosted::new(asker, lookup)),
                     ..Default::default()
                 };
                 let request = move |kind, slot: SlotId, start, count, req: &mut Vec<u8>, buf: &mut Vec<u8>| {
@@ -1519,7 +1551,8 @@ pub(crate) fn open_hosted(
                     req.extend_from_slice(&count.to_le_bytes());
                     asker.ask_into(kind, req, buf)
                 };
-                let mut env = library.environment().with_palette(colors).ok()?;
+                let mut env = input::appearance(library.environment(), colors)?;
+                env.eager_rows = eager;
                 if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if !snapshots.is_empty() {
                     env = env.with_snapshot(std::sync::Arc::new(move |slot, start, count| {
@@ -1559,26 +1592,13 @@ pub(crate) fn open_hosted(
                     &mut metrics,
                 );
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
-                Some(page.map(|page| Box::new(LivePage {
-                    art: queries::Art::default(),
-                    presented: None,
-                    audio: audio::Audio::default(),
-                    selection: None,
-                    drag_revision: None, editing: (None, 0), pressed_search: None,
-                    scrolls: ScrollPlaces::default(),
-                    moves: Default::default(),
-                    swipe_calls: Vec::new(),
-                    key_calls: Vec::new(),
-                    activation: None,
-                    media: Default::default(),
-                    element_scratch: Vec::new(),
-                    control_resources: Vec::new(),
-                    page,
-                    surface,
-                    shown: (f64::NAN, 0.),
-                    metrics,
-                    library,
-                })))
+                #[cfg(feature = "language-server")]
+                if let Some(probe) = probe {
+                    let mut out = frame::Writer(Vec::new());
+                    out.profile(probe)?;
+                    metrics.hosted.as_mut()?.opening_profile = out.0;
+                }
+                Some(page.map(|page| LivePage::boxed(page, surface, metrics, library)))
             });
             match opened {
                 None => {
@@ -2595,27 +2615,29 @@ pub(crate) fn spoken_rights(item: SpokenItem, direction: i32) -> Option<SpokenRi
     })?
 }
 
-fn command_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, instance: u32) -> Option<Vec<(u8, String, loom_runtime::page::AccessAction)>> {
+type SpokenCommand = (u8, String, loom_runtime::page::AccessAction, Option<String>);
+
+fn command_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, instance: u32, controls: bool) -> Option<Vec<SpokenCommand>> {
     use loom_runtime::{access::{self, ControlAction}, page::AccessAction};
     let mut commands = Vec::new();
-    let mut controls = Some(access::control_actions(snapshot.session, snapshot.layout, instance).ok()?);
+    let mut controls = controls.then(|| access::control_actions(snapshot.session, snapshot.layout, instance)).transpose().ok()?;
     let mut insert_controls = |commands: &mut Vec<_>| {
         for control in controls.take().unwrap_or_default() {
             commands.push(match control {
-                ControlAction::Slider(true) => (5, String::from("Up"), AccessAction::Increment),
-                ControlAction::Slider(false) => (6, String::from("Down"), AccessAction::Decrement),
-                ControlAction::Segment { index, title, .. } => (7, title, AccessAction::Segment(index)),
+                ControlAction::Slider(true) => (5, String::from("Up"), AccessAction::Increment, None),
+                ControlAction::Slider(false) => (6, String::from("Down"), AccessAction::Decrement, None),
+                ControlAction::Segment { index, title, .. } => (7, title, AccessAction::Segment(index), None),
             });
         }
     };
-    for offered in access::offered_actions(snapshot.session, snapshot.layout, instance).ok()? {
+    for (offered, swipe) in access::identified_actions(snapshot.session, snapshot.layout, instance).ok()? {
         let code = match offered.action {
             AccessAction::MoveBack => 1,
             AccessAction::MoveForward => 2,
             AccessAction::Swipe(_) => 3,
             _ => { insert_controls(&mut commands); 4 }
         };
-        commands.push((code, offered.name, offered.action));
+        commands.push((code, offered.name, offered.action, swipe));
     }
     insert_controls(&mut commands);
     Some(commands)
@@ -2624,37 +2646,15 @@ fn command_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, instance: u32) 
 pub(crate) fn spoken_commands(item: SpokenItem) -> Option<Vec<u8>> {
     with_page_snapshot(item.page, |snapshot| {
         if snapshot.revision != item.revision || snapshot.session.instances().get(item.instance as usize)?.identity.0 != item.identity { return None; }
-        let commands = command_list(&snapshot, item.instance)?;
+        let commands = command_list(&snapshot, item.instance, true)?;
         let mut out = frame::Writer(Vec::new());
         out.count(commands.len())?;
-        for (code, name, _) in commands {
+        for (code, name, ..) in commands {
             out.byte(code)?;
             out.string(&name)?;
         }
         Some(out.0)
     })?
-}
-
-pub(crate) fn spoken_chart(item: SpokenItem, index: u32) -> Option<Vec<u8>> {
-    use loom_runtime::access::SpokenChartChange;
-    let handle = find::<PageHandle>(item.page)?;
-    let mut guard = handle.try_lock().ok()?;
-    let page = &mut guard.as_mut()?.page;
-    let current = page.snapshot().ok()?.session.instances().get(item.instance as usize)?;
-    if page.revision().ok()? != item.revision || current.identity.0 != item.identity { return None; }
-    let mut out = frame::Writer(Vec::new());
-    match page.spoken_chart_step(item.instance, index as usize).ok()?? {
-        SpokenChartChange::Range([lower, upper]) => {
-            out.byte(0)?;
-            out.put(&lower.to_le_bytes())?;
-            out.put(&upper.to_le_bytes())?;
-        }
-        SpokenChartChange::Series(ids) => {
-            out.byte(1)?;
-            for id in ids { out.string(&id)?; }
-        }
-    }
-    Some(out.0)
 }
 
 pub(crate) fn spoken_bounds(item: SpokenItem, surface: SpokenSurface, clipped: bool) -> Option<crate::scroll::ControlRect> {
@@ -3051,7 +3051,7 @@ fn perform(
 ) -> Option<Option<Vec<u8>>> {
     let before = live.page.snapshot().ok()?.revision;
     let asker = live.metrics.hosted.as_mut().map(|hosted| {
-        hosted.use_resources(surface.resources);
+        hosted.prepare(&mut live.page, &surface);
         hosted.asker
     });
     live.page.set_scene_only(!matches!(output, Output::Display));

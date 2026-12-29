@@ -97,7 +97,10 @@ final class RustPageChangeTests: XCTestCase {
             let marked = editor.markedRange(), selected = editor.selectedRange(), undo = editor.undoManager
             let canUndo = undo?.canUndo
             func publish(_ name: String, _ value: Value) { view.publish(name, value); view.updateNow(); flush(view) }
-            let baseline = field.firstBaselineOffsetFromTop
+            let baseline = field.firstBaselineOffsetFromTop, original = try XCTUnwrap(view.pageRect(id: "draft"))
+            let proposal = CGSize(width: 220, height: 96)
+            XCTAssertEqual(view.measurePage(in: proposal), original.size)
+            XCTAssertEqual(view.pageRect(id: "draft"), original)
             view.runtime.environment = DefaultEnvironment(strings: ["Language.Name": "Arabic"])
             view.userInterfaceLayoutDirection = .rightToLeft; view.theme = .dark
             window.setContentSize(CGSize(width: 300, height: 80)); _ = view.prepareScale(.init(percent: 100, backing: view.themeScale == 2 ? 1 : 2))
@@ -109,6 +112,8 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(field.firstBaselineOffsetFromTop, baseline, accuracy: 0.75)
             XCTAssertEqual(field.textColor, NSColor(cgColor: view.theme.color(nil, default: "text")))
             XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "draft")).midX, 150, accuracy: 1)
+            XCTAssertEqual(view.measurePage(in: proposal), try XCTUnwrap(view.pageRect(id: "draft")).size)
+            XCTAssertTrue(editor.hasMarkedText())
             editor.unmarkText()
             publish("draft", .string("updated"))
             XCTAssertEqual(editor.string, "updated")
@@ -1829,8 +1834,8 @@ final class RustPageChangeTests: XCTestCase {
         runtime.handle("add", [.int(900)]); rows.append(row(900, "added")); check("handler")
         runtime.handle("add", [.int(901)]); rows.append(row(901, "added")); check("handler again")
         rows[20] = row(20, "changed"); rows[250] = row(250, "changed"); runtime.set("rows", .list(rows)); check("two rows")
-        runtime.pageSession?.control("suspend", nil); check("suspended")
-        runtime.pageSession?.control("resume", nil); runtime.handle("add", [.int(902)]); rows.append(row(902, "added")); check("resumed")
+        XCTAssertNotNil(runtime.request([.string("suspend")])); check("suspended")
+        XCTAssertNotNil(runtime.accept([.string("resume")])); runtime.handle("add", [.int(902)]); rows.append(row(902, "added")); check("resumed")
         view.updateNow(); check("drawn")
         rows.remove(at: 0); rows.insert(row(1_000, "new"), at: 100); rows.insert(row(1_001, "new"), at: 101); runtime.set("rows", .list(rows)); check("moved rows")
         rows.reverse(); runtime.set("rows", .list(rows)); view.updateNow(); check("reversed")
@@ -2490,7 +2495,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testSpokenCommandsExpireAcrossAReorderAndRemoval() throws {
-        let (view, _) = try makeHostedView("state rows = [1,2]\nstate count = 0\nVStack(spacing: 0) { for row in rows key row { Text(\"Same\").frame(width: 100, height: 40).accessibilityAction(\"Choose\") { count += row } }; Text(\"hidden value\").accessibility(role: \"sensitive\"); Spacer() }", state: [:], size: CGSize(width: 100, height: 120))
+        let (view, _) = try makeHostedView("state rows = [1,2]\nstate count = 0\nVStack(spacing: 0) { for row in rows key row { Text(\"Same\").frame(width: 100, height: 40).accessibilityAction(count == 0 ? [\"Choose\"] : [\"Delete\"]) { count += row } }; Text(\"hidden value\").accessibility(role: \"sensitive\"); Spacer() }", state: [:], size: CGSize(width: 100, height: 120))
         func rows() throws -> [LoomAccessibilityElement] {
             view.updateNow(); flush(view); XCTAssertEqual(view.rustPage?.isLive, true)
             return try XCTUnwrap(view.accessibilityChildren() as? [LoomAccessibilityElement]).filter { $0.accessibilityLabel() == "Same" }
@@ -2506,7 +2511,9 @@ final class RustPageChangeTests: XCTestCase {
         view.runtime.set("rows", .list([.int(1)]))
         let fresh = try XCTUnwrap(rows().first)
         XCTAssertEqual(removed.handler?(), false); XCTAssertEqual(view.runtime.value(of: "count"), .int(0))
-        XCTAssertEqual(fresh.accessibilityCustomActions()?.first?.handler?(), true); XCTAssertEqual(view.runtime.value(of: "count"), .int(1))
+        let choose = try XCTUnwrap(fresh.accessibilityCustomActions()?.first)
+        XCTAssertEqual(choose.handler?(), true); XCTAssertEqual(view.runtime.value(of: "count"), .int(1))
+        XCTAssertEqual(choose.handler?(), false); XCTAssertEqual(view.runtime.value(of: "count"), .int(1))
     }
 
     func testDeferredSwiftLayoutSupportsClickAccessibilityAndText() throws {
@@ -3423,14 +3430,14 @@ final class RustPageChangeTests: XCTestCase {
         let items = Value.list((0 ..< 120).map { .record(["id": .int($0), "day": .string("Day \($0 / 10)"), "body": .string("msg \($0)")]) })
         let (view, _) = try makeHostedView(src, state: ["rows": items], size: CGSize(width: 300, height: 240))
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        XCTAssertEqual(view.rustPage?.isLive, true); XCTAssertEqual(list.rowCount, 0); XCTAssertNil(list.stickyRows)
+        XCTAssertEqual(view.rustPage?.isLive, true); XCTAssertEqual(list.rowCount, 0); XCTAssertNil(try view.runtime.headers(list).sticky)
         _ = view.runtime.applyListOps("rows", [.patch(key: .int(110), fields: ["body": .string("edited 110")], at: 110)])
         view.updateNow(); flush(view)
-        XCTAssertEqual(list.rowCount, 0); XCTAssertNil(list.stickyRows)
+        XCTAssertEqual(list.rowCount, 0); XCTAssertNil(try view.runtime.headers(list).sticky)
         XCTAssertTrue(view.reveal(id: "s45", animated: false, flash: false)); flush(view)
         XCTAssertEqual(list.rowCount, 0); XCTAssertGreaterThan(try XCTUnwrap(view.rustPage?.frame(of: "s45")).height, 0)
         XCTAssertEqual(try XCTUnwrap(view.element(id: "s45")).frame.height > 0, true)
-        XCTAssertEqual(list.rowCount, 120); XCTAssertEqual(list.stickyRows?.count, 12)
+        XCTAssertEqual(list.rowCount, 120); XCTAssertEqual(try view.runtime.headers(list).sticky?.count, 12)
     }
 
     func testAFieldInAScrollAreaThatIsOpenFromTheStartTakesTheClick() throws {

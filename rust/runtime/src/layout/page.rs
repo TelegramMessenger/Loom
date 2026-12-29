@@ -5,7 +5,7 @@ use super::flights::Flights;
 use super::geometry::{Report, Target};
 use super::legend::Legend;
 use super::shapes;
-use super::rows::NONE_ROW;
+use super::rows::{NONE_ROW, is_measured};
 use super::style::{Align, Input, LayoutStyle, flag};
 use super::templates::NodeTemplates;
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
@@ -52,6 +52,10 @@ const PAINT_ONLY: [u64; 5] = [
     0xea8ffffe7e377fc6,
     0x33bf7e5d8c,
 ];
+
+pub(crate) fn resizes(kind: u8, key: u16) -> bool {
+    (kind == Kind::Scroll as u8 && key == super::style::key::ANCHOR) || affects_layout(key)
+}
 
 pub fn affects_layout(key: u16) -> bool {
     PAINT_ONLY
@@ -254,7 +258,7 @@ pub trait TextHost {
         None
     }
 
-    fn projected_leaf(&mut self, _session: &Session<'_>, _instance: u32, _frame: Frame, _width: Option<f64>, _placed: bool) -> Option<Size> {
+    fn projected_leaf(&mut self, _session: &Session<'_>, _instance: u32, _frame: Frame, _text: Option<(f64, bool)>, _placed: bool) -> Option<Size> {
         None
     }
 
@@ -364,6 +368,7 @@ pub struct PageLayout {
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
     pub nests_glass: bool,
+    pub raises_thumbs: bool,
     pub overflows_viewport: bool,
     pub(crate) button_feedback: crate::page::ButtonFeedback,
     pub fields: FieldHost,
@@ -441,6 +446,7 @@ pub struct PageLayout {
     pub(crate) partings: crate::display::Partings,
     pub(crate) row_moves: crate::display::RowMoves,
     pub(crate) pinned: Vec<(u32, bool, Vec<super::window::PinnedRow>)>,
+    pub(super) hidden_pins: Vec<super::window::Pin>,
     pub structural_animation: f64,
     pub(crate) animates: bool,
     pub(crate) host_animates: bool,
@@ -570,6 +576,7 @@ impl Default for PageLayout {
             keeps_rows: false,
             reduces_transparency: false,
             nests_glass: false,
+            raises_thumbs: false,
             overflows_viewport: false,
             button_feedback: Default::default(),
             fields: FieldHost::PLAIN,
@@ -645,6 +652,7 @@ impl Default for PageLayout {
             partings: Default::default(),
             row_moves: Default::default(),
             pinned: Vec::new(),
+            hidden_pins: Vec::new(),
             structural_animation: 0.0,
             animates: false,
             host_animates: false,
@@ -1312,6 +1320,7 @@ impl PageLayout {
     ) -> Result<Size> {
         let mut measurer = PageMeasurer {
             frames_only: self.frames_only,
+            compact: self.theme.compact,
             segment_widths: None,
             session,
             bound: &self.bound,
@@ -1820,8 +1829,9 @@ impl PageLayout {
                     && let Some(list) = self.live(id) && self.layout.tree.is_lazy(list) {
                     let rows = self.layout.tree.rows_mut(list);
                     let mut reset = false;
+                    let hinted = self.host_heights.iter().any(|(list, _)| *list == node);
                     for i in span.start..span.new_end.min(rows.count()) {
-                        if rows.elements[i] == NIL && rows.heights[i] != 0. {
+                        if rows.elements[i] == NIL && (hinted || is_measured(rows.heights[i])) {
                             rows.heights[i] = 0.;
                             rows.request_reflow(i, i, false);
                             reset = true;
@@ -1854,7 +1864,7 @@ impl PageLayout {
                 }
             };
             if let Some(edit) = edit
-                && self.entrances.observes()
+                && (self.frames_only || self.entrances.observes())
                 && let Some(&list) = self.lists.iter().find(|&&e| self.bound[e as usize].identity == id)
                 && let Some((_, keys)) = self.keys.get(&list)
             {
@@ -2647,12 +2657,6 @@ impl PageLayout {
             let edit = learned.and_then(|learned| learned.edit);
             let in_place = learned.is_some_and(|learned| learned.in_place);
             tree.rows_mut(e).follow(known, keys, count, edit, in_place, hint);
-            if self.layout.holds_hidden_pages && tree.rows(e).offsets_placed && tree.rows(e).offsets.is_empty()
-                && tree.is_off_slide(e) && let Some(list) = tree.host(e) && !tree.style(list).has(flag::GRID)
-            {
-                let spacing = super::style::or(tree.style(list).spacing, 0.);
-                tree.rows_mut(e).refill(spacing);
-            }
         } else {
             tree.rows_mut(e).elements.fill(NIL);
         }
@@ -2670,7 +2674,8 @@ impl PageLayout {
         {
             let rows = tree.rows_mut(e);
             for (at, &height) in hints.iter().enumerate() {
-                if height != 0. && rows.heights[at] != height {
+                let previous = rows.heights[at];
+                if (height != 0. && previous != height) || (!is_measured(previous) && is_measured(height)) {
                     rows.heights[at] = height;
                     rows.request_reflow(at, at, false);
                 }
@@ -2920,6 +2925,7 @@ impl PageLayout {
                 {
                     let mut probe = PageMeasurer {
                         frames_only: self.frames_only,
+                        compact: self.theme.compact,
                         segment_widths: Some(&mut self.segment_widths),
                         session,
                         bound: &self.bound,
@@ -2968,6 +2974,7 @@ impl PageLayout {
         let mut place = |page: &mut Self| {
             let mut measure = PageMeasurer {
                 frames_only: page.frames_only,
+                compact: page.theme.compact,
                 segment_widths: Some(&mut page.segment_widths),
                 session,
                 bound: &page.bound,
@@ -3040,6 +3047,7 @@ impl PageLayout {
         };
         let mut measure = PageMeasurer {
             frames_only: self.frames_only,
+            compact: self.theme.compact,
             segment_widths: Some(&mut self.segment_widths),
             session,
             bound: &self.bound,
@@ -3068,6 +3076,7 @@ impl PageLayout {
 }
 
 struct PageMeasurer<'a, 'd, H> {
+    compact: Option<crate::controls::segments::Compact>,
     segment_widths: Option<&'a mut Map<u32, Vec<f64>>>,
     frames_only: bool,
     session: &'a Session<'d>,
@@ -3114,8 +3123,9 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
             return Ok(TextAnswer { size: layout.size, reusable: true });
         }
         let (instance, props) = self.properties(e);
-        if self.frames_only
-            && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, Some(max_width), false)
+        let line_breaks = self.frames_only.then(|| tree.style(e).accepts_width_range(true) && tree.style(e).reuses_text_width());
+        if let Some(breaks) = line_breaks
+            && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, Some((max_width, breaks)), false)
         {
             return Ok(TextAnswer { size, reusable: true });
         }
@@ -3132,7 +3142,7 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
                 self.session,
                 props,
                 Value::Null,
-                self.frames_only.then(|| tree.style(e).accepts_width_range(true) && tree.style(e).reuses_text_width()),
+                line_breaks,
             ));
         }
         let kind = Kind::from_code(self.session.instances()[instance as usize].kind);
@@ -3181,7 +3191,7 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
             return None;
         }
         if tree.n(e).kind != Kind::Segments { return None; }
-        let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
+        let titles = crate::display::SegmentTitles::read(self.session.values(), props, self.compact).ok()?;
         if self.segment_widths.is_none() {
             let mut index = 0;
             return titles.measure(tree.style(e), max_width, |label, size| {

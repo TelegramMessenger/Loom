@@ -22,13 +22,14 @@ struct HostedFrames {
     }
     private static let swiftFrames = Result { () throws -> [String: [Frame]] in
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/RustHostedPage.json.zst")
-        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: url))[...], expected: 30966275))
+        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: url))[...], expected: 32963862))
         return try JSONDecoder().decode([String: [Frame]].self, from: Data(bytes))
     }
     private var frameIndex = 0
-    mutating func next(_ name: String) throws -> Frame {
+    mutating func next(_ name: String) throws -> Frame { try next(name, in: Self.swiftFrames.get()) }
+    mutating func next<T>(_ name: String, in frames: [String: [T]]) throws -> T {
         defer { frameIndex += 1 }
-        return try XCTUnwrap(Self.swiftFrames.get()[name]?.dropFirst(frameIndex).first)
+        return try XCTUnwrap((frames["\(LoomSystem.current).\(name)"] ?? frames[name])?.dropFirst(frameIndex).first)
     }
 }
 
@@ -241,14 +242,27 @@ final class RustHostedPageTests: XCTestCase {
         prepareDesktopText()
         let screen = try open("state draft = \"a😀b\"\nVStack { for i in range(2) key i { TextField(text: $draft).id(\"same\").frame(width: 150, height: 36) } }", size)
         _ = try film(screen, size, 1, steps: 1) { _ in screen.key("tab", modifiers: 0) }
-        let session = try XCTUnwrap(screen.editorSession)
+        let session = try XCTUnwrap(screen.editorSession), first = try XCTUnwrap(screen.rustFieldElement)
         screen.edit(1, session: session, range: 1..<3, text: "中", selected: 1..<1)
         screen.frame(CGSize(width: 440, height: 240), scale: 1, time: 1)
         XCTAssertEqual(screen.editorSession, session)
+        let page = try XCTUnwrap(screen.hostedPage?.handle), caret = try XCTUnwrap(Screen.rustCaret(session, 1..<1))
+        screen.runtime.environment = DefaultEnvironment(strings: ["Language.Name": "Arabic"])
+        screen.session.engine.rightToLeft = true
+        screen.repaint(dark: true)
+        screen.frame(CGSize(width: 440, height: 240), scale: 2, time: 2)
+        XCTAssertEqual(screen.session.engine.measurePage(screen.runtime, size).width, 150)
+        XCTAssertEqual(screen.hostedPage?.handle, page)
+        XCTAssertEqual(screen.fieldFrame(session)?.size, CGSize(width: 150, height: 36))
+        XCTAssertTrue(Screen.composesInRust)
+        XCTAssertEqual(screen.editorSession, session)
+        XCTAssertEqual(try XCTUnwrap(Screen.rustCaret(session, 1..<1)).midY, caret.midY, accuracy: 1)
         screen.edit(0, session: session, range: nil, text: "文", selected: nil)
         screen.key("tab", modifiers: 0)
         let second = try XCTUnwrap(screen.editorSession)
         XCTAssertNotEqual(second, session)
+        XCTAssertNil(screen.fieldFrame(session))
+        XCTAssertFalse(try XCTUnwrap(screen.rustFieldElement) === first)
         screen.key("tab", modifiers: 1)
         XCTAssertNotEqual(try XCTUnwrap(screen.editorSession), second)
         screen.edit(0, session: session, range: nil, text: "late", selected: nil)
@@ -280,7 +294,7 @@ final class RustHostedPageTests: XCTestCase {
     }
 
     func testSpokenRowsRejectEarlierRevisions() throws {
-        let screen = try open("state rows = [1,2]\nstate count = 0\nVStack(spacing: 0) { for row in rows key row { Text(\"Same\").frame(width: 100, height: 40).accessibilityAction(\"Choose\") { count += row } }; Text(\"hidden value\").accessibility(role: \"sensitive\"); Spacer() }", CGSize(width: 100, height: 120))
+        let screen = try open("state rows = [1,2]\nstate count = 0\nVStack(spacing: 0) { for row in rows key row { Text(\"Same\").frame(width: 100, height: 40).accessibilityAction([\"Choose\", \"Flip\"]) { if action == 1 { rows = [2,1] } else { count += row } } }; Text(\"hidden value\").accessibility(role: \"sensitive\"); Spacer() }", CGSize(width: 100, height: 120))
         func read() throws -> [Access.Node] {
             _ = try pictureData(screen, steps: [.wait(1)]); XCTAssertTrue(screen.drawsRustPage)
             let nodes = screen.accessNodes(readsSensitive: false, in: CGRect(x: 0, y: 0, width: 100, height: 54))
@@ -289,6 +303,9 @@ final class RustHostedPageTests: XCTestCase {
         }
         let old = try read(), held = try XCTUnwrap(old.last)
         XCTAssertEqual(old.map(\.frame.height), [40, 14])
+        screen.perform(try XCTUnwrap(old.first), .named, value: 1, text: "")
+        screen.perform(held, .named, value: 0, text: "")
+        XCTAssertEqual(screen.runtime.value(of: "count"), .int(0))
         screen.runtime.set("rows", .list([.int(2), .int(1)]))
         let moved = try XCTUnwrap(read().first); XCTAssertEqual(moved.id, held.id)
         screen.perform(held, .named, value: 0, text: "")

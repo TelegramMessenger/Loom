@@ -27,131 +27,6 @@ public struct LoomKeyedListSlot: Hashable {
     public let field: String?
     public let keyPath: [String]?
     public let isLazy: Bool
-    let extractor: ListKeyExtractor
-}
-
-struct ListTarget: Hashable {
-    let slot: Int
-    let field: String?
-
-    @inline(__always)
-    static func from(expr: Expr, slotLimit: Int? = nil) -> ListTarget? {
-        let target: ListTarget
-        switch expr.fast {
-        case let .operand(.slot(s)):
-            target = ListTarget(slot: s, field: nil)
-        case let .operand(.slotField(s, f)):
-            target = ListTarget(slot: s, field: f.name)
-        default:
-            return nil
-        }
-        if let slotLimit, target.slot < 0 || target.slot >= slotLimit { return nil }
-        return target
-    }
-
-    @inline(__always)
-    func matches(slot: Int, fields: [String]?) -> Bool {
-        guard self.slot == slot else { return false }
-        guard let fields, let field else { return true }
-        return fields.contains(field)
-    }
-}
-
-enum ResolvedListOp {
-    case insert(at: Int, item: Value)
-    case remove(at: Int)
-    case move(from: Int, to: Int, key: Value)
-}
-
-struct PendingListOpBatch {
-    let oldCount: Int
-    let ops: [ResolvedListOp]
-    let updated: Set<Int>
-    private var reconciled: [ObjectIdentifier: (ElementLink, [Value])] = [:]
-
-    init(oldCount: Int, ops: [ResolvedListOp], updated: Set<Int>) {
-        self.oldCount = oldCount
-        self.ops = ops
-        self.updated = updated
-    }
-
-    mutating func recordReconciliation(of list: Element, items: [Value]) {
-        reconciled[ObjectIdentifier(list)] = (list.link, items)
-    }
-
-    func reflectedItems(of list: Element) -> [Value]? {
-        guard let (link, items) = reconciled[ObjectIdentifier(list)], link.element === list else { return nil }
-        return items
-    }
-}
-
-enum ListKeyExtractor: Hashable {
-    case identity
-    case field(LoomFieldSite)
-    case fieldPath([LoomFieldSite])
-    case expr(Int32, Int, itemOnly: Bool = true)
-    case constant(Value)
-
-    var keyPath: [String]? {
-        switch self {
-        case .identity:
-            return []
-        case let .field(site):
-            return [site.name]
-        case let .fieldPath(sites):
-            return sites.map(\.name)
-        case .expr, .constant:
-            return nil
-        }
-    }
-
-    private static func fieldPathSites(in expr: Expr, base: Int) -> [LoomFieldSite]? {
-        guard expr.code.count >= 3, case let .local(l) = expr.code[0], Int(l) == base else { return nil }
-        var sites: [LoomFieldSite] = []
-        sites.reserveCapacity(expr.code.count - 1)
-        for idx in 1..<expr.code.count {
-            guard case let .field(site) = expr.code[idx] else { return nil }
-            sites.append(site)
-        }
-        return sites
-    }
-
-    private static func classify(_ x: Int32, base: Int, exprs: [Expr]) -> ListKeyExtractor {
-        let ex = exprs[Int(x)]
-        switch ex.fast {
-        case let .operand(.local(l)) where l == base: return .identity
-        case let .operand(.localField(l, site)) where l == base: return .field(site)
-        default:
-            if let sites = fieldPathSites(in: ex, base: base) { return .fieldPath(sites) }
-            return .expr(x, base, itemOnly: usesOnlyItem(ex, base: base))
-        }
-    }
-
-    static func pure(node: Node, exprs: [Expr]) -> ListKeyExtractor? {
-        guard case let .expr(x)? = node.prop(.key), exprs.indices.contains(Int(x)) else { return nil }
-        let extractor = classify(x, base: Int(node.locals), exprs: exprs)
-        if case let .expr(_, _, itemOnly) = extractor, !itemOnly { return nil }
-        return extractor
-    }
-
-    private static func usesOnlyItem(_ ex: Expr, base: Int) -> Bool {
-        guard ex.deps.isEmpty, !ex.calls, !ex.code.isEmpty else { return false }
-        var usesItem = false
-        for instr in ex.code {
-            switch instr {
-            case let .local(l):
-                if Int(l) != base { return false }
-                usesItem = true
-            case .slot, .host, .apply, .each:
-                return false
-            case let .call(fn, _):
-                if !fn.dependsOnlyOnArguments { return false }
-            default:
-                break
-            }
-        }
-        return usesItem
-    }
 }
 
 private struct MovePlanner {
@@ -546,11 +421,24 @@ public enum LoomListMerge {
         }
     }
 
+    private static func changedKeys(_ old: LoomRecord, _ new: LoomRecord) -> [String] {
+        if old.sameStorage(as: new) { return [] }
+        var keys: [String] = []
+        if old.shape.hasSameKeys(as: new.shape) {
+            let a = old.values, b = new.values
+            for i in 0..<a.count where !LazyEdit.same(a[i], b[i]) { keys.append(old.shape.keys[i]) }
+            return keys
+        }
+        for (k, v) in old where new[k].map({ !LazyEdit.same(v, $0) }) ?? true { keys.append(k) }
+        for (k, _) in new where old[k] == nil { keys.append(k) }
+        return keys
+    }
+
     public static func diffUpdateOp(key: Value, old: Value, new: Value, at index: Int) -> LoomListOp? {
         if LazyEdit.same(old, new) { return nil }
         if case let .record(oldRec) = old, case let .record(newRec) = new {
             if oldRec.sameStorage(as: newRec) { return nil }
-            let changed = LoomRuntime.changedKeys(oldRec, newRec)
+            let changed = changedKeys(oldRec, newRec)
             if changed.isEmpty { return nil }
             if changed.count <= 12 && changed.count * 2 < newRec.count {
                 var fields: [String: Value] = [:]
@@ -587,56 +475,6 @@ public enum LoomListMerge {
             merged = mergeKeyed(left: left, right: right, id: id, isEqual: isEqual)
         }
         return ops(from: merged, left: left, key: key, record: record, patch: patch)
-    }
-}
-
-extension Array {
-    @inlinable @inline(__always)
-    func withBuffer<R>(_ body: ([Element]) throws -> R) rethrows -> R {
-        try body(self)
-    }
-}
-
-enum ListGap {
-    private static let tailShiftsPerMove = 16
-
-    static func isWorthMoving(from start: Int, to index: Int, count: Int) -> Bool {
-        abs(index - start) <= 1 + (count - start) / tailShiftsPerMove
-    }
-}
-
-extension Array {
-    mutating func moveGap(_ gap: Range<Int>, to index: Int, placeholder: Element) {
-        guard index != gap.lowerBound else { return }
-        var moving = placeholder
-        if index < gap.lowerBound {
-            for position in (index..<gap.lowerBound).reversed() {
-                swap(&moving, &self[position])
-                swap(&moving, &self[position + gap.count])
-            }
-        } else {
-            for position in gap.lowerBound..<index {
-                swap(&moving, &self[position + gap.count])
-                swap(&moving, &self[position])
-            }
-        }
-    }
-
-    mutating func growGap(_ gap: Range<Int>, over index: Int, placeholder: Element) {
-        moveGap(gap, to: index < gap.lowerBound ? index + 1 : index, placeholder: placeholder)
-    }
-
-    mutating func insert(_ elements: [Element], atEach indices: [Int], placeholder: Element) {
-        guard let first = indices.first else { return }
-        if indices.indices.allSatisfy({ indices[$0] == first + $0 }) { return insert(contentsOf: elements, at: first) }
-        if indices.allSatisfy({ $0 == first }) { return insert(contentsOf: elements.reversed(), at: first) }
-        insert(contentsOf: repeatElement(placeholder, count: indices.count), at: first)
-        var gap = first..<(first + indices.count)
-        for (element, index) in zip(elements, indices) {
-            moveGap(gap, to: index, placeholder: placeholder)
-            self[index] = element
-            gap = (index + 1)..<(index + gap.count)
-        }
     }
 }
 

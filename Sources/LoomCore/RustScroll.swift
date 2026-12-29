@@ -39,7 +39,6 @@ package struct LoomRustPlace {
     package private(set) weak var element: Element?, rows: Element?
     package var instance: Int
     package let offset: CGPoint, row: LoomRustScroll.Row?, count: Int, content: CGSize, size: CGSize
-    package var shift: CGFloat = 0
     package var isSameList: Bool { rows.map { $0.rowCount == count } ?? false }
     package var bounce: CGFloat { element.map { $0.rendered && $0.kind == .scroll ? $0.overscroll : 0 } ?? 0 }
 
@@ -47,7 +46,7 @@ package struct LoomRustPlace {
 
     private static let scrollStyle: Set<PropKey> = [.scrollIndicators, .contentInsets, .scrollerInsets]
 
-    package init(_ element: Element, _ scroll: LoomRustScroll, in runtime: LoomRuntime, deferred: Bool = false) {
+    package init(_ element: Element, _ scroll: LoomRustScroll, in runtime: LoomRustSession, deferred: Bool = false) {
         let lists = deferred ? [] : scroll.row.map { row in runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? []
         (self.element, rows, count) = (element, lists.count == 1 ? lists[0] : nil, lists.first?.rowCount ?? 0)
         (instance, offset, row, content, size) = (scroll.instance, scroll.offset, scroll.row, scroll.content, scroll.size)
@@ -62,11 +61,11 @@ package struct LoomRustPlace {
 
     package func distance(deferred: Bool) -> CGFloat? {
         guard let element, element.rendered || element.scrollPosition != 0 else { return nil }
-        if !deferred, shift == 0, let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, row.index <= rows.rowOffsets.count {
+        if !deferred, let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, row.index <= rows.rowOffsets.count {
             let top = row.index < rows.rowOffsets.count ? rows.rowOffsets[row.index] : rows.totalHeight
             return loom_slide_delta(element.scrollPosition, offset.x, offset.y, false, row.place, top, place.top)
         }
-        return loom_slide_delta(element.scrollPosition - shift, offset.x, offset.y, element.kind == .hscroll, .nan, 0, 0)
+        return loom_slide_delta(element.scrollPosition, offset.x, offset.y, element.kind == .hscroll, .nan, 0, 0)
     }
 
     package func request(deferred: Bool, holdsPull: Bool = false) -> Value? {
@@ -85,16 +84,15 @@ package struct LoomRustPlace {
         return true
     }
 
-    package mutating func adopt() {
+    package func adopt() {
         guard let element, element.rendered, element.kind != .hscroll else { return }
-        let target = element.scrollPosition - shift
+        let target = element.scrollPosition
         _ = element.adoptRustScroll(content: content, size: size, offset: offset)
         element.settleScroll(at: target)
-        shift = 0
     }
 }
 
-extension LoomRuntime {
+extension LoomRustSession {
     package static func branches(_ nodes: [Node], holding isWanted: (NodeKind) -> Bool) -> [Bool] {
         var known = [Bool?](repeating: nil, count: nodes.count)
         func holds(_ index: Int32) -> Bool {

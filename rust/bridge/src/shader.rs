@@ -81,6 +81,57 @@ pub(crate) fn glyph_plan(
     })
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Grid {
+    columns: usize,
+    rows: usize,
+    block: f64,
+}
+
+impl Grid {
+    pub(crate) fn new(width: f64, height: f64, block: f64, limit: usize) -> Self {
+        let (columns, rows, block) = loom_runtime::display::scatter_dimensions(width, height, block, limit)
+            .unwrap_or_default();
+        Self { columns, rows, block }
+    }
+}
+
+pub(crate) fn metal_source(build: u64, input: &[u8]) -> LoomBridgeAnswer {
+    use loom_compiler::shader;
+    use loom_runtime::session::{Input, packet};
+    bytes(|| {
+        packet::unpacked(input, 1 << 20, |request| {
+            let Input::List([Input::Text(file), Input::List(items)]) = request else { return None };
+            let blocks = items.iter().map(|item| match item {
+                Input::List([Input::Int(line), Input::Text(source)]) => Some((*line, *source)),
+                _ => None,
+            }).collect::<Option<Vec<_>>>()?;
+            let text = shader::metal_source(file, blocks.into_iter())?;
+            match build {
+                0 => Some(text.into_bytes()),
+                1 => {
+                    let (tag, mut data) = match shader::build_metal(&text, file) {
+                        Ok(bytes) => (1, bytes),
+                        Err(reason) => (0, reason.into_bytes()),
+                    };
+                    data.push(tag);
+                    Some(data)
+                }
+                _ => None,
+            }
+        })?
+    })
+}
+
+pub(crate) fn metal_diagnostic(length: u64, input: &[u8]) -> LoomBridgeAnswer {
+    bytes(|| {
+        let (file, log) = str::from_utf8(input).ok()?.split_at_checked(length.try_into().ok()?)?;
+        let (line, column, message) = loom_compiler::shader::diagnostic(log, file)?;
+        Some(format!("{line}\n{column}\n{message}").into_bytes())
+    })
+}
+
 type Shader = Arc<Prepared>;
 
 #[derive(Clone)]
@@ -241,6 +292,14 @@ pub(crate) fn program(words: Option<&[u64]>, mode: u8) -> LoomBridgeAnswer {
 pub(crate) fn work(id: u64) -> Option<f64> {
     let shader = find::<Shader>(id)?;
     *shader.work.get_or_init(|| shader.program.work().ok())
+}
+
+pub(crate) fn words(id: u64) -> LoomBridgeAnswer {
+    bytes(|| {
+        let words = find::<Shader>(id)?.program.words();
+        let words = words.unwrap_or_else(|reason| std::iter::once(0).chain(reason.bytes().map(u32::from)).collect());
+        Some(words.into_iter().flat_map(u32::to_le_bytes).collect())
+    })
 }
 
 pub(crate) fn source(id: u64, name: Option<&[u8]>) -> LoomBridgeAnswer {

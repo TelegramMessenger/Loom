@@ -1,4 +1,5 @@
 import XCTest
+import LoomBridge
 @testable import LoomCompiler
 @testable import LoomCore
 
@@ -6,8 +7,8 @@ final class AsyncRuntimeTests: XCTestCase {
     private final class ProbeDelegate: LoomRuntimeDelegate {
         var emitted: [(String, [Value], Bool)] = []
         var flushRequests = 0
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { flushRequests += 1 }
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {
+        func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { flushRequests += 1 }
+        func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {
             emitted.append((name, args, Thread.isMainThread))
         }
     }
@@ -38,14 +39,8 @@ final class AsyncRuntimeTests: XCTestCase {
         }
     }
 
-    private func element(_ rt: LoomRuntime, id: String) -> Element? {
-        var found: Element?
-        rt.root.forEachInSubtree { if $0.style.id == id { found = $0 } }
-        return found
-    }
-
-    private func tap(_ rt: LoomRuntime, id: String) throws {
-        let e = try XCTUnwrap(element(rt, id: id), "no element \(id)")
+    private func tap(_ rt: LoomRustSession, id: String) throws {
+        let e = try XCTUnwrap(LoomInputLookup.element(id: id, in: rt.root), "no element \(id)")
         rt.perform(action: try XCTUnwrap(e.style.onTap), on: e)
     }
 
@@ -83,7 +78,7 @@ final class AsyncRuntimeTests: XCTestCase {
     }
 
     func testAnimatedSetOfTheSameValueDoesNotAnimateALaterFlush() throws {
-        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        let rt = LoomRustSession(document: try LoomCompiler.compile("""
         state title = "Inbox"
         state badge = "1"
         Text(title + badge)
@@ -123,7 +118,7 @@ final class AsyncRuntimeTests: XCTestCase {
         on go() { out = [await user(1), await again(2), await confirmed("Delete?"), await confirmed("Leave?"), await caption(double(2))] }
         Text(str(double(4)))
         """, libraries: libs, trust: .user).encoded())
-        let runtime = LoomRuntime(document: doc, libraries: libs, trust: .user)
+        let runtime = LoomRustSession(document: doc, libraries: libs, trust: .user)
         XCTAssertEqual(runtime.root.style.text, "8")
         XCTAssertTrue(runtime.handle("go"))
         spin(2) { runtime.value(of: "out") != .list([]) }
@@ -156,7 +151,7 @@ final class AsyncRuntimeTests: XCTestCase {
             }
         }
         """, libraries: libs, trust: .app).encoded())
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
         _ = rt.flush()
 
         try tap(rt, id: "row_1")
@@ -196,7 +191,7 @@ final class AsyncRuntimeTests: XCTestCase {
             }
             """)
         })
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
         _ = rt.flush()
         try tap(rt, id: "pick")
         try XCTUnwrap(pending.first).reply(.record(["label": "A"]))
@@ -461,7 +456,7 @@ final class AsyncRuntimeTests: XCTestCase {
         let action = doc.actions[Int(try XCTUnwrap(doc.handlers.first?.action))]
         XCTAssertTrue(action.ops.contains { if case .setLocal = $0 { return true }; return false })
         XCTAssertFalse(action.ops.contains { if case .bind = $0 { return true }; return false })
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()))
+        let rt = LoomRustSession(document: try Document(data: doc.encoded()))
         XCTAssertTrue(rt.handle("go", [.int(1)]))
         XCTAssertEqual(rt.value(of: "output"), .list([.int(22), .int(12), .int(33)]))
     }
@@ -482,7 +477,7 @@ final class AsyncRuntimeTests: XCTestCase {
                            ],
                            nodes: [Node(kind: .text)], functions: ["api.fetch"],
                            handlers: [Handler(name: "go", parameters: 0, action: 0)])
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .user)
+        let rt = LoomRustSession(document: try Document(data: doc.encoded()), libraries: libs, trust: .user)
         for expected in 1...2 {
             XCTAssertTrue(rt.handle("go"))
             spin(0.5) { rt.pendingAwaitCount == 0 }
@@ -508,7 +503,7 @@ final class AsyncRuntimeTests: XCTestCase {
         on args() { result = await api.confirm(counter, await api.fetch(0)) }
         Text("ok")
         """, libraries: libs)
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
         for handler in ["binary", "list", "args"] {
             pending = nil
             rt.set("counter", .int(10))
@@ -577,7 +572,7 @@ final class AsyncRuntimeTests: XCTestCase {
             (["remove", "removeField", "removeRow"], Value.int(0), ["b", "new"]),
         ] {
             for handler in handlers {
-                let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
+                let rt = LoomRustSession(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
                 XCTAssertTrue(rt.handle(handler))
                 XCTAssertTrue(rt.handle("meanwhile"))
                 try XCTUnwrap(pending).reply(reply)
@@ -612,7 +607,7 @@ final class AsyncRuntimeTests: XCTestCase {
         """, libraries: libs)
         for handler in ["slot", "field", "rowField", "element", "local"] {
             pending = []
-            let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
+            let rt = LoomRustSession(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
             XCTAssertTrue(rt.handle(handler))
             XCTAssertTrue(rt.handle(handler))
             rt.set("row", .int(1))
@@ -643,7 +638,7 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text(snapshot)
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
         XCTAssertTrue(rt.handle("run"))
         XCTAssertEqual(rt.pendingAwaitCount, 1)
 
@@ -668,7 +663,7 @@ final class AsyncRuntimeTests: XCTestCase {
         Text("ok")
         """, libraries: libs, trust: .app)
         let diagnostics = LoomDiagnostics()
-        let rt = diagnostics.withRecording { LoomRuntime(document: doc, libraries: libs, trust: .app) }
+        let rt = diagnostics.withRecording { LoomRustSession(document: doc, libraries: libs, trust: .app) }
         var entries: [LoomDiagnostics.Entry] = []
         diagnostics.onEntry = { entry in
             if entry.name == "received" || entry.name == "forwarded" { entries.append(entry) }
@@ -695,7 +690,7 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text("ok")
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
         rt.handle("run", [.int(1)])
         rt.handle("run", [.int(2)])
         rt.handle("run", [.int(3)])
@@ -765,7 +760,7 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text("ok")
         """, libraries: libs, trust: .app).encoded())
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
         rt.handle("go")
         spin(1.0) { rt.value(of: "trace")?.asList?.last == .string("done") }
         XCTAssertEqual(
@@ -844,7 +839,7 @@ final class AsyncRuntimeTests: XCTestCase {
         Text(value)
         """, libraries: libs, trust: .app)
 
-        let rt1 = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt1 = LoomRustSession(document: doc, libraries: libs, trust: .app)
         rt1.handle("run")
         XCTAssertEqual(rt1.pendingAwaitCount, 1)
         let firstCall = try XCTUnwrap(held.first)
@@ -863,7 +858,7 @@ final class AsyncRuntimeTests: XCTestCase {
         rt1.handle("run")
         XCTAssertEqual(rt1.pendingAwaitCount, 1)
         let secondCall = try XCTUnwrap(held.last)
-        let rt2 = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt2 = LoomRustSession(document: doc, libraries: libs, trust: .app)
         rt1.replacement = rt2
         XCTAssertEqual(rt1.pendingAwaitCount, 0)
         XCTAssertTrue(secondCall.isCancelled)
@@ -871,6 +866,22 @@ final class AsyncRuntimeTests: XCTestCase {
         spin(0.05)
         XCTAssertEqual(rt1.value(of: "value"), .string("initial"))
         XCTAssertEqual(rt2.value(of: "value"), .string("initial"))
+
+        rt2.handle("run")
+        let queued = try XCTUnwrap(held.last)
+        queued.reply("old")
+        rt2.trust = .user
+        rt2.handle("run")
+        let fresh = try XCTUnwrap(held.last)
+        XCTAssertEqual(queued.id, fresh.id)
+        awaitMain()
+        XCTAssertEqual(rt2.failure as? LoomPageFailure, .stale)
+        XCTAssertEqual(rt2.value(of: "value"), .string("initial"))
+        XCTAssertEqual(rt2.pendingAwaitCount, 1)
+        fresh.reply("new")
+        awaitMain()
+        XCTAssertEqual(rt2.value(of: "value"), .string("new"))
+        XCTAssertEqual(rt2.pendingAwaitCount, 0)
     }
 
     func testTimeoutsPerCallDefaultAndNonPositive() throws {
@@ -910,7 +921,7 @@ final class AsyncRuntimeTests: XCTestCase {
         Text(status)
         """, libraries: libs, trust: .app)
 
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
         rt.handle("runPerCall")
         XCTAssertEqual(rt.pendingAwaitCount, 1)
         spin(0.5) { rt.value(of: "status") == .string("err:timeout") }
@@ -960,7 +971,7 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text(status)
         """
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source, libraries: libs, trust: .app), libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: try LoomCompiler.compile(source, libraries: libs, trust: .app), libraries: libs, trust: .app)
         rt.defaultAwaitTimeout = 0.04
         rt.handle("go")
         spin(0.2)
@@ -978,7 +989,7 @@ final class AsyncRuntimeTests: XCTestCase {
         spin(0.2) { rt.value(of: "status") == .string("all:ab") }
         XCTAssertEqual(rt.value(of: "status"), .string("all:ab"))
 
-        let user = LoomRuntime(document: try LoomCompiler.compile(source, libraries: libs, trust: .user), libraries: libs, trust: .user)
+        let user = LoomRustSession(document: try LoomCompiler.compile(source, libraries: libs, trust: .user), libraries: libs, trust: .user)
         user.defaultAwaitTimeout = 0.04
         user.handle("go")
         spin(0.5) { user.value(of: "status") == .string("err:timeout") }
@@ -1005,7 +1016,7 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text(last)
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
         rt.handle("go")
         call?.reply(.string("first"))
         call?.reply(.string("second"))
@@ -1031,19 +1042,19 @@ final class AsyncRuntimeTests: XCTestCase {
         Text("ok")
         """, libraries: libs, trust: .untrusted)
 
-        let untrusted = LoomRuntime(document: doc, libraries: libs, trust: .untrusted)
+        let untrusted = LoomRustSession(document: doc, libraries: libs, trust: .untrusted)
         for i in 0..<10 { untrusted.handle("start", [.int(i)]) }
         XCTAssertEqual(untrusted.pendingAwaitCount, LoomRuntimeLimits.maxPendingAwaits(for: .untrusted))
         XCTAssertEqual(untrusted.value(of: "errors"), .list([.string("limit"), .string("limit")]))
         untrusted.cancelPendingAwaits()
 
-        let userPending = LoomRuntime(document: doc, libraries: libs, trust: .user)
+        let userPending = LoomRustSession(document: doc, libraries: libs, trust: .user)
         for i in 0..<34 { userPending.handle("start", [.int(i)]) }
         XCTAssertEqual(userPending.pendingAwaitCount, LoomRuntimeLimits.maxPendingAwaits(for: .user))
         XCTAssertEqual(userPending.value(of: "errors"), .list([.string("limit"), .string("limit")]))
         userPending.cancelPendingAwaits()
 
-        let userRate = LoomRuntime(document: doc, libraries: libs, trust: .user)
+        let userRate = LoomRustSession(document: doc, libraries: libs, trust: .user)
         for i in 0..<45 {
             userRate.handle("start", [.int(i)])
             if userRate.pendingAwaitCount >= 20 { userRate.cancelPendingAwaits() }
@@ -1061,7 +1072,7 @@ final class AsyncRuntimeTests: XCTestCase {
         state items = [1, 2, 3]
         List { for item in items key item { Button("Open", exclusive: true) { await api.fetch(item) }.id("open-\\(item)") } }
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
         defer { rt.cancelPendingAwaits() }
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         XCTAssertNotNil(rt.realize(list, row: 0))
@@ -1225,14 +1236,14 @@ final class AsyncRuntimeTests: XCTestCase {
         Text("\\(x)")
         """, libraries: libs, trust: .app)
 
-        weak var weakRuntime: LoomRuntime?
+        weak var weakRuntime: LoomRustSession?
         autoreleasepool {
-            let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
+            let rt = LoomRustSession(document: doc, libraries: libs, trust: .app)
             weakRuntime = rt
             rt.handle("go")
             XCTAssertEqual(rt.pendingAwaitCount, 1)
         }
-        XCTAssertNil(weakRuntime, "LoomRuntime leaked with pending await")
+        XCTAssertNil(weakRuntime, "LoomRustSession leaked with pending await")
         XCTAssertEqual(cancelledCount, 1)
         XCTAssertEqual(heldCalls.count, 1)
         XCTAssertTrue(heldCalls[0].isCancelled)
@@ -1258,7 +1269,7 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text("ok")
         """, libraries: .standard, trust: .untrusted)
-        let rt = LoomRuntime(document: doc, libraries: .standard, trust: .untrusted)
+        let rt = LoomRustSession(document: doc, libraries: .standard, trust: .untrusted)
         rt.handle("fast")
         spin(0.5) { rt.value(of: "done") == .bool(true) }
         XCTAssertEqual(rt.value(of: "done"), .bool(true))

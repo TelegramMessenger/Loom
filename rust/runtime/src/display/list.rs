@@ -16,6 +16,11 @@ const THIN: f64 = 1.0 / 1024.0;
 const MANY: usize = 8;
 const REST: u32 = 63;
 
+#[inline(never)]
+fn blank_scene() -> Box<super::Scene> {
+    Default::default()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid {
     pub factor: f64,
@@ -451,6 +456,7 @@ pub(crate) struct Reach {
     pub(super) scene_seen: u32,
     pub(super) layered: bool,
     pub(super) ordered: bool,
+    pub(super) masked: bool,
     stirs: Option<bool>,
 }
 
@@ -464,6 +470,7 @@ impl Reach {
         scene_seen: NIL,
         layered: false,
         ordered: false,
+        masked: false,
         stirs: None,
     };
 
@@ -612,7 +619,7 @@ impl PageLayout {
         if self.row_flights.iter().any(|row| row.moving()) {
             entrance_wake = Some(entrance_wake.map_or(FRAME, |wake: f64| wake.min(FRAME)));
         }
-        let scene = drawing.get_or_insert_with(Default::default);
+        let scene = drawing.get_or_insert_with(blank_scene);
         scene.set_reduced_transparency(self.reduces_transparency);
         let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights, into.exits);
         into.drawing = drawing;
@@ -1342,6 +1349,8 @@ impl PageLayout {
         };
         let mut drawn = if matches!(kind, Kind::Image | Kind::Media) && sides != NOWHERE && !empty(frame) { around(frame) } else { sides };
         let (mut roams, mut ordered) = (false, false);
+        let rows = kind == Kind::ForEach && count > 0 && !self.layout.tree.is_lazy(e);
+        let mut masked = rows || initial_effects.is_some_and(|effects| effects.mask().is_some());
         let mut still = if hidden || transparent { NOWHERE } else { joined(sides, around(frame)) };
         let mut far = false;
         let layered = count > MANY && self.is_layered(e);
@@ -1356,7 +1365,8 @@ impl PageLayout {
             if by == [0.0; 2] {
                 for at in 0..count {
                     let child = self.layout.tree.children(e)[at];
-                    let Reach { sides: inner, drawn: seen, still: rest, .. } = *self.reached(child, depth + 1);
+                    let Reach { sides: inner, drawn: seen, still: rest, masked: cut, .. } = *self.reached(child, depth + 1);
+                    masked = if rows { masked && cut } else { masked || cut };
                     roams |= self.layout.tree.n(child).has(bit::ROAMS);
                     sides = joined(sides, inner);
                     drawn = joined(drawn, seen);
@@ -1368,7 +1378,8 @@ impl PageLayout {
             } else {
                 for at in 0..count {
                     let child = self.layout.tree.children(e)[at];
-                    let Reach { sides: inner, drawn: seen, still: rest, .. } = *self.reached(child, depth + 1);
+                    let Reach { sides: inner, drawn: seen, still: rest, masked: cut, .. } = *self.reached(child, depth + 1);
+                    masked = if rows { masked && cut } else { masked || cut };
                     roams |= self.layout.tree.n(child).has(bit::ROAMS);
                     let moved_sides = moved(inner, by);
                     let moved_drawn = if seen == inner { moved_sides } else { moved(seen, by) };
@@ -1420,7 +1431,7 @@ impl PageLayout {
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
         let only_moved = std::mem::take(&mut node.only_moved) && !self.movers.has_motion(e);
         let scene_seen = if only_moved { self.reaches[e as usize].scene_seen } else { NIL };
-        self.reaches[e as usize] = Reach { sides, drawn, still, layered, ordered, stirs: None, seen: NIL, scene_seen, nap: NIL };
+        self.reaches[e as usize] = Reach { sides, drawn, still, layered, ordered, masked, stirs: None, seen: NIL, scene_seen, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

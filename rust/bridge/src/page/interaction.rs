@@ -97,13 +97,12 @@ fn typed(v: Input<'_>) -> Option<Typed<'_>> {
             start: integer(start)?,
             end: integer(end)?,
         },
-        &[Input::Int(kind @ (12 | 14)), Input::Text(text), from, to, ref selected @ ..] if kind == 14 || selected.is_empty() => {
-            let marked = match *selected {
-                [start, end] => Some([integer(start)?, integer(end)?]),
-                _ => None,
-            };
-            Typed::Replace { range: [integer(from)?, integer(to)?], text, marked }
-        }
+        &[Input::Int(12), Input::Text(text), from, to] => Typed::Replace {
+            range: [integer(from)?, integer(to)?], text, marked: None,
+        },
+        &[Input::Int(14), Input::Text(text), from, to, start, end] => Typed::Replace {
+            range: [integer(from)?, integer(to)?], text, marked: Some([integer(start)?, integer(end)?]),
+        },
         &[Input::Int(18), start, end] => Typed::Select([integer(start)?, integer(end)?]),
         &[Input::Int(15)] => Typed::Unmark,
         &[Input::Int(16), target, Input::Int(found)] => {
@@ -148,27 +147,42 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             *reason = super::Reason::Stale;
             None
         }
-        [Input::List(_), Input::Text("node")] => {
-            let snap = live.page.snapshot().ok()?;
-            let at = snap.layout.mounted_instance(live.editing.0?)?;
-            Some(snap.session.instances().get(at as usize)?.node.0.to_le_bytes().to_vec())
+        [Input::List(_), Input::Text("owner")] => Some(live.editing.0?.0.to_le_bytes().to_vec()),
+        [Input::List(_), Input::Text("bounds")] => {
+            let at = live.page.snapshot().ok()?.layout.mounted_instance(live.editing.0?)?;
+            let mut w = frame::Writer(Vec::with_capacity(32));
+            if let Some(Frame { x, y, width, height }) = live.page.visible_frame(at, None, 0.).ok()? {
+                w.floats(&[x, y, width, height])?;
+            }
+            Some(w.0)
         }
-        [Input::List(_), ref question @ ..] => field(live, question).map(|data| data[4..].to_vec()),
+        [Input::List(_), ref question @ ..] => field_reply(live, question, Vec::new()),
         [] | [Input::Text("drag")] => {
             if live.editing.0.is_none() || live.page.focused_identity() != live.editing.0 { return Some(Vec::new()) }
-            let Some(data) = field(live, args) else { return Some(Vec::new()) };
-            let mut w = frame::Writer(Vec::with_capacity(8 + data.len()));
-            w.u64(live.editing.1)?;
-            w.count(data.len() - args.len())?;
-            w.put(&data[4..])?;
-            Some(w.0)
+            let mut header = Vec::with_capacity(128);
+            header.extend_from_slice(&live.editing.1.to_le_bytes());
+            header.extend_from_slice(&[0; 4]);
+            let Some(mut data) = field_reply(live, args, header) else {
+                if live.page.field_edit().is_some() {
+                    *reason = super::Reason::Unavailable;
+                    return None;
+                }
+                return Some(Vec::new());
+            };
+            let length = u32::try_from(data.len() - 8 - args.len()).ok()?;
+            data[8..12].copy_from_slice(&length.to_le_bytes());
+            Some(data)
         }
         _ => None,
     }
 }
 
 fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> {
-    let mut w = frame::Writer(b"LPU1".to_vec());
+    field_reply(live, question, b"LPU1".to_vec())
+}
+
+fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u8>) -> Option<Vec<u8>> {
+    let mut w = frame::Writer(header);
     let question = if let [Input::Text("drag")] = question {
         let offered = live.page.offered_drag().is_some();
         w.byte(u8::from(offered))?;
@@ -886,20 +900,24 @@ fn edit_spoken(live: &mut super::LivePage, identity: loom_runtime::identity::Ins
     Some(())
 }
 
-fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_>]) -> Option<()> {
+fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_>], series: &mut Option<SpokenSeries>) -> Option<()> {
     use loom_runtime::{access::{Allowed, Role, ToldRole}, identity::InstanceId, layout::tree::Kind, page::AccessAction as Act};
     let &[Input::Int(id), Input::Bool(sensitive), request, ref rest @ ..] = args else { return None };
     let identity = InstanceId(id as u64);
     let at = live.page.snapshot().ok()?.layout.mounted_instance(identity)?;
     let asker = live.metrics.hosted.as_ref().map(|host| host.asker);
     let host = super::Spoken(sensitive, asker.as_ref());
+    let mut offered = None;
     let (nodes, row, action, now) = if mode == 15 || mode == 16 {
         if !rest.is_empty() || mode == 15 && part != 0 { return None; }
         let nodes = live.page.spoken_nodes(&host).ok()?;
         let row = nodes.iter().position(|node| node.instance == at && node.role != Role::ScrollBar)?;
         let snapshot = live.page.snapshot().ok()?;
         let action = if mode == 15 {
-            super::command_list(&snapshot, at)?.into_iter().nth(integer(request)?)?.2
+            let commands = super::command_list(&snapshot, at, true)?;
+            let action = commands.get(integer::<usize>(request)?)?.2;
+            offered = Some(commands);
+            action
         } else {
             let allowed = loom_runtime::access::Allowed::for_item(snapshot.session, at, nodes[row].focused, nodes[row].link.is_some()).ok()?;
             let segments = snapshot.session.instances()[at as usize].kind == Kind::Segments as u8;
@@ -913,7 +931,12 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
         };
         (nodes, row, action, live.surface.now)
     } else {
-        let &[value, Input::Text(text), x, y, width, height, now] = rest else { return None };
+        let &[value, given, x, y, width, height, now] = rest else { return None };
+        let (swipe, text) = match given {
+            Input::Text(text) => (None, text),
+            Input::List(&[Input::Text(id), Input::Text(text)]) => (Some(id), text),
+            _ => return None,
+        };
         let area = Frame { x: scalar(x)?, y: scalar(y)?, width: scalar(width)?, height: scalar(height)? };
         let (mut nodes, rows) = live.page.told_nodes(&host, area, &mut live.metrics, Some(at)).ok()??;
         let mut candidates = rows.iter().filter(|item| item.part == part && item.media.is_none());
@@ -963,8 +986,11 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
             }
             7 => {
                 let n = scalar(value)?;
-                if n < 0. || n.fract() != 0. || n >= item.actions.len() as f64 { return None }
-                loom_runtime::access::offered_actions(snapshot.session, snapshot.layout, at).ok()?.get(n as usize)?.action
+                if n < 0. || n.fract() != 0. || item.actions.get(n as usize).is_none_or(|(name, id)| name != text || id.as_deref() != swipe) { return None }
+                let commands = super::command_list(&snapshot, at, false)?;
+                let action = commands.get(n as usize)?.2;
+                offered = Some(commands);
+                action
             }
             8 if allowed(Allowed::FOCUS) && !item.secret => {
                 let speech = field_speech(&snapshot, &nodes[row])?;
@@ -982,7 +1008,42 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
         if item.link.is_some() { nodes[row].link.clone_from(&item.link); }
         (nodes, row, action, scalar(now)?)
     };
-    live.page.act_on_told(nodes, row, action, now, &mut live.metrics).ok()?.then_some(())
+    live.page.act_on_told(nodes, row, action, now, &mut live.metrics).ok()?.then_some(())?;
+    let after = live.page.snapshot().ok()?;
+    if matches!(action, Act::MoveBack | Act::MoveForward)
+        || after.layout.mounted_instance(identity) != Some(at)
+        || offered.is_some_and(|commands| super::command_list(&after, at, mode == 15).as_ref() != Some(&commands))
+    {
+        *series = None;
+    }
+    Some(())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum SpokenSeries {
+    Adjust(i64, u32),
+    Menu,
+    Named(i64, u32),
+    Commands(i64),
+}
+
+impl SpokenSeries {
+    fn requested(mode: u32, part: u32, args: &[Input<'_>]) -> Option<Self> {
+        match (mode, args) {
+            (14, [Input::Int(id), _, Input::Int(2 | 3), ..]) => Some(Self::Adjust(*id, part)),
+            (14, [_, _, Input::Int(1), ..]) => Some(Self::Menu),
+            (14, [Input::Int(id), _, Input::Int(7), ..]) => Some(Self::Named(*id, part)),
+            (15, [Input::Int(id), ..]) => Some(Self::Commands(*id)),
+            _ => None,
+        }
+    }
+}
+
+pub(super) struct SpokenStep {
+    read: u64,
+    reached: u64,
+    series: SpokenSeries,
+    sensitive: bool,
 }
 
 pub(crate) fn accessibility_action(
@@ -995,13 +1056,26 @@ pub(crate) fn accessibility_action(
     use loom_runtime::page::AccessAction;
     super::reply(id, |guard, reason| {
         let live = guard.as_mut()?;
-        if live.page.revision().ok()? != revision {
+        let current = live.page.revision().ok()?;
+        if current != revision && !matches!(action, 14 | 15) {
             *reason = super::Reason::Stale;
             return None;
         }
         if matches!(action, 14..=16) {
             let before = live.page.snapshot().ok()?.session.revision();
-            packet(data?, |root| act_spoken(live, row, action, list(root)?))?;
+            let (series, sensitive) = packet(data?, |root| {
+                let args = list(root)?;
+                let [_, Input::Bool(sensitive), ..] = args else { return None };
+                let mut series = SpokenSeries::requested(action, row, args);
+                if revision != current && !live.spoken_step.as_ref().is_some_and(|step| {
+                    step.read == revision && step.reached == current && Some(step.series) == series && step.sensitive == *sensitive
+                }) {
+                    *reason = super::Reason::Stale;
+                    return None;
+                }
+                act_spoken(live, row, action, args, &mut series)?;
+                Some((series, *sensitive))
+            })?;
             if live.metrics.missing { return None; }
             track_editor(live);
             let unanswered = live.page.take_unhandled_link();
@@ -1009,6 +1083,12 @@ pub(crate) fn accessibility_action(
             super::selection::check(&mut live.selection, &snap, &live.metrics);
             let mut out = frame::Writer(super::state::outcome(snap.session, before, frame::Writer(Vec::new()))?);
             if action == 14 { out.string(unanswered.as_deref().unwrap_or_default())?; }
+            live.spoken_step = series.filter(|s| match s {
+                SpokenSeries::Menu => (0..snap.session.state().len()).all(|i| {
+                    snap.session.slot_revision(loom_runtime::model::SlotId(i as u32)).is_some_and(|rev| rev <= before)
+                }),
+                _ => true,
+            }).map(|series| SpokenStep { read: revision, reached: snap.revision, series, sensitive });
             return Some(out.0);
         }
         let (action, tap) = packet(data?, |root| match (action, list(root)?) {
@@ -2363,6 +2443,78 @@ mod tests {
     }
 
     #[test]
+    fn spoken_swipes_keep_their_ids_until_the_offer_changes() {
+        use Input::{Bool, Int, List, Text};
+        for mode in [14, 15] {
+            let id = hosted(r#"state read = "one"
+                Rect().frame(width: 100, height: 50).onTap { }.accessibility("Chat")
+                    .reveal(leading: [["id": read, "title": "Read"]]) { emit("swipe", action); read = "all" }"#);
+            let (revision, identity) = crate::with_page_snapshot(id, |s| (s.revision, s.session.instances()[0].identity.0 as i64)).unwrap();
+            let press = |revision, key| {
+                let offer = [Text(key), Text("Read")];
+                let data = if mode == 14 {
+                    written(&[Int(identity), Bool(false), Int(7), Int(0), List(&offer), Int(0), Int(0), Int(200), Int(100), Int(0)])
+                } else {
+                    written(&[Int(identity), Bool(false), Int(0)])
+                };
+                accessibility_action(id, revision, 0, mode, Some(&[b"LPI1", data.as_slice()].concat()))
+            };
+            let delivered = |answer: super::super::LoomBridgeAnswer, key: &[u8]| {
+                assert_eq!(answer.state, crate::DONE);
+                let bytes = find::<Vec<u8>>(answer.id).unwrap();
+                assert_eq!(bytes.windows(5).filter(|v| *v == b"swipe").count(), 1);
+                assert!(bytes.windows(key.len()).any(|v| v == key));
+                assert!(crate::free(answer.id));
+            };
+            delivered(press(revision, "one"), b"one");
+            assert_eq!(press(revision, "one").reason, super::super::Reason::Stale as u32);
+            let fresh = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+            delivered(press(fresh, "all"), b"all");
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn spoken_steps_continue_only_on_the_original_control() {
+        use Input::{Bool, Int, Null, Text};
+        let id = hosted(r#"state one = 0
+            state two = 0
+            VStack(spacing: 0) {
+                Slider(value: $one, min: 0, max: 5, step: 1).accessibilityLabel("Level")
+                Slider(value: $two, min: 0, max: 5, step: 1).accessibilityLabel("Level")
+            }"#);
+        let rows = told(id, false).unwrap();
+        assert_eq!(rows.len(), 2);
+        let read = || crate::with_page_snapshot(id, |s| s.revision).unwrap();
+        let first = read();
+        let adjust = |revision, index: usize, part, sensitive, direction| {
+            let identity = rows[index][0].strip_prefix("Int(").unwrap().strip_suffix(')').unwrap().parse().unwrap();
+            let data = written(&[Int(identity), Bool(sensitive), Int(direction), Null, Text(""), Int(0), Int(0), Int(200), Int(100), Int(0)]);
+            let answer = accessibility_action(id, revision, part, 14, Some(&[b"LPI1", data.as_slice()].concat()));
+            if answer.state == crate::DONE {
+                assert!(crate::free(answer.id));
+                true
+            } else {
+                assert_eq!(answer.reason, super::super::Reason::Stale as u32);
+                false
+            }
+        };
+        assert!(adjust(first, 0, 0, false, 2));
+        assert_ne!(first, read());
+        assert!(!adjust(first, 1, 0, false, 2));
+        assert!(!adjust(first, 0, 1, false, 2));
+        assert!(!adjust(first, 0, 0, true, 2));
+        assert!(!adjust(first, 0, 0, false, 0));
+        assert!(adjust(first, 0, 0, false, 2));
+        assert!(adjust(first, 0, 0, false, 3));
+        assert!(adjust(read(), 1, 0, false, 2));
+        assert!(!adjust(first, 0, 0, false, 2));
+        let rows = told(id, false).unwrap();
+        assert_eq!(rows[0][11], rows[1][11]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn spoken_edits_check_the_revision_part_and_sensitivity_before_delivery() {
         use Input::{Bool, Int, Null, Text};
         install_field_host();
@@ -2430,10 +2582,31 @@ mod tests {
         let focus = |at| { asked(id, &[Int(16), Int(at)]); };
         focus(0);
         let first = handle();
+        let lookup = |what| {
+            let handle = [Int(id as i64), Int(first[1]), Int(first[0])];
+            super::super::queries::query(id, &[Text("editing"), List(&handle), Text(what)])
+        };
+        assert_eq!(lookup("owner").unwrap(), first[1].to_le_bytes());
+        assert_eq!(lookup("bounds").unwrap()[16..], [120f64, 28.].map(f64::to_le_bytes).concat());
         let sent = edit(first, &[Int(14), Text("中"), Int(1), Int(3), Int(1), Int(1)], 200);
         assert_eq!(sent.state, crate::DONE);
         assert!(crate::free(sent.id));
+        for (text, units) in [("にほん", 3), ("한국", 2)] {
+            let sent = edit(first, &[Int(14), Text(text), Int(units), Int(units)], 260);
+            assert_eq!(sent.state, crate::DONE);
+            assert!(crate::free(sent.id));
+            let draft = read();
+            assert_eq!(&draft[24..24 + text.len() + 2], format!("a{text}b").as_bytes());
+            let cursor = 30 + text.len();
+            assert_eq!(draft[cursor..cursor + 16], [1 + units as u32, 1 + units as u32, 1, 1 + units as u32].map(u32::to_le_bytes).concat());
+        }
         let composition = read();
+        for tail in [vec![Int(1)], vec![Int(1), Int(1), Int(1)]] {
+            let mut invalid = vec![Int(14), Text("late"), Int(1), Int(3)];
+            invalid.extend(tail);
+            assert_eq!(edit(first, &invalid, 260).state, crate::REFUSED);
+            assert_eq!(read(), composition);
+        }
         let locked = find::<PageHandle>(id).unwrap();
         let guard = locked.lock().unwrap();
         assert_eq!(edit(first, &[Int(15)], 200).reason, super::super::Reason::Busy.refused().reason);
@@ -2447,6 +2620,7 @@ mod tests {
         assert!(crate::free(sent.id));
         focus(1);
         assert_ne!(first, handle());
+        assert!(lookup("owner").is_none() && lookup("bounds").is_none());
         assert_eq!(edit(first, &[Int(12), Text("stale")], 260).reason, super::super::Reason::Stale.refused().reason);
         focus(0);
         assert_ne!(first, handle());
@@ -4863,6 +5037,84 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn a_shown_rectangle_stops_following_a_name_that_becomes_ambiguous() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let id = hosted(r#"state doubled = false
+            VStack(alignment: .leading, spacing: 0) {
+                Rect().frame(width: 60, height: 40).id("tab").onTap { doubled = true }.onHover { emit("hover", hovering) }
+                if doubled { Rect().frame(width: 20, height: 10).id("tab") }
+                Spacer()
+            }.fillWidth().fillHeight()"#);
+        let rect = || crate::page::queries::query(id, &[Text("rect"), Text("tab"), Bool(false), Null, Double(0.)]);
+        let present = || assert!(crate::page_presented(id, crate::with_page_snapshot(id, |s| s.revision).unwrap()));
+        reported(id, 1., &[List(&[Int(2), Int(150), Int(20), Null, Bool(false)])]);
+        present();
+        assert!(rect().is_some());
+        reported(id, 2., &[List(&[Int(0), Int(20), Int(20), Int(1)])]);
+        reported(id, 2.1, &[List(&[Int(1), Int(20), Int(20), Null, Bool(false)])]);
+        present();
+        reported(id, 3., &[List(&[Int(2), Int(20), Int(20), Null, Bool(false)])]);
+        assert!(rect().is_none());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_rect_stays_the_shown_one_until_the_next_frame_and_no_longer() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let id = hosted(r#"state step = 0
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    Rect().frame(width: 60, height: 40).onHover { emit("hoverTab", hovering) }.onTap { step += 1 }
+                    if step > 0 { Rect().frame(width: 20, height: 40) }
+                }.id("tabs")
+                if step == 0 { Rect().frame(width: 30, height: 10).id("badge").transition("opacity") }
+                Rect().frame(width: 40, height: 10).id(step < 2 ? "name" : "old")
+                Rect().frame(width: 50, height: 10).id(step < 2 ? "other" : "name")
+                Rect().frame(width: 200, height: 40).hidden(step > 0).id("veil")
+                Spacer()
+            }.fillWidth().fillHeight()"#);
+        let rect = |name, skips_hidden| crate::page::queries::query(id, &[Text("rect"), Text(name), Bool(skips_hidden), Null, Double(0.)])
+            .map(|rect| [0, 8, 16].map(|at| f64::from_le_bytes(rect[at..at + 8].try_into().unwrap())));
+        let all = || (["tabs", "badge", "name", "absent"].map(|name| rect(name, false)), rect("veil", true).is_some());
+        let revision = || crate::with_page_snapshot(id, |s| s.revision).unwrap();
+        let present = || assert!(crate::page_presented(id, revision()));
+        let hover = |now, x| { reported(id, now, &[List(&[Int(2), Int(x), Int(20), Null, Bool(false)])]); };
+        let tap = |now| {
+            reported(id, now, &[List(&[Int(0), Int(20), Int(20), Int(1)])]);
+            reported(id, now + 0.1, &[List(&[Int(1), Int(20), Int(20), Null, Bool(false)])]);
+        };
+        hover(1., 150);
+        assert_eq!(all(), ([None; 4], false));
+        present();
+        let first = ([Some([0., 0., 60.]), Some([0., 40., 30.]), Some([0., 50., 40.]), None], true);
+        assert_eq!(all(), first);
+        let shown = revision();
+        hover(2., 20);
+        assert_ne!(revision(), shown);
+        assert_eq!(all(), first);
+        present();
+        assert_eq!(all(), first);
+
+        tap(3.);
+        assert_eq!(all(), first);
+        present();
+        hover(4., 150);
+        let second = ([Some([0., 0., 80.]), None, Some([0., 40., 40.]), None], false);
+        assert_eq!(all(), second);
+        present();
+        assert_eq!(all(), second);
+
+        tap(5.);
+        assert_eq!(all(), second);
+        present();
+        hover(6., 150);
+        assert_eq!(all().0[2], None);
+        present();
+        assert_eq!(all().0[2], Some([0., 50., 50.]));
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_moved_offset_runs_its_change_handler_in_the_same_answer() {
         use Input::{Bool, Double, Int, List, Text};
 
@@ -5633,6 +5885,25 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(!act(id, 0, &[0.; 4]));
         told(Some(1));
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn disabled_hidden_and_read_only_time_pickers_reject_spoken_edits() {
+        for (suffix, edits) in [
+            (".disabled(true).onChange { t = newValue }", false),
+            (".hidden(true).onChange { t = newValue }", false),
+            ("", false),
+            (".onChange { t = newValue }", true),
+        ] {
+            let id = open(&format!("state t = [\"hours\": 9, \"minutes\": 5]\nTimePicker(time: t){suffix}"));
+            assert_eq!(act_on(id, 9, 0, Input::Int(1)), edits, "{suffix}");
+            assert_eq!(act_on(id, 10, 1, Input::Double(35.)), edits, "{suffix}");
+            let time = crate::with_page_snapshot(id, |s| {
+                loom_runtime::controls::pickers::TimeValue::read(s.session.values(), s.session.state()[0]).unwrap()
+            }).unwrap();
+            assert_eq!((time.hours, time.minutes), if edits { (10, 35) } else { (9, 5) }, "{suffix}");
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

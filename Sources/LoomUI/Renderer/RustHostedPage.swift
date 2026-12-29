@@ -10,7 +10,7 @@ import LoomGeometry
 final class RustHostedPage: ElementBodies, HostTextCache {
     static let rustOnly = LoomSwiftTrial.rustOnly
     static var isOn = ProcessInfo.processInfo.environment["TG_RUST_UI_PAGES"] != "0"
-    private struct Opening: Equatable { let runtime: ObjectIdentifier, theme: Int, isDark: Bool, locale: String, trust: LoomTrust }
+    private struct Opening: Equatable { let page: UInt64?, theme: Int, isDark: Bool, locale: String }
     struct Surface: Equatable {
         let size: CGSize, scale: Double; var flags: Int; let resources: Int, below: CGFloat, fields: [Value], indicator: Value?, spoken: String?
         func values(_ now: Double, _ names: Value? = nil) -> [Value] {
@@ -28,7 +28,8 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     var rowRules = RowRules() { didSet { if rowRules != oldValue { sendRowRules() } } }
 
     private let clock: Clock
-    fileprivate var session: LoomRustSession?
+    private var runtime: LoomRustSession?
+    fileprivate var session: LoomRustSession? { runtime?.handle?.id == opening?.page ? runtime : nil }
     private var opening: Opening?, colors = Value.null, wallpaper: (mode: LoomWallpaperMode?, phase: Int) = (nil, 0)
     private var artworkSession = loom_image_session(), artworkSlots: [String: (id: UInt32, seenAt: UInt)] = [:], artworkFrame: UInt = 0
     private var sentTextVersion: UInt64?
@@ -53,7 +54,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     }
     private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], hasTurned = false, slotsMoved = false, drafts: [Value] = [], raised: [Set<Value>] = [], found: [Value] = [], followed: Double??
     private var uncovered: [ObjectIdentifier: Double] = [:], hasStepped = false
-    private weak var runtime: LoomRuntime?
     private(set) var isMoving = false, clearsTokens = false, deadline = Double.infinity
     private(set) var listsMoved = false, scrollGeneration = 0, scrolls: [LoomRustScroll] = [], surface: Surface?
     private var marked: [Value]?, rowCounts: [ObjectIdentifier: Int] = [:]
@@ -107,24 +107,24 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         }
     }
 
-    private static func opening(_ runtime: LoomRuntime, _ palette: Palette, _ theme: Int) -> Opening {
-        Opening(runtime: ObjectIdentifier(runtime), theme: theme, isDark: palette.isDark, locale: runtime.environment?.localized("Language.Name") ?? "", trust: runtime.trust)
+    private static func opening(_ runtime: LoomRustSession, _ palette: Palette, _ theme: Int) -> Opening {
+        Opening(page: runtime.handle?.id, theme: theme, isDark: palette.isDark, locale: runtime.environment?.localized("Language.Name") ?? "")
     }
 
-    func shows(_ runtime: LoomRuntime, _ palette: Palette, _ theme: Int) -> Bool { opening == Self.opening(runtime, palette, theme) }
+    func shows(_ runtime: LoomRustSession, _ palette: Palette, _ theme: Int) -> Bool { page != nil && opening == Self.opening(runtime, palette, theme) }
 
     func remove(_ id: String, through generation: UInt64) {
         retiredLock.withLock { if !retiredHostTexts.contains(id) { retiredHostTexts.append(id) } }
     }
 
-    func update(_ runtime: LoomRuntime, palette: Palette, theme: Int, type: Typesetter, names: (version: UInt64, list: Value)?, hostText: (String) -> HostedText?, size: CGSize, scale: Double, time: Double, flags: Int, insets: (top: CGFloat, bottom: CGFloat)?, pause: Value = .null, layout: () -> Void) -> Bool {
+    func update(_ runtime: LoomRustSession, palette: Palette, theme: Int, type: Typesetter, names: (version: UInt64, list: Value)?, hostText: (String) -> HostedText?, size: CGSize, scale: Double, time: Double, flags: Int, insets: (top: CGFloat, bottom: CGFloat)?, pause: Value = .null, layout: () -> Void) -> Bool {
         defer { if let page { loom_frames_never_key(page.id, (runtime.delegate as? Screen)?.hostingView?.window?.canBecomeKey == false) } }
         let forward = time >= now
         now = time
         let next = Self.opening(runtime, palette, theme)
         let opens = page == nil || next != opening, spoken = (runtime.delegate as? Screen)?.hostingView?.accessibilityRowID
         if spoken != surface?.spoken || opens && spoken != nil,
-           runtime.pageSession?.handle?.observe([.string("keepSpokenRow"), .string(spoken ?? "")]) == nil { return false }
+           runtime.handle?.observe([.string("keepSpokenRow"), .string(spoken ?? "")]) == nil { return false }
         let namesToSend = opens || names?.version != sentTextVersion ? names?.list : nil
         sentTextVersion = names?.version
         let fields = Value.list([.double(Double(type.textFieldInset)), .bool(type.alignsTextFieldsByWritingDirection), .bool(type.secrets.isEmpty)])
@@ -135,19 +135,25 @@ final class RustHostedPage: ElementBodies, HostTextCache {
             let geometry: [CGFloat?] = [style.width, LoomScrollIndicator.width(expanded: true, style: style), style.inset, style.radius, style.top, style.bottom]
             return .list(geometry.map { $0.map { Value.double(Double($0)) } ?? .null } + [.double(LoomScrollIndicator.holdTime(style: style)), .double(LoomScrollIndicator.fadeTime(style: style)), tint.map { Value.list($0.channels.map(Value.double)) } ?? .null])
         }, spoken: spoken)
+        guard next.page != nil, runtime.leasePageRows(runtime.pageResourceLists ?? []) else { return false }
         if opens {
-            if page != nil { wake(layout); swipes.forgetRust(); holdsSwipes = true }
+            let glass = ["glassBase": nil, "glassBaseLight": "light", "glassBaseDark": "dark"].compactMapValues { palette.baseGlassTint($0) }
+            (colors, wallpaper) = (.record(palette.colors.merging(glass) { $1 }.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }), (nil, 0))
+            if page != nil, next.page == opening?.page {
+                guard step(nextSurface, [], [], namesToSend, theme: (colors, .null)) else { return false }
+                opening = next
+                return giveHostTexts(hostText) && hang(palette)
+            }
+            if self.runtime != nil { wake(layout); swipes.forgetRust(); holdsSwipes = true }
             retiredLock.withLock { retiredHostTexts.removeAll() }
-            opening = next
-            self.runtime = runtime
-            return open(runtime, palette, nextSurface, namesToSend) && settle(restoring: true) && giveHostTexts(hostText) && hang(palette)
+            return open(runtime, next, nextSurface, namesToSend) && settle(restoring: true) && giveHostTexts(hostText) && hang(palette)
         }
         let dropped = retiredLock.withLock { let list = retiredHostTexts; retiredHostTexts.removeAll(); return list }
         if !dropped.isEmpty {
             guard observe([.string("dropHostTexts"), .list(dropped.map(Value.string))]) != nil else { return false }
             needsHostTexts = true
         }
-        guard page != nil, leaseRows(runtime), settle(nextSurface), namesToSend != nil || giveHostTexts(hostText), hang(palette) else { return false }
+        guard page != nil, settle(nextSurface), namesToSend != nil || giveHostTexts(hostText), hang(palette) else { return false }
         if forward, namesToSend == nil, session?.dirty == false, nextSurface == surface, !isMoving, !needsHostTexts, deadline > time { return true }
         return step(nextSurface, [], [], namesToSend) && giveHostTexts(hostText) && hang(palette)
     }
@@ -270,13 +276,13 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return stepping || tick()
     }
 
-    func follow(_ runtime: LoomRuntime) {
+    func follow(_ runtime: LoomRustSession) {
         runtime.deferFlushForRust()
         if let surface { _ = step(surface, [], []) }
     }
 
     private func step(_ next: Surface, _ events: [Value], _ scrolls: [Value], _ names: Value? = nil, theme: (Value, Value)? = nil) -> Bool {
-        guard let session, session === runtime?.pageSession, giveGradientSpaces(stepping: true) else { return false }
+        guard let session, giveGradientSpaces(stepping: true) else { return false }
         if skipsEntrances, !events.isEmpty || session.dirty { skipsEntrances = false; _ = observe([.string("skipEntrances")]) }
         if let painter = (runtime?.delegate as? Screen)?.painter, painter.followsPointer {
             painter.followsPointer = false
@@ -334,7 +340,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return (kind == UInt64(UInt32.max) ? nil : UInt32(kind), asksSwift == 1)
     }
 
-    func places(_ runtime: LoomRuntime) -> [(element: Element, place: LoomRustPlace)] {
+    func places(_ runtime: LoomRustSession) -> [(element: Element, place: LoomRustPlace)] {
         let known = runtime.scrollElements(andTokenFields: true)
         return scrolls.compactMap { scroll in
             var same = known[scroll.node] ?? []
@@ -349,7 +355,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     private var lastScroll: (link: ElementLink, model: CGPoint, offsets: (shown: CGPoint, goal: CGFloat?))?
 
     func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? {
-        guard element.kind.isScroll || element.kind == .tokenField, let runtime, session === runtime.pageSession,
+        guard element.kind.isScroll || element.kind == .tokenField, let runtime = session,
               LoomLazyAnchor.isAttached(element, in: runtime) else { return nil }
         if let lastScroll, lastScroll.link.element === element, lastScroll.model == element.scrollOffset { return lastScroll.offsets }
         let owner = element.scrollInstance.map { Value.int(Int(truncatingIfNeeded: $0)) } ?? path(element).map(Value.list)
@@ -494,20 +500,16 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return step(surface, [], requests)
     }
 
-    private func leaseRows(_ runtime: LoomRuntime) -> Bool { session?.leasePageRows(runtime.pageResourceLists ?? []) == true }
-
-    private func open(_ runtime: LoomRuntime, _ palette: Palette, _ surface: Surface, _ names: Value?) -> Bool {
+    private func open(_ runtime: LoomRustSession, _ next: Opening, _ surface: Surface, _ names: Value?) -> Bool {
         session?.stopPageRows()
-        (session, self.surface, pins, pinEntriesRead, pinTable) = (nil, surface, [:], nil, nil)
+        (self.runtime, self.surface, pins, pinEntriesRead, pinTable) = (nil, surface, [:], nil, nil)
         (slides, ghosts, hasTurned, drafts, raised, found, uncovered) = ([], [:], false, [], [], [], [:])
         (usesSwipes, isSwiping, held, followed) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil)
-        let glass = ["glassBase": nil, "glassBaseLight": "light", "glassBaseDark": "dark"].compactMapValues { palette.baseGlassTint($0) }
-        (colors, wallpaper) = (.record(palette.colors.merging(glass) { $1 }.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }), (nil, 0))
         (concealed, hasAirborne, holds, landing, skipsEntrances, pulsed) = ([], false, [], [], false, [])
         (heldPagers, pagerStepped, marked, keyTarget) = ([:], true, nil, nil)
-        if let painter = (runtime.delegate as? Screen)?.painter, !painter.reusesChildren || !painter.reusesRows { _ = runtime.pageSession?.handle?.observe([.string("listChildren"), .bool(painter.reusesChildren), .bool(painter.reusesRows)]) }
-        guard let active = runtime.pageSession, active.leasePageRows(runtime.pageResourceLists ?? []), active.render(surface.values(now, names), [], theme: (colors, .null)), active.handle != nil else { return false }
-        session = active
+        if let painter = (runtime.delegate as? Screen)?.painter, !painter.reusesChildren || !painter.reusesRows { _ = runtime.handle?.observe([.string("listChildren"), .bool(painter.reusesChildren), .bool(painter.reusesRows)]) }
+        guard runtime.render(surface.values(now, names), [], theme: (colors, .null)), runtime.handle?.id == next.page else { return false }
+        (self.runtime, opening) = (runtime, next)
         if rowRules != RowRules() { sendRowRules() }
         return readMotion()
     }
@@ -708,6 +710,18 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return observe([.string("scrollsTitles"), .list(path)])?.firstFlag == true
     }
 
+    func search(in e: Element) -> (id: Int, state: LoomSurfaceSearch)? {
+        guard let path = path(e), var reply = observe([.string("searchState"), .list(path)]),
+              let id = reply.integer(8), let text = reply.text(), let open = reply.byte(), let responder = reply.byte() else { return nil }
+        return (Int(truncatingIfNeeded: id), LoomSurfaceSearch(text, isOpen: open != 0, isResponder: responder != 0))
+    }
+
+    func writeSearch(_ text: String, to id: Int) {
+        guard let handle else { return }
+        let editor = Value.list([.int(Int(truncatingIfNeeded: handle)), .int(id)])
+        _ = session?.accept([.string("writeField"), editor, .string(text)])
+    }
+
     func tokenRect(_ e: Element, token id: Int64) -> CGRect? {
         guard let path = path(e), let id = Int(exactly: id) else { return nil }
         let removed = (e.textLayout as? TokenList)?.removedIndices(in: e) ?? []
@@ -825,14 +839,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         settle() && observe([.string("turnScrollBar"), .int(Int(truncatingIfNeeded: id)), target, .double(now)]) != nil && readMotion(turnedAt: now)
     }
 
-    func performAccess(_ page: UInt64, _ revision: UInt64, _ part: UInt32, _ args: [Value], open: (String) -> Void) -> Bool {
-        var link: String?
-        guard session?.access(page, revision: revision, part: part, command: 14, arguments: args + [.double(now)], reply: { link = $0.text() }) == true else { return false }
-        _ = readMotion(turnedAt: now)
-        if let link, !link.isEmpty { open(link) }
-        return true
-    }
-
     func observe(_ command: [Value]) -> LoomRustReader? { session?.request(command, observing: true) }
 
     private func turnsItself(_ pager: Element) -> Bool { pager.isPager && (heldPagers[ObjectIdentifier(pager)] == true || pager.pagerOffset == 0 && pager.revealAnimationFrom.isNaN) }
@@ -843,7 +849,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         if observe([.string("restPager"), .int(index)]) != nil { _ = tick() }
     }
 
-    func syncPagers(_ runtime: LoomRuntime) -> Bool {
+    func syncPagers(_ runtime: LoomRustSession) -> Bool {
         guard pagerStepped || !heldPagers.isEmpty else { return false }
         pagerStepped = false
         var moved = false
@@ -868,7 +874,10 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes(), let motion = LoomRustScroll.readHostMotion(bytes) else { return false }
         pagerStepped = true
         let moved = time == nil ? nil : zip(scrolls, motion.scrolls).first { $0.instance == $1.instance && $0.node == $1.node && $0.offset.y != $1.offset.y }
-        if hasRow, motion.flags & 32 == 0, let runtime { _ = session?.adoptFrames(runtime) }
+        if hasRow, motion.flags & 32 == 0, let runtime {
+            _ = session?.adoptFrames(runtime)
+            (runtime.delegate as? Screen)?.hostingView?.hostIsBehind = true
+        }
         (hasRow, clearsTokens) = (motion.flags & 32 != 0, motion.flags & 64 != 0)
         if runtime?.pageSession != nil, runtime?.document.meta["tabGroup"] != nil, var reply = observe([.string("tabState")]), let tab = reply.byte() {
             (hasTab, holdsTab) = (tab & 1 != 0, tab & 2 != 0)
@@ -943,7 +952,7 @@ extension Screen {
             guard hostedPage?.settle() != false else { return "pending scroll" }
             _ = scrollActions.update(self, session: session, time: time)
         }
-        session.engine.scale = CGFloat(scale)
+        (session.engine.scale, session.engine.interfaceScale) = (CGFloat(scale), RenderWindows.current.interfaceScale)
         painter.scale = CGFloat(scale)
         let held = hostedPage ?? RustHostedPage(clock, painter.swipes)
         if let stable = held.stableArtworks(painter.artworks) { painter.artworks = stable }

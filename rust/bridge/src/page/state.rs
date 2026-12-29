@@ -70,9 +70,8 @@ fn changed(out: &mut frame::Writer, session: &Session<'_>, slot: SlotId, known: 
     shared(out, values, value)
 }
 
-pub(super) fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option<Vec<u8>> {
-    out.u32(session.animation_ms())?;
-    out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
+fn changed_slots(out: &mut frame::Writer, session: &Session<'_>, before: u64) -> Option<()> {
+    if before == session.revision() { return out.u32(0) }
     let start = out.0.len();
     out.u32(0)?;
     let mut count = 0u32;
@@ -84,6 +83,13 @@ pub(super) fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer
         }
     }
     out.0[start..start + 4].copy_from_slice(&count.to_le_bytes());
+    Some(())
+}
+
+pub(super) fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option<Vec<u8>> {
+    out.u32(session.animation_ms())?;
+    out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
+    changed_slots(&mut out, session, before)?;
     frame::effects(&mut out, session, true)?;
     Some(out.0)
 }
@@ -121,13 +127,10 @@ fn glass_press(page: &mut Page<'_>, glass: loom_runtime::controls::page::GlassPr
 fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<()> {
     let Input::Record(entries) = colors else { return None };
     let (backdrop, phase) = wallpaper(backdrop)?;
-    let colors = entries.iter().map(|&(name, color)| {
-        let &[r, g, b, a] = list(color)? else { return None };
-        Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
-    }).collect::<Option<Vec<_>>>()?;
-    let env = live.library.environment().with_palette(colors).ok()?;
+    let env = input::appearance(live.library.environment(), entries)?;
     live.page.defer_environment(env).ok()?;
     live.page.set_wallpaper(backdrop, phase);
+    if let Some(hosted) = &mut live.metrics.hosted { hosted.context = None; }
     let affected = live.page.clear_host_text_layouts();
     if !affected.is_empty() {
         live.metrics.forget_hosted_texts(live.page.session(), &affected);
@@ -135,13 +138,12 @@ fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<
     Some(())
 }
 
-fn fit_surface(live: &mut LivePage, surface: &mut Surface) -> Option<()> {
+fn fit_surface(live: &mut LivePage, surface: &mut Surface, reason: &mut Reason) -> Option<()> {
     let size = surface.viewport;
     if size.width == f64::INFINITY || size.height == f64::INFINITY {
-        if let Some(hosted) = &mut live.metrics.hosted {
-            hosted.use_resources(surface.resources);
-        }
-        live.page.fit_unbounded(&mut live.metrics, surface).ok()?;
+        let measured = live.metrics.proposal(&mut live.page, surface, size, None, reason)?;
+        if size.width == f64::INFINITY { surface.viewport.width = measured.width; }
+        if size.height == f64::INFINITY { surface.viewport.height = measured.height; }
     }
     Some(())
 }
@@ -162,7 +164,17 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let mut placement = None;
             let mut positions = None;
             let mut record = None;
+            let (request, profile) = match request {
+                [req @ .., Input::Text("profile")] if matches!(req.first(), Some(Input::Text("send"))) => (req, true),
+                _ => (request, false),
+            };
+            #[cfg(feature = "language-server")]
+            let probe = profile.then(loom_runtime::probe::Probe::start);
             match *request {
+                #[cfg(feature = "language-server")]
+                [Input::Text("openingProfile")] => {
+                    return Some(std::mem::take(&mut live.metrics.hosted.as_mut()?.opening_profile));
+                }
                 [Input::Text("present"), generation, revision, Input::Bool(success)] => {
                     let generation = integer::<u64>(generation)?;
                     let revision = integer(revision)?;
@@ -183,6 +195,25 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     } else {
                         shared(&mut out, session.values(), value)?;
                     }
+                    return Some(out.0);
+                }
+                [Input::Text("stateChanges"), cursor] => {
+                    let since = match cursor {
+                        Input::Null => before,
+                        Input::List([generation, revision]) => {
+                            let revision = integer(*revision)?;
+                            if integer::<u64>(*generation)? != id || revision > before {
+                                *reason = Reason::Stale;
+                                return None;
+                            }
+                            revision
+                        }
+                        _ => return None,
+                    };
+                    let mut out = frame::Writer(Vec::with_capacity(20));
+                    out.u64(id)?;
+                    out.u64(before)?;
+                    changed_slots(&mut out, session, since)?;
                     return Some(out.0);
                 }
                 [Input::Text("changed"), index, Input::List(known)] => {
@@ -424,7 +455,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     });
                 }
                 [Input::Text("projectChanges"), rows] => {
-                    live.page.project_changes(projected_rows(rows)?).ok()?;
+                    live.page.project_changes(projected_rows(rows)?, None).ok()?;
+                }
+                [Input::Text("projectChanges"), rows, Input::Int(id)] => {
+                    live.page.project_changes(projected_rows(rows)?, Some(loom_runtime::identity::InstanceId(id as u64))).ok()?;
                 }
                 [Input::Text("leaseLists"), Input::List(nodes)] => {
                     let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
@@ -447,7 +481,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     if !events.is_empty() {
                         live.page.with_session(|s| s.step(&events)).ok()?;
                     }
-                    fit_surface(live, &mut surface)?;
+                    fit_surface(live, &mut surface, reason)?;
                     perform(live, surface, &[], &[], Output::Advance)?;
                     let snapshot = live.page.snapshot().ok()?;
                     let mut w = frame::Writer(Vec::new());
@@ -490,7 +524,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let layout = &live.page.snapshot().ok()?.layout.layout;
                     let before = [layout.measure_count, layout.place_count, layout.arrange_count, layout.move_count, layout.list_walks];
                     if live.presented == Some(0) { live.presented = None; }
-                    live.page.place_host_frames(&mut live.metrics, surface(settings)?, options, &previous, kept, (later, step, margin)).ok()?;
+                    let surface = surface(settings)?;
+                    if let Some(hosted) = &mut live.metrics.hosted { hosted.prepare(&mut live.page, &surface); }
+                    live.page.place_host_frames(&mut live.metrics, surface, options, &previous, kept, (later, step, margin)).ok()?;
                     let layout = &live.page.snapshot().ok()?.layout.layout;
                     let after = [layout.measure_count, layout.place_count, layout.arrange_count, layout.move_count, layout.list_walks];
                     let flags = u8::from(live.page.snapshot().ok()?.layout.awaits_rows())
@@ -556,7 +592,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         None if pending => &[Event::Refresh],
                         None => &[],
                     };
-                    fit_surface(live, &mut surface)?;
+                    fit_surface(live, &mut surface, reason)?;
                     perform(live, surface, events, &scrolls, Output::Advance)?;
                     let shown = live.page.snapshot().ok()?;
                     if shown.layout.asks_for_more() && shown.session.effects().is_empty() {
@@ -696,7 +732,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             record = Some((SlotId(integer(*slot)?), Vec::new()));
                             Input::List(&list(input)?[..3])
                         }
-                        [Input::Int(7), slot, Input::Null, Input::Null, _, Input::Bool(true)] => {
+                        [Input::Int(7), slot, Input::Null, _, _, Input::Bool(true)] => {
                             let Value::List(rows) = session.state().get(integer::<usize>(*slot)?)? else { return None };
                             positions = Some((rows.count, 0, Vec::new()));
                             Input::List(&list(input)?[..5])
@@ -793,6 +829,13 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 _ => return None,
             }
             let session = live.page.snapshot().ok()?.session;
+            if profile {
+                let mut out = frame::Writer(Vec::new());
+                #[cfg(feature = "language-server")]
+                if let Some(probe) = probe { out.profile(probe)?; }
+                prefix.count(out.0.len())?;
+                prefix.put(&out.0)?;
+            }
             let mut reply = outcome(session, before, prefix)?;
             if let Some((slot, fields)) = record {
                 let mut writer = frame::Writer(reply);
