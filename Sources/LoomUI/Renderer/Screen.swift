@@ -76,6 +76,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func beginPictures() {
         images.beginFrame()
+        painter.watch?.begin(at: painter.time, playing: hostedPage?.takeCalls("drawingActivity") ?? [])
         emojiOwners.removeAll(keepingCapacity: true)
         guard hostingView?.images != nil, document.uses(.spans), let page = hostedPage else { return }
         let texts = runtime.elements { $0.kind == .text && !$0.style.spans.isNull }
@@ -110,6 +111,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard loom_host_page_place(page.handle, Float(size.width), Float(size.height), Float(scale), Float(canvas.t.tx), Float(canvas.t.ty),
                                     Float(canvas.t.zoom ?? canvas.t.a), min(1, max(0, canvas.alpha)), canvas.isFlat, paintsBackground && part == 0 ? background.packed : 0) else { return decline("display or native resource unavailable", reported: true) }
         pageGuarded = loom_host_page_guarded() || (part != 0 && pageGuarded)
+        for (id, step) in painter.movingPictures where part == 0 && painter.refused(step, picture: id) != nil { _ = step(-1) }
         return true
     }
 
@@ -154,7 +156,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         _ = dressByState()
         visitPages { $0.beginPictures() }
-        defer { visitPages { $0.images.endFrame(); $0.hostingView?.didDrawEmoji() } }
+        defer { visitPages { $0.images.endFrame(); $0.painter.watch?.end(); $0.hostingView?.didDrawEmoji() } }
         guard place(page, size, scale: scale, time: time, on: canvas) else { return false }
         (fallbackReason, drawsRustPage, awaitsFrame) = (nil, true, false)
         if parent == nil { closeStaleMenu() }
@@ -345,7 +347,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !nested.isEmpty || hoveredChild != nil { return true }
         if let cached = swiftPointerNeed, cached.runtime == ObjectIdentifier(runtime) { return cached.needs }
         let needs = document.uses(.physics) || document.uses(.scene3d) && runtime.hasHandler("hover3d") || document.nodes.contains { node in
-            [.chartPreview, .chartLegend, .slider, .segments].contains(node.kind) ||
+            [.chartPreview, .chartLegend, .segments].contains(node.kind) ||
                 node.props.contains { [.tooltip, .onTextAction, .selectable].contains($0.key) }
         }
         swiftPointerNeed = (ObjectIdentifier(runtime), needs)
@@ -1533,7 +1535,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause? = .content, redraws: Bool = true, relights: Bool = true) {
         if drawsRustPage, let cause, !painter.bar.isFrozen {
             if let p = point {
-                if cause == .move || runtime.hoverHandlers { hostedHover(p, content: cause == .content, modifiers: scrollModifiers) }
+                if cause == .move || runtime.hoverHandlers || document.uses(.onScrub) {
+                    hostedHover(p, content: cause == .content, modifiers: scrollModifiers)
+                }
             } else {
                 let exit: [Value] = leavingAt.map { [.double($0.x), .double($0.y)] } ?? []
                 hostedPointer([[.int(2)], [.int(2), .null] + exit], at: .zero, modifiers: 0)
@@ -1547,8 +1551,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let seeksBar = painter.bar.canShow
         var tooltipHit: (element: Element, local: CGPoint)?
         var topHit: (element: Element, local: CGPoint)?
-        var found = LoomHoverTargets(.init(in: runtime, color: relights && painter.hoverColors, content: relights && painter.stateContent, segments: painter.glass.enabled,
-                                           chart: painter.hasCharts))
+        var questions = LoomHoverTargets.Questions(in: runtime, color: relights && painter.hoverColors, content: relights && painter.stateContent,
+                                                  segments: painter.glass.enabled, chart: painter.hasCharts)
+        if drawsRustPage { questions.remove(.scrub) }
+        var found = LoomHoverTargets(questions)
         let showsTooltip = self.showsTooltip
         if let point, !painter.bar.isPressed {
             _ = hit(runtime.root, point) { e, local in
@@ -1570,7 +1576,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let cause {
             hoverTextAction(at: p)
             if hoverSegments(p, found.segments?.element) { acted = true }
-            if hoverScrub(found.scrub, at: p) { acted = true }
+            if !drawsRustPage, hoverScrub(found.scrub, at: p) { acted = true }
             #if !LOOM_ANDROID_DEMO
             if scenes?.hover(p) == true { acted = true }
             #endif
@@ -3171,7 +3177,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func releaseBar() {
         for child in nested.values { child.releaseBar() }
-        if painter.bar.isPressed { painter.bar.release() }
+        if painter.bar.isPressed || drawsRustPage && painter.bar.isFrozen { painter.bar.release() }
     }
 
     public enum Pinch: UInt32 {
