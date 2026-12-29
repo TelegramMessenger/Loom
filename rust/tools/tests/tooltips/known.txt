@@ -1,0 +1,27 @@
+# A jump of one to two views starts in Rust where the list stands, in this recording one view before its end.
+== resting: the list glides by itself while a tip is open
+> {"at": 67.68, "kind": "call", "name": "glide"}
+  - color "Row 3"
+  - tip "Row 3"
+  + tip "Row 2"
+  + color "Row 2"
+
+# A jump of one to two views starts in Rust where the list stands, in this recording one view before its end.
+== resting: the list glides by itself while a tip is open
+> {"at": 67.83, "kind": "wait"}
+  - color "Row 5"
+  + tip "Row 6"
+  + at 20 330
+  + color "Row 6"
+
+# A jump of one to two views starts in Rust where the list stands, in this recording one view before its end.
+== resting: the list glides by itself while a tip waits
+> {"at": 79.3, "kind": "call", "name": "glide"}
+  - color "Row 3"
+  + color "Row 2"
+
+# A jump of one to two views starts in Rust where the list stands, in this recording one view before its end.
+== resting: the list glides by itself while a tip waits
+> {"at": 79.45, "kind": "wait"}
+  - color "Row 5"
+  + color "Row 6"

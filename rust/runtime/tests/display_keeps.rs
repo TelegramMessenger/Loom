@@ -687,7 +687,8 @@ fn check_prefetched_pictures(viewport: Size, start: f64, distance: impl Fn(usize
     let pictures = |shown: &Shown<'_>| {
         shown.display.layers.iter().map(|layer| layer.instance).collect::<Vec<_>>()
     };
-    move_by(&mut shown, start);
+    move_by(&mut shown, start - distance(0));
+    move_by(&mut shown, distance(0));
     let initial = pictures(&shown);
     assert!(!initial.is_empty());
     let mut previous = initial.clone();
@@ -744,6 +745,7 @@ fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
             let mut moved = Shown::open(&bytes);
             for by in steps.into_iter().chain([distance]) {
                 moved.page.scroll_by(scroll, by);
+                moved.page.look_ahead(scroll, by, 0.);
                 moved.present(turn as f64);
             }
             let seen = |page: &PageLayout, layers: &[DisplayLayer], by: f64| {

@@ -286,7 +286,7 @@ fn a_tooltip_opens_and_closes_as_in_the_recording_of_swift() {
 
 #[test]
 fn a_page_that_moves_under_a_resting_pointer_answers_as_in_the_recording_of_swift() {
-    play("resting", "", |player, state| {
+    play("resting", include_str!("known.txt"), |player, state| {
         let color = player.colored();
         state.values.extend(color.map(|name| ("color".to_owned(), quoted(&name))));
     });
