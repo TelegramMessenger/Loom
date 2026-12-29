@@ -106,6 +106,13 @@ final class FramesByKeyTests: DesktopStageTestCase {
         XCTAssertEqual(try asked("menu", takesKey: false), "0+4 40x40")
     }
 
+    func testAPageHearsThatAKeyCannotBeOpened() throws {
+        let view = try view("ZStack { Rectangle().fill(back).frame(width: 40, height: 40) Media(\"frames:gone:still\").frame(width: 20, height: 20).onChange { if newValue.event == \"failed\" { back = \"#ffffff\" } } }")
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        draw(screen)
+        XCTAssertEqual(middle(try pixels(screen)), [255, 255, 255, 255])
+    }
+
     func testAKeyWaitsForTheSource() throws {
         LoomFrames.source = nil
         let view = try view("Media(\"frames:late:loop\").frame(width: 20, height: 20)")

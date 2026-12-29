@@ -120,6 +120,7 @@ pub struct FrameStore<P = FramePixels> {
     request: u64,
     bytes: usize,
     turns: HashMap<u64, u64>,
+    refused: HashMap<(u64, u64), String>,
     now: f64,
     is_active: bool,
     is_reduced: bool,
@@ -136,6 +137,7 @@ impl<P> Default for FrameStore<P> {
             request: 0,
             bytes: 0,
             turns: HashMap::new(),
+            refused: HashMap::new(),
             now: 0.,
             is_active: false,
             is_reduced: false,
@@ -193,7 +195,12 @@ impl<P> FrameStore<P> {
     pub fn show(&mut self, owner: u64, element: u64, name: &str, width: u32, height: u32) -> FrameShown {
         let mut shown = FrameShown { index: None, moves: false, tintable: false, events: Vec::new() };
         let Some(source) = MediaSource::read(name) else { return shown };
-        let Some(key) = frame_key(name).filter(|key| key.len() <= MAX_KEY_BYTES) else { return shown };
+        let Some(key) = frame_key(name).filter(|key| key.len() <= MAX_KEY_BYTES) else {
+            if self.refused.insert((owner, element), name.to_owned()).as_deref() != Some(name) {
+                shown.events.push(MediaEvent::Failed);
+            }
+            return shown;
+        };
         if !(1..=MAX_FRAME_SIDE).contains(&width)
             || !(1..=MAX_FRAME_SIDE).contains(&height)
             || width as usize * 4 * height as usize > MAX_FRAME_BYTES
@@ -290,6 +297,10 @@ impl<P> FrameStore<P> {
         if let Some((old, _)) = &picture {
             shown.tintable = self.pictures.get(old).is_some_and(|pictures| pictures.tintable);
         }
+        if is_gone && told.as_deref() != Some(&frame.key) {
+            shown.events.push(MediaEvent::Failed);
+            told = Some(frame.key.clone());
+        }
         if let Some(frames) = total
             && picture.as_ref().is_some_and(|picture| picture.0.key == frame.key)
             && told.as_deref() != Some(&frame.key)
@@ -309,6 +320,7 @@ impl<P> FrameStore<P> {
 
     pub fn close(&mut self, owner: u64) {
         self.turns.remove(&owner);
+        self.refused.retain(|&(of, _), _| of != owner);
         self.elements.retain(|&(of, _), _| of != owner);
         self.sweep();
     }
@@ -1248,6 +1260,26 @@ mod tests {
             }
             let closed: Vec<_> = log.iter().filter(|line| line.starts_with("close a")).collect();
             assert_eq!(closed, ["close a at 11.2"], "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_opened_is_told_once_and_the_old_picture_goes() {
+        let mut store: FrameStore = FrameStore::default();
+        let mut log = Vec::new();
+        for tick in 0..5 {
+            step(&mut store, f64::from(tick) / 30., "frames:a:loop", &[], &[], &mut log);
+        }
+        let mut told = Vec::new();
+        for tick in 5..12 {
+            let shown = step(&mut store, f64::from(tick) / 30., "frames:no:loop", &[], &["no"], &mut log);
+            assert_eq!(shown.0.as_deref(), (tick == 5).then_some("a"), "{tick}");
+            told.extend(shown.2);
+        }
+        assert_eq!(told, [MediaEvent::Failed]);
+        for name in ["frames:account:12:loop", "frames:late:loop"] {
+            let told: Vec<_> = (20..30).flat_map(|tick| step(&mut store, f64::from(tick) / 30., name, &["late"], &[], &mut log).2).collect();
+            assert_eq!(told.len(), usize::from(name.contains("account")), "{name}: {told:?}");
         }
     }
 }
