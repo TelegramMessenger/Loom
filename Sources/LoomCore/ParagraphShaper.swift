@@ -27,7 +27,7 @@ struct LoomParagraphShaper {
         let cut = options.cutouts.topLeading ?? options.cutouts.topTrailing
         let config = LoomBlockOptions(length: paragraph.label.length, limit: options.lineLimit ?? 0, width: width,
                                       lineHeight: height, spacing: spacing, lift: lift, offset: options.baselineOffset,
-                                      flush: options.penFlush, cutWidth: cut?.width ?? 0, cutHeight: cut?.height ?? 0,
+                                      flush: options.penFlush, cutWidth: Double(cut?.width ?? 0), cutHeight: Double(cut?.height ?? 0),
                                       leadingCut: options.cutouts.topLeading != nil, hasCut: cut != nil, quote: false,
                                       clips: false, textView: options.rules == .textView)
         layout = BlockLayout(paragraph.blocks.items, options: config)

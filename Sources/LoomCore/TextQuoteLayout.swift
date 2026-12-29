@@ -92,7 +92,7 @@ public struct TextQuoteLayout<Line: LoomFlowLine> {
             return LoomLayoutBlock(start: entry.range.location, length: entry.range.length, id: index,
                                    padding: Double(entry.quote.space), trailing: TextQuoteMetrics.gap,
                                    header: hasHeader ? TextQuoteMetrics.headerSpace : 0,
-                                   headerWidth: measured ? headerWidths[index] ?? 0 : 0, measured: measured)
+                                   headerWidth: measured ? Double(headerWidths[index] ?? 0) : 0, measured: measured)
         }
         let options = LoomBlockOptions(length: length, limit: limit, width: width, lineHeight: lineHeight,
                                        spacing: spacing, lift: lift, offset: 0, flush: 0, cutWidth: 0, cutHeight: 0,
