@@ -78,6 +78,7 @@ pub(super) struct HostLetters<'a> {
     pub block: resources::ShapedText,
     pub spans: Vec<resources::Span<'a>>,
     pub lines: Vec<usize>,
+    pub starts: Vec<usize>,
 }
 
 pub(super) fn host_letters<'a>(
@@ -85,7 +86,6 @@ pub(super) fn host_letters<'a>(
     request: &TextRequest<'_>,
     output: &mut TextOutput<'_>,
 ) -> Result<Option<HostLetters<'a>>, Error> {
-    const UNDERLINE_OR_STRIKE: u32 = 6;
     let mut pieces = Vec::with_capacity(layout.steps.len());
     for step in &layout.steps {
         let HostTextStep::Letters(piece) = step else {
@@ -102,17 +102,20 @@ pub(super) fn host_letters<'a>(
         return Ok(None);
     }
     let (origin, color) = (place_host_text(layout, request, output), packed(request.color, 1.));
-    let (mut source, mut spans, mut rows, mut lines) = (String::new(), Vec::new(), Vec::new(), Vec::new());
+    let is_right_to_left = |piece: &HostTextPiece| loom_render::drawing::contains_right_to_left(&piece.text);
+    let (mut text, mut source) = (String::new(), String::new());
+    let (mut spans, mut rows, mut lines, mut starts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (index, piece) in pieces.iter().enumerate() {
+        let last = index.checked_sub(1).map(|last| pieces[last]);
+        if last.is_some_and(|last| is_right_to_left(last) || is_right_to_left(piece)) {
+            text.push(' ');
+        }
         let is_last = index + 1 == pieces.len();
-        let has_loose_space = !is_last
-            && piece.text.len() > 1
-            && piece.flags & UNDERLINE_OR_STRIKE == 0
-            && !loom_render::drawing::contains_right_to_left(&piece.text);
-        let shown = piece.text.strip_suffix(' ').filter(|_| has_loose_space).unwrap_or(&piece.text);
         let start = u32::try_from(source.len()).map_err(|_| Error::Limit)?;
-        let count = u32::try_from(shown.len()).map_err(|_| Error::Limit)?;
-        source.push_str(shown);
+        let count = u32::try_from(piece.text.len()).map_err(|_| Error::Limit)?;
+        starts.push(text.len());
+        text.push_str(&piece.text);
+        source.push_str(&piece.text);
         if !is_last {
             source.push('\n');
         }
@@ -124,7 +127,7 @@ pub(super) fn host_letters<'a>(
             kern: piece.kern as f32,
             attachment: None,
         });
-        let line = lines.last().map_or(0, |line| line + usize::from(pieces[index - 1].baseline != piece.baseline));
+        let line = lines.last().map_or(0, |line| line + usize::from(last.is_some_and(|last| last.baseline != piece.baseline)));
         lines.push(line);
     }
     let block = resources::ShapedText::prepare(&source, spans[0].face, &spans, &rows)?;
@@ -139,7 +142,10 @@ pub(super) fn host_letters<'a>(
             tint: None,
         })?;
     }
-    Ok(Some(HostLetters { text: source.replace('\n', " "), block, spans, lines }))
+    for ((span, row), &start) in spans.iter_mut().zip(&rows).zip(&starts) {
+        span.bytes = TableRange { start: start as u32, count: row.bytes.count };
+    }
+    Ok(Some(HostLetters { text, block, spans, lines, starts }))
 }
 
 pub(super) fn shape_host_text(

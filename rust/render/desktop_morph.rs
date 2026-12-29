@@ -83,6 +83,7 @@ struct Run {
 pub(super) struct Host {
     pub view: Frame,
     pub lines: Vec<usize>,
+    pub starts: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -109,10 +110,6 @@ pub(super) fn font(face: Face<'_>, gap: f32, kern: f32) -> u64 {
     let numbers = [face.size, face.weight, gap, kern].map(f32::to_bits);
     (face.family, face.flags, numbers).hash(&mut hasher);
     hasher.finish()
-}
-
-fn table(bytes: &Range<usize>) -> TableRange {
-    TableRange { start: bytes.start as u32, count: bytes.len() as u32 }
 }
 
 impl Run {
@@ -194,7 +191,19 @@ impl Run {
     }
 
     fn row(&self, line: usize) -> Range<usize> {
-        text::line_bytes(self.block.handle(), line as u32)
+        let bytes = text::line_bytes(self.block.handle(), line as u32);
+        self.host.as_ref().map_or(bytes.clone(), |host| host.starts[line]..host.starts[line] + bytes.len())
+    }
+
+    fn shaped(&self, bytes: &Range<usize>) -> TableRange {
+        let place = |byte: usize| {
+            self.host.as_ref().map_or(byte, |host| {
+                let row = host.starts.partition_point(|&start| start <= byte) - 1;
+                byte - host.starts[row] + text::line_bytes(self.block.handle(), row as u32).start
+            })
+        };
+        let start = place(bytes.start);
+        TableRange { start: start as u32, count: (place(bytes.end - 1) + 1 - start) as u32 }
     }
 
     fn rows(&self) -> Vec<Range<usize>> {
@@ -222,7 +231,8 @@ impl Run {
 
     fn start_of(&self, bytes: &Range<usize>, line: usize) -> Option<([f64; 2], f64)> {
         let (id, row) = (self.block.handle(), line as u32);
-        let [from, to] = [bytes.start as u32, bytes.end as u32];
+        let TableRange { start: from, count } = self.shaped(bytes);
+        let to = from + count;
         let [x, y] = self.start(line);
         if !text::loom_text_right_to_left(id, row) {
             return Some(([x + f64::from(text::loom_text_x(id, row, from)), y], 0.));
@@ -252,11 +262,12 @@ impl Run {
             while look + 1 < self.looks.len() && self.looks[look].end <= bytes.start {
                 look += 1;
             }
-            let piece = self.block.piece(table(&bytes), false)?;
+            let shaped = self.shaped(&bytes);
+            let piece = self.block.piece(shaped, false)?;
             if bytes.end > self.row(line).end || piece.first_line().is_none() {
                 continue;
             }
-            let extent = text::loom_text_extent(id, line as u32, bytes.start as u32, bytes.end as u32);
+            let extent = text::loom_text_extent(id, line as u32, shaped.start, shaped.start + shaped.count);
             let [x, baseline] = self.start(line);
             side.letters.push(Letter {
                 bytes,
@@ -274,7 +285,7 @@ impl Run {
     }
 
     fn pieces(&self, letters: &[Letter]) -> Result<Vec<TextPiece>, Error> {
-        letters.iter().map(|letter| self.block.piece(table(&letter.bytes), false)).collect()
+        letters.iter().map(|letter| self.block.piece(self.shaped(&letter.bytes), false)).collect()
     }
 
     fn is_laid_like(&self, other: &Self) -> bool {

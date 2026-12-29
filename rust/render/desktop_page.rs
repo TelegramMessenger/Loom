@@ -627,7 +627,7 @@ impl NativePage {
                                 {
                                     request.text = letters.text;
                                     let laid = cache_key.and_then(|key| Some((&key.fast, text_cache.laid(key.fast.identity.0)?)));
-                                    let host = desktop_morph::Host { view: output.view(), lines: letters.lines };
+                                    let host = desktop_morph::Host { view: output.view(), lines: letters.lines, starts: letters.starts };
                                     let lasts = labels.prepare(
                                         &request,
                                         layer.frame,

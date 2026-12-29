@@ -3719,6 +3719,28 @@ fn a_changed_text_that_the_app_has_laid_out_moves_its_letters() {
     let [.., still] = show(long("word"), long("other"), false, false);
     assert!(before != first && first != second && second != after);
     assert!(after == still);
+
+    let words = |second: &str, x: f64| vec![piece("at", 400., 0., 14., white), piece(second, 400., x, 14., white)];
+    let spaced = vec![piece("at ", 400., 0., 14., white), piece("nine", 400., 50., 14., white)];
+    let [_, before, start, first, _, after] = show(words("nine", 14.), spaced, true, false);
+    assert!(last(&after) > last(&before) + 20);
+    assert_eq!(last(&start), last(&before));
+    assert!(last(&before) < last(&first) && last(&first) < last(&after));
+
+    let restyled = vec![piece("at", 400., 0., 14., white), piece("ni", 600., 14., 14., red), piece("ne", 400., 26., 14., white)];
+    let [_, before, start, .., after] = show(words("nine", 14.), restyled, true, false);
+    assert!(before != start && start == after);
+
+    let message = |word: &str, second: f64| {
+        let half = "word ".repeat(2);
+        let mut steps: Vec<_> = (0..40)
+            .flat_map(|line| [(0., 400.), (second, 600.)].map(|(x, weight)| piece(&half, weight, x, 14. + 12. * f64::from(line), white)))
+            .collect();
+        steps.push(piece(word, 400., 0., 494., white));
+        steps
+    };
+    let [_, before, start, first, _, after] = show(message("one", 68.), message("sixth", 74.), true, false);
+    assert!(start == before && before != first && first != after);
 }
 
 #[test]
