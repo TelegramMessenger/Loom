@@ -198,8 +198,9 @@ final class MetalTabBarTests: LoomUITestCase {
         XCTAssertNil(try tint(""))
     }
 
-    private func elasticTabs(icons: Bool = false, selects: Bool = false, reorder: Bool = false) throws -> LoomView {
-        let icon = ##"ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))"##
+    private func elasticTabs(icons: Bool = false, selects: Bool = false, reorder: Bool = false, fill: String = "#808080", flips: Bool = false) throws -> LoomView {
+        let shape = flips ? ##"Rect().fill("#000000").frame(width: 10, height: 20).margin(leading: i == 2 && flip ? 10 : 0)"## : "Rect().fill(\"\(fill)\").frame(width: 20, height: 20)"
+        let icon = "ZStack(alignment: .topLeading) { \(shape) }.frame(width: 20, height: 20).margin(leading: 39, top: 10).background(\"#00000000\").id(\"tabs.icon.\" + str(i))"
         let view = try view("""
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
@@ -214,6 +215,7 @@ final class MetalTabBarTests: LoomUITestCase {
         meta tabGroupState = "group"
         meta tabGroupElasticSelection = true
         \(icons ? "meta tabGroupInk = \"text\"\nmeta tabGroupSelectedInk = \"accent\"" : "")
+        state flip = false
         state group = ["selected": 0, "reorder": \(reorder), "hidden": false]
         \(selects ? "on tabSelect(index, dragged) { group = [\"selected\": index, \"reorder\": false, \"hidden\": false] }" : "")
         """, height: 200)
@@ -244,7 +246,104 @@ final class MetalTabBarTests: LoomUITestCase {
         XCTAssertEqual(tabs.marker, held)
         view.mouseDragged(with: try mouse(view, .leftMouseDragged, 61))
         XCTAssertNotEqual(tabs.marker, held)
+        let row = try barRow(view)
+        XCTAssertEqual(row[106], [128, 128, 128, 255])
+        XCTAssertEqual(row[498], [128, 128, 128, 255])
         view.cancelPressForReorder()
+    }
+
+    func testTheLiftedLensDrawsTheTabsInsideItAboveThem() throws {
+        for glass in [false, true] {
+            let tabs = """
+            ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    for i in range(4) key i {
+                        ZStack(alignment: .topLeading) {
+                            Rect().fill("#ff0000").frame(width: 20, height: 20).offset(x: 39, y: 10)
+                        }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                            .accessibility(str(i), role: "radioButton", value: i == 0)
+                    }
+                }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
+            }.id("tabs").frame(width: 400, height: 48)\(glass ? ".glass(radius: 24)" : ".background(\"#00000000\")").margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
+            """
+            let view = try view(tabs, state: "meta tabGroup = \"tabs\"\nmeta tabGroupState = \"group\"\nstate group = [\"selected\": 0, \"reorder\": false, \"hidden\": false]", height: 200)
+            show(view)
+            view.updateNow()
+            spin()
+            let shown = mounted(view)
+            func pixel(_ x: CGFloat, _ y: CGFloat) throws -> [Int] {
+                let picture = try bytes(XCTUnwrap(view.snapshotImage(scale: 2))), i = (Int(y * 2) * picture.width + Int(x * 2)) * 4
+                return picture.data[i..<i + 4].map(Int.init)
+            }
+            let above = try pixel(53, 98), below = try pixel(53, 150), beside = try pixel(120, 98)
+            view.mouseDown(with: try mouse(view, .leftMouseDown, 53))
+            for _ in 0..<4 { spin() }
+            XCTAssertTrue(shown.isHeld)
+            XCTAssertGreaterThan(above[0] - (try pixel(53, 98))[0], 10)
+            XCTAssertGreaterThan(below[0] - (try pixel(53, 150))[0], 10)
+            XCTAssertEqual(try pixel(120, 98), beside)
+            XCTAssertEqual(try pixel(53, 124), [255, 0, 0, 255])
+            XCTAssertEqual(try pixel(15, 124)[3], 255)
+            let layers = shown.layers
+            let marker = try XCTUnwrap(layers.firstIndex { $0.cornerRadius > 0 && $0.backgroundColor != nil && shown.frame($0).minX == 4 })
+            let icon = try XCTUnwrap(layers.firstIndex { $0.backgroundColor != nil && shown.frame($0) == CGRect(x: 43, y: 114, width: 20, height: 20) })
+            XCTAssertLessThan(marker, icon)
+            XCTAssertTrue(layers.allSatisfy { $0.zPosition <= 0 })
+            if glass { XCTAssertLessThan(try XCTUnwrap(layers.firstIndex { $0 is LoomMetalGlassLayer }), marker) }
+            view.mouseUp(with: try mouse(view, .leftMouseUp, 53))
+            for _ in 0..<6 { spin() }
+            XCTAssertEqual(try pixel(53, 98), above)
+            XCTAssertEqual(try pixel(53, 150), below)
+            view.removeFromSuperview()
+        }
+    }
+
+    func testTheIconUnderTheLensUsesTheColorsOfTheScreen() throws {
+        LoomMetalGlass.stills = false
+        let before = LoomMetalGlass.workingSpace
+        defer { LoomMetalGlass.workingSpace = before }
+        let wide = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)), plain: [CGFloat] = [1, 0, 0]
+        let color = try XCTUnwrap(CGColor(colorSpace: LoomRasterSpace.sRGB, components: plain + [1])?.converted(to: wide, intent: .relativeColorimetric, options: nil)?.components)
+        XCTAssertGreaterThan(abs(color[0] - plain[0]), 0.05)
+        for space in [LoomRasterSpace.sRGB, wide] {
+            LoomMetalGlass.workingSpace = space
+            let view = try elasticTabs(icons: true, fill: "#ff0000"), shown = mounted(view)
+            view.mouseDown(with: try mouse(view, .leftMouseDown, 53))
+            for _ in 0..<6 { spin() }
+            XCTAssertTrue(shown.isHeld)
+            let icon = try XCTUnwrap(shown.layers.first { $0.backgroundColor != nil && shown.frame($0).size == CGSize(width: 20, height: 20) && shown.frame($0).contains(CGPoint(x: 53, y: 124)) })
+            let drawn = try XCTUnwrap(icon.backgroundColor?.converted(to: wide, intent: .relativeColorimetric, options: nil)?.components)
+            for i in 0..<3 { XCTAssertEqual(drawn[i], color[i], accuracy: 0.03) }
+            XCTAssertEqual(try barRow(view)[106], [255, 0, 0, 255])
+            view.cancelPressForReorder()
+            view.removeFromSuperview()
+        }
+    }
+
+    func testARestingBarFollowsAnIconThatChangesAndThenStopsDrawing() throws {
+        LoomMetalGlass.stills = false
+        let view = try elasticTabs(icons: true, selects: true, flips: true)
+        for _ in 0..<4 { spin() }
+        let root = try XCTUnwrap(view.layer), glass = try XCTUnwrap(mounted(view).layers.first { $0 is LoomMetalGlassLayer })
+        func dark(_ x: Int) throws -> Bool { try barRow(view)[x * 2][0] < 120 }
+        for step in 0..<6 {
+            let left = step % 2 == 1
+            view.runtime.set("flip", .bool(!left))
+            view.updateNow()
+            for _ in 0..<2 { spin() }
+            XCTAssertEqual(try dark(244), left, "step \(step)")
+            XCTAssertEqual(try dark(254), !left, "step \(step)")
+        }
+        for _ in 0..<4 { spin() }
+        let shown = glass.contents as AnyObject?, redraws = RedrawCounter(root), draws = LoomShaders.drawCount, counters = view.renderCounters
+        for _ in 0..<5 {
+            spin()
+            redraws.sample(root)
+        }
+        XCTAssertTrue(shown === glass.contents as AnyObject?)
+        XCTAssertEqual(redraws.count, 0)
+        XCTAssertEqual(LoomShaders.drawCount, draws)
+        XCTAssertEqual(view.renderCounters, counters)
     }
 
     func testAPressThatTurnsTheLensOnLiftsItLikeEveryOtherPress() throws {
@@ -377,6 +476,14 @@ final class MetalTabBarTests: LoomUITestCase {
                 }
                 XCTAssertEqual(runs, 4, step)
             }
+            func checkRest(_ step: String) throws {
+                let row = try barRow(view), shown = mounted(view)
+                let icons = shown.layers.filter { $0.backgroundColor != nil && shown.frame($0).size == CGSize(width: 20, height: 20) }
+                XCTAssertEqual(icons.count, 4, step)
+                XCTAssertTrue(icons.allSatisfy { $0.mask == nil && !$0.isHidden && $0.opacity == 1 }, step)
+                for x in [53, 151, 249, 347] { XCTAssertEqual(row[x * 2], [128, 128, 128, 255], step) }
+            }
+            try checkRest("rest")
             try checkShown("rest")
             view.mouseDown(with: try mouse(view, .leftMouseDown, 249))
             for step in 0..<12 {
@@ -399,6 +506,7 @@ final class MetalTabBarTests: LoomUITestCase {
             }
             for _ in 0..<8 { spin() }
             try checkShown("rest again")
+            try checkRest("rest again")
             view.removeFromSuperview()
         }
     }

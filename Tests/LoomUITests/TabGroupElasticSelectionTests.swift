@@ -397,6 +397,37 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         }
     }
 
+    func testCancellationNeverChangesALayerReusedByAnotherElement() throws {
+        let view = try makeView(selected: 2)
+        let shown = tabs(view)
+        send(view, .leftMouseDown, center(0), at: 1)
+        send(view, .leftMouseDragged, CGPoint(x: 200, y: -100), at: 10)
+        let lifted = shown.layers.filter { !CATransform3DIsIdentity($0.transform) }
+        let oldLayer = try XCTUnwrap(lifted.last?.sublayers?.first)
+        let held = shown.frame(oldLayer)
+        send(view, .leftMouseUp, CGPoint(x: 200, y: -100), at: 10.01); view.runtime.set("tabs", .list([.int(4), .int(5), .int(6), .int(7)]))
+        view.updateNow()
+        show(view)
+        XCTAssertFalse(shown.isHeld)
+        XCTAssertTrue(shown.layers.contains { $0 === oldLayer })
+        XCTAssertGreaterThan(abs(shown.frame(oldLayer).minX - held.minX), 40)
+        XCTAssertFalse(lifted.contains { $0 === oldLayer.superlayer })
+        let unrelated = CATransform3DMakeScale(0.7, 0.8, 1)
+        oldLayer.transform = unrelated
+        defer { oldLayer.transform = CATransform3DIdentity }
+        let position = oldLayer.position, bounds = oldLayer.bounds, opacity = oldLayer.opacity, color = oldLayer.backgroundColor, parent = oldLayer.superlayer
+        view.cancelPressForReorder()
+        show(view)
+        cancelAtOnce(view)
+        assertStretch(values(oldLayer.transform), values(unrelated))
+        XCTAssertFalse(oldLayer.isHidden)
+        XCTAssertEqual(oldLayer.position, position)
+        XCTAssertEqual(oldLayer.bounds, bounds)
+        XCTAssertEqual(oldLayer.opacity, opacity)
+        XCTAssertEqual(oldLayer.backgroundColor, color)
+        XCTAssertTrue(oldLayer.superlayer === parent)
+    }
+
     func testReduceMotionPreventsStretchAndReleaseSpringAfterEffectReuse() throws {
         let view = try makeView()
         let shown = tabs(view)

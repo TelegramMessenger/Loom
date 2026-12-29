@@ -397,6 +397,14 @@ struct MountedTabs {
         return CGRect(x: pose[0], y: pose[1], width: pose[2], height: pose[3])
     }
 
+    var layers: [CALayer] {
+        view.rustPage?.flushPendingSync()
+        func walk(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(walk) }
+        return view.layer.map(walk) ?? []
+    }
+
+    func frame(_ layer: CALayer) -> CGRect { view.layer.map { $0.convert(layer.bounds, from: layer) } ?? .null }
+
     var selected: Int? {
         guard let marker else { return nil }
         let gaps = ids.map { item($0).map { abs($0.x - marker.minX) } ?? .infinity }
