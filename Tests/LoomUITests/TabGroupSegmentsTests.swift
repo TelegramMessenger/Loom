@@ -118,28 +118,29 @@ final class TabGroupSegmentsTests: XCTestCase {
         XCTAssertEqual(children.compactMap { $0 as? LoomSegmentAccessibilityItem }.count, 0)
     }
 
-    private func click(_ view: LoomView, segment index: Int) throws -> SegmentsLayer {
+    private func click(_ view: LoomView, segment index: Int) throws {
         let element = try XCTUnwrap(view.element(id: "s"))
-        let layer = try XCTUnwrap(element.renderObject as? SegmentsLayer)
-        let slot = layer.slotFrames[index]
-        let rect = view.rect(of: element)
-        let point = view.convert(CGPoint(x: rect.minX + slot.midX, y: rect.minY + slot.midY), to: nil)
+        let page = try XCTUnwrap(view.rustPage)
+        let now = Date().timeIntervalSince1970
+        page.clock = { now }
+        page.reducesMotion = false
+        let slot = try XCTUnwrap(page.segmentCenter(element, index: index))
+        let point = view.convert(slot.point, to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 1, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
         }
-        return layer
     }
 
     func testAClickedSegmentKeepsSlidingWhenItsBoundSelectionCatchesUp() throws {
         let view = try makeView(overlapping: false)
-        let layer = try click(view, segment: 2)
-        let target = layer.selectionLayer.position
-        XCTAssertNotNil(layer.selectionLayer.animation(forKey: "position"))
+        try click(view, segment: 2)
+        let target = try XCTUnwrap(segmentSelection(view, "s").frame)
+        XCTAssertTrue(try segmentSelection(view, "s").moving)
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "selected"), .int(2))
-        XCTAssertNotNil(layer.selectionLayer.animation(forKey: "position"), "the echoed selection must not cut the slide short")
-        XCTAssertEqual(layer.selectionLayer.position, target)
+        XCTAssertTrue(try segmentSelection(view, "s").moving, "the echoed selection must not cut the slide short")
+        XCTAssertEqual(try XCTUnwrap(segmentSelection(view, "s").frame), target)
     }
 
     func testAClickedSegmentKeepsSlidingWhenTheHostEchoesTheSelection() throws {
@@ -164,17 +165,17 @@ final class TabGroupSegmentsTests: XCTestCase {
         view.onEmit = { event, args in
             if event == "selectTab", let index = args.first { picked.append(index) }
         }
-        let layer = try click(view, segment: 3)
+        try click(view, segment: 3)
         XCTAssertEqual(picked, [.int(3)])
-        let target = layer.selectionLayer.position
+        let target = try XCTUnwrap(segmentSelection(view, "s").frame)
         view.runtime.set("selected", .int(3))
         view.updateNow()
-        XCTAssertNotNil(layer.selectionLayer.animation(forKey: "position"), "the host's state echo must not cut the slide short")
-        XCTAssertEqual(layer.selectionLayer.position, target)
+        XCTAssertTrue(try segmentSelection(view, "s").moving, "the host's state echo must not cut the slide short")
+        XCTAssertEqual(try XCTUnwrap(segmentSelection(view, "s").frame), target)
 
         view.runtime.set("titles", .list(["For You", "Apps · 12", "Services · 4", "VM Add-ons · 2"].map(Value.string)))
         view.updateNow()
-        XCTAssertNotEqual(layer.selectionLayer.position, target)
-        XCTAssertNil(layer.selectionLayer.animation(forKey: "position"), "a selection that moves without a pick still jumps")
+        XCTAssertNotEqual(try XCTUnwrap(segmentSelection(view, "s").frame), target)
+        XCTAssertFalse(try segmentSelection(view, "s").moving, "a selection that moves without a pick still jumps")
     }
 }

@@ -67,15 +67,16 @@ final class MetalGlassTests: XCTestCase {
         ZStack { Segments(titles: ["One", "Two", "Three"], selected: tab, glassSize: size).id("tabs") }.frame(width: 400, height: 300)
         """)
         defer { window.close() }
-        let segments = try XCTUnwrap(layer(view, id: "tabs") as? SegmentsLayer)
         for tab in [1, 2] {
             view.runtime.set("size", .string("xl"))
             set(view, "tab", .int(tab))
-            XCTAssertNotNil(segments.native)
+            XCTAssertEqual(view.segmentFrames(id: "tabs").count, 3)
             set(view, "size", .string(""))
-            XCTAssertNil(segments.native)
-            XCTAssertFalse(segments.selectionLayer.isHidden, "\(tab)")
-            XCTAssertEqual(segments.selectionLayer.frame, LoomSegmentsGeometry.selectionFrame(at: CGFloat(tab), slots: segments.slotFrames), "\(tab)")
+            let state = try segmentSelection(view)
+            XCTAssertEqual(state.index, tab)
+            let slots = view.segmentFrames(id: "tabs")
+            XCTAssertEqual(slots.count, 3)
+            XCTAssertEqual(try XCTUnwrap(state.frame), LoomSegmentsGeometry.selectionFrame(at: CGFloat(tab), slots: slots), "\(tab)")
         }
     }
 
@@ -88,8 +89,8 @@ final class MetalGlassTests: XCTestCase {
         }.frame(width: 400, height: 300)
         """)
         defer { window.close() }
-        let native = try XCTUnwrap((layer(view, id: "seg") as? SegmentsLayer)?.native)
-        let p = CGPoint(x: 100 + native.layout.pillFrames[0].midX, y: 58)
+        let slot = try XCTUnwrap(view.segmentFrames(id: "seg").first)
+        let p = CGPoint(x: 100 + slot.midX, y: 58)
         view.mouseDown(with: try mouse(.leftMouseDown, view, window, p))
         view.mouseUp(with: try mouse(.leftMouseUp, view, window, p))
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
@@ -360,18 +361,14 @@ final class MetalLensTests: XCTestCase {
         XCTAssertNil(observed)
     }
 
-    func testSegmentsLensLiftsAMetalGlassLens() throws {
+    func testMetalGlassLensLiftsOverASegment() throws {
         guard LoomShaders.isAvailable, #available(macOS 10.14, *), LoomMetalGlassPipelines.shared != nil else { throw XCTSkip("Metal glass pipelines unavailable") }
-        let saved = (LoomMetalGlass.enabled, LoomMetalGlass.reduceTransparency, LoomSegmentsLens.enabled, LoomSelectionLens.reduceMotion)
+        let saved = (LoomMetalGlass.enabled, LoomMetalGlass.reduceTransparency)
         LoomMetalGlass.enabled = true
         LoomMetalGlass.reduceTransparency = { false }
-        LoomSegmentsLens.enabled = { true }
-        LoomSelectionLens.reduceMotion = { false }
         defer {
             LoomMetalGlass.enabled = saved.0
             LoomMetalGlass.reduceTransparency = saved.1
-            LoomSegmentsLens.enabled = saved.2
-            LoomSelectionLens.reduceMotion = saved.3
         }
         let source = """
         state tab = 0
@@ -388,11 +385,19 @@ final class MetalLensTests: XCTestCase {
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
-        let segments = try XCTUnwrap(view.element(id: "tabs")?.renderObject as? SegmentsLayer)
-        let layers = try XCTUnwrap(segments.lens.layers)
+        let host = try XCTUnwrap(view.layer)
+        let layers = try XCTUnwrap(LoomLensLayers.make(in: host))
+        defer { layers.reset(); layers.root.removeFromSuperlayer() }
         XCTAssertFalse(layers.hasSurface)
-        let slot = segments.slotFrames[1]
-        segments.lens.render(selection: slot, lifted: true, animation: .immediate)
+        let element = try XCTUnwrap(view.element(id: "tabs"))
+        let frame = view.rect(of: element)
+        let slots = view.segmentFrames(id: "tabs")
+        guard slots.count == 3 else { return XCTFail("Missing lens slots") }
+        let slot = slots[1].offsetBy(dx: frame.minX, dy: frame.minY)
+        func lift(_ progress: CGFloat) {
+            layers.update(lensFrame: slot, progress: progress, backingScale: 2, animation: .immediate, restingBlurRadius: 16, restingTint: nil, sources: [])
+        }
+        lift(1)
         let metal = try XCTUnwrap(layers.metal)
         func settle() {
             metal.draw()
@@ -406,14 +411,14 @@ final class MetalLensTests: XCTestCase {
         XCTAssertEqual(metal.output.opacity, 1)
         XCTAssertEqual(metal.progress, 1)
         XCTAssertGreaterThan(metal.output.frame.width, slot.width)
-        segments.lens.render(selection: slot, lifted: false, animation: .immediate)
+        lift(0)
         settle()
         XCTAssertEqual(metal.progress, 0)
         XCTAssertNotNil(metal.output.contents)
         XCTAssertFalse(layers.hasSurface)
         if let dir = ProcessInfo.processInfo.environment["LOOM_METAL_GLASS_DEMO"] {
             let image: CGImage? = LoomView.withSoftwareSnapshot {
-                segments.lens.render(selection: slot, lifted: true, animation: .immediate)
+                lift(1)
                 return view.snapshotImage(scale: 2)
             }
             let url = URL(fileURLWithPath: dir).appendingPathComponent("segments-lens.png")
@@ -528,9 +533,9 @@ extension MetalGlassTests {
             let window = makeWindow(view)
             defer { window.close() }
             view.updateNow()
-            let seg = try XCTUnwrap(layer(view, id: "seg") as? SegmentsLayer)
-            let native = try XCTUnwrap(seg.native)
-            seg.press(at: CGPoint(x: native.layout.pillFrames[1].midX, y: 18))
+            let element = try XCTUnwrap(view.element(id: "seg"))
+            let target = try XCTUnwrap(view.rustPage?.segmentCenter(element, index: 1))
+            view.mouseDown(with: event(view, .leftMouseDown, target.point))
             now = 100.15
             let image = try XCTUnwrap(LoomView.withSoftwareSnapshot { view.snapshotImage(scale: 2) })
             return try XCTUnwrap(image.dataProvider?.data as Data?)
@@ -545,44 +550,64 @@ extension MetalGlassTests {
 
     private static let segments = """
     state tab = 0
+    state over = false
     ZStack(alignment: .topLeading) {
         Rect().fill("#FFFFFF").frame(width: 420, height: 160)
-        Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
+        Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).onHover { over = hovering }.id("seg")
     }.frame(width: 420, height: 160)
     """
+
+    func testNativeSegmentHoverFollowsTheSelectedPill() throws {
+        try requireGPU()
+        let control = LoomGlassSegmentedControl(labels: ["One", "Two", "Three"], size: .extraLarge, selected: 0)
+        func move(_ index: Int?) -> Int {
+            control.hover(at: index.map { CGPoint(x: control.layout.pillFrames[$0].midX, y: 18) })
+            return control.model.state(at: CACurrentMediaTime() + 1).pillLayers
+        }
+        XCTAssertEqual(move(0), 2)
+        XCTAssertEqual(move(1), 1)
+        XCTAssertEqual(move(0), 2)
+        XCTAssertEqual(move(nil), 1)
+    }
 
     func testNativeSegmentsDrawTheToolbarControlAndSelectOnRelease() throws {
         try requireGPU()
         let view = try loomView(Self.segments, width: 420, height: 160, encoded: true)
         let window = makeWindow(view)
         view.updateNow()
-        let seg = try XCTUnwrap(layer(view, id: "seg") as? SegmentsLayer)
-        let native = try XCTUnwrap(seg.native)
-        XCTAssertEqual(seg.bounds.height, 36)
-        XCTAssertEqual(seg.bounds.width, native.layout.controlSize.width, accuracy: 0.5)
+        defer { window.close() }
+        let native = LoomGlassSegmentedControl(labels: ["One", "Two", "Three"], size: .extraLarge, selected: 0)
+        let frame = view.rect(of: try XCTUnwrap(view.element(id: "seg")))
+        XCTAssertEqual(frame.height, 36)
+        XCTAssertEqual(frame.width, native.layout.controlSize.width, accuracy: 0.5)
+        XCTAssertEqual(view.segmentFrames(id: "seg"), native.layout.pillFrames)
         let shot = LoomView.withSoftwareSnapshot { view.snapshotImage(scale: 2) }
         let image = try XCTUnwrap(shot)
         let px = (data: try XCTUnwrap(image.dataProvider?.data as Data?), row: image.bytesPerRow)
         let pill = native.layout.pillFrames[0]
         let x = Int((100 + pill.midX) * 2), y = Int((40 + 18) * 2)
         XCTAssertLessThan(Int(px.data[y * px.row + x * 4]), 250)
-        func move(_ p: CGPoint) throws -> Int {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(p, to: nil), modifierFlags: [], timestamp: CACurrentMediaTime(),
+        func move(_ point: CGPoint) throws -> Value? {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil), modifierFlags: [], timestamp: CACurrentMediaTime(),
                                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
             view.mouseMoved(with: event)
-            return native.model.state(at: CACurrentMediaTime() + 1).pillLayers
+            return view.runtime.value(of: "over")
         }
-        XCTAssertEqual(try move(CGPoint(x: 100 + pill.midX, y: 58)), 2)
-        XCTAssertEqual(try move(CGPoint(x: 100 + native.layout.pillFrames[1].midX, y: 58)), 1)
-        XCTAssertEqual(try move(CGPoint(x: 100 + pill.midX, y: 58)), 2)
-        XCTAssertEqual(try move(CGPoint(x: 20, y: 140)), 1)
+        XCTAssertEqual(try move(CGPoint(x: frame.minX + pill.midX, y: frame.midY)), .bool(true))
+        XCTAssertEqual(try move(CGPoint(x: frame.minX + native.layout.pillFrames[1].midX, y: frame.midY)), .bool(true))
+        XCTAssertEqual(try move(CGPoint(x: frame.minX + pill.midX, y: frame.midY)), .bool(true))
+        XCTAssertEqual(try move(CGPoint(x: 20, y: 140)), .bool(false))
         let target = native.layout.pillFrames[2]
-        seg.press(at: CGPoint(x: target.midX, y: 18))
-        let pick = try XCTUnwrap(seg.release(at: CGPoint(x: target.midX, y: 18)))
-        XCTAssertEqual(pick.index, 2)
-        XCTAssertTrue(pick.changed)
+        let point = CGPoint(x: target.midX, y: 18)
+        native.press(at: point)
+        XCTAssertEqual(native.release(at: point), 2)
         XCTAssertEqual(native.model.releasedSelection, 2)
-        window.close()
+        let at = CGPoint(x: frame.minX + point.x, y: frame.minY + point.y)
+        view.mouseDown(with: event(view, .leftMouseDown, at))
+        XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
+        view.mouseUp(with: event(view, .leftMouseUp, at))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "tab"), .int(2))
     }
 }
 
@@ -1051,9 +1076,12 @@ extension MetalGlassTests {
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
-        var found: Element?
-        view.runtime.root.forEachDescendant { if $0.style.id == "seg" { found = $0 } }
-        let control = try XCTUnwrap((found?.renderObject as? SegmentsLayer)?.native)
+        let control = LoomGlassSegmentedControl(labels: ["One", "Two"], size: .extraLarge, selected: 0)
+        let hostLayer = LoomLayer()
+        hostLayer.frame = view.rect(of: try XCTUnwrap(view.element(id: "seg")))
+        try XCTUnwrap(view.layer).addSublayer(hostLayer)
+        control.mount(on: hostLayer)
+        defer { control.unmount(); hostLayer.removeFromSuperlayer() }
         func draw(at t: Double) -> Int {
             host = t
             let before = control.draws
@@ -1329,16 +1357,16 @@ extension MetalGlassTests {
         }.frame(width: 400, height: 300)
         """)
         defer { window.close() }
-        let native = try XCTUnwrap((layer(view, id: "seg") as? SegmentsLayer)?.native)
-        let p = CGPoint(x: 100 + native.layout.pillFrames[2].midX, y: 58)
+        let slot = try XCTUnwrap(view.segmentFrames(id: "seg").last)
+        let p = CGPoint(x: 100 + slot.midX, y: 58)
         view.mouseDown(with: try mouse(.leftMouseDown, view, window, p))
-        XCTAssertTrue(native.model.pressing)
+        XCTAssertTrue(try segmentInteraction(view, "seg").tracking)
         set(view, "locked", .bool(true))
-        XCTAssertFalse(native.model.pressing)
+        XCTAssertFalse(try segmentInteraction(view, "seg").tracking)
         view.mouseUp(with: try mouse(.leftMouseUp, view, window, p))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
-        XCTAssertEqual(native.model.selected, 0)
+        XCTAssertEqual(try segmentSelection(view, "seg").index, 0)
     }
 
     func testThemeSwitchesReachTheGlassAndTheNativeSegments() throws {
@@ -1351,18 +1379,27 @@ extension MetalGlassTests {
         }.frame(width: 400, height: 300)
         """)
         defer { window.close() }
-        func dark() throws -> [Bool] {
-            [try XCTUnwrap(layer(view, id: "glass")?.surface?.metalGlass).look.dark, try XCTUnwrap((layer(view, id: "seg") as? SegmentsLayer)?.native).dark]
+        func picture() throws -> Data {
+            let frame = view.rect(of: try XCTUnwrap(view.element(id: "seg")))
+            let image = try XCTUnwrap(LoomView.withSoftwareSnapshot { view.snapshotImage(scale: 1) })
+            let cropped = try XCTUnwrap(image.cropping(to: frame.integral))
+            return try XCTUnwrap(cropped.dataProvider?.data as Data?)
         }
-        XCTAssertEqual(try dark(), [false, false])
+        func dark() throws -> Bool { try XCTUnwrap(layer(view, id: "glass")?.surface?.metalGlass).look.dark }
+        let light = try picture()
+        XCTAssertFalse(try dark())
         view.theme = .dark
         view.updateNow()
-        XCTAssertEqual(try dark(), [true, true])
+        let night = try picture()
+        XCTAssertTrue(try dark())
+        XCTAssertNotEqual(light, night)
         view.replaceTheme(.light)
         view.updateNow()
-        XCTAssertEqual(try dark(), [false, false])
+        XCTAssertFalse(try dark())
+        XCTAssertEqual(try picture(), light)
         view.update(context: LoomUIContext(theme: .dark, localize: { $0 }))
         view.updateNow()
-        XCTAssertEqual(try dark(), [true, true])
+        XCTAssertTrue(try dark())
+        XCTAssertEqual(try picture(), night)
     }
 }
