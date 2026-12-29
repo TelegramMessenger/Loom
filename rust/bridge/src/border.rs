@@ -4167,6 +4167,21 @@ fn bitmap_number(value: Option<isize>) -> LoomBitmapNumber {
     })
 }
 
+fn bitmap_line(scale: f64, plan: Option<loom_render::bitmap_plan::LinePlan>) -> LoomBitmapLine {
+    plan.map_or(
+        LoomBitmapLine {
+            scale,
+            width: u64::MAX,
+            height: u64::MAX,
+        },
+        |plan| LoomBitmapLine {
+            scale: plan.scale,
+            width: plan.width,
+            height: plan.height,
+        },
+    )
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_bitmap_owned_limit() -> isize {
     guard(0, || loom_render::bitmap_plan::OWNED_LIMIT)
@@ -4230,17 +4245,8 @@ extern "C" fn loom_bitmap_offset(
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_bitmap_line(width: f64, height: f64, scale: f64) -> LoomBitmapLine {
-    let refused = || LoomBitmapLine {
-        scale,
-        width: u64::MAX,
-        height: u64::MAX,
-    };
-    guard(refused(), || {
-        loom_render::bitmap_plan::line(width, height, scale).map_or_else(refused, |plan| LoomBitmapLine {
-            scale: plan.scale,
-            width: plan.width,
-            height: plan.height,
-        })
+    guard(bitmap_line(scale, None), || {
+        bitmap_line(scale, loom_render::bitmap_plan::line(width, height, scale))
     })
 }
 
