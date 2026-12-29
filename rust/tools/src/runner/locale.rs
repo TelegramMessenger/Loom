@@ -6,7 +6,7 @@ mod names;
 mod numbers;
 mod zones;
 
-use dates::{Language, Moment};
+use dates::{Language, Moment, RelativeLanguage};
 use loom_compiler::Builtin;
 use loom_runtime::{
     environment::{Answer, FactHost, FormatBatch, Query, cube_root_inputs},
@@ -14,7 +14,7 @@ use loom_runtime::{
     session::Input,
     values::{Error, Result, Values},
 };
-use numbers::{Decimal, FullDuration, NumberSeparators};
+use numbers::{Decimal, FileSize, FullDuration, NumberSeparators};
 use std::{
     env,
     sync::{Arc, OnceLock},
@@ -113,6 +113,7 @@ pub(super) struct Formats {
     system_numbers: Option<NumberSeparators>,
     language: Option<Language>,
     full_duration: Option<FullDuration>,
+    file_size: Option<FileSize>,
     clock: Option<Language>,
     zone: Result<Zone>,
     local: Result<Zone>,
@@ -127,13 +128,14 @@ impl Formats {
     pub(super) fn system() -> &'static Arc<Self> {
         static SYSTEM: OnceLock<Arc<Formats>> = OnceLock::new();
         SYSTEM.get_or_init(|| {
-            let (english, document_numbers, language, full_duration) =
+            let (english, document_numbers, language, full_duration, file_size) =
                 chosen_locale("LOOM_LOCALE", "LC_TIME", |name| {
                     (
                         English::named(name),
                         NumberSeparators::named(name),
                         Language::named(name),
                         FullDuration::named(name),
+                        FileSize::named(name),
                     )
                 });
             Arc::new(Self {
@@ -142,6 +144,7 @@ impl Formats {
                 system_numbers: chosen_locale("LOOM_LOCALE", "LC_NUMERIC", NumberSeparators::named),
                 language,
                 full_duration,
+                file_size,
                 clock: chosen_locale("LOOM_CLOCK_LOCALE", "LC_TIME", Language::named),
                 zone: Zone::chosen(&["LOOM_TIMEZONE", "TZFILE", "TZ"]),
                 local: Zone::chosen(&["TZFILE", "TZ"]),
@@ -233,12 +236,12 @@ impl Formats {
                 return batch.push(&[name.map_or(Input::Null, Input::Text), Input::Null]);
             }
             FILE_SIZE => {
-                english(usize::MAX)?;
                 let (count, exponent) = numbers::scaled(double(0)?);
+                let locale = self.file_size.map_or_else(refused, Ok)?;
                 return batch.push(&[
                     Input::Double(count),
                     Input::Int(exponent as i64),
-                    Input::Text(&numbers::file_size(count, exponent)),
+                    Input::Text(&numbers::file_size(count, exponent, locale)),
                 ]);
             }
             DURATION => {
@@ -297,11 +300,14 @@ impl Formats {
                 Some(language(1)?.template(template)?)
             }
             RELATIVE => {
-                english(usize::MAX)?;
+                let language = RelativeLanguage::named(self.language.map_or_else(refused, Ok)?)
+                    .map_or_else(refused, Ok)?;
                 Some(dates::relative(
                     double(0)?,
                     double(1)?,
                     &self.zone.clone()?,
+                    language,
+                    self.document_numbers.map_or_else(refused, Ok)?,
                 )?)
             }
             PARTS => match zone(1)? {
@@ -355,7 +361,7 @@ impl FactHost for Formats {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decimal, FullDuration, Language, NumberSeparators};
+    use super::{Decimal, FileSize, FullDuration, Language, NumberSeparators};
 
     #[test]
     fn russian_integer_grouping_uses_a_nonbreaking_space() {
@@ -519,5 +525,19 @@ mod tests {
         }
         let russian = FullDuration::named("ru_RU").unwrap();
         assert_eq!(super::numbers::short_duration(3_690.0, russian), "1 ч 2 мин");
+    }
+
+    #[test]
+    fn file_sizes_match_foundation_units_and_plural_forms() {
+        for (locale, count, exponent, expected) in [
+            ("ru_RU", 1.5, 1, "1,5 кБ"),
+            ("ru_RU", 2.0, 0, "2 байта"),
+            ("de_DE", 2.5, 2, "2,5 MB"),
+            ("fr_FR", 1.5, 2, "1,5 Mo"),
+            ("ja_JP", 1.5, 1, "1.5 KB"),
+        ] {
+            let locale = FileSize::named(locale).unwrap();
+            assert_eq!(super::numbers::file_size(count, exponent, locale), expected);
+        }
     }
 }
