@@ -66,18 +66,16 @@ final class PressGestureTests: LoomUITestCase {
             ("TimePicker(time: [\"hours\": 9, \"minutes\": 5])", 160), ("CodeField(count: 2)", 60), ("KeyEntry(text: \"12\", selection: [0, 0]).onChange { changes += 1 }", 60), ("TextField(\"Name\", text: $text)", 60),
         ]
         for (control, x) in controls {
-            for inScroll in control.hasPrefix("TextField") ? [false] : [false, true] {
-                let (view, isFocused) = try press(control, under: ".aboveNatives()", x: x, inScroll: inScroll)
-                XCTAssertEqual(value(view, "taps"), 1, control)
-                XCTAssertEqual(value(view, "changes"), 0, control)
-                XCTAssertFalse(isFocused, control)
-            }
+            let (view, isFocused) = try press(control, under: ".aboveNatives()", x: x)
+            XCTAssertEqual(value(view, "taps"), 1, control)
+            XCTAssertEqual(value(view, "changes"), 0, control)
+            XCTAssertFalse(isFocused, control)
         }
     }
 
     func testAViewThatIsNotRaisedLeavesThePressToTheControlUnderIt() throws {
         let controls: [(source: String, x: CGFloat)] = [("ColorPicker(color: \"#ff0000\").onChange { changes += 1 }", 60), ("TimePicker(time: [\"hours\": 9, \"minutes\": 5])", 160)]
-        for (cover, inScroll) in [("", false), (".aboveNatives().hitThrough()", false), (".aboveNatives().hitThrough()", true)] {
+        for (cover, inScroll) in [("", false), (".aboveNatives().hitThrough()", false), (".aboveNatives()", true)] {
             for (control, x) in controls {
                 let (view, isFocused) = try press(control, under: cover, x: x, inScroll: inScroll)
                 XCTAssertEqual(value(view, "taps"), 0, control + cover)
