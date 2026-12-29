@@ -155,6 +155,9 @@ Physics(gravity: [0, 900]) {
     assert!((1..=4).contains(&(next - steps)));
 }
 
+#[path = "scene_2d/stage.rs"]
+mod stage;
+
 fn surface(width: f64, height: f64) -> Surface {
     Surface {
         viewport: Size { width, height },
@@ -749,6 +752,9 @@ Physics(gravity: [0, 900]{world}) {{
     assert_eq!(place(", world: [1000, 200]"), [914.1, 190., 90., 190.]);
     assert_eq!(place(", world: [1000, 200], camera: .follow(\"box\")"), [914.1, 190., 90., 190.]);
 }
+
+#[path = "scene_2d/bodies.rs"]
+mod bodies;
 
 #[test]
 fn a_replacement_at_the_body_limit_gets_the_vacated_slot_on_the_next_draw() {
