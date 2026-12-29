@@ -1300,6 +1300,7 @@ pub struct PinRange {
     pub end: usize,
 }
 
+#[cfg(test)]
 #[repr(C)]
 #[derive(Default)]
 pub struct Pin {
@@ -1307,6 +1308,7 @@ pub struct Pin {
     populated: bool,
 }
 
+#[cfg(test)]
 pub fn pin(
     held: bool,
     bottom: bool,
@@ -1334,6 +1336,7 @@ pub fn pin(
     }
 }
 
+#[cfg(test)]
 pub fn pin_target(
     value: f64,
     before: f64,
@@ -1485,8 +1488,10 @@ pub fn stretches(edges: ScrollEdges, scroll: bool, offset: f64, delta: f64) -> b
         && stretch::reaches(edges.into(), offset - delta)
 }
 
+#[cfg(test)]
 use loom_runtime::layout::page::PageLayout;
 
+#[cfg(test)]
 pub fn pin_survivor(positions: &[f64], grid: bool) -> isize {
     let mut valid = positions
         .iter()
@@ -1500,6 +1505,7 @@ pub fn pin_survivor(positions: &[f64], grid: bool) -> isize {
     };
     choice.map_or(-1, |(index, _)| index as isize)
 }
+#[cfg(test)]
 pub fn pin_window(
     offset: f64,
     top: f64,
