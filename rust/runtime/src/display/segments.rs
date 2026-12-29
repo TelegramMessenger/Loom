@@ -413,7 +413,19 @@ pub(super) struct Strip {
 
 impl Strip {
     pub fn place(&mut self, titles: &SegmentTitles, frame: Frame, rtl: bool, widths: &[f64]) {
-        self.state.layout.set(titles.style(frame, rtl), widths);
+        let style = titles.style(frame, rtl);
+        if self.state.layout.style == style && self.widths == widths {
+            return;
+        }
+        let offset = self.state.scroll_offset;
+        let target = self.track.as_ref().filter(|track| track.runs()).map(|track| *track.target());
+        let before = target.and_then(|position| self.state.layout.pill(offset, position));
+        self.state.layout.set(style, widths);
+        if let Some(position) = target
+            && self.state.layout.pill(offset, position) != before
+        {
+            self.track = Some(Track::new(position));
+        }
         self.widths.clear();
         self.widths.extend_from_slice(widths);
     }
