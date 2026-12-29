@@ -234,19 +234,6 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, held)
     }
 
-    func testADisabledViewLeavesTheSwipeToItsContainer() throws {
-        let window = window()
-        let view = try makeView(Self.fixture("interaction-a-disabled-view-leaves-the-swipe-to-its-container"), window: window)
-        let row = try XCTUnwrap(view.element(id: "row"))
-        let frame = view.renderedFrame(row)
-        for (phase, dx) in [(Int64(1), Int32(0)), (2, -80), (4, 0)] {
-            view.scrollWheel(with: wheel(dx: dx, phase: phase), at: CGPoint(x: frame.midX, y: frame.midY))
-        }
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "inner"), .int(0))
-        XCTAssertEqual(view.runtime.value(of: "outer"), .int(1))
-    }
-
     func testDisabledSliderFinishesAnActiveScrubWithoutSeeking() throws {
         let window = window()
         let view = try makeView(Self.fixture("interaction-disabled-slider-finishes-an-active-scrub-without-seeking"), window: window)

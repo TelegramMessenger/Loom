@@ -306,6 +306,10 @@ pub enum Event<'a> {
         property: u16,
     },
     LeaveHovered,
+    LeaveDragged {
+        arguments: &'a [Input<'a>],
+        ended: bool,
+    },
     LeaveFocused,
 }
 
@@ -342,6 +346,7 @@ struct FrameState {
     search_row: bool,
     search_state: Option<u64>,
     hovered: appearance::Hovered,
+    dragged: appearance::Hovered,
     focused: Option<appearance::View>,
     views: Vec<appearance::View>,
     local_plan: Option<locals::Plan>,
@@ -555,6 +560,8 @@ pub struct Session<'a> {
     places: HashMap<InstanceId, usize>,
     protected: HashSet<InstanceId>,
     revision: u64,
+    tree_revision: u64,
+    tree_before: u64,
     projected_revision: std::cell::Cell<Option<u64>>,
     projected_dirty: Vec<u32>,
     projected_keys: std::cell::Cell<Option<(u64, Identities)>>,
@@ -1768,6 +1775,8 @@ impl<'a> Session<'a> {
             places: HashMap::new(),
             protected: HashSet::new(),
             revision: 1,
+            tree_revision: 1,
+            tree_before: 1,
             projected_revision: Default::default(),
             projected_dirty: Vec::new(),
             projected_keys: Default::default(),
@@ -2056,11 +2065,30 @@ impl<'a> Session<'a> {
         true
     }
 
+    pub fn elements_unchanged_since(&self, since: u64) -> bool {
+        (self.tree_revision..=self.revision).contains(&since)
+    }
+
+    pub fn elements_follow(&self, since: u64) -> bool {
+        since < self.revision && since >= if self.tree_revision == self.revision { self.tree_before } else { self.revision - 1 }
+    }
+
+    fn accept_quiet_revision(&mut self, revision: u64) {
+        let tree = (self.tree_revision, self.tree_before);
+        self.accept_revision(revision);
+        (self.tree_revision, self.tree_before) = tree;
+    }
+
+    fn kept_elements(&self) -> bool {
+        self.frame.paint_only && self.frame.changed.as_ref().is_some_and(Vec::is_empty)
+    }
+
     fn accept_revision(&mut self, revision: u64) {
         if !self.protected.is_empty() {
             let instances = &self.frame.instances;
             self.protected.retain(|id| instances.iter().any(|item| item.identity == *id));
         }
+        self.tree_before = std::mem::replace(&mut self.tree_revision, revision);
         let previous = std::mem::replace(&mut self.revision, revision);
         let Some(start) = self.projected_revision.get() else { return };
         if previous == start {
@@ -2086,7 +2114,7 @@ impl<'a> Session<'a> {
 
     pub fn previous_elements(&self, since: Option<u64>) -> Option<Vec<InstanceId>> {
         let (start, keys) = self.projected_keys.take()?;
-        if since != Some(start) || self.revision <= start.saturating_add(1) {
+        if since != Some(start) || self.revision <= start || self.elements_follow(start) {
             self.identities.set(keys.recycle());
             return None;
         }
@@ -2218,7 +2246,11 @@ impl<'a> Session<'a> {
                 self.frame.evaluations = self.frame.evaluations.wrapping_add(next.evaluations);
                 self.frame.apply(update, &self.document.constants);
                 self.slot_revisions[index] = revision;
-                self.accept_revision(revision);
+                if self.frame.animation_ms == 0 && self.kept_elements() {
+                    self.accept_quiet_revision(revision);
+                } else {
+                    self.accept_revision(revision);
+                }
                 Ok(true)
             }
             other => {
@@ -2576,6 +2608,7 @@ impl<'a> Session<'a> {
                 next.arena.forget_moves();
             }
             let previous = if self.projecting { self.frame.effects.len() } else { 0 };
+            let properties_only = reuse && matches!(update, Some(Some(_))) && self.frame.animation_ms == 0 && next.animation_ms == 0;
             if let Some(update) = update {
                 if update.is_some() {
                     self.frame.trade_values(&mut next);
@@ -2592,7 +2625,14 @@ impl<'a> Session<'a> {
                 std::mem::swap(&mut *self.frame, &mut next);
             }
             self.spare = Tables::of(next);
-            self.accept_revision(revision);
+            if properties_only
+                && self.kept_elements()
+                && self.frame.effects.iter().skip(previous).all(|effect| matches!(effect, Effect::Emit { .. }))
+            {
+                self.accept_quiet_revision(revision);
+            } else {
+                self.accept_revision(revision);
+            }
             for effect in self.frame.effects.iter().skip(previous) {
                 if let Effect::Action { function, args, .. } = effect
                     && let Some(id) = self.document.functions.get(*function as usize)
@@ -2621,6 +2661,7 @@ impl<'a> Session<'a> {
             list_nodes: self.frame.list_nodes.clone(),
             moved: self.frame.moved.clone(),
             hovered: self.frame.hovered.clone(),
+            dragged: self.frame.dragged.clone(),
             focused: self.frame.focused.clone(),
             views: self.frame.views.clone(),
             timers: self.frame.timers.clone(),
@@ -2666,6 +2707,7 @@ impl<'a> Session<'a> {
                 .push(view.transfer(self.values(), &mut next.arena)?);
         }
         next.hovered = self.frame.hovered.transfer(self.values(), &mut next.arena)?;
+        next.dragged = self.frame.dragged.transfer(self.values(), &mut next.arena)?;
         next.focused = self
             .frame
             .focused
@@ -2806,6 +2848,17 @@ impl<'a> Session<'a> {
                 Event::Reorder { .. } => (),
                 Event::LeaveHovered => {
                     if let Some(mut view) = turn.state.hovered.left.take() && let Some(action) = view.leave {
+                        turn.target = Some(view.id);
+                        turn.action(action, &mut view.locals, 0)?;
+                    }
+                }
+                Event::LeaveDragged { arguments, ended } => {
+                    let left = &mut turn.state.dragged.left;
+                    if let Some(mut view) = if ended { left.take() } else { left.clone() } && let Some(action) = view.leave {
+                        turn.budget.charge(arguments.len())?;
+                        for input in arguments {
+                            view.locals.push(input.value(&self.document.constants, &mut turn.state.arena)?);
+                        }
                         turn.target = Some(view.id);
                         turn.action(action, &mut view.locals, 0)?;
                     }

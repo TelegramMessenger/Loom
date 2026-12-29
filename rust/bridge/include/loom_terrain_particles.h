@@ -125,6 +125,17 @@ typedef struct {
     float w;
 } LoomRigQuaternion;
 
+typedef struct {
+    LoomRigVector position;
+    LoomRigQuaternion rotation;
+    LoomRigVector half;
+    float radius;
+    uint32_t category, mask;
+    int32_t body;
+    uint32_t sensor;
+} LoomPhysics3DObstacle;
+size_t loom_physics_obstacles(uint64_t id, size_t limit, bool sensors, LoomPhysics3DObstacle *output, size_t capacity);
+
 LoomRigQuaternion loom_terrain_contact(LoomTerrainGrid grid, const float *_Nonnull heights, size_t count,
                                        LoomRigVector origin, LoomRigVector direction, bool ray);
 
@@ -402,6 +413,25 @@ typedef struct {
     LoomRigLeg legs[4];
 } LoomRigResult;
 
+typedef struct {
+    int32_t pelvis;
+    int32_t lean_joint;
+    uint32_t locomotion;
+    uint32_t foot_count;
+    uint32_t look_count;
+    uint32_t eye_count;
+} LoomRigTargets;
+
+typedef struct {
+    LoomBridgeAnswer object;
+    uint32_t foot_count;
+    uint32_t feet[4];
+    uint32_t sources;
+} LoomRigAttachment;
+
+LoomRigAttachment loom_rig_attach(uint64_t id, uint64_t poses, LoomRigTargets targets,
+                                  const uint32_t *_Nonnull indices, size_t index_count,
+                                  const LoomRigSpringInput *_Nonnull springs, size_t spring_count);
 LoomBridgeAnswer loom_rig_make(LoomRigBinding binding, const LoomRigJoint *_Nonnull joints, size_t joint_count,
                               const uint32_t *_Nonnull indices, size_t index_count,
                               const LoomRigSpringInput *_Nonnull springs, size_t spring_count);
@@ -417,7 +447,7 @@ LoomRigResult loom_rig_finish(uint64_t id, const LoomRigHit *_Nonnull hits, size
                               LoomRigPose *_Nonnull output, size_t count);
 LoomRigResult loom_rig_apply(uint64_t id, LoomRigFrame frame, const LoomRigPose *_Nonnull animated, size_t animated_count,
                              LoomRigPose *_Nonnull output, size_t count);
-uint32_t loom_rig_globals(uint64_t id, LoomRigMatrix *_Nonnull output, size_t count);
+uint32_t loom_rig_globals(uint64_t id, void *_Nonnull output, size_t count);
 uint32_t loom_rig_chains(uint64_t id, LoomRigChain *_Nonnull output, size_t count);
 LoomRigQuaternion loom_rig_from_to(LoomRigVector from, LoomRigVector to);
 

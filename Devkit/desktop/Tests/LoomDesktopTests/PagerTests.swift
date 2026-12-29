@@ -5,6 +5,20 @@ import LoomCore
 import XCTest
 
 final class PagerTests: ScreenTestCase {
+    func testAReopenedSessionDoesNotUseThePreviousPagesFrames() throws {
+        let size = CGSize(width: 200, height: 140)
+        let screen = try open("state selected = 1\nPager(selection: $selected) { Rect(); Rect() }", size: size)
+        screen.frame(size, scale: 1, time: 0)
+        let old = try XCTUnwrap(screen.hostedPage)
+        let handle = try XCTUnwrap(old.handle)
+        screen.runtime.trust = screen.runtime.trust == .app ? .user : .app
+        XCTAssertNil(old.handle)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(screen.drawsRustPage)
+        XCTAssertNotEqual(try XCTUnwrap(screen.hostedPage?.handle), handle)
+        XCTAssertEqual(screen.runtime.root.selectedPage, 1)
+    }
+
     func testASwipeOverAStripThatBlocksPagingKeepsThePage() throws {
         func pages(_ strip: String, swipedAt y: CGFloat) throws -> [String] {
             let size = CGSize(width: 200, height: 200)
@@ -31,6 +45,14 @@ final class PagerTests: ScreenTestCase {
     }
 
     func testASwipeThatTurnsThePageGoesOnOverAViewThatBlocksPaging() throws {
+        try turnAcrossBlocker()
+    }
+
+    func testPagerOwnershipSurvivesInputAheadOfTheNextDisplayTimestamp() throws {
+        try turnAcrossBlocker(lagged: true)
+    }
+
+    private func turnAcrossBlocker(lagged: Bool = false) throws {
         let size = CGSize(width: 200, height: 200)
         let screen = try Screen(document: LoomCompiler.compile("""
         state page = 0
@@ -38,8 +60,11 @@ final class PagerTests: ScreenTestCase {
             Pager(selection: $page) { Rect(); Rect().frame(width: 200, height: 200).blocksPaging() }.frame(width: 200, height: 200)
         }
         """), title: "", size: size, state: [:])
+        var uptime = 7.0
+        if lagged { screen.clock.uptime = { uptime } }
         screen.frame(size, scale: 1, time: 0)
         for step in 1...6 {
+            if step == 3 { uptime += 0.045 }
             screen.scroll(CGPoint(x: 180, y: 100), dx: -20, dy: 0, precise: true)
             screen.frame(size, scale: 1, time: Double(step) / 60)
         }

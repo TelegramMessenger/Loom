@@ -17,6 +17,8 @@ pub(crate) mod flights;
 mod state;
 mod text_hit;
 #[cfg(test)]
+mod disabled_tests;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod sticky_neighbour;
@@ -2020,6 +2022,12 @@ pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide)
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     guard.as_mut()?.page.wheel_blocked(loom_runtime::controls::Point { x, y }, paging, slide.scroll()).ok()
+}
+
+pub(crate) fn multiple_fields(id: u64) -> Option<bool> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    Some(guard.as_mut()?.page.editor_stop(None, true).ok()?.1)
 }
 
 pub(crate) fn bar_at(id: u64, x: f64, y: f64) -> Option<u64> {
@@ -4093,6 +4101,9 @@ VStack(spacing: 0) {
     assert!(wheel_target(id, 210., 660., Some(false), Slide::default()).is_none());
     assert!(crate::free(id));
 }
+
+#[cfg(test)]
+mod hit_tests;
 
 #[cfg(test)]
 mod pin_tests;
