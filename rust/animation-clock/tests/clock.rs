@@ -370,3 +370,185 @@ fn scalar_easing_matches_bisection_at_and_around_cell_boundaries() {
         }
     }
 }
+
+fn keyframed(layer: LayerId, property: Property, destination: f64, timing: Timing, keyframes: Vec<Keyframe>, segments: Option<Vec<Segment>>) -> Change {
+    Change {
+        layer,
+        property,
+        destination,
+        timing: Some(timing),
+        frames: Some(Arc::new(Frames { keyframes, segments })),
+        token: None,
+    }
+}
+
+#[test]
+fn uneven_keys_and_both_implicit_endpoints() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { position_x: -2.0, ..LayerState::default() });
+    let keys: Vec<Keyframe> = (1..=63).map(|i| Keyframe { time: f64::from(i * i) / 4096.0, value: f64::from(i % 7) }).collect();
+    let mut out = Output::default();
+    timeline.commit(0.0, &[keyframed(layer, Property::PositionX, 8.0, linear(1.0), keys.clone(), None)], &mut out);
+    let mut previous = Keyframe { time: 0.0, value: -2.0 };
+    for key in keys.into_iter().chain([Keyframe { time: 1.0, value: 8.0 }]) {
+        timeline.advance((previous.time + key.time) / 2.0, &mut out);
+        assert_eq!(timeline.presentation(layer, Property::PositionX), Some((previous.value + key.value) / 2.0));
+        timeline.advance(key.time, &mut out);
+        assert_eq!(timeline.presentation(layer, Property::PositionX), Some(key.value));
+        previous = key;
+    }
+    assert!(!timeline.has_animations());
+}
+
+#[test]
+fn a_spring_can_overshoot_and_return_to_earlier_segments() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let timing = Timing::new(Kind::Spring { mass: 1.0, stiffness: 100.0, damping: 0.0, spring_duration: 0.0 }, 1.0, 0.0);
+    let keys: Vec<Keyframe> = (1..=15).map(|i| Keyframe { time: f64::from(i) / 16.0, value: f64::from(i * i) }).collect();
+    let mut out = Output::default();
+    timeline.commit(0.0, &[keyframed(layer, Property::PositionX, 256.0, timing, keys, None)], &mut out);
+    for i in 1..=90 {
+        let time = f64::from(i) / 100.0;
+        let x = timing.progress(time) * 16.0;
+        let start = x.floor().min(15.0);
+        let expected = start * start + (x - start) * (2.0 * start + 1.0);
+        timeline.advance(time, &mut out);
+        assert!(near(timeline.presentation(layer, Property::PositionX).unwrap(), expected, 1e-10));
+    }
+}
+
+fn x(timeline: &Timeline, layer: LayerId) -> Option<f64> {
+    timeline.presentation(layer, Property::PositionX)
+}
+
+#[test]
+fn a_basic_track_interpolates_opposite_finite_extremes() {
+    let mut timeline = Timeline::new();
+    let limit = f64::MAX;
+    let layer = timeline.make_layer(LayerState { position_x: -limit, ..LayerState::default() });
+    let mut out = Output::default();
+    let change = Change { layer, property: Property::PositionX, destination: limit, timing: Some(linear(1.0)), frames: None, token: None };
+    timeline.commit(0.0, &[change], &mut out);
+    timeline.advance(0.5, &mut out);
+    assert_eq!(x(&timeline, layer), Some(0.0));
+    timeline.advance(1.0, &mut out);
+    assert_eq!(x(&timeline, layer), Some(limit));
+}
+
+#[test]
+fn keyframes_return_to_the_starting_value_through_unequal_segments() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { position_x: 2.0, ..LayerState::default() });
+    let mut out = Output::default();
+    let keys = vec![Keyframe { time: 0.25, value: 12.0 }, Keyframe { time: 0.75, value: -4.0 }];
+    let mut change = keyframed(layer, Property::PositionX, 2.0, linear(1.0), keys, None);
+    change.token = Some(1);
+    timeline.commit(0.0, &[change], &mut out);
+    for (time, value) in [(0.125, 7.0), (0.25, 12.0), (0.5, 4.0), (0.75, -4.0), (0.875, -1.0)] {
+        timeline.advance(time, &mut out);
+        assert_eq!(x(&timeline, layer), Some(value), "time {time}");
+        assert_eq!(timeline.model(layer, Property::PositionX), Some(2.0));
+        assert!(out.completions.is_empty());
+    }
+    timeline.advance(1.0, &mut out);
+    assert_eq!(x(&timeline, layer), Some(2.0));
+    assert_eq!(out.completions, [Completion { token: 1, finished: true }]);
+}
+
+#[test]
+fn a_bezier_maps_elapsed_time_before_selecting_the_keyframe_segment() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let curve = Timing::new(Kind::Bezier(0.0, 0.0, 0.0, 1.0), 1.0, 0.0);
+    let mut out = Output::default();
+    timeline.commit(0.0, &[keyframed(layer, Property::PositionY, 10.0, curve, vec![Keyframe { time: 0.25, value: 4.0 }], None)], &mut out);
+    timeline.advance(0.125, &mut out);
+    assert!(near(timeline.presentation(layer, Property::PositionY).unwrap(), 6.0, 0.001));
+    timeline.advance(0.421875, &mut out);
+    assert!(near(timeline.presentation(layer, Property::PositionY).unwrap(), 8.75, 0.001));
+}
+
+#[test]
+fn a_spring_first_peak_overshoots_position_and_clamps_opacity() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { opacity: 0.0, ..LayerState::default() });
+    let spring = Timing::new(Kind::Spring { mass: 1.0, stiffness: 25.0, damping: 6.0, spring_duration: 0.0 }, 2.0, 0.0);
+    let mut out = Output::default();
+    let changes = [
+        Change { layer, property: Property::PositionX, destination: 1.0, timing: Some(spring), frames: None, token: None },
+        Change { layer, property: Property::Opacity, destination: 1.0, timing: Some(spring), frames: None, token: None },
+    ];
+    timeline.commit(0.0, &changes, &mut out);
+    timeline.advance(std::f64::consts::FRAC_PI_4, &mut out);
+    assert!(near(x(&timeline, layer).unwrap(), 1.094780224842155, 1e-12));
+    assert_eq!(timeline.presentation(layer, Property::Opacity), Some(1.0));
+    timeline.advance(2.0, &mut out);
+    assert_eq!(x(&timeline, layer), Some(1.0));
+    assert_eq!(timeline.presentation(layer, Property::PositionY), Some(0.0));
+    assert_eq!(timeline.presentation(layer, Property::Opacity), Some(1.0));
+    assert!(!timeline.has_animations());
+}
+
+#[test]
+fn opacity_clamps_the_model_and_the_presented_keyframes() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { opacity: 0.5, ..LayerState::default() });
+    let mut out = Output::default();
+    timeline.commit(0.0, &[keyframed(layer, Property::Opacity, 2.0, linear(1.0), vec![Keyframe { time: 0.5, value: -1.0 }], None)], &mut out);
+    assert_eq!(timeline.model(layer, Property::Opacity), Some(1.0));
+    timeline.advance(0.5, &mut out);
+    assert_eq!(timeline.presentation(layer, Property::Opacity), Some(0.0));
+    timeline.advance(1.0, &mut out);
+    assert_eq!(timeline.presentation(layer, Property::Opacity), Some(1.0));
+}
+
+#[test]
+fn invalid_writes_leave_a_running_animation_intact() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    timeline.commit(0.0, &[move_to(layer, 8.0, linear(1.0), 1)], &mut out);
+    let middle = Keyframe { time: 0.5, value: 3.0 };
+    let invalid = [
+        (f64::NAN, vec![]),
+        (f64::INFINITY, vec![]),
+        (9.0, vec![Keyframe { time: 0.0, value: 2.0 }]),
+        (9.0, vec![Keyframe { time: 1.0, value: 2.0 }]),
+        (9.0, vec![Keyframe { time: f64::NAN, value: 2.0 }]),
+        (9.0, vec![Keyframe { time: 0.4, value: f64::NEG_INFINITY }]),
+        (9.0, vec![middle, middle]),
+        (9.0, vec![middle, Keyframe { time: 0.25, value: 4.0 }]),
+    ];
+    for (value, frames) in invalid {
+        out.clear();
+        let mut change = move_to(layer, value, linear(1.0), 2);
+        if !frames.is_empty() {
+            change.frames = Some(Arc::new(Frames { keyframes: frames.clone(), segments: None }));
+        }
+        timeline.commit(0.25, &[change], &mut out);
+        assert_eq!(out.completions, [Completion { token: 2, finished: false }], "value {value}, frames {frames:?}");
+        assert_eq!(timeline.model(layer, Property::PositionX), Some(8.0));
+        assert_eq!(x(&timeline, layer), Some(2.0));
+    }
+    timeline.advance(1.0, &mut out);
+    assert_eq!(x(&timeline, layer), Some(8.0));
+}
+
+#[test]
+fn invalid_spring_parameters_do_not_cancel_active_motion() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    timeline.commit(0.0, &[move_to(layer, 8.0, linear(1.0), 1)], &mut out);
+    let invalid = [Timing::spring(0.5, f64::INFINITY, 0.0), Timing::spring(f64::NAN, 0.0, 0.0), Timing::spring(0.5, 0.0, f64::NEG_INFINITY)];
+    for (timing, token) in invalid.into_iter().zip(2..) {
+        timeline.commit(0.25, &[move_to(layer, 9.0, timing, token)], &mut out);
+        assert_eq!(timeline.model(layer, Property::PositionX), Some(8.0));
+        assert_eq!(x(&timeline, layer), Some(2.0));
+    }
+    let refused = [2, 3, 4].map(|token| Completion { token, finished: false });
+    assert_eq!(out.completions, refused);
+    timeline.advance(1.0, &mut out);
+    assert_eq!(x(&timeline, layer), Some(8.0));
+}
