@@ -209,6 +209,7 @@ pub(crate) fn effect_end(number: u64) -> bool {
     known
 }
 
+#[cfg(test)]
 pub(crate) fn effect_count() -> usize {
     EFFECTS.with_borrow(Vec::len)
 }
