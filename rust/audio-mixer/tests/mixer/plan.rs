@@ -92,7 +92,8 @@ fn a_placed_sound_gets_quieter_and_moves_to_its_side() {
     assert!((right[0] - 1.0).abs() < 1e-6 && right[2].abs() < 1e-6);
 }
 
-#[test]fn a_sound_without_a_position_or_range_keeps_its_pan_and_full_volume() {
+#[test]
+fn a_sound_without_a_position_or_range_keeps_its_pan_and_full_volume() {
     for (offset, range) in [
         (None, 400.0),
         (Some([0.0; 3]), 0.0),
