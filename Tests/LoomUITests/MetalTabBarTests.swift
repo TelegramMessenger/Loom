@@ -237,7 +237,11 @@ final class MetalTabBarTests: LoomUITestCase {
         return (0..<picture.width).map { x in picture.data[(row + x * 4)..<(row + x * 4 + 4)].map(Int.init) }
     }
 
-    func testAnElasticBarMovesInWholePoints() throws {
+    private func isBetweenTheInks(_ pixel: [Int]) -> Bool {
+        pixel[3] == 255 && abs(pixel[0] * 204 - pixel[2] * 36) < 1500 && abs(pixel[1] * 204 - pixel[2] * 129) < 1500
+    }
+
+    func testAnElasticBarRecolorsTheIconsUnderTheLensAndMovesInWholePoints() throws {
         let view = try elasticTabs(icons: true), tabs = mounted(view)
         view.mouseDown(with: try mouse(view, .leftMouseDown, 53))
         view.mouseDragged(with: try mouse(view, .leftMouseDragged, 60))
@@ -247,9 +251,49 @@ final class MetalTabBarTests: LoomUITestCase {
         view.mouseDragged(with: try mouse(view, .leftMouseDragged, 61))
         XCTAssertNotEqual(tabs.marker, held)
         let row = try barRow(view)
-        XCTAssertEqual(row[106], [128, 128, 128, 255])
-        XCTAssertEqual(row[498], [128, 128, 128, 255])
+        XCTAssertEqual(row[106], [36, 129, 204, 255])
+        for x in [151, 249, 347] { XCTAssertEqual(row[x * 2], [0, 0, 0, 255]) }
         view.cancelPressForReorder()
+        for _ in 0..<6 { spin() }
+        let rest = try barRow(view)
+        XCTAssertEqual(rest[106], [36, 129, 204, 255])
+        for x in [151, 249, 347] { XCTAssertEqual(rest[x * 2], [0, 0, 0, 255]) }
+    }
+
+    func testANewTabTurnsBlueOnlyUnderTheMovingLens() throws {
+        LoomMetalGlass.stills = false
+        let view = try elasticTabs(icons: true, selects: true), tabs = mounted(view)
+        for _ in 0..<4 { spin() }
+        func blue() throws -> [Int] {
+            let row = try barRow(view)
+            for icon in 0..<4 {
+                for x in (46 + 98 * icon)..<(60 + 98 * icon) { XCTAssertTrue(isBetweenTheInks(row[x * 2 + 1]), "x \(x) \(row[x * 2 + 1])") }
+            }
+            return (0..<400).filter { row[$0 * 2 + 1][3] > 0 && row[$0 * 2 + 1][2] - row[$0 * 2 + 1][0] > 80 }
+        }
+        XCTAssertEqual(try blue(), Array(43..<63))
+        for turn in 0..<6 {
+            let goal = turn % 2 == 0 ? 3 : 0, x = CGFloat(53 + 98 * goal)
+            view.mouseDown(with: try mouse(view, .leftMouseDown, x))
+            view.mouseUp(with: try mouse(view, .leftMouseUp, x))
+            var seen: [Int] = [], moved = 0, last = tabs.marker
+            for step in 0..<400 {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.003))
+                let xs = try blue(), marker = tabs.marker
+                defer { last = marker }
+                guard let first = xs.first, let end = xs.last else { continue }
+                XCTAssertLessThan(end - first, 150, "turn \(turn) step \(step) blue \(first)...\(end)")
+                let tab = (first + end) / 2 / 100
+                if seen.last != tab { seen.append(tab) }
+                if marker != last { moved += 1 } else if tab == goal { break }
+            }
+            XCTAssertGreaterThan(moved, 3)
+            XCTAssertEqual(seen.first, 3 - goal)
+            XCTAssertEqual(seen.last, goal)
+            XCTAssertEqual(seen, goal == 3 ? seen.sorted() : seen.sorted(by: >))
+            for _ in 0..<3 { spin() }
+            XCTAssertEqual(try blue(), Array((43 + 98 * goal)..<(63 + 98 * goal)), "turn \(turn)")
+        }
     }
 
     func testTheLiftedLensDrawsTheTabsInsideItAboveThem() throws {
@@ -302,7 +346,7 @@ final class MetalTabBarTests: LoomUITestCase {
         LoomMetalGlass.stills = false
         let before = LoomMetalGlass.workingSpace
         defer { LoomMetalGlass.workingSpace = before }
-        let wide = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)), plain: [CGFloat] = [1, 0, 0]
+        let wide = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)), plain: [CGFloat] = [36 / 255, 129 / 255, 204 / 255]
         let color = try XCTUnwrap(CGColor(colorSpace: LoomRasterSpace.sRGB, components: plain + [1])?.converted(to: wide, intent: .relativeColorimetric, options: nil)?.components)
         XCTAssertGreaterThan(abs(color[0] - plain[0]), 0.05)
         for space in [LoomRasterSpace.sRGB, wide] {
@@ -311,10 +355,10 @@ final class MetalTabBarTests: LoomUITestCase {
             view.mouseDown(with: try mouse(view, .leftMouseDown, 53))
             for _ in 0..<6 { spin() }
             XCTAssertTrue(shown.isHeld)
-            let icon = try XCTUnwrap(shown.layers.first { $0.backgroundColor != nil && shown.frame($0).size == CGSize(width: 20, height: 20) && shown.frame($0).contains(CGPoint(x: 53, y: 124)) })
+            let icon = try XCTUnwrap(shown.layers.last { $0.backgroundColor != nil && shown.frame($0).size == CGSize(width: 20, height: 20) && shown.frame($0).contains(CGPoint(x: 53, y: 124)) })
             let drawn = try XCTUnwrap(icon.backgroundColor?.converted(to: wide, intent: .relativeColorimetric, options: nil)?.components)
             for i in 0..<3 { XCTAssertEqual(drawn[i], color[i], accuracy: 0.03) }
-            XCTAssertEqual(try barRow(view)[106], [255, 0, 0, 255])
+            XCTAssertEqual(try barRow(view)[106], [36, 129, 204, 255])
             view.cancelPressForReorder()
             view.removeFromSuperview()
         }
@@ -479,9 +523,10 @@ final class MetalTabBarTests: LoomUITestCase {
             func checkRest(_ step: String) throws {
                 let row = try barRow(view), shown = mounted(view)
                 let icons = shown.layers.filter { $0.backgroundColor != nil && shown.frame($0).size == CGSize(width: 20, height: 20) }
-                XCTAssertEqual(icons.count, 4, step)
+                XCTAssertEqual(icons.count, 8, step)
                 XCTAssertTrue(icons.allSatisfy { $0.mask == nil && !$0.isHidden && $0.opacity == 1 }, step)
-                for x in [53, 151, 249, 347] { XCTAssertEqual(row[x * 2], [128, 128, 128, 255], step) }
+                XCTAssertEqual(row[106], [36, 129, 204, 255], step)
+                for x in [151, 249, 347] { XCTAssertEqual(row[x * 2], [0, 0, 0, 255], step) }
             }
             try checkRest("rest")
             try checkShown("rest")
