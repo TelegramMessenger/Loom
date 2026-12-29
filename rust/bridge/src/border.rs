@@ -345,6 +345,7 @@ crate::border! {
     answer loom_cli_request = crate::language_server::request;
     answer loom_compiler_format = crate::compiler::format;
     answer loom_compiler_symbols = crate::compiler::symbols::scan;
+    answer loom_browser = crate::compiler::browser::browser;
     answer loom_completion_index = crate::compiler::completion::index;
     answer loom_symbol_query = crate::compiler::symbols::query;
     answer loom_doc_index = crate::compiler::documentation::index;
@@ -359,6 +360,7 @@ crate::border! {
     answer loom_document_function_uses = crate::page::document::function_uses;
     answer loom_expression_prepare = crate::page::expression::prepare;
     answer loom_markdown_rich = crate::markdown::rich;
+    answer loom_spans_parse = crate::page::spans::parse;
     answer loom_spans_highlight = crate::markdown::highlight;
     answer loom_markdown_template = crate::markdown::template;
     answer loom_markdown_insert = crate::markdown::insert;
@@ -3513,6 +3515,51 @@ struct LoomTerrainEditedPage {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_terrain_height(noise: LoomTerrainNoise, x: f32, z: f32) -> f32 {
+    guard(0., || scene::terrain::height(noise, x, z))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_terrain_contact(
+    grid: LoomTerrainGrid,
+    heights: *const f32,
+    count: usize,
+    origin: LoomRigVector,
+    direction: LoomRigVector,
+    ray: bool,
+) -> LoomRigQuaternion {
+    let miss = LoomRigQuaternion::from([0., 0., 0., f32::NAN]);
+    guard(miss, || {
+        lend(heights, count, |samples| {
+            samples
+                .and_then(|h| scene::terrain::contact(grid, h, origin, ray.then_some(direction)))
+                .unwrap_or(miss)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_terrain_color(
+    grid: LoomTerrainGrid,
+    stops: *const LoomTerrainStop,
+    stop_count: usize,
+    heights: *const f32,
+    count: usize,
+    height: f32,
+    up: f32,
+) -> u32 {
+    guard(0, || {
+        lend(stops, stop_count, |colors| {
+            lend(heights, count, |samples| {
+                colors.zip(samples)
+                    .and_then(|(s, h)| scene::terrain::color(grid, s, h, height, up))
+                    .unwrap_or_default()
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_terrain_make_heights(
     noise: LoomTerrainNoise,
     width: u32,
@@ -3810,6 +3857,126 @@ extern "C" fn loom_3d_voxels(
     })
 }
 
+use loom_runtime::display::confetti::{
+    self as paper, Particle as PaperParticle, Sample as PaperSample,
+};
+use scene::confetti::{
+    self, Batch as ConfettiBatch, Emission, Instance as ConfettiInstance, Seed as ConfettiSeed,
+};
+
+numbers!(ConfettiInstance ConfettiSeed PaperSample);
+const _: () = assert!(size_of::<PaperParticle>() == 56 && size_of::<PaperSample>() == 36);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_open() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || confetti::open())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_limit(trust: u8) -> usize {
+    guard(0, || confetti::limit(trust))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_count(value: f64, burst: bool) -> usize {
+    guard(0, || paper::emission_count(Some(value), burst))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_power(value: f64) -> f32 {
+    guard(0., || paper::burst_power(Some(value)))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_point(value: f64) -> f32 {
+    guard(f32::NAN, || {
+        paper::particle_point(Some(value)).unwrap_or(f32::NAN)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_start(
+    emission: Emission,
+    draws: LoomRigQuaternion,
+) -> LoomRigQuaternion {
+    guard(LoomRigQuaternion::default(), || emission.point(draws))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_step(id: u64, dt: f32, x: f32, y: f32, floor: f32) -> ConfettiBatch {
+    guard(ConfettiBatch::default(), || {
+        confetti::step(id, dt, x, y, floor).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_clear(id: u64) -> ConfettiBatch {
+    guard(ConfettiBatch::default(), || {
+        confetti::clear(id).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_particle(id: u64, index: usize) -> PaperParticle {
+    guard(PaperParticle::default(), || {
+        confetti::particle(id, index).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_emit(
+    id: u64,
+    count: usize,
+    limit: usize,
+    colors: *const u32,
+    color_count: usize,
+    emission: Emission,
+    seed: u64,
+) -> ConfettiBatch {
+    guard(ConfettiBatch::default(), || {
+        lend(colors, color_count, |palette| {
+            palette
+                .and_then(|items| confetti::emit(id, count, limit, items, emission, seed))
+                .unwrap_or_default()
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_spawn(
+    id: u64,
+    limit: usize,
+    colors: *const u32,
+    color_count: usize,
+    seeds: *const ConfettiSeed,
+    count: usize,
+) -> ConfettiBatch {
+    guard(ConfettiBatch::default(), || {
+        lend(colors, color_count, |palette| {
+            lend(seeds, count, |points| {
+                palette
+                    .zip(points)
+                    .and_then(|(items, starts)| confetti::spawn(id, limit, items, starts))
+                    .unwrap_or_default()
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_instances(id: u64, output: *mut ConfettiInstance, count: usize) -> u32 {
+    fill(no_input(), 0, output, count, |_, out| {
+        confetti::instances(id, out).is_some()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_confetti_samples(id: u64, output: *mut PaperSample, count: usize) -> u32 {
+    fill(no_input(), 0, output, count, |_, out| {
+        confetti::samples(id, out).is_some()
+    })
+}
+
 use scene::emitter::{self, LoomEmitterInfo, LoomEmitterState};
 use loom_render::scene_pictures::EmitterInstance;
 
@@ -4081,6 +4248,42 @@ use crate::pose::{
 use loom_terrain_particles::rig_math::Mat4;
 
 numbers!(LoomJointTrack LoomJointKey LoomPoseBounds LoomPoseBox LoomPoseJoint LoomPoseSample Mat4 [u8; 4]);
+
+numbers!(LoomRigVector);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_normals(
+    positions: *const f32,
+    floats: usize,
+    indices: *const u32,
+    count: usize,
+    normals: *mut LoomRigVector,
+    vertices: usize,
+) -> u32 {
+    fill_from_two(
+        (positions, floats),
+        (indices, count),
+        (normals, vertices),
+        |p, i, out| {
+            let (points, rest) = p.as_chunks::<3>();
+            if !rest.is_empty() || points.len() != out.len() {
+                return false;
+            }
+            let Ok(values) = loom_render::scene_pictures::mesh_normals(points, i) else {
+                return false;
+            };
+            for (out, value) in out.iter_mut().zip(values) {
+                *out = value.into();
+            }
+            true
+        },
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_demo(rig: bool) -> LoomBridgeAnswer {
+    crate::bytes(|| Some(loom_render::scene_pictures::demo_model(rig)))
+}
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_pose_clip(
@@ -7959,6 +8162,20 @@ control_calls! {
         stage::StageLayout::performance_label(width, stage::Size::new(bw, bh));
 }
 
+use loom_code_editor::sheet::{SheetCell, SheetGrid};
+
+numbers!(SheetCell);
+
+control_calls! {
+    fn loom_code_sheet_budget() -> i64 = 0, SheetGrid::PIXEL_BUDGET;
+    fn loom_code_sheet(cells:*mut SheetCell,count:usize) -> SheetGrid = Default::default(),
+        lend_written(cells, count, |cells| cells.and_then(SheetGrid::layout).unwrap_or_default());
+    fn loom_code_sheet_label(grid:SheetGrid,index:isize) -> stage::Rect = Default::default(), grid.label(index as i64);
+    fn loom_code_sheet_flip(grid:SheetGrid,frame:stage::Rect) -> stage::Rect = Default::default(), grid.top_down(frame);
+    fn loom_code_sheet_fits(width:f64,height:f64,scale:f64,used:i64) -> bool = false,
+        SheetGrid::fits(stage::Size::new(width, height), scale, used);
+}
+
 numbers!(code::Span code::Piece code::Frame);
 
 fn code_text<R>(text: *const u8, length: usize, failed: R, work: impl FnOnce(&str) -> R) -> R {
@@ -7968,7 +8185,21 @@ fn code_text<R>(text: *const u8, length: usize, failed: R, work: impl FnOnce(&st
     })
 }
 
+use crate::language_server::clock as mock_clock;
+
 control_calls! {
+    fn loom_mock_open() -> LoomBridgeAnswer = FAILED_ANSWER, mock_clock::open();
+    fn loom_mock_schedule(id:u64,time:f64) -> u64 = 0, mock_clock::schedule(id, time);
+    fn loom_mock_cancel(id:u64,token:u64) -> () = (), mock_clock::cancel(id, token);
+    fn loom_mock_pick(id:u64,key:*const u8,length:usize,count:usize,repeat:u8) -> usize = 0,
+        code_text(key, length, 0, |key| mock_clock::pick(id, key, count, repeat != 0));
+    fn loom_mock_empty(key:*const u8,length:usize) -> u8 = 0, code_text(key, length, 0, mock_clock::empty);
+    fn loom_mock_reset(id:u64,scripts:u8) -> () = (), mock_clock::reset(id, scripts != 0);
+    fn loom_mock_report(id:u64,key:*const u8,length:usize) -> u8 = 0,
+        code_text(key, length, 0, |key| u8::from(mock_clock::report(id, key)));
+    fn loom_mock_end(time:f64,millis:f64) -> f64 = f64::NAN, mock_clock::end(time, millis);
+    fn loom_mock_live(id:u64) -> mock_clock::Due = Default::default(), mock_clock::live(id);
+    fn loom_mock_next(id:u64,end:f64,delivered:usize) -> mock_clock::Due = Default::default(), mock_clock::next(id, end, delivered);
     fn loom_code_copy(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, code::copy(id);
     fn loom_code_buffer_new(syntax:u8,text:*const u8,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
         code_text(text, length, REFUSED_ANSWER, |text| code::buffer(syntax, text));
@@ -8073,6 +8304,8 @@ control_calls! {
         lend_optional(data, count, ParsedCurve::value);
     fn loom_curve_bezier(a:f64,b:f64,c:f64,d:f64) -> ParsedCurve = ParsedCurve::default(),
         ParsedCurve::bezier([a, b, c, d]);
+    fn loom_curve_continue(curve:ParsedCurve,distance:f64,remaining:f64,next:f64) -> ParsedCurve = ParsedCurve::default(),
+        curve.continuing(distance, remaining, next);
 }
 
 control_calls! {
@@ -9623,6 +9856,28 @@ control_calls! {
     fn loom_glass_blur_fill(lighten:f64,darken:f64,normal:f64) -> glass::uniforms::Fill = glass::uniforms::Fill::default(),
         glass::uniforms::blur_fill(lighten, darken, normal);
     fn loom_glass_shadow_vibrancy(opacity:f64,contribution:f64) -> f64 = 0., loom_glass::shadow_vibrancy(opacity, contribution);
+    fn loom_glass_half(x:f32) -> f32 = x, loom_glass::half_round(x);
+    fn loom_glass_variant(c:bool,r:bool,e:bool,out:*mut u8,length:usize) -> usize = 0, {
+        let name = loom_glass::Variant { c, r, e }.name();
+        lend_mut(out,length,|bytes| {
+            let Some(dest) = bytes.and_then(|b|b.get_mut(..name.len())) else {return 0};
+            dest.copy_from_slice(name.as_bytes());
+            name.len()
+        })
+    };
+    fn loom_glass_layout() -> LoomBridgeAnswer = FAILED_ANSWER, crate::bytes(|| {
+        use loom_glass::layout::{COUNT, FIELDS, MAX_ELEMENTS};
+        let mut data = Vec::with_capacity(2048);
+        for count in [COUNT, MAX_ELEMENTS, FIELDS.len()] {
+            data.extend(u32::try_from(count).ok()?.to_le_bytes());
+        }
+        for (name, offset) in FIELDS {
+            data.extend(u32::try_from(name.len()).ok()?.to_le_bytes());
+            data.extend_from_slice(name.as_bytes());
+            data.extend(u32::try_from(offset).ok()?.to_le_bytes());
+        }
+        Some(data)
+    });
     fn loom_glass_hdr_scale(maximum:f64,headroom:f64) -> f64 = 1., loom_glass::hdr_scale(maximum, headroom);
 }
 
@@ -10100,22 +10355,11 @@ control_calls! {
     fn loom_text_menu_select(selectable:bool,same:bool) -> bool = false, selectable && !same;
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_flight_inset(sides:*const f64,count:usize)->ControlRect {
-    guard(ControlRect::default(), || {
-        if count!=4 {return ControlRect::default();}
-        lend(sides,count,|values|values.map(flight::target).unwrap_or_default())
-    })
-}
-
 control_calls! {
     fn loom_flight_drop(scale:f64,duration:f64,fade:f64,spring:bool,elapsed:f64) -> flight::DropLook = flight::DropLook::default(), flight::drop_look(scale,duration,fade,spring,elapsed);
     fn loom_flight_visible(frame:ControlRect) -> bool = false, flight::visible(frame);
-    fn loom_flight_content(inset:ControlRect,frame:ControlRect) -> ControlRect = frame, flight::content(inset,frame);
-    fn loom_flight_crop(frame:ControlRect,bounds:ControlRect) -> ControlRect = ControlRect::default(), flight::crop(frame,bounds);
     fn loom_flight_accepts(frame:ControlRect,bounds:ControlRect) -> bool = false, flight::accepts(frame,bounds);
     fn loom_flight_wait(timeout:f64) -> f64 = 0.05, timeout.max(0.05);
-    fn loom_flight_hold(hold:f64) -> f64 = 0.5, if hold.is_finite(){hold.clamp(0.,5.)}else{0.5};
     fn loom_flight_end(since:f64,hold:f64,timeout:f64) -> f64 = since, since+hold+timeout;
     fn loom_flight_poll(empty:bool,polling:bool) -> bool = false, !empty && !polling;
     fn loom_flight_due(now:f64,until:f64) -> bool = false, now>=until;

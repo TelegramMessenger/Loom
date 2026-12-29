@@ -1249,7 +1249,13 @@ impl<'doc> Page<'doc> {
 
     fn advance_scrolls(&mut self, host: &mut impl TextHost, viewport: Size, moment: Moment) -> Result<bool> {
         self.session.dispatch_scrolls(&mut self.layout)?;
-        let moved = self.layout.move_scrolls(&mut self.session, host, viewport, moment)?;
+        let moved = self.layout.move_scrolls_with_jumps(&mut self.session, host, viewport, moment, |scroll| {
+            if let Some(interaction) = self.interaction.as_mut()
+                && interaction.controls.glide_owner() == Some(scroll)
+            {
+                interaction.controls.stop_glide();
+            }
+        })?;
         self.session.dispatch_scrolls(&mut self.layout)?;
         moved.strips.into_iter().for_each(|strip| self.slides.stop(strip));
         self.pager_turns.extend(moved.turns);
@@ -2831,12 +2837,13 @@ impl<'doc> Page<'doc> {
         self.transformed_text_hit(point, &[], |_, _, _| true)
     }
 
-    pub fn host_shapes_pointer(&mut self, point: Point) -> Result<bool> {
-        if self.hit_where(None, point, |_, control| control.kind == crate::controls::widgets::Kind::ChartPreview)?.is_some() {
-            return Ok(true);
-        }
-        let Some(hit) = self.text_hit(point)? else { return Ok(false) };
-        Ok(self.selectable_text_at(point)?.is_some() || access::answers_pointer(&self.session, &self.layout, hit.instance)?)
+    pub fn pointer_look(&mut self, point: Point) -> Result<(crate::controls::batch::PointerLook, &str)> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let look = state.controls.pointer_look(&scene, point);
+        let tip = look.tooltip.map_or("", |(_, at)| state.view.tooltip_text(at));
+        Ok((look, tip))
     }
 
     pub fn transformed_text_hit(
@@ -4421,9 +4428,6 @@ impl<'doc> Page<'doc> {
             }
             self.sync_controls()?;
             let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
-            if self.layout.take_jump() {
-                interaction.controls.stop_glide();
-            }
             for choice in &mut interaction.view.choices {
                 choice.scroll(|instance| {
                     let id = self.session.instances().get(instance as usize)?.identity;
