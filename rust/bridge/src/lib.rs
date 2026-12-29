@@ -39,6 +39,7 @@ mod signatures;
 mod split;
 mod step_slider;
 mod shader;
+mod shapes;
 mod spelling;
 mod text_morph;
 mod text_tools;
