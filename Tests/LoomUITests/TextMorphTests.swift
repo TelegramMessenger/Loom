@@ -164,6 +164,14 @@ final class TextMorphTests: XCTestCase {
         XCTAssertGreaterThan(distance(middle, new) * 20, whole)
     }
 
+    func testLeavingLettersClipTheFillsOfTheirLines() {
+        func glyph(_ line: Int, x: CGFloat, y: CGFloat) -> TextMorphGlyph {
+            TextMorphGlyph(location: 0, line: line, ink: .zero, frame: CGRect(x: x, y: y, width: 8, height: 10), cell: .zero, style: 0)
+        }
+        XCTAssertEqual(TextMorph.clips(of: [glyph(1, x: 0, y: 20), glyph(0, x: 10, y: 0), glyph(0, x: 30, y: 0)], shift: CGPoint(x: 1, y: 0)),
+                       [CGRect(x: 9, y: -4, width: 32, height: 18), CGRect(x: -1, y: 16, width: 12, height: 18)])
+    }
+
     func testColoursWithTheSameHashStillDiffer() throws {
         func style(_ color: String) throws -> Int {
             let view = try rendered("Text { Span(\"a\").color(\"\(color)\") }.contentTransition(\"textMorph\").id(\"t\")", width: 40, height: 40, encoded: true)
