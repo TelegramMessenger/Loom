@@ -1,6 +1,10 @@
 use crate::media_clock::{MediaClock, MediaEvent, MediaShown, MediaSource, MediaTimeline};
 use std::collections::{HashMap, HashSet, VecDeque};
 
+#[path = "reel.rs"]
+mod reel;
+pub use reel::Reel;
+
 pub const MAX_FRAME_SIDE: u32 = 16_384;
 pub const MAX_FRAME_BYTES: usize = 256 << 20;
 pub const MAX_ROW_BYTES: usize = MAX_FRAME_SIDE as usize * 4 + 4096;
