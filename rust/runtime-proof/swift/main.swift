@@ -164,6 +164,9 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     }
     let hosts = project || (pixels && CommandLine.arguments.count == 5) ? try FileHandle(forWritingTo: URL(fileURLWithPath: CommandLine.arguments[pixels ? 4 : 3])) : nil
     defer { try? hosts?.close() }
+    #if !canImport(CoreText)
+    if !pixels, mode != "drawing-hosts" { LoomStandardLibrary.environmentQueries.merge(FixedMeasure.queries) { own, _ in own } }
+    #endif
     var step = 0
     for script in plan.scripts {
         let registry = LoomLibraries().merged(with: baseRegistry)
