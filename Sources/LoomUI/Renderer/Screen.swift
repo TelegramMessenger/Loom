@@ -516,6 +516,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var pressClicks = 1
     private var hoveredRows = 0
     var drawnPlaces: (Int, Int, Int?, Bool) = (0, 0, 0, false)
+    private var rustLookedCount = 0
     var stirred = false
     private var composed: (text: String, session: UInt64)?
     private var selectingText = false, selectionGrew = false, clearing = false
@@ -930,7 +931,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if drawsRustPage { checkReorder() }
         if RustHostedPage.rustOnly || RustHostedPage.isOn && hostedRefusal?.runtime != ObjectIdentifier(runtime), drawRustPage(size, scale: scale, time: time, canvas: canvas) || !declined || RustHostedPage.rustOnly && !painter.isStage {
             guard drawsRustPage else { return }
-            if runtime.hoverHandlers, hoveredChild == nil, let pointer, drawnPlaces.0 != runtime.changeCount { lookAfterRustScroll(pointer) }
+            awaitsFrame = false
+            if runtime.hoverHandlers, hoveredChild == nil, let pointer, rustLookedCount != runtime.changeCount {
+                rustLookedCount = runtime.changeCount
+                lookAfterRustScroll(pointer)
+            }
             adjusted = nil
             return finishRustPage(at: time)
         }
