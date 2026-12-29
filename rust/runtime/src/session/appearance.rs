@@ -113,6 +113,31 @@ impl Session<'_> {
         self.frame.hovered.left = self.frame.hovered.now.take();
     }
 
+    pub(crate) fn hold_pressed(&mut self, held: Option<(u32, Point)>) {
+        self.frame.pressed.now = held.and_then(|(at, local)| {
+            let item = self.instances().get(at as usize)?;
+            let leave = item.properties.slice(self.properties())?.iter().find(|p| p.key == 234)?.action;
+            self.row_key_in_lazy_list(item)?;
+            let mut locals = item.locals.slice(&self.frame.locals)?.to_vec();
+            locals.extend([Value::Bool(false), Value::Double(local.x), Value::Double(local.y)]);
+            Some(View { id: item.identity, leave, locals })
+        });
+    }
+
+    fn row_key_in_lazy_list<'s>(&'s self, mut item: &'s Instance) -> Option<Value> {
+        loop {
+            let parent = self.instances().get(item.parent? as usize)?;
+            if self.frame.lists.contains_key(&parent.identity) {
+                return item.row_key.filter(|key| *key != Value::Null);
+            }
+            item = parent;
+        }
+    }
+
+    pub(crate) fn lose_pressed(&mut self) {
+        self.frame.pressed.left = self.frame.pressed.now.take();
+    }
+
     pub(crate) fn dispatch_scrolls(&mut self, layout: &mut PageLayout) -> Result<()> {
         if self.frame.effects.is_empty() {
             return Ok(());

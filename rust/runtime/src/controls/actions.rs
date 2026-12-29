@@ -78,6 +78,7 @@ enum Call {
     },
     Focus(SlotId, String),
     LeaveHovered,
+    LeavePressed,
     LeaveFocused,
     Write(SlotId, Input<'static>),
     WriteList(SlotId, usize),
@@ -693,6 +694,7 @@ impl Actions {
                     }
                 }
                 Change::LeaveHovered => self.calls.push(Call::LeaveHovered),
+                Change::LeavePressed => self.calls.push(Call::LeavePressed),
                 Change::RowSwipe(_)
                 | Change::ChooseToken { .. }
                 | Change::Finger(_)
@@ -835,6 +837,7 @@ impl Actions {
                 },
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
                 Call::LeaveHovered => Event::LeaveHovered,
+                Call::LeavePressed => Event::LeavePressed,
                 Call::LeaveFocused => Event::LeaveFocused,
                 Call::Run { instance, property, arguments } if direct && matches!(*property, 35 | 36 | 68 | 200 | 234) => Event::UserActivation {
                     instance: *instance,
