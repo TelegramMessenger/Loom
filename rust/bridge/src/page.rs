@@ -17,6 +17,8 @@ pub(crate) mod flights;
 mod state;
 mod text_hit;
 #[cfg(test)]
+mod disabled_tests;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod sticky_neighbour;
@@ -4115,3 +4117,5 @@ mod first_list_change;
 mod pointer_tests;
 #[cfg(test)]
 mod press_tests;
+#[cfg(test)]
+mod focus_tests;

@@ -38,7 +38,7 @@ pub(crate) mod clock;
 #[path = "../../tools/src/runner/deliveries.rs"]
 mod deliveries;
 mod scenarios;
-mod live;
+pub(crate) mod live;
 mod mockups;
 mod manifest;
 #[cfg(not(feature = "language-server"))]
@@ -172,7 +172,9 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                 bytes
             }));
         }
-        let result = if kind == 1 {
+        let result = if kind == 3 {
+            fixtures::plan(input)?
+        } else if kind == 1 {
             use loom_compiler::language::Fields;
             let request = loom_compiler::json::read(input, 2_000_032, 12, true)?;
             match request.string("operation")? {
