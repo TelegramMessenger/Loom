@@ -164,7 +164,8 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomInkedField, LoomF
         LoomTimePickerSpeech(time, label: label) { [environment = view?.runtime.environment] in environment?.localized($0) }
     }
     private(set) var label = ""
-    private(set) var isEnabled = true
+    private var available = true
+    var isEnabled: Bool { available && !isPassivePreview }
     private var state = LoomTimePickerState()
     private var requestedField: Int?
     private var layout: LoomTimePickerLayout?
@@ -207,8 +208,8 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomInkedField, LoomF
         let changed = next != palette
         palette = next
         label = e.style.accessibilityLabel
-        isEnabled = !e.style.disabled && !e.style.hidden
-        if !isEnabled, isFocused { view?.window?.makeFirstResponder(nil) }
+        available = !e.style.disabled && !e.style.hidden
+        if isFocused, !isEnabled { view?.window?.makeFirstResponder(nil) }
         if state.show(LoomTimeValue(e.style.markers)) || fieldLayers.isEmpty || changed { redraw() }
     }
 
@@ -216,9 +217,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomInkedField, LoomF
         while fieldLayers.count > count { fieldLayers.removeLast().removeFromSuperlayer() }
         while fieldLayers.count < count {
             let layer = LoomTimeTextLayer()
-            layer.radius = LoomTimePickerLayout.radius
-            layer.inset = LoomTimePickerLayout.padding
-            layer.centered = true
+            layer.isTimeField = true
             ink.addSublayer(layer)
             fieldLayers.append(layer)
         }
@@ -295,7 +294,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomInkedField, LoomF
         redraw()
     }
 
-    var acceptsFocus: Bool { isEnabled }
+    var acceptsFocus: Bool { available }
 
     func keyDown(_ event: LoomInputEvent) -> Bool {
         guard isFocused else { return true }
@@ -342,26 +341,12 @@ final class LoomTimeTextLayer: LoomActionlessCALayer {
     private(set) var string = ""
     private(set) var color: CGColor = .black
     private(set) var fill: CGColor?
-    var radius: CGFloat = 0
-    var inset: CGSize = .zero
-    var centered = false
+    var isTimeField = false
     var font: LoomFont = TimePickerLayer.font
-
-    override init() {
-        super.init()
-        needsDisplayOnBoundsChange = true
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
 
     func configure(string: String, color: CGColor, fill: CGColor?, scale: CGFloat) {
         guard string != self.string || color != self.color || fill != self.fill || scale != contentsScale else { return }
+        if self.string.isEmpty { needsDisplayOnBoundsChange = true }
         self.string = string
         self.color = color
         self.fill = fill
@@ -384,7 +369,7 @@ final class LoomTimeTextLayer: LoomActionlessCALayer {
     }
 
     func measure() -> CGSize {
-        let s = metrics().size
+        let s = metrics().size, inset = isTimeField ? LoomTimePickerLayout.padding : .zero
         return CGSize(width: s.width + inset.width, height: s.height + inset.height)
     }
 
@@ -396,7 +381,7 @@ final class LoomTimeTextLayer: LoomActionlessCALayer {
         }
         if let fill {
             ctx.saveGState()
-            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: LoomTimePickerLayout.radius, cornerHeight: LoomTimePickerLayout.radius, transform: nil))
             ctx.clip()
             ctx.setFillColor(fill)
             ctx.fill(bounds)
@@ -404,7 +389,7 @@ final class LoomTimeTextLayer: LoomActionlessCALayer {
         }
         let x = ((bounds.width - m.size.width) / 2).rounded()
         let y = ((bounds.height - m.size.height) / 2).rounded()
-        let pen = centered ? (m.size.width - m.width) / 2 : 0
+        let pen = isTimeField ? (m.size.width - m.width) / 2 : 0
         ctx.configureGlyphs(smooth: contentsScale == 1)
         ctx.setFillColor(color)
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
