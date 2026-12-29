@@ -734,6 +734,7 @@ fn local_overshoot_is_constrained_only_for_opacity() {
     timeline.advance(0.5, &mut out);
     assert_eq!(x(&timeline, layer), Some(1.625));
     assert_eq!(timeline.presentation(layer, Property::Opacity), Some(1.0));
+}
 
 const RESIDUAL_SIZE: (f64, f64) = (100.0, 40.0);
 
