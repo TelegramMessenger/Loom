@@ -2171,13 +2171,13 @@ impl<'doc> Page<'doc> {
         })
     }
 
-    pub fn is_on_hidden_page(&mut self, instance: u32) -> bool {
+    pub fn is_on_hidden_page(&mut self, instance: u32, keep_pagers: bool) -> bool {
         let mut held = instance;
         let mut next = self.session.instances().get(instance as usize).and_then(|item| item.parent);
         while let Some(at) = next {
             let (Some(owner), Some(page)) = (self.layout.element(at as usize), self.layout.element(held as usize)) else { return false };
             let tree = &mut self.layout.layout.tree;
-            if tree.is_pager(owner) && !tree.page_attached(owner, page) || tree.n(owner).kind == crate::layout::tree::Kind::Fits && tree.chosen(owner) != page {
+            if !keep_pagers && tree.is_pager(owner) && !tree.page_attached(owner, page) || tree.n(owner).kind == crate::layout::tree::Kind::Fits && tree.chosen(owner) != page {
                 return true;
             }
             if !tree.n(owner).kind.transparent() {
@@ -2414,6 +2414,70 @@ impl<'doc> Page<'doc> {
     pub fn field_at(&mut self, wanted: u8, point: Point) -> Result<Option<u64>> {
         let hit = self.hit_where(None, point, |kind, control| kind == wanted && !control.busy)?;
         Ok(hit.map(|h| self.session.instances()[h.instance as usize].identity.0))
+    }
+
+    fn search_at(
+        &mut self,
+        identity: InstanceId,
+        point: Point,
+    ) -> Result<Option<(u32, crate::controls::search::Search, crate::controls::search::Layout, Point)>> {
+        let Some(instance) = self.session.instances().iter().position(|item| item.identity == identity) else { return Ok(None) };
+        let Some(element) = self.layout.element(instance) else { return Ok(None) };
+        if self.session.instances()[instance].kind != Kind::SearchField as u8 { return Ok(None) }
+        let frame = self.layout.shifted_frame(element);
+        let instance = u32::try_from(instance).map_err(|_| Error::InvalidReference)?;
+        let text = self.layout.active_field(instance).map_or_else(
+            || self.layout.content(&self.session, instance).map(|(text, _)| text),
+            |field| Ok(field.edit.text().to_owned()),
+        )?;
+        let style = self.layout.layout.tree.style(element);
+        let layout = crate::controls::search::Layout {
+            size: Point { x: frame.width, y: frame.height },
+            clear_size: Point { x: 16., y: 16. },
+            left: !crate::controls::search::query(&text).is_empty(),
+            bare_insets: style.has(crate::layout::style::flag::BARE_SEARCH).then_some((style.padding.leading, style.padding.trailing)),
+            ..Default::default()
+        };
+        let mut local = Point { x: point.x - frame.x, y: point.y - frame.y };
+        if self.layout.layout.tree.n(element).has(crate::layout::tree::bit::RTL) {
+            local.x = frame.width - local.x;
+        }
+        let search = crate::controls::search::Search {
+            focused: self.layout.search_is_open(instance, identity),
+            text: !crate::controls::search::query(&text).is_empty(),
+            loading: self.layout.search_is_loading(element),
+            bare: style.has(crate::layout::style::flag::BARE_SEARCH),
+            ..Default::default()
+        };
+        Ok(Some((instance, search, layout, local)))
+    }
+
+    fn search_control_at(&mut self, point: Point) -> Result<Option<InstanceId>> {
+        self.after_slide(None, |_, scene, session| {
+            let at = scene.control_under(point)? as usize;
+            let node = session.instances().get(at)?;
+            (node.kind == Kind::SearchField as u8 && !scene.targets[at].control.disabled).then_some(node.identity)
+        })
+    }
+
+    pub fn search_clear_press(&mut self, point: Point, scale: f64) -> Result<Option<InstanceId>> {
+        let Some(identity) = self.search_control_at(point)? else { return Ok(None) };
+        let Some((_, search, layout, local)) = self.search_at(identity, point)? else { return Ok(None) };
+        Ok(search.presses_clear(local, layout, scale).then_some(identity))
+    }
+
+    pub fn search_clear_release(&mut self, identity: InstanceId, point: Point, scale: f64) -> Result<Option<(u32, bool)>> {
+        if self.search_control_at(point)? != Some(identity) { return Ok(None); }
+        let Some((instance, search, layout, local)) = self.search_at(identity, point)? else { return Ok(None) };
+        let release = search.release(local, true, true, layout, scale);
+        Ok(matches!(release, crate::controls::search::Release::Cancel).then_some((instance, search.cancellation() == crate::controls::search::Cancellation::Clear)))
+    }
+
+    pub fn search_field_place(&mut self, identity: InstanceId) -> Result<Option<usize>> {
+        self.sync_controls()?;
+        let state = self.interaction.as_ref().ok_or(Error::PageFault)?;
+        let mut fields = state.view.targets().iter().enumerate().filter(|(_, target)| target.control.kind == crate::controls::widgets::Kind::Field);
+        Ok(fields.position(|(instance, _)| self.session.instances().get(instance).is_some_and(|node| node.identity == identity)))
     }
 
     pub fn text_drop_at(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
