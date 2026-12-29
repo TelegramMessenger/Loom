@@ -1150,6 +1150,199 @@ extern "C" fn loom_vector_pad_vertices(
     )
 }
 
+use crate::vectors::{LoomVectorEncoded, LoomVectorHead, LoomVectorNode, Parts};
+use loom_vectors::vector::Limits as LoomVectorLimits;
+
+numbers!(LoomVectorNode);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_open(
+    bytes: *const u8,
+    length: usize,
+    start: usize,
+    limits: LoomVectorLimits,
+    is_checked: bool,
+    nodes: *mut LoomVectorNode,
+    count: usize,
+) -> LoomVectorHead {
+    guard(LoomVectorHead::failed(), || {
+        let mut head = LoomVectorHead::default();
+        head.state = change(
+            (bytes, length),
+            (no_input(), 0),
+            (no_input(), 0),
+            (nodes, count),
+            |bytes, _, _, nodes| {
+                head = crate::vectors::open(bytes, start, &limits, is_checked, nodes);
+                head.state == DONE
+            },
+        );
+        head
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_words(
+    bytes: *const u8,
+    length: usize,
+    start: usize,
+    head: LoomVectorHead,
+    limits: LoomVectorLimits,
+    output: *mut u32,
+    count: usize,
+) -> u32 {
+    change(
+        (bytes, length),
+        (no_input(), 0),
+        (no_input(), 0),
+        (output, count),
+        |bytes, _, _, output| crate::vectors::words(bytes, start, &head, &limits, output),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_floats(
+    bytes: *const u8,
+    length: usize,
+    start: usize,
+    output: *mut f32,
+    count: usize,
+) -> u32 {
+    change(
+        (bytes, length),
+        (no_input(), 0),
+        (no_input(), 0),
+        (output, count),
+        |bytes, _, _, output| crate::vectors::floats(bytes, start, output),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_refusal(
+    bytes: *const u8,
+    length: usize,
+    start: usize,
+    limits: LoomVectorLimits,
+    is_checked: bool,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(bytes, length, |bytes| {
+            bytes.map_or(REFUSED_ANSWER, |bytes| {
+                crate::vectors::refusal(bytes, start, &limits, is_checked)
+            })
+        })
+    })
+}
+
+type VectorFloats = *const [u8; 4];
+
+fn vector_parts(
+    head: &LoomVectorHead,
+    verbs: *const u8,
+    points: VectorFloats,
+    [transforms, dashes]: [VectorFloats; 2],
+    nodes: *const LoomVectorNode,
+    words: *const u32,
+    output: (*mut u8, usize),
+    work: impl FnOnce(Parts, &mut [u8]) -> bool,
+) -> u32 {
+    let floats = |data: VectorFloats, count: usize| (data.cast(), count.saturating_mul(4));
+    pass(
+        (points, head.points.count),
+        (nodes, head.clip_nodes.saturating_add(head.nodes)),
+        (words, head.words),
+        [
+            (verbs, head.verbs.count),
+            floats(transforms, head.transforms.count),
+            floats(dashes, head.dashes.count),
+        ],
+        output,
+        false,
+        |points, nodes, words, [verbs, transforms, dashes], output| {
+            let parts = Parts {
+                head,
+                verbs,
+                points,
+                transforms: transforms.as_chunks().0,
+                dashes: dashes.as_chunks().0,
+                nodes,
+                words,
+            };
+            work(parts, output)
+        },
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_encode(
+    head: LoomVectorHead,
+    verbs: *const u8,
+    points: VectorFloats,
+    transforms: VectorFloats,
+    dashes: VectorFloats,
+    nodes: *const LoomVectorNode,
+    words: *const u32,
+    output: *mut u8,
+    length: usize,
+    start: usize,
+) -> LoomVectorEncoded {
+    guard(LoomVectorEncoded::failed(), || {
+        let mut encoded = LoomVectorEncoded::default();
+        let floats = [transforms, dashes];
+        let output = (output, length);
+        encoded.state = vector_parts(
+            &head,
+            verbs,
+            points,
+            floats,
+            nodes,
+            words,
+            output,
+            |parts, output| {
+                let answer = output
+                    .get_mut(start..)
+                    .and_then(|output| parts.encode(output));
+                answer.map(|answer| encoded = answer).is_some()
+            },
+        );
+        encoded
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_problem(
+    head: LoomVectorHead,
+    verbs: *const u8,
+    points: VectorFloats,
+    transforms: VectorFloats,
+    dashes: VectorFloats,
+    nodes: *const LoomVectorNode,
+    words: *const u32,
+    limits: LoomVectorLimits,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        let mut problem = REFUSED_ANSWER;
+        let floats = [transforms, dashes];
+        let nothing = ([0; 0].as_mut_ptr(), 0);
+        vector_parts(
+            &head,
+            verbs,
+            points,
+            floats,
+            nodes,
+            words,
+            nothing,
+            |parts, _| {
+                parts
+                    .problem(&limits)
+                    .map(|answer| problem = answer)
+                    .is_some()
+            },
+        );
+        problem
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_charts_series(values: *const f64, count: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(values, count, charts::series))
@@ -4471,6 +4664,24 @@ mod tests {
     };
 
     #[test]
+    fn span_plan_rejects_aliasing_short_buffers_and_invalid_lengths() {
+        let mark = SpanFields { start: 1, length: 1, slots: [1, 2, 3, 4, 5, 6] };
+        let mut output = [mark; 4];
+        let ptr = output.as_mut_ptr();
+        assert_eq!(loom_span_plan(3, ptr, 1, ptr, 3), 0);
+        assert_eq!(loom_span_plan(3, &mark, 1, ptr, 2), 0);
+        assert_eq!(loom_span_plan(3, &mark, usize::MAX, ptr, 3), 0);
+        assert_eq!(loom_span_plan(3, &mark, 1, ptr, usize::MAX), 0);
+        assert_eq!(loom_span_plan(3, &mark, 1, null_mut(), 3), 0);
+        assert_eq!(loom_span_plan(3, null(), 1, ptr, 3), 0);
+        assert_eq!(loom_span_plan(3, &mark, 0, ptr, 1), 1);
+        assert_eq!(output[0], SpanFields { length: 3, ..Default::default() });
+        assert_eq!(loom_span_plan(3, &mark, 1, ptr, 3), 3);
+        assert_eq!(output[1], mark);
+        assert_eq!(output[3], mark);
+    }
+
+    #[test]
     fn page_navigation_matches_the_swift_recording() {
         nav::replay::compare(loom_nav_back, loom_nav_swipe);
     }
@@ -7355,8 +7566,11 @@ control_calls! {
         input_keys::editor_selector(system, code, std::str::from_utf8(&byte).ok(), flags)
             .map_or(std::ptr::null(), CStr::as_ptr)
     };
-    fn loom_field_key_name(selector:*const c_char, length:usize) -> *const c_char = std::ptr::null(),
-        shown_string(selector.cast(), length, editing::field_key_name).map_or(std::ptr::null(), CStr::as_ptr);
+    fn loom_field_key_count() -> usize = 0, editing::FIELD_KEYS.len();
+    fn loom_field_key_selector(index:usize) -> *const c_char = c"".as_ptr(),
+        editing::FIELD_KEYS.get(index).map_or(c"", |entry| entry.0).as_ptr();
+    fn loom_field_key_value(index:usize) -> *const c_char = c"".as_ptr(),
+        editing::FIELD_KEYS.get(index).map_or(c"", |entry| entry.1).as_ptr();
 }
 
 control_calls! {
@@ -7500,6 +7714,21 @@ control_calls! {
             plan.is_some()
         });
         plan.unwrap_or_default()
+    };
+}
+
+use loom_runtime::span_storage::{SpanFields, span_plan};
+
+numbers!(SpanFields);
+
+control_calls! {
+    fn loom_span_plan(length:isize, marks:*const SpanFields, count:usize, output:*mut SpanFields, capacity:usize) -> usize = 0, {
+        let mut written = None;
+        let status = fill(marks, count, output, capacity, |marks, output| {
+            written = span_plan(length, marks, output);
+            written.is_some()
+        });
+        if status == DONE { written.unwrap_or(0) } else { 0 }
     };
 }
 
@@ -8007,6 +8236,22 @@ mod token_input {
                 Changes { added, removed, rearranged: diff.rearranged }
             })
         };
+        fn loom_token_removed(old:*const i64,before:usize,list:*const i64,after:usize,output:*mut i64,capacity:usize) -> usize = 0, {
+            let removed = lend_optional(old, before, |old| lend_optional(list, after, |list| {
+                Some(Difference::removed_ids(old?, list?))
+            }));
+            let Some(indices) = removed else { return 0 };
+            if indices.len() > capacity || indices.is_empty() {
+                return 0;
+            }
+            lend_written(output, indices.len(), |out| {
+                let Some(out) = out else { return 0 };
+                for (dst, &index) in out.iter_mut().zip(&indices) {
+                    *dst = index as i64;
+                }
+                indices.len()
+            })
+        };
         fn loom_token_text(changed:bool,matches:bool) -> u8 = 0, Field::text_change(changed, matches) as u8;
         fn loom_token_forward(previous:isize,start:usize) -> bool = false, {
             let mut caret = Caret::default();
@@ -8056,6 +8301,13 @@ mod token_input {
         let changes = convert(&mut output);
         assert_eq!((changes.added, changes.removed), (1, 2));
         assert_eq!(output, [1, 0, 1]);
+        let remove = |out: &mut [i64]| loom_token_removed(
+            old.as_ptr(), old.len(), new.as_ptr(), new.len(), out.as_mut_ptr(), out.len(),
+        );
+        assert_eq!(remove(&mut output[..1]), 0);
+        assert_eq!(output, [1, 0, 1]);
+        assert_eq!(remove(&mut output), 2);
+        assert_eq!(output, [0, 1, 1]);
     }
 
 }
@@ -8224,6 +8476,62 @@ control_calls! {
     fn loom_reorder_hold(drag:DragInput,x:f64,y:f64) -> bool = false, drag.finish(x,y);
     fn loom_reorder_position(drag:DragInput,x:f64,y:f64,ox:f64,oy:f64,cx:f64,cy:f64,start:f64) -> ControlRect = ControlRect::default(), drag.position(x,y,ox,oy,cx,cy,start);
     fn loom_reorder_scroll(drag:DragInput,x:f64,y:f64,frame:ControlRect) -> f64 = 0., drag.scroll(x,y,frame);
+}
+
+use loom_render::text::line_fit;
+
+numbers!(isize line_fit::Shaped line_fit::Scalar);
+
+control_calls! {
+    fn loom_cluster_prepare(clusters:*mut line_fit::Shaped, count:usize, kept:usize,
+                            units:*const u16, length:usize, offset:isize, breaks:*const isize,
+                            total:usize, fallback:*const line_fit::Scalar, scalars:usize) -> line_fit::Breaks = Default::default(), {
+        let mut plan = None;
+        change((units, length), (breaks, total), (fallback, scalars), (clusters, count), |units, breaks, fallback, cs| {
+            plan = line_fit::prepare(cs, kept, units, offset, breaks, fallback);
+            plan.is_some()
+        });
+        plan.unwrap_or_default()
+    };
+    fn loom_cluster_fit(clusters:*const line_fit::Shaped, count:usize, start:usize, width:f64,
+                        rtl:bool, wrap:bool) -> line_fit::Fit = Default::default(),
+        lend(clusters, count, |cs| cs.map(|cs| line_fit::fit(cs, start, width, rtl, wrap)).unwrap_or_default());
+    fn loom_cluster_retreat(clusters:*const line_fit::Shaped, count:usize, start:usize, end:usize) -> usize = start,
+        lend(clusters, count, |cs| cs.map_or(start, |cs| line_fit::retreat(cs, start, end)));
+    fn loom_cluster_widths(clusters:*const line_fit::Shaped, count:usize, start:usize,
+                           ends:*const isize, lines:usize, width:f64) -> line_fit::Widths = Default::default(),
+        lend(clusters, count, |cs| lend(ends, lines, |ends| {
+            cs.zip(ends).and_then(|(cs, ends)| line_fit::widths(cs, start, ends, width)).unwrap_or_default()
+        }));
+}
+
+#[cfg(test)]
+mod cluster_tests {
+    use super::*;
+
+    #[test]
+    fn loom_cluster_prepare_rejects_missing_or_overlapping_storage() {
+        let mut cs = [line_fit::Shaped { length: 1, tab: 1, ..Default::default() }];
+        let ptr = cs.as_mut_ptr();
+        let fallback = [line_fit::Scalar::default()];
+        let prepare = |input| loom_cluster_prepare(ptr, 1, 0, input, 1, 0, [1].as_ptr(), 1, fallback.as_ptr(), 0);
+        assert!(!prepare(null()).tabs);
+        assert!(!prepare(ptr.cast()).tabs);
+        assert_eq!(cs[0].allowed, 0);
+        assert!(prepare([9].as_ptr()).tabs);
+        assert_eq!(cs[0].allowed, 1);
+    }
+
+    #[test]
+    fn loom_cluster_fit_and_reuse_require_readable_clusters() {
+        let cs = [line_fit::Shaped { length: 1, advance: 7., ..Default::default() }];
+        let ends = [1];
+        assert_eq!(loom_cluster_fit(null(), 1, 0, 7., false, true).end, 0);
+        assert_eq!(loom_cluster_fit(cs.as_ptr(), 1, 0, 7., false, true).end, 1);
+        assert_eq!(loom_cluster_widths(cs.as_ptr(), 1, 0, null(), 1, 7.).upper, 0.);
+        assert_eq!(loom_cluster_widths(cs.as_ptr(), 1, 0, ends.as_ptr(), 1, 7.).lower, 7.);
+        assert_eq!(loom_cluster_retreat(cs.as_ptr(), 1, 0, usize::MAX), 0);
+    }
 }
 
 use crate::find_text;
