@@ -129,6 +129,8 @@ public final class HostWebPage: LinuxWebPage {
     }
 
     func receive(_ event: String, _ values: [String: Any]) {
+        if event == "started" { ended = false }
+        guard !ending, !ended || event == "started" else { return }
         switch event {
         case "cursor": cursor = ["link": 1, "text": 2][values["shape"] as? String ?? ""] ?? 0
         case "field":
@@ -148,7 +150,6 @@ public final class HostWebPage: LinuxWebPage {
         case "message" where keys.hears(values["body"] as? String ?? ""): break
         case "crashed": end()
         default:
-            if event == "started" { ended = false }
             if event == "history" { change(history: values) }
             self.event(event, values).map { client?.receive($0) }
         }

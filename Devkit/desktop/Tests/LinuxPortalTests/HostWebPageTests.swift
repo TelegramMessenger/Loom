@@ -123,6 +123,20 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertEqual(keys.compactMap { $0["key"] as? String }, ["b"])
     }
 
+    func testEventsAfterCrashAreIgnoredUntilStarted() {
+        let client = Client()
+        let page = HostWebPage([:], pane: nil, client: client)
+        defer { page.close() }
+
+        page.receive("crashed", [:])
+        page.receive("finished", [:])
+        XCTAssertEqual(client.stages, [])
+
+        page.receive("started", [:])
+        page.receive("finished", [:])
+        XCTAssertEqual(client.stages, [.started, .finished])
+    }
+
     func testEndAfterCloseDoesNotReleaseZeroID() {
         let pane = Pane()
         let client = Client()
