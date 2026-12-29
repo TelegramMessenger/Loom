@@ -46,6 +46,8 @@ mod tests {
         let id = motion_tests::test_page(&format!(r##"import effects
             state done = 0
             state missed = 0
+            state sides = [1, 1, 1, 1, 1]
+            state digits = "11111111111111111111111111111111111111111111111111111111111111111"
             VStack {{
                 Rect().frame(width: 40, height: 20).id("seat")
                 Rect().frame(width: 10, height: 10).id("start")
@@ -69,6 +71,14 @@ mod tests {
             on worded() {{
                 effects.play("frames:a:once", "seat", ["then": "finished", "size": "8", "duration": true])
                 effects.play("frames:a:once", "", ["then": "finished"])
+            }}
+            on grow() {{
+                sides = sides + sides
+                digits = digits + digits
+            }}
+            on long() {{
+                effects.fly("frames:a:once", sides, "seat", ["then": "finished"])
+                effects.play("frames:a:once", "seat", ["then": "finished", "size": digits, "duration": digits])
             }}
             on bare() {{ effects.play("frames:a", "seat", ["then": "finished"]) }}
             on many() {{
@@ -212,6 +222,34 @@ mod tests {
         assert_eq!(mounted(id, handle), [(super::super::host::effect_instance(number), name, frame, true)]);
         assert_eq!((at(id, 9., None, false).running.len(), mounted(id, handle).len()), (0, 0));
         assert!(crate::free(handle) && crate::free(id));
+    }
+
+    #[test]
+    fn a_place_of_too_many_numbers_and_a_number_of_too_many_digits_are_refused() {
+        let id = page();
+        let seen = at(id, 1., Some("long"), false);
+        assert_eq!(seen.running.len(), 1);
+        assert_eq!((seen.running[0].2, seen.due, seen.running[0].3), (seat(id, "seat"), 4., false));
+        assert_eq!(at(id, 1.1, None, false).counts[0], 1);
+        for _ in 0..10 {
+            at(id, 1.2, Some("grow"), false);
+        }
+        let sizes = {
+            let handle = find::<PageHandle>(id).unwrap();
+            let guard = handle.lock().unwrap();
+            let s = guard.as_ref().unwrap().page.snapshot().unwrap();
+            let values = s.session.values();
+            match (s.session.state()[2], s.session.state()[3]) {
+                (Value::List(range), Value::String(text)) => (values.list(range).unwrap().len(), values.string(text).unwrap().len()),
+                _ => (0, 0),
+            }
+        };
+        assert_eq!(sizes, (5 << 10, 65 << 10));
+        let seen = at(id, 5., Some("long"), false);
+        assert_eq!(seen.running.len(), 1);
+        assert_eq!((seen.running[0].2, seen.due, seen.running[0].3), (seat(id, "seat"), 8., false));
+        assert_eq!(at(id, 5.1, None, false).counts[0], 3);
+        assert!(crate::free(id));
     }
 
     #[test]

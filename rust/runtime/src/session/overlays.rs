@@ -1,12 +1,14 @@
 use super::*;
 use crate::page::effects::{Call, Options, Place, Sides, draws};
 
+const LONGEST_NUMBER: usize = 64;
+
 fn number(values: Values<'_>, value: Option<Value>) -> Option<f64> {
     match value? {
         Value::Int(whole) => Some(whole as f64),
         Value::Double(real) => Some(real),
         Value::Bool(flag) => Some(f64::from(u8::from(flag))),
-        Value::String(id) => values.string(id).ok()?.parse().ok(),
+        Value::String(id) => values.string(id).ok().filter(|text| text.len() <= LONGEST_NUMBER)?.parse().ok(),
         _ => None,
     }
 }
@@ -27,8 +29,8 @@ fn place(values: Values<'_>, value: Value) -> Place {
         return Place::Named(id.to_owned());
     }
     let Value::List(range) = value else { return Place::Nowhere };
-    match values.list(range).ok().map(|sides| sides.iter().map(|&side| finite(values, Some(side))).collect::<Option<Vec<_>>>()) {
-        Some(Some(sides)) if sides.len() == 4 => Place::Rect(Frame { x: sides[0], y: sides[1], width: sides[2], height: sides[3] }),
+    match values.list(range).ok().filter(|sides| sides.len() == 4).map(|sides| sides.iter().map(|&side| finite(values, Some(side))).collect::<Option<Vec<_>>>()) {
+        Some(Some(sides)) => Place::Rect(Frame { x: sides[0], y: sides[1], width: sides[2], height: sides[3] }),
         _ => Place::Nowhere,
     }
 }
