@@ -47,6 +47,13 @@ final class PortableLayerTests: HeldMotionTestCase {
         return view
     }
 
+    func testHostedLayerDepthSinksItsView() {
+        let view = LoomLayerView(SimpleLayer())
+        XCTAssertFalse(DesktopStage.isSunk(view))
+        view.hosted.zPosition = -1
+        XCTAssertTrue(DesktopStage.isSunk(view))
+    }
+
     func testAPopoverOpeningAwayFromThePointerIsNotReached() throws {
         let card = try view("Rect().frame(width: 30, height: 20).onTap {}"), point = CGPoint(x: 10, y: 10)
         LoomPopoverSurface(card, in: window.root, frame: card.frame, corner: 0, background: LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)).appear(.classic, from: card.frame, of: window.root) { _ in }
