@@ -149,11 +149,7 @@ public extension CATransform3D {
 
 public enum LoomBlobLayers {
     public static func settlingDuration(mass: CGFloat, stiffness: CGFloat, damping: CGFloat) -> Double {
-        let a = CASpringAnimation()
-        a.mass = mass
-        a.stiffness = stiffness
-        a.damping = damping
-        return a.settlingDuration
+        LoomCurve.settlingDuration(mass: Double(mass), stiffness: Double(stiffness), damping: Double(damping))
     }
 
     public static func animateSpring(
