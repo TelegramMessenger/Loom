@@ -2479,6 +2479,16 @@ extern "C" fn loom_tilt_focus(center: f32, band: f32, blur: f32) -> ascii_3d::ti
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_tilt_enabled(focus: ascii_3d::tilt::Focus) -> bool {
+    guard(false, || focus.enabled())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tilt_sigma(focus: ascii_3d::tilt::Focus, y: f32, scale: f32) -> f32 {
+    guard(0., || focus.sigma(y, scale))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_tilt_ramp(focus: ascii_3d::tilt::Focus, y: f32) -> f32 {
     guard(0., || focus.ramp(y))
 }
@@ -2522,6 +2532,11 @@ extern "C" fn loom_ascii_3d_bytes(id: u64) -> usize {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_byte(value: f32) -> u8 {
+    guard(0, || loom_ascii_3d::byte(value))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ascii_3d_display(linear: f32) -> u8 {
     guard(0, || loom_ascii_3d::display_byte(linear))
 }
@@ -2550,12 +2565,23 @@ extern "C" fn loom_ascii_3d_grid(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_projection(width: usize, height: usize, w: usize, h: usize) -> ascii_3d::Projection {
+    guard(ascii_3d::Projection::default(), || ascii_3d::projection(width, height, w, h))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_detail_count(level: usize, parents: *const u8, bytes: usize) -> usize {
+    guard(0, || lend(parents, bytes, |data| data.map_or(0, |v| ascii_3d::detail_count(level, v))))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ascii_3d_bounds(input: *const f32, count: usize, output: *mut f32, length: usize) -> u32 {
     guard(FAILED, || fill(input, count, output, length, ascii_3d::bounds))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ascii_3d_fine(
+extern "C" fn loom_ascii_3d_region(
+    level: isize,
     cw: usize,
     ch: usize,
     cols: usize,
@@ -2566,14 +2592,14 @@ extern "C" fn loom_ascii_3d_fine(
     floats: usize,
     output: *mut f32,
     capacity: usize,
-) -> usize {
-    guard(0, || {
-        let mut count = 0;
-        let result = fill(rects, floats, output, capacity, |rects, output| {
-            count = ascii_3d::fine([cw, ch, cols, rows, w, h], rects, output).unwrap_or(0);
-            true
+) -> loom_ascii_3d::FineRegion {
+    guard(Default::default(), || {
+        let mut region = None;
+        fill(rects, floats, output, capacity, |rects, output| {
+            region = ascii_3d::fine(level, [cw, ch, cols, rows, w, h], rects, output);
+            region.is_some()
         });
-        if result == DONE { count } else { 0 }
+        region.unwrap_or_default()
     })
 }
 
@@ -4305,6 +4331,58 @@ extern "C" fn loom_3d_cylinder(segments: isize) -> LoomBridgeAnswer {
         scene_primitives::mesh(Primitive::Cylinder { segments })
     })
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_3d_voxel_mesh(
+    sx: usize,
+    sy: usize,
+    sz: usize,
+    scale: f32,
+    palette: *const u32,
+    palette_count: usize,
+    cells: *const u8,
+    cell_count: usize,
+    shaded: bool,
+) -> scene_primitives::LoomVoxelSurface {
+    guard(scene_primitives::LoomVoxelSurface::empty(FAILED_ANSWER), || {
+        lend(palette, palette_count, |palette| {
+            lend(cells, cell_count, |cells| {
+                let Some((palette, cells)) = palette.zip(cells) else {
+                    return scene_primitives::LoomVoxelSurface::empty(REFUSED_ANSWER);
+                };
+                scene_primitives::voxel_mesh([sx, sy, sz], scale, palette, cells, shaded)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_3d_voxel_write(
+    id: u64,
+    vertices: *mut loom_terrain_particles::Vertex,
+    vertex_count: usize,
+    indices: *mut u32,
+    index_count: usize,
+) -> bool {
+    guard(false, || {
+        if overlaps(vertices, vertex_count, indices, index_count) {
+            return false;
+        }
+        let Some(surface) = find::<loom_render::scene_pictures::VoxelQuads>(id) else {
+            return false;
+        };
+        if vertex_count != surface.count() * 4 || index_count != surface.count() * 6 {
+            return false;
+        }
+        lend_written(vertices, vertex_count, |v| {
+            lend_written(indices, index_count, |i| {
+                v.zip(i).is_some_and(|(v, i)| surface.write(v, i))
+            })
+        })
+    })
+}
+
+impl Number for loom_terrain_particles::Vertex {}
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_3d_voxels(
@@ -8774,6 +8852,29 @@ mod spelling_tests {
         assert!(loom_bridge_free(sug.id));
         assert!(loom_bridge_free(opened.id));
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_components(kind: *const u8, length: usize) -> usize {
+    guard(1, || {
+        lend(kind, length, |data| {
+            data.and_then(|s| std::str::from_utf8(s).ok()).map_or(1, loom_gltf::writer_components)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_bounds(values: *const f32, count: usize, output: *mut f32, length: usize) -> u32 {
+    guard(FAILED, || fill(values, count, output, length, loom_gltf::write_bounds))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_gltf_write(json: *const u8, length: usize, bin: *const u8, size: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(json, length, |json| {
+            lend(bin, size, |bin| crate::bytes(|| loom_gltf::write_glb(json?, bin?)))
+        })
+    })
 }
 
 #[unsafe(no_mangle)]
