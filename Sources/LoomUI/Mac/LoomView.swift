@@ -3744,7 +3744,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             endLiveResizeState(relayout: false)
             cancelReorder(revert: true); endGlassPress(animated: false); pressEnd(at: nil); cancelScrollGestures(); layerScroll?.touchedScroll = nil
             finishAllReveals(); endPaging(); stopWatchingPress()
-            plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
             clearTextSelection(); updateLinkCursor(nil); updateTextActionHover(nil)
             anchoredPopover?.close(.noneDelayed(0))
         } else if liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) {
@@ -3777,7 +3776,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         hostedSubviewPress?.end(in: self)
         renderer.pointerTransforms?.reset()
         noteImageVisibility()
-        plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
         releasePointerLock()
         frameClock?.refresh()
         refreshInlinePlayback()
