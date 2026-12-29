@@ -174,7 +174,10 @@ mod tests {
     }
 
     fn widths(look: Look, labels: &[f64]) -> Vec<f64> {
-        look.layout(labels).slots(0.).map(|slot| slot.width).collect()
+        look.layout(labels)
+            .slots(0.)
+            .map(|slot| slot.width)
+            .collect()
     }
 
     #[test]
