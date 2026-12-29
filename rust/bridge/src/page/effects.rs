@@ -87,6 +87,15 @@ mod tests {
             on flood() {{
                 {flood}
             }}
+            on wild() {{
+                effects.play("frames:a:once", "seat", ["then": "finished", "size": "nan"])
+                effects.play("frames:a:once", "seat", ["then": "finished", "size": [8, "inf"]])
+                effects.play("frames:a:once", "seat", ["then": "finished", "duration": "inf"])
+                effects.play("frames:a:once", "seat", ["then": "finished", "inset": "-inf"])
+                effects.fly("frames:a:once", "start", "seat", ["then": "finished", "elevation": "nan"])
+                effects.fly("frames:a:once", "start", "seat", ["then": "finished", "scale": "inf"])
+            }}
+            on huge() {{ effects.play("frames:a:once", "seat", ["then": "finished", "size": 100000, "duration": 100000]) }}
             on finished() {{ done = done + 1 }}
             on missed() {{ missed = missed + 1 }}
         "##));
@@ -261,6 +270,21 @@ mod tests {
         assert_eq!((seen.running[0].2, seen.due), ([x + width / 2. - 4., y + height / 2. - 4., 8., 8.], 2.));
         assert_eq!(at(id, 1.1, None, false).counts[0], 1);
         assert_eq!((at(id, 2., None, false).counts[0], effect_count()), (2, 0));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_document_number_that_is_not_finite_refuses_the_effect_and_a_huge_one_is_bounded() {
+        use loom_runtime::page::effects::{MAX_DURATION, MAX_SIDE};
+        let id = page();
+        let seen = at(id, 1., Some("wild"), false);
+        assert_eq!((seen.hosted.len(), seen.running.len(), seen.due, effect_count()), (0, 0, f64::INFINITY, 0));
+        assert_eq!(at(id, 1.1, None, false).counts[0], 6);
+        let seen = at(id, 2., Some("huge"), false);
+        let [x, y, width, height] = seat(id, "seat");
+        assert_eq!(seen.running.len(), 1);
+        assert_eq!((seen.running[0].2, seen.due), ([x + width / 2. - MAX_SIDE / 2., y + height / 2. - MAX_SIDE / 2., MAX_SIDE, MAX_SIDE], 2. + MAX_DURATION));
+        assert_eq!((at(id, 2. + MAX_DURATION, None, false).running.len(), effect_count()), (0, 0));
         assert!(crate::free(id));
     }
 

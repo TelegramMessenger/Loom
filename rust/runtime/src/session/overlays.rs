@@ -50,15 +50,15 @@ fn options(values: Values<'_>, value: Option<Value>) -> Options {
         let field = Some(field);
         match values.string(key).unwrap_or_default() {
             "then" => options.then = text(values, field).filter(|name| !name.is_empty()).map(str::to_owned),
-            "elevation" => options.elevation = finite(values, field).unwrap_or(50.),
-            "scale" => options.scale = finite(values, field).unwrap_or(2.),
+            "elevation" => options.elevation = number(values, field).unwrap_or(50.),
+            "scale" => options.scale = number(values, field).unwrap_or(2.),
             "anchor" => options.anchor = text(values, field).unwrap_or("center").to_owned(),
-            "inset" => options.inset = finite(values, field).unwrap_or(0.),
+            "inset" => options.inset = number(values, field).unwrap_or(0.),
             "duration" => options.duration = number(values, field),
             "size" => {
                 options.size = match field {
-                    Some(Value::List(range)) => values.list(range).ok().map(|sides| Sides::Two(finite(values, sides.first().copied()), finite(values, sides.get(1).copied()))),
-                    _ => finite(values, field).map(Sides::One),
+                    Some(Value::List(range)) => values.list(range).ok().map(|sides| Sides::Two(number(values, sides.first().copied()), number(values, sides.get(1).copied()))),
+                    _ => number(values, field).map(Sides::One),
                 }
             }
             _ => {}
