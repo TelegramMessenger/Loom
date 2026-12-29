@@ -663,24 +663,6 @@ mod copying_tests {
     }
 }
 
-pub fn simple_text(page: u64) -> bool {
-    use loom_runtime::layout::tree::Kind::{self, *};
-    crate::with_page_snapshot(page, |s| {
-        let tree = &s.session.document().tree;
-        tree.nodes.iter().all(|n| {
-            matches!(
-                Kind::from_code(n.kind),
-                Some(Text | VStack | HStack | ZStack | Spacer | Rect)
-            )
-        }) && !tree.properties.iter().any(|p| {
-            matches!(
-                p.key,
-                241 | 125 | 79 | 42 | 47 | 46 | 146 | 147 | 135 | 84 | 72 | 173 | 149
-            )
-        })
-    })
-    .unwrap_or(false)
-}
 pub fn ready(
     live: bool,
     deferred: bool,
@@ -1232,4 +1214,22 @@ fn a_glyph_stands_on_the_baseline_and_ends_at_the_next_cluster() {
     );
     let picture = |start, end| find("a\u{fffc}b", &[], &[start], end, 0., 10., 8.).len();
     assert_eq!([picture(1, 2), picture(0, 2), picture(2, 3)], [0, 0, 1]);
+}
+
+#[cfg(test)]
+mod supported_kind_tests {
+    use super::*;
+    #[test]
+    fn supports_kind_handles_scroll_media_and_unsupported_kinds() {
+        assert!(supports(13, false, f64::NAN, f64::NAN));
+        assert!(supports(33, true, f64::NAN, f64::NAN));
+        assert!(supports(30, false, f64::NAN, f64::NAN));
+        assert!(!supports(30, true, f64::NAN, f64::NAN));
+        assert!(supports(4, false, 120., 80.));
+        assert!(!supports(4, false, f64::NAN, 80.));
+        assert!(!supports(23, false, f64::INFINITY, 80.));
+        assert!(!supports(23, false, 40., f64::NAN));
+        assert!(!supports(12, false, f64::NAN, f64::NAN));
+        assert!(!supports(8, false, f64::NAN, f64::NAN));
+    }
 }
