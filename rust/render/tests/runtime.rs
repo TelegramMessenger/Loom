@@ -12808,3 +12808,6 @@ fn software_chart_draws_the_prepared_plot_and_labels() {
         }
     }
 }
+
+#[path = "runtime/pie_chart.rs"]
+mod pie_chart;
