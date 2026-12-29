@@ -450,7 +450,7 @@ impl Simulation {
         }
     }
 
-    fn wake_all(&mut self) {
+    pub(super) fn wake_all(&mut self) {
         self.wake_softs();
         for set in self.letters.values() {
             if let Some(active) = &set.active { active.wake(&mut super::letters::Bodies(&mut self.world, true)); }
@@ -585,6 +585,7 @@ mod tests {
             seed: 1,
             pairs: Default::default(),
             layers: Default::default(),
+            regions: None,
             bounds: false,
             paused: false, continuous: false, inertia: 0.,
             hz: 60,
