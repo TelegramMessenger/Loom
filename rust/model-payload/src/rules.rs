@@ -16,7 +16,13 @@ impl Rule {
         let words = Words(bytes.as_chunks().0);
         match self {
             Self::Finite => magnitude(words) < f32::INFINITY.to_bits(),
-            Self::Within(bound) => magnitude(words) <= bound.to_bits(),
+            Self::Within(bound) => {
+                if bound >= 0.0 {
+                    magnitude(words) <= bound.abs().to_bits()
+                } else {
+                    words.0.is_empty()
+                }
+            }
             Self::Indices(count) => words.integers().max().is_some_and(|i| (i as usize) < count),
             Self::Joints(count) => bytes
                 .as_chunks()

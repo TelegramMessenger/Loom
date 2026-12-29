@@ -93,3 +93,49 @@ fn rotations_are_unit_quaternions() {
     assert!(!Rule::Rotations.holds(&floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0])));
     assert!(!Rule::Rotations.holds(&floats(&[0.0, 0.0, 0.0, 2.0])));
 }
+
+#[test]
+fn within_matches_the_plain_comparison_for_every_bound_and_value() {
+    let bounds = [
+        30.0,
+        1000.0,
+        1e9,
+        0.0,
+        -0.0,
+        f32::MIN_POSITIVE,
+        f32::MAX,
+        f32::INFINITY,
+        -1.0,
+        -30.0,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        -f32::NAN,
+    ];
+    for bound in bounds {
+        let above = f32::from_bits(bound.abs().to_bits().wrapping_add(1));
+        let below = f32::from_bits(bound.abs().to_bits().wrapping_sub(1));
+        let values = [
+            f32::NAN,
+            -f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            bound,
+            -bound,
+            above,
+            -above,
+            below,
+            -below,
+            0.0,
+            -0.0,
+            1e-45,
+            f32::MAX,
+            f32::MIN,
+        ];
+        assert!(Rule::Within(bound).holds(&[]));
+        for value in values {
+            let plain = [0.0, value].iter().all(|v| v.abs() <= bound);
+            let answer = Rule::Within(bound).holds(&floats(&[0.0, value]));
+            assert_eq!(answer, plain, "bound {bound} value {value}");
+        }
+    }
+}
