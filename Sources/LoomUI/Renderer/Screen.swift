@@ -362,6 +362,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func wakeHostedPage(byWheel: Bool = false) {
         guard drawsRustPage, let hostedPage, !byWheel || rustPagePlace == nil || !usesRustWheel || runtime.scrollHandlers else { return }
         if needsSwiftLayout, !hostedPage.holdsLists { return hostedPage.takeSwipes() }
+        if runtime.hasPendingChanges { hostingView?.hostIsBehind = true }
         if !runtime.lazyForEaches.isEmpty { keepElements() }
         hostedPage.wake { _ = layout(in: size) }
         endStoppedInput(at: clock.now)
@@ -436,7 +437,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     @discardableResult
     func rollRustWheel(stopping: Bool = false) -> Bool {
-        guard rustWheelMoves, stopping || rustRollPoint != nil, let page = rustPagePlace else { return false }
+        guard rustWheelMoves, stopping || rustRollPoint != nil, let page = rustPagePlace, hostedPage?.settle() != false else { return false }
         let event: [Value] = stopping ? [.int(9), .bool(false)] : [.int(10)]
         let rolls = inputRustPage(page.handle, page.size, scale: page.scale, at: .zero, events: [event]).consumed
         if stopping { rustRollPoint = nil } else { rustWheelMoves = rolls }
@@ -735,7 +736,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var title: String
     public let initialSize: CGSize
 
-    public var runtime: LoomRuntime { session.runtime }
+    public var runtime: LoomRustSession { session.runtime }
 
     public init(_ parts: Parts) {
         let images = parts.images, document = parts.document
@@ -768,7 +769,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         self.init(parts)
     }
 
-    public func change(_ animation: Double, _ body: (LoomRuntime) -> Void) {
+    public func change(_ animation: Double, _ body: (LoomRustSession) -> Void) {
         if animation > 0 { runtime.animateNextFlush(animation) }
         body(runtime)
     }
@@ -908,12 +909,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return made
     }
 
-    public func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {
+    public func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {
         if let emitted, emitted(name, args) { return }
         Log.note("event \(name)(\(args.map(\.text).joined(separator: ", ")))")
     }
 
-    public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
+    public func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) {
         if isRinging, !runtime.awaitsFlush { return }
         needsFlush?()
         if updates.isEmpty { redraw() }
@@ -925,7 +926,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return { [weak clock] in clock?.frames.remove(id) }
     }
 
-    public func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) { LeftTimers.follow(self) }
+    public func loomRuntimeWillScheduleActions(_ runtime: LoomRustSession) { LeftTimers.follow(self) }
 
     public func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas = .empty) {
         placement = Affine()
