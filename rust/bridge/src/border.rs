@@ -3591,22 +3591,22 @@ pub fn physics_kernels() -> loom_physics_ffi::Kernels {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_physics_limits(trust: u8) -> protocol::SettingsLimits {
-    protocol::SettingsLimits::preset(trust)
+    guard(protocol::SettingsLimits::preset(0), || protocol::SettingsLimits::preset(trust))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_physics_same_limits(a: protocol::SettingsLimits, b: protocol::SettingsLimits) -> bool {
-    a == b
+    guard(false, || a == b)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_physics_defaults() -> protocol::Settings {
-    protocol::Settings::default()
+    guard(protocol::Settings::default(), protocol::Settings::default)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_physics_validated(settings: protocol::Settings) -> protocol::Settings {
-    settings.validated()
+    guard(protocol::Settings::default(), || settings.validated())
 }
 
 #[unsafe(no_mangle)]
@@ -3629,13 +3629,12 @@ extern "C" fn loom_physics_body(id: u64, body: protocol::Body) -> i32 {
 extern "C" fn loom_scene_joint(
     id: u64, spec: *const u8, count: usize, a: i32, b: i32,
 ) -> camera::InstalledJoint {
-    use camera::InstalledJoint;
-    guard(InstalledJoint::NONE, || {
+    guard(camera::InstalledJoint::NONE, || {
         lend_short(spec, count, |input| {
             loom_runtime::session::packet::value(input?, |values, value| {
-                protocol::with_world(id, |world| InstalledJoint::install(world, values, value, a, b))?
+                protocol::with_world(id, |world| camera::InstalledJoint::install(world, values, value, a, b))?
             })?
-        }).unwrap_or(InstalledJoint::NONE)
+        }).unwrap_or(camera::InstalledJoint::NONE)
     })
 }
 
@@ -8838,7 +8837,9 @@ extern "C" fn loom_picture_host_frame(
     dy: f64,
     played: crate::picture_layer::Rect,
 ) -> crate::picture_layer::Rect {
-    loom_render::picture_layer::host::motion(frame.into(), [ax, ay], transform.into(), [dx, dy], played.into()).1.into()
+    guard(crate::picture_layer::Rect::default(), || {
+        loom_render::picture_layer::host::motion(frame.into(), [ax, ay], transform.into(), [dx, dy], played.into()).1.into()
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -8854,31 +8855,33 @@ extern "C" fn loom_picture_host_view(
     slot: crate::picture_layer::Transform,
     follows: bool,
 ) -> crate::picture_layer::Rect {
-    loom_render::picture_layer::host::HostPose {
-        own: own.into(),
-        frame: frame.into(),
-        anchor: [ax, ay],
-        transform: transform.into(),
-        transforms,
-        played: played.into(),
-        pressed: pressed.into(),
-        slot: follows.then(|| slot.into()),
-    }.offset_and_scale().into()
+    guard(crate::picture_layer::Rect::default(), || {
+        loom_render::picture_layer::host::HostPose {
+            own: own.into(),
+            frame: frame.into(),
+            anchor: [ax, ay],
+            transform: transform.into(),
+            transforms,
+            played: played.into(),
+            pressed: pressed.into(),
+            slot: follows.then(|| slot.into()),
+        }.offset_and_scale().into()
+    })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_host_fit(kind: u32, w: f64, h: f64, width: f64, height: f64) -> crate::picture_layer::Rect {
-    loom_render::picture_layer::host::fitted(kind, [w, h], [width, height]).into()
+    guard(crate::picture_layer::Rect::default(), || loom_render::picture_layer::host::fitted(kind, [w, h], [width, height]).into())
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_host_align(frame: crate::picture_layer::Rect, scale: f64) -> crate::picture_layer::Rect {
-    loom_render::picture_layer::host::whole(frame.into(), scale).into()
+    guard(crate::picture_layer::Rect::default(), || loom_render::picture_layer::host::whole(frame.into(), scale).into())
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_host_scale(requested: f64, width: f64, height: f64) -> f64 {
-    loom_render::picture_layer::host::scale(requested, width, height).unwrap_or(0.)
+    guard(0., || loom_render::picture_layer::host::scale(requested, width, height).unwrap_or(0.))
 }
 
 #[unsafe(no_mangle)]
