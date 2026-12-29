@@ -69,6 +69,7 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
         }
         if pictures.isEmpty {
             reels.wait(self) { [weak self] in self?.refresh() }
+            if shown.isHeldBack { wake(in: 0.25) }
         } else {
             show(pictures, shown)
         }
@@ -95,7 +96,7 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
             guard installed != key || layer.animation(forKey: "loom.frames") == nil else { return }
             stop()
             installed = key
-            let animation = keyframes(pictures, seconds: shown.seconds, begin: start)
+            let animation = keyframes(pictures, times: (0...pictures.count).map(shown.time(of:)), begin: start)
             animation.repeatCount = shown.passes == 0 ? .infinity : Float(shown.passes)
             if shown.passes > 0 {
                 layer.contents = name.split(separator: ":").contains("end=first") ? pictures.first : pictures.last
@@ -105,8 +106,6 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
             layer.add(animation, forKey: "loom.frames")
             return
         }
-        let frame = shown.seconds / Double(max(1, shown.length))
-        let length = Double(shown.piece) * frame
         let identity = "\(name) \(pixels) \(shown.piece) \(color?.components ?? [])"
         if installed != identity {
             layer.removeAllAnimations()
@@ -120,7 +119,9 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
             let number = shown.number + part
             let name = "loom.frames.\(number)"
             guard layer.animation(forKey: name) == nil else { continue }
-            let animation = keyframes(piece, seconds: Double(piece.count) * frame, begin: start + Double(number) * length)
+            let first = number * shown.piece
+            let times = (first...first + piece.count).map { shown.time(of: $0) - shown.time(of: first) }
+            let animation = keyframes(piece, times: times, begin: start + shown.time(of: first))
             animation.fillMode = .forwards
             animation.isRemovedOnCompletion = false
             layer.add(animation, forKey: name)
@@ -130,7 +131,7 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
                 layer.removeAnimation(forKey: key)
             }
         }
-        wake(in: min(Double(shown.number + 1) * length - shown.elapsed, end))
+        wake(in: min(shown.time(of: (shown.number + 1) * shown.piece) - shown.elapsed, end))
     }
 
     private func wake(in seconds: Double) {
@@ -144,12 +145,12 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
         layer.removeAllAnimations()
     }
 
-    private func keyframes(_ pictures: [CGImage], seconds: Double, begin: Double) -> CAKeyframeAnimation {
+    private func keyframes(_ pictures: [CGImage], times: [Double], begin: Double) -> CAKeyframeAnimation {
         let animation = CAKeyframeAnimation(keyPath: "contents")
         animation.values = pictures
-        animation.keyTimes = (0...pictures.count).map { NSNumber(value: Double($0) / Double(pictures.count)) }
+        animation.keyTimes = times.map { NSNumber(value: $0 / times[pictures.count]) }
         animation.calculationMode = .discrete
-        animation.duration = seconds
+        animation.duration = times[pictures.count]
         animation.beginTime = begin
         return animation
     }
@@ -160,9 +161,16 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let layout = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         let pictures = (0..<count).compactMap { number -> CGImage? in
-            let data = Data(frames.data[number * size.partialValue..<(number + 1) * size.partialValue])
+            let start = number * size.partialValue, row = width * 4
+            var data = Data()
+            if frames.rowBytes == row {
+                data = Data(frames.data[start..<start + size.partialValue])
+            } else {
+                data.reserveCapacity(row * height)
+                for line in 0..<height { data.append(contentsOf: frames.data[start + line * frames.rowBytes..<start + line * frames.rowBytes + row]) }
+            }
             guard let provider = CGDataProvider(data: data as CFData) else { return nil }
-            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: frames.rowBytes, space: space,
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: space,
                            bitmapInfo: layout, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }
         return pictures.count == count ? pictures : nil

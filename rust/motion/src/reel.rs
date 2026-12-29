@@ -1,6 +1,6 @@
 use super::{
-    batch_capacity, frame_key, Batch, Clock, ClockId, Element, FrameAsk, FrameKey, FrameStore, Source, SourceState,
-    MAX_BATCH_STEP, MAX_FRAME_BYTES, MAX_FRAME_SIDE, MAX_KEY_BYTES, SHOWN_RATE, STORE_BYTES,
+    batch_capacity, end_frame, frame_key, is_over, Batch, Clock, ClockId, Element, FrameAsk, FrameKey, FrameStore, Source, SourceState,
+    MAX_BATCH_STEP, MAX_FRAME_SIDE, MAX_KEY_BYTES, SHOWN_RATE, STORE_BYTES,
 };
 use std::collections::{HashMap, HashSet};
 use crate::media_clock::{MediaEvent, MediaShown, MediaSource};
@@ -34,9 +34,11 @@ pub struct Reel {
     pub length: usize,
     pub key: Option<FrameKey>,
     pub seconds: f64,
+    pub step: f64,
     pub elapsed: f64,
     pub passes: u32,
     pub tintable: bool,
+    pub is_held_back: bool,
     pub events: Vec<MediaEvent>,
 }
 
@@ -72,7 +74,43 @@ fn sharers(playing: &HashMap<(u64, u64), Playing>, held: &Held, clock: &ClockId)
     (count.max(1), bytes, windows.values().sum(), whole.contains_key(held))
 }
 
+fn position_at(seconds: f64, pass: f64, step: f64, length: usize) -> usize {
+    let seconds = seconds + step * 1e-6;
+    let passes = (seconds / pass).floor();
+    passes as usize * length + (((seconds - passes * pass) / step) as usize).min(length - 1)
+}
+
 impl<P> FrameStore<P> {
+    fn in_flight(&self) -> usize {
+        self.pictures
+            .iter()
+            .filter_map(|(frame, pictures)| Some(pictures.asked?.count * frame.width as usize * 4 * frame.height as usize))
+            .sum()
+    }
+
+    fn room_for(&mut self, needed: usize) -> bool {
+        if self.bytes + needed <= STORE_BYTES {
+            return true;
+        }
+        let mut held: HashSet<(&FrameKey, usize)> = HashSet::new();
+        for element in self.elements.values() {
+            held.extend(element.ahead.iter().map(|&index| (&element.frame, index)));
+        }
+        let mut oldest: Vec<_> = self.pictures.iter_mut().collect();
+        oldest.sort_by(|a, b| a.1.used.total_cmp(&b.1.used));
+        for (frame, pictures) in oldest {
+            let bytes = &mut self.bytes;
+            pictures.frames.retain(|&index, (_, size)| {
+                let keeps = *bytes + needed <= STORE_BYTES || held.contains(&(frame, index));
+                if !keeps {
+                    *bytes -= *size;
+                }
+                keeps
+            });
+        }
+        self.bytes + needed <= STORE_BYTES
+    }
+
     pub fn reel(&mut self, owner: u64, element: u64, name: &str, width: u32, height: u32, is_shown: bool, room: usize) -> Reel {
         let mut reel = Reel::default();
         let at = (owner, element);
@@ -83,16 +121,30 @@ impl<P> FrameStore<P> {
             }
             return reel;
         };
-        self.refused.remove(&at);
+        let refused = self.refused.remove(&at);
         let before = self.playing.remove(&at);
         if !(1..=MAX_FRAME_SIDE).contains(&width)
             || !(1..=MAX_FRAME_SIDE).contains(&height)
-            || width as usize * 4 * height as usize > MAX_FRAME_BYTES
+            || width as usize * 4 * height as usize > STORE_BYTES
         {
+            let shown = (format!("{name} {width}x{height}"), 0);
+            if refused.as_ref() != Some(&shown) {
+                reel.events.push(MediaEvent::Failed);
+            }
+            self.refused.insert(at, shown);
             return reel;
         }
         let frame = FrameKey { key: key.to_owned(), width, height };
         let now = self.now;
+        let id = if source.repeats() { ClockId::Shared(name.to_owned()) } else { ClockId::Own(owner, element) };
+        if matches!(id, ClockId::Own(..)) && self.elements.get(&at).is_some_and(|known| known.frame.key != frame.key) {
+            self.clocks.remove(&id);
+        }
+        let is_new = self.elements.get(&at).is_none_or(|known| known.clock != id || known.frame != frame);
+        if is_new {
+            self.leaving(at);
+            self.sweep();
+        }
         let asks = &mut self.asks;
         let opened = self.sources.entry(frame.key.clone()).or_insert_with(|| {
             asks.push_back(FrameAsk::Open { key: frame.key.clone() });
@@ -101,12 +153,9 @@ impl<P> FrameStore<P> {
         opened.used = now;
         let pictures = self.pictures.entry(frame.clone()).or_default();
         pictures.used = now;
-        let id = if source.repeats() { ClockId::Shared(name.to_owned()) } else { ClockId::Own(owner, element) };
-        if matches!(id, ClockId::Own(..)) && self.elements.get(&at).is_some_and(|known| known.frame.key != frame.key) {
-            self.clocks.remove(&id);
-        }
         let mut told = self.elements.get(&at).and_then(|known| known.told.clone());
-        let mut wanted = Vec::new();
+        let mut ahead = Vec::new();
+        let mut ask = None;
         let mut events = Vec::new();
         let is_gone = matches!(opened.state, SourceState::Failed) || pictures.failed;
         if let SourceState::Ready(info, timeline) = &opened.state
@@ -147,21 +196,31 @@ impl<P> FrameStore<P> {
             };
             let piece = if piece == 0 && (length > room || total > WHOLE_BYTES) { part } else { piece };
             let clock = self.clocks.entry(id.clone()).or_insert_with(Clock::default);
-            let at_position = |seconds: f64| (seconds / step_seconds + 1e-6) as usize;
+            let pass_seconds = (last - first + 1) as f64 / f64::from(info.rate);
+            let at_position = |seconds: f64| position_at(seconds, pass_seconds, step_seconds, length);
             let mut number = 0;
             let (moves, stands) = if is_shown {
                 let media = clock.clock.show(&source, timeline, now, self.is_active && !holds);
+                clock.at = now;
                 events = media.events;
-                (plays && media.moves, if holds { first } else { media.frame })
+                let is_exact = source.resting(range).is_some() || is_over(&source, range, info.rate, clock.clock.elapsed(now));
+                let stands = match () {
+                    _ if holds => first,
+                    _ if is_exact => media.frame,
+                    _ => first + (media.frame - first) / every * every,
+                };
+                (plays && media.moves, stands)
             } else {
                 if matches!(id, ClockId::Own(..)) {
                     clock.clock.leave_sight(now);
                 }
                 let position = if clock.shown.is_some() { at_position(clock.clock.elapsed(now)) % length } else { 0 };
-                (false, source.resting(range).unwrap_or(first + position * every))
+                let is_done = clock.shown.is_some() && is_over(&source, range, info.rate, clock.clock.elapsed(now));
+                let stands = source.resting(range).unwrap_or(if is_done { end_frame(&source, range) } else { first + position * every });
+                (false, stands)
             };
-            wanted = if !moves {
-                vec![first + (stands - first) / every * every]
+            let wanted = if !moves {
+                vec![stands]
             } else if piece == 0 {
                 (first..=last).step_by(every).collect()
             } else {
@@ -178,6 +237,11 @@ impl<P> FrameStore<P> {
             events.retain(|event| matches!(event, MediaEvent::Ended { .. }));
             reel.events = events;
             let is_complete = wanted.iter().all(|index| pictures.frames.contains_key(index));
+            ahead = wanted.clone();
+            let end = end_frame(&source, range);
+            if moves && !source.repeats() && !ahead.contains(&end) {
+                ahead.push(end);
+            }
             if moves {
                 let is_settled = is_complete || settled.is_some();
                 self.playing.insert(at, Playing { held: mine, clock: id.clone(), piece, bytes: total, window: wanted.len().min(length) * bytes, is_settled });
@@ -190,28 +254,27 @@ impl<P> FrameStore<P> {
             if is_complete {
                 reel.frames = wanted.clone();
                 reel.key = Some(frame.clone());
-                reel.seconds = if moves { length as f64 * step_seconds } else { 0. };
+                (reel.seconds, reel.step) = if moves { (pass_seconds, step_seconds) } else { (0., 0.) };
                 reel.elapsed = clock.clock.elapsed(now);
                 reel.passes = if source.repeats() { 0 } else { source.passes() };
                 if told.as_deref() != Some(&frame.key) {
                     reel.events.insert(0, MediaEvent::Loaded { frames: info.frames });
                     told = Some(frame.key.clone());
                 }
-            } else if !pictures.failed
+            }
+            if !pictures.failed
                 && pictures.asked.is_none()
-                && let Some(from) = wanted.iter().position(|index| !pictures.frames.contains_key(index))
+                && let Some(from) = ahead.iter().position(|index| !pictures.frames.contains_key(index))
             {
-                let start = wanted[from];
+                let start = ahead[from];
                 let step = every.min(MAX_BATCH_STEP);
                 let count = if every > MAX_BATCH_STEP {
                     1
                 } else {
                     let follows = |(at, index): &(usize, &usize)| **index == start + at * step && !pictures.frames.contains_key(*index);
-                    wanted[from..].iter().enumerate().take(batch_capacity(&frame)).take_while(follows).count()
+                    ahead[from..].iter().enumerate().take(batch_capacity(&frame)).take_while(follows).count()
                 };
-                self.request += 1;
-                pictures.asked = Some(Batch { request: self.request, first: start, count, step });
-                asks.push_back(FrameAsk::Frames { request: self.request, frame: frame.clone(), first: start, count, step });
+                ask = Some((start, step, count));
             }
         }
         if is_gone && told.as_deref() != Some(&frame.key) {
@@ -219,7 +282,24 @@ impl<P> FrameStore<P> {
             told = Some(frame.key.clone());
         }
         let turn = self.turns.get(&owner).copied().unwrap_or(0);
-        self.elements.insert(at, Element { clock: id, frame, picture: None, index: None, ahead: wanted, turn, told });
+        self.elements.insert(at, Element { clock: id, frame: frame.clone(), picture: None, index: None, ahead, turn, told });
+        if is_new {
+            self.sweep();
+        }
+        if let Some((first, step, mut count)) = ask {
+            let size = frame.width as usize * 4 * frame.height as usize;
+            let flight = self.in_flight();
+            while count > 0 && !self.room_for(flight + count * size) {
+                count -= 1;
+            }
+            if count == 0 {
+                reel.is_held_back = true;
+            } else if let Some(pictures) = self.pictures.get_mut(&frame) {
+                self.request += 1;
+                pictures.asked = Some(Batch { request: self.request, first, count, step });
+                self.asks.push_back(FrameAsk::Frames { request: self.request, frame, first, count, step });
+            }
+        }
         reel
     }
 
@@ -227,7 +307,23 @@ impl<P> FrameStore<P> {
         self.pictures.get(frame)?.frames.get(&index).map(|(pixels, _)| pixels)
     }
 
+    fn leaving(&mut self, at: (u64, u64)) {
+        let Some(known) = self.elements.get(&at) else { return };
+        if let Some(clock) = self.clocks.get_mut(&known.clock) {
+            clock.at = self.now;
+        }
+        if let Some(source) = self.sources.get_mut(&known.frame.key) {
+            source.used = self.now;
+        }
+    }
+
+    pub fn forget_at(&mut self, now: f64, owner: u64, element: u64) {
+        self.now = now;
+        self.forget(owner, element);
+    }
+
     pub fn forget(&mut self, owner: u64, element: u64) {
+        self.leaving((owner, element));
         self.refused.remove(&(owner, element));
         self.playing.remove(&(owner, element));
         self.elements.remove(&(owner, element));
@@ -499,13 +595,23 @@ mod tests {
 
     fn random_run(seed: u64, steps: usize) {
         let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        let (most, sides): (usize, &[u32]) = [(40, &[8, 64, 132, 200][..]), (6, &[132, 360, 512][..]), (1, &[8, 512, 1280][..])][random.below(3)];
+        let (most, sides): (usize, &[u32]) = [(40, &[8, 64, 132, 200, 360, 512][..]), (6, &[132, 360, 512][..]), (1, &[8, 512, 1280][..])][random.below(3)];
         let mut store: FrameStore<()> = FrameStore::default();
         let mut watched: HashMap<u64, Watched> = HashMap::new();
         let mut now = 1.;
-        for step in 0..steps {
-            now += [1. / 30., 1. / 30., 1. / 30., 0.5, 7.][random.below(5)];
-            if random.below(4) == 0 || watched.is_empty() {
+        let mut is_late = seed % 2 == 1;
+        let mut pending: Vec<(u64, FrameKey, usize)> = Vec::new();
+        let mut failed: HashSet<(String, u32)> = HashSet::new();
+        let mut delivered = false;
+        for step in 0..=steps {
+            let is_last = step == steps;
+            if is_last {
+                is_late = false;
+                watched.values_mut().for_each(|one| one.is_news = true);
+            } else {
+                now += [1. / 30., 1. / 30., 1. / 30., 0.5, 7.][random.below(5)];
+            }
+            if !is_last && (random.below(4) == 0 || watched.is_empty()) {
                 let element = random.below(most) as u64;
                 let choice = random.below(6);
                 if choice == 0 && watched.remove(&element).is_some() {
@@ -532,7 +638,6 @@ mod tests {
                 }
             }
             store.clock_at(now, true, false);
-            let mut delivered = false;
             for _ in 0..10_000 {
                 let mut elements: Vec<u64> = watched.keys().copied().collect();
                 elements.sort_unstable();
@@ -546,15 +651,19 @@ mod tests {
                     one.wake = f64::INFINITY;
                     assert!(reel.frames.len() <= one.room, "seed {seed} step {step}: {} frames for room {}: {}", reel.frames.len(), one.room, one.name);
                     if reel.frames.is_empty() {
+                        if reel.is_held_back {
+                            one.wake = now + 0.25;
+                        }
                         one.waits_since.get_or_insert(now);
                         continue;
                     }
                     one.waits_since = None;
                     if reel.seconds > 0. {
-                        let step_seconds = reel.seconds / reel.length as f64;
                         let passes = if reel.passes == 0 { f64::INFINITY } else { f64::from(reel.passes) };
                         if reel.piece > 0 {
-                            one.wake = now + ((reel.number + 1) as f64 * reel.piece as f64 * step_seconds - reel.elapsed).max(0.);
+                            let next = (reel.number as usize + 1) * reel.piece;
+                            let at = (next / reel.length) as f64 * reel.seconds + (next % reel.length) as f64 * reel.step;
+                            one.wake = now + (at - reel.elapsed).max(0.);
                         }
                         if passes.is_finite() {
                             one.wake = one.wake.min(now + (passes * reel.seconds - reel.elapsed).max(0.));
@@ -564,24 +673,42 @@ mod tests {
                 }
                 delivered = false;
                 let asks: Vec<_> = std::iter::from_fn(|| store.take_ask()).collect();
-                if asks.is_empty() {
+                if asks.is_empty() && pending.is_empty() {
                     break;
                 }
                 for ask in asks {
                     match ask {
-                        FrameAsk::Open { key } => store.opened(&key, FrameInfo { width: 8, height: 8, frames: 1100, rate: 30, tintable: false }),
-                        FrameAsk::Frames { request, frame, count, .. } => {
-                            let row = frame.width as usize * 4;
-                            store.deliver_with(request, row, &vec![0; row * frame.height as usize * count], |_, _| Some(()));
-                            assert!(store.bytes() <= STORE_BYTES, "seed {seed} step {step}: {} bytes", store.bytes());
+                        FrameAsk::Open { key } => {
+                            store.opened(&key, FrameInfo { width: 8, height: 8, frames: 1100, rate: 30, tintable: false });
+                            delivered = true;
                         }
+                        FrameAsk::Frames { request, frame, count, .. } => pending.push((request, frame, count)),
                         FrameAsk::Close { .. } => {}
                     }
+                }
+                let now_given = if is_late { random.below(pending.len() + 1) } else { pending.len() };
+                for _ in 0..now_given {
+                    let (request, frame, count) = pending.swap_remove(random.below(pending.len()));
                     delivered = true;
+                    if is_late && random.below(100) == 0 {
+                        store.frames_failed(request);
+                        failed.insert((frame.key.clone(), frame.width));
+                        continue;
+                    }
+                    let row = frame.width as usize * 4 + if is_late { [0, 64][random.below(2)] } else { 0 };
+                    store.deliver_tight(request, row, &vec![0; row * frame.height as usize * count], |_, _| Some(()));
+                    assert!(store.bytes() <= STORE_BYTES, "seed {seed} step {step}: {} bytes", store.bytes());
+                }
+                if now_given == 0 && !delivered {
+                    break;
                 }
             }
+            let in_flight = store.in_flight();
+            assert!(store.bytes() + in_flight <= STORE_BYTES, "seed {seed} step {step}: {} held, {in_flight} in flight", store.bytes());
             for one in watched.values() {
-                assert!(one.waits_since.is_none_or(|since| now - since < 30.), "seed {seed} step {step}: {} waits for ever", one.name);
+                let is_failed = failed.contains(&(one.name.split(':').nth(1).unwrap_or_default().to_owned(), one.side));
+                let is_due = one.waits_since.is_some_and(|since| is_last || seed % 2 == 0 && now - since >= 60.);
+                assert!(is_failed || !is_due, "seed {seed} step {step}: {} {} waits for ever, shown {}", one.name, one.side, one.is_shown);
                 let Some((reel, at)) = &one.given else { continue };
                 if reel.seconds == 0. || one.waits_since.is_some() || one.wake <= now + 1e-6 {
                     continue;
@@ -589,7 +716,7 @@ mod tests {
                 let (first, last, every) = frames_of(&one.name);
                 let length = (last - first) / every + 1;
                 assert_eq!(reel.length, length, "seed {seed} step {step}: {}", one.name);
-                let position = ((reel.elapsed + now - at) / (every as f64 / 30.) + 1e-6) as usize;
+                let position = position_at(reel.elapsed + now - at, reel.seconds, reel.step, length);
                 if reel.passes > 0 && position >= length * reel.passes as usize {
                     continue;
                 }
@@ -707,6 +834,247 @@ mod tests {
     #[test]
     fn loops_that_join_whole_ones_fit_with_one_frame_each() {
         crowd_of(&[(0, 3, 30), (45, 25, 180)], 360);
+    }
+
+    fn drain(store: &mut FrameStore<()>, frames: usize) -> Vec<(u64, FrameKey, usize)> {
+        let asks: Vec<_> = std::iter::from_fn(|| store.take_ask()).collect();
+        asks.into_iter()
+            .filter_map(|ask| match ask {
+                FrameAsk::Open { key } => {
+                    store.opened(&key, FrameInfo { width: 8, height: 8, frames, rate: 30, tintable: false });
+                    None
+                }
+                FrameAsk::Frames { request, frame, count, .. } => Some((request, frame, count)),
+                FrameAsk::Close { .. } => None,
+            })
+            .collect()
+    }
+
+    fn give(store: &mut FrameStore<()>, (request, frame, count): (u64, FrameKey, usize), padding: usize) {
+        let row = frame.width as usize * 4 + padding;
+        store.deliver_tight(request, row, &vec![0; row * frame.height as usize * count], |_, _| Some(()));
+        assert!(store.bytes() <= STORE_BYTES, "{} bytes", store.bytes());
+    }
+
+    #[test]
+    fn two_loops_as_large_as_the_store_never_ask_for_both_at_once() {
+        let mut store: FrameStore<()> = FrameStore::default();
+        let mut waits = false;
+        for turn in 0..6 {
+            store.clock_at(1. + f64::from(turn) / 30., true, false);
+            let mut out = Vec::new();
+            for element in [1, 2] {
+                waits |= store.reel(0, element, &format!("frames:k{element}:loop"), 4096, 4096, true, 1024).is_held_back;
+            }
+            out.extend(drain(&mut store, 3));
+            assert!(out.len() <= 1, "{} asks out", out.len());
+            out.into_iter().for_each(|ask| give(&mut store, ask, 0));
+        }
+        assert!(waits);
+        store.forget(0, 1);
+        store.clock_at(2., true, false);
+        assert!(!store.reel(0, 2, "frames:k2:loop", 4096, 4096, true, 1024).is_held_back);
+        drain(&mut store, 3).into_iter().for_each(|ask| give(&mut store, ask, 0));
+        assert!(!store.reel(0, 2, "frames:k2:loop", 4096, 4096, true, 1024).frames.is_empty());
+    }
+
+    #[test]
+    fn padded_rows_are_counted_without_their_padding() {
+        let mut store: FrameStore<()> = FrameStore::default();
+        for _ in 0..3 {
+            store.clock_at(1., true, false);
+            store.reel(0, 1, "frames:a:loop", 4096, 4096, true, 1024);
+            drain(&mut store, 1).into_iter().for_each(|ask| give(&mut store, ask, 64));
+        }
+        assert_eq!(store.bytes(), STORE_BYTES);
+    }
+
+    #[test]
+    fn a_frame_larger_than_the_store_fails() {
+        let mut store: FrameStore<()> = FrameStore::default();
+        store.clock_at(1., true, false);
+        assert_eq!(store.reel(0, 1, "frames:a:loop", 4097, 4096, true, 1024).events, [MediaEvent::Failed]);
+        assert!(store.reel(0, 1, "frames:a:loop", 4097, 4096, true, 1024).events.is_empty());
+        assert!(store.take_ask().is_none());
+    }
+
+    #[test]
+    fn a_playback_that_has_ended_shows_the_frame_it_reports() {
+        for (name, end) in [("frames:a:once:rate=15", 5), ("frames:a:once:rate=15:from=1:end=first", 1), ("frames:a:once:rate=15:from=1", 5)] {
+            let mut store: FrameStore = FrameStore::default();
+            run(&mut store, 1., name, 8, 6);
+            store.clock_at(3., true, false);
+            let done = store.reel(0, 1, name, 8, 8, true, 1024);
+            assert_eq!((done.frames, done.events), (vec![end], vec![MediaEvent::Ended { frame: 5 }]), "{name}");
+            let mut store: FrameStore = FrameStore::default();
+            let mut shown = None;
+            for tick in 0..90 {
+                store.begin(0, 1. + f64::from(tick) / 30., true, false);
+                shown = store.show(0, 1, name, 8, 8).index;
+                store.end(0);
+                while let Some(ask) = store.take_ask() {
+                    match ask {
+                        FrameAsk::Open { key } => store.opened(&key, FrameInfo { width: 8, height: 8, frames: 6, rate: 30, tintable: false }),
+                        FrameAsk::Frames { request, count, .. } => {
+                            store.deliver(request, 32, &vec![0; 256 * count]);
+                        }
+                        FrameAsk::Close { .. } => {}
+                    }
+                }
+            }
+            assert_eq!(shown, Some(end), "{name}");
+        }
+    }
+
+    #[derive(Default)]
+    struct Seen {
+        frame: Option<usize>,
+        events: Vec<String>,
+    }
+
+    fn served(store: &mut FrameStore<()>, info: impl Fn(&str) -> (usize, u32)) -> bool {
+        let asks: Vec<_> = std::iter::from_fn(|| store.take_ask()).collect();
+        let answered = !asks.is_empty();
+        for ask in asks {
+            match ask {
+                FrameAsk::Open { key } => {
+                    let (frames, rate) = info(&key);
+                    store.opened(&key, FrameInfo { width: 8, height: 8, frames, rate, tintable: false });
+                }
+                FrameAsk::Frames { request, count, .. } => {
+                    store.deliver_tight(request, 32, &vec![0; 256 * count], |_, _| Some(()));
+                }
+                FrameAsk::Close { .. } => {}
+            }
+        }
+        answered
+    }
+
+    impl Seen {
+        fn tell(&mut self, events: &[MediaEvent]) {
+            for event in events {
+                if matches!(event, MediaEvent::Loaded { .. } | MediaEvent::Ended { .. } | MediaEvent::Failed) {
+                    self.events.push(format!("{event:?}"));
+                }
+            }
+            self.events.sort();
+            self.events.dedup();
+        }
+    }
+
+    fn any_name(random: &mut Random) -> String {
+        let mut name = format!("frames:{}:{}", ["a", "b", "c", "d", "e"][random.below(5)], ["loop", "once", "once", "still"][random.below(4)]);
+        if random.below(3) == 0 {
+            name += &format!(":from={}", [0, 1, 3, 5, 700][random.below(5)]);
+        }
+        if random.below(3) == 0 {
+            name += &format!(":to={}", [0, 1, 4, 5, 100, 1099][random.below(6)]);
+        }
+        if random.below(2) == 0 {
+            name += &format!(":rate={}", 1 + random.below(60));
+        }
+        for (option, one_in) in [(":count=2", 5), (":count=3", 8), (":end=first", 5), (":end=last", 8), (":keep", 6), (":paused", 8)] {
+            if random.below(one_in) == 0 {
+                name += option;
+            }
+        }
+        if random.below(4) == 0 {
+            name += &format!(":play={}", random.below(4));
+        }
+        name
+    }
+
+    fn against_linux(seed: u64, ticks: usize) {
+        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let sources: Vec<(usize, u32)> = (0..4).map(|_| ([1, 2, 6, 1100][random.below(4)], [1, 7, 24, 30, 60, 120][random.below(6)])).collect();
+        let info = |key: &str| sources.get(usize::from(key.as_bytes()[0] - b'a')).copied().unwrap_or((0, 0));
+        let mut linux: FrameStore<()> = FrameStore::default();
+        let mut mac: FrameStore<()> = FrameStore::default();
+        let mut name = any_name(&mut random);
+        let mut now = 1.;
+        let mut log = Vec::new();
+        for tick in 0..ticks {
+            now += [0.0137137, 0.0341341, 0.1013013, 0.5029029, 7.0031031][random.below(5)];
+            let before = name.clone();
+            match random.below(20) {
+                0 => name = any_name(&mut random),
+                1 => name = name.strip_suffix(":paused").map_or_else(|| format!("{name}:paused"), str::to_owned),
+                2 => name = format!("{}:play={}", name.split(":play=").next().unwrap(), random.below(4)),
+                _ => {}
+            }
+            let (mut old, mut new) = (Seen::default(), Seen::default());
+            if name != before {
+                linux.begin(0, now - 1e-7, true, false);
+                old.tell(&linux.show(0, 1, &before, 8, 8).events);
+                linux.end(0);
+                mac.clock_at(now - 1e-7, true, false);
+                new.tell(&mac.reel(0, 1, &before, 8, 8, true, 1024).events);
+            }
+            for _ in 0..2000 {
+                linux.begin(0, now, true, false);
+                let shown = linux.show(0, 1, &name, 8, 8);
+                linux.end(0);
+                old.tell(&shown.events);
+                old.frame = shown.index;
+                if !served(&mut linux, info) {
+                    break;
+                }
+            }
+            let mut is_on_an_edge = false;
+            for _ in 0..2000 {
+                mac.clock_at(now, true, false);
+                let reel = mac.reel(0, 1, &name, 8, 8, true, 1024);
+                new.tell(&reel.events);
+                new.frame = if reel.frames.is_empty() {
+                    None
+                } else if reel.seconds == 0. {
+                    Some(reel.frames[0])
+                } else {
+                    let within = reel.elapsed % reel.seconds / reel.step;
+                    let passes = reel.elapsed / reel.seconds;
+                    is_on_an_edge = (within - within.round()).abs() < 1e-5 || (passes - passes.round()).abs() < 1e-6;
+                    let position = position_at(reel.elapsed, reel.seconds, reel.step, reel.length);
+                    let index = if reel.piece == 0 { position % reel.frames.len() } else { position - reel.number as usize * reel.piece };
+                    reel.frames.get(index).copied()
+                };
+                if !served(&mut mac, info) {
+                    break;
+                }
+            }
+            log.push(format!("{tick} {now:.4} {name} {:?}: show {:?} {:?}, reel {:?} {:?}", info(name.split(':').nth(1).unwrap()), old.frame, old.events, new.frame, new.events));
+            let is_there = info(name.split(':').nth(1).unwrap()).0 > 0;
+            assert!(
+                (!is_there || is_on_an_edge || old.frame == new.frame) && old.events == new.events,
+                "seed {seed}\n{}",
+                log[log.len().saturating_sub(5)..].join("\n")
+            );
+        }
+    }
+
+    #[test]
+    fn a_reel_shows_and_tells_what_the_linux_path_does() {
+        let setting = |name: &str, default: u64| std::env::var(name).ok().and_then(|text| text.parse().ok()).unwrap_or(default);
+        let first = setting("REEL_SEED", 0);
+        for seed in first..first + setting("REEL_SEEDS", 200) {
+            against_linux(seed, setting("REEL_STEPS", 200) as usize);
+        }
+    }
+
+    #[test]
+    fn a_loop_nobody_showed_resumes_where_it_was() {
+        for name in ["frames:b:loop", "frames:a:loop"] {
+            let mut store: FrameStore = FrameStore::default();
+            run(&mut store, 1., name, 8, 90);
+            store.clock_at(2., true, false);
+            store.reel(0, 1, name, 8, 8, true, 1024);
+            if name == "frames:b:loop" {
+                run(&mut store, 2., "frames:b:loop:paused", 8, 90);
+            } else {
+                store.forget(0, 1);
+            }
+            let (again, _) = run(&mut store, 4., name, 8, 90);
+            assert!((again.elapsed - 1.).abs() < 1e-6, "{name}: {}", again.elapsed);
+        }
     }
 
     #[test]

@@ -34,6 +34,7 @@ pub struct LoomReel {
     pub number: u64,
     pub seconds: f64,
     pub elapsed: f64,
+    pub step: f64,
 }
 
 #[repr(C)]
@@ -53,6 +54,7 @@ const TINTABLE: u32 = 1;
 const LOADED: u32 = 2;
 const ENDED: u32 = 4;
 const FAILED: u32 = 8;
+const HELD_BACK: u32 = 16;
 
 fn now() -> f64 {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -67,9 +69,12 @@ fn show_at(now: f64, element: u64, name: &str, width: u32, height: u32, is_shown
     STORE.with_borrow_mut(|store| {
         store.clock_at(now, true, is_reduced);
         let reel = store.reel(0, element, name, width, height, is_shown, numbers.len());
-        let mut answer = LoomReel { passes: reel.passes, seconds: reel.seconds, elapsed: reel.elapsed, piece: reel.piece as u32, number: reel.number, length: reel.length as u32, ..Default::default() };
+        let mut answer = LoomReel { passes: reel.passes, seconds: reel.seconds, step: reel.step, elapsed: reel.elapsed, piece: reel.piece as u32, number: reel.number, length: reel.length as u32, ..Default::default() };
         if reel.tintable {
             answer.flags |= TINTABLE;
+        }
+        if reel.is_held_back {
+            answer.flags |= HELD_BACK;
         }
         for event in reel.events {
             match event {
@@ -96,7 +101,7 @@ fn show_at(now: f64, element: u64, name: &str, width: u32, height: u32, is_shown
 }
 
 pub(crate) fn forget(element: u64) {
-    STORE.with_borrow_mut(|store| store.forget(0, element));
+    STORE.with_borrow_mut(|store| store.forget_at(now(), 0, element));
 }
 
 pub(crate) fn take_ask(key: &mut [u8]) -> LoomReelAsk {
@@ -135,7 +140,7 @@ pub(crate) fn opened(key: &[u8], info: Option<FrameInfo>) {
 pub(crate) fn delivered(request: u64, row_bytes: usize, bytes: &[u8], numbers: &mut [u64]) -> bool {
     let mut at = 0;
     STORE.with_borrow_mut(|store| {
-        store.deliver_with(request, row_bytes, bytes, |_, _| {
+        store.deliver_tight(request, row_bytes, bytes, |_, _| {
             let number = NEXT.replace(NEXT.get() + 1);
             *numbers.get_mut(at)? = number;
             at += 1;

@@ -162,6 +162,14 @@ pub fn frame_key(name: &str) -> Option<&str> {
     parts.all(is_option).then_some(key)
 }
 
+fn end_frame(source: &MediaSource<'_>, (first, last): (usize, usize)) -> usize {
+    if source.has("end=first") { first } else { last }
+}
+
+fn is_over(source: &MediaSource<'_>, (first, last): (usize, usize), rate: u32, elapsed: f64) -> bool {
+    !source.repeats() && elapsed >= (last - first + 1) as f64 / f64::from(rate) * f64::from(source.passes())
+}
+
 fn batch_capacity(frame: &FrameKey) -> usize {
     let bytes = frame.width as usize * 4 * frame.height as usize;
     MAX_BATCH_FRAMES.min((BATCH_BYTES / bytes).max(1))
@@ -261,12 +269,21 @@ impl<P> FrameStore<P> {
                 };
                 shown.events = media.events;
                 shown.events.retain(|event| !matches!(event, MediaEvent::Loaded { .. }));
-                let wanted = if holds { first } else { first + (media.frame - first) / every * every };
+                let is_done = is_over(&source, range, info.rate, clock.clock.elapsed(now)) || source.resting(range).is_some();
+                let wanted = match () {
+                    _ if holds => first,
+                    _ if is_done => media.frame,
+                    _ => first + (media.frame - first) / every * every,
+                };
                 (wanted, media.moves && !holds)
             };
             let capacity = if plays { batch_capacity(&frame) } else { 1 };
             let depth = if plays { capacity + capacity / 2 + 1 } else { 1 };
             ahead = upcoming(wanted, every, range, source.repeats(), depth);
+            let end = end_frame(&source, range);
+            if plays && !source.repeats() && ahead.len() < depth && !ahead.contains(&end) {
+                ahead.push(end);
+            }
             if pictures.frames.contains_key(&wanted) {
                 (index, shown.moves) = (Some(wanted), plays);
             } else {
@@ -472,11 +489,20 @@ impl<P> FrameStore<P> {
         }
     }
 
-    pub fn deliver_with(
+    pub fn deliver_with(&mut self, request: u64, row_bytes: usize, bytes: &[u8], make: impl FnMut(&FrameKey, &[u8]) -> Option<P>) -> bool {
+        self.deliver_counted(request, row_bytes, bytes, false, make)
+    }
+
+    pub fn deliver_tight(&mut self, request: u64, row_bytes: usize, bytes: &[u8], make: impl FnMut(&FrameKey, &[u8]) -> Option<P>) -> bool {
+        self.deliver_counted(request, row_bytes, bytes, true, make)
+    }
+
+    fn deliver_counted(
         &mut self,
         request: u64,
         row_bytes: usize,
         bytes: &[u8],
+        is_tight: bool,
         mut make: impl FnMut(&FrameKey, &[u8]) -> Option<P>,
     ) -> bool {
         let Some((frame, batch)) = self.pictures.iter_mut().find_map(|(frame, pictures)| {
@@ -498,12 +524,13 @@ impl<P> FrameStore<P> {
             }
             return false;
         }
+        let kept = if is_tight { frame.width as usize * 4 * frame.height as usize } else { size };
         for (number, pixels) in bytes.chunks_exact(size).enumerate() {
-            if self.bytes + size > STORE_BYTES {
-                self.make_room(size * (batch.count - number));
+            if self.bytes + kept > STORE_BYTES {
+                self.make_room(kept * (batch.count - number));
             }
             let Some(pictures) = self.pictures.get_mut(&frame) else { return false };
-            if self.bytes + size > STORE_BYTES && number > 0 {
+            if self.bytes + kept > STORE_BYTES && number > 0 {
                 break;
             }
             let index = batch.first + number * batch.step;
@@ -511,8 +538,8 @@ impl<P> FrameStore<P> {
                 pictures.failed = true;
                 return false;
             };
-            self.bytes += size;
-            if let Some((_, old)) = pictures.frames.insert(index, (made, size)) {
+            self.bytes += kept;
+            if let Some((_, old)) = pictures.frames.insert(index, (made, kept)) {
                 self.bytes -= old;
             }
             if number == 0 {

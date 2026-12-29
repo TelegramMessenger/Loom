@@ -8,9 +8,13 @@ final class LoomReels<Picture>: @unchecked Sendable {
         var pictures: [Picture] = []
         var numbers: [UInt64] = []
         var passes = 0, piece = 0, number = 0, length = 0
-        var seconds = 0.0, elapsed = 0.0
-        var isTintable = false
+        var seconds = 0.0, step = 0.0, elapsed = 0.0
+        var isTintable = false, isHeldBack = false
         var events: [Value] = []
+
+        func time(of position: Int) -> Double {
+            Double(position / length) * seconds + Double(position % length) * step
+        }
     }
 
     private struct Tint: Hashable {
@@ -39,6 +43,7 @@ final class LoomReels<Picture>: @unchecked Sendable {
     func forget(_ element: UInt64) {
         loom_reel_forget(element)
         release()
+        if !waiting.isEmpty { DispatchQueue.main.async { [self] in answered() } }
     }
 
     func wait(_ waiter: AnyObject, _ again: @escaping () -> Void) { waiting[ObjectIdentifier(waiter)] = again }
@@ -57,8 +62,9 @@ final class LoomReels<Picture>: @unchecked Sendable {
         }
         (shown.passes, shown.piece, shown.number) = (Int(reel.passes), Int(reel.piece), Int(reel.number))
         shown.length = Int(reel.length)
-        (shown.seconds, shown.elapsed) = (reel.seconds, reel.elapsed)
+        (shown.seconds, shown.step, shown.elapsed) = (reel.seconds, reel.step, reel.elapsed)
         shown.isTintable = reel.flags & 1 != 0
+        shown.isHeldBack = reel.flags & 16 != 0
         if reel.flags & 2 != 0 { shown.events.append(LoomMediaPlaybackEvent.loaded(frames: Int(reel.total))) }
         if reel.flags & 4 != 0 { shown.events.append(LoomMediaPlaybackEvent.ended(frame: Int(reel.end_frame))) }
         if reel.flags & 8 != 0 { shown.events.append(LoomMediaPlaybackEvent.failed()) }
