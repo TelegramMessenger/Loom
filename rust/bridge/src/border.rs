@@ -3495,6 +3495,8 @@ extern "C" fn loom_terrain_height(noise: LoomTerrainNoise, x: f32, z: f32) -> f3
     guard(0., || scene::terrain::height(noise, x, z))
 }
 
+const TERRAIN_MISS: LoomRigQuaternion = LoomRigQuaternion { x: 0., y: 0., z: 0., w: f32::NAN };
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_terrain_contact(
     grid: LoomTerrainGrid,
@@ -3504,12 +3506,11 @@ extern "C" fn loom_terrain_contact(
     direction: LoomRigVector,
     ray: bool,
 ) -> LoomRigQuaternion {
-    let miss = LoomRigQuaternion::from([0., 0., 0., f32::NAN]);
-    guard(miss, || {
+    guard(TERRAIN_MISS, || {
         lend(heights, count, |samples| {
             samples
                 .and_then(|h| scene::terrain::contact(grid, h, origin, ray.then_some(direction)))
-                .unwrap_or(miss)
+                .unwrap_or(TERRAIN_MISS)
         })
     })
 }
@@ -4319,20 +4320,22 @@ extern "C" fn loom_playback_advance(
     samples: *mut LoomPoseSample,
     count: usize,
 ) -> PlaybackStatus {
-    let mut result = PlaybackStatus::default();
-    let state = fill(no_input(), 0, samples, count, |_, out| {
-        if let Some(status) = playback::advance(id, dt, pending, out) {
-            result = status;
-            true
+    guard(PlaybackStatus::default(), || {
+        let mut result = PlaybackStatus::default();
+        let state = fill(no_input(), 0, samples, count, |_, out| {
+            if let Some(status) = playback::advance(id, dt, pending, out) {
+                result = status;
+                true
+            } else {
+                false
+            }
+        });
+        if state == DONE {
+            result
         } else {
-            false
+            PlaybackStatus::default()
         }
-    });
-    if state == DONE {
-        result
-    } else {
-        PlaybackStatus::default()
-    }
+    })
 }
 
 numbers!(LoomRigVector);
@@ -4368,12 +4371,12 @@ extern "C" fn loom_pose_normals(
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_pose_robot(binary: bool) -> LoomBridgeAnswer {
-    crate::bytes(|| Some(loom_gltf::robot(binary)))
+    guard(FAILED_ANSWER, || crate::bytes(|| Some(loom_gltf::robot(binary))))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_pose_demo(rig: bool) -> LoomBridgeAnswer {
-    crate::bytes(|| Some(loom_render::scene_pictures::demo_model(rig)))
+    guard(FAILED_ANSWER, || crate::bytes(|| Some(loom_render::scene_pictures::demo_model(rig))))
 }
 
 #[unsafe(no_mangle)]
