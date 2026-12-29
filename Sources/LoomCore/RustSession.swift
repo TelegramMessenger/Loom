@@ -1501,6 +1501,7 @@ public final class LoomRustSession {
         cursor = .list([.int(Int(truncatingIfNeeded: page)), .int(Int(truncatingIfNeeded: revision))])
         return slots.map { document.state[$0].name }
     }
+    package func carriedSlots() -> [Int]? { var reader = request([.string("carried")]); return reader?.counts() }
     package func snapshot() -> [Value] {
         let count = document.state.count
         var reader = request([.string("read"), .null])

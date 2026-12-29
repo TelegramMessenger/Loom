@@ -217,6 +217,15 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     changed_slots(&mut out, session, since)?;
                     return Some(out.0);
                 }
+                [Input::Text("carried")] => {
+                    let slots: Vec<_> = (0..session.state().len() as u32).filter(|&slot| session.carries(SlotId(slot))).collect();
+                    let mut out = frame::Writer(Vec::with_capacity(4 + 4 * slots.len()));
+                    out.count(slots.len())?;
+                    for slot in slots {
+                        out.u32(slot)?;
+                    }
+                    return Some(out.0);
+                }
                 [Input::Text("changed"), index, Input::List(known)] => {
                     let mut out = frame::Writer(Vec::new());
                     for (slot, &known) in (integer(index)?..).zip(known.iter()) {

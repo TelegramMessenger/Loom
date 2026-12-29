@@ -2012,6 +2012,15 @@ impl<'a> Session<'a> {
             arena: &self.frame.arena,
         }
     }
+    /// Whether a slot holds something a reload has to take along: it was written, or it does not have
+    /// the value its initializer gives it.
+    pub fn carries(&self, slot: SlotId) -> bool {
+        let index = slot.0 as usize;
+        self.slot_revisions.get(index).is_some_and(|&revision| revision > 1)
+            || self.document.slots.get(index).zip(self.state().get(index))
+                .is_some_and(|(declared, &now)| !matches!(self.values().equivalent(declared.initial, now), Ok(true)))
+    }
+
     pub fn state(&self) -> &[Value] {
         &self.frame.slots
     }

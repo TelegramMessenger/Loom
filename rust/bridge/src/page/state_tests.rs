@@ -4955,3 +4955,19 @@ fn a_rejected_press_restores_the_hosted_hit_area() {
     let mut guard = handle.lock().unwrap();
     assert!(guard.as_mut().unwrap().page.declines_focus_at(point).unwrap());
 }
+
+#[test]
+fn a_reload_carries_only_the_slots_that_were_written() {
+    let page = motion_tests::test_page(r#"state a = 1
+        state b = 2
+        state c = 3
+        Rect().frame(width: a + b + c, height: 1)"#);
+    let carried = || ask(page, &[text("carried")]).unwrap();
+    let send = |slot, value| ask(page, &[text("send"), int(1), list(&[int(0), int(slot), int(value)])]).unwrap();
+    assert_eq!(carried(), 0u32.to_le_bytes());
+    send(1, 5);
+    send(2, 4);
+    send(2, 3);
+    assert_eq!(carried(), [2u32, 1, 2].map(u32::to_le_bytes).concat());
+    assert!(crate::free(page));
+}
