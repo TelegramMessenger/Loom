@@ -10,10 +10,12 @@ pub enum Error {
 mod animation;
 mod handed;
 mod morph;
+mod rules;
 mod surface;
 pub use animation::{Clip, Event, Joint, Track, clip_key};
 pub use handed::{Block, Table};
 pub use morph::{MorphClip, MorphTrack, Target};
+pub use rules::Rule;
 pub use surface::Surface;
 
 use Error::{Empty, LimitExceeded, Malformed};
@@ -144,7 +146,10 @@ impl<'a> Words<'a> {
         self.0.as_chunks().0
     }
     fn finite(self) -> bool {
-        self.integers().map(|n| n & 0x7fff_ffff).max().unwrap_or(0) < f32::INFINITY.to_bits()
+        self.holds(Rule::Finite)
+    }
+    fn holds(self, rule: Rule) -> bool {
+        rule.holds(self.little_endian_bytes())
     }
 }
 
@@ -643,17 +648,11 @@ pub fn decode_with_signed_limits(
             .0;
         let joint_weights = reader.words(skin_vertices, 16)?;
         let cards = reader.words(vertices, card_size)?;
-        if !cards.floats().all(|c| c.abs() <= 30.0) {
+        if !cards.holds(Rule::Within(30.0)) {
             return Err(Malformed);
         }
-        valid &= joint_indices
-            .iter()
-            .all(|i| usize::from(u16::from_le_bytes(*i)) < joint_count);
-        valid &= joint_weights.0.as_chunks::<4>().0.iter().all(|q| {
-            let values = q.map(f32::from_le_bytes);
-            values.iter().all(|v| (0.0..=1.01).contains(v))
-                && (values.into_iter().sum::<f32>() - 1.0).abs() <= 0.02
-        });
+        valid &= Rule::Joints(joint_count).holds(joint_indices.as_flattened());
+        valid &= joint_weights.holds(Rule::Shares);
         let colors = reader.take(vertices.checked_mul(color_size).ok_or(Malformed)?)?;
         let (targets, morph_weights) = if flags & 64 != 0 {
             morph::targets(&mut reader, vertices, normal_size != 0, &mut valid)?
@@ -664,10 +663,7 @@ pub fn decode_with_signed_limits(
         valid &= positions.finite()
             && normals.finite()
             && texcoords.finite()
-            && indices
-                .integers()
-                .max()
-                .is_some_and(|i| (i as usize) < vertices);
+            && indices.holds(Rule::Indices(vertices));
         meshes.push(Mesh {
             colors,
             targets,

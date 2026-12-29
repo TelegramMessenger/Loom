@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::{
-    Error, Mesh, Reader, SignedLimits, Words,
+    Error, Mesh, Reader, Rule, SignedLimits, Words,
     animation::{clip_key, valid_name, valid_times},
     consume, exceeds,
 };
@@ -28,7 +28,7 @@ pub struct MorphClip<'a> {
 }
 
 fn valid_weights(weights: Words<'_>) -> bool {
-    weights.floats().all(|v| v.abs() <= 1000.0)
+    weights.holds(Rule::Within(1000.0))
 }
 
 pub(super) fn targets<'a>(
@@ -56,10 +56,8 @@ pub(super) fn targets<'a>(
         let positions = reader.words(vertices, if flags & 1 != 0 { 12 } else { 0 })?;
         let normal_deltas = reader.words(vertices, if flags & 2 != 0 { 12 } else { 0 })?;
         *valid &= (normals || flags & 2 == 0)
-            && positions
-                .floats()
-                .chain(normal_deltas.floats())
-                .all(|v| v.abs() <= 1e9);
+            && positions.holds(Rule::Within(1e9))
+            && normal_deltas.holds(Rule::Within(1e9));
         targets.push(Target {
             positions,
             normals: normal_deltas,
