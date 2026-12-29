@@ -71,6 +71,10 @@ fn character_ends(text: &str) -> Vec<usize> {
     }).collect()
 }
 
+fn field_rules(host: Option<&TypingHost>) -> Segmented {
+    Segmented { clusters: host.map_or(character_ends, |host| host.clusters), words: host.map_or(|_| vec![], |host| host.words) }
+}
+
 fn typed(v: Input<'_>) -> Option<Typed<'_>> {
     Some(match list(v)? {
         &[Input::Int(11), key, letter, flags] => Typed::Key {
@@ -186,11 +190,15 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
         w.put(&identity.0.to_le_bytes())?;
         return Some(w.0);
     }
-    let host = TYPING.get()?;
     if question.is_empty() {
-        live.page.follow_field_text(&Segmented { clusters: host.clusters, words: host.words }).ok()?;
+        live.page.follow_field_text(&field_rules(TYPING.get())).ok()?;
     }
-    let rows = (host.rows)(FieldRows { layout: live.page.snapshot().ok()?.layout, other: None });
+    let layout = live.page.snapshot().ok()?.layout;
+    let rows = match TYPING.get() {
+        Some(host) => (host.rows)(FieldRows { layout, other: None }),
+        None if question.is_empty() => Default::default(),
+        None => return None,
+    };
     let frame = |units, upstream| {
         let Frame { x, y, width, height } = rows.frame(units, upstream);
         [x, y, width, height]
@@ -212,7 +220,7 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
         }
         &[start, end] => w.floats(&frame(integer(start)?..integer(end)?, false))?,
         &[x, y, Input::Null] => {
-            w.count((host.spot)(live.page.snapshot().ok()?.layout, point(x, y)?, false)?.index)?
+            w.count((TYPING.get()?.spot)(layout, point(x, y)?, false)?.index)?
         }
         _ => return None,
     }
@@ -231,7 +239,7 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
         _ => None,
     };
     let host = TYPING.get();
-    let rules = Segmented { clusters: host.map_or(character_ends, |host| host.clusters), words: host.map_or(|_| vec![], |host| host.words) };
+    let rules = field_rules(host);
     let selected = press.is_some_and(|p| p.clicks == 1 && !p.extends) && live.page.field_edit().is_some_and(|edit| !edit.selection().is_empty() && edit.marked().is_none());
     let rows = host
         .filter(|_| selected || matches!(input, Typed::Key { .. }))
@@ -443,7 +451,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             point: point(x, y)?,
             threshold: scalar(threshold)?.max(0.),
         },
-        &[Input::Int(7)] => Control::CancelPress,
+        &[Input::Int(7)] | &[Input::Int(7), Input::Bool(_)] => Control::CancelPress,
         &[Input::Int(9), Input::Bool(rolls)] => Control::WheelRules { rolls, embedded: false },
         &[Input::Int(9), Input::Bool(rolls), Input::Bool(embedded)] => Control::WheelRules { rolls, embedded },
         &[Input::Int(10)] => Control::WheelFrame,
@@ -618,6 +626,9 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                     continue;
                 }
                 let event = control(row)?;
+                if let Some(&[Input::Int(7), Input::Bool(false)]) = list(row) {
+                    events.push(TimedInput { time: surface.now, event: Control::ForgetScrub });
+                }
                 if let Some(event) = press_handler(event) {
                     events.push(TimedInput { time: surface.now, event });
                 }
