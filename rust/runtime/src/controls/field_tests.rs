@@ -1312,3 +1312,29 @@ fn every_pasted_line_break_starts_a_line() {
         assert_eq!(super::clean(&text, false), "onetwo", "{mark:?}");
     }
 }
+
+
+#[test]
+fn undoing_pending_group_at_undo_limit_keeps_oldest_snapshot() {
+    let mut edit = TextEdit::new("", 0, false);
+    for i in 1..=TextEdit::UNDO_LIMIT {
+        edit.replace_range(
+            &crate::controls::characters::AsciiCharacters,
+            Some(0..edit.length()),
+            &i.to_string(),
+            EditKind::Other,
+        )
+        .unwrap();
+    }
+    assert_eq!(edit.undo_depth(), TextEdit::UNDO_LIMIT);
+    edit.begin_group();
+    edit.replace_range(
+        &crate::controls::characters::AsciiCharacters,
+        Some(0..edit.length()),
+        "pending",
+        EditKind::Other,
+    )
+    .unwrap();
+    edit.undo();
+    assert_eq!(edit.undo_depth(), TextEdit::UNDO_LIMIT);
+}

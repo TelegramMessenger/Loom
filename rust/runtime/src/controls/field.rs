@@ -797,9 +797,6 @@ impl TextEdit {
         }
         let old = if let Some(pending) = self.pending().cloned() {
             self.future.clear();
-            if self.undo.len() == Self::UNDO_LIMIT {
-                self.undo.pop_front();
-            }
             pending
         } else if let Some(old) = self.undo.pop_back() {
             old
