@@ -261,9 +261,9 @@ public final class HostWebPage: LinuxWebPage {
         }
         (field, composed, fillsScreen, heldButton) = (nil, "", false, nil)
         pane?.withdrawOptions()
-        ending = false
         failAnswers()
         client?.receive(.crashed)
+        ending = false
     }
 
     public func close() {
