@@ -10,9 +10,16 @@ final class HostWebEngine {
     private var running = false
     private var generation: UInt64 = 0
     var startHelper: (String) -> Bool = { helper in
+        let generation = HostWebEngine.shared.currentGeneration
         loom_webkit_start(helper) { kind, page, text in
-            HostWebEngine.shared.handleEvent(kind, page, String(cString: text))
+            HostWebEngine.shared.handleEvent(kind, page, String(cString: text), generation: generation)
         }
+    }
+
+    var currentGeneration: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
     }
 
     var isRunning: Bool {
@@ -84,8 +91,16 @@ final class HostWebEngine {
     }
 
     func handleEvent(_ kind: UInt32, _ page: UInt32, _ text: String) {
+        handleEvent(kind, page, text, generation: currentGeneration)
+    }
+
+    func handleEvent(_ kind: UInt32, _ page: UInt32, _ text: String, generation eventGeneration: UInt64) {
         if kind >= 2 {
             lock.lock()
+            guard generation == eventGeneration else {
+                lock.unlock()
+                return
+            }
             running = false
             generation &+= 1
             let ended = Array(pages.values)
