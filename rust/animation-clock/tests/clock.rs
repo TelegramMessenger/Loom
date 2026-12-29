@@ -552,3 +552,186 @@ fn invalid_spring_parameters_do_not_cancel_active_motion() {
     timeline.advance(1.0, &mut out);
     assert_eq!(x(&timeline, layer), Some(8.0));
 }
+
+#[test]
+fn a_layer_starts_from_the_state_it_was_made_with() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { position_x: 20.0, position_y: 3.0, opacity: 0.5 });
+    let mut out = Output::default();
+    let change = Change { layer, property: Property::PositionX, destination: 40.0, timing: Some(linear(1.0)), frames: None, token: None };
+    timeline.commit(0.0, &[change], &mut out);
+    timeline.advance(0.5, &mut out);
+    assert_eq!(x(&timeline, layer), Some(30.0));
+    assert_eq!(timeline.presentation(layer, Property::PositionY), Some(3.0));
+    assert_eq!(timeline.presentation(layer, Property::Opacity), Some(0.5));
+}
+
+#[test]
+fn completions_of_one_frame_come_in_the_order_their_changes_were_made() {
+    let mut timeline = Timeline::new();
+    let layers = [0, 1, 2].map(|_| timeline.make_layer(LayerState::default()));
+    let mut out = Output::default();
+    let changes = [0, 1, 2].map(|index| move_to(layers[index], 10.0, linear(1.0), index as u64));
+    timeline.commit(0.0, &changes, &mut out);
+    timeline.advance(2.0, &mut out);
+    assert_eq!(out.completions, [0, 1, 2].map(|token| Completion { token, finished: true }));
+}
+
+#[test]
+fn an_immediate_replacement_cancels_the_running_animation_once() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    timeline.commit(0.0, &[move_to(layer, 20.0, linear(1.0), 1)], &mut out);
+    timeline.advance(0.5, &mut out);
+    assert!(out.completions.is_empty());
+    let replacement = Change { layer, property: Property::PositionX, destination: 3.0, timing: None, frames: None, token: Some(2) };
+    timeline.commit(0.5, &[replacement], &mut out);
+    let expected = [Completion { token: 1, finished: false }, Completion { token: 2, finished: true }];
+    assert_eq!(out.completions.len(), 2);
+    assert!(expected.iter().all(|completion| out.completions.contains(completion)));
+    assert!(!timeline.has_animations());
+    assert_eq!(x(&timeline, layer), Some(3.0));
+    timeline.advance(2.0, &mut out);
+    assert_eq!(out.completions.len(), 2);
+    assert!(expected.iter().all(|completion| out.completions.contains(completion)));
+    assert_eq!(timeline.model(layer, Property::PositionX), Some(3.0));
+    for property in [Property::PositionX, Property::PositionY, Property::Opacity] {
+        assert_eq!(timeline.presentation(layer, property), timeline.model(layer, property));
+    }
+}
+
+fn cube() -> Easing {
+    Easing::new(1.0 / 3.0, 0.0, 2.0 / 3.0, 0.0).unwrap()
+}
+
+fn values(out: &Output) -> Vec<f64> {
+    out.updates.iter().map(|update| update.value).collect()
+}
+
+#[test]
+fn hold_jumps_at_keys_and_does_not_render_during_plateaus() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    let keys = vec![Keyframe { time: 0.25, value: 8.0 }, Keyframe { time: 0.75, value: -4.0 }];
+    let mut change = keyframed(layer, Property::PositionX, 0.0, linear(1.0), keys, Some(vec![Segment::Hold, Segment::Hold, Segment::Hold]));
+    change.token = Some(1);
+    timeline.commit(0.0, &[change], &mut out);
+    timeline.advance(0.25_f64.next_down(), &mut out);
+    assert!(out.updates.is_empty());
+    timeline.advance(0.25, &mut out);
+    timeline.advance(0.75_f64.next_down(), &mut out);
+    assert_eq!(values(&out), [8.0]);
+    timeline.advance(0.75, &mut out);
+    timeline.advance(0.99, &mut out);
+    assert_eq!(values(&out), [8.0, -4.0]);
+    assert!(out.completions.is_empty());
+    timeline.advance(1.0, &mut out);
+    assert_eq!(values(&out), [8.0, -4.0, 0.0]);
+    assert_eq!(out.completions, [Completion { token: 1, finished: true }]);
+}
+
+#[test]
+fn a_delayed_global_curve_selects_the_interval_before_local_easing() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let timing = Timing::new(Kind::Bezier(0.0, 0.0, 0.0, 1.0), 8.0, 2.0);
+    let mut out = Output::default();
+    let keys = vec![Keyframe { time: 0.25, value: 8.0 }, Keyframe { time: 0.75, value: 24.0 }];
+    let segments = vec![Segment::Hold, Segment::Eased(cube()), Segment::Linear];
+    timeline.commit(4.0, &[keyframed(layer, Property::PositionY, 32.0, timing, keys, Some(segments))], &mut out);
+    timeline.advance(6.0, &mut out);
+    assert_eq!(timeline.presentation(layer, Property::PositionY), Some(0.0));
+    timeline.advance(7.0, &mut out);
+    assert!(near(timeline.presentation(layer, Property::PositionY).unwrap(), 10.0, 1e-10));
+    timeline.advance(9.375, &mut out);
+    assert!(near(timeline.presentation(layer, Property::PositionY).unwrap(), 27.0, 1e-10));
+}
+
+#[test]
+fn a_spring_revisits_mixed_segments_against_a_piecewise_reference() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let spring = Timing::new(Kind::Spring { mass: 1.0, stiffness: 100.0, damping: 0.0, spring_duration: 0.0 }, 2.0, 0.0);
+    let times: Vec<f64> = (0..=32).map(|i| f64::from(i * i) / 1024.0).collect();
+    let frames: Vec<Keyframe> = (1..32).map(|i| Keyframe { time: times[i], value: i as f64 }).collect();
+    let modes = [Segment::Hold, Segment::Eased(cube()), Segment::Linear];
+    let mut out = Output::default();
+    let changes = [
+        keyframed(layer, Property::PositionX, 32.0, spring, frames.clone(), Some((0..32).map(|i| modes[i % 3]).collect())),
+        keyframed(layer, Property::PositionY, 32.0, spring, frames, Some(vec![Segment::Linear; 32])),
+    ];
+    timeline.commit(0.0, &changes, &mut out);
+    for tick in 1..1000 {
+        let time = f64::from(tick) / 500.0;
+        let x = 1.0 - (10.0 * time).cos();
+        let i = times.iter().rposition(|&start| start <= x && start < 1.0).unwrap_or(0);
+        let u = (x - times[i]) / (times[i + 1] - times[i]);
+        let expected = match i % 3 {
+            0 => 0.0,
+            1 => (u * u * u).min(1.0),
+            _ => u,
+        };
+        timeline.advance(time, &mut out);
+        assert!(near(timeline.presentation(layer, Property::PositionX).unwrap(), i as f64 + expected, 1e-10));
+        assert!(near(timeline.presentation(layer, Property::PositionY).unwrap(), i as f64 + u, 1e-10));
+    }
+}
+
+#[test]
+fn skipped_frames_retarget_from_the_eased_value_into_a_single_hold() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    let segments = vec![Segment::Linear, Segment::Eased(cube())];
+    let mut first = keyframed(layer, Property::PositionX, 40.0, linear(1.0), vec![Keyframe { time: 0.5, value: 8.0 }], Some(segments));
+    first.token = Some(1);
+    timeline.commit(0.0, &[first], &mut out);
+    let mut second = keyframed(layer, Property::PositionX, -10.0, linear(1.0), vec![], Some(vec![Segment::Hold]));
+    second.token = Some(2);
+    timeline.commit(0.75, &[second], &mut out);
+    assert_eq!(out.completions, [Completion { token: 1, finished: false }]);
+    assert_eq!(timeline.model(layer, Property::PositionX), Some(-10.0));
+    assert!(near(x(&timeline, layer).unwrap(), 12.0, 1e-12));
+    timeline.advance(1.5, &mut out);
+    assert!(near(x(&timeline, layer).unwrap(), 12.0, 1e-12));
+    timeline.advance(1.75, &mut out);
+    assert_eq!(x(&timeline, layer), Some(-10.0));
+    assert_eq!(out.completions, [Completion { token: 1, finished: false }, Completion { token: 2, finished: true }]);
+}
+
+#[test]
+fn malformed_segment_counts_cannot_displace_the_active_track() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    let mut first = keyframed(layer, Property::PositionX, 64.0, linear(1.0), vec![], Some(vec![Segment::Eased(cube())]));
+    first.token = Some(1);
+    timeline.commit(0.0, &[first], &mut out);
+    for (count, token) in [0, 1, 3].into_iter().zip(2..) {
+        let mut change = keyframed(layer, Property::PositionX, 99.0, linear(1.0), vec![Keyframe { time: 0.5, value: 3.0 }], Some(vec![Segment::Hold; count]));
+        change.token = Some(token);
+        timeline.commit(0.5, &[change], &mut out);
+    }
+    let refused = [2, 3, 4].map(|token| Completion { token, finished: false });
+    assert_eq!(out.completions, refused);
+    assert_eq!(timeline.model(layer, Property::PositionX), Some(64.0));
+    assert!(near(x(&timeline, layer).unwrap(), 8.0, 1e-12));
+    timeline.advance(1.0, &mut out);
+    assert_eq!(out.completions[..3], refused);
+    assert_eq!(out.completions[3..], [Completion { token: 1, finished: true }]);
+}
+
+#[test]
+fn local_overshoot_is_constrained_only_for_opacity() {
+    let curve = Easing::new(0.0, 2.0, 1.0, 2.0).unwrap();
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { opacity: 0.0, ..LayerState::default() });
+    let mut out = Output::default();
+    let changes = [Property::PositionX, Property::Opacity].map(|property| keyframed(layer, property, 1.0, linear(1.0), vec![], Some(vec![Segment::Eased(curve)])));
+    timeline.commit(0.0, &changes, &mut out);
+    timeline.advance(0.5, &mut out);
+    assert_eq!(x(&timeline, layer), Some(1.625));
+    assert_eq!(timeline.presentation(layer, Property::Opacity), Some(1.0));
+}
