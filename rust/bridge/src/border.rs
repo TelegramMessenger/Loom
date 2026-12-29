@@ -9159,8 +9159,8 @@ use loom_runtime::controls::pickers;
 
 control_calls! {
     fn loom_time_metrics() -> time_picker::Metrics = Default::default(), time_picker::metrics();
-    fn loom_time_layout(width:f64,height:f64,colon_width:f64,colon_height:f64,fields:*mut ControlRect,count:usize) -> time_picker::Separators = Default::default(),
-        lend_written(fields,count,|rows| rows.map(|r| time_picker::layout(width,height,colon_width,colon_height,r)).unwrap_or_default());
+    fn loom_time_frames(size:LoomVectorPoint,colon:LoomVectorPoint,hours:LoomVectorPoint,minutes:LoomVectorPoint,seconds:LoomVectorPoint,has_seconds:bool) -> time_picker::Frames = Default::default(),
+        time_picker::frames(size,colon,[hours,minutes,seconds],has_seconds);
     fn loom_time_contains(field:ControlRect,x:f64,y:f64) -> bool = false, time_picker::contains(field,x,y);
     fn loom_time_setting(time:ClockFields,field:isize,value:i64) -> ClockFields = time, pickers::TimeValue::from(time).set(field as usize,value).into();
     fn loom_time_limit(field:isize) -> isize = 0, pickers::TimeValue::limit(field as usize) as isize;

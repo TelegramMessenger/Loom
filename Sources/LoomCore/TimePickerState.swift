@@ -29,9 +29,7 @@ public struct LoomTimeValue: Equatable {
 
     public func field(at index: Int) -> Int? { fields.indices.contains(index) ? fields[index] : nil }
 
-    public func setting(_ field: Int, _ v: Int) -> LoomTimeValue {
-        loom_time_setting(clock, field, Int64(v)).value
-    }
+    public func setting(_ field: Int, _ v: Int) -> LoomTimeValue { loom_time_setting(clock, field, Int64(v)).value }
 }
 
 public struct LoomTimePickerState {
@@ -155,25 +153,27 @@ public struct LoomTimePickerPalette<Color: Equatable>: Equatable {
 }
 
 public struct LoomTimePickerLayout: Equatable {
-    public let fields: [CGRect]
-    public let separators: [CGRect]
+    public let fields, separators: [CGRect]
 
     private static let metrics = loom_time_metrics()
-    public static let fontSize = metrics.fontSize
-    public static let weight = metrics.weight
-    public static let radius = metrics.radius
+    public static let fontSize = metrics.fontSize, weight = metrics.weight, radius = metrics.radius
     public static let padding = CGSize(width: metrics.paddingX, height: metrics.paddingY)
 
     public init?(size: CGSize, fields sizes: [CGSize], separator: CGSize) {
         guard sizes.count >= 2 else { return nil }
-        var frames = sizes.map { LoomControlRect(x: 0, y: 0, width: $0.width, height: $0.height) }
-        let colons = loom_time_layout(size.width, size.height, separator.width, separator.height, &frames, sizes.count)
+        func point(_ s: CGSize) -> LoomVectorPoint { .init(x: s.width, y: s.height) }
         func rect(_ f: LoomControlRect) -> CGRect { CGRect(x: f.x, y: f.y, width: f.width, height: f.height) }
-        fields = frames.map(rect)
-        separators = [rect(colons.first), rect(colons.second)]
+        func layout(_ last: CGSize) -> LoomTimeFrames {
+            loom_time_frames(point(size), point(separator), point(sizes[0]), point(sizes[1]), point(last), sizes.count > 2)
+        }
+        let f = layout(sizes.count > 2 ? sizes[2] : .zero)
+        var frames = sizes.count > 2 ? [rect(f.hours), rect(f.minutes), rect(f.seconds)] : [rect(f.hours), rect(f.minutes)]
+        for extra in sizes.dropFirst(3) { frames.append(rect(layout(extra).seconds)) }
+        fields = frames
+        separators = [rect(f.separators.first), rect(f.separators.second)]
     }
 
     public func field(at point: CGPoint) -> Int? {
-        fields.firstIndex { loom_time_contains(.init(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height), point.x, point.y) }
+        fields.firstIndex { loom_time_contains(.init(x: $0.origin.x, y: $0.origin.y, width: $0.size.width, height: $0.size.height), point.x, point.y) }
     }
 }

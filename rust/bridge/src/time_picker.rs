@@ -1,4 +1,4 @@
-use crate::scroll::ControlRect;
+use crate::{scroll::ControlRect, vectors::LoomVectorPoint};
 use loom_runtime::controls::{
     Point,
     pickers::{TimeKey, TimeLayout, TimePicker, TimeValue},
@@ -45,7 +45,32 @@ pub fn layout(width: f64, height: f64, colon_width: f64, colon_height: f64, fiel
     Separators { first: first.into(), second: second.into() }
 }
 
-pub fn contains(field: ControlRect, x: f64, y: f64) -> bool {
+#[derive(Default)]
+#[repr(C)]
+pub struct Frames {
+    hours: ControlRect,
+    minutes: ControlRect,
+    seconds: ControlRect,
+    separators: Separators,
+}
+
+pub fn frames(size: LoomVectorPoint, colon: LoomVectorPoint, sizes: [LoomVectorPoint; 3], has_seconds: bool) -> Frames {
+    let mut fields = sizes.map(|p| ControlRect { width: p.x, height: p.y, ..ControlRect::default() });
+    let count = if has_seconds { 3 } else { 2 };
+    let separators = layout(size.x, size.y, colon.x, colon.y, &mut fields[..count]);
+    let [hours, minutes, seconds] = fields;
+    Frames { hours, minutes, seconds, separators }
+}
+
+pub fn contains(mut field: ControlRect, x: f64, y: f64) -> bool {
+    if field.width < 0. {
+        field.x += field.width;
+        field.width = -field.width;
+    }
+    if field.height < 0. {
+        field.y += field.height;
+        field.height = -field.height;
+    }
     TimeLayout::contains(field.into(), Point { x, y })
 }
 
