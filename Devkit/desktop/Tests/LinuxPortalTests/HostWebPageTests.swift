@@ -572,4 +572,17 @@ final class HostWebPageTests: XCTestCase {
         oldPage.close()
         newPage.close()
     }
+
+    func testAnOldPageCloseDoesNotClearAReopenedPageOwner() throws {
+        let pane = Pane()
+        let oldPage = HostWebPage([:], pane: pane, client: Client())
+        let newPage = HostWebPage([:], pane: pane, client: Client())
+
+        oldPage.close()
+
+        XCTAssertTrue(pane.page === newPage)
+        newPage.receive("paste", ["question": 12])
+        XCTAssertNotNil(pane.activeCallback)
+        newPage.close()
+    }
 }
