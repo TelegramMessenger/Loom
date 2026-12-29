@@ -963,7 +963,7 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
             }
             7 => {
                 let n = scalar(value)?;
-                if n < 0. || n.fract() != 0. || n >= item.actions.len() as f64 { return None }
+                if n < 0. || n.fract() != 0. || item.actions.get(n as usize)? != text { return None }
                 loom_runtime::access::offered_actions(snapshot.session, snapshot.layout, at).ok()?.get(n as usize)?.action
             }
             8 if allowed(Allowed::FOCUS) && !item.secret => {

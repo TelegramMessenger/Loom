@@ -81,7 +81,8 @@ extension Screen {
         if row.count == 18 { (node.jump, node.horizontal) = (numbers[16], flags[17] == true) }
         node.act = { [weak self, weak root = frameRoot, identity = whole[0], part = node.part, input = node.allowed.contains(.focus)] action, value, text in
             guard let self, !isReadSecretly, hostedPage === owner, owner.handle == page, let root, isDrawn(with: root), isReadable(sensitive), !isBusy(runtime.root) else { return }
-            let text = value.isFinite && input && action == .edit ? String(value) : text
+            let index = Int(loom_access_index(value, names.count))
+            let text = action == .named ? names.indices.contains(index) ? names[index] : "" : value.isFinite && input && action == .edit ? String(value) : text
             let args: [Value] = [.int(Int(truncatingIfNeeded: identity)), .bool(sensitive), .int(Int(action.rawValue)), value.isFinite ? .double(value) : .null, .string(text),
                                  .double(area.minX), .double(area.minY), .double(area.width), .double(area.height)]
             if owner.performAccess(page, revision, part, args, open: open(link:)) {
