@@ -331,6 +331,7 @@ final class SegmentsIconTests: XCTestCase {
         update(v)
         XCTAssertEqual(v.runtime.value(of: "tab"), .int(0))
         XCTAssertEqual(try segmentSelection(v, "s").index, 0)
+        XCTAssertTrue(v.element(id: "s") === e)
         XCTAssertEqual(v.accessibilityInfo(for: e, prefix: "").value, .text("My gifts"))
     }
 }

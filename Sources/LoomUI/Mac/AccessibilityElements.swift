@@ -34,6 +34,7 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
         return .zero
     }
     override func accessibilityPerformPress() -> Bool {
+        view?.refreshAccessibilityGroupsIfNeeded()
         guard let view, element != nil, let rust, tab?.press == true else { return false }
         return rust.item.perform(in: view, 0, part: UInt32(rust.slot))
     }

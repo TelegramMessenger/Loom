@@ -67,12 +67,19 @@ final class MetalGlassTests: XCTestCase {
         ZStack { Segments(titles: ["One", "Two", "Three"], selected: tab, glassSize: size).id("tabs") }.frame(width: 400, height: 300)
         """)
         defer { window.close() }
+        let page = try XCTUnwrap(view.rustPage)
+        var now = Date().timeIntervalSince1970
+        page.clock = { now }
         for tab in [1, 2] {
             view.runtime.set("size", .string("xl"))
             set(view, "tab", .int(tab))
             XCTAssertEqual(view.segmentFrames(id: "tabs").count, 3)
             set(view, "size", .string(""))
+            page.flushPendingSync()
+            now += 1
+            page.sync(.motion)
             let state = try segmentSelection(view)
+            XCTAssertFalse(state.moving)
             XCTAssertEqual(state.index, tab)
             let slots = view.segmentFrames(id: "tabs")
             XCTAssertEqual(slots.count, 3)
@@ -577,32 +584,49 @@ extension MetalGlassTests {
         view.updateNow()
         defer { window.close() }
         let native = LoomGlassSegmentedControl(labels: ["One", "Two", "Three"], size: .extraLarge, selected: 0)
-        let frame = view.rect(of: try XCTUnwrap(view.element(id: "seg")))
-        XCTAssertEqual(frame.height, 36)
-        XCTAssertEqual(frame.width, native.layout.controlSize.width, accuracy: 0.5)
-        XCTAssertEqual(view.segmentFrames(id: "seg"), native.layout.pillFrames)
-        let shot = LoomView.withSoftwareSnapshot { view.snapshotImage(scale: 2) }
-        let image = try XCTUnwrap(shot)
-        let px = (data: try XCTUnwrap(image.dataProvider?.data as Data?), row: image.bytesPerRow)
+        guard #available(macOS 10.14, *) else { return XCTFail("Missing Metal support") }
+        let root = CALayer(), host = LoomLayer()
+        root.frame = view.bounds
+        root.backgroundColor = CGColor(gray: 1, alpha: 1)
+        host.frame = CGRect(x: 100, y: 40, width: 151.5, height: 36)
+        root.addSublayer(host)
+        native.mount(on: host)
+        defer { native.unmount() }
+        XCTAssertEqual(native.layout.controlSize.height, host.bounds.height)
+        XCTAssertEqual(native.layout.controlSize.width, host.bounds.width, accuracy: 0.5)
+        native.input.origin = native.input.origin(in: host.bounds)
+        XCTAssertEqual(native.input.pillFrames(), native.layout.pillFrames)
+        XCTAssertTrue(native.draw(root: root, scale: 2, background: CGColor(gray: 1, alpha: 1), space: .sRGB, skipped: [], still: true))
+        XCTAssertNotNil(native.output.contents)
+        let row = Int(root.bounds.width) * 8
+        let pixels = try picture(of: root, root.bounds, bytesPerRow: row)
         let pill = native.layout.pillFrames[0]
-        let x = Int((100 + pill.midX) * 2), y = Int((40 + 18) * 2)
-        XCTAssertLessThan(Int(px.data[y * px.row + x * 4]), 250)
+        let x = Int((host.frame.minX + pill.midX) * 2), y = Int(host.frame.midY * 2)
+        XCTAssertLessThan(Int(pixels[y * row + x * 4]), 250)
+
+        let element = try XCTUnwrap(view.element(id: "seg"))
+        let frame = view.rect(of: element)
+        XCTAssertEqual(frame.size, CGSize(width: 210, height: 40))
+        let slots = view.segmentFrames(id: "seg")
+        XCTAssertEqual(slots, [CGRect(x: 3, y: 3, width: 67, height: 34), CGRect(x: 70, y: 3, width: 66, height: 34), CGRect(x: 136, y: 3, width: 71, height: 34)])
+        let centers = try slots.indices.map { try XCTUnwrap(view.rustPage?.segmentCenter(element, index: $0)).point }
+        guard centers.count == 3 else { return XCTFail("Missing live segment centers") }
         func move(_ point: CGPoint) throws -> Value? {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil), modifierFlags: [], timestamp: CACurrentMediaTime(),
                                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
             view.mouseMoved(with: event)
             return view.runtime.value(of: "over")
         }
-        XCTAssertEqual(try move(CGPoint(x: frame.minX + pill.midX, y: frame.midY)), .bool(true))
-        XCTAssertEqual(try move(CGPoint(x: frame.minX + native.layout.pillFrames[1].midX, y: frame.midY)), .bool(true))
-        XCTAssertEqual(try move(CGPoint(x: frame.minX + pill.midX, y: frame.midY)), .bool(true))
+        XCTAssertEqual(try move(centers[0]), .bool(true))
+        XCTAssertEqual(try move(centers[1]), .bool(true))
+        XCTAssertEqual(try move(centers[0]), .bool(true))
         XCTAssertEqual(try move(CGPoint(x: 20, y: 140)), .bool(false))
         let target = native.layout.pillFrames[2]
         let point = CGPoint(x: target.midX, y: 18)
         native.press(at: point)
         XCTAssertEqual(native.release(at: point), 2)
         XCTAssertEqual(native.model.releasedSelection, 2)
-        let at = CGPoint(x: frame.minX + point.x, y: frame.minY + point.y)
+        let at = centers[2]
         view.mouseDown(with: event(view, .leftMouseDown, at))
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
         view.mouseUp(with: event(view, .leftMouseUp, at))

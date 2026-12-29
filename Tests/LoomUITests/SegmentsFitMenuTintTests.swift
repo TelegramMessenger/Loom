@@ -112,7 +112,10 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         Segments(titles: titles, binding: $filter, position: 0.5).frame(width: 400).id("s")
         """)
         let element = try XCTUnwrap(view.element(id: "s"))
-        let point = try XCTUnwrap(view.rustPage?.segmentCenter(element, index: 2)).point
+        let page = try XCTUnwrap(view.rustPage)
+        var now = Date().timeIntervalSince1970
+        page.clock = { now }
+        let point = try XCTUnwrap(page.segmentCenter(element, index: 2)).point
         var picks: [Int] = []
         view.onSegmentPick = { _, index in picks.append(index) }
         view.mouseDown(with: event(view, .leftMouseDown, point))
@@ -123,9 +126,15 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         view.updateNow()
         XCTAssertTrue(picks.isEmpty)
         XCTAssertEqual(view.runtime.value(of: "filter"), .int(0))
+        page.flushPendingSync()
+        now += 1
+        page.sync(.motion)
+        let state = try segmentSelection(view, "s")
+        XCTAssertFalse(state.moving)
+        XCTAssertEqual(state.index, 0)
         let slots = view.segmentFrames(id: "s")
         XCTAssertEqual(slots.count, 2)
-        XCTAssertEqual(try segmentSelection(view, "s").frame, LoomSegmentsGeometry.selectionFrame(at: 0.5, slots: slots))
+        XCTAssertEqual(state.frame, LoomSegmentsGeometry.selectionFrame(at: 0.5, slots: slots))
     }
 
     func testOnMenuGetsTheSegmentUnderThePointer() throws {
