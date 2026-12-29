@@ -13272,9 +13272,6 @@ control_calls! {
 use crate::segments::{self, Look};
 
 control_calls! {
-    fn loom_segments_height(look:Look) -> f64 = 0., look.height();
-    fn loom_segments_widths(look:Look,widths:*mut f64,count:usize) -> () = (),
-        lend_written(widths, count, |widths| look.widths(widths.unwrap_or_default()));
     fn loom_segments_maximum(look:Look,labels:*const f64,count:usize) -> f64 = 0.,
         lend(labels, count, |labels| look.maximum(labels.unwrap_or_default()));
     fn loom_segments_slots(look:Look,labels:*const f64,count:usize,offset:f64,slots:*mut ControlRect,length:usize) -> usize = 0, {
