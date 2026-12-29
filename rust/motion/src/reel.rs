@@ -154,10 +154,10 @@ impl<P> FrameStore<P> {
         let pictures = self.pictures.entry(frame.clone()).or_default();
         pictures.used = now;
         let mut told = self.elements.get(&at).and_then(|known| known.told.clone());
+        let mut has_failed = self.elements.get(&at).is_some_and(|known| known.has_failed && known.frame.key == frame.key);
         let mut ahead = Vec::new();
         let mut ask = None;
         let mut events = Vec::new();
-        let is_gone = matches!(opened.state, SourceState::Failed) || pictures.failed;
         if let SourceState::Ready(info, timeline) = &opened.state
             && let Some(range @ (first, last)) = source.range(info.frames)
         {
@@ -246,10 +246,11 @@ impl<P> FrameStore<P> {
                 let is_settled = is_complete || settled.is_some();
                 self.playing.insert(at, Playing { held: mine, clock: id.clone(), piece, bytes: total, window: wanted.len().min(length) * bytes, is_settled });
             }
-            if is_complete && moves {
+            if is_complete && is_shown && (source.resting(range).is_none() || pictures.frames.contains_key(&first)) {
                 clock.shown.get_or_insert_with(|| MediaShown { frame: first, moves: true, events: Vec::new() });
-            } else if moves && clock.shown.is_none() {
+            } else if is_shown && clock.shown.is_none() {
                 clock.clock = Default::default();
+                reel.events.retain(|event| !matches!(event, MediaEvent::Ended { .. }));
             }
             if is_complete {
                 reel.frames = wanted.clone();
@@ -257,7 +258,8 @@ impl<P> FrameStore<P> {
                 (reel.seconds, reel.step) = if moves { (pass_seconds, step_seconds) } else { (0., 0.) };
                 reel.elapsed = clock.clock.elapsed(now);
                 reel.passes = if source.repeats() { 0 } else { source.passes() };
-                if told.as_deref() != Some(&frame.key) {
+                has_failed &= pictures.failed;
+                if told.as_deref() != Some(&frame.key) && !has_failed {
                     reel.events.insert(0, MediaEvent::Loaded { frames: info.frames });
                     told = Some(frame.key.clone());
                 }
@@ -277,12 +279,16 @@ impl<P> FrameStore<P> {
                 ask = Some((start, step, count));
             }
         }
-        if is_gone && told.as_deref() != Some(&frame.key) {
+        let is_broken = matches!(opened.state, SourceState::Failed) || pictures.failed;
+        if is_broken && !has_failed {
             reel.events.push(MediaEvent::Failed);
-            told = Some(frame.key.clone());
+            has_failed = true;
+        }
+        if is_broken {
+            reel.events.retain(|event| !matches!(event, MediaEvent::Ended { .. }));
         }
         let turn = self.turns.get(&owner).copied().unwrap_or(0);
-        self.elements.insert(at, Element { clock: id, frame: frame.clone(), picture: None, index: None, ahead, turn, told });
+        self.elements.insert(at, Element { clock: id, frame: frame.clone(), picture: None, index: None, ahead, turn, told, has_failed });
         if is_new {
             self.sweep();
         }
@@ -932,17 +938,25 @@ mod tests {
         events: Vec<String>,
     }
 
-    fn served(store: &mut FrameStore<()>, info: impl Fn(&str) -> (usize, u32)) -> bool {
+    fn served(store: &mut FrameStore<()>, info: impl Fn(&str) -> (usize, u32), asked: &mut HashMap<(String, u32, u32), usize>) -> bool {
+        let mut fails = |key: &str, width: u32, height: u32| {
+            let count = asked.entry((key.to_owned(), width, height)).or_default();
+            *count += 1;
+            key == "f" || (key == "g" && width > 0 || key == "h" && width == 0) && *count == 1
+        };
         let asks: Vec<_> = std::iter::from_fn(|| store.take_ask()).collect();
         let answered = !asks.is_empty();
         for ask in asks {
             match ask {
+                FrameAsk::Open { key } if key == "h" && fails(&key, 0, 0) => store.open_failed(&key),
                 FrameAsk::Open { key } => {
                     let (frames, rate) = info(&key);
                     store.opened(&key, FrameInfo { width: 8, height: 8, frames, rate, tintable: false });
                 }
-                FrameAsk::Frames { request, count, .. } => {
-                    store.deliver_tight(request, 32, &vec![0; 256 * count], |_, _| Some(()));
+                FrameAsk::Frames { request, frame, .. } if fails(&frame.key, frame.width, frame.height) => store.frames_failed(request),
+                FrameAsk::Frames { request, frame, count, .. } => {
+                    let row = frame.width as usize * 4;
+                    store.deliver_tight(request, row, &vec![0; row * frame.height as usize * count], |_, _| Some(()));
                 }
                 FrameAsk::Close { .. } => {}
             }
@@ -963,7 +977,7 @@ mod tests {
     }
 
     fn any_name(random: &mut Random) -> String {
-        let mut name = format!("frames:{}:{}", ["a", "b", "c", "d", "e"][random.below(5)], ["loop", "once", "once", "still"][random.below(4)]);
+        let mut name = format!("frames:{}:{}", ["a", "b", "c", "d", "e", "f", "g", "h"][random.below(8)], ["loop", "once", "once", "still"][random.below(4)]);
         if random.below(3) == 0 {
             name += &format!(":from={}", [0, 1, 3, 5, 700][random.below(5)]);
         }
@@ -987,43 +1001,51 @@ mod tests {
     fn against_linux(seed: u64, ticks: usize) {
         let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let sources: Vec<(usize, u32)> = (0..4).map(|_| ([1, 2, 6, 1100][random.below(4)], [1, 7, 24, 30, 60, 120][random.below(6)])).collect();
-        let info = |key: &str| sources.get(usize::from(key.as_bytes()[0] - b'a')).copied().unwrap_or((0, 0));
+        let info = |key: &str| if ["f", "g", "h"].contains(&key) { (6, 30) } else { sources.get(usize::from(key.as_bytes()[0] - b'a')).copied().unwrap_or((0, 0)) };
         let mut linux: FrameStore<()> = FrameStore::default();
         let mut mac: FrameStore<()> = FrameStore::default();
         let mut name = any_name(&mut random);
         let mut now = 1.;
         let mut log = Vec::new();
+        let (mut width, mut linux_asked, mut mac_asked) = (8, HashMap::new(), HashMap::new());
         for tick in 0..ticks {
             now += [0.0137137, 0.0341341, 0.1013013, 0.5029029, 7.0031031][random.below(5)];
-            let before = name.clone();
+            let (before, narrow) = (name.clone(), width);
+            let is_forgotten = random.below(30) == 0;
             match random.below(20) {
+                3 => width = 24 - width,
                 0 => name = any_name(&mut random),
                 1 => name = name.strip_suffix(":paused").map_or_else(|| format!("{name}:paused"), str::to_owned),
                 2 => name = format!("{}:play={}", name.split(":play=").next().unwrap(), random.below(4)),
                 _ => {}
             }
             let (mut old, mut new) = (Seen::default(), Seen::default());
-            if name != before {
+            if name != before || width != narrow || is_forgotten {
                 linux.begin(0, now - 1e-7, true, false);
-                old.tell(&linux.show(0, 1, &before, 8, 8).events);
+                old.tell(&linux.show(0, 1, &before, narrow, 8).events);
                 linux.end(0);
                 mac.clock_at(now - 1e-7, true, false);
-                new.tell(&mac.reel(0, 1, &before, 8, 8, true, 1024).events);
+                new.tell(&mac.reel(0, 1, &before, narrow, 8, true, 1024).events);
+            }
+            if is_forgotten {
+                linux.begin(0, now - 1e-7, true, false);
+                linux.end(0);
+                mac.forget(0, 1);
             }
             for _ in 0..2000 {
                 linux.begin(0, now, true, false);
-                let shown = linux.show(0, 1, &name, 8, 8);
+                let shown = linux.show(0, 1, &name, width, 8);
                 linux.end(0);
                 old.tell(&shown.events);
                 old.frame = shown.index;
-                if !served(&mut linux, info) {
+                if !served(&mut linux, info, &mut linux_asked) {
                     break;
                 }
             }
             let mut is_on_an_edge = false;
             for _ in 0..2000 {
                 mac.clock_at(now, true, false);
-                let reel = mac.reel(0, 1, &name, 8, 8, true, 1024);
+                let reel = mac.reel(0, 1, &name, width, 8, true, 1024);
                 new.tell(&reel.events);
                 new.frame = if reel.frames.is_empty() {
                     None
@@ -1037,12 +1059,13 @@ mod tests {
                     let index = if reel.piece == 0 { position % reel.frames.len() } else { position - reel.number as usize * reel.piece };
                     reel.frames.get(index).copied()
                 };
-                if !served(&mut mac, info) {
+                if !served(&mut mac, info, &mut mac_asked) {
                     break;
                 }
             }
             log.push(format!("{tick} {now:.4} {name} {:?}: show {:?} {:?}, reel {:?} {:?}", info(name.split(':').nth(1).unwrap()), old.frame, old.events, new.frame, new.events));
-            let is_there = info(name.split(':').nth(1).unwrap()).0 > 0;
+            let key = name.split(':').nth(1).unwrap();
+            let is_there = !["f", "g", "h"].contains(&key) && info(key).0 > 0;
             assert!(
                 (!is_there || is_on_an_edge || old.frame == new.frame) && old.events == new.events,
                 "seed {seed}\n{}",
@@ -1074,6 +1097,203 @@ mod tests {
             }
             let (again, _) = run(&mut store, 4., name, 8, 90);
             assert!((again.elapsed - 1.).abs() < 1e-6, "{name}: {}", again.elapsed);
+        }
+    }
+
+    #[test]
+    fn a_batch_that_fails_after_the_loop_was_told_loaded_is_told_too() {
+        let mut store: FrameStore<()> = FrameStore::default();
+        let mut events = Vec::new();
+        for (now, fails) in [(1., false), (1.05, true), (1.1, false), (1.15, false)] {
+            store.clock_at(now, true, false);
+            for _ in 0..100 {
+                events.extend(store.reel(0, 1, "frames:a:loop", 8, 8, true, 2).events);
+                let asks: Vec<_> = std::iter::from_fn(|| store.take_ask()).collect();
+                if asks.is_empty() {
+                    break;
+                }
+                for ask in asks {
+                    match ask {
+                        FrameAsk::Open { key } => store.opened(&key, FrameInfo { width: 8, height: 8, frames: 10, rate: 30, tintable: false }),
+                        FrameAsk::Frames { request, .. } if fails => store.frames_failed(request),
+                        FrameAsk::Frames { request, count, .. } => {
+                            store.deliver_tight(request, 32, &vec![0; 256 * count], |_, _| Some(()));
+                        }
+                        FrameAsk::Close { .. } => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(events, [MediaEvent::Loaded { frames: 10 }, MediaEvent::Failed]);
+    }
+
+    fn resized(is_reel: bool, name: &str, sizes: &[(u32, usize)], broken: &[usize], opens: bool) -> Vec<Vec<MediaEvent>> {
+        let mut store: FrameStore<()> = FrameStore::default();
+        let (mut now, mut told) = (1., Vec::new());
+        for (number, &(side, ticks)) in sizes.iter().enumerate() {
+            let mut events = Vec::new();
+            for _ in 0..ticks {
+                now += 0.0341341;
+                for _ in 0..200 {
+                    if is_reel {
+                        store.clock_at(now, true, false);
+                        events.extend(store.reel(0, 1, name, side, side, true, 1024).events);
+                    } else {
+                        store.begin(0, now, true, false);
+                        events.extend(store.show(0, 1, name, side, side).events);
+                        store.end(0);
+                    }
+                    let asks: Vec<_> = std::iter::from_fn(|| store.take_ask()).collect();
+                    if asks.is_empty() {
+                        break;
+                    }
+                    for ask in asks {
+                        match ask {
+                            FrameAsk::Open { key } if opens => store.open_failed(&key),
+                            FrameAsk::Open { key } => store.opened(&key, FrameInfo { width: 8, height: 8, frames: 10, rate: 30, tintable: false }),
+                            FrameAsk::Frames { request, .. } if broken.contains(&number) => store.frames_failed(request),
+                            FrameAsk::Frames { request, count, .. } => {
+                                store.deliver_tight(request, side as usize * 4, &vec![0; (side * side * 4) as usize * count], |_, _| Some(()));
+                            }
+                            FrameAsk::Close { .. } => {}
+                        }
+                    }
+                }
+            }
+            events.retain(|event| matches!(event, MediaEvent::Loaded { .. } | MediaEvent::Ended { .. } | MediaEvent::Failed));
+            events.dedup();
+            told.push(events);
+        }
+        told
+    }
+
+    const LOADED: MediaEvent = MediaEvent::Loaded { frames: 10 };
+    const ENDED: MediaEvent = MediaEvent::Ended { frame: 9 };
+
+    #[test]
+    fn a_failure_at_one_size_does_not_silence_the_next_one() {
+        for is_reel in [false, true] {
+            let told = resized(is_reel, "frames:a:once", &[(8, 2), (16, 40)], &[0], false);
+            assert_eq!(told, [vec![MediaEvent::Failed], vec![LOADED, ENDED]], "reel {is_reel}");
+        }
+    }
+
+    #[test]
+    fn a_later_failure_at_another_size_is_told_again() {
+        for is_reel in [false, true] {
+            let told = resized(is_reel, "frames:a:loop", &[(8, 2), (16, 20), (32, 2)], &[0, 2], false);
+            assert_eq!(told, [vec![MediaEvent::Failed], vec![LOADED], vec![MediaEvent::Failed]], "reel {is_reel}");
+        }
+    }
+
+    #[test]
+    fn a_source_that_shows_nothing_at_three_sizes_says_failed_once() {
+        for (is_reel, opens) in [(false, false), (false, true), (true, false), (true, true)] {
+            let told = resized(is_reel, "frames:a:once", &[(8, 20), (16, 20), (32, 20)], &[0, 1, 2], opens);
+            assert_eq!(told, [vec![MediaEvent::Failed], vec![], vec![]], "reel {is_reel}, opening {opens}");
+        }
+    }
+
+    struct Failing {
+        store: FrameStore<()>,
+        now: f64,
+        fail_at: usize,
+        asked: usize,
+        is_reel: bool,
+        blank: HashSet<u64>,
+    }
+
+    impl Failing {
+        fn tick(&mut self, shown: &[(u64, &str, bool)]) -> Vec<(u64, MediaEvent)> {
+            self.now += 0.0341341;
+            let mut events = Vec::new();
+            for _ in 0..200 {
+                if self.is_reel {
+                    self.store.clock_at(self.now, true, false);
+                    for &(element, name, is_shown) in shown {
+                        events.extend(self.store.reel(0, element, name, 8, 8, is_shown, 2).events.into_iter().map(|event| (element, event)));
+                    }
+                } else {
+                    self.store.begin(0, self.now, true, false);
+                    for &(element, name, _) in shown.iter().filter(|one| one.2) {
+                        let shown = self.store.show(0, element, name, 8, 8);
+                        if shown.index.is_none() {
+                            self.blank.insert(element);
+                        } else {
+                            self.blank.remove(&element);
+                        }
+                        events.extend(shown.events.into_iter().map(|event| (element, event)));
+                    }
+                    self.store.end(0);
+                }
+                let asks: Vec<_> = std::iter::from_fn(|| self.store.take_ask()).collect();
+                if asks.is_empty() {
+                    break;
+                }
+                for ask in asks {
+                    let (is_broken, is_batch) = match &ask {
+                        FrameAsk::Open { key } => (key == "a" && self.fail_at == self.asked, false),
+                        FrameAsk::Frames { frame, .. } => (frame.key == "a" && self.fail_at == self.asked, true),
+                        FrameAsk::Close { .. } => continue,
+                    };
+                    if matches!(&ask, FrameAsk::Open { key } if key == "a") || matches!(&ask, FrameAsk::Frames { frame, .. } if frame.key == "a") {
+                        self.asked += 1;
+                    }
+                    match ask {
+                        FrameAsk::Open { key } if is_broken => self.store.open_failed(&key),
+                        FrameAsk::Open { key } => self.store.opened(&key, FrameInfo { width: 8, height: 8, frames: 10, rate: 30, tintable: false }),
+                        FrameAsk::Frames { request, .. } if is_broken && is_batch => self.store.frames_failed(request),
+                        FrameAsk::Frames { request, count, .. } => {
+                            self.store.deliver_tight(request, 32, &vec![0; 256 * count], |_, _| Some(()));
+                        }
+                        FrameAsk::Close { .. } => {}
+                    }
+                }
+            }
+            events
+        }
+    }
+
+    fn check(events: &[(u64, MediaEvent)], element: u64, failures: usize, what: &str) {
+        let told: Vec<_> = events.iter().filter(|one| one.0 == element).map(|one| one.1).collect();
+        let loaded = told.iter().filter(|event| matches!(event, MediaEvent::Loaded { .. })).count();
+        let failed = told.iter().position(|event| *event == MediaEvent::Failed);
+        assert!(loaded <= 1, "{what}: {told:?}");
+        assert_eq!(told.iter().filter(|event| **event == MediaEvent::Failed).count(), failures, "{what}: {told:?}");
+        assert!(failed.is_none_or(|at| !told[at..].iter().any(|event| matches!(event, MediaEvent::Loaded { .. } | MediaEvent::Ended { .. }))), "{what}: {told:?}");
+    }
+
+    #[test]
+    fn a_failure_at_any_step_is_told_once() {
+        for (is_reel, name, fail_at) in [false, true].into_iter().flat_map(|is_reel| {
+            ["frames:a:loop", "frames:a:once", "frames:a:once:count=2"].into_iter().flat_map(move |name| (0..30).map(move |at| (is_reel, name, at)))
+        }) {
+            for pair in [false, true] {
+                let what = format!("reel {is_reel} {name} fails at ask {fail_at}, two {pair}");
+                let mut host = Failing { store: FrameStore::default(), now: 1., fail_at, asked: 0, is_reel, blank: HashSet::new() };
+                let elements: &[u64] = if pair { &[1, 2] } else { &[1] };
+                let on = |name: &'static str, is_shown: bool| elements.iter().map(|&element| (element, name, is_shown)).collect::<Vec<_>>();
+                let mut events = Vec::new();
+                (0..30).for_each(|_| events.extend(host.tick(&on(name, true))));
+                let failures = usize::from(host.asked > fail_at);
+                if is_reel {
+                    (0..3).for_each(|_| events.extend(host.tick(&on(name, false))));
+                    (0..6).for_each(|_| events.extend(host.tick(&on(name, true))));
+                }
+                elements.iter().for_each(|&element| check(&events, element, failures, &what));
+                for &(element, event) in &events {
+                    assert!(is_reel || !matches!(event, MediaEvent::Loaded { .. }) || !host.blank.contains(&element), "{what}: the picture went");
+                }
+                for name in ["frames:g:loop", name] {
+                    host.fail_at = usize::MAX;
+                    let after: Vec<_> = (0..30).flat_map(|_| host.tick(&on(name, true))).collect();
+                    for &element in elements {
+                        check(&after, element, 0, &format!("{what}, then {name}"));
+                        let loaded = after.iter().filter(|one| one.0 == element && matches!(one.1, MediaEvent::Loaded { .. })).count();
+                        assert_eq!(loaded, 1, "{what}, then {name}: {after:?}");
+                    }
+                }
+            }
         }
     }
 

@@ -113,6 +113,7 @@ struct Element {
     ahead: Vec<usize>,
     turn: u64,
     told: Option<String>,
+    has_failed: bool,
 }
 
 pub struct FrameStore<P = FramePixels> {
@@ -242,6 +243,7 @@ impl<P> FrameStore<P> {
         let previous = self.elements.get(&element).filter(|known| known.frame == frame && known.clock == id);
         let mut index = previous.and_then(|known| known.index);
         let mut told = self.elements.get(&element).and_then(|known| known.told.clone());
+        let mut has_failed = self.elements.get(&element).is_some_and(|known| known.has_failed && known.frame.key == frame.key);
         let mut ahead = Vec::new();
         let mut total = None;
         if let SourceState::Ready(info, timeline) = &opened.state
@@ -313,6 +315,7 @@ impl<P> FrameStore<P> {
         }
         pictures.on_screen = index.or(pictures.on_screen);
         let is_gone = matches!(opened.state, SourceState::Failed) || pictures.failed && pictures.frames.is_empty();
+        let is_broken = matches!(opened.state, SourceState::Failed) || pictures.failed;
         let picture = index.map(|index| (frame.clone(), index)).or_else(|| {
             let (old, at) = self.elements.get(&element)?.picture.clone()?;
             let is_there = self.pictures.get(&old).is_some_and(|pictures| pictures.frames.contains_key(&at));
@@ -322,18 +325,25 @@ impl<P> FrameStore<P> {
         if let Some((old, _)) = &picture {
             shown.tintable = self.pictures.get(old).is_some_and(|pictures| pictures.tintable);
         }
-        if is_gone && told.as_deref() != Some(&frame.key) {
-            shown.events.push(MediaEvent::Failed);
-            told = Some(frame.key.clone());
+        if !is_broken && picture.as_ref().is_some_and(|picture| picture.0 == frame) {
+            has_failed = false;
         }
         if let Some(frames) = total
             && picture.as_ref().is_some_and(|picture| picture.0.key == frame.key)
             && told.as_deref() != Some(&frame.key)
+            && !has_failed
         {
             shown.events.insert(0, MediaEvent::Loaded { frames });
             told = Some(frame.key.clone());
         }
-        self.elements.insert(element, Element { clock: id, frame, picture, index, ahead, turn, told });
+        if is_broken && !has_failed {
+            shown.events.push(MediaEvent::Failed);
+            has_failed = true;
+        }
+        if is_broken {
+            shown.events.retain(|event| !matches!(event, MediaEvent::Ended { .. }));
+        }
+        self.elements.insert(element, Element { clock: id, frame, picture, index, ahead, turn, told, has_failed });
         shown
     }
 
