@@ -81,3 +81,60 @@ Text("Count \(count)")"#,
     let error = json::parse(std::str::from_utf8(&invalid.stdout).unwrap()).unwrap();
     assert_eq!(error.string("error"), Some("--top takes a positive number"));
 }
+
+#[test]
+fn profile_does_not_ignore_an_existing_broken_companion() {
+    let path = env::temp_dir().join(format!(
+        "loom-cli-profile-broken-{}-{}",
+        process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    fs::create_dir(&path).unwrap();
+    let fixture = Fixture(path);
+    let executable = fixture.0.join(format!("loomc{}", env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_loomc"), &executable).unwrap();
+    let page = fixture.0.join("profile.loom");
+    fs::write(&page, "Text(\"Profile\")").unwrap();
+    fs::create_dir(fixture.0.join(format!("loomc-runtime{}", env::consts::EXE_SUFFIX))).unwrap();
+    let output = Command::new(executable)
+        .arg("profile")
+        .arg(page)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("loomc-runtime: "), "{output:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn profile_preserves_an_installed_companions_exit_status_and_arguments() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = env::temp_dir().join(format!(
+        "loom-cli-profile-companion-{}-{}",
+        process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    fs::create_dir(&path).unwrap();
+    let fixture = Fixture(path);
+    let executable = fixture.0.join("loomc");
+    fs::copy(env!("CARGO_BIN_EXE_loomc"), &executable).unwrap();
+    let companion = fixture.0.join("loomc-runtime");
+    fs::write(&companion, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nprintf 'native profiler\\n' >&2\nexit 37\n").unwrap();
+    fs::set_permissions(&companion, fs::Permissions::from_mode(0o700)).unwrap();
+    let page = fixture.0.join("profile.loom");
+    fs::write(&page, "Text(\"Profile\")").unwrap();
+    let output = Command::new(executable)
+        .arg("profile")
+        .arg(&page)
+        .args(["--json", "--top", "3"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(37), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("profile\n{}\n--json\n--top\n3\n", page.display())
+    );
+    assert_eq!(output.stderr, b"native profiler\n");
+}
