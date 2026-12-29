@@ -4634,3 +4634,4 @@ fn host_capture_protection_persists_until_released_or_removed() {
 }
 
 mod recycle;
+mod local_reads;
