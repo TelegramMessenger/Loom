@@ -128,14 +128,20 @@ fn file_path(address: &[u8]) -> Option<String> {
         return None;
     }
     let rest = &address[FILE.len()..];
-    let (host, encoded) = match rest.strip_prefix("//") {
+    let (authority, encoded) = match rest.strip_prefix("//") {
         Some(rest) => rest.split_at(rest.find('/').unwrap_or(rest.len())),
         None => ("", rest),
     };
     let lowered = encoded.to_ascii_lowercase();
-    if host.contains(['@', ':', '%', '[', ']']) || lowered.contains("%2f") || lowered.contains("%5c") {
+    if encoded.contains('\\') || lowered.contains("%2f") || lowered.contains("%5c") {
         return None;
     }
+    let named = authority.rsplit('@').next().unwrap_or_default();
+    let named = match named.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|digit| digit.is_ascii_digit()) => name,
+        _ => named,
+    };
+    let host = decoded(named)?;
     let path = decoded(encoded)?;
     let local = host.eq_ignore_ascii_case("localhost") && has_drive_root(path.as_bytes().get(1..).unwrap_or_default());
     let path = if !host.is_empty() && !local {
@@ -357,10 +363,9 @@ mod tests {
             "file:///C:/a%FF",
             "file:///C:/a%00b",
             "file:///C:/a%0Ab",
-            "file://user@host/share/a",
-            "file://host:80/share/a",
-            "file://%68ost/share/a",
-            "file://[::1]/share/a",
+            "file://%FFhost/share/a",
+            "file://%5Chost/share/a",
+            r"file:///C:\a",
             "file://./share/a",
             "file://host/",
             "file://host//a",
@@ -370,6 +375,10 @@ mod tests {
             assert_eq!(file_path(address.as_bytes()), None, "{address}");
         }
         assert_eq!(file_path(b"file:///C:/a\xff"), None);
+        for address in ["file://user@host/share/a", "file://user:word@host/share/a", "file://host:80/share/a", "file://%68ost/share/a"] {
+            assert_eq!(file_path(address.as_bytes()).as_deref(), Some(r"\\host\share\a"), "{address}");
+        }
+        assert_eq!(file_path(b"file://[::1]/share/a").as_deref(), Some(r"\\[::1]\share\a"));
         assert_eq!(file_path(b"FILE:/c:/a").as_deref(), Some(r"c:\a"));
         assert_eq!(file_path(b"file:C:/a/").as_deref(), Some(r"C:\a\"));
         assert_eq!(file_path(b"file://localhost/C:").as_deref(), Some(r"\\localhost\C:"));
