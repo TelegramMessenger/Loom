@@ -4,6 +4,7 @@
 #include "loom_bridge.h"
 
 bool loom_page_scene_native(uint64_t page, bool enabled);
+bool loom_page_scene_passes(uint64_t page, bool enabled, bool ascii);
 LoomBridgeAnswer loom_page_scene_frame(uint64_t page, uint64_t identity, uint64_t previous);
 LoomBridgeAnswer loom_page_scene_resource(uint64_t page, uint64_t identity, uint64_t generation, size_t index, uint32_t slot);
 LoomBridgeAnswer loom_page_model_pixels(uint64_t page, float w, float h, size_t width, size_t height, const uint8_t *_Nonnull data, size_t length);
@@ -57,6 +58,8 @@ LoomShapePolicy loom_shape_policy(void);
 LoomShapePlan loom_shape_plan(size_t count, size_t stored, uint32_t next);
 size_t loom_shape_recent(size_t count);
 size_t loom_shape_pair_slot(size_t occupied, uint32_t id);
+uint8_t loom_list_lookup(size_t inserted, size_t oldCount);
+size_t loom_list_retention(intptr_t *_Nonnull matched, size_t count, intptr_t *_Nonnull removed, size_t capacity);
 size_t loom_list_patch_limit(size_t old_count, size_t new_count);
 uint32_t loom_list_subsequence(const intptr_t *_Nonnull input, size_t count, intptr_t *_Nonnull output, size_t capacity);
 uint32_t loom_list_placements(const intptr_t *_Nonnull removed, size_t count, const intptr_t *_Nonnull pairs, size_t length, intptr_t *_Nonnull output, size_t capacity);

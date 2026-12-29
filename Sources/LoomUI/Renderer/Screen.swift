@@ -8,7 +8,6 @@ import Foundation
 import LoomCore
 import LoomCoreAnimation
 #if !LOOM_ANDROID_DEMO
-import Loom2D
 import Loom3D
 import LoomUI
 #endif
@@ -709,7 +708,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var returned: (() -> Void)?
     var opened: ((String) -> Void)?
     #if !LOOM_ANDROID_DEMO
-    public private(set) lazy var physicsSimulation = makePhysics()
     private(set) lazy var scenes = SceneDriver3D.applies(to: document) ? Scenes(self) : nil
     #endif
     #if LOOM_PORTABLE
@@ -859,9 +857,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func open() -> LoomLayoutSession {
-        #if !LOOM_ANDROID_DEMO
-        if LoomPhysicsSimulation.applies(to: document) { Loom2D.registerFunctions() }
-        #endif
         let images = images, clock = clock, installed = installed(in: libraries)
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
         func makeSession() -> LoomLayoutSession {
@@ -2892,6 +2887,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func layout(in viewport: CGSize) -> Element {
+        #if os(Android)
+        runtime.dirty = false
+        #endif
         let rows = session.rowGeneration, root = session.layout(in: viewport)
         if rows != session.rowGeneration { rowsChanged?() }
         syncInputs()
