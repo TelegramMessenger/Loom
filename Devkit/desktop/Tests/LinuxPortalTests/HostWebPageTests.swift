@@ -480,6 +480,40 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertNil(weakPage)
     }
 
+    func testNavigationFailsPendingScriptBeforeLateResult() throws {
+        try startCommandLogger()
+        let page = HostWebPage([:], pane: nil, client: Client())
+        defer { page.close() }
+        var result: Result<Any?, PlatformWebScriptError>?
+
+        page.call("pending", arguments: [:], isolated: false) { result = $0 }
+        page.reload()
+
+        guard case .failure = result else {
+            return XCTFail("navigation must fail the pending script")
+        }
+        page.receive("answer", ["call": 1, "value": "stale"])
+        guard case .failure = result else {
+            return XCTFail("a late result from the old document must be ignored")
+        }
+    }
+
+    func testNavigationCompletionCanStartAnotherNavigationWithoutStaleCommand() throws {
+        try startCommandLogger()
+        let page = HostWebPage([:], pane: nil, client: Client())
+        let id = page.id
+        defer { page.close() }
+
+        page.call("pending", arguments: [:], isolated: false) { _ in
+            page.load(URL(string: "https://example.com/next")!, prefersCache: false)
+        }
+        page.reload()
+        page.close()
+
+        let commands = try waitForCommands(pageID: id, count: 4)
+        XCTAssertEqual(commands.compactMap { $0["do"] as? String }, ["open", "call", "load", "close"])
+    }
+
     func testEndReleasesPendingAnswersOnlyOnce() throws {
         try startCommandLogger()
         var failures = 0

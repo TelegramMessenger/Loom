@@ -78,6 +78,7 @@ public final class HostWebPage: LinuxWebPage {
     private var ending = false
     private var ended = false
     private var loadAttempt: UInt64 = 0
+    private var navigationToken: UInt64 = 0
     private let pasteText: () -> String
     private let releaseFocus: (UInt32) -> Void
     private let releaseHold: (UInt32) -> Void
@@ -308,16 +309,21 @@ public final class HostWebPage: LinuxWebPage {
 
     public func load(_ url: URL, prefersCache: Bool) { load(PlatformWebRequest(url, prefersCache: prefersCache)) }
 
-    private func prepareNavigation() {
+    private func prepareNavigation() -> UInt64 {
+        navigationToken &+= 1
+        let token = navigationToken
+        failAnswers()
+        guard token == navigationToken, !ending, !ended else { return 0 }
         if field != nil || !composed.isEmpty {
             field = nil
             compose("")
         }
         dismissOptions()
+        return token == navigationToken && !ending && !ended ? token : 0
     }
 
     public func load(_ request: PlatformWebRequest) {
-        prepareNavigation()
+        guard prepareNavigation() != 0 else { return }
         loadAttempt &+= 1
         if !send("load", ["url": request.url.absoluteString, "cached": request.prefersCache, "referrer": request.referrer ?? ""]) {
             HostMainQueue.async { [weak self, loadAttempt] in
@@ -328,9 +334,9 @@ public final class HostWebPage: LinuxWebPage {
         }
     }
 
-    public func reload() { prepareNavigation(); send("reload") }
+    public func reload() { guard prepareNavigation() != 0 else { return }; send("reload") }
     public func stop() { send("stop") }
-    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { prepareNavigation(); send("go", ["item": item.number]) } }
+    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem, prepareNavigation() != 0 { send("go", ["item": item.number]) } }
     public func run(_ script: String, completion: @escaping (Any?) -> Void) { ask("run", ["script": script]) { completion((try? $0.get()) ?? nil) } }
 
     public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
