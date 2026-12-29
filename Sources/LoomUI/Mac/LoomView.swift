@@ -1336,13 +1336,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         clearFocusOutsideSelection()
         if animation > 0 {
             if tracksListMoveRows { fadeInListMoves(crossfades, duration: animation) }
-            if !crossfadesListMoves {
-                if !fadesOffscreenListMoves { animateEnteringListMoves(listMoves.entrances(in: runtime), duration: animation) }
-                if liftsMoves {
-                    listMoves.note(result.lazyRowMoves)
-                    liftListMoves(listMoves.rows(in: runtime))
-                }
-            }
+            if !crossfadesListMoves, !fadesOffscreenListMoves { animateEnteringListMoves(listMoves.entrances(in: runtime), duration: animation) }
         }
         if inactivePaused { syncInactivePause() }
         if groupsControls { LoomLayerTransaction.commit() }
@@ -3431,8 +3425,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     static let listMoveBackdropKey = "loom.listMove.backdrop", listMoveRaiseKey = "loom.listMove.raise"
 
-    func liftListMoves(_ rows: [Element], layers: [CALayer] = []) {
-        guard !rows.isEmpty || !layers.isEmpty, let token = listMoveBackdrop, let color = appliedTheme.colorOrNil(.token(token)) else { return }
+    func liftListMoves(_ layers: [CALayer]) {
+        guard !layers.isEmpty, let token = listMoveBackdrop, let color = appliedTheme.colorOrNil(.token(token)) else { return }
         func lift(_ layer: CALayer) {
             let fade = layer.animation(forKey: CALayer.listMoveEntrance)
             let moves = layer.animationKeys()?.lazy.compactMap { layer.animation(forKey: $0) as? CAPropertyAnimation }
@@ -3451,11 +3445,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if (layer.backgroundColor?.alpha ?? 0) < 1 { hold("backgroundColor", color, Self.listMoveBackdropKey) }
             hold("zPosition", layer.zPosition + 1, Self.listMoveRaiseKey)
         }
-        func liftTop(_ element: Element) {
-            if let layer = element.renderObject as? CALayer, layer.superlayer != nil { return lift(layer) }
-            element.children.forEach(liftTop)
-        }
-        rows.forEach(liftTop); layers.forEach(lift)
+        layers.forEach(lift)
     }
 
     private func animateEnteringListMoves(_ entrances: [(row: Element, shift: CGFloat)], duration: Double) {
