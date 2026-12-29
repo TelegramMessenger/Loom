@@ -102,6 +102,12 @@ mod glass;
 pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
+pub mod picture_2d {
+    pub use loom_scene_2d::{ChunkImage, Pixels};
+}
+pub mod platformer {
+    pub use loom_scene_2d::{BodyFilter, Controller, ControllerPhysics, held_input};
+}
 pub mod confetti {
     pub use loom_scene_2d::{
         Particle, Particles, Sample, Trust, burst, burst_power, confetti, emission_count,

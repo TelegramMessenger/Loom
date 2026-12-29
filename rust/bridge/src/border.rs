@@ -364,7 +364,7 @@ crate::border! {
     answer loom_expression_prepare = crate::page::expression::prepare;
     answer loom_markdown_rich = crate::markdown::rich;
     answer loom_spans_parse = crate::page::spans::parse;
-    answer loom_text_features = crate::page::fonts::features;
+    answer loom_text_feature_tags = crate::page::fonts::features;
     answer loom_text_weights = crate::page::fonts::weights;
     answer loom_spans_highlight = crate::markdown::highlight;
     answer loom_markdown_template = crate::markdown::template;
@@ -3109,6 +3109,98 @@ pub fn physics_2d_kernels() -> Kernels {
 #[cfg(not(target_arch = "x86_64"))]
 pub fn physics_2d_kernels() -> Kernels {
     Kernels::default()
+}
+
+use crate::physics_2d::pixels::{
+    self as tile_pixels, Atlas as TileAtlas, Image as TileImage, Map as TileChunk, Region as PixelRegion,
+};
+
+numbers!(TileAtlas);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_atlas(width: i64, height: i64, rgba: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(rgba, length, |p| p.map_or(REFUSED_ANSWER, |v| tile_pixels::atlas(width, height, v)))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_sprite(id: u64, region: PixelRegion, flip: bool, output: *mut u8, length: usize) -> bool {
+    guard(false, || {
+        lend_written(output, length, |buffer| {
+            buffer.and_then(|b| tile_pixels::sprite(id, region, flip, b)).is_some()
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_chunk(request: TileChunk, sets: *const TileAtlas, count: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(sets, count, |p| p.map_or(REFUSED_ANSWER, |v| tile_pixels::chunk(request, v)))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_layer(
+    id: u64, width: i64, height: i64, opacity: f32, gids: *const u32, count: usize,
+) -> u32 {
+    guard(FAILED, || {
+        lend(gids, count, |p| {
+            if p.and_then(|v| tile_pixels::layer(id, width, height, opacity, v)).is_some() { DONE } else { REFUSED }
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_finish(id: u64) -> TileImage {
+    guard(TileImage::failed(), || tile_pixels::finish(id).unwrap_or_else(TileImage::failed))
+}
+
+use crate::physics_2d::controller::{
+    self, Opened as ControllerOpened, Input as ControllerInput, Record as ControllerRecord, Setup as ControllerSetup,
+    State as ControllerState,
+};
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_controller_open(setup: ControllerSetup, spec: *const u8, count: usize) -> ControllerOpened {
+    guard(ControllerOpened::failed(), || {
+        lend(spec, count, |args| args.and_then(|b| controller::open(setup, b)).unwrap_or_else(ControllerOpened::failed))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_controller_keys(keys: *const u8, count: usize) -> ControllerInput {
+    guard(ControllerInput::default(), || {
+        lend(keys, count, |data| data.and_then(controller::keys).unwrap_or_default())
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_controller_step(
+    id: u64,
+    world: u64,
+    dt: f32,
+    keys: bool,
+    input: ControllerInput,
+    held: ControllerInput,
+) -> ControllerState {
+    guard(ControllerState::default(), || {
+        controller::step(id, world, dt, keys, input, held).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_controller_velocity(id: u64, x: f32, y: f32, scale: f32, add: bool) -> ControllerState {
+    guard(ControllerState::default(), || {
+        controller::velocity(id, x, y, scale, add).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_controller_record(id: u64, x: f32, y: f32, scale: f32) -> ControllerRecord {
+    guard(ControllerRecord::default(), || {
+        controller::record(id, x, y, scale).unwrap_or_default()
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -9731,6 +9823,8 @@ control_calls! {
         label_stack::lift(height, spacing, cap, reference_height, reference_cap);
     fn loom_label_cut_width(width:f64, limit:f64, measured:f64, attempt:usize) -> f64 = 0.,
         label_stack::cut_width(width, limit, measured, attempt);
+    fn loom_label_last(ink:f64, width:f64, room:f64, mark:f64) -> u32 = label_stack::FITS,
+        label_stack::last_line(ink, width, room, mark);
     fn loom_label_clip(clusters:*const line_fit::Shaped, count:usize, levels:*const isize, length:usize,
                        room:f64, truncation:u8, rtl:bool) -> label_stack::Clip = Default::default(),
         lend(clusters, count, |cs| lend(levels, length, |levels| {

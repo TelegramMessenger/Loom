@@ -150,7 +150,11 @@ public final class HostWebPage: LinuxWebPage {
         default:
             if event == "started" { ended = false }
             if event == "history" { change(history: values) }
-            self.event(event, values).map { client?.receive($0) }
+            if pane == nil || pane?.page === self {
+                self.event(event, values).map { client?.receive($0) }
+            } else if let question = values["question"] as? Int {
+                send("answer", ["question": question, "value": false])
+            }
         }
     }
 
