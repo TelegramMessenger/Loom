@@ -37,10 +37,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     private(set) var needsHostTexts = false
     private var page: LoomBridgeObject? { session?.handle }
     private(set) var keyTarget: Element?
-    func followKeys() {
-        guard let runtime, var r = observe([.string("keyboardFocus")]) else { return }
-        keyTarget = r.count().flatMap { r.target(runtime.document, $0, nil, false) }
-    }
+    func followKeys() { keyTarget = target([.string("keyboardFocus")]) }
     var isAwake = true
     private var landing: [ElementLink] = [], skipsEntrances = false, pulsed: [(row: ElementLink, start: Double)] = []
     private var concealed: [ElementLink] = [], hasAirborne = false, concealsAgain = false, holds: [(element: ElementLink?, at: Double)] = []
@@ -285,7 +282,9 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         (surface, hasStepped, concealsAgain) = (next, true, true)
         (pinTable, pinEntriesRead) = (nil, nil)
         guard events.allSatisfy({ $0.asList.flatMap { session.deliver($0) } != nil }) else { return false }
-        return session.render(next.values(now, names), scrolls, theme: theme) && readMotion()
+        guard session.render(next.values(now, names), scrolls, theme: theme) else { return false }
+        if keyTarget != nil { followKeys() }
+        return readMotion()
     }
 
     func sendMediaEvents() -> Bool {
@@ -478,8 +477,9 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         guard isAwake || gave else { return true }
         defer { (isAwake, rowCounts) = (false, [:]) }
         guard let surface = next ?? surface, let runtime, gave || !scrolls.isEmpty else { return true }
-        let requests = holdsLists ? [] : places(runtime).compactMap { element, place in
-            !turnsItself(element) && rowCounts[ObjectIdentifier(element)] ?? place.count == place.count ? place.request(deferred: false, holdsPull: true) : nil
+        let requests = holdsLists ? [] : places(runtime).compactMap { element, place -> Value? in
+            guard !turnsItself(element), rowCounts[ObjectIdentifier(element)] ?? place.count == place.count, let request = place.request(deferred: false, holdsPull: true) else { return nil }
+            return place.offset != element.scrollOffset && scrollOffsets(of: element)?.shown == element.scrollOffset ? nil : request
         }
         if requests.isEmpty, !gave { return true }
         if !requests.isEmpty, restoring || (runtime.delegate as? Screen)?.painter.scrolled == nil { _ = observe([.string("restoreScroll")]) }
@@ -837,8 +837,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     @discardableResult
     func readMotion(turnedAt time: Double? = nil) -> Bool {
-        lastScroll = nil
-        glideOwner = nil
+        (lastScroll, glideOwner) = (nil, nil)
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes(), let motion = LoomRustScroll.readHostMotion(bytes) else { return false }
         pagerStepped = true
         let moved = time == nil ? nil : zip(scrolls, motion.scrolls).first { $0.instance == $1.instance && $0.node == $1.node && $0.offset.y != $1.offset.y }
@@ -952,7 +951,6 @@ extension Screen {
         }
         guard held.followPage(self) else { return failure("scroll path of another page") }
         painter.rowMoves.removeSettled(at: time)
-        if held.keyTarget != nil, runtime.changeCount != drawnPlaces.0 { held.followKeys() }
         guard held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self), held.giveRaised(of: self),
               held.uncover(type.spoilers) else { return failure("rows") }
         held.session?.retirePageRows()
