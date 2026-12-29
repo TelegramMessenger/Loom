@@ -1240,7 +1240,7 @@ impl ControlPage {
         Ok(Some(None))
     }
 
-    fn restore_projected(&mut self) {
+    pub(crate) fn restore_projected(&mut self) {
         for (index, frame, pose) in self.projected.drain(..).rev() {
             self.nodes[index].frame = frame;
             self.nodes[index].pose = pose;
