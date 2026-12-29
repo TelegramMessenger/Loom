@@ -718,6 +718,7 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let mut consumed = false;
             let mut changed = false;
             live.page.set_keeps_hovered(true);
+            live.page.set_looks_again(true);
             live.page.keep_measured_changes(!report);
             let mut retry = false;
             let revision = loop {
@@ -914,7 +915,7 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
     } else {
         let &[value, Input::Text(text), x, y, width, height, now] = rest else { return None };
         let area = Frame { x: scalar(x)?, y: scalar(y)?, width: scalar(width)?, height: scalar(height)? };
-        let (nodes, rows) = live.page.told_nodes(&host, area, &mut live.metrics, Some(at)).ok()??;
+        let (mut nodes, rows) = live.page.told_nodes(&host, area, &mut live.metrics, Some(at)).ok()??;
         let mut candidates = rows.iter().filter(|item| item.part == part && item.media.is_none());
         let item = candidates.next()?;
         if candidates.next().is_some() { return None; }
@@ -956,7 +957,10 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
                 _ if !item.secret => return edit_spoken(live, identity, part, Some(text), None),
                 _ => return None,
             },
-            6 if item.allowed.has(Allowed::REVEAL) => Act::Reveal(segment.then_some(part)),
+            6 if item.allowed.has(Allowed::REVEAL) => {
+                let linked = part > 0 && !loom_runtime::access::text_links(snapshot.session, snapshot.layout, &nodes[row]).ok()?.is_empty();
+                Act::Reveal(if linked { Some(part - 1) } else { segment.then_some(part) })
+            }
             7 => {
                 let n = scalar(value)?;
                 if n < 0. || n.fract() != 0. || n >= item.actions.len() as f64 { return None }
@@ -975,6 +979,7 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
             }
             _ => return None,
         };
+        if item.link.is_some() { nodes[row].link.clone_from(&item.link); }
         (nodes, row, action, scalar(now)?)
     };
     live.page.act_on_told(nodes, row, action, now, &mut live.metrics).ok()?.then_some(())
@@ -999,9 +1004,12 @@ pub(crate) fn accessibility_action(
             packet(data?, |root| act_spoken(live, row, action, list(root)?))?;
             if live.metrics.missing { return None; }
             track_editor(live);
+            let unanswered = live.page.take_unhandled_link();
             let snap = live.page.snapshot().ok()?;
             super::selection::check(&mut live.selection, &snap, &live.metrics);
-            return super::state::outcome(snap.session, before, frame::Writer(Vec::new()));
+            let mut out = frame::Writer(super::state::outcome(snap.session, before, frame::Writer(Vec::new()))?);
+            if action == 14 { out.string(unanswered.as_deref().unwrap_or_default())?; }
+            return Some(out.0);
         }
         let (action, tap) = packet(data?, |root| match (action, list(root)?) {
             (0..=2, &[x, y, wx, wy]) => {
@@ -3088,6 +3096,47 @@ mod tests {
     }
 
     #[test]
+    fn links_inside_texts_are_told_with_the_page_and_the_pressed_one_is_followed() {
+        use Input::{Bool, Double, Int, Null, Text};
+
+        let id = crate::page::host::tests::hosted_document(&test_document(r#"
+            state opened = ""
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    Text("Before")
+                    Text("[One](first) or [two](second)").markdown().onLink { opened = "text \(url)" }
+                    Text(spans: [["text": "One or two", "host": "message", "gen": 1]]).onLink { opened = "message \(url)" }
+                    Text("[One](closed) or [two](locked)").markdown()
+                    Text("After")
+                }
+            }.fillWidth().fillHeight()"#), 16);
+        let rows = told(id, false).unwrap();
+        let spoken: Vec<_> = rows.iter().map(|row| [1, 2, 7, 8, 12].map(|at| row[at].as_str())).collect();
+        let text = |y, label| ["Int(0)", "Int(4)", "0", y, label];
+        let link = |part, x, y, label| [part, "Int(5)", x, y, label];
+        let [one, two] = [r#"Text("One")"#, r#"Text("two")"#];
+        let both = |y| vec![text(y, r#"Text("One or two")"#), link("Int(1)", "0", y, one), link("Int(2)", "24", y, two)];
+        assert_eq!(spoken, [vec![text("0", r#"Text("Before")"#)], both("16"), both("32"), both("48"), vec![text("64", r#"Text("After")"#)]].concat());
+
+        let press = |row: &[String]| {
+            let number = |at: usize| row[at].strip_prefix("Int(").unwrap().strip_suffix(')').unwrap().parse::<i64>().unwrap();
+            let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+            let data = written(&[Int(number(0)), Bool(false), Int(0), Null, Text(""), Int(0), Int(0), Int(200), Int(100), Double(1.)]);
+            let answer = accessibility_action(id, revision, number(1) as u32, 14, Some(&[b"LPI1", data.as_slice()].concat()));
+            assert_eq!(answer.state, crate::DONE);
+            let bytes = find::<Vec<u8>>(answer.id).unwrap();
+            assert!(crate::free(answer.id));
+            let opened = crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[0]).unwrap().to_owned()).unwrap();
+            (opened, [&b"closed"[..], b"locked"].into_iter().find(|target| bytes.ends_with(target)))
+        };
+        let pressed: Vec<_> = rows.iter().filter(|row| row[2] == "Int(5)").map(|row| press(row)).collect();
+        let answered = |target: &str| (target.to_owned(), None);
+        assert_eq!(pressed[..4], ["text first", "text second", "message first", "message second"].map(answered));
+        assert_eq!(pressed[4..], [&b"closed"[..], b"locked"].map(|target| ("message second".to_owned(), Some(target))));
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn told_rows_keep_the_destination_of_a_single_link() {
         let id = hosted(r#"VStack {
             Text("Plain")
@@ -3171,20 +3220,32 @@ mod tests {
     }
 
     #[test]
-    fn a_page_with_parts_that_only_swift_tells_is_left_to_it() {
+    fn hidden_and_sensitive_roles_control_which_toggles_are_read() {
         let shown = [("Toggle(true).accessibility(role: \"sensitive\")", 0, 1), ("Toggle(true)", 1, 1), ("Toggle(true).accessibility(role: \"none\")", 0, 0)];
         for (source, plain, sensitive) in shown {
             let id = open(source);
             assert_eq!([false, true].map(|reads| told(id, reads).unwrap().len()), [plain, sensitive], "{source}");
             assert!(crate::free(id));
         }
-        for source in [
-            r#"Text("Action").onTextAction { }.fillWidth().fillHeight()"#,
-            r#"ScrollView { Text("Action").onTextAction { }.frame(height: 1000) }.fillWidth().fillHeight()"#,
+    }
+
+    #[test]
+    fn a_text_handler_without_action_ranges_leaves_the_label_readable() {
+        for (source, scrolls) in [
+            (r#"Text("Action").onTextAction { }.fillWidth().fillHeight()"#, false),
+            (r#"ScrollView { Text("Action").onTextAction { }.frame(height: 1000) }.fillWidth().fillHeight()"#, true),
         ] {
             let id = hosted(source);
-            assert_eq!(told(id, false), None, "{source}");
+            let rows = told(id, false).unwrap();
             assert!(crate::free(id));
+            assert_eq!(rows.len(), if scrolls { 2 } else { 1 }, "{source}");
+            if scrolls {
+                assert_eq!(rows[0][1..3], ["Int(4294967295)", "Int(20)"]);
+            }
+            let label = rows.last().unwrap();
+            assert_eq!(label[1..3], ["Int(0)", "Int(4)"], "{source}");
+            assert_eq!(label[3], format!("Int({})", loom_runtime::access::Allowed::REVEAL.0), "{source}");
+            assert_eq!(label[12], r#"Text("Action")"#, "{source}");
         }
     }
 
@@ -3498,6 +3559,80 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert!(crate::free(id));
         }
         assert_eq!(count, 59);
+    }
+
+    #[test]
+    fn a_row_held_past_the_edge_goes_on_scrolling_its_list() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        use loom_runtime::layout::tree::Kind;
+        install_field_host();
+        let release = [Int(1), Double(20.), Double(20.), Null, Bool(false)];
+        let endings: [&[Input<'_>]; 3] = [&[Int(4), Text("escape"), Bool(false)], &[Int(7)], &release];
+        for (scroll, stack, vertical) in [("ScrollView", "VStack", true), ("ScrollView(.horizontal)", "HStack", false)] {
+            for ending in endings {
+                let id = hosted(&format!(r#"state log = ""
+                {scroll} {{ {stack}(spacing: 0) {{
+                    for n in range(20) key n {{ Rect().frame(width: 40, height: 40) }}.onMove {{ log = "\(from)>\(to)" }}
+                }} }}.frame(width: 160, height: 160)"#));
+                let now = std::cell::Cell::new(2.);
+                let draw = |seconds: f64| {
+                    now.set(now.get() + seconds);
+                    let surface = [Int(160), Int(160), Double(now.get()), Int(1), Int(1), Int(0), Null, Int(1)];
+                    requested(id, &[Text("render"), List(&surface), List(&[])]);
+                    surface
+                };
+                let hear = |event: &[Input<'_>]| hosted_input(id, &draw(0.01), 0., 0., &[List(event)]).unwrap();
+                let point = |main: f64| if vertical { [Double(20.), Double(main)] } else { [Double(main), Double(20.)] };
+                let drag = |main| {
+                    let [x, y] = point(main);
+                    hear(&[Int(6), x, y, Double(3.)])
+                };
+                let state = || {
+                    let handle = find::<PageHandle>(id).unwrap();
+                    let guard = handle.lock().unwrap();
+                    let page = &guard.as_ref().unwrap().page;
+                    let snapshot = page.snapshot().unwrap();
+                    let scrolls = [Kind::Scroll as u8, Kind::HScroll as u8];
+                    let list = snapshot.session.instances().iter().find(|item| scrolls.contains(&item.kind)).unwrap();
+                    let offset = page.scroll_offsets(list.identity).unwrap().0;
+                    let due = page.motion_schedule().1;
+                    (if vertical { offset.y } else { offset.x }, page.lifted_row_hole(), due <= now.get() + 0.0501)
+                };
+                let is_reordered = || crate::with_page_snapshot(id, |s| s.session.instances().iter().any(|item| s.session.display_order(item.identity).is_some())).unwrap();
+                let rest = |times: usize| {
+                    (0..times).for_each(|_| { draw(0.051); });
+                    state()
+                };
+                let [x, y] = point(20.);
+                hear(&[Int(0), x, y, Int(1)]);
+                drag(60.);
+                drag(170.);
+                assert_eq!(state(), (10., Some(4), true), "{stack}");
+                draw(0.02);
+                assert_eq!(state().0, 10., "a frame before its time");
+                assert_eq!(rest(1), (20., Some(4), true));
+                assert_eq!(rest(5), (70., Some(6), true));
+                drag(300.);
+                assert_eq!(state().0, 210.);
+                assert_eq!(rest(2).0, 258., "24 points at most");
+                drag(100.);
+                assert_eq!(rest(60), (258., Some(8), false), "back in the list");
+                drag(-5.);
+                assert_eq!(rest(1).0, 248.);
+                drag(170.);
+                assert_eq!(rest(1).1, Some(10));
+                assert!(is_reordered());
+                hear(ending);
+                assert_eq!(rest(60), (268., None, false));
+                let drops = ending.len() == release.len();
+                assert_eq!((is_reordered(), &*slot(id, 0)), (drops, if drops { "0>10" } else { "" }));
+                hear(&[Int(0), x, y, Int(1)]);
+                drag(60.);
+                drag(5_000.);
+                assert_eq!(rest(60), (640., Some(19), false), "the end of the list");
+                assert!(crate::free(id));
+            }
+        }
     }
 
     #[test]
@@ -5514,5 +5649,103 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         }
         told(0., 59.);
         assert!(crate::free(id));
+    }
+
+    fn lit(id: u64) -> String {
+        crate::with_page_snapshot(id, |s| {
+            let Some(at) = s.layout.highlighted() else { return "-".to_owned() };
+            s.layout.element(at as usize).map_or("gone".into(), |e| s.layout.id(s.session, e))
+        }).unwrap()
+    }
+
+    fn rows(options: &str, log: &str) -> u64 {
+        hosted(&format!(
+            "state rows = [\"a\", \"b\", \"c\"]\nstate log = \"\"\nScrollView {{ VStack(alignment: .leading, spacing: 0) {{ for row in rows key row {{ Text(row).id(row).frame(width: 200, height: 30).hoverColor(\"accent\"){log} }} }}{options} }}.frame(width: 200, height: 160)"
+        ))
+    }
+
+    fn drawn_at(id: u64, now: f64) -> [Input<'static>; 8] {
+        let surface = [Input::Int(200), Input::Int(160), Input::Double(now), Input::Int(1), Input::Int(1), Input::Int(8), Input::Null, Input::Int(1)];
+        requested(id, &[Input::Text("render"), Input::List(&surface), Input::List(&[])]);
+        surface
+    }
+
+    fn send_at(id: u64, now: f64, y: f64, event: &[Input<'_>]) {
+        let surface = drawn_at(id, now);
+        hosted_input(id, &surface, 20., y, &[Input::List(event)]).unwrap();
+    }
+
+    fn move_to(id: u64, now: f64, y: f64) {
+        send_at(id, now, y, &[Input::Int(2), Input::Double(20.), Input::Double(y), Input::Null, Input::Bool(false)]);
+    }
+
+    fn show(id: u64, rows: &[&str]) {
+        let rows: Vec<_> = rows.iter().map(|&row| Input::Text(row)).collect();
+        update_first_slot(id, Input::List(&rows));
+    }
+
+    #[test]
+    fn a_resting_pointer_lights_the_row_that_comes_under_it() {
+        for log in ["", ".onHover { log += str(hovering) + row + \",\" }"] {
+            for (next, lights) in [(&["n", "a", "b", "c"][..], "a"), (&["b", "c"], "c"), (&["a", "c"], "c"), (&["n", "m", "k"], "m"), (&["a"], "-")] {
+                let id = rows("", log);
+                move_to(id, 1., 45.);
+                assert_eq!(lit(id), "b");
+                let heard = slot(id, 1);
+                show(id, next);
+                drawn_at(id, 2.);
+                assert_eq!(lit(id), lights, "{next:?}");
+                drawn_at(id, 3.);
+                assert_eq!(lit(id), lights, "{next:?}");
+                assert_eq!(slot(id, 1), heard);
+                assert!(crate::free(id));
+            }
+        }
+    }
+
+    #[test]
+    fn a_resting_pointer_follows_rows_that_slide() {
+        let id = rows(".animation(.linear(duration: 0.4), value: rows)", "");
+        move_to(id, 1., 45.);
+        show(id, &["n", "a", "b", "c"]);
+        for step in 0..=30 {
+            drawn_at(id, 1.1 + f64::from(step) / 60.);
+        }
+        assert_eq!(lit(id), "a");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_pointer_that_left_or_holds_the_button_lights_no_new_row() {
+        let id = rows("", "");
+        move_to(id, 1., 45.);
+        send_at(id, 2., 45., &[Input::Int(2)]);
+        show(id, &["n", "a", "b", "c"]);
+        drawn_at(id, 3.);
+        assert_eq!(lit(id), "-");
+        assert!(crate::free(id));
+
+        for held in [vec![], vec![Input::Int(6), Input::Double(20.), Input::Double(15.), Input::Int(3)]] {
+            let id = rows("", ".onTap {}");
+            move_to(id, 1., 45.);
+            send_at(id, 2., 45., &[Input::Int(0), Input::Double(20.), Input::Double(45.), Input::Int(1)]);
+            if !held.is_empty() {
+                send_at(id, 3., 15., &held);
+            }
+            show(id, &["a", "c"]);
+            drawn_at(id, 4.);
+            let kept = lit(id);
+            assert_eq!(kept, if held.is_empty() { "-" } else { "a" });
+            show(id, &["n", "a", "c"]);
+            drawn_at(id, 5.);
+            assert_eq!(lit(id), kept);
+            send_at(id, 6., 15., &[Input::Int(1), Input::Double(20.), Input::Double(15.), Input::Null, Input::Bool(false)]);
+            drawn_at(id, 7.);
+            assert_eq!(lit(id), "n");
+            show(id, &["a", "c"]);
+            drawn_at(id, 8.);
+            assert_eq!(lit(id), "a");
+            assert!(crate::free(id));
+        }
     }
 }

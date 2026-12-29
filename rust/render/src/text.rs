@@ -1,6 +1,10 @@
 pub mod figure;
 pub mod glyph_mask;
+pub mod letters;
+pub mod line_fit;
+pub mod line_metrics;
 pub mod paint;
+pub mod stack;
 
 use crate::{
     TableRange,
