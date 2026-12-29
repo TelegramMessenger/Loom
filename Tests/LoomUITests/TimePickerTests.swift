@@ -67,6 +67,7 @@ final class TimePickerTests: XCTestCase {
         view.runtime.set("time", time(0, 0))
         view.updateNow()
         XCTAssertEqual(p.fieldLayers.map(\.frame), first)
+        XCTAssertEqual(view.frameClock?.subscriberCount ?? 0, 0)
     }
 
     func testIsALayerFieldInputWithTwoFieldsAndTheLegacyLayout() throws {
