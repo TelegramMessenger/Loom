@@ -224,6 +224,15 @@ struct PinchTarget {
     instance: Option<u32>,
 }
 
+#[derive(Default)]
+pub struct PointerLook {
+    pub held: bool,
+    pub changed: bool,
+    pub color: Option<InstanceId>,
+    pub content: Option<InstanceId>,
+    pub tooltip: Option<(InstanceId, u32)>,
+}
+
 pub struct Scene<'a> {
     pub sliders: &'a mut [SliderInput],
     pub choices: &'a [ChoiceInput],
@@ -3018,6 +3027,31 @@ impl Controls {
         targets
     }
 
+    pub(crate) fn pointer_look(&mut self, scene: &Scene<'_>, point: Point) -> PointerLook {
+        if !self.is_free() {
+            return PointerLook { held: true, ..Default::default() };
+        }
+        let questions = scene.targets[scene.root as usize].hover_questions.unwrap_or(u8::MAX);
+        let [action, color, content, scrub, _, _, tip] = self.hover_targets(scene, point, questions).targets;
+        let identity = |hit: super::pointer::HoverCandidate| scene.targets[hit.instance as usize].identity;
+        let changed = self.hover_changed(scene, action)
+            || color.map(|h| h.instance) != self.hover_color
+            || content.map(|h| h.instance) != self.hover_content
+            || scrub.is_some() || self.scrub.has_hover();
+        PointerLook {
+            held: false,
+            changed,
+            color: color.map(identity),
+            content: content.map(identity),
+            tooltip: tip.map(|h| (identity(h), h.instance)),
+        }
+    }
+
+    fn hover_changed(&self, scene: &Scene<'_>, next: Option<super::pointer::HoverCandidate>) -> bool {
+        self.hover_is_removed || next.map(|h| h.instance) != self.hover
+            || next.is_some_and(|h| scene.targets[h.instance as usize].hover_point && h.local != self.hover_point)
+    }
+
     pub(crate) fn hears_hover(&self, scene: &Scene<'_>) -> bool {
         self.hover.is_some()
             || self.hover_is_removed
@@ -3031,8 +3065,7 @@ impl Controls {
         let place = scene.slide(slide);
         let next = self.hover_targets(scene, p, 1).targets[0];
         scene.put_back(place);
-        next.map(|h| h.instance) != self.hover
-            || next.is_some_and(|h| scene.targets[h.instance as usize].hover_point && h.local != self.hover_point)
+        self.hover_changed(scene, next)
     }
 
     fn leave_removed(&mut self) {
@@ -3155,6 +3188,19 @@ impl Controls {
     pub(crate) fn rebind(&mut self, captured: CapturedInstances, session: &mut crate::session::Session<'_>) {
         let hovered = self.hover.is_some();
         self.rebind_instances(captured, session.instances());
+        if let Some(Press { instance, tracking: Tracking::Titles(titles), .. }) = &mut self.press {
+            let steps = session.instances().get(*instance as usize)
+                .and_then(|i| i.properties.slice(session.properties()))
+                .and_then(|props| props.iter().rev().find(|p| p.key == crate::layout::page::STEPS && p.action.is_none()));
+            let count = match steps.map(|p| p.value) {
+                Some(crate::model::Value::List(items)) => items.count as usize,
+                _ => 0,
+            };
+            titles.follow_title_count(count);
+            if !titles.tracking() {
+                self.press = None;
+            }
+        }
         if let Some(Press { instance, tracking: Tracking::Color, .. }) = self.press
             && !crate::access::can_adjust(session, instance).unwrap_or(false)
         {

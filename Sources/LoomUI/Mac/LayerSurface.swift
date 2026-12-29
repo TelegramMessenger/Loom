@@ -10,13 +10,10 @@ final class LoomTransformLayer: CATransformLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomMaskHostLayer: LoomActionlessCALayer {}
-
 final class LoomSurface {
     var replicator: LoomReplicatorLayer?
     var scene: LoomTransformLayer?
     var emitter: LoomEmitterLayer?
-    var maskHost: LoomMaskHostLayer?
     var glass: LoomGlass?
     var hostedGlass: LoomHostedGlassSlot?
     var metalGlass: LoomMetalGlass?
@@ -26,14 +23,13 @@ final class LoomSurface {
     var material: LoomMaterial?
     var variableBlur: LoomVariableBlur?
     var displacement: LoomBackdropDisplacement?
-    var pointer: LoomPointerBinding?
     var morphology: LoomAlphaMorphology?
     var blend = ""
     var sampling = ""
     var beginTime: CGFloat = 0
     var hostChanged = false
     var childHost: CALayer? { replicator ?? scene }
-    var isEmpty: Bool { replicator == nil && scene == nil && emitter == nil && maskHost == nil && glass == nil && hostedGlass == nil && metalGlass == nil && metalGlassGroup == nil && baked == nil && glassGroup == nil && material == nil && variableBlur == nil && displacement == nil && beginTime == 0 && blend.isEmpty && sampling.isEmpty && morphology == nil && pointer == nil }
+    var isEmpty: Bool { replicator == nil && scene == nil && emitter == nil && glass == nil && hostedGlass == nil && metalGlass == nil && metalGlassGroup == nil && baked == nil && glassGroup == nil && material == nil && variableBlur == nil && displacement == nil && beginTime == 0 && blend.isEmpty && sampling.isEmpty && morphology == nil }
 }
 
 extension LoomLayer {
