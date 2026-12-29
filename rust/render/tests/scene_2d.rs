@@ -721,6 +721,36 @@ Physics(gravity: [0, 0], bounds: false, world: [1000, 200], camera: .follow("her
 }
 
 #[test]
+fn a_world_wider_than_its_container_has_its_walls_at_its_own_edges() {
+    let place = |world: &str| {
+        let bytes = compile(&format!(
+            r#"
+import p2d
+state at = []
+on read() {{ let runner = p2d.body("runner"); let box = p2d.body("box"); at = [runner.x, runner.y, box.x, box.y] }}
+Physics(gravity: [0, 900]{world}) {{
+    Rectangle().frame(width: 20, height: 20).offset(x: 180, y: 40).body(.dynamic, velocity: [1500, 0], friction: 0).id("runner")
+    Rectangle().frame(width: 20, height: 20).offset(x: 80, y: 40).body(.dynamic).id("box")
+}}.frame(width: 400, height: 600)
+"#
+        ));
+        let mut s = surface(400., 600.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], s, &mut Host).unwrap();
+        for _ in 0..240 {
+            s.now += 1. / 60.;
+            page.step(&[], &[], s, &mut Host).unwrap();
+        }
+        let reply = page.step(&[Event::Handler("read", &[])], &[], s, &mut Host).unwrap();
+        let loom_runtime::model::Value::List(list) = reply.session.state()[0] else { panic!() };
+        let v = reply.session.values();
+        v.list(list).unwrap().iter().map(|&x| v.double(x).unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(place(""), [262.7, 590., 90., 590.]);
+    assert_eq!(place(", world: [1000, 200]"), [914.1, 190., 90., 190.]);
+    assert_eq!(place(", world: [1000, 200], camera: .follow(\"box\")"), [914.1, 190., 90., 190.]);
+}
+
+#[test]
 fn a_replacement_at_the_body_limit_gets_the_vacated_slot_on_the_next_draw() {
     let bytes = compile(
         r#"
@@ -902,6 +932,38 @@ Physics(bounds: false) {
         blue,
     );
     check(0.33, &[Event::Handler("jump", &[])], false, blue);
+}
+
+#[test]
+fn soft_bodies_tell_the_page_when_they_fall_asleep_and_wake() {
+    let source = r#"
+on physicsSleep(id) { told = told + ["\(id) sleeps"] }
+on physicsWake(id) { told = told + ["\(id) wakes"] }
+on lift() { p2d.place("soft", 200, 100) }
+on stir() { p2d.wake() }
+Physics(gravity: [0, 900]) {
+    Circle().frame(width: 60, height: 60).offset(x: 20, y: 20).body(.soft).id("soft")
+}.frame(width: 400, height: 300)
+"#;
+    let whole = ["soft sleeps", "soft wakes", "soft sleeps", "soft wakes", "soft sleeps"];
+    assert_eq!(told(source, &[(12., "")]), whole[..1]);
+    assert_eq!(told(source, &[(12., "lift"), (0.1, "lift"), (0.1, "")]), whole[..2]);
+    assert_eq!(told(source, &[(12., "lift"), (12., "stir"), (12., "")]), whole);
+}
+
+#[test]
+fn a_kinematic_body_tells_the_page_when_a_glide_wakes_it() {
+    let source = r#"
+on physicsSleep(id) { told = told + ["\(id) sleeps"] }
+on physicsWake(id) { told = told + ["\(id) wakes"] }
+on arrive(id) { told = told + ["\(id) arrives"] }
+on lift() { p2d.glide("lift", 300, 200, 0.5) }
+Physics(gravity: [0, 0]) {
+    Rect().frame(width: 40, height: 40).offset(x: 80, y: 80).body(.kinematic).id("lift")
+    Rect().frame(width: 40, height: 40).offset(x: 180, y: 80).body(.static).id("wall")
+}.frame(width: 400, height: 300)
+"#;
+    assert_eq!(told(source, &[(1., "lift"), (2., "")]), ["lift sleeps", "lift wakes", "lift arrives", "lift sleeps"]);
 }
 
 #[test]
@@ -1150,6 +1212,75 @@ VStack {
 }
 
 #[test]
+fn changing_the_world_height_moves_the_floor_under_a_resting_body() {
+    let bytes = compile(
+        r#"
+import p2d
+state height = 200
+state y = 0
+on read() { y = p2d.body("box").y }
+Physics(gravity: [0, 900], world: [400, height]) {
+    Rectangle().frame(width: 20, height: 20).offset(x: 80, y: 40).body(.dynamic).id("box")
+}.frame(width: 400, height: 600)
+"#,
+    );
+    let mut s = surface(400., 600.);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], s, &mut Host).unwrap();
+    let mut read = |change: &[Event<'_>], frames: usize| {
+        page.step(change, &[], s, &mut Host).unwrap();
+        for _ in 0..frames {
+            s.now += 1. / 60.;
+            page.step(&[], &[], s, &mut Host).unwrap();
+        }
+        let reply = page.step(&[Event::Handler("read", &[])], &[], s, &mut Host).unwrap();
+        reply.session.values().double(reply.session.state()[1]).unwrap()
+    };
+    assert_eq!(read(&[], 120), 190.);
+    assert_eq!(read(&[Event::Set(loom_runtime::model::SlotId(0), Input::Int(300))], 0), 190.);
+    assert_eq!(read(&[], 120), 290.);
+}
+
+#[test]
+fn settings_and_the_size_change_while_the_bodies_go_on() {
+    let bytes = compile(
+        r#"
+import p2d
+state at = []
+state down = 900
+state wide = 200
+state walls = true
+state fine = 4
+on read() { let runner = p2d.body("runner"); let box = p2d.body("box"); at = [runner.x, runner.y, box.x, box.y] }
+VStack(alignment: .leading) {
+    Physics(gravity: [0, down], bounds: walls, substeps: fine) {
+        Rectangle().frame(width: 20, height: 20).offset(x: 180, y: 40).body(.dynamic, velocity: [1500, 0], friction: 0).id("runner")
+        Rectangle().frame(width: 20, height: 20).offset(x: 80, y: 40).body(.dynamic).id("box")
+    }.frame(width: wide, height: 200)
+}.frame(width: 400, height: 300, alignment: .topLeading)
+"#,
+    );
+    let mut s = surface(400., 300.);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], s, &mut Host).unwrap();
+    let mut run = |change: &[Event<'_>], frames: usize| {
+        page.step(change, &[], s, &mut Host).unwrap();
+        for _ in 0..frames {
+            s.now += 1. / 60.;
+            page.step(&[], &[], s, &mut Host).unwrap();
+        }
+        let reply = page.step(&[Event::Handler("read", &[])], &[], s, &mut Host).unwrap();
+        let loom_runtime::model::Value::List(list) = reply.session.state()[0] else { panic!() };
+        let v = reply.session.values();
+        v.list(list).unwrap().iter().map(|&x| v.double(x).unwrap()).collect::<Vec<_>>()
+    };
+    let set = |slot, value| [Event::Set(loom_runtime::model::SlotId(slot), value)];
+    assert_eq!(run(&[], 120), [176.4, 190., 90., 190.]);
+    assert_eq!(run(&set(2, Input::Int(300)), 30), [172.9, 190., 90., 190.]);
+    assert_eq!(run(&set(4, Input::Int(8)), 30), [169.5, 190., 90., 190.]);
+    assert_eq!(run(&set(1, Input::Int(-300)), 30), [166.1, 152.4, 90., 152.4]);
+    assert_eq!(run(&set(3, Input::Bool(false)), 60), [159.2, -147.7, 90., -147.7]);
+}
+
+#[test]
 fn focused_game_caps_moving_and_static_bodies_and_refuses_background_steps() {
     let bytes = compile(r#"
 state n = range(5)
@@ -1194,6 +1325,43 @@ Physics(gravity: [0, 10], hz: 240, bounds: false, continuous: true) {
 }
 
 #[test]
+fn a_scene_that_waits_for_a_place_starts_when_another_one_goes_away() {
+    let bytes = compile(
+        r#"
+state first = true
+VStack {
+    if first { Physics { Rect().frame(width: 20, height: 20).body(.dynamic).id("old") }.frame(width: 90, height: 90) }
+    else { Physics { Rect().frame(width: 20, height: 20).body(.dynamic).id("next") }.frame(width: 90, height: 90) }
+    Physics { Rect().frame(width: 20, height: 20).body(.static).id("floor") }.frame(width: 90, height: 90)
+}
+"#,
+    );
+    let mut s = surface(400., 600.);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], s, &mut Host).unwrap();
+    let limits = loom_runtime::display::physics_plans::Budget { containers: 2, ..budget() };
+    page.set_physics_budget(Some(limits), input(1));
+    page.step(&[], &[], s, &mut Host).unwrap();
+    let worlds = |page: &mut Page<'_>| page.snapshot().unwrap().display.drawing().unwrap().physics_stats().unwrap().0;
+    assert_eq!(worlds(&mut page), 2);
+    let swap = [Event::Set(loom_runtime::model::SlotId(0), Input::Bool(false))];
+    let moves = page.step(&swap, &[], s, &mut Host).unwrap().moves_on;
+    for _ in 0..30 {
+        s.now += 1. / 60.;
+        page.step(&[], &[], s, &mut Host).unwrap();
+    }
+    assert_eq!(worlds(&mut page), 2);
+    let found = page
+        .snapshot()
+        .unwrap()
+        .session
+        .scene_call("p2d.body", &[Input::Text("next")], false, |_, body| {
+            matches!(body, loom_runtime::model::Value::Record(_))
+        })
+        .unwrap();
+    assert!(found && moves);
+}
+
+#[test]
 fn plugin_sprites_are_limited_to_embedded_art_and_maps_are_disabled() {
     let bytes = compile(r##"
 import p2d
@@ -1232,6 +1400,102 @@ Physics(continuous: true, bounds: false) {
     }
 }
 
+fn places(page: &mut Page<'_>, ids: &[&str]) -> Vec<[f64; 2]> {
+    let session = page.snapshot().unwrap().session;
+    let place = |id: &&str| {
+        session.scene_call("p2d.body", &[Input::Text(id)], false, |v, body| {
+            let loom_runtime::model::Value::Record(body) = body else { panic!() };
+            let (names, fields) = v.record(body).unwrap();
+            ["x", "y"].map(|key| {
+                let at = names.iter().position(|&name| v.string(name).unwrap() == key).unwrap();
+                (v.double(fields[at]).unwrap() * 10.).round() / 10.
+            })
+        })
+    };
+    ids.iter().map(|id| place(id).unwrap()).collect()
+}
+
+fn play(page: &mut Page<'_>, s: &mut Surface, frames: usize) {
+    for _ in 0..frames {
+        s.now += 1. / 60.;
+        page.step(&[], &[], *s, &mut Host).unwrap();
+    }
+}
+
+#[test]
+fn each_force_field_moves_bodies_to_the_places_of_swift() {
+    for (gravity, fields, frames, wanted) in [
+        (600, ".gravity(center: [90, 110], radius: 65, vector: [30, -180])", 30, [[93.8, 87.4], [215., 117.7]]),
+        (600, ".wind(center: [90, 110], size: [85, 170], vector: [10, -890])", 30, [[91.3, 73.6], [215., 117.7]]),
+        (600, ".wind(vector: [20, 5], strength: -3)", 30, [[82.5, 183.4], [207.5, 115.8]]),
+        (0, ".magnet(center: [200, 60], radius: 150, strength: 600), .magnet(center: [330, 160], radius: 200, strength: -900, mask: 2)", 30, [[104.5, 103.4], [197.6, 23.7]]),
+        (600, ".drag(center: [90, 250], size: [150, 100], strength: 9.5), .drag(strength: 200, mask: 2)", 150, [[90., 543.5], [195.5, 121.8]]),
+        (600, ".buoyancy(center: [200, 250], size: [400, 100], strength: 1.35)", 150, [[90., 207.4], [253.8, 259.3]]),
+        (0, ".vortex(center: [150, 110], radius: 100, strength: 700)", 30, [[93.1, 75.6], [217.2, 122.]]),
+    ] {
+        let bytes = compile(&format!(
+            r#"
+import p2d
+Physics(gravity: [0, {gravity}], fields: [{fields}]) {{
+    Rect().frame(width: 20, height: 20).offset(x: 80, y: 100).body(.dynamic).id("light")
+    Rect().frame(width: 30, height: 20).offset(x: 180, y: 100).body(.dynamic, category: 2, gravityScale: 0.5, velocity: [40, -60]).id("half")
+}}.frame(width: 400, height: 600)
+"#
+        ));
+        let mut s = surface(400., 600.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], s, &mut Host).unwrap();
+        page.step(&[], &[], s, &mut Host).unwrap();
+        play(&mut page, &mut s, frames);
+        assert_eq!(places(&mut page, &["light", "half"]), wanted, "{fields}");
+    }
+}
+
+#[test]
+fn a_wind_that_starts_moves_a_resting_body_from_where_it_lies() {
+    let bytes = compile(
+        r#"
+import p2d
+state wind = 0
+Physics(gravity: [0, 600], fields: [.wind(vector: [wind, 0])]) {
+    Rect().frame(width: 20, height: 20).offset(x: 80, y: 100).body(.dynamic).id("leaf")
+}.frame(width: 400, height: 600)
+"#,
+    );
+    let mut s = surface(400., 600.);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], s, &mut Host).unwrap();
+    play(&mut page, &mut s, 180);
+    assert_eq!(places(&mut page, &["leaf"]), [[90., 590.]]);
+    page.step(&[Event::Set(loom_runtime::model::SlotId(0), Input::Int(500))], &[], s, &mut Host).unwrap();
+    play(&mut page, &mut s, 12);
+    assert_eq!(places(&mut page, &["leaf"]), [[92.8, 590.]]);
+}
+
+#[test]
+fn force_fields_reach_soft_bodies_ropes_and_fluids() {
+    let bytes = compile(
+        r#"
+import p2d
+Physics(gravity: [0, 600], fields: [
+    .buoyancy(center: [200, 250], size: [400, 100], strength: 1.35),
+    .wind(center: [300, 100], radius: 80, vector: [-300, 0], mask: 1),
+    .magnet(center: [150, 60], radius: 90, strength: 900)
+]) {
+    Circle().frame(width: 40, height: 40).offset(x: 20, y: 180).body(.soft).id("jelly")
+    Rect().frame(width: 40, height: 40).offset(x: 280, y: 60).body(.fluid, particles: 12, gravityScale: 0.7).id("water")
+    Rect().frame(width: 60, height: 8).offset(x: 120, y: 60).body(.rope, pinned: true).id("rope")
+}.frame(width: 400, height: 600)
+"#,
+    );
+    let mut s = surface(400., 600.);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], s, &mut Host).unwrap();
+    page.step(&[], &[], s, &mut Host).unwrap();
+    play(&mut page, &mut s, 60);
+    let found = places(&mut page, &["jelly", "water", "rope"]);
+    for (found, swift) in found.as_flattened().iter().zip([40., 214.5, 243.1, 160.7, 142.5, 64.7]) {
+        assert!((found - swift).abs() < 1., "{found} is not {swift}");
+    }
+}
+
 #[test]
 fn an_animated_sprite_without_a_body_obeys_the_game_clock_and_idle_limit() {
     let bytes = compile(r##"
@@ -1265,6 +1529,34 @@ Physics(continuous: true, bounds: false) {
     let scene = result.display.drawing().unwrap();
     assert!(scene.physics_stats().unwrap().5);
     assert_eq!(scene.physics_run(true).unwrap().runs, 2);
+}
+
+#[test]
+fn a_soft_body_that_falls_through_a_sensor_enters_and_leaves_it_once() {
+    let source = r#"
+on physicsSensorEnter(sensor, visitor) { told = told + ["\(visitor) in \(sensor)"] }
+on physicsSensorExit(sensor, visitor) { told = told + ["\(visitor) out of \(sensor)"] }
+Physics(gravity: [0, 900]) {
+    Rect().frame(width: 80, height: 20).offset(x: 10, y: 120).body(.sensor).id("gate")
+    Rect().frame(width: 80, height: 20).offset(x: 310, y: 120).body(.sensor).id("far")
+    Circle().frame(width: 40, height: 40).offset(x: 30, y: 20).body(.soft).id("soft")
+}.frame(width: 400, height: 300)
+"#;
+    assert_eq!(told(source, &[(3., "")]), ["soft in gate", "soft out of gate"]);
+}
+
+#[test]
+fn a_cloth_that_tears_in_a_sensor_enters_it_first() {
+    let source = r#"
+on pull() { p2d.velocity("sail", 0, 4000) }
+on physicsBreak(id, kind, amount) { told = told + ["\(id) \(kind) \(amount)"] }
+on physicsSensorEnter(sensor, visitor) { told = told + ["\(visitor) in \(sensor)"] }
+Physics(gravity: [0, 0], bounds: false) {
+    Rect().frame(width: 80, height: 20).offset(x: 90, y: 90).body(.sensor).id("gate")
+    Rect().frame(width: 60, height: 60).offset(x: 100, y: 20).body(.cloth, pinned: true, tear: 1.2).id("sail")
+}.frame(width: 400, height: 300)
+"#;
+    assert_eq!(told(source, &[(0.1, "pull"), (1., "")]), ["sail in gate", "sail edge 6"]);
 }
 
 #[test]

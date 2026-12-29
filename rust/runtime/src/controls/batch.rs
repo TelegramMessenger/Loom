@@ -145,6 +145,7 @@ pub struct Target {
     pub scroller_reach: f64,
     pub hides_indicators: bool,
     pub covers: bool,
+    pub code_cells: u8,
 }
 
 impl Target {
@@ -267,7 +268,7 @@ pub enum Input<'a> {
     Press {
         point: Point,
     },
-    HostPress { missed: &'a [u64], keeps_focus: bool },
+    HostPress { keeps_focus: bool },
     ClickPress {
         point: Point,
         clicks: u32,
@@ -684,6 +685,12 @@ pub(super) fn pressed(walk: &mut HitWalk, scene: &Scene<'_>, p: Point) -> Option
         let Some(t) = scene.targets.get(hit.instance as usize) else {
             return false;
         };
+        if t.code_cells != 0 {
+            let frame = crate::model::Frame { x: 0., y: 0., ..scene.tree.nodes[hit.instance as usize].frame };
+            if super::code_entry::CodeCells::new(frame, t.code_cells).index(hit.point).is_none() {
+                return false;
+            }
+        }
         if cover.hides(scene.tree.nodes, scene.targets, hit.instance, |_| true) {
             return false;
         }
@@ -918,7 +925,6 @@ impl Controls {
         self.pending_field = None;
         self.bar_time = events.first().map_or(self.bar_time, |input| input.time);
         self.follow_steps(scene, events);
-        let mut missed = Vec::new();
         let mut keeps_focus = false;
         let mut is_held = false;
         for (position, input) in events.iter().enumerate() {
@@ -1444,19 +1450,7 @@ impl Controls {
                         self.forget_drag();
                     }
                 }
-                Input::HostPress { missed: ids, keeps_focus: keep } => {
-                    keeps_focus = keep;
-                    if ids.is_empty() { continue }
-                    for (i, target) in scene.targets.iter().enumerate() {
-                        if ids.binary_search(&target.identity.0).is_ok()
-                            && let Some(node) = scene.tree.nodes.get_mut(i)
-                            && !node.hidden
-                        {
-                            missed.push(i);
-                            node.hidden = true;
-                        }
-                    }
-                }
+                Input::HostPress { keeps_focus: keep } => keeps_focus = keep,
                 Input::PressHandlerBegin { point, replacing } => {
                     if self.press_handler.is_some() && !replacing {
                         continue;
@@ -2006,7 +2000,6 @@ impl Controls {
                 }
             }
         }
-        for i in missed { scene.tree.nodes[i].hidden = false; }
         self.follow_bar(scene, Input::ReportSteps);
         &self.changes
     }

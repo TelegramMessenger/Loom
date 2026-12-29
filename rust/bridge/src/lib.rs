@@ -40,6 +40,7 @@ mod split;
 mod segments;
 mod step_slider;
 mod shader;
+mod shader_chain;
 mod shapes;
 mod spelling;
 mod text_morph;
@@ -53,11 +54,12 @@ mod terrain_particles;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_page_open, physics_2d_kernels};
+#[doc(hidden)]
+pub use border::{loom_bridge_read, loom_page_answer, loom_page_input, loom_page_observe, loom_page_open_hosted};
 pub use border::{
     loom_physics_deformable_create, loom_physics_deformable_destroy, loom_physics_deformable_exec,
-    loom_physics_deformable_read_out, loom_physics_stateless_exec, loom_physics_world_create,
-    loom_physics_world_destroy, loom_physics_world_exec, loom_physics_world_read_out,
-    loom_physics_world_update, physics_kernels,
+    loom_physics_deformable_read_out, loom_physics_stateless_exec, loom_physics_world_destroy,
+    loom_physics_world_read_out, physics_kernels,
 };
 
 use std::{

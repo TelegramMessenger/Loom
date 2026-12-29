@@ -70,11 +70,6 @@ void loom_paragraphs_project(const char *_Nonnull source, LoomParagraphLines lin
 static inline void loom_paragraphs_project_lines(const char *_Nonnull source, LoomParagraphLine *_Nonnull data, size_t length) {
     loom_paragraphs_project(source, (LoomParagraphLines){data, length});
 }
-#ifndef __ANDROID__
-bool loom_paragraphs_contains(const LoomParagraphs *_Nonnull cache, const char *_Nonnull text, bool previous);
-size_t loom_paragraphs_capacity(void);
-size_t loom_paragraphs_count(const LoomParagraphs *_Nonnull cache);
-#endif
 uint32_t loom_text_shape(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern);
 uint32_t loom_text_private_shape(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern);
 LoomTextCluster loom_text_cluster(uint32_t index);
@@ -584,7 +579,6 @@ LoomImageSamples *_Nullable loom_samples_open(void);
 void loom_samples_close(LoomImageSamples *_Nonnull cache);
 void loom_samples_begin(LoomImageSamples *_Nonnull cache);
 void loom_samples_discard(LoomImageSamples *_Nonnull cache, uint32_t id);
-size_t loom_samples_nearest_count(const LoomImageSamples *_Nonnull cache, uint32_t id);
 uint32_t loom_samples_get(LoomImageSamples *_Nonnull cache, uint32_t id, bool nearest, double width, double height, uint64_t ticket);
 typedef enum { LoomPicturePending = 0, LoomPictureAbsent = 1, LoomPictureFailed = 2 } LoomPictureMiss;
 typedef struct { uint32_t id; uint8_t miss; bool registered; double width, height; uint64_t ticket; bool is_template; bool has_tint; bool is_hosted; bool is_lent; uint32_t fallback_tint, fallback_end, leaving; double leaving_width, leaving_height, arrival; } LoomPageImage;
@@ -779,7 +773,6 @@ bool loom_host_asks(void);
 bool loom_host_watch_main_queue(void);
 bool loom_host_main_queue_waits(void);
 #endif
-#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomClipboardBuffer;
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomClipboardBytes;
 typedef struct { const uint32_t *_Nonnull data; size_t length; } LoomClipboardFormats;
@@ -819,7 +812,6 @@ static inline void loom_inherited_give(const uint8_t *_Nonnull data, size_t leng
 static inline bool loom_inherited_take(size_t index, uint8_t *_Nonnull data, size_t length) {
     return loom_inherited_read(index, (LoomInheritedBuffer){data, length});
 }
-#endif
 #ifdef _WIN32
 #include <stddef.h>
 void loom_host_run_main_queue(void);

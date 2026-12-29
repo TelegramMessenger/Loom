@@ -14,17 +14,6 @@ pub fn follow_drag(start: usize, count: usize, location: usize, length: usize, d
     isize::try_from(next.start).ok()
 }
 
-pub(crate) fn links(text: &[u16], answer: &mut [u32]) -> bool {
-    let Some((count, ends)) = answer.split_first_mut() else {
-        return false;
-    };
-    if u32::try_from(text.len()).is_err() {
-        return false;
-    }
-    write_links(text, 0, count, ends, usize::MAX);
-    true
-}
-
 fn write_links(
     text: &[u16],
     start: usize,
@@ -478,9 +467,10 @@ mod tests {
             (9, vec![3, 0, 4, 6, 10, 12, 16, 0, 0]),
         ] {
             let mut answer = vec![0; room];
-            assert!(links(&text, &mut answer));
+            let (count, ends) = answer.split_first_mut().unwrap();
+            assert_eq!(write_links(&text, 0, count, ends, usize::MAX), text.len());
             assert_eq!(answer, expected);
         }
-        assert!(!links(&text, &mut []));
+        assert_eq!(link_batch(&text, 0, &mut []), 0);
     }
 }

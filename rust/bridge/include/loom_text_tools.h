@@ -11,8 +11,8 @@ const char *_Nonnull loom_field_key_value(size_t index);
 typedef struct { intptr_t start, length, base, font, kern, ink, strike, underline; } LoomSpanFields;
 size_t loom_span_plan(intptr_t length, const LoomSpanFields *_Nonnull marks, size_t count, LoomSpanFields *_Nonnull output, size_t capacity);
 
+size_t loom_text_without_emoji(uint8_t *_Nonnull text, size_t length);
 intptr_t loom_text_glyph_count(const uint8_t *_Nonnull text, size_t length);
-uint32_t loom_text_links(const uint16_t *_Nonnull text, size_t length, uint32_t *_Nonnull answer, size_t count);
 size_t loom_text_link_batch(const uint16_t *_Nonnull text, size_t length, size_t start, void *_Nonnull answer, size_t count);
 bool loom_text_has_complete_link_tail(const uint16_t *_Nonnull text, size_t length, size_t start, size_t end);
 
@@ -28,7 +28,6 @@ uint8_t loom_drop_action(bool copy, bool move, bool generic, bool same);
 bool loom_drop_inside(size_t index, intptr_t start, size_t count);
 intptr_t loom_drop_target(size_t index, intptr_t start, size_t count, bool same);
 bool loom_drop_removed(intptr_t start, size_t count, bool moved, size_t length);
-size_t loom_drop_after(size_t index, size_t start, size_t count);
 intptr_t loom_drop_follow(size_t start, size_t count, size_t location, size_t length, intptr_t delta);
 LoomDropTransfer loom_drop_begin(size_t index, intptr_t start, size_t count, bool moving, size_t length);
 LoomDropTransfer loom_drop_reply(LoomDropTransfer step, bool accepted);
@@ -187,7 +186,6 @@ intptr_t loom_label_row_of(const LoomLabelRow *_Nonnull rows, size_t count, intp
 typedef struct {
     bool hosted, isolated, selection, quotes, backgrounds, spoilers, shown, only, piece, strikes, underlined, images;
 } LoomTextPaint;
-size_t loom_text_steps(LoomTextPaint paint, uint32_t *_Nonnull steps, size_t capacity);
 
 #define LOOM_TEXT_SKIP 0u
 #define LOOM_TEXT_LINE 1u
@@ -202,7 +200,7 @@ typedef struct {
     bool drifts, truncated, recolor, native_inks;
 } LoomPaintLine;
 typedef struct { uint32_t mode; intptr_t index; bool save; } LoomLinePaint;
-LoomLinePaint loom_text_line_paint(LoomPaintLine line, const LoomPaintRange *_Nonnull colors, size_t count);
+size_t loom_text_steps(LoomTextPaint paint, uint32_t *_Nonnull steps, size_t capacity, const LoomPaintLine *_Nonnull lines, size_t count, const LoomPaintRange *_Nonnull colors, size_t inks, LoomLinePaint *_Nonnull ops);
 typedef struct { double x, y, width, height; } LoomPaintBounds;
 LoomPaintBounds loom_letter_frame(double x, double y, double lead, double baseline, double left, double right, double ascent, double descent);
 typedef struct { double x, y, a, b, c, d, tx, ty; } LoomLetterTurn;

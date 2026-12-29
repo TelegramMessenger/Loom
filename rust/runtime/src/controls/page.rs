@@ -38,6 +38,25 @@ pub enum GlassPress {
 }
 
 impl Scene<'_> {
+    pub(crate) fn visit_host_targets(
+        &self,
+        point: Point,
+        missed: &[crate::identity::InstanceId],
+        mut visit: impl FnMut(super::hit::Hit, &Target),
+    ) -> Option<crate::identity::InstanceId> {
+        let mut bar = super::scroll_bar::BarHits::default();
+        let mut cover = super::hit::NativeCover::new(true);
+        super::hit::HitWalk::default().first(&self.tree, self.root, point, |hit| {
+            if missed.contains(&self.targets[hit.instance as usize].identity) { return false }
+            bar.take(self.targets, hit);
+            if !cover.hides(self.tree.nodes, self.targets, hit.instance, |_| true) {
+                visit(hit, &self.targets[hit.instance as usize]);
+            }
+            false
+        });
+        self.bar(&bar).map(|(instance, ..)| self.targets[instance as usize].identity)
+    }
+
     pub(super) fn declines_focus_at(&self, walk: &mut super::hit::HitWalk, point: Point) -> bool {
         let hit = walk.first(&self.tree, self.root, point, |hit| {
             !skips_hit(self.tree.nodes, hit.instance)
@@ -155,6 +174,7 @@ pub struct ControlPage {
     host_pins: std::collections::HashMap<crate::identity::InstanceId, PinPosition>,
     host_pin_edges: Vec<(crate::identity::InstanceId, u32, u32)>,
     projected: Vec<(usize, Frame, Option<u32>)>,
+    missed: Vec<usize>,
     nodes: Vec<HitNode>,
     poses: Vec<ProjectivePose>,
     content_poses: Vec<super::hit::Affine>,
@@ -1240,11 +1260,30 @@ impl ControlPage {
         Ok(Some(None))
     }
 
-    fn restore_projected(&mut self) {
+    pub(crate) fn restore_projected(&mut self) {
         for (index, frame, pose) in self.projected.drain(..).rev() {
             self.nodes[index].frame = frame;
             self.nodes[index].pose = pose;
             self.poses.pop();
+        }
+    }
+
+    pub(crate) fn miss(&mut self, layers: &[crate::identity::InstanceId], page: &PageLayout) {
+        self.restore_missed();
+        for &id in layers {
+            if let Some(index) = page.live(id).map(|e| page.instance_of(e) as usize)
+                && let Some(node) = self.nodes.get_mut(index)
+                && !node.hidden
+            {
+                node.hidden = true;
+                self.missed.push(index);
+            }
+        }
+    }
+
+    pub(crate) fn restore_missed(&mut self) {
+        for index in self.missed.drain(..) {
+            self.nodes[index].hidden = false;
         }
     }
 
@@ -1292,6 +1331,7 @@ impl ControlPage {
         self.scale = page.layout.scale;
         let physics = scene.filter(|s| s.physics_worlds().is_some());
         self.restore_projected();
+        self.restore_missed();
         page.follow_page();
         self.unpin();
         if physics.is_none() && (self.keeps(session, page) || self.is_untouched(session, page))
@@ -1540,6 +1580,9 @@ impl ControlPage {
                 }
             };
             let target = self.targets.last_mut().unwrap();
+            if n.kind == Element::CodeField {
+                target.code_cells = tree.style(e).columns.max(1);
+            }
             if has_button_feedback && !target.control.disabled && self.button_feedback.applies(session, n.kind, props)? {
                 target.press_feedback = true;
                 let press = props.iter().rev().find(|p| p.key == 59).map_or(Value::Null, |p| p.value);
@@ -3059,7 +3102,10 @@ impl ControlPage {
             let Some(node) = self.nodes.get_mut(at as usize) else { continue };
             let shift = crate::display::Pose { offset: [row.offset(), 0.], ..Default::default() };
             let pose = super::pose::matrix(shift, Point::default());
-            let shown = node.pose.map_or(pose, |index| super::pose::compose(self.poses[index as usize], pose));
+            let shown = node.pose.map_or(pose, |index| {
+                let own = self.poses[index as usize];
+                super::pose::compose(ProjectivePose { center: own.center, ..pose }, own)
+            });
             saved.push((at, node.pose, node.plugin_pose));
             node.pose = Some(self.poses.len() as u32);
             self.poses.push(shown);

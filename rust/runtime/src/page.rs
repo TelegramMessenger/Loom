@@ -214,6 +214,7 @@ struct Interaction {
     edit_menus: EditMenus,
     text_action_hover: crate::controls::text_actions::TextActionHover,
     revision: Option<u64>,
+    missed: Vec<InstanceId>,
     rich_text: Option<(u64, u32, bool)>,
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
@@ -1339,7 +1340,7 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 
-    pub fn scroll_moved_by(&mut self, request: &crate::layout::request::ScrollRequest) -> Option<(u32, f64)> {
+    pub fn scroll_moved_by(&mut self, request: &crate::layout::request::ScrollRequest) -> Option<crate::layout::request::ScrollPreview> {
         if self.failed {
             return None;
         }
@@ -2332,6 +2333,15 @@ impl<'doc> Page<'doc> {
         self.interaction.as_ref().and_then(|state| state.view.inspected_frame_in(instance, container)).ok_or(Error::PageFault)
     }
 
+    pub fn resting_frame_in(&mut self, instance: u32, container: Option<u32>) -> Result<Frame> {
+        self.sync_controls()?;
+        let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
+        view.restore_projected();
+        let frame = view.inspected_frame_in(instance, container).ok_or(Error::PageFault);
+        view.project_motion(&self.layout);
+        frame
+    }
+
     pub fn context_hit(&mut self, point: Point, text_menu: bool) -> Result<Option<crate::controls::hit::Hit>> {
         Ok(match self.context_menu(point, text_menu)? {
             ContextMenu::Hit(hit) => Some(hit),
@@ -2473,6 +2483,12 @@ impl<'doc> Page<'doc> {
 
     pub fn measure_root<H: TextHost>(&mut self, host: &mut H, proposal: Size) -> Result<Size> {
         self.layout.measure_root(&self.session, host, proposal)
+    }
+
+    pub fn miss_layers(&mut self, layers: Vec<InstanceId>) {
+        let state = self.interaction.get_or_insert_with(Box::default);
+        state.view.restore_missed();
+        state.missed = layers;
     }
 
     pub fn check_press_target(&mut self, window: bool, topmost: bool) {
@@ -2850,12 +2866,21 @@ impl<'doc> Page<'doc> {
         })
     }
 
-    /// True when a swipe or wheel that starts at `point` must not page a `Pager`:
-    /// the topmost drawn view there is flagged `blocksPaging`, or is inside one.
-    pub fn bar_at(&mut self, point: Point) -> Result<Option<crate::identity::InstanceId>> {
-        self.after_slide(None, |controls, scene, _| controls.bar_at(scene, point))
+    pub fn visit_host_targets(
+        &mut self,
+        point: Point,
+        missed: &[InstanceId],
+        mut visit: impl FnMut(&Session<'_>, &PageLayout, crate::controls::hit::Hit, &crate::controls::batch::Target, bool),
+    ) -> Result<Option<InstanceId>> {
+        self.sync_controls()?;
+        let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
+        view.with_hit_poses(&self.layout, &[], |scene| {
+            scene.visit_host_targets(point, missed, |hit, target| visit(&self.session, &self.layout, hit, target, target.takes_press()))
+        }).ok_or(Error::PageFault)
     }
 
+    /// True when a swipe or wheel that starts at `point` must not page a `Pager`:
+    /// the topmost drawn view there is flagged `blocksPaging`, or is inside one.
     pub fn paging_blocked(&mut self, point: Point, slide: Option<Scroll>) -> Result<bool> {
         if !self.session.document().facts().has_blocks_paging {
             return Ok(false);
@@ -3958,6 +3983,7 @@ impl<'doc> Page<'doc> {
             interaction.revision = Some(self.revision);
         }
         interaction.view.project_motion(&self.layout);
+        interaction.view.miss(&interaction.missed, &self.layout);
         Ok(())
     }
 
@@ -4215,15 +4241,9 @@ impl<'doc> Page<'doc> {
             return Ok((place.and_then(|place| fields.nth(place)).map(|(id, _)| id as u32), true));
         };
         let (point, focus) = (press.point, state.controls.focus);
-        let mut control = state.view.scene().ok_or(Error::PageFault)?.control_under(point);
-        let mut is_beside = false;
-        if let Some(id) = control.filter(|&id| self.is_code(id)) {
-            control = self.code_cell(id, point)?.map(|_| id);
-            is_beside = control.is_none() && !self.acts_around(id);
-        }
-        let instances = self.session.instances();
-        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let control = scene.control_under(point);
+        let instances = self.session.instances();
         if let Some(field) = control.filter(|&id| scene.opens_field(instances, id)) {
             return Ok((Some(field), true));
         }
@@ -4231,7 +4251,7 @@ impl<'doc> Page<'doc> {
         if is_time || state.view.declines_focus_at(point) {
             return Ok((focus, false));
         }
-        let is_free = is_beside || control.is_none()
+        let is_free = control.is_none()
             && self.pointer_route_with_platform(point, true, false, false, |_, _| false)? == crate::controls::page::PointerRoute::Page;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = state.view.scene().filter(|_| is_free);
@@ -4432,7 +4452,7 @@ impl<'doc> Page<'doc> {
         const HOST_BUSY: u32 = 1 << 31;
         let submits = outcome.returned && (search || node.kind == Kind::TextField as u8)
             && props.iter().any(|p| p.key == 35 && p.action.is_some())
-            && !access::is_secret(&self.session, instance)?;
+            && !has_secret_name;
         outcome.returned &= !multiline && !submits;
         let submit = submits && !interaction.view.targets()[instance as usize].control.busy
             && !matches!(input, Typed::Key { flags, .. } if flags & HOST_BUSY != 0);

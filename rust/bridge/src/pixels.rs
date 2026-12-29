@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod effects;
-pub(crate) mod flat;
+pub(crate) mod cache;
+#[cfg(test)]
+mod flat;
 pub(crate) mod ink;
 mod pack;
 

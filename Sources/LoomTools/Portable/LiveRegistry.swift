@@ -11,25 +11,21 @@ public final class LoomLiveRegistry {
 
     public typealias CheckoutCompiler = ([UInt8]) -> [UInt8]?
     private let checkoutCompiler: CheckoutCompiler?
-    private var compilerLibraries: (revision: Int, data: [UInt8])?
+    private var compilerRevision: Int?
 
-    private func compileCheckout(_ compile: CheckoutCompiler, source: String, id: String, prelude: String, libraries: LoomLibraries, revision: Int, modules: LoomModuleResolver) throws -> Document {
-        var request = [UInt8]()
-        func append<Bytes: Collection>(_ bytes: Bytes) where Bytes.Element == UInt8 {
-            let size = UInt32(bytes.count)
-            for shift in [0, 8, 16, 24] { request.append(UInt8(truncatingIfNeeded: size >> shift)) }
-            request.append(contentsOf: bytes)
+    private func compileCheckout(_ compile: CheckoutCompiler, libraries: LoomLibraries, revision: Int, modules: LoomModuleResolver) throws -> Document {
+        if compilerRevision != revision {
+            var setup = Data()
+            for library in libraries.libraries.values {
+                setup.append(try LoomLibraryManifest.data(library))
+                setup.append(0)
+            }
+            let length = setup.count
+            setup.append(contentsOf: bundledPrelude.utf8)
+            _ = try rules.input("declarations", ["length": length], bytes: setup)
+            compilerRevision = revision
         }
-        if let known = compilerLibraries, known.revision == revision {
-            request = known.data
-        } else {
-            for library in libraries.libraries.values { append(try LoomLibraryManifest.data(library)) }
-            append(Data())
-            compilerLibraries = (revision, request)
-        }
-        append(source.utf8)
-        append(id.utf8)
-        append(prelude.utf8)
+        var request = try rules.input("compile", [:])
         for _ in 0 ... 256 {
             guard let answer = compile(request), let status = answer.first else { break }
             if status == 1 { return try Document(data: Data(answer.dropFirst()), limits: .bundled) }
@@ -38,10 +34,7 @@ public final class LoomLiveRegistry {
             guard status == 2, pair.count == 2 else { break }
             let path = String(decoding: pair[0], as: UTF8.self), importer = String(decoding: pair[1], as: UTF8.self)
             let module = try LoomBuiltinModules.text(path).map { LoomModuleSource(id: path, text: $0) } ?? modules(path, importer.isEmpty ? nil : importer)
-            append(path.utf8)
-            append(importer.utf8)
-            append(module.id.utf8)
-            append(module.text.utf8)
+            request += try rules.input("include", ["path": path, "importer": importer, "id": module.id], bytes: Data(module.text.utf8))
         }
         throw LoomOverrideError("Invalid checkout compiler response")
     }
@@ -53,25 +46,25 @@ public final class LoomLiveRegistry {
     private var currentPrelude: String
     private let readStrings: () -> [String: [String: String]]?
     private var strings: [String: [String: String]] = [:]
-    private var appearance = Appearance()
+    private var colors: [String: LoomColor]?
+    private var fonts: [String: (CGFloat, String)]?
     private let appearanceId = ".appearance"
     private let preludeId = ".prelude"
     private let librariesId = ".libraries"
     private let mocksId = ".mocks"
     private let sourcePrefix = ".source:"
 
-    private struct Appearance: Decodable, Equatable {
-        var colors: [String: String]?
-        var fonts: [String: Font]?
+    private struct Appearance: Decodable {
+        let colors: [String: UInt32]?
+        let fonts: [String: Font]?
 
-        struct Font: Decodable, Equatable {
+        struct Font: Decodable {
             let size: CGFloat
             let weight: String
         }
     }
 
     private let tooling: LoomHostTooling
-    private var themeURL: URL? { tooling.themeOverridePath.map { root.appendingPathComponent($0) } }
     private let rules: LoomLiveRules
 
     public var prelude: String { locked { currentPrelude } }
@@ -94,14 +87,8 @@ public final class LoomLiveRegistry {
     }
     private var registered: [String: URL] = [:]
     private var paths: [String: URL] = [:]
-    private var baselines: [String: Baseline] = [:]
     private var events: LoomSourceEvents?
     private var pendingFlush: DispatchWorkItem?
-
-    private struct Baseline {
-        let data: Data
-        let document: Document
-    }
 
     private static let compileStackSize = 16 << 20
 
@@ -130,7 +117,8 @@ public final class LoomLiveRegistry {
                 readStrings: @escaping () -> [String: [String: String]]? = { nil }, tooling: LoomHostTooling = LoomHostProfile.current.tooling,
                 debounce: TimeInterval = 0.15, longestDelay: TimeInterval = 1, checkoutCompiler: CheckoutCompiler? = nil) {
         self.checkoutCompiler = checkoutCompiler
-        self.root = Self.canonicalURL(root)
+        let bytes = try? LoomToolRequest.run("live", ["action": "root", "root": root.path])
+        self.root = bytes.map { URL(fileURLWithPath: String(decoding: $0, as: UTF8.self)) } ?? root.standardizedFileURL
         self.tooling = tooling
         self.bundledPrelude = prelude
         self.currentPrelude = prelude
@@ -205,46 +193,27 @@ public final class LoomLiveRegistry {
     public func localized(_ key: String, language: String) -> String? { locked { strings[language]?[key] } }
 
     public func theme(_ base: LoomTheme) -> LoomTheme {
-        let appearance = locked { self.appearance }
+        let (colors, fonts) = locked { (self.colors, self.fonts) }
         var theme = base
-        if let colors = appearance.colors {
-            let overrides = colors.compactMapValues { value -> LoomColor? in
-                let hex = value.dropFirst()
-                guard value.hasPrefix("#"), hex.count == 6 || hex.count == 8, let rgba = UInt32(hex, radix: 16) else { return nil }
-                return hex.count == 6 ? LoomTheme.rgb(rgba) : LoomTheme.rgb(rgba >> 8, CGFloat(rgba & 255) / 255)
-            }
-            theme.colors.merge(overrides) { _, edited in edited }
-        }
-        if let fonts = appearance.fonts {
-            theme.fontSizes.merge(fonts.mapValues { ($0.size, $0.weight) }) { _, edited in edited }
-        }
+        if let colors { theme.colors.merge(colors) { _, edited in edited } }
+        if let fonts { theme.fontSizes.merge(fonts) { _, edited in edited } }
         return theme
     }
 
     private func reloadAppearance() {
-        let next: Appearance?
-        if let themeURL, FileManager.default.fileExists(atPath: themeURL.path) {
-            next = (try? Data(contentsOf: themeURL)).flatMap { try? JSONDecoder().decode(Appearance.self, from: $0) }
-        } else {
-            next = Appearance()
-        }
+        let next = try? rules.read(Appearance?.self, "appearance", [:])
+        let nextColors = next?.colors?.mapValues { LoomTheme.rgb($0 >> 8, CGFloat($0 & 255) / 255) }
+        let nextFonts = next?.fonts?.mapValues { ($0.size, $0.weight) }
         let nextStrings = readStrings()
         lock.lock()
-        let changed = (next.map { appearance != $0 } ?? false) || (nextStrings.map { strings != $0 } ?? false)
-        if let next { appearance = next }
+        let changed = next != nil || (nextStrings.map { strings != $0 } ?? false)
+        if next != nil {
+            colors = nextColors
+            fonts = nextFonts
+        }
         if let nextStrings { strings = nextStrings }
         lock.unlock()
         if changed { revisions.notify(id: appearanceId) }
-    }
-
-    private static func canonicalURL(_ url: URL) -> URL {
-        #if os(Windows)
-        return url.standardizedFileURL.resolvingSymlinksInPath()
-        #else
-        guard let path = realpath(url.path, nil) else { return url.standardizedFileURL }
-        defer { free(path) }
-        return URL(fileURLWithPath: String(cString: path))
-        #endif
     }
 
     private func indexSources() {
@@ -336,7 +305,7 @@ public final class LoomLiveRegistry {
             let bundled = locked { registered[id] }
             let snapshot = revisions.snapshot(for: id)
             guard bundled != nil || snapshot != nil || observed.contains(id) else { continue }
-            var fields: [String: Any] = ["root": root.path, "id": id, "retry": retryingFailures.contains(id), "revision": librariesRevision]
+            var fields: [String: Any] = ["root": root.path, "id": id, "retry": retryingFailures.contains(id), "revision": librariesRevision, "checkout": checkoutCompiler != nil]
             fields["bundled"] = bundled?.path
             guard let input = try? rules.input("prepare", fields), let action = input.first else { continue }
             if action == 1 {
@@ -363,7 +332,7 @@ public final class LoomLiveRegistry {
                 let document: Document
                 if let checkoutCompiler {
                     document = try Self.onCompileThread {
-                        try self.compileCheckout(checkoutCompiler, source: source, id: sourceID, prelude: prelude, libraries: libraries, revision: librariesRevision, modules: modules)
+                        try self.compileCheckout(checkoutCompiler, libraries: libraries, revision: librariesRevision, modules: modules)
                     }
                 } else if compilesInProcess {
                     document = try inProcess()
@@ -376,13 +345,12 @@ public final class LoomLiveRegistry {
                         document = try inProcess()
                     }
                 }
-                if let bundled, let baseline = baseline(id: id, bundledSource: bundled) {
-                    if let problem = LoomScreenResolver.contractViolation(document, against: baseline) { throw LoomOverrideError(problem) }
-                    if baseline.meta["sensitive"]?.isTruthy == true, document.meta["sensitive"]?.isTruthy != true {
-                        throw LoomOverrideError("the bundled document requires sensitive metadata")
-                    }
+                var result: [String: Any] = ["failed": false]
+                if let bundled {
+                    result = ["id": id, "bundled": bundled.path, "state": document.state.map(\.name), "sensitive": document.meta["sensitive"]?.isTruthy == true]
                 }
-                _ = try rules.input("finish", ["failed": false])
+                let issue = try rules.input("finish", result)
+                if !issue.isEmpty { throw LoomOverrideError(String(decoding: issue, as: UTF8.self)) }
                 revisions.publish(id: id, compiled: document.encoded())
             } catch {
                 NSLog("Loom checkout %@: %@", id, String(describing: error))
@@ -390,20 +358,5 @@ public final class LoomLiveRegistry {
             }
         }
     }
-
-    private func baseline(id: String, bundledSource: URL) -> Document? {
-        guard let data = try? Data(contentsOf: bundledSource.deletingPathExtension().appendingPathExtension("loomb")) else {
-            baselines[id] = nil
-            return nil
-        }
-        if let cached = baselines[id], cached.data == data { return cached.document }
-        guard let document = try? Document(data: data, limits: .bundled) else {
-            baselines[id] = nil
-            return nil
-        }
-        baselines[id] = Baseline(data: data, document: document)
-        return document
-    }
 }
 #endif
-

@@ -259,7 +259,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     func mountedPose(_ e: Element) -> LoomTransform3D? { mountKey(e).flatMap { media.mounts[$0]?.pose } }
     func inputFrame(_ e: Element, in space: CALayer? = nil) -> CGRect? {
         if !media.mounts.isEmpty, view.nativeKinds.contains(e.kind), !ownsField(ObjectIdentifier(e)), let slot = nativeSlot(e) { return inputFrame(slot, in: space) }
-        guard let scrolls = mediaScrolls[ObjectIdentifier(e)] else { return inputLayer(e).map { $0.convert($0.bounds, to: view.content) } }
+        guard let scrolls = mediaScrolls[ObjectIdentifier(e)] else { return inputLayer(e).map { $0.convert($0.bounds, to: space ?? view.content) } }
         let origin = space.flatMap { layer in hosted.first { $0.host?.layer === layer }?.origin } ?? .zero
         return e.frame.offsetBy(dx: -origin.x, dy: -origin.y - (slid.map(scrolls.contains) == true ? shown : 0))
     }
@@ -871,7 +871,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         display.sceneModel = scene?.usesPageScene == true ? scene?.sceneModel : nil
         display.sceneChanged = { [weak self] in self?.resources += 1; self?.sync(.update) }
         let runtime = view.runtime, theme = view.appliedTheme
-        spokenItems.removeAll(); spokenScroll = nil; spokenRowName = ""
+        spokenItems.removeAll(); spokenRowName = ""
         let colors = LoomRustSession.colors(theme)
         let current = currentSurface(); surface = current
         guard let session = runtime.pageSession else { return false }
@@ -1639,15 +1639,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return window.convertToScreen(view.convert(r, to: nil))
     }
 
-    private var spokenScroll: LoomAccessibilityElement?
-    func scrollArea() -> LoomAccessibilityElement? {
-        let root: Element = view.runtime.root
-        guard root.isScrollArea, root.style.accessibilityRole.isEmpty, !view.runtime.lazyForEaches.isEmpty else { return nil }
-        let area = spokenScroll ?? LoomAccessibilityElement()
-        area.scrollArea = true; spokenScroll = area
-        return area.adopted(by: view, root, parent: view)
-    }
-
     private var spokenItems: [UInt64: Element] = [:]
     private func inputTarget(node: Int, index: Int, identity: UInt64, keeping previous: Element?) -> Element? {
         guard var reply = observe([.string("inputTarget"), .int(index), .int(Int(truncatingIfNeeded: identity))]) else { return nil }
@@ -1688,7 +1679,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             guard let node = reader.integer(4),
                   let identity = reader.integer(8), let index = reader.count(), let parent = reader.count(), let role = reader.byte().flatMap(LoomAccessibilityRole.init(rawValue:)),
                   let enabled = reader.byte(), let focused = reader.byte(), let linked = reader.byte(), let help = reader.text(), let label = reader.text(), let type = reader.byte() else { return nil }
-            let placed = media.mounts[identity]?.element ?? drawn[identity << 8 | UInt64(LoomMacResource.media.rawValue)]?.elements.first ?? fieldOwner(identity)
+            let placed = media.mounts[identity]?.element ?? drawn[identity << 8 | UInt64(LoomMacResource.media.rawValue)]?.elements.first ?? fieldOwner(identity) ?? places.first { $0.instance == index }?.element
             guard let item = placed ?? inputTarget(node: Int(node), index: index, identity: identity, keeping: spokenItems[identity]) else { return nil }
             let needsBox = item.kind == .text && (item.style.onTextAction != nil || view.usesAccessibilityLinkFrames || LoomHostText.id(item.style.spans) != nil)
             let element = needsBox ? text(identity: identity) ?? item : item
@@ -2357,6 +2348,13 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if kind == 0, view.usesWindowPointerForPressTarget != nil || view.requiresTopmostPressTarget != nil, let (id, hit) = pressHit(p) {
             let target = lentRows[id]?.row ?? hit
             input += [.bool(view.usesWindowPointerForPressTarget?(target) == true), .bool(view.requiresTopmostPressTarget?(target) == true)]
+        }
+        if kind == 0 {
+            input.append(.list(drawn.compactMap { key, item in
+                guard let layer = item.layer as? LoomLayer, let shape = layer.hosted as? LoomHostedHitShape, isShown(layer),
+                      !shape.takesPointer(at: layer.convert(p, from: view.layer)) else { return nil }
+                return .int(Int(truncatingIfNeeded: key >> 8))
+            }))
         }
         guard let result = session.pointer(input, window: point, flags: flags, time: time ?? frameTime, threshold: view.dragThreshold, age: age, down: down, external: view.externalGlassPress != nil) else { return nil }
         if result.changed { surface = nil; view.updateIfPending(); sync(.update) }

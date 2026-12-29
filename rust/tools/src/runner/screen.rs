@@ -14,7 +14,7 @@ use crate::{
     scenario::{Scenario, state_slot},
     theme_export,
 };
-use loom_compiler::{Builtin, Document, Instr, PropKey, Trust as Access, libraries::FunctionKind};
+use loom_compiler::{Document, Instr, PropKey, Trust as Access, libraries::FunctionKind};
 use loom_runtime::{
     binary::DecodeProfile,
     controls::{
@@ -105,13 +105,15 @@ fn envelope(script: &Value) -> deliveries::Envelope {
     )
 }
 
-fn delay(v: &Value, name: &str) -> Result<f64, String> {
+fn milliseconds(v: &Value) -> f64 {
     if !v.contains("delayMs") {
-        return Ok(0.);
+        return 0.;
     }
-    v.field("delayMs")
-        .as_double()
-        .and_then(super::deliveries::delay)
+    v.field("delayMs").as_double().unwrap_or(f64::NAN)
+}
+
+fn delay(v: &Value, name: &str) -> Result<f64, String> {
+    deliveries::delay(milliseconds(v))
         .ok_or_else(|| format!("{name}: delayMs is out of range"))
 }
 
@@ -764,13 +766,16 @@ impl Screen<'_> {
                             }
                         }
                         for publication in records(script.field("publish")) {
-                            let delay = delay(publication, name)?;
-                            if !publication.contains("value") {
+                            let plan = deliveries::message("", true, publication.contains("value"), milliseconds(publication));
+                            if plan.bad_delay {
+                                return Err(format!("{name}: delayMs is out of range"));
+                            }
+                            if !plan.valid {
                                 return Err(format!(
                                     "{name}: publication requires a value and a valid delay"
                                 ));
                             }
-                            self.pending.push(self.time + delay, order, Pending {
+                            self.pending.push(self.time + plan.millis, order, Pending {
                                 target: Target::Source(slot, generation),
                                 value: publication.field("value").clone(),
                                 call: None,
@@ -818,18 +823,20 @@ impl Screen<'_> {
                         let call = call.map(|_| (name.to_owned(), Instant::now()));
                         let single = Some(s.field("reply")).filter(|v| v.as_record().is_some());
                         for reply in single.into_iter().chain(records(s.field("replies"))) {
-                            let handler = reply
-                                .string("handler")
-                                .filter(|s| !s.is_empty())
-                                .ok_or_else(|| {
-                                    format!("{name}: reply requires a handler and a valid delay")
-                                })?;
-                            let handler = if handler == "$event" {
+                            let handler = reply.string("handler").unwrap_or_default();
+                            let plan = deliveries::message(handler, false, false, milliseconds(reply));
+                            if plan.bad_delay {
+                                return Err(format!("{name}: delayMs is out of range"));
+                            }
+                            if !plan.valid {
+                                return Err(format!("{name}: reply requires a handler and a valid delay"));
+                            }
+                            let handler = if plan.event {
                                 args.first().map(Value::text).unwrap_or_default()
                             } else {
                                 handler.to_owned()
                             };
-                            self.pending.push(self.time + delay(reply, name)?, order, Pending {
+                            self.pending.push(self.time + plan.millis, order, Pending {
                                 target: Target::Handler(handler),
                                 value: reply.field("args").clone(),
                                 call: call.clone(),
@@ -1755,12 +1762,7 @@ impl Screen<'_> {
     fn resolve(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
         match name {
             "element" | "state" => {
-                if args.len() != 1 {
-                    return Err(format!("{name} expects 1 positional arguments"));
-                }
-                let id = args[0]
-                    .as_str()
-                    .ok_or_else(|| format!("{name} argument 1 must be a string"))?;
+                let id = super::steps::identifier(name, args, &[], false)?;
                 if name == "element" {
                     return self.element(id);
                 }
@@ -1770,23 +1772,13 @@ impl Screen<'_> {
                 )
             }
             "call" => {
-                let Some(function) = args
-                    .first()
-                    .and_then(Value::as_str)
-                    .filter(|_| args.len() <= 2)
-                else {
-                    return Err("call takes a function name and a list of arguments: call(\"statusText\", [[\"count\": 3]])".into());
-                };
-                let values = if args.len() == 1 {
-                    &[][..]
-                } else {
-                    args[1].as_list().ok_or_else(||format!("the arguments of call(\"{function}\", …) must be a list: call(\"{function}\", [first, second])"))?
-                };
-                self.invoke(function, values)
+                let function = super::steps::identifier(name, args, &[], false)?;
+                self.invoke(function, args.get(1).and_then(Value::as_list).unwrap_or_default())
             }
-            "imageSize" if self.function(name).is_none() => Builtin::ImageSize
-                .check_count(name, args.len())
-                .map(|()| Value::Null),
+            "imageSize" if self.function(name).is_none() => {
+                super::steps::identifier(name, args, &[], false)?;
+                Ok(Value::Null)
+            }
             _ => self.invoke(name, args),
         }
     }

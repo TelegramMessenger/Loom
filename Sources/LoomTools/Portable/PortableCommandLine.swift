@@ -32,6 +32,17 @@ public struct LoomPortableCommandLine {
         package let values: [String: String]
         let libraries: [String]
         package let flags: Set<String>
+        private let integers: [String: Int], doubleBits: [String: Int64], issues: [String: String]
+
+        package func integer(_ name: String) throws -> Int? {
+            if let issue = issues[name] { throw LoomToolError(issue) }
+            return integers[name]
+        }
+
+        package func number(_ name: String) throws -> Double? {
+            if let issue = issues[name] { throw LoomToolError(issue) }
+            return doubleBits[name].map { Double(bitPattern: UInt64(bitPattern: $0)) }
+        }
     }
 
     package struct ResolvedEnvironment {
@@ -50,6 +61,14 @@ public struct LoomPortableCommandLine {
         package let exitCode: Int32
         package let plainOutput: String?
         package let isStderr: Bool
+
+        init(report: Data) throws {
+            guard var payload = try JSONSerialization.jsonObject(with: report) as? [String: Any],
+                  let ok = payload.removeValue(forKey: "ok") as? Bool else { throw LoomToolError("Invalid command report") }
+            let text = payload.removeValue(forKey: "message") as? String ?? LoomPortableCommandLine.jsonString(payload["changes"] ?? payload)
+            let code = (payload.removeValue(forKey: "exitCode") as? NSNumber)?.int32Value
+            self.init(ok: ok, message: text, payload: payload, exitCode: code, isStderr: code == 2)
+        }
 
         package init(ok: Bool = true, message: String, payload: [String: Any], exitCode: Int32? = nil, plainOutput: String? = nil, isStderr: Bool = false) {
             self.ok = ok
@@ -199,9 +218,7 @@ public struct LoomPortableCommandLine {
             let previous = LoomHostProfile.current
             LoomHostProfile.current = selection.profile
             defer { LoomHostProfile.current = previous }
-            let root = option("--repo", in: arguments).map { resolvePath($0, relativeTo: currentDirectory) } ?? selection.profile.tooling.repositoryRoot(from: currentDirectory, levels: 8)
-            let theme = LoomDeveloperTools.themeVocabulary(root: root, profile: selection.profile)
-            return compileDocument(args: arguments, profile: selection.profile, usesPrelude: selection.usesPrelude, theme: theme, currentDirectory: currentDirectory)
+            return compileDocument(args: arguments, profile: selection.profile, usesPrelude: selection.usesPrelude, currentDirectory: currentDirectory)
         } catch {
             return Result(exitCode: 1, stderr: "\(error)\n")
         }
@@ -212,10 +229,9 @@ public struct LoomPortableCommandLine {
         arguments: [String],
         allowed: Set<String>? = nil,
         flags: Set<String> = [],
-        command: String,
-        usage: Bool = false
+        command: String
     ) throws -> ParsedArguments {
-        var fields: [String: Any] = ["command": subcommand, "program": command, "arguments": arguments, "flags": Array(flags), "usage": usage]
+        var fields: [String: Any] = ["command": subcommand, "program": command, "arguments": arguments, "flags": Array(flags)]
         fields["allowed"] = allowed.map(Array.init)
         return try JSONDecoder().decode(ParsedArguments.self, from: LoomToolRequest.run("arguments", fields))
     }
@@ -225,12 +241,9 @@ public struct LoomPortableCommandLine {
         host: LoomHostProfile,
         currentDirectory: URL
     ) throws -> ResolvedEnvironment {
-        let trust = try parsed.values["--trust"].map { name in
-            guard let value = LoomTrust.allCases.first(where: { $0.name == name }) else {
-                throw LoomToolError("--trust takes untrusted, user or app")
-            }
-            return value
-        } ?? .app
+        guard let raw = try parsed.integer("--trust"), let trust = LoomTrust(rawValue: UInt8(clamping: raw)) else {
+            throw LoomToolError("Invalid trust level")
+        }
         let (profile, libraries) = try loadProfile(host, directory: parsed.values["--profile"], prelude: parsed.values["--prelude"], manifests: parsed.libraries, in: currentDirectory)
         let root = parsed.values["--repo"].map { resolvePath($0, relativeTo: currentDirectory).standardizedFile }
             ?? profile.tooling.repositoryRoot(from: currentDirectory)
@@ -249,17 +262,11 @@ public struct LoomPortableCommandLine {
         usageOnBadNewArgs: Bool = false
     ) throws -> CommandOutcome? {
         guard sharedCommands.contains(subcommand) else { return nil }
-        let parsed = try parseSubcommand(subcommand, arguments: arguments, flags: subcommand == "docs" ? Set(preludeFlags) : [],
-                                          command: command, usage: usageOnBadNewArgs)
+        if subcommand == "new" || subcommand == "diff" {
+            return try CommandOutcome(report: LoomToolRequest.run(subcommand, ["directory": currentDirectory.path, "arguments": arguments, "program": command, "usage": usageOnBadNewArgs]))
+        }
+        let parsed = try parseSubcommand(subcommand, arguments: arguments, flags: subcommand == "docs" ? Set(preludeFlags) : [], command: command)
         switch subcommand {
-        case "new":
-            if parsed.usage {
-                return CommandOutcome(ok: false, message: "Usage: \(command) new <screen|component|plugin> [path] [--json]\n", payload: [:], exitCode: 2, isStderr: true)
-            }
-            let paths = try LoomScaffold.create(kind: parsed.positionals[0], path: parsed.positionals.dropFirst().first, in: currentDirectory)
-            let folder = paths[0].deletingLastPathComponent()
-            let shown = folder.standardizedFile.path == currentDirectory.standardizedFile.path ? paths.map(\.lastPathComponent) : paths.map(\.path)
-            return CommandOutcome(message: "Created \(shown.joined(separator: ", "))", payload: ["files": paths.map(\.path)])
         case "check":
             let env = try resolveEnvironment(parsed, host: host, currentDirectory: currentDirectory)
             let path = try parsed.positionals.first.map { try LoomPortableCheck.resolveScreen($0, root: env.root, currentDirectory: currentDirectory) }
@@ -276,26 +283,19 @@ public struct LoomPortableCommandLine {
             let report = try LoomContractTests.run(catalog, prelude: env.profile.prelude ?? "", reference: reference)
             return CommandOutcome(ok: report["passed"] as? Bool == true, message: jsonString(report), payload: report)
         case "graph":
-            guard let limit = Int(parsed.values["--limit"] ?? "80") else { throw LoomToolError("--limit takes an integer") }
-            guard let offset = Int(parsed.values["--offset"] ?? "0") else { throw LoomToolError("--offset takes an integer") }
+            let limit = try parsed.integer("--limit") ?? 80
+            let offset = try parsed.integer("--offset") ?? 0
             let env = try resolveEnvironment(parsed, host: host, currentDirectory: currentDirectory)
             guard let root = env.root else { throw LoomToolError("A project root is required") }
             let graph = try LoomProjectGraph.graph(parsed.positionals[0], root: root, profile: env.profile, libraries: env.libraries, trust: env.trust, theme: env.theme, limit: limit, offset: offset)
             return CommandOutcome(message: jsonString(graph), payload: graph)
-        case "diff":
-            let paths = parsed.positionals.map { resolvePath($0, relativeTo: currentDirectory).standardizedFile.path }
-            let data = try LoomToolRequest.run("diff", ["paths": paths, "points": parsed.values["--points"] ?? "0", "color": parsed.values["--color"] ?? "0"])
-            let changes = try JSONSerialization.jsonObject(with: data)
-            return CommandOutcome(message: jsonString(changes), payload: ["changes": changes])
         case "find":
             let env = try resolveEnvironment(parsed, host: host, currentDirectory: currentDirectory)
             guard !parsed.positionals.isEmpty, let root = env.root else { throw LoomToolError("\(command) find requires visible text and a repository") }
             let strings = env.profile.tooling.stringsPath.map { LoomPortableCheck.loadStrings(root.appendingPathComponent($0)) } ?? [:]
             let data = try LoomToolRequest.run("find", ["directory": root.path, "query": parsed.positionals.joined(separator: " "),
                                                         "strings": strings, "sources": env.profile.tooling.hostSourceDirectories])
-            guard let report = try JSONSerialization.jsonObject(with: data) as? [String: Any], let ok = report["ok"] as? Bool,
-                  let message = report["message"] as? String, let matches = report["matches"] else { throw LoomToolError("Invalid search report") }
-            return CommandOutcome(ok: ok, message: message, payload: ["matches": matches])
+            return try CommandOutcome(report: data)
         case "ast":
             let env = try resolveEnvironment(parsed, host: host, currentDirectory: currentDirectory)
             let file = try LoomPortableCheck.resolveScreen(parsed.positionals[0], root: env.root, currentDirectory: currentDirectory)

@@ -129,6 +129,13 @@ pub struct Destination {
     pub animate: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollPreview {
+    pub instance: u32,
+    pub edge: f64,
+    pub destination: Option<Destination>,
+}
+
 impl PageLayout {
     pub(super) fn frame_in_page(&self, e: u32) -> Frame {
         self.frame_after(e, None)
@@ -380,8 +387,8 @@ impl PageLayout {
         &self,
         session: &mut Session<'_>,
         request: &ScrollRequest,
-    ) -> Result<Option<(u32, f64)>> {
-        let (scroll, edge) = if let Some(e) = self.find(session, &request.id)? {
+    ) -> Result<Option<ScrollPreview>> {
+        let (scroll, edge, destination) = if let Some(e) = self.find(session, &request.id)? {
             if self.is_hidden(e) { return Ok(None); }
             let Some(to) = self.destination(request.aim, e, None) else { return Ok(None) };
             let limit = furthest(&self.layout.tree, to.scroll);
@@ -392,14 +399,14 @@ impl PageLayout {
             } else {
                 0.0
             };
-            (Some(to.scroll), edge)
+            (Some(to.scroll), edge, Some(to))
         } else {
             let row = self.matching_row(session, &request.id, None)?;
             let list = row.and_then(|(list, _)| self.live(list));
             let across = matches!(request.aim, Aim::Anchor(..));
-            (list.and_then(|list| self.nearest(list, across)), 0.0)
+            (list.and_then(|list| self.nearest(list, across)), 0.0, None)
         };
-        Ok(scroll.and_then(|scroll| self.instance(scroll)).map(|scroll| (scroll, edge)))
+        Ok(scroll.and_then(|scroll| self.instance(scroll)).map(|instance| ScrollPreview { instance, edge, destination }))
     }
 
     pub fn destination(&self, aim: Aim, e: u32, goal: Option<f64>) -> Option<Destination> {
@@ -549,4 +556,13 @@ fn scroll_actions_default_optional_distances_and_reject_invalid_required_ones() 
     assert_eq!(read("scroll.toOffset", &[list, Double(125.)]), request("list", Aim::Offset(125.), true));
     assert_eq!(read("scroll.reveal", &[row, infinity, Bool(false)]), request("row", Aim::Reveal(0.), false));
     assert_eq!(read("scroll.reveal", &[row, Double(16.)]), request("row", Aim::Reveal(16.), true));
+}
+
+#[test]
+fn a_centred_row_needs_content_taller_than_the_viewport_and_stays_inside_it() {
+    assert!(center(400., 20., 20., 350., 2., 100., 40.).is_nan());
+    assert_eq!(center(200., 10., 10., 1000., 2., 20., 30.), 10.);
+    assert_eq!(center(200., 10., 10., 1000., 2., 500., 40.), 425.);
+    assert_eq!(center(200., 10., 10., 1000., 2., 950., 30.), 800.);
+    assert_eq!(center(200., 10., 10., 1000., 2., 300., 300.), 300.);
 }

@@ -36,6 +36,11 @@ mod budgets;
 mod tool_catalog;
 #[cfg(feature = "language-server")]
 use loom_tools::agent::catalog as tool_catalog;
+#[cfg(not(feature = "language-server"))]
+#[path = "../../tools/src/agent/task/goal.rs"]
+mod goal;
+#[cfg(feature = "language-server")]
+use loom_tools::agent::task::goal;
 pub(crate) mod clock;
 #[cfg(not(feature = "language-server"))]
 #[path = "../../tools/src/runner/deliveries.rs"]
@@ -167,7 +172,25 @@ pub(crate) fn plan_move(id: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
 }
 
 pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
+    use loom_compiler::language::Fields;
+    use std::sync::Mutex;
+    if kind == 5 {
+        return crate::keep(|_| 0, || {
+            let request = loom_compiler::json::read(input, 12, 2, true)?;
+            demo::Transfer::open(
+                request.string("folder")?,
+                request.string("revision")?,
+                request.field("reuse").is_truthy(),
+            ).map(Mutex::new)
+        });
+    }
     crate::bytes(|| {
+        if kind == 6 {
+            let (header, body) = input.split_first_chunk()?;
+            let transfer = crate::find::<Mutex<demo::Transfer>>(u64::from_le_bytes(*header))?;
+            let (path, bytes) = body.split_at_checked(body.iter().position(|b| *b == 0)?)?;
+            return transfer.lock().ok()?.next(std::str::from_utf8(path).ok()?, &bytes[1..]);
+        }
         if kind == 4 {
             return live::input(input);
         }
@@ -185,6 +208,7 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
             let request = loom_compiler::json::read(input, 2_000_032, 12, true)?;
             match request.string("operation")? {
                 "toolSpecs" => tool_catalog::bind(&request),
+                "layoutTask" => goal::hosted(&request),
                 "profile" => scenarios::profile(&request),
                 "live" => live::call(&request),
                 "mockup" => mockups::call(&request),
@@ -314,6 +338,24 @@ mod hosted {
         Ok(env)
     }
 
+    fn check_files(request: &Value, folder: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+        if let Some(root) = request.string("repository") {
+            let mut files = Vec::new();
+            for screen in loom_tools::files::screens(Path::new(root), true).into_values() {
+                files.extend(super::discovery::input_files(&screen)?);
+            }
+            if files.is_empty() {
+                return Err(format!("no Loom screens in {root}"));
+            }
+            files.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+            return Ok(files);
+        }
+        if !folder.exists() {
+            return Err(format!("no Loom sources in {}", folder.display()));
+        }
+        super::discovery::input_files(folder)
+    }
+
     pub(super) fn call(request: &Value, input: &[u8]) -> Result<String, String> {
         let directory = || field(request, "directory").map(Path::new);
         match field(request, "operation")? {
@@ -332,24 +374,7 @@ mod hosted {
                 )?;
                 Ok(encode(&report))
             }
-            "checkFiles" => {
-                let folder = directory()?;
-                if let Some(root) = request.string("repository") {
-                    let mut files = Vec::new();
-                    for screen in loom_tools::files::screens(Path::new(root), true).into_values() {
-                        files.extend(super::discovery::input_files(&screen)?);
-                    }
-                    if files.is_empty() {
-                        return Err(format!("no Loom screens in {root}"));
-                    }
-                    files.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
-                    return Ok(super::paths(files));
-                }
-                if !folder.exists() {
-                    return Err(format!("no Loom sources in {}", folder.display()));
-                }
-                super::discovery::input_files(folder).map(super::paths)
-            }
+            "checkFiles" => check_files(request, directory()?).map(super::paths),
             "benchTargets" => {
                 let folder = directory()?;
                 let root = request.string("root").map(Path::new);
@@ -416,6 +441,7 @@ mod hosted {
                 };
                 let list =
                     |items: Vec<&str>| Value::list(items.into_iter().map(Value::string).collect());
+                let [integers, bits, issues] = parsed.numeric_options();
                 let values = loom_compiler::Record::from_pairs(
                     parsed
                         .values
@@ -424,6 +450,9 @@ mod hosted {
                 );
                 Ok(encode(&object([
                     ("positionals", list(parsed.words)),
+                    ("integers", Value::Record(integers)),
+                    ("doubleBits", Value::Record(bits)),
+                    ("issues", Value::Record(issues)),
                     ("values", Value::Record(values)),
                     ("libraries", list(parsed.libraries)),
                     ("flags", list(parsed.flags.into_iter().collect())),
@@ -431,16 +460,13 @@ mod hosted {
                     ("usage", Value::Bool(usage)),
                 ])))
             }
-            "diff" => {
-                let paths = words(request, "paths")?;
-                let [before, after] = paths.as_slice() else { return Err("expected two trees".into()) };
-                let changes = loom_tools::elements::diff_files(
-                    Path::new(before), Path::new(after), field(request, "points")?, field(request, "color")?,
-                )?;
-                let mut text = String::new();
-                loom_compiler::json::write_value(&changes, &mut text);
-                Ok(text)
-            }
+            command @ ("new" | "diff") => loom_tools::arguments::file_command(
+                directory()?,
+                command,
+                &words(request, "arguments")?,
+                field(request, "program")?,
+                request.field("usage").is_truthy(),
+            ),
             "find" => {
                 let paths = words(request, "sources")?;
                 loom_tools::find::hosted(
@@ -451,11 +477,16 @@ mod hosted {
                 )
             }
             "check" => {
+                let directory = directory()?;
+                let paths = check_files(request, directory)?;
+                let root = if let Some(root) = request.string("repository") {
+                    Path::new(root)
+                } else if paths.first().is_some_and(|path| path == directory) {
+                    directory.parent().unwrap_or(directory)
+                } else {
+                    directory
+                };
                 let env = environment(request)?;
-                let paths = words(request, "paths")?
-                    .into_iter()
-                    .map(std::path::PathBuf::from)
-                    .collect::<Vec<_>>();
                 let fix = matches!(request.field("fix"), Value::Bool(true));
                 let dry = matches!(request.field("dryRun"), Value::Bool(true));
                 let theme = if request.contains("colors") || request.contains("fonts") {
@@ -467,8 +498,8 @@ mod hosted {
                     None
                 };
                 let report =
-                    env.run_files_with_theme(&paths, directory()?, fix, dry, theme.as_ref())?;
-                Ok(report.host_report(fix, dry))
+                    env.run_files_with_theme(&paths, root, fix, dry, theme.as_ref())?;
+                Ok(report.host_packet(fix, dry))
             }
             "compile" => {
                 let args = words(request, "arguments")?;

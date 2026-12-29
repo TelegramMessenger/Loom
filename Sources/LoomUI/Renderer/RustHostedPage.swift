@@ -461,7 +461,9 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         }
         let requests = holdsLists ? [] : (positions ?? places(runtime)).compactMap { element, place -> Value? in
             guard !turnsItself(element), rowCounts[ObjectIdentifier(element)] ?? place.count == place.count, let request = place.request(deferred: false, holdsPull: true) else { return nil }
-            return element.kind != .scroll && place.offset != element.scrollOffset && scrollOffsets(of: element)?.shown == element.scrollOffset ? nil : request
+            if element.kind != .scroll, place.offset != element.scrollOffset, scrollOffsets(of: element)?.shown == element.scrollOffset { return nil }
+            (runtime.delegate as? Screen)?.hostingView?.preservePendingScroll(element)
+            return request
         }
         if requests.isEmpty, !gave, saved?.row == nil { return true }
         if !requests.isEmpty, restoring || (runtime.delegate as? Screen)?.painter.scrolled == nil { _ = observe([.string("restoreScroll")]) }
@@ -848,7 +850,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         let runtime = session
         scrolling = motion.flags & 4 != 0
         pagerStepped = true
-        let moved = time == nil && !wheelFrames ? nil : zip(scrolls, motion.scrolls).first { $0.instance == $1.instance && $0.node == $1.node && $0.offset != $1.offset }
+        let wheeled = wheelFrames || isPulled, moved = time == nil && !wheeled ? nil : zip(scrolls, motion.scrolls).first { $0.instance == $1.instance && $0.node == $1.node && $0.offset != $1.offset }
         if hasRow, motion.flags & 32 == 0, let runtime {
             _ = session?.adoptFrames(runtime)
             (runtime.delegate as? Screen)?.hostingView?.hostIsBehind = true
@@ -862,13 +864,13 @@ final class RustHostedPage: ElementBodies, HostTextCache {
             (scrollGeneration, hasTurned, listsMoved, slotsMoved, concealsAgain, framesCurrent) = (scrollGeneration &+ 1, true, !wheelFrames, true, true, false)
         }
         (isMoving, isSwiping, needsHostTexts, deadline, scrolls) = (motion.flags & 1 != 0, motion.flags & 8 != 0, motion.needsHostTexts, motion.deadline, motion.scrolls)
-        if let time = time ?? (wheelFrames ? now : nil), let runtime {
+        if let time = time ?? (wheeled ? now : nil), let runtime {
             turnedList = moved.flatMap { place($0.1, in: runtime)?.place }
             if let place = turnedList, let e = place.element, let screen = runtime.delegate as? Screen {
                 screen.painter.scrolled = (e, time)
-                if wheelFrames, !screen.followsLiveScroll {
+                if wheeled, !screen.followsLiveScroll {
                     e.elasticOffsets = e.kind == .scroll && place.pull != 0
-                    _ = e.adoptRustScroll(content: place.content, size: place.size, offset: place.offset, lead: place.lead)
+                    _ = e.adoptRustScroll(content: place.content, size: place.size, offset: place.offset, lead: place.lead, preservingOverscroll: false)
                 }
             }
         }

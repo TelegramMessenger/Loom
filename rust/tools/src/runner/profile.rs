@@ -1,7 +1,5 @@
 use super::{
-    Fonts, Prepared, Screen,
-    bench::{can_scroll, resident},
-    compiled, prepare,
+    Fonts, Prepared, Screen, bench::can_scroll, compiled, prepare, preview::resident_kilobytes,
 };
 use crate::{
     Record, Value,
@@ -91,14 +89,7 @@ pub fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String, Strin
     })?;
     drop(probe);
     let phases = walk(&page, &scenario, &mut |_| {})?;
-    let top = match parsed.values.get("--top") {
-        None => 15,
-        Some(top) => top
-            .parse::<i64>()
-            .ok()
-            .filter(|&top| top > 0)
-            .ok_or("--top takes a positive number")? as usize,
-    };
+    let top = parsed.integer("--top")?.unwrap_or(15) as usize;
     if !parsed.json {
         return Ok(summary(&phases, &tables, top));
     }
@@ -152,7 +143,7 @@ fn walk(
     mark: &mut dyn FnMut(bool),
 ) -> Result<Vec<Phase>, String> {
     let mut display = Display::default();
-    let mut memory = resident();
+    let mut memory = resident_kilobytes();
     let mut start = Instant::now();
     Screen::run(page, scenario, |screen| {
         let mut phases = Vec::new();
@@ -166,7 +157,7 @@ fn walk(
                 mark(false);
             }
             if name != "open" {
-                memory = resident();
+                memory = resident_kilobytes();
                 start = Instant::now();
             }
             if name == "update" && !scenario.update.is_empty() {
@@ -182,7 +173,7 @@ fn walk(
             let millis = start.elapsed().as_secs_f64() * 1000.;
             mark(true);
             let memory = memory
-                .zip(resident())
+                .zip(resident_kilobytes())
                 .map(|(before, after)| ((after - before) * 1024.) as i64);
             let (elements, leaves) = elements(screen);
             phases.push(Phase {

@@ -5,90 +5,11 @@ use loom_motion::{
 };
 use loom_runtime::controls::{
     paging::{self, Fling, Paging},
-    Point, chain::{Router as Chain, Target}, wheel::Axis as ChainAxis,
+    Point,
     scroll::{Scroller, ScrollerPress},
     stretch::{self, Strip},
 };
 use std::sync::Mutex;
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct ChainState {
-    last: f64, timeout: f64, owner: isize, axis: u8, timed: bool, claimed: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct ChainTarget {
-    offset: f64, limit: f64, consumed: f64, horizontal: bool, redirects: bool, mirrored: bool,
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub struct ChainResult {
-    next: ChainState, remaining: f64, horizontal: bool,
-}
-
-impl From<Chain> for ChainState {
-    fn from(chain: Chain) -> Self {
-        let last = chain.last_event();
-        Self {
-            last: last.unwrap_or_default(), timed: last.is_some(), timeout: chain.timeout(),
-            owner: chain.owner.map_or(-1, |id| id.0 as isize),
-            axis: match chain.axis { Some(ChainAxis::Horizontal) => 1, Some(ChainAxis::Vertical) => 2, None => 0 },
-            claimed: last.is_some_and(|t| chain.claimed(t)),
-        }
-    }
-}
-
-impl ChainState {
-    pub fn begin(timeout: f64, claim: bool, time: f64) -> Self {
-        let mut chain = Chain::new(timeout);
-        if claim { chain.claim(time); }
-        chain.into()
-    }
-
-    fn restore(self) -> Chain {
-        let owner = (self.owner >= 0).then_some(InstanceId(self.owner as u64));
-        let axis = match self.axis { 1 => Some(ChainAxis::Horizontal), 2 => Some(ChainAxis::Vertical), _ => None };
-        Chain::resume(self.timeout, self.timed.then_some(self.last), axis, owner, self.claimed)
-    }
-
-    pub fn status(self, time: f64) -> u8 {
-        let chain = self.restore();
-        u8::from(chain.locked(time)) | u8::from(chain.claimed(time)) << 1 | u8::from(chain.owned(InstanceId(0), time)) << 2
-    }
-
-    pub fn route(self, rows: &mut [ChainTarget], dx: f64, dy: f64, precise: bool, time: f64) -> ChainResult {
-        let mut chain = self.restore();
-        let heap;
-        let targets: &[Target] = match rows {
-            [] => &[],
-            [first] => &[first.target(0)],
-            [first, second] => &[first.target(0), second.target(1)],
-            _ => {
-                heap = rows.iter().enumerate().map(|(i, row)| row.target(i)).collect::<Vec<_>>();
-                &heap
-            }
-        };
-        let (axis, remaining) = chain.route(targets, Point { x: dx, y: dy }, precise, time, |step| {
-            let row = &mut rows[step.instance as usize];
-            row.offset = step.offset;
-            row.consumed = step.consumed;
-        });
-        ChainResult { next: chain.into(), remaining, horizontal: axis == ChainAxis::Horizontal }
-    }
-}
-
-impl ChainTarget {
-    fn target(self, i: usize) -> Target {
-        let axis = if self.horizontal { ChainAxis::Horizontal } else { ChainAxis::Vertical };
-        let mut target = Target::new(InstanceId(i as u64), i as u32, axis, self.offset, self.limit);
-        target.redirects = self.redirects;
-        target.mirrored = self.mirrored;
-        target
-    }
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -373,11 +294,7 @@ pub fn press(point: f64, knob: f64, length: f64, jumps: bool, page: f64) -> Scro
 
 use loom_motion::{Jump, NavigationPlan};
 use loom_runtime::{
-    layout::{
-        box_model::Size,
-        request::{self, Anchor, Seen},
-        tree,
-    },
+    layout::request::{self, Anchor},
     model::Frame,
 };
 
@@ -484,75 +401,6 @@ pub fn jump(
         reset: plan.resets_residuals,
         bottom: plan.to_bottom,
     }
-}
-
-fn seen(view: ControlRect, content: ControlRect, top: f64, bottom: f64) -> Seen {
-    Seen {
-        viewport: view.into(),
-        offset: tree::Point {
-            x: content.x,
-            y: content.y,
-        },
-        size: Size {
-            width: content.width,
-            height: content.height,
-        },
-        insets: [top, bottom],
-    }
-}
-
-pub fn reveal(
-    row: ControlRect,
-    view: ControlRect,
-    current: f64,
-    top: f64,
-    bottom: f64,
-    gap: f64,
-) -> f64 {
-    request::row_offset(
-        row.into(),
-        seen(view, ControlRect { y: current, ..view }, top, bottom),
-        gap,
-    )
-    .unwrap_or(f64::NAN)
-}
-
-pub fn anchor(name: &[u8]) -> u32 {
-    match Anchor::named(std::str::from_utf8(name).unwrap_or_default()) {
-        Anchor::Nearest => 0,
-        Anchor::Start => 1,
-        Anchor::Center => 2,
-        Anchor::End => 3,
-    }
-}
-
-pub fn target(
-    row: ControlRect,
-    view: ControlRect,
-    content: ControlRect,
-    top: f64,
-    bottom: f64,
-    horizontal: bool,
-    rtl: bool,
-    pager: bool,
-    anchor: u32,
-    offset: f64,
-) -> f64 {
-    let anchor = match anchor {
-        1 => Anchor::Start,
-        2 => Anchor::Center,
-        3 => Anchor::End,
-        _ => Anchor::Nearest,
-    };
-    request::element_offset(
-        row.into(),
-        seen(view, content, top, bottom),
-        horizontal,
-        horizontal && rtl && !pager,
-        anchor,
-        offset,
-    )
-    .unwrap_or(f64::NAN)
 }
 
 use loom_runtime::controls::{
@@ -817,50 +665,19 @@ mod tests {
 
     #[test]
     fn reveal_and_mirrored_scroll_are_relative_to_the_viewport() {
-        let view = ControlRect {
-            x: 10.,
-            y: 20.,
-            width: 200.,
-            height: 300.,
+        use loom_runtime::layout::{box_model::Size, request::Seen, tree::Point};
+        let view = Seen {
+            viewport: Frame { x: 10., y: 20., width: 200., height: 300. },
+            size: Size { width: 200., height: 300. },
+            offset: Point { x: 10., y: 120. },
+            insets: [0., 0.],
         };
-        let row = ControlRect {
-            x: 70.,
-            y: 270.,
-            width: 30.,
-            height: 40.,
-        };
-        assert!(reveal(row, view, 120., 0., 0., 8.).is_nan());
-        assert_eq!(reveal(row, view, 120., 5., 20., 8.), 357.);
-        assert_eq!(
-            target(
-                row,
-                view,
-                ControlRect { x: 200., ..view },
-                0.,
-                0.,
-                true,
-                true,
-                false,
-                anchor(b"leading"),
-                5.
-            ),
-            85.
-        );
-        assert_eq!(
-            target(
-                row,
-                view,
-                ControlRect { x: 200., ..view },
-                0.,
-                0.,
-                true,
-                true,
-                true,
-                anchor(b"leading"),
-                5.
-            ),
-            265.
-        );
+        let row = Frame { x: 70., y: 270., width: 30., height: 40. };
+        assert_eq!(request::row_offset(row, view, 8.), None);
+        assert_eq!(request::row_offset(row, Seen { insets: [5., 20.], ..view }, 8.), Some(357.));
+        let strip = Seen { offset: Point { x: 200., y: 20. }, ..view };
+        assert_eq!(request::element_offset(row, strip, true, true, Anchor::Start, 5.), Some(85.));
+        assert_eq!(request::element_offset(row, strip, true, false, Anchor::Start, 5.), Some(265.));
     }
 }
 
@@ -897,6 +714,18 @@ impl RollStep {
         let mut position = view.position();
         let next = roll.advance(&mut position, now, scale);
         Self { roll: next.unwrap_or_default(), continues: next.is_some(), offset: position.value }
+    }
+}
+
+#[test]
+fn page_lengths_and_percentage_destinations_use_the_viewport() {
+    let list = Viewport { value: 0., limit: 1000., length: 200., leading: 10., trailing: 0., horizontal: false };
+    let strip = Viewport { length: 300., leading: 0., horizontal: true, ..list };
+    assert_eq!(list.position().page_length, 166.);
+    assert_eq!(strip.position().page_length, 276.);
+    let current = Viewport { value: 100., leading: 0., ..list }.position();
+    for (percent, offset) in [(0., 0.), (25., 250.), (100., 1000.), (400., 1000.), (-4., 0.), (f64::NAN, 100.)] {
+        assert_eq!(current.at_percent(percent), offset);
     }
 }
 
@@ -2761,8 +2590,8 @@ pub struct FlingStep {
     valid: bool,
 }
 
-pub fn fling_track(id: u64, x: f64, y: f64, time: f64) {
-    motion_apply(id, |f: &mut Fling| f.track(Point { x, y }, time));
+pub fn fling_track(id: u64, x: f64, y: f64, time: f64, handled: bool) {
+    motion_apply(id, |f: &mut Fling| f.track_sample(Point { x, y }, time, handled));
 }
 
 pub fn fling_lift(id: u64, time: f64, scale: f64) -> bool {

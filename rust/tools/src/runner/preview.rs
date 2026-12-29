@@ -202,20 +202,27 @@ impl<'a> Page<'a> {
     }
 }
 
-fn resident_kilobytes() -> Option<f64> {
+pub(super) fn resident_kilobytes() -> Option<f64> {
     if cfg!(target_os = "linux") {
         let status = fs::read_to_string("/proc/self/status").ok()?;
         let line = status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?;
         return line.split_whitespace().next()?.parse().ok();
     }
     let id = std::process::id();
-    let mut command = std::process::Command::new(if cfg!(windows) { "tasklist" } else { "ps" });
-    if cfg!(windows) {
-        command.args(["/FI", &format!("PID eq {id}"), "/FO", "CSV", "/NH"]);
-    } else {
-        command.args(["-o", "rss=", "-p", &id.to_string()]);
+    #[cfg(windows)]
+    let output = std::process::Command::new(crate::windows_system_directory()?.join("tasklist.exe"))
+        .args(["/FI", &format!("PID eq {id}"), "/FO", "CSV", "/NH"])
+        .output()
+        .ok()?;
+    #[cfg(not(windows))]
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "rss=", "-p", &id.to_string()])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-    let output = command.output().ok()?.stdout;
+    let output = output.stdout;
     let text = String::from_utf8_lossy(&output);
     let digits = text.trim().rsplit("\",\"").next()?;
     let digits = digits.chars().filter(char::is_ascii_digit);

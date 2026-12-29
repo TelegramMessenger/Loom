@@ -1390,6 +1390,25 @@ impl Drop for PointerPage {
 }
 
 #[test]
+fn a_row_reveal_follows_the_frame_clock_after_a_late_key() {
+    use super::Input::{Bool, Double, Text};
+    let menu = PointerPage::open(r#"
+        component Rows() { VStack(spacing: 0) { for i in range(40) key i {
+            Rect().frame(height: 28).fillWidth().onTap { emit("menuPick", i) }.id("menu.\(i)")
+        } }.padding(v: 5).fillWidth() }
+        ScrollView { Rows() }.loadMore(id: "menu", threshold: 200, token: 40).id("menu.list")
+    "#);
+    assert_eq!(super::queries::query(menu.0, &[Text("revealRow"), Text("menu.39"), Double(1.), Bool(true), Bool(false)]), Some(vec![1]));
+    for now in [1.6_f64, 1., 1.5] {
+        let packet = [b"LPI0".as_slice(), &now.to_le_bytes()].concat();
+        assert_eq!(step(menu.0, Some(&packet), Output::Advance).state, crate::DONE);
+    }
+    let frame = super::queries::query(menu.0, &[Text("frame"), Text("menu.39")]).unwrap();
+    let y = f64::from_le_bytes(frame[8..16].try_into().unwrap());
+    assert!((0.0..=52.).contains(&y), "{y}");
+}
+
+#[test]
 fn a_list_with_host_actions_offers_each_load_token_once() {
     let page = PointerPage::open(r#"
         state loading = false
@@ -4836,3 +4855,103 @@ fn host_capture_protection_persists_until_released_or_removed() {
 
 mod recycle;
 mod local_reads;
+
+#[test]
+fn a_press_that_a_hosted_layer_misses_goes_to_the_view_below() {
+    for (rows, modifiers) in [
+        ("", ""), ("", r#".id("card").pointerTransform(reference: "card", parallaxX: 4, parallaxY: 4, returnSpring: 0.2)"#),
+        ("VStack {\nfor n in [0, 1] key n { Rect().frame(width: 10, height: 10) }.onMove {}\n}", ""),
+    ] {
+        let source = format!(r#"
+            state below = ""
+            state above = ""
+            ZStack(alignment: .topLeading) {{
+                {rows}
+                Rect().frame(width: 100, height: 80).tapOnPress().onTap {{ below = below + "t" }}.id("target")
+                Rect().frame(width: 100, height: 80).takesFocus(false)
+                    .onPress {{ above = above + "p" }}.onDrag {{ if !ended {{ above = above + "d" }} }}.dragThreshold(0)
+                    .onTap {{ above = above + "t" }}.id("plane")
+            }}{modifiers}
+        "#);
+        let page = PointerPage::open(&source);
+        let handle = crate::find::<super::PageHandle>(page.0).unwrap();
+        let named = |name| {
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            let at = page.named_instance(name).unwrap();
+            page.snapshot().unwrap().session.instances()[at as usize].identity.0
+        };
+        let state = || {
+            let guard = handle.lock().unwrap();
+            let session = guard.as_ref().unwrap().page.snapshot().unwrap().session;
+            [0, 1].map(|slot| session.values().text(session.state()[slot]).unwrap())
+        };
+        let (target, plane) = (named("target"), named("plane"));
+        let [x, y] = page.center();
+        let click = |missed: &[Vec<u8>]| {
+            let down = page.send(0, [x, y], &[int(1), list(missed)]);
+            page.send(6, [x + 1., y], &[int(3)]);
+            page.send(1, [x + 1., y], &[vec![0], vec![1]]);
+            down
+        };
+        let down = click(&[int(plane as usize)]);
+        assert_eq!(state(), ["t", ""], "{source}");
+        assert_eq!(down[4..12], target.to_le_bytes(), "{source}");
+        let routes = |layers| {
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            page.miss_layers(layers);
+            let at = loom_runtime::controls::Point { x, y };
+            let route = page.pointer_route_with_platform(at, true, false, false, |_, _| false).unwrap();
+            let declines = page.declines_focus_at(at).unwrap();
+            page.miss_layers(Vec::new());
+            (route == loom_runtime::controls::page::PointerRoute::Drag, declines)
+        };
+        use loom_runtime::identity::InstanceId;
+        assert_eq!(routes(vec![InstanceId(plane)]), (false, false), "{source}");
+        assert_eq!(routes(Vec::new()), (true, true), "{source}");
+
+        click(&[]);
+        assert_eq!(state(), ["t", "pdp"], "{source}");
+
+        for ids in [&[int(plane as usize)][..], &[]] {
+            let (x, y) = (num(x), num(y));
+            let surface = list(&[100, 80, 4, 1, 1, 0, 0, 0].map(int));
+            for row in [
+                &[int(0), x.clone(), y.clone(), int(1), list(&[vec![1], list(ids)])][..],
+                &[int(1), x.clone(), y.clone(), vec![0], vec![1]],
+            ] {
+                let packet = list(&[surface.clone(), list(&[]), list(&[x.clone(), y.clone(), int(0)]), list(&[list(row)])]);
+                let answer = super::interaction::dispatch(page.0, Some(&[b"LPI1".to_vec(), packet].concat()));
+                assert_eq!(answer.state, crate::DONE, "{source}");
+                assert!(crate::free(answer.id));
+            }
+        }
+        assert_eq!(state(), ["tt", "pdpppt"], "{source}");
+    }
+}
+
+#[test]
+fn a_rejected_press_restores_the_hosted_hit_area() {
+    use loom_runtime::controls::Point;
+    let page = PointerPage::open(r#"
+        Rect().frame(width: 100, height: 80).takesFocus(false).onTap {}.id("target")
+    "#);
+    let [x, y] = page.center();
+    let handle = crate::find::<super::PageHandle>(page.0).unwrap();
+    let point = Point { x, y };
+    let identity = {
+        let mut guard = handle.lock().unwrap();
+        let page = &mut guard.as_mut().unwrap().page;
+        assert!(page.declines_focus_at(point).unwrap());
+        let at = page.named_instance("target").unwrap();
+        page.snapshot().unwrap().session.instances()[at as usize].identity.0
+    };
+    let event = list(&[int(0), num(x), num(y), int(1), list(&[int(identity as usize)])]);
+    let rejected = ask(page.0, &[
+        text("pointerDown"), event, num(x), num(y), int(0), vec![0], vec![2], int(3), int(0),
+    ]);
+    assert!(rejected.is_none());
+    let mut guard = handle.lock().unwrap();
+    assert!(guard.as_mut().unwrap().page.declines_focus_at(point).unwrap());
+}

@@ -1939,6 +1939,9 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             let handle = window.window_handle();
             cx.spawn(async move |_, cx| super::parent::name(handle, cx).await).detach();
         }
+        if wm::is_bare(pane) {
+            cx.defer(panes::refresh_all);
+        }
         window.refresh();
     });
     window.on_window_should_close(cx, move |window, cx| {
@@ -2613,6 +2616,10 @@ pub(crate) fn is_key_window() -> bool {
     ACTIVE.get()
 }
 
+pub(crate) fn glass_looks_active(on_page: Option<bool>) -> bool {
+    on_page.unwrap_or_else(is_key_window) || panes::a_viewer_has_the_keys()
+}
+
 #[ffi_export]
 pub fn loom_host_presence(changed: extern "C" fn(bool, bool)) {
     PRESENCE.with_borrow_mut(|heard| heard.push(changed));
@@ -2787,6 +2794,28 @@ mod touch_tests;
 pub(crate) mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[test]
+    fn repeated_cursor_requests_do_not_wake_the_page() {
+        use crate::desktop::pointer::{loom_cursor_ask, loom_cursor_hold, loom_cursor_release};
+
+        let _guard = media::tests::exclusive();
+        surface::recycle();
+        let asked = || PENDING.with_borrow_mut(|p| std::mem::take(&mut p.redraw));
+        loom_cursor_ask(1);
+        assert!(asked());
+        loom_cursor_ask(1);
+        assert!(!asked());
+        loom_cursor_hold(2);
+        assert!(asked());
+        loom_cursor_hold(2);
+        loom_cursor_ask(3);
+        assert!(!asked());
+        loom_cursor_release();
+        assert!(asked());
+        loom_cursor_release();
+        assert!(!asked());
+    }
 
     #[test]
     fn a_bare_window_made_key_before_it_opens_takes_the_keyboard() {

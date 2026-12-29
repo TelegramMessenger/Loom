@@ -1,4 +1,4 @@
-use super::{Id, Snapshot, Surface, Trust};
+use super::{Id, Material, Snapshot, Surface, Trust};
 use loom_raster_3d::{self as raster, Mesh};
 use std::collections::HashMap;
 
@@ -16,7 +16,9 @@ pub(crate) struct Picture {
     ranks: Vec<usize>,
     textures: HashMap<String, raster::Texture>,
     pub(crate) gloss: std::collections::BTreeMap<u64, super::document::gloss::Material>,
+    pub(crate) terrain: std::collections::BTreeSet<u64>,
     pub(crate) filters: std::collections::BTreeMap<u64, super::document::mesh_filter::MeshFilter>,
+    pub(crate) looks: std::collections::BTreeMap<u64, ModelLook>,
     names: HashMap<Resource, Vec<String>>,
     pub(crate) changed_material: Vec<u64>,
     bindings: Vec<Option<Resource>>,
@@ -24,6 +26,34 @@ pub(crate) struct Picture {
     reload: Vec<Resource>,
     dirty_slots: Vec<usize>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct ModelLook {
+    pub casts: bool,
+    pub receives: bool,
+    pub color: u32,
+    pub finish: Option<(Material, u8, u8)>,
+}
+
+impl ModelLook {
+    fn dress(self, part: &mut raster::Instance) {
+        part.color = multiplied(part.color, self.color);
+        part.surface.casts = self.casts;
+        part.surface.receives = self.receives;
+        if let Some((material, roughness, metalness)) = self.finish {
+            let new = raster::Surface::new(material as u8, roughness, metalness);
+            part.surface = raster::Surface {
+                kind: new.kind,
+                metalness: new.metalness,
+                gloss: new.gloss,
+                shininess: new.shininess,
+                highlight_edge: new.highlight_edge,
+                finish_map: None,
+                ..std::mem::take(&mut part.surface)
+            };
+        }
+    }
+}
+
 fn multiplied(a: u32, b: u32) -> u32 {
     let [a, b] = [a.to_le_bytes(), b.to_le_bytes()];
     u32::from_le_bytes(std::array::from_fn(|i| (u32::from(a[i]) * u32::from(b[i]) / 255) as u8))
@@ -53,7 +83,9 @@ impl Picture {
             ranks: Vec::new(),
             textures: HashMap::new(),
             gloss: Default::default(),
+            terrain: Default::default(),
             filters: Default::default(),
+            looks: Default::default(),
             names: HashMap::new(),
             changed_material: Vec::new(),
             bindings: Vec::new(),
@@ -193,7 +225,10 @@ impl Picture {
         let rank = self.rank(slot);
         let start = self.slots.partition_point(|&i| self.rank(i) < rank);
         let end = start + self.slots[start..].partition_point(|i| *i == slot);
-        let placed = node.filter(|(_, p)| p.shown && p.bounds.is_some());
+        let is_left_out = |id| {
+            self.scene.view.linear && snapshot.key(id).is_some_and(|key| self.terrain.contains(&key))
+        };
+        let placed = node.filter(|&(id, p)| p.shown && p.bounds.is_some() && !is_left_out(id));
         let surface = placed.and_then(|(id, _)| snapshot.surface(id));
         let binding = self.bindings.get(slot).copied().flatten();
         let key = placed.and_then(|(id, _)| snapshot.key(id));
@@ -203,6 +238,7 @@ impl Picture {
             .and_then(|_| binding.and_then(|r| self.meshes.get(&r)))
             .map_or(&[][..], Vec::as_slice);
         let transform = placed.map_or(super::IDENTITY, |(_, p)| p.instance);
+        let look = key.and_then(|key| self.looks.get(&key));
         let filter = key.and_then(|key| self.filters.get(&key));
         let names = binding.filter(|_| filter.is_some()).and_then(|r| self.names.get(&r));
         let shown = templates.iter().enumerate().filter(|(i, _)| {
@@ -226,9 +262,8 @@ impl Picture {
                 v.surface.casts = casts;
                 v.surface.receives = receives;
                 v.surface.linear = gloss.clone();
-            } else if let Some(material) = material {
-                v.color = multiplied(v.color, material.tint);
-                v.surface.finish_map = None;
+            } else if let Some(look) = look {
+                look.dress(&mut v);
                 v.surface.linear = gloss.clone();
             }
             v

@@ -24,6 +24,8 @@ mod state_tests;
 mod document_tests;
 #[cfg(test)]
 mod sticky_neighbour;
+#[cfg(test)]
+mod list_change_tests;
 pub(crate) mod host;
 mod input;
 pub(crate) mod interaction;
@@ -33,6 +35,7 @@ mod list_moves;
 mod measurements;
 mod media_slots;
 mod queries;
+mod pointer;
 mod row_ways;
 mod offscreen;
 mod scene_keys;
@@ -2032,12 +2035,6 @@ pub(crate) fn multiple_fields(id: u64) -> Option<bool> {
     Some(guard.as_mut()?.page.editor_stop(None, true).ok()?.1)
 }
 
-pub(crate) fn bar_at(id: u64, x: f64, y: f64) -> Option<u64> {
-    let handle = find::<PageHandle>(id)?;
-    let mut guard = handle.try_lock().ok()?;
-    guard.as_mut()?.page.bar_at(loom_runtime::controls::Point { x, y }).ok().flatten().map(|id| id.0)
-}
-
 pub(crate) fn paging_blocked(id: u64, x: f64, y: f64, slide: Slide) -> Option<bool> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
@@ -2106,12 +2103,15 @@ pub(crate) fn reveal_location(id: u64, name: &str, scroll: u32) -> Option<Reveal
 pub struct ScrollJump {
     edge: f64,
     scroll: isize,
+    identity: u64,
+    offset: f64,
+    sticks_to_bottom: bool,
     taken: bool,
 }
 
 impl Default for ScrollJump {
     fn default() -> Self {
-        Self { edge: 0., scroll: -1, taken: false }
+        Self { edge: 0., scroll: -1, identity: u64::MAX, offset: 0., sticks_to_bottom: false, taken: false }
     }
 }
 
@@ -2123,8 +2123,14 @@ pub(crate) fn request_scroll(id: u64, request: loom_runtime::layout::request::Sc
         page.request_scroll_after(request, previous);
         return Some(ScrollJump { taken: true, ..Default::default() });
     }
-    let (scroll, edge) = page.scroll_moved_by(&request)?;
-    Some(ScrollJump { edge, scroll: scroll as isize, taken: false })
+    let preview = page.scroll_moved_by(&request)?;
+    let mut jump = ScrollJump { edge: preview.edge, scroll: preview.instance as isize, ..Default::default() };
+    if let Some(to) = preview.destination {
+        jump.identity = page.snapshot().ok()?.session.instances().get(preview.instance as usize)?.identity.0;
+        jump.offset = to.offset;
+        jump.sticks_to_bottom = to.sticks_to_bottom;
+    }
+    Some(jump)
 }
 
 pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
@@ -3556,6 +3562,50 @@ ZStack {{
     }
 
     #[test]
+    fn a_scroll_that_moves_is_spoken_as_an_area_around_its_own_parts() {
+        use loom_runtime::access::Role;
+        let source = |width: u32, role: &str| format!(r#"ScrollView {{
+    VStack(spacing: 0) {{
+        ScrollView(.horizontal) {{
+            Rect().frame(width: {width}, height: 50).accessibilityLabel("Browse").onTap {{ }}
+        }}.frame(width: 200, height: 50).accessibility("Reactions", role: "{role}")
+        Rect().frame(width: 200, height: 2000)
+        Rect().frame(width: 200, height: 50).accessibilityLabel("Last").onTap {{ }}
+    }}
+}}"#);
+        let surface = SpokenSurface {
+            bounds: crate::scroll::ControlRect { width: 420., height: 1360., ..Default::default() },
+            slide: u32::MAX, shown: 0.,
+        };
+        let read = |width, role: &str| {
+            let id = test_page(&source(width, role));
+            let rows = {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut guard = handle.try_lock().unwrap();
+                guard.as_mut().unwrap().page.spoken_nodes(&Spoken(false, None)).unwrap()
+            };
+            let hits = [(20., 30.), (20., 600.)].map(|(x, y)| {
+                let answer = spoken_tree(id, false, surface, x, y, u64::MAX);
+                let data = crate::find::<Vec<u8>>(answer.id).unwrap();
+                assert!(crate::free(answer.id));
+                u32::from_le_bytes(data[4..8].try_into().unwrap())
+            });
+            assert!(crate::free(id));
+            (rows.into_iter().map(|n| (n.role, n.label, n.parent)).collect::<Vec<_>>(), hits)
+        };
+        let row = |role, label: &str, parent| (role, label.to_owned(), parent);
+        assert_eq!(read(400, ""), (vec![
+            row(Role::ScrollArea, "", None),
+            row(Role::ScrollArea, "Reactions", Some(0)),
+            row(Role::Button, "Browse", Some(1)),
+            row(Role::Button, "Last", Some(0)),
+        ], [2, 0]));
+        let still = vec![row(Role::ScrollArea, "", None), row(Role::Button, "Browse", Some(0)), row(Role::Button, "Last", Some(0))];
+        assert_eq!(read(100, ""), (still, [1, 0]));
+        assert_eq!(read(400, "groupWithChildren").0[1..3], [row(Role::Group, "Reactions", Some(0)), row(Role::Button, "Browse", Some(1))]);
+    }
+
+    #[test]
     fn only_an_unnamed_toggle_inherits_the_full_row_label() {
         for (label, expected) in [("", "Anna, Accept"), (r#".accessibilityLabel("Anna")"#, "Anna")] {
             let id = test_page(&format!(r#"state on = true
@@ -3583,6 +3633,22 @@ HStack {{
             assert!(data.ends_with(&toggle.0), "{label} should read as {expected}");
             assert!(crate::free(answer.id) && crate::free(id));
         }
+    }
+
+    #[test]
+    fn code_fields_and_time_pickers_are_spoken_with_and_without_a_label() {
+        use loom_runtime::access::Role;
+        let id = test_page(r#"VStack {
+    CodeField(count: 4)
+    TimePicker(time: 600)
+    TimePicker(time: 600).accessibilityLabel("Opening Time")
+    TimePicker(time: 600).hidden(true)
+}"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        let rows = handle.try_lock().unwrap().as_mut().unwrap().page.spoken_nodes(&Spoken(false, None)).unwrap();
+        let rows: Vec<_> = rows.iter().map(|n| (n.role, n.label.as_str())).collect();
+        assert_eq!(rows, [(Role::Group, ""), (Role::Group, ""), (Role::Group, "Opening Time")]);
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -3652,6 +3718,31 @@ HStack {{
         assert!(spoken_bounds(item(u64::MAX), surface, true).is_none());
         assert!(spoken_commands(item(u64::MAX)).is_none());
         assert_eq!(spoken_commands(item(identity)).unwrap(), 0u32.to_le_bytes());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_scroll_preview_identifies_the_list_and_its_destination_without_moving_it() {
+        let bytes = test_document(r#"
+ScrollView {
+    VStack(spacing: 0) {
+        Rect().frame(width: 100, height: 200)
+        Rect().frame(width: 100, height: 300).id("row")
+    }
+}.frame(width: 100, height: 150).id("list")"#);
+        let opened = super::open(Some(&bytes), 2, Some(&viewport_packet(100, 150, None, None)));
+        assert_eq!(opened.state, crate::DONE);
+        let id = opened.id;
+        let preview = |name, kind, anchor, value| request_scroll(id, crate::scroll::request(name, kind, anchor, value, false).unwrap(), None, false).unwrap();
+        let end = preview("list", 0, "bottom", 0.);
+        assert_eq!(Some(end.scroll), scroll_instance(id, Some("list")));
+        assert_eq!((end.offset, end.edge, end.sticks_to_bottom, end.taken), (350., 1., true, false));
+        let row = preview("row", 0, "top", 5.);
+        assert_eq!(row.identity, end.identity);
+        assert_ne!(row.identity, u64::MAX);
+        assert_eq!((row.offset, row.edge, row.sticks_to_bottom), (205., 0., false));
+        assert_eq!(preview("list", 2, "", 42.).offset, 42.);
+        assert_eq!(preview("list", 3, "", 15.).offset, 15.);
         assert!(crate::free(id));
     }
 
@@ -4120,3 +4211,5 @@ mod press_tests;
 mod focus_tests;
 #[cfg(test)]
 mod form_tests;
+#[cfg(test)]
+mod scroll_tests;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::layout::page::{HintChange, PreviousHints};
 use crate::document::Instruction;
 use std::hash::{Hash, Hasher};
 
@@ -398,7 +399,7 @@ impl HeaderPlan {
         plan.roots = start..plan.links.len();
         plan.has_headed = any;
         if fast {
-            for value in [KEY, ROW_HEIGHT].into_iter().filter_map(|key| property(doc, list, key)) {
+            for value in [row_key(doc, list)?, property(doc, list, ROW_HEIGHT)].into_iter().flatten() {
                 plan.ties.add(doc, item_local, FastExpr::classify(doc, item_local, value))?;
             }
         }
@@ -539,6 +540,11 @@ impl HeaderPlan {
             }
         }
     }
+}
+
+fn row_key(doc: &Document<'_>, node: &Node) -> Result<Option<PropertyValue>> {
+    let props = node.properties.slice(&doc.tree.properties).ok_or(Error::InvalidReference)?;
+    Ok(props.iter().find(|p| p.key == KEY).map(|p| p.value))
 }
 
 fn property(doc: &Document<'_>, node: &Node, key: u16) -> Option<PropertyValue> {
@@ -1756,7 +1762,7 @@ impl Session<'_> {
     pub fn row_facts(&mut self, id: InstanceId) -> Result<RowFacts> {
         let mut facts = RowFacts::default();
         let pending = self.frame.lists.get_mut(&id).ok_or(Error::InvalidReference)?.pending_touched.take();
-        let result = self.follow_facts(id, &mut facts, None);
+        let result = self.follow_facts(id, &mut facts, None, &mut PreviousHints::new());
         self.frame.lists.get_mut(&id).ok_or(Error::InvalidReference)?.pending_touched = pending;
         result.map(|_| facts)
     }
@@ -1785,6 +1791,7 @@ impl Session<'_> {
         id: InstanceId,
         known: &mut RowFacts,
         edit: Option<Edit>,
+        previous_heights: &mut PreviousHints,
     ) -> Result<bool> {
         let list = self.frame.lists.get_mut(&id).ok_or(Error::InvalidReference)?;
         let (count, items, list_instance) = (list.count, list.items, list.instance);
@@ -1798,13 +1805,7 @@ impl Session<'_> {
         let item_local = Some(node.locals);
         let height = property(&self.document, &node, ROW_HEIGHT)
             .map(|v| FastExpr::classify(&self.document, item_local, v));
-        let key_prop = node
-            .properties
-            .slice(&self.document.tree.properties)
-            .ok_or(Error::InvalidReference)?
-            .iter()
-            .find(|p| p.key == KEY)
-            .map(|p| p.value);
+        let key_prop = row_key(&self.document, &node)?;
         let key_plan = match key_prop {
             Some(PropertyValue::Expression(expr)) => {
                 FastExpr::classify(&self.document, item_local, PropertyValue::Expression(expr))
@@ -1833,6 +1834,12 @@ impl Session<'_> {
                 && !(known.fixed && sticks)
                 && known.keys.len() + edit.new_end == count as usize + edit.old_end
         });
+        if edit.is_some_and(|e| !e.is_nothing())
+            && let PreviousHints::Changes(changes) = previous_heights
+            && !changes.is_empty()
+        {
+            previous_heights.refresh(&mut known.heights.clone());
+        }
         if let (Some(edit), Some(mut touched)) = (edit, pending_touched)
             && edit.old_end == edit.new_end
             && known.keys.len() == count as usize
@@ -1910,6 +1917,9 @@ impl Session<'_> {
                         let value = turn.eval_fast(height, &mut row)?;
                         let h = height_hint(turn.values().double(value));
                         if known.heights[idx] != h {
+                            if let PreviousHints::Changes(changes) = previous_heights {
+                                changes.push(HintChange::Row(idx, known.heights[idx]));
+                            }
                             known.heights[idx] = h;
                             changed = true;
                         }
@@ -2045,10 +2055,21 @@ impl Session<'_> {
         self.frame.arena.rewind(mark);
         result?;
         Ok(match edit {
-            Some(edit) => known.follow(edit, facts),
+            Some(edit) => {
+                if height.is_some() && let PreviousHints::Changes(changes) = previous_heights {
+                    let old = &known.heights[edit.start..edit.old_end];
+                    if old != facts.heights {
+                        changes.push(HintChange::Range(edit, old.to_vec()));
+                    }
+                }
+                known.follow(edit, facts)
+            }
             None => {
                 (known.linked, known.watched) = (facts.linked, facts.watched);
                 let changed = *known != facts;
+                if changed && height.is_some() {
+                    previous_heights.refresh(&mut known.heights);
+                }
                 *known = facts;
                 changed
             }

@@ -90,22 +90,6 @@ pub(super) struct Baseline {
     pub(super) sensitive: bool,
 }
 
-fn runtime_truthy(
-    constants: &loom_runtime::binary::Constants<'_>,
-    value: loom_runtime::model::Value,
-) -> bool {
-    use loom_runtime::model::Value as Runtime;
-    match value {
-        Runtime::Null | Runtime::Spans(_) => false,
-        Runtime::Bool(b) => b,
-        Runtime::Int(i) => i != 0,
-        Runtime::Double(d) => d != 0.0,
-        Runtime::String(id) => constants.string(id).is_some_and(|s| !s.is_empty()),
-        Runtime::List(range) => range.count > 0,
-        Runtime::Record(id) => constants.record(id).is_some_and(|(keys, _)| !keys.is_empty()),
-    }
-}
-
 fn runtime_value(
     constants: &loom_runtime::binary::Constants<'_>,
     value: loom_runtime::model::Value,
@@ -166,25 +150,14 @@ impl Baseline {
             let initial = runtime_value(&doc.constants, slot.initial, 0, &mut remaining)?;
             state.push((name, initial));
         }
-        let sensitive = match doc.meta {
-            Some(loom_runtime::model::Value::Record(id)) => doc
-                .constants
-                .record(id)
-                .and_then(|(keys, values)| {
-                    keys.iter()
-                        .zip(values)
-                        .find(|(key, _)| doc.constants.string(**key) == Some("sensitive"))
-                        .map(|(_, value)| runtime_truthy(&doc.constants, *value))
-                })
-                .unwrap_or(false),
-            _ => false,
-        };
+        let sensitive = crate::live::baseline::sensitive(doc);
         Some(Self { state, sensitive })
     }
 }
 
 struct Host {
     config: Configured,
+    libraries: Vec<Value>,
     overrides: PathBuf,
     bundled: Screens,
     changes: Screens,
@@ -545,17 +518,11 @@ impl Host {
                 out.set("state", list(doc.state.iter().map(|s| &*s.name)));
                 if let Some(id) = id {
                     let base = self.baseline(id).ok_or_else(|| format!("no screen {id}"))?;
-                    let missing = base
-                        .state
-                        .iter()
-                        .filter(|(name, _)| !doc.state.iter().any(|s| &*s.name == name))
-                        .map(|(name, _)| name.as_str())
-                        .collect::<Vec<_>>();
-                    if !missing.is_empty() {
-                        out.set(
-                            "contract",
-                            Value::string(&format!("missing state: {}", missing.join(", "))),
-                        )
+                    if let Some(message) = crate::live::baseline::missing(
+                        base.state.iter().map(|(name, _)| name.as_str()),
+                        doc.state.iter().map(|slot| &*slot.name),
+                    ) {
+                        out.set("contract", Value::string(&message));
                     }
                 }
             }
@@ -617,31 +584,23 @@ impl Host {
 
     fn docs(&self, args: &Value) -> Result<Value> {
         let mut topics = docs::topics();
-        if let Some(host) = &self.config.profile {
-            topics.extend(host.docs.keys().map(String::as_str))
-        }
+        let pages = match &self.config.profile {
+            Some(host) => docs::host_pages(host, &mut topics),
+            None => Default::default(),
+        };
         let Some(topic) = args.string("topic").filter(|s| !s.is_empty()) else {
             return Ok(object([("topics", list(topics.into_iter()))]));
         };
-        let host = self.config.profile.as_ref();
-        let page = host.and_then(|h| {
-            if topic == "prelude" {
-                h.prelude_docs.as_deref()
-            } else {
-                h.docs.get(topic).map(String::as_str)
-            }
-        });
-        let text = page
-            .map(|s| docs::bounded(topic, s, 1))
-            .or_else(|| {
-                let prelude = self.config.prelude.as_ref().map_or("", |(_, s)| s.as_str());
-                let vocab = if topic.split_whitespace().next() == Some("reference") {
-                    self.host_vocabulary()
-                } else {
-                    docs::HostVocabulary::default()
-                };
-                docs::lookup_with_host(topic, true, prelude, || self.components(), &vocab)
-            })
+        let found = if topic.split_whitespace().next() == Some("reference") {
+            let prelude = self.config.prelude.as_ref().map_or("", |(_, s)| s.as_str());
+            let vocabulary = self.host_vocabulary();
+            docs::lookup_with_host(topic, true, prelude, || self.components(), &vocabulary)
+                .map(|text| text.into_owned())
+        } else {
+            let count = self.libraries.len();
+            docs::custom(topic, true, &pages, None, &self.libraries, count)
+        };
+        let text = found
             .ok_or_else(|| format!("nothing named {topic} in the docs; \"search {topic}\" finds lines that mention it. Topics: {}; also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"",topics.join(", ")))?;
         Ok(object([("text", Value::string(&text))]))
     }
@@ -1252,7 +1211,10 @@ pub(crate) fn command_with_captures(
         &[],
     )?;
     parsed.require(cmd, if cmd == "tools" { 0..=0 } else { 1..=2 })?;
-    let config = parsed.runtime_environment()?;
+    let mut libraries = Vec::new();
+    let config = parsed.runtime_environment_with(|library, manifest| {
+        libraries.push(docs::document(library, manifest))
+    })?;
     if cmd == "tools" {
         let extra = catalog::topics(config.profile.iter().flat_map(|profile| {
             profile.docs.iter().map(|(topic, page)| (topic.as_str(), page.as_str()))
@@ -1300,6 +1262,7 @@ pub(crate) fn command_with_captures(
         }
         let mut host = Host {
             config,
+            libraries,
             overrides,
             changes,
             bundled,

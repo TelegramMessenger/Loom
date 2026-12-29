@@ -963,6 +963,17 @@ fn adjoining_selection_lines_share_width_before_alignment_and_padding() {
 }
 
 #[test]
+fn selection_lines_of_nearly_equal_width_join_and_padding_widens_a_centered_line() {
+    let line = |x, y, width, flush| Line { rect: ControlRect { x, y, width, height: 10. }, flush };
+    let mut joined = [ControlRect::default(); 2];
+    line_rects(&[line(0., 0., 50., 0.), line(0., 12., 46., 0.)], &mut joined, 100., 10., 0., 0., 0.);
+    assert_eq!(joined.map(|r| r.width), [50., 50.]);
+    let mut centered = [ControlRect::default()];
+    line_rects(&[line(20., 3., 40., 0.5)], &mut centered, 100., 10., 5., 2., 1.);
+    assert_eq!(centered.map(|r| [r.x, r.y, r.width, r.height]), [[30., 1., 60., 13.]]);
+}
+
+#[test]
 fn selection_block_uses_neighbor_for_the_inside_turn() {
     let rows = [
         ControlRect {
@@ -1232,4 +1243,12 @@ fn a_glyph_stands_on_the_baseline_and_ends_at_the_next_cluster() {
     );
     let picture = |start, end| find("a\u{fffc}b", &[], &[start], end, 0., 10., 8.).len();
     assert_eq!([picture(1, 2), picture(0, 2), picture(2, 3)], [0, 0, 1]);
+}
+
+#[test]
+fn a_strip_centers_the_first_line_within_its_content() {
+    assert_eq!(center(220., 100., 500., 50.), 120.);
+    assert_eq!(center(220., 100., 230., 0.), 130.);
+    assert_eq!(center(20., 100., 500., 30.), -30.);
+    assert_eq!(center(220., 100., 80., 0.), 0.);
 }

@@ -193,6 +193,7 @@ mod tests {
             seed: 1,
             pairs: Default::default(),
             layers: Default::default(),
+            regions: None,
             scale: 50.,
             bounds: false,
             paused: false, continuous: false, inertia: 0.,
@@ -201,6 +202,7 @@ mod tests {
             tick_hz: 30.,
             time_scale: 1.,
             limit: 10,
+            world: None,
         };
         let body = Body {
             kind: BodyType::Kinematic,

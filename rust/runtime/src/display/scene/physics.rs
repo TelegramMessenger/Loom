@@ -12,6 +12,7 @@ pub(in crate::display) mod letters;
 mod movement;
 pub(in crate::display) mod links;
 mod platformer;
+mod regions;
 pub(in crate::display) mod soft;
 use self::layers::{LayerNames, Layers, Sides};
 use super::{Frame, InstanceId, Map};
@@ -19,6 +20,7 @@ use crate::display::effects::Fields;
 use crate::model::Trust;
 use crate::values::Result;
 use loom_game::FixedClock;
+use loom_physics::fields::Field;
 use loom_physics_2d::{
     admission::WorldDef,
     geometry::Geometry,
@@ -57,6 +59,7 @@ fn body_type(members: &Map<InstanceId, Member>, id: i32) -> Option<BodyType> {
 pub(in crate::display) struct Config {
     pairs: events::Pairs,
     layers: Layers,
+    regions: Option<Arc<[Field]>>,
     pub scale: f32,
     seed: u64,
     gravity: V2,
@@ -69,6 +72,7 @@ pub(in crate::display) struct Config {
     time_scale: f64,
     tick_hz: f64,
     limit: usize,
+    world: Option<[f64; 2]>,
 }
 
 impl Config {
@@ -106,6 +110,7 @@ impl Config {
             inertia: number(f, "inertia", 0., 0., 1.)?,
             pairs: events::Pairs::read(f)?,
             layers: Layers::read(f.find("layers")?, f.values)?,
+            regions: regions::read(f)?,
             hz: number(f, "hz", 120., 30., 240.)?.round() as i64,
             substeps: number(f, "substeps", 4., 1., 8.)? as i32,
             tick_hz: f.input("tickHz")?.double().unwrap_or(60.),
@@ -116,6 +121,7 @@ impl Config {
                 .unwrap_or(1.)
                 .clamp(0., 8.),
             limit: number(f, "maxBodies", 4000., 0., 4000.)? as usize,
+            world: f.point("world")?.and_then(loom_scene_2d::world_size),
         })
     }
 }
@@ -257,6 +263,7 @@ pub(crate) struct Simulations {
     worlds: Map<InstanceId, Box<Simulation>>,
     order: Vec<InstanceId>,
     pub(super) changed: bool,
+    waiting: bool,
     updates: u64,
     last_read: Map<u32, (u64, f64)>,
     first: Option<InstanceId>,
@@ -398,6 +405,7 @@ struct Simulation {
     ties: Vec<links::Tie>,
     untied: bool,
     ground: Option<i32>,
+    walls: Option<i32>,
     softs: Vec<soft::Soft>,
     soft_limit: usize,
     soft_time: f64,
@@ -445,13 +453,12 @@ impl Simulations {
         trust: Trust,
         time: f64,
     ) {
-        if !time.is_finite() || self.worlds.len() >= 16 && !self.worlds.contains_key(&id) {
+        if !time.is_finite() { return; }
+        if !self.has_place() && !self.worlds.contains_key(&id) {
+            self.waiting = true;
             return;
         }
-        if let Some(surface) = &self.surface {
-            if self.worlds.len() >= surface.limits.containers && !self.worlds.contains_key(&id) { return; }
-            surface.limits.apply(&mut config);
-        }
+        if let Some(surface) = &self.surface { surface.limits.apply(&mut config); }
         let size = [frame.width, frame.height];
         self.updates = self.updates.wrapping_add(1);
         self.first.get_or_insert(id);
@@ -463,6 +470,10 @@ impl Simulations {
             .worlds
             .entry(id)
             .or_insert_with(|| Box::new(Simulation::new(config.clone(), size, trust, time)));
+        if sim.config.regions != config.regions {
+            sim.config.regions = config.regions.clone();
+            sim.wake_all();
+        }
         if sim.config.paused != config.paused {
             sim.config.paused = config.paused;
             sim.time = time;
@@ -473,10 +484,12 @@ impl Simulations {
             sim.config.tick_hz = config.tick_hz;
             sim.config.time_scale = config.time_scale;
         }
-        if sim.reset_pending || sim.config != config || sim.size != size || time < sim.time {
+        if sim.reset_pending || sim.config.scale != config.scale || time < sim.time {
             sim.release_maps();
             **sim = Simulation::new(config, size, trust, time);
             if let Some(room) = &mut room { room.statics = 0; }
+        } else if sim.config != config || sim.size != size {
+            sim.change(config, size);
         }
         if let Some(surface) = &self.surface {
             let b = &surface.limits;
@@ -637,7 +650,15 @@ impl Simulations {
             true
         });
         self.order.retain(|id| self.worlds.contains_key(id));
+        if std::mem::take(&mut self.waiting) && self.has_place() {
+            self.changed = true;
+            moving = true;
+        }
         moving
+    }
+
+    fn has_place(&self) -> bool {
+        self.worlds.len() < self.surface.as_ref().map_or(16, |surface| surface.limits.containers.min(16))
     }
 }
 
@@ -688,6 +709,7 @@ impl Simulation {
         self.confetti.step(self.clock.dt() as f32, &self.config, self.size[1]);
         self.drive(false);
         self.step_controllers();
+        self.push_regions();
         self.couple(self.clock.dt() as f32);
         self.world.step(self.clock.dt() as f32, self.config.substeps);
         self.drive(true);
@@ -718,22 +740,11 @@ impl Simulation {
         }
     }
 
-    fn new(config: Config, size: [f64; 2], trust: Trust, time: f64) -> Self {
-        let (limit, joint_limit) = match trust {
-            Trust::Untrusted => (200, 100),
-            Trust::User => (1000, 1000),
-            Trust::App => (4000, 4000),
-        };
-        let mut clock = FixedClock::new(config.hz, 4);
-        let tick_every = config.timing(&mut clock, trust);
-        let mut world = World::new(WorldDef {
-            gravity: config.gravity / config.scale,
-            max_bodies: limit + 2,
-            ..WorldDef::default()
-        });
+    fn raise_walls(world: &mut World, config: &Config, size: [f64; 2]) -> Option<i32> {
         if config.bounds && size[0] > 0. && size[1] > 0. {
-            let w = size[0] as f32 / config.scale;
-            let h = size[1] as f32 / config.scale;
+            let [width, height] = config.world.unwrap_or(size);
+            let w = width as f32 / config.scale;
+            let h = height as f32 / config.scale;
             let id = world.create_body(&BodyDef::new(BodyType::Static, V2::ZERO));
             if world.is_valid(id) {
                 for (x, y, hw, hh) in [
@@ -754,8 +765,26 @@ impl Simulation {
                         &ShapeDef::default(),
                     );
                 }
+                return Some(id);
             }
         }
+        None
+    }
+
+    fn new(config: Config, size: [f64; 2], trust: Trust, time: f64) -> Self {
+        let (limit, joint_limit) = match trust {
+            Trust::Untrusted => (200, 100),
+            Trust::User => (1000, 1000),
+            Trust::App => (4000, 4000),
+        };
+        let mut clock = FixedClock::new(config.hz, 4);
+        let tick_every = config.timing(&mut clock, trust);
+        let mut world = World::new(WorldDef {
+            gravity: config.gravity / config.scale,
+            max_bodies: limit + 2,
+            ..WorldDef::default()
+        });
+        let walls = Self::raise_walls(&mut world, &config, size);
         Self {
             blocked: false,
             slow_frames: 0,
@@ -784,6 +813,7 @@ impl Simulation {
             ties: Vec::new(),
             untied: false,
             ground: None,
+            walls,
             softs: Vec::new(),
             soft_limit: if trust == Trust::Untrusted { 96 } else { 384 },
             soft_time: 0.,
@@ -803,6 +833,25 @@ impl Simulation {
             last_tick: time,
             config,
         }
+    }
+
+    fn change(&mut self, config: Config, size: [f64; 2]) {
+        let old = std::mem::replace(&mut self.config, config);
+        let resized = std::mem::replace(&mut self.size, size) != size;
+        if resized || old.bounds != self.config.bounds || old.world != self.config.world {
+            if let Some(walls) = self.walls.take() {
+                self.world.destroy_body(walls);
+            }
+            self.walls = Self::raise_walls(&mut self.world, &self.config, size);
+        }
+        if old.layers != self.config.layers {
+            self.names = LayerNames::declared(&self.config.layers);
+        }
+        if old != self.config {
+            self.world.set_gravity(self.config.gravity / self.config.scale);
+            self.confetti.seed = self.config.seed.max(1);
+        }
+        self.wake_all();
     }
 
     fn release(&mut self, finished: bool) {
@@ -920,6 +969,7 @@ mod tests {
             seed: 1,
             pairs: Default::default(),
             layers: Default::default(),
+            regions: None,
             scale: 50.,
             bounds: false,
             paused: false,
@@ -930,6 +980,7 @@ mod tests {
             tick_hz: 30.,
             time_scale: 1.,
             limit: 4000,
+            world: None,
         }
     }
 
