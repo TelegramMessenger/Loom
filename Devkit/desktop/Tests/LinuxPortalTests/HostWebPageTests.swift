@@ -585,6 +585,16 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertTrue(engine.send("quit"))
         engine.handleEvent(2, 0, "", generation: engine.currentGeneration)
         XCTAssertFalse(engine.isRunning)
+
+        Self.helperStarted = false
+        engine.startHelper = savedStart
+        try startCommandLogger()
+        XCTAssertTrue(Self.helperStarted)
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertTrue(engine.send("quit"))
+        engine.handleEvent(2, 0, "", generation: engine.currentGeneration)
+        XCTAssertFalse(engine.isRunning)
+        Self.helperStarted = false
     }
 
     func testAnOldPageCloseDoesNotClearAReopenedPageOwner() throws {
