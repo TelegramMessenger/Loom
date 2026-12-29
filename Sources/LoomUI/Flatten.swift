@@ -44,41 +44,11 @@ final class FlatLayer: LoomLayer {
     override var contents: Any? {
         get { super.contents }
         set {
-            dropScene()
             super.contents = newValue
             displayedGeneration = newValue == nil ? nil : generation
             (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         }
     }
-
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
-    private var scene: GPUIFlatScene? { didSet { if scene !== oldValue { GPUIMirrorChanges.shared.touch(self, .contents) } } }
-    override var gpuiDrawing: GPUIDrawing? { scene }
-    override var shownContents: AnyObject? { contents as AnyObject? ?? scene }
-
-    private func dropScene() { scene = nil }
-
-    func show(_ ops: [DrawOp], size: CGSize, scale: CGFloat) -> Bool {
-        guard GPUIFlatScene.enabled, shader == nil else { return false }
-        generation += 1
-        if super.contents != nil { super.contents = nil }
-        scene = GPUIFlatScene(ops, size: size, scale: scale, space: rasterSpace)
-        displayedGeneration = generation
-        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        return true
-    }
-
-    override func render(in context: CGContext) {
-        guard let scene, let picture = scene.picture else { return super.render(in: context) }
-        LoomLayerTransaction.begin(animated: false)
-        super.contents = picture
-        super.render(in: context)
-        super.contents = nil
-        LoomLayerTransaction.commit()
-    }
-    #else
-    private func dropScene() {}
-    #endif
 
     private(set) var overlays: [FlatLayer?] = []
 
@@ -111,87 +81,6 @@ extension Flattener {
         guard let box = e.textLayout as? TextBox else { return false }
         return box.rastersOnMain || !box.spoilers.isEmpty || !box.emojis.isEmpty
     }
-
-    static func draw(_ ops: [DrawOp], size full: CGSize, scale: CGFloat, space: CGColorSpace) -> CGImage? {
-        let size = CGSize(width: DrawOp.usedWidth(ops, size: full), height: full.height)
-        guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale), let ctx = LoomRasterSpace.context(width: pw, height: ph, space: space) else { return nil }
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.translateBy(x: 0, y: size.height)
-        ctx.scaleBy(x: 1, y: -1)
-        draw(ops, in: ctx, scale: scale)
-        return ctx.makeImage()
-    }
-
-    private static func draw(_ ops: [DrawOp], in ctx: CGContext, scale: CGFloat) {
-        for op in ops {
-            switch op {
-            case let .translucent(_, alpha, content):
-                if alpha <= 0 { continue }
-                ctx.saveGState()
-                ctx.setAlpha(alpha)
-                ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-                draw(content, in: ctx, scale: scale)
-                ctx.endTransparencyLayer()
-                ctx.restoreGState()
-            case let .fill(r, c, radius, ellipse):
-                ctx.setFillColor(c)
-                if ellipse { ctx.fillEllipse(in: r) } else if radius > 0 {
-                    let corner = min(radius, min(r.width, r.height) / 2)
-                    ctx.addPath(CGPath(roundedRect: r, cornerWidth: corner, cornerHeight: corner, transform: nil))
-                    ctx.fillPath()
-                } else { ctx.fill(r) }
-            case let .drawnFill(r, c, radii):
-                ctx.saveGState()
-                ctx.addPath(radii.path(r))
-                ctx.clip()
-                ctx.setFillColor(c)
-                ctx.fill(r)
-                ctx.restoreGState()
-            case let .stroke(r, c, w, radius):
-                ctx.setStrokeColor(c)
-                ctx.setLineWidth(w)
-                let rr = r.insetBy(dx: w / 2, dy: w / 2)
-                let corner = min(radius, min(rr.width, rr.height) / 2)
-                ctx.addPath(CGPath(roundedRect: rr, cornerWidth: corner, cornerHeight: corner, transform: nil))
-                ctx.strokePath()
-            case let .text(r, box, c, inset, align):
-                ctx.saveGState()
-                TextLayer.drawText(box, in: ctx, bounds: r, color: c, inset: inset, align: align, backingScale: scale)
-                ctx.restoreGState()
-            case let .vector(r, v, prepared, current, tint):
-                LoomVectorRender.draw(v, prepared, in: ctx, rect: r, current: current, tint: tint)
-            case let .image(r, img, mode, imgScale, alpha, radius):
-                ctx.saveGState()
-                if alpha != 1 { ctx.setAlpha(alpha) }
-                ctx.translateBy(x: r.minX, y: r.maxY)
-                ctx.scaleBy(x: 1, y: -1)
-                let bounds = CGRect(origin: .zero, size: r.size)
-                if radius > 0 {
-                    ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
-                    ctx.clip()
-                } else if ImageLayer.clips(mode) {
-                    ctx.clip(to: bounds)
-                }
-                if let insets = LoomImageTransform.slice(mode) ?? LoomImageTransform.nine(mode) {
-                    LoomImageTransform.drawSlice(img, in: ctx, bounds: bounds, insets: insets, scale: imgScale)
-                } else {
-                    ctx.draw(img, in: LoomImageTransform.drawRect(CGSize(width: CGFloat(img.width) / imgScale, height: CGFloat(img.height) / imgScale), in: bounds, mode: mode.isEmpty ? "fit" : mode))
-                }
-                ctx.restoreGState()
-            }
-        }
-    }
-}
-
-enum BareFlatTextKey: Hashable {
-    static let cache = LoomImageCache<BareFlatTextKey>(byteLimit: 8 << 20, countLimit: 256)
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
-    private static var scenes: [BareFlatTextKey: GPUIFlatScene] = [:]
-
-    static func purgeScenes() {
-        scenes.removeAll(keepingCapacity: true)
-    }
-    #endif
 }
 
 struct FlatImageKey: Hashable {
@@ -232,13 +121,6 @@ struct FlatImageKey: Hashable {
                 return nil
             }
         }
-    }
-
-    func image(_ ops: [DrawOp], size: CGSize, scale: CGFloat) -> CGImage? {
-        if let hit = FlatImageKey.cache.get(self) { return hit }
-        let image = Flattener.draw(ops, size: size, scale: scale, space: space)
-        FlatImageKey.cache.set(self, image)
-        return image
     }
 }
 

@@ -371,6 +371,7 @@ impl super::Scene {
 
 struct Simulation {
     blocked: bool,
+    slow_frames: u8,
     room: Option<budget::Room>,
     config: Config,
     camera: Option<[f64; 3]>,
@@ -402,9 +403,11 @@ struct Simulation {
     soft_time: f64,
     soft_alpha: f32,
     heard: events::Heard,
+    notes: Vec<events::Note>,
     was_awake: bool,
     last_tick: f64,
     drives: std::collections::BTreeMap<i32, movement::Drive>,
+    facing_left: std::collections::BTreeMap<i32, bool>,
     arrivals: Vec<Arc<str>>,
     grab: Option<grab::Grab>,
     confetti: confetti::Confetti,
@@ -541,11 +544,9 @@ impl Simulations {
         angle: f32,
     ) -> Option<Transform> {
         let sim = self.worlds.get_mut(&world)?;
-        if sim.members.get(&id).is_some_and(|m| m.body != item.body || m.size != item.size) {
-            sim.remove(id);
-        }
         let start = position * sim.config.scale;
-        let Some(member) = sim.members.get_mut(&id) else {
+        let Some(member) = sim.members.get_mut(&id).filter(|m| m.body == item.body && m.size == item.size) else {
+            sim.remove(id);
             let index = sim.add(id, item, position, angle)?;
             return Some(sim.world.interpolated_transform(index, sim.shown_alpha));
         };
@@ -595,7 +596,7 @@ impl Simulations {
 
     pub(super) fn connect(&mut self, world: InstanceId, place: impl FnMut(u32) -> Option<V2>) {
         if let Some(sim) = self.worlds.get_mut(&world) {
-            sim.release();
+            sim.release(false);
             sim.tie(place);
         }
     }
@@ -616,7 +617,7 @@ impl Simulations {
                 sim.release_maps();
                 return false;
             }
-            sim.release();
+            sim.release(true);
             sim.release_letters();
             if std::mem::take(&mut sim.refused_at_limit) && sim.has_space() {
                 self.changed = true;
@@ -624,12 +625,6 @@ impl Simulations {
             }
             if sim.camera.is_none() { sim.tracking = None; }
             sim.shattered.retain(|_, (_, drawn)| std::mem::take(drawn));
-            for m in sim.members.values_mut() {
-                m.drawn = false;
-            }
-            for soft in &mut sim.softs {
-                soft.drawn = false;
-            }
             let mut active = sim.active();
             if active && let Some(surface) = &mut self.surface {
                 sim.blocked = !surface.admit(sim.config.continuous);
@@ -647,6 +642,25 @@ impl Simulations {
 }
 
 impl Simulation {
+    fn observe_work(&mut self, trust: Trust, elapsed: std::time::Duration) {
+        let millis = match trust {
+            Trust::Untrusted => 4,
+            Trust::User => 8,
+            Trust::App => 12,
+        };
+        if elapsed <= std::time::Duration::from_millis(millis) {
+            self.slow_frames = 0;
+            return;
+        }
+        self.slow_frames = self.slow_frames.saturating_add(1);
+        if self.slow_frames >= 30 {
+            self.blocked = true;
+            self.end_letters();
+            self.confetti.clear();
+            self.release_grab();
+        }
+    }
+
     fn active(&self) -> bool {
         !self.blocked && !self.config.paused && (self.world.awake_body_count() > 0 || self.softs_move()
             || self.tracking.as_ref().is_some_and(|t| t.state.moving() || t.reaim || t.pending > 0.)
@@ -744,6 +758,7 @@ impl Simulation {
         }
         Self {
             blocked: false,
+            slow_frames: 0,
             room: None,
             camera: None,
             tracking: None,
@@ -774,6 +789,7 @@ impl Simulation {
             soft_time: 0.,
             soft_alpha: 1.,
             drives: Default::default(),
+            facing_left: Default::default(),
             arrivals: Vec::new(),
             grab: None,
             scroll: None,
@@ -782,18 +798,30 @@ impl Simulation {
             shown_alpha: 1.,
             started: false,
             heard: Default::default(),
+            notes: Vec::new(),
             was_awake: false,
             last_tick: time,
             config,
         }
     }
 
-    fn release(&mut self) {
-        let left: Vec<_> = self.members.iter().filter(|(_, m)| !m.drawn).map(|(&id, _)| id).collect();
+    fn release(&mut self, finished: bool) {
+        let mut left = Vec::new();
+        for (&id, member) in &mut self.members {
+            if !member.drawn {
+                left.push(id);
+            } else if finished {
+                member.drawn = false;
+            }
+        }
         for id in left {
             self.remove(id);
         }
-        self.softs.retain(|soft| soft.drawn);
+        self.softs.retain_mut(|soft| {
+            let keep = soft.drawn;
+            soft.drawn &= !finished;
+            keep
+        });
     }
 
     fn remove(&mut self, id: InstanceId) {
@@ -804,6 +832,7 @@ impl Simulation {
             if m.body.kind == BodyType::Static && let Some(room) = &mut self.room { room.statics -= 1; }
             self.fragile.remove(&m.id);
             self.drives.remove(&m.id);
+            self.facing_left.remove(&m.id);
             self.controllers.remove(m.id);
             self.untie(|owner, target| owner == m.id || target == Some(m.id));
             self.world.destroy_body(m.id);
@@ -823,7 +852,10 @@ impl Simulation {
             self.refused_at_limit = true;
             return None;
         }
-        if !self.admits_body(body.kind) { return None; }
+        if !self.admits_body(body.kind) {
+            if let Some(room) = &mut self.room { room.refused += 1; }
+            return None;
+        }
         let s = self.config.scale;
         let geometry = body.geometry(size, s, circle, corner);
         let id = self.world.create_body(&body.definition(position, angle, s));
@@ -946,6 +978,52 @@ mod tests {
         worlds
             .place(WORLD, ITEM, item(None), V2::ZERO, 0.)
             .unwrap()
+    }
+
+    #[test]
+    fn watchdog_stays_paused_after_thirty_consecutive_slow_frames() {
+        use std::time::Duration;
+        let mut worlds = Simulations::default();
+        sample(&mut worlds, config(), 0.);
+        assert!(worlds.finish());
+        let sim = worlds.worlds.get_mut(&WORLD).unwrap();
+        for _ in 0..29 {
+            sim.observe_work(Trust::Untrusted, Duration::from_millis(10));
+            assert!(sim.active());
+        }
+        sim.observe_work(Trust::Untrusted, Duration::from_millis(1));
+        assert!(sim.active());
+        for _ in 0..29 {
+            sim.observe_work(Trust::Untrusted, Duration::from_millis(10));
+            assert!(sim.active());
+        }
+        sim.observe_work(Trust::Untrusted, Duration::from_millis(10));
+        assert!(!sim.active());
+        assert!(sim.blocked);
+        sim.world.wake(sim.members[&ITEM].id);
+        assert!(!sim.active());
+        assert!(sim.wind(0.2).is_none());
+    }
+
+    #[test]
+    fn time_waiting_for_a_drawable_is_outside_the_watchdog_interval() {
+        use std::time::{Duration, Instant};
+        let mut worlds = Simulations::default();
+        sample(&mut worlds, config(), 0.);
+        assert!(worlds.finish());
+        let sim = worlds.worlds.get_mut(&WORLD).unwrap();
+        let mut now = Instant::now();
+        for _ in 0..35 {
+            let start = now;
+            now += Duration::from_millis(1);
+            let submitted = now;
+            sim.observe_work(Trust::Untrusted, submitted - start);
+            now += Duration::from_millis(6);
+            assert!(now - submitted > Duration::from_millis(5));
+            assert!(submitted - start < Duration::from_millis(4));
+        }
+        assert!(!sim.blocked);
+        assert!(sim.active());
     }
 
     #[test]

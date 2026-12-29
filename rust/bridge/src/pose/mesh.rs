@@ -1,14 +1,16 @@
-use super::{LoomPoseBounds, LoomPoseBox, LoomPoseJoint, LoomPoseReach, joint};
+use super::{LoomPoseBounds, LoomPoseBox, LoomPoseJoint, LoomPoseReach, LoomPoseSample, joint};
 use crate::morph::LoomModelVertex3D;
 use crate::terrain_particles::rig::LoomRigVector;
 use crate::{DONE, FAILED_ANSWER, LoomBridgeAnswer, REFUSED_ANSWER, find, keep, with};
-use loom_model_poses::{Bounds, FARTHEST_POSITION, Morph, SkinBounds};
+use loom_model_poses::{
+    Bounds, FARTHEST_POSITION, Mode, Morph, MorphAnimation, Sample, SkinBounds,
+};
 use loom_render::scene_pictures::{Submesh, Trust};
 use loom_terrain_particles::skeleton::Skeleton;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 struct Builder {
-    skeleton: Skeleton,
+    skeleton: Arc<Skeleton>,
     global: Vec<super::Mat4>,
     joints: Vec<LoomPoseJoint>,
     model: Mutex<Option<Model>>,
@@ -16,6 +18,8 @@ struct Builder {
 
 struct Model {
     skin: SkinBounds,
+    animation: MorphAnimation,
+    shapes: Vec<(usize, Arc<Morph>)>,
     bounds: Option<Bounds>,
     parts: Vec<LoomPoseBox>,
     count: u32,
@@ -28,6 +32,17 @@ pub struct Order {
     count: i32,
     joint: i32,
     parent_first: i32,
+}
+
+pub(crate) fn with_skeleton<T>(
+    id: u64,
+    work: impl FnOnce(&Skeleton, &[loom_terrain_particles::rig::LocalPose]) -> Option<T>,
+) -> Option<T> {
+    if id == 0 {
+        return work(&Skeleton::new(&[]).ok()?, &[]);
+    }
+    let set = find::<super::Set>(id)?;
+    work(&set.skeleton, set.bones.bind())
 }
 
 pub fn begin(joints: &[LoomPoseJoint]) -> LoomBridgeAnswer {
@@ -47,12 +62,14 @@ pub fn begin(joints: &[LoomPoseJoint]) -> LoomBridgeAnswer {
             skeleton.compose(0..joints.len(), &bind, &mut global);
             let model = Model {
                 skin: SkinBounds::new(&global),
+                animation: MorphAnimation::default(),
+                shapes: Vec::new(),
                 bounds: None,
                 parts: Vec::new(),
                 count: 0,
             };
             Some(Builder {
-                skeleton,
+                skeleton: Arc::new(skeleton),
                 global,
                 joints: joints.to_vec(),
                 model: Mutex::new(Some(model)),
@@ -159,12 +176,12 @@ pub fn prepare(id: u64, morph: u64, a: Attributes<'_>) -> Option<Info> {
             ..Info::failed()
         });
     }
-    let reach = if morph == 0 {
+    let shape = if morph == 0 {
         None
     } else {
-        let morph = find::<Morph>(morph).filter(|m| m.vertex_count() == count)?;
-        morph.reach(a.tracks)
+        Some(find::<Morph>(morph).filter(|m| m.vertex_count() == count)?)
     };
+    let reach = shape.as_ref().and_then(|m| m.reach(a.tracks));
     let bounds = |i, p| {
         reach
             .as_ref()
@@ -220,6 +237,12 @@ pub fn prepare(id: u64, morph: u64, a: Attributes<'_>) -> Option<Info> {
     let model = list.as_mut()?;
     let index = model.count;
     model.count = model.count.checked_add(1)?;
+    model
+        .animation
+        .push(shape.as_deref(), builder.joints.len(), a.joints, a.weights);
+    if let Some(morph) = shape {
+        model.shapes.push((index as usize, morph));
+    }
     model.bounds = Some(model.bounds.map_or(sub.bounds, |b| b.union(sub.bounds)));
     if !joints.is_empty() {
         model.skin.include(&sub, reach.as_ref());
@@ -318,6 +341,120 @@ impl Summary {
             animated: bounds,
         }
     }
+}
+
+pub fn track(id: u64, clip: usize, mesh: usize, times: &[f32], weights: &[f32]) -> Option<()> {
+    let builder = find::<Builder>(id)?;
+    let mut model = builder.model.lock().ok()?;
+    model.as_mut()?.animation.track(clip, mesh, times, weights)
+}
+
+struct Animation {
+    morphs: MorphAnimation,
+    shapes: Vec<(usize, Arc<Morph>)>,
+    skeleton: Arc<Skeleton>,
+}
+
+pub fn animation(id: u64, offsets: &mut [usize]) -> LoomBridgeAnswer {
+    let Some(builder) = find::<Builder>(id) else {
+        return REFUSED_ANSWER;
+    };
+    let Ok(mut model) = builder.model.lock() else {
+        return FAILED_ANSWER;
+    };
+    let Some(model) = model.as_mut() else {
+        return REFUSED_ANSWER;
+    };
+    if model.animation.offsets().len() != offsets.len() {
+        return REFUSED_ANSWER;
+    }
+    if model.animation.rest().is_empty() {
+        return LoomBridgeAnswer::empty(DONE);
+    }
+    offsets.copy_from_slice(model.animation.offsets());
+    keep(
+        |a: &Animation| a.morphs.rest().len(),
+        || {
+            Some(Animation {
+                morphs: std::mem::take(&mut model.animation),
+                shapes: std::mem::take(&mut model.shapes),
+                skeleton: Arc::clone(&builder.skeleton),
+            })
+        },
+    )
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn weights(
+    id: u64,
+    samples: &[LoomPoseSample],
+    snapshot: &[f32],
+    output: &mut [f32],
+    activity: &mut [u8],
+) -> bool {
+    if samples.len() > 7 {
+        return false;
+    }
+    with(id, |a: &Animation| {
+        let layout = &a.morphs;
+        let offsets = layout.offsets();
+        if activity.len() != offsets.len() {
+            return None;
+        }
+        if samples.is_empty() {
+            if output.len() != layout.rest().len() {
+                return None;
+            }
+            output.copy_from_slice(layout.rest());
+            return Some(());
+        }
+        let (base, layers) = samples.split_first()?;
+        if base.mode != 0 {
+            return None;
+        }
+        layout.pose(base.clip as usize, base.time, output)?;
+        SCRATCH.with_borrow_mut(|scratch| {
+            for layer in layers {
+                let joint = super::joint(layer.root)?;
+                let sample = Sample {
+                    clip: super::joint(layer.clip)?,
+                    joint,
+                    time: layer.time,
+                    weight: layer.weight,
+                    mode: match layer.mode {
+                        1 => Mode::From,
+                        2 => Mode::Mix,
+                        3 => Mode::Replace,
+                        4 => Mode::Add,
+                        _ => return None,
+                    },
+                };
+                let skeleton = &a.skeleton;
+                if joint.is_some_and(|root| root >= skeleton.order().len()) {
+                    return None;
+                }
+                let range = joint.map(|root| skeleton.subtree(root));
+                let mask = |j| {
+                    range
+                        .as_ref()
+                        .is_none_or(|r| r.contains(&skeleton.subtree(j).start))
+                };
+                layout.layer(sample, mask, snapshot, output, scratch)?;
+            }
+            Some(())
+        })?;
+        for (i, shape) in &a.shapes {
+            let active = shape.moves(&output[offsets[*i]..offsets[i + 1]]) as u8;
+            activity[i + 1] = active;
+            activity[0] |= active;
+        }
+        Some(())
+    })
+    .flatten()
+    .is_some()
 }
 
 pub fn finish(id: u64, clips: &[u64], durations: &[f32]) -> Option<Summary> {

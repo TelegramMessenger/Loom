@@ -157,9 +157,19 @@ pub struct Program {
     pub(crate) parts: std::sync::OnceLock<crate::session::parts::KnownParts>,
     pub(crate) facts: std::sync::OnceLock<DocumentFacts>,
     pub(crate) row_reads: std::sync::OnceLock<crate::session::patched_reads::RowFieldReads>,
+    pub(crate) identity: std::sync::OnceLock<u64>,
 }
 
+static NEXT_DOCUMENT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl Program {
+    #[inline]
+    pub(crate) fn identity(&self) -> u64 {
+        *self
+            .identity
+            .get_or_init(|| NEXT_DOCUMENT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
     #[inline]
     pub(crate) fn expr_plan(&self, expr: ExprId) -> Option<crate::vm::ExprPlan> {
         let plans = self.expr_plans.get_or_init(|| {
@@ -564,11 +574,11 @@ impl Reader<'_> {
 
     fn program(&mut self, c: &mut Counts) -> Result<Program> {
         let mut p = Program::default();
-        c.expressions = self.uint(200_000)?;
+        c.expressions = self.uint(crate::binary::LIMITS.expressions)?;
         p.expressions.reserve_exact(self.room(c.expressions));
         p.instructions.reserve_exact(self.room(c.expressions * 4).min(self.instructions_left));
         self.expressions(&mut p, c)?;
-        c.actions = self.uint(200_000)?;
+        c.actions = self.uint(crate::binary::LIMITS.expressions)?;
         p.actions.reserve_exact(self.room(c.actions));
         for _ in 0..c.actions {
             let ops = self.ops(&mut p, c, 0)?;
@@ -627,7 +637,7 @@ impl Reader<'_> {
     #[inline(never)]
     fn nodes(&mut self, c: &Counts) -> Result<(NodeTable, NodeId, bool)> {
         let mut at = self.cursor;
-        let node_count = at.uint(200_000)?;
+        let node_count = at.uint(crate::binary::LIMITS.nodes)?;
         let nodes = (node_count as usize).min((at.input.len() - at.position) / 4);
         let mut pool = property_lists::PropertyLists::new(nodes);
         let mut tree = NodeTable {

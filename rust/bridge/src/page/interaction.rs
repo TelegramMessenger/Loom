@@ -73,7 +73,7 @@ fn character_ends(text: &str) -> Vec<usize> {
     }).collect()
 }
 
-fn field_rules(host: Option<&TypingHost>) -> Segmented {
+pub(crate) fn field_rules(host: Option<&TypingHost>) -> Segmented {
     Segmented { clusters: host.map_or(character_ends, |host| host.clusters), words: host.map_or(|_| vec![], |host| host.words) }
 }
 
@@ -978,7 +978,7 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
                 else if kind == Kind::SearchField { return edit_spoken(live, identity, part, None, None) }
                 else { Act::Press }
             }
-            1 if allowed(Allowed::MENU) => Act::Menu(segment.then_some(part as usize)),
+            1 if item.allowed.has(Allowed::MENU) => Act::Menu(segment.then_some(part as usize)),
             direction @ (2 | 3) if allowed(Allowed::ADJUST) => {
                 if kind == Kind::TimePicker { Act::StepField(part.checked_sub(1)?, direction == 2) }
                 else if direction == 2 { Act::Increment } else { Act::Decrement }
@@ -4594,6 +4594,40 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn only_a_removed_row_of_a_list_gets_the_end_of_its_press() {
+        use Input::{Bool, Int, Null};
+        use loom_runtime::{model::{SlotId, Value}, session::Event};
+        for list in [true, false] {
+            let id = open(&format!(r#"state rows = 2
+                {} {{ for row in range(rows) key row {{
+                    Rect().frame(width: 100, height: 50).onPress {{ emit("press", row, pressed) }}
+                }} }}"#, if list { "List(spacing: 0)" } else { "VStack(spacing: 0)" }));
+            let press = [Int(0), Int(100), Int(75), Int(1)];
+            let release = [Int(1), Int(100), Int(75), Null, Bool(false)];
+            let heard = || crate::with_page_snapshot(id, |s| {
+                s.session.effects().iter().filter_map(|effect| match effect {
+                    loom_runtime::host::Effect::Emit { args, .. } => Some(args.clone()),
+                    _ => None,
+                }).collect::<Vec<_>>()
+            }).unwrap();
+            asked(id, &press);
+            assert_eq!(heard(), [[Value::Int(1), Value::Bool(true)]]);
+            {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut page = handle.lock().unwrap();
+                let live = page.as_mut().unwrap();
+                live.page.with_session(|s| s.step(&[Event::Set(SlotId(0), Int(1))])).unwrap();
+                perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+            }
+            asked(id, &release);
+            assert_eq!(heard(), if list { vec![vec![Value::Int(1), Value::Bool(false)]] } else { Vec::new() });
+            asked(id, &release);
+            assert!(heard().is_empty());
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn a_menu_pick_can_only_anchor_its_own_occurrence_during_release() {
         use Input::{Bool, Int, Null, Text};
         let id = open(r#"VStack(spacing: 0) {
@@ -6120,6 +6154,28 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert_eq!(steps.each_ref().map(|(sent, _)| sent.as_str()), ["[123]"; 4], "{field}{around}");
             assert_eq!(steps.map(|(_, cell)| cell), [2, 0, 2, 0]);
             assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn code_fields_and_time_pickers_type_nothing_in_a_busy_view() {
+        let shown = |field: &str, text: &'static str, busy: bool| {
+            let id = open(&format!(
+                r#"state code = "12"
+                state time = 600
+                VStack {{ {field} }}.busy({busy})"#,
+            ));
+            type_field(id, Typed::Focus(Some(0), None));
+            text.split_inclusive(|_| true).for_each(|digit| { type_field(id, Typed::Text(digit)); });
+            let state = crate::with_page_snapshot(id, |s| [0, 1].map(|slot| s.session.values().text(s.session.state()[slot]).unwrap().to_string())).unwrap();
+            assert!(crate::free(id));
+            state
+        };
+        let code = "CodeField(count: 4, code: $code).frame(width: 204, height: 40)";
+        let time = "TimePicker(time: time).frame(width: 120, height: 30).onChange { time = newValue }";
+        for (field, text) in [(code, "5"), (time, "23")] {
+            assert_eq!(shown(field, text, true), ["12", "600"]);
+            assert_ne!(shown(field, text, false), ["12", "600"], "{field}");
         }
     }
 

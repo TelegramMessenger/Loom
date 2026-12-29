@@ -126,3 +126,8 @@ control_calls! {
             }
         }).unwrap_or_default();
 }
+
+mod sampling;
+mod fire;
+mod gradient;
+mod wallpaper;

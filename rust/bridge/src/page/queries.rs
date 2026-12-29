@@ -910,6 +910,18 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             } else { false };
             w.byte(takes.into())?;
         }
+        [Input::Text("keyboardStep"), Input::Bool(fields), Input::Bool(forward), from] => {
+            let current = identity(page, from).and_then(|id| instance(page, id));
+            let (stop, multiple) = if fields {
+                page.editor_stop(current, forward).ok()?
+            } else {
+                (page.tab_stop(current, forward).ok()?, false)
+            };
+            w.byte(multiple.into())?;
+            if let Some(at) = stop {
+                w.u64(page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0)?;
+            }
+        }
         [Input::Text("tabStop"), direction, from] => {
             let current = focus_target(page, from).or_else(|| { *reason = Reason::Stale; None })?;
             let stop = match direction {
@@ -957,6 +969,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("firstEditor")] => {
             if let Some(at) = page.first_editor(None).ok()? {
                 w.u64(page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0)?;
+            }
+        }
+        [Input::Text("entryCommand"), Input::Text(key), flags] => {
+            use loom_runtime::controls::key_entry::{Action, desktop_key};
+            if let Action::Command(action, shift) = desktop_key(key, integer(flags)?) {
+                w.string(action)?;
+                w.byte(shift.into())?;
             }
         }
         [Input::Text("fieldOrder")] => {
@@ -1881,15 +1900,36 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let point = Point { x: number(x)?, y: number(y)? };
             w.put(&page.field_at(u8::try_from(kind).ok()?, point).ok()??.to_le_bytes())?;
         }
-        [Input::Text("wheelTargets"), x, y, dx, dy] => {
+        [Input::Text("wheelTargets"), x, y, dx, dy, ref flags @ ..] => {
             let point = Point { x: number(x)?, y: number(y)? };
-            let (targets, tokens, blocked) = page.wheel_targets(point, number(dx)?, number(dy)?).ok()?;
+            let paging = match flags {
+                [] => None,
+                &[id, Input::Bool(locked), Input::Bool(precise)] => {
+                    let owner = match id {
+                        Input::Null => None,
+                        Input::Int(id) => Some(loom_runtime::identity::InstanceId(id as u64)),
+                        _ => return None,
+                    };
+                    Some(loom_runtime::controls::batch::PagerInput { owner, locked, precise })
+                }
+                _ => return None,
+            };
+            let turn = page.wheel_targets(point, number(dx)?, number(dy)?, paging).ok()?;
             let snapshot = page.snapshot().ok()?;
-            for target in targets {
-                let id = target.and_then(|i| snapshot.session.instances().get(i as usize)).map_or(u64::MAX, |e| e.identity.0);
+            let items = snapshot.session.instances();
+            for target in turn.targets {
+                let id = target.and_then(|i| items.get(i as usize)).map_or(u64::MAX, |e| e.identity.0);
                 w.put(&id.to_le_bytes())?;
             }
-            w.put(&[u8::from(tokens), u8::from(blocked)])?;
+            w.put(&[u8::from(turn.tokens)])?;
+            if let Some(pager) = turn.pager {
+                w.byte(u8::from(pager.consumed) | (u8::from(pager.locked) << 1))?;
+                w.u64(pager.owner.map_or(u64::MAX, |id| id.0))?;
+                for step in pager.steps {
+                    w.u64(items.get(step.instance as usize)?.identity.0)?;
+                    w.floats(&[step.offset])?;
+                }
+            }
         }
         [Input::Text(kind @ ("hitIDs" | "hitRows" | "hitTargets")), x, y, ref rest @ ..] => {
             let transforms = hit_poses(page, rest)?;
@@ -3020,9 +3060,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             };
             w.u64(session.evaluations())?;
             w.u64(session.row_updates())?;
-            w.u64(session.revision())?;
-            if prior == Some(session.revision()) { return Some(w.0); }
-            let immediate = prior.and_then(|revision| revision.checked_add(1)) == Some(session.revision());
+            let unchanged = prior.filter(|&since| session.elements_unchanged_since(since));
+            w.u64(unchanged.unwrap_or_else(|| session.revision()))?;
+            if unchanged.is_some() { return Some(w.0); }
+            let immediate = prior.is_some_and(|since| session.elements_follow(since));
             let previous = session.previous_elements(prior);
             let delta = session.host_changes(prior);
             w.byte(match delta { None => 1, Some((_, true)) => 2, _ => 0 })?;
@@ -3813,6 +3854,30 @@ ZStack {{
             }
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn field_navigation_wraps_and_skips_buttons_and_hidden_pages() {
+        let id = test_page(r#"state p = 0
+state q = ""
+VStack {
+    TextField("First", text: $q).frame(width: 120, height: 24).id("first")
+    Rect().frame(width: 40, height: 20).onTap { }
+    Pager(selection: $p) {
+        TextField("Second", text: $q).frame(width: 120, height: 24).id("second")
+        TextField("Hidden", text: $q).frame(width: 120, height: 24)
+    }
+}"#);
+        let fields = query(id, &[Input::Text("fieldOrder")]).unwrap();
+        assert!(fields.len() >= 16);
+        let first = i64::from_le_bytes(fields[..8].try_into().unwrap());
+        let step = |forward, from| query(id, &[Input::Text("keyboardStep"), Input::Bool(true), Input::Bool(forward), from]).unwrap();
+        let next = step(true, Input::Int(first));
+        assert_eq!(next[0], 1);
+        assert_eq!(next[1..], fields[8..16]);
+        assert_eq!(step(false, Input::Int(first)), next);
+        assert_eq!(step(true, Input::Null)[1..], fields[..8]);
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -5315,6 +5380,30 @@ fn horizontal_swipe_and_pager_swipe_back_answer_from_rust() {
         assert!(hit(-1.).is_none());
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn pager_wheel_keeps_the_horizontal_axis_outside_the_container() {
+    let doc = super::motion_tests::test_document(r#"
+        state p = 0
+        Pager(selection: $p) { Text("first") Text("second") }
+    "#);
+    let id = host::tests::hosted_document(&doc, 1);
+    let wheel = |x, dy, owner, locked| query(id, &[
+        Input::Text("wheelTargets"), Input::Int(x), Input::Int(1), Input::Int(-5), Input::Int(dy),
+        owner, Input::Bool(locked), Input::Bool(true),
+    ]).unwrap();
+    let first = wheel(1, 0, Input::Null, false);
+    assert_eq!(first.len(), 50);
+    assert_eq!(first[25], 3);
+    let owner = i64::from_le_bytes(first[26..34].try_into().unwrap());
+    assert_ne!(owner, -1);
+    assert_eq!(&first[34..42], &owner.to_le_bytes());
+    assert_eq!(f64::from_le_bytes(first[42..50].try_into().unwrap()), 5.);
+    let next = wheel(-20, -20, Input::Int(owner), true);
+    assert_eq!(&next[25..], &first[25..]);
+    assert_eq!(wheel(-20, -20, Input::Null, false).len(), 25);
+    assert!(crate::free(id));
 }
 
 #[test]

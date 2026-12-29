@@ -9,15 +9,12 @@ use crate::{
     protocol::Fields,
     scenario,
 };
-use loom_compiler::{NodeKind, PropKey, syntax::Expr};
+use loom_compiler::{PropKey, syntax::Expr};
+use super::steps;
 use loom_runtime::session::Event;
-use std::collections::BTreeMap;
 
-pub(super) struct Args<'a> {
-    name: &'a str,
-    pos: Vec<Value>,
-    named: BTreeMap<String, Value>,
-}
+pub(super) use super::steps::Args;
+
 impl<'a> Args<'a> {
     pub fn read(step: &'a Step, resolver: &impl Resolver) -> Result<Self, String> {
         let mut args = Self::new(&step.name);
@@ -30,35 +27,6 @@ impl<'a> Args<'a> {
             }
         }
         Ok(args)
-    }
-    fn new(name: &'a str) -> Self {
-        Self {
-            name,
-            pos: vec![],
-            named: BTreeMap::new(),
-        }
-    }
-    pub fn validate(&self, unary: bool) -> Result<(), String> {
-        let keys = self.named.keys().map(String::as_str).collect::<Vec<_>>();
-        super::steps::validate(self.name, self.pos.len(), &keys, unary)
-    }
-    pub fn string(&self, i: usize) -> Result<&str, String> {
-        self.pos
-            .get(i)
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("{} argument {} must be a string", self.name, i + 1))
-    }
-    fn number(&self, i: usize) -> Result<f64, String> {
-        self.pos
-            .get(i)
-            .and_then(Value::as_finite_double)
-            .ok_or_else(|| format!("{} argument {} must be a finite number", self.name, i + 1))
-    }
-    fn arguments(&self) -> Result<Option<&[Value]>, String> {
-        self.named
-            .get("args")
-            .map(|v| v.as_list().ok_or_else(|| "args must be a list".to_owned()))
-            .transpose()
     }
 }
 
@@ -227,8 +195,8 @@ impl Screen<'_> {
         }
         Some(format!("it is not visible ({place}){duplicates}"))
     }
-    fn existing(&self, id: &str, verb: &str) -> Result<usize, String> {
-        self.index(id).ok_or_else(||format!("cannot {verb} #{id}: no element has this id. Rows of a lazy List exist only near the viewport; scroll(…) first"))
+    fn existing(&self, id: &str, command: &str) -> Result<usize, String> {
+        self.index(id).ok_or_else(|| steps::missing(command, id))
     }
     fn target(&self, i: usize, key: PropKey) -> Option<usize> {
         self.ancestors(i)
@@ -297,16 +265,16 @@ impl Screen<'_> {
         Ok(())
     }
     fn perform(&mut self, args: Args<'_>, target: Option<usize>) -> Result<(), String> {
-        args.validate(false)?;
+        let plan = args.plan()?;
         match args.name {
             "set" => {
                 self.set(&args.named)
             }
             "advance" => {
-                self.advance(args.number(0)?)
+                self.advance(plan.number)
             }
             "handle" => {
-                let name = args.string(0)?;
+                let name = plan.id;
                 let values = args.arguments()?.unwrap_or_default();
                 let Some(handler) = self
                     .doc
@@ -328,7 +296,7 @@ impl Screen<'_> {
                 }
             }
             "expectEvent" | "expectCall" => {
-                let name = args.string(0)?;
+                let name = plan.id;
                 let source = if args.name == "expectEvent" {
                     &self.events
                 } else {
@@ -344,36 +312,21 @@ impl Screen<'_> {
                 super::steps::expect_count(args.name, name, args.named.get("count").unwrap_or(&Value::Int(1)), count)
             }
             "tap" | "menu" => {
-                let id = args.string(0)?;
+                let id = plan.id;
                 let menu = args.name == "menu";
-                let verb = if menu { "open the menu of" } else { "tap" };
+                let verb = steps::verb(args.name);
                 let i = match target {
                     Some(i) => i,
-                    None => self.existing(id, verb)?,
+                    None => self.existing(id, args.name)?,
                 };
-                if !menu && self.runtime.instances()[i].kind == NodeKind::Segments as u8 {
-                    return Err(format!(
-                        "cannot tap #{id}: it is a Segments control, and a tap does not say which segment; use select(\"{id}\", index)"
-                    ));
-                }
+                steps::check_kind(args.name, id, self.runtime.instances()[i].kind)?;
                 let reach = self.transformed_reach(i)?;
                 let prepared = reach.is_some();
                 if let Some(reason) = self.hidden_reason(i, id, !menu, reach) {
                     return Err(format!("cannot {verb} #{id}: {reason}"));
                 }
-                let local = if args.named.is_empty() {
-                    None
-                } else if let (Some(x), Some(y)) = (
-                    args.named.get("x").and_then(Value::as_finite_double),
-                    args.named.get("y").and_then(Value::as_finite_double),
-                ) {
-                    Some(loom_runtime::controls::Point { x, y })
-                } else {
-                    return Err(format!(
-                        "{} takes x and y together, as numbers: {}(\"id\", x: 30, y: 10)",
-                        args.name, args.name
-                    ));
-                };
+                plan.check_target()?;
+                let local = plan.point;
                 if prepared {
                     self.prepared_pointer(i, id, local, menu)
                 } else {
@@ -381,10 +334,10 @@ impl Screen<'_> {
                 }
             }
             "type" => {
-                let id = args.string(0)?;
+                let id = plan.id;
                 let i = match target {
                     Some(i) => i,
-                    None => self.existing(id, "type into")?,
+                    None => self.existing(id, args.name)?,
                 };
                 if let Some(reason) = self.test_obstacle(i, id, true)? {
                     return Err(format!("cannot type into #{id}: {reason}"));
@@ -393,19 +346,10 @@ impl Screen<'_> {
                 let secret = self
                     .property(i, PropKey::SecretField)
                     .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()));
-                if kind != NodeKind::TextField as u8
-                    && kind != NodeKind::SearchField as u8
-                    && !(kind == NodeKind::CodeField as u8 && secret)
-                {
-                    return Err(format!(
-                        "cannot type into #{id}: it is not a TextField or SearchField"
-                    ));
-                }
-                if self.flag(i, PropKey::Disabled) {
-                    return Err(format!("cannot type into #{id}: it is disabled"));
-                }
+                steps::typing(id, kind, secret, self.flag(i, PropKey::Disabled))?;
                 let mut text = self.text(i);
-                text.push_str(args.string(1)?);
+                plan.check_target()?;
+                text.push_str(plan.text);
                 if !self.enter(i, PropKey::Text, Value::string(&text))? {
                     return Err(format!(
                         "cannot type into #{id}: it has no text: $binding or onChange, or its secret field is not on screen"
@@ -414,20 +358,17 @@ impl Screen<'_> {
                 Ok(())
             }
             "select" => {
-                let id = args.string(0)?;
+                let id = plan.id;
                 let i = match target {
                     Some(i) => i,
-                    None => self.existing(id, "select in")?,
+                    None => self.existing(id, args.name)?,
                 };
-                if self.runtime.instances()[i].kind != NodeKind::Segments as u8 {
-                    return Err(format!(
-                        "cannot select in #{id}: it is not a Segments control"
-                    ));
-                }
+                steps::check_kind(args.name, id, self.runtime.instances()[i].kind)?;
                 if let Some(reason) = self.test_obstacle(i, id, false)? {
                     return Err(format!("cannot select in #{id}: {reason}"));
                 }
-                let index = args.number(1)?;
+                plan.check_target()?;
+                let index = plan.number;
                 let count = self
                     .property(i, PropKey::Steps)
                     .and_then(|v| v.as_list().map(<[_]>::len))
@@ -439,39 +380,27 @@ impl Screen<'_> {
                 Ok(())
             }
             "swipe" => {
-                let id = args.string(0)?;
-                let option = args.string(1)?;
+                let id = plan.id;
+                let option = plan.text;
                 let i = match target {
                     Some(i) => i,
-                    None => self.existing(id, "swipe")?,
+                    None => self.existing(id, args.name)?,
                 };
-                let Some(row) = self.target(i, PropKey::OnReveal) else {
-                    return Err(format!(
-                        "cannot swipe #{id}: neither it nor a view around it has .reveal(…) {{ … }}"
-                    ));
-                };
+                let row = self.target(i, PropKey::OnReveal).ok_or_else(|| steps::no_reveal(id))?;
                 let reveal = self.property(row, PropKey::Reveal).unwrap_or_default();
                 let options = ["leading", "trailing"]
                     .iter()
                     .flat_map(|k| reveal.field(k).as_list().unwrap_or_default())
                     .filter_map(|v| v.string("id"))
                     .collect::<Vec<_>>();
-                if !options.iter().any(|id| loom_strings::equal(id, option)) {
-                    return Err(format!(
-                        "#{id} has no swipe action \"{option}\"; its actions: {}",
-                        options.join(", ")
-                    ));
-                }
-                if self.flag(row, PropKey::Disabled) {
-                    return Err(format!("cannot swipe #{id}: the row is disabled"));
-                }
+                steps::swipe(id, option, options, self.flag(row, PropKey::Disabled))?;
                 self.activate(row, PropKey::OnReveal, &[Value::string(option)])
             }
             "focus" => {
-                let id = args.string(0)?;
+                let id = plan.id;
                 let i = match target {
                     Some(i) => i,
-                    None => self.existing(id, "focus")?,
+                    None => self.existing(id, args.name)?,
                 };
                 if let Some(reason) = self.test_obstacle(i, id, false)? {
                     return Err(format!("cannot focus #{id}: {reason}"));
@@ -479,29 +408,23 @@ impl Screen<'_> {
                 self.focus(i)
             }
             "key" => {
-                self.key(args.string(0)?)
+                self.key(plan.id)
             }
             "scroll" => {
-                let absolute = args.named.get("to");
-                let target = match args.named.get("id") {
-                    Some(id) => id.as_str().and_then(|id| self.index(id)),
-                    None => (0..self.runtime.instances().len()).find(|&i| {
+                let target = if plan.first {
+                    (0..self.runtime.instances().len()).find(|&i| {
                         self.viewport.scrollable(i)
                             && self.viewport.active(i)
                             && !self.ancestors(i).any(|n| self.flag(n, PropKey::Hidden))
-                    }),
+                    })
+                } else {
+                    self.index(plan.id)
                 };
                 let i = target
                     .filter(|&i| self.viewport.scrollable(i))
                     .ok_or("no matching scroll element")?;
-                let by = match absolute {
-                    Some(v) => {
-                        v.as_finite_double()
-                            .ok_or("scroll to must be a finite number")?
-                            - self.viewport.position(i)
-                    }
-                    None => args.number(0)?,
-                };
+                plan.check_target()?;
+                let by = plan.number - if plan.absolute { self.viewport.position(i) } else { 0. };
                 if self.viewport.scroll(i, by) {
                     self.layout()?;
                     self.advance(0.)?
@@ -509,19 +432,13 @@ impl Screen<'_> {
                 Ok(())
             }
             "move" => {
-                let index = args
-                    .named
-                    .get("to")
-                    .or_else(|| args.pos.get(1))
-                    .and_then(Value::as_finite_double)
-                    .filter(|v| v.fract() == 0. && v.abs() < 1e9);
-                let index = index.ok_or(super::steps::BAD_MOVE)?;
-                let id = args.string(0)?;
+                let index = plan.number as i64;
+                let id = plan.id;
                 let i = match target {
                     Some(i) => i,
-                    None => self.existing(id, "move")?,
+                    None => self.existing(id, args.name)?,
                 };
-                self.move_row(i, id, index as i64)
+                self.move_row(i, id, index)
             }
             _ => unreachable!(),
         }

@@ -253,19 +253,6 @@ open class LoomLayerSlot {
     }
 }
 
-private final class LoomExitMonitor: LoomEventMonitor {
-    private weak var target: NSView?
-    private let area: NSTrackingArea
-
-    init(_ target: NSView, owner: NSView) {
-        self.target = target
-        area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeInKeyWindow], owner: owner, userInfo: nil)
-        target.addTrackingArea(area)
-    }
-
-    func cancel() { target?.removeTrackingArea(area) }
-}
-
 open class LoomPresentationSlot: LoomLayerSlot {
     open var retainWhilePresented: Bool { false }
     open var passive: Bool { false }
@@ -293,7 +280,6 @@ open class LoomPresentationSlot: LoomLayerSlot {
         slotView.surface = self
     }
 
-    package func trackExit(of target: NSView) -> LoomEventMonitor { LoomExitMonitor(target, owner: view) }
     open func resize(from previous: CGSize) {}
     public var route: ((NSView, CGPoint) -> NSView?)?
 }
@@ -552,30 +538,6 @@ public final class LoomDeformableShape {
         path.addLines(between: points)
         path.closeSubpath()
         return path
-    }
-}
-
-extension CALayer {
-    package var isHostDark: Bool { (delegate as? NSView)?.effectiveAppearance.loomIsDark == true }
-
-    package var hostMaterial: LoomNativeMaterial? {
-        if let blur = delegate as? NSVisualEffectView { return .blur(withinWindow: blur.blendingMode == .withinWindow) }
-        if #available(macOS 26.0, *), let glass = delegate as? NSGlassEffectView { return .glass(cornerRadius: glass.cornerRadius) }
-        return nil
-    }
-
-    package var hostGlass: (content: CALayer?, tint: CGColor?)? {
-        guard #available(macOS 26.0, *) else { return nil }
-        if let glass = delegate as? NSGlassEffectView { return (glass.contentView?.layer, glass.tintColor?.cgColor) }
-        return (delegate as? NSGlassEffectContainerView).map { ($0.contentView?.layer, nil) }
-    }
-
-    package var hostWindowBackground: CGColor {
-        var color = NSColor.windowBackgroundColor.cgColor
-        if #available(macOS 11, *), let blur = delegate as? NSVisualEffectView {
-            blur.effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.windowBackgroundColor.cgColor }
-        }
-        return color
     }
 }
 

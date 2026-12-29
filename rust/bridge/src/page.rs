@@ -17,7 +17,11 @@ pub(crate) mod flights;
 mod state;
 mod text_hit;
 #[cfg(test)]
+mod disabled_tests;
+#[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod document_tests;
 #[cfg(test)]
 mod sticky_neighbour;
 pub(crate) mod host;
@@ -2022,6 +2026,12 @@ pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide)
     guard.as_mut()?.page.wheel_blocked(loom_runtime::controls::Point { x, y }, paging, slide.scroll()).ok()
 }
 
+pub(crate) fn multiple_fields(id: u64) -> Option<bool> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    Some(guard.as_mut()?.page.editor_stop(None, true).ok()?.1)
+}
+
 pub(crate) fn bar_at(id: u64, x: f64, y: f64) -> Option<u64> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
@@ -2053,18 +2063,6 @@ pub(crate) fn scroll_instance(id: u64, name: Option<&str>) -> Option<isize> {
     let handle = find::<PageHandle>(id)?;
     let guard = handle.try_lock().ok()?;
     guard.as_ref()?.page.scroll_instance(name).map(|i| i as isize)
-}
-
-pub(crate) fn popover_anchor(id: u64, name: &str, visible: crate::scroll::ControlRect) -> Option<crate::scroll::ControlRect> {
-    let handle = find::<PageHandle>(id)?;
-    let mut guard = handle.try_lock().ok()?;
-    let f = guard.as_mut()?.page.popover_anchor(name).ok()??;
-    Some(crate::menu::clip(crate::scroll::ControlRect {
-        x: f.x,
-        y: f.y,
-        width: f.width,
-        height: f.height,
-    }, visible))
 }
 
 pub(crate) fn menu_frame(id: u64, row: usize) -> Option<crate::scroll::ControlRect> {
@@ -4107,9 +4105,18 @@ VStack(spacing: 0) {
 }
 
 #[cfg(test)]
+mod hit_tests;
+
+#[cfg(test)]
 mod pin_tests;
 
 #[cfg(test)]
 mod first_list_change;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod press_tests;
+#[cfg(test)]
+mod focus_tests;
+#[cfg(test)]
+mod form_tests;

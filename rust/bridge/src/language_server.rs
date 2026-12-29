@@ -21,7 +21,10 @@ pub(crate) fn run(_: u64, launch: &[u8], output: &mut [u8]) -> bool {
 mod scenario;
 
 #[cfg(feature = "language-server")]
-use loom_tools::scenario;
+use loom_tools::{demo, scenario};
+#[cfg(not(feature = "language-server"))]
+#[path = "../../tools/src/demo.rs"]
+mod demo;
 
 #[cfg(not(feature = "language-server"))]
 #[path = "../../tools/src/budget/limits.rs"]
@@ -38,7 +41,7 @@ pub(crate) mod clock;
 #[path = "../../tools/src/runner/deliveries.rs"]
 mod deliveries;
 mod scenarios;
-mod live;
+pub(crate) mod live;
 mod mockups;
 mod manifest;
 #[cfg(not(feature = "language-server"))]
@@ -165,6 +168,9 @@ pub(crate) fn plan_move(id: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
 
 pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
     crate::bytes(|| {
+        if kind == 4 {
+            return live::input(input);
+        }
         if kind == 2 {
             return Some(manifest::read(input).unwrap_or_else(|message| {
                 let mut bytes = vec![1];
@@ -172,11 +178,13 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                 bytes
             }));
         }
-        let result = if kind == 1 {
+        let result = if kind == 3 {
+            fixtures::plan(input)?
+        } else if kind == 1 {
             use loom_compiler::language::Fields;
             let request = loom_compiler::json::read(input, 2_000_032, 12, true)?;
             match request.string("operation")? {
-                "toolSpecs" => tool_catalog::host(request.string("scope")?),
+                "toolSpecs" => tool_catalog::bind(&request),
                 "profile" => scenarios::profile(&request),
                 "live" => live::call(&request),
                 "mockup" => mockups::call(&request),
@@ -191,6 +199,13 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                     .spawn_scoped(scope, move || {
                         use loom_compiler::language::Fields;
                         let request = loom_compiler::json::read(input, 2_000_032, 52, true)?;
+                        if request.string("operation") == Some("demo") {
+                            return Some(demo::request(&request).map(|value| {
+                                let mut result = String::new();
+                                loom_compiler::json::write_value(&value, &mut result);
+                                result
+                            }));
+                        }
                         if request.string("operation") == Some("edits") {
                             return Some(edits::call(&request));
                         }
@@ -476,21 +491,17 @@ mod hosted {
                     ("stderr", Value::string(&out.stderr)),
                 ])))
             }
-            "usage" => {
-                let text = if matches!(request.field("developer"), Value::Bool(true)) {
-                    command::HELP.trim_end_matches('\n')
-                } else {
-                    command::USAGE
-                };
-                let flags = words(request, "flags")?
-                    .iter()
-                    .map(|s| format!("[{s}]"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                Ok(text
-                    .replace("loomc", field(request, "command")?)
-                    .replace("[--host-prelude]", &flags))
-            }
+            "usage" => Ok(loom_tools::arguments::help(
+                field(request, "command")?,
+                &words(request, "flags")?,
+                request.field("developer").is_truthy(),
+            )),
+            "launch" => Ok(loom_tools::arguments::launch(
+                &words(request, "arguments")?,
+                directory()?,
+                field(request, "command")?,
+                &words(request, "flags")?,
+            ).unwrap_or_else(|| "null".to_owned())),
             "scaffold" => {
                 let files = scaffold::create(
                     directory()?,

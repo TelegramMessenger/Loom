@@ -32,6 +32,9 @@ typedef struct {
     size_t bodies, moving, joints, particles;
     int64_t hz, maxSteps;
     int32_t substeps;
+    double fps;
+    size_t worlds, awake, steps, sprites, steering, gliding, left, games, refused;
+    bool running, paused, continuous;
 } LoomPhysicsUsage;
 
 bool loom_page_physics_budget(uint64_t page, bool enabled, LoomPhysicsBudget limits, LoomPhysicsBudgetInput input);
@@ -193,19 +196,6 @@ LoomControllerInput loom_controller_keys(const uint8_t *_Nonnull keys, size_t co
 LoomControllerState loom_controller_step(uint64_t id, uint64_t world, float dt, bool keys, LoomControllerInput input, LoomControllerInput held);
 LoomControllerState loom_controller_velocity(uint64_t id, float x, float y, float scale, bool add);
 LoomControllerRecord loom_controller_record(uint64_t id, float x, float y, float scale);
-
-typedef struct {
-    double x, y, clock;
-    size_t used, limit;
-    float scale;
-} LoomLetterPlacement;
-typedef struct { double x, y, width, height; } LoomLetterBounds;
-typedef struct { double dx, dy, cosine, sine; } LoomLetterPose;
-typedef struct { bool active, snapping, ground, changed; } LoomLetterState;
-
-LoomBridgeAnswer loom_physics_2d_letters(uint64_t world, LoomLetterPlacement place, const uint8_t *_Nonnull spec, size_t length,
-                                        const LoomLetterBounds *_Nonnull rects, int32_t *_Nonnull ids, size_t count);
-LoomLetterState loom_physics_2d_letter_poses(uint64_t world, uint64_t id, float alpha, double clock, LoomLetterPose *_Nonnull poses, size_t count);
 
 LoomBridgeAnswer loom_physics_2d_open(void);
 uint32_t loom_physics_2d_run(uint64_t id, const uint32_t *_Nonnull commands, size_t count, uint32_t *_Nonnull answer, size_t length);

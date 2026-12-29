@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomSIMD
 
@@ -52,6 +53,23 @@ public enum P3QueryShape {
     case sphere(radius: Float)
     case box(halfExtents: V3)
     case capsule(halfHeight: Float, radius: Float)
+}
+
+extension LoomPhysicsCast {
+    init(_ shape: P3QueryShape?, _ pose: P3Transform, _ direction: V3, _ mask: UInt32) {
+        let p = pose.p, q = pose.q.vector
+        self.init()
+        self.mask = mask
+        position = (p.x, p.y, p.z)
+        rotation = (q.x, q.y, q.z, q.w)
+        self.direction = (direction.x, direction.y, direction.z)
+        switch shape {
+        case let .sphere(r): (kind, size) = (0, (r, 0, 0))
+        case let .box(h): (kind, size) = (1, (h.x, h.y, h.z))
+        case let .capsule(h, r): (kind, size) = (2, (h, r, 0))
+        case nil: kind = 3
+        }
+    }
 }
 
 public enum P3JointType: UInt8 {
@@ -132,98 +150,32 @@ public struct P3JointDef {
     }
 }
 
-public struct P3Limits: Equatable {
-    public var maxBodies: Int
-    public var maxJoints: Int
-    public var maxTriangles: Int
-    public var maxHullPoints: Int
-    public var maxExtent: Float
-    public var maxRestitution: Float
-    public var maxEventsPerStep: Int
-    public var stepBudgetMs: Double
-    public var watchdogSteps: Int
+public typealias P3Limits = LoomPhysics3DSettingsLimits
 
-    public init(
-        maxBodies: Int,
-        maxJoints: Int,
-        maxTriangles: Int,
-        maxHullPoints: Int,
-        maxExtent: Float,
-        maxRestitution: Float,
-        maxEventsPerStep: Int,
-        stepBudgetMs: Double,
-        watchdogSteps: Int
-    ) {
-        self.maxBodies = maxBodies
-        self.maxJoints = maxJoints
-        self.maxTriangles = maxTriangles
-        self.maxHullPoints = maxHullPoints
-        self.maxExtent = maxExtent
-        self.maxRestitution = maxRestitution
-        self.maxEventsPerStep = maxEventsPerStep
-        self.stepBudgetMs = stepBudgetMs
-        self.watchdogSteps = watchdogSteps
-    }
+extension LoomPhysics3DSettingsLimits: @retroactive Equatable {
+    public static let untrusted = loom_physics_limits(0)
+    public static let user = loom_physics_limits(1)
+    public static let app = loom_physics_limits(2)
 
-    public static let untrusted = P3Limits(maxBodies: 200, maxJoints: 100, maxTriangles: 2000, maxHullPoints: 32, maxExtent: 100, maxRestitution: 1, maxEventsPerStep: 16, stepBudgetMs: 2, watchdogSteps: 60)
-    public static let user = P3Limits(maxBodies: 1000, maxJoints: 1000, maxTriangles: 20000, maxHullPoints: 64, maxExtent: 1000, maxRestitution: 1.5, maxEventsPerStep: 64, stepBudgetMs: 4, watchdogSteps: 60)
-    public static let app = P3Limits(maxBodies: 16000, maxJoints: 8000, maxTriangles: 200_000, maxHullPoints: 64, maxExtent: 10000, maxRestitution: 1.5, maxEventsPerStep: 256, stepBudgetMs: 8, watchdogSteps: 60)
-
-    var validated: P3Limits {
-        let cap = P3Limits.app
-        var l = self
-        l.maxBodies = min(max(l.maxBodies, 0), cap.maxBodies)
-        l.maxJoints = min(max(l.maxJoints, 0), cap.maxJoints)
-        l.maxTriangles = min(max(l.maxTriangles, 0), cap.maxTriangles)
-        l.maxHullPoints = min(max(l.maxHullPoints, 0), cap.maxHullPoints)
-        l.maxExtent = l.maxExtent > 0 && l.maxExtent <= cap.maxExtent ? l.maxExtent : cap.maxExtent
-        l.maxRestitution = l.maxRestitution >= 0 && l.maxRestitution <= cap.maxRestitution ? l.maxRestitution : 1
-        l.maxEventsPerStep = min(max(l.maxEventsPerStep, 0), cap.maxEventsPerStep)
-        l.stepBudgetMs = l.stepBudgetMs.isFinite && l.stepBudgetMs > 0 ? min(l.stepBudgetMs, 1000) : cap.stepBudgetMs
-        l.watchdogSteps = min(max(l.watchdogSteps, 1), 1 << 20)
-        return l
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { loom_physics_same_limits(lhs, rhs) }
 }
 
-public struct P3WorldDef {
-    public var gravity = V3(0, -9.81, 0)
-    public var contactHertz: Float = 30
-    public var contactDampingRatio: Float = 10
-    public var jointHertz: Float = 60
-    public var jointDampingRatio: Float = 5
-    public var contactPushMaxVelocity: Float = 3
-    public var restitutionThreshold: Float = 1
-    public var maxLinearSpeed: Float = 400
-    public var sleepThreshold: Float = 0.05
-    public var timeToSleep: Float = 0.5
-    public var enableSleep = true
-    public var enableContinuous = true
-    public var workers = 4
-    public var parallelSolveBundles = 512
-    public var limits = P3Limits.app
-    public init(gravity: V3 = V3(0, -9.81, 0)) { self.gravity = gravity }
+public typealias P3WorldDef = LoomPhysics3DSettings
 
-    var validated: P3WorldDef {
-        let base = P3WorldDef()
-        var d = self
-        func number(_ value: Float, _ fallback: Float, _ range: ClosedRange<Float>) -> Float {
-            p3Valid(value) ? min(max(value, range.lowerBound), range.upperBound) : fallback
-        }
-        if !p3Valid(d.gravity) { d.gravity = base.gravity }
-        d.contactHertz = number(d.contactHertz, base.contactHertz, 0...1000)
-        d.contactDampingRatio = number(d.contactDampingRatio, base.contactDampingRatio, 0...1000)
-        d.jointHertz = number(d.jointHertz, base.jointHertz, 0...1000)
-        d.jointDampingRatio = number(d.jointDampingRatio, base.jointDampingRatio, 0...1000)
-        d.contactPushMaxVelocity = number(d.contactPushMaxVelocity, base.contactPushMaxVelocity, 0...1e6)
-        d.restitutionThreshold = number(d.restitutionThreshold, base.restitutionThreshold, 0...1e6)
-        d.maxLinearSpeed = number(d.maxLinearSpeed, base.maxLinearSpeed, 0...1e6)
-        d.sleepThreshold = number(d.sleepThreshold, base.sleepThreshold, 0...1e6)
-        d.timeToSleep = number(d.timeToSleep, base.timeToSleep, 0...1e6)
-        d.workers = min(max(d.workers, 1), p3MaxWorkers)
-        d.parallelSolveBundles = max(d.parallelSolveBundles, 1)
-        d.limits = d.limits.validated
-        return d
+extension LoomPhysics3DSettings {
+    public init() { self = loom_physics_defaults() }
+
+    public init(gravity: V3) {
+        self = loom_physics_defaults()
+        self.gravity = gravity
     }
+
+    public var gravity: V3 {
+        get { V3(acceleration.0, acceleration.1, acceleration.2) }
+        set { acceleration = (newValue.x, newValue.y, newValue.z) }
+    }
+
+    var validated: Self { loom_physics_validated(self) }
 }
 
 public struct P3Watchdog {
@@ -234,14 +186,8 @@ public struct P3Watchdog {
 
     public init() {}
 
-    mutating func record(_ ms: Double, budget: Double, steps: Int) {
-        let measured = clock?() ?? ms
-        if measured > budget {
-            overBudget += 1
-        } else {
-            overBudget = 0
-        }
-        if overBudget >= steps { paused = true }
+    mutating func update(_ result: LoomPhysicsFrameResult) {
+        (overBudget, paused) = (result.over, result.paused)
     }
 
     public mutating func resume() {
@@ -288,16 +234,7 @@ public struct P3RayHit: Equatable {
 
 public typealias P3ShapeCastHit = P3RayHit
 
-public struct P3Profile {
-    public var pairs: Double = 0
-    public var collide: Double = 0
-    public var solve: Double = 0
-    public var finalize: Double = 0
-    public var continuous: Double = 0
-    public var sleep: Double = 0
-    public var total: Double = 0
-    public init() {}
-}
+public typealias P3Profile = LoomPhysicsProfile
 
 package final class P3HeightSamples {
     package static let patchSide = 32
@@ -306,7 +243,7 @@ package final class P3HeightSamples {
     package let rows: Int
     let step: Float
     var generation: UInt64 = 0
-    var edits: [(index: Int, height: Float)] = []
+    var edits: [LoomPhysics3DHeightEdit] = []
 
     package init(_ heights: [Float], columns: Int, rows: Int, step: Float = 0) {
         guard columns >= 2, rows >= 2,
@@ -330,29 +267,17 @@ package final class P3HeightSamples {
             edits.removeAll(keepingCapacity: true)
             generation &+= 1
         } else {
-            edits.append((index, height))
+            edits.append(.init(index: index, height: height))
         }
     }
 
     package func patchHeightRanges() -> [SIMD2<Float>] {
         guard columns >= 2, rows >= 2 else { return [] }
-        var w = P3WireWriter(capacity: 17 + heights.count * 4)
-        w.u8(P3WireOp.statelessHeightSamplesPatchRanges)
-        w.u32(UInt32(columns))
-        w.u32(UInt32(rows))
-        w.f32(step)
-        w.u32(UInt32(heights.count))
-        for h in heights { w.f32(h) }
-        let (out, len) = P3FFI.statelessExec(w.bytes)
-        guard len >= 4 else { return [] }
-        var r = P3WireReader(out, end: len)
-        let n = Int(r.u32())
-        var ranges: [SIMD2<Float>] = []
-        ranges.reserveCapacity(n)
-        for _ in 0..<n {
-            ranges.append(SIMD2(r.f32(), r.f32()))
-        }
-        return ranges
+        let across = (columns - 2) / Self.patchSide + 1
+        let down = (rows - 2) / Self.patchSide + 1
+        var values = [Float](repeating: 0, count: across * down * 2)
+        guard loom_physics_height_ranges(columns, rows, step, heights, heights.count, &values, values.count) else { return [] }
+        return stride(from: 0, to: values.count, by: 2).map { SIMD2(values[$0], values[$0 + 1]) }
     }
 }
 
@@ -369,30 +294,30 @@ public enum P3Scenes {
 
     @discardableResult
     public static func ground(_ w: P3World, halfSize: Float = 50) -> Int32 {
-        w.sceneGround(halfSize)
+        w.fixture(P3WireOp.sceneGround, size: halfSize).first ?? -1
     }
 
     public static func tower(_ w: P3World, height: Int, half: Float = 0.5, x: Float = 0) -> [Int32] {
         guard height >= 0 else { return [] }
-        return w.sceneTower(height: height, half: half, x: x)
+        return w.fixture(P3WireOp.sceneTower, count: height, size: half, extra: x)
     }
 
     public static func pyramid(_ w: P3World, rows: Int, half: Float = 0.5) -> [Int32] {
         guard rows >= 0 else { return [] }
-        return w.scenePyramid(rows: rows, half: half)
+        return w.fixture(P3WireOp.scenePyramid, count: rows, size: half)
     }
 
     public static func squarePyramid(_ w: P3World, levels: Int, half: Float = 0.5) -> [Int32] {
         guard levels >= 0 else { return [] }
-        return w.sceneSquarePyramid(levels: levels, half: half)
+        return w.fixture(P3WireOp.sceneSquarePyramid, count: levels, size: half)
     }
 
     public static func heightfieldGround(_ w: P3World, cells: Int = 32, size: Float = 40) -> Int32 {
-        w.sceneHeightfieldGround(cells: max(0, cells), size: size)
+        w.fixture(P3WireOp.sceneHeightfieldGround, count: max(0, cells), size: size).first ?? -1
     }
 
     public static func walls(_ w: P3World, half: Float, height: Float) {
-        w.sceneWalls(half: half, height: height)
+        _ = w.fixture(P3WireOp.sceneWalls, size: half, extra: height)
     }
 
     public static func hullPoints(_ rng: inout Random, radius: Float) -> [V3] {
@@ -407,6 +332,6 @@ public enum P3Scenes {
 
     public static func mixed(_ w: P3World, count: Int, seed: UInt64 = 7, area: Float = 12) -> [Int32] {
         guard count > 0 else { return [] }
-        return w.sceneMixed(count: count, seed: seed, area: area)
+        return w.fixture(P3WireOp.sceneMixed, count: count, size: area, seed: seed)
     }
 }
