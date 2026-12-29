@@ -4202,6 +4202,9 @@ mod hit_tests;
 mod pin_tests;
 
 #[cfg(test)]
+mod scene_keys_tests;
+
+#[cfg(test)]
 mod first_list_change;
 #[cfg(test)]
 mod pointer_tests;
