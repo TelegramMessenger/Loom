@@ -67,6 +67,7 @@ public final class HostWebPage: LinuxWebPage {
     private var items: (back: [HostWebHistoryItem], forward: [HostWebHistoryItem]) = ([], [])
     private var answers: [Int: (Result<Any?, PlatformWebScriptError>) -> Void] = [:]
     private var lastCall = 0
+    private var resourceToken: UInt64 = 0
     private let scrolls: Bool
     private var place: (width: Int, height: Int, scale: Double, isDark: Bool)?
     private var scale = 1.0
@@ -303,13 +304,14 @@ public final class HostWebPage: LinuxWebPage {
     public func load(_ url: URL, prefersCache: Bool) { load(PlatformWebRequest(url, prefersCache: prefersCache)) }
 
     public func load(_ request: PlatformWebRequest) {
+        resourceToken &+= 1
         dismissOptions()
         if !send("load", ["url": request.url.absoluteString, "cached": request.prefersCache, "referrer": request.referrer ?? ""]) { HostMainQueue.async { [weak self] in self?.client?.receive(.crashed) } }
     }
 
-    public func reload() { dismissOptions(); send("reload") }
-    public func stop() { send("stop") }
-    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { dismissOptions(); send("go", ["item": item.number]) } }
+    public func reload() { resourceToken &+= 1; dismissOptions(); send("reload") }
+    public func stop() { resourceToken &+= 1; send("stop") }
+    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { resourceToken &+= 1; dismissOptions(); send("go", ["item": item.number]) } }
     public func run(_ script: String, completion: @escaping (Any?) -> Void) { ask("run", ["script": script]) { completion((try? $0.get()) ?? nil) } }
 
     public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
@@ -358,6 +360,15 @@ public final class HostWebPage: LinuxWebPage {
         return { [weak self] in self?.send("answer", ["question": question, "value": value($0)]) }
     }
 
+    private func resourceReply<Answer>(_ values: [String: Any], _ value: @escaping (Answer) -> Any) -> (Answer) -> Void {
+        let question = values["question"] as? Int ?? 0
+        let token = resourceToken
+        return { [weak self] in
+            guard let self, self.resourceToken == token else { return }
+            self.send("answer", ["question": question, "value": value($0)])
+        }
+    }
+
     private func event(_ name: String, _ values: [String: Any]) -> LinuxWebEvent? {
         let text = values["text"] as? String ?? "", address = values["url"] as? String ?? ""
         if let step = Self.steps[name] { return .load(step) }
@@ -380,7 +391,7 @@ public final class HostWebPage: LinuxWebPage {
         case "files": return .chooseFiles(multiple: values["multiple"] as? Bool ?? false, reply(values) { $0?.map(\.absoluteString) ?? [] })
         case "capture": return .capture((values["kind"] as? Int).flatMap(PlatformWebCapture.init) ?? .cameraAndMicrophone, reply(values) { $0 })
         case "resource":
-            return .resource(address, reply(values) { response in
+            return .resource(address, resourceReply(values) { response in
                 response.map { ["status": $0.status, "headers": $0.headers, "body": $0.body.base64EncodedString()] as [String: Any] } ?? [:]
             })
         default: return nil

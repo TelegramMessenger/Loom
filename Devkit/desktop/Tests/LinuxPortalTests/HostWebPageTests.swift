@@ -50,6 +50,14 @@ final class HostWebPageTests: XCTestCase {
         }
     }
 
+    private final class ResourceClient: LinuxWebPageClient {
+        var resource: ((PlatformWebResource?) -> Void)?
+
+        func receive(_ event: LinuxWebEvent) {
+            if case let .resource(_, reply) = event { resource = reply }
+        }
+    }
+
     func testEndReleasesFocusAndHoldBeforeCleanupAndCrashedEvent() {
         let pane = Pane()
         let client = Client()
@@ -98,6 +106,28 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertEqual(releasedFocus, [page.id])
         XCTAssertEqual(releasedHold, [page.id])
         XCTAssertEqual(client.crashCount, 1)
+    }
+
+    func testAResourceReplyAfterNavigationIsIgnored() throws {
+        try startCommandLogger()
+        let client = ResourceClient()
+        let page = HostWebPage([:], pane: nil, client: client)
+        let id = page.id
+        defer { page.close() }
+
+        page.receive("resource", ["question": 7, "url": "app://old"])
+        let owned = try XCTUnwrap(client.resource)
+        owned(nil)
+
+        page.receive("resource", ["question": 8, "url": "app://stale"])
+        let stale = try XCTUnwrap(client.resource)
+        page.load(URL(string: "https://example.com")!, prefersCache: false)
+        stale(nil)
+        page.close()
+
+        let received = try waitForCommands(pageID: id, count: 4)
+        let answers = received.filter { $0["do"] as? String == "answer" }
+        XCTAssertEqual(answers.compactMap { $0["question"] as? Int }, [7])
     }
 
     func testEndAfterCloseDoesNotReleaseZeroID() {
