@@ -6,6 +6,8 @@ pub enum Block {
     U16(Vec<u16>),
     U8(Vec<u8>),
     Lent {
+        start: u64,
+        end: u64,
         size: usize,
         count: usize,
         rules: Vec<Rule>,
@@ -55,13 +57,15 @@ impl Handed {
         };
         *cursor += 1;
         let count = (place.end - place.start) / size;
+        let edges = [place.start, place.end].map(|edge| *base + edge as u64);
         self.table.count(count);
-        for edge in [place.start, place.end] {
-            let edge = *base + edge as u64;
+        for edge in edges {
             self.table.word(edge as u32);
             self.table.word((edge >> 32) as u32)
         }
         self.blocks.push(Block::Lent {
+            start: edges[0],
+            end: edges[1],
             size,
             count,
             rules: std::mem::take(&mut place.rules),
