@@ -302,14 +302,22 @@ public final class HostWebPage: LinuxWebPage {
 
     public func load(_ url: URL, prefersCache: Bool) { load(PlatformWebRequest(url, prefersCache: prefersCache)) }
 
+    private func resetNavigationState() {
+        guard field != nil || !composed.isEmpty else { return }
+        field = nil
+        composed = ""
+        loom_host_redraw()
+    }
+
     public func load(_ request: PlatformWebRequest) {
+        resetNavigationState()
         dismissOptions()
         if !send("load", ["url": request.url.absoluteString, "cached": request.prefersCache, "referrer": request.referrer ?? ""]) { HostMainQueue.async { [weak self] in self?.client?.receive(.crashed) } }
     }
 
-    public func reload() { dismissOptions(); send("reload") }
+    public func reload() { resetNavigationState(); dismissOptions(); send("reload") }
     public func stop() { send("stop") }
-    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { dismissOptions(); send("go", ["item": item.number]) } }
+    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { resetNavigationState(); dismissOptions(); send("go", ["item": item.number]) } }
     public func run(_ script: String, completion: @escaping (Any?) -> Void) { ask("run", ["script": script]) { completion((try? $0.get()) ?? nil) } }
 
     public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
