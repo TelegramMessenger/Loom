@@ -463,6 +463,31 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertNil(weakPage)
     }
 
+    func testEndReleasesPendingAnswersOnlyOnce() throws {
+        try startCommandLogger()
+        let client = Client()
+        var releasedFocus: [UInt32] = []
+        var releasedHold: [UInt32] = []
+        var failures = 0
+        let page = HostWebPage(
+            [:],
+            pane: nil,
+            client: client,
+            releaseFocus: { releasedFocus.append($0) },
+            releaseHold: { releasedHold.append($0) }
+        )
+        defer { page.close() }
+
+        page.call("pending", arguments: [:], isolated: false) { _ in failures += 1 }
+        page.end()
+        page.end()
+
+        XCTAssertEqual(failures, 1)
+        XCTAssertEqual(client.crashCount, 1)
+        XCTAssertEqual(releasedFocus, [page.id])
+        XCTAssertEqual(releasedHold, [page.id])
+    }
+
     func testReentrantCloseDuringWithdrawDoesNotOfferNewMenu() {
         let pane = Pane()
         var releasedHold: [UInt32] = []
