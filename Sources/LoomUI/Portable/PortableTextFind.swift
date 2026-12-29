@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -85,14 +86,15 @@ extension LoomView {
             let (omitted, clip) = FindTextFacts(isLaidOut: placed != nil || !isPlain, isPlain: isPlain).omission { shown.clip(of: element, viewport: false) }
             if let omitted { omissions.insert(omitted) }
             guard let placed, let clip else { return nil }
-            let string = NSString(string: placed.string), source = LoomFindGlyphSource(string, without: []), room = budget
+            let string = NSString(string: placed.string), text = Array(placed.string.utf16), room = budget
             budget = placed.glyphs.count <= room ? room - placed.glyphs.count : -1
-            var group = LoomFindGlyphGroup()
-            for glyph in placed.glyphs.prefix(room) {
-                let ink = LoomFindGlyphSource.Ink(position: .zero, advance: glyph.rect.width, ascent: glyph.rect.height, descent: 0)
-                if let glyph = source.glyph(from: glyph.range.location, to: NSMaxRange(glyph.range), ink: ink, origin: CGPoint(x: glyph.rect.minX, y: glyph.rect.maxY), line: glyph.line)?.moved(by: .zero, visibleIn: clip) {
-                    group.append(glyph)
-                }
+            let shown = placed.glyphs.prefix(room)
+            let runs = shown.map { LoomFindRun(count: 1, upper: NSMaxRange($0.range), line: $0.line, x: Double($0.rect.minX), y: Double($0.rect.maxY), ascent: Double($0.rect.height), descent: 0) }
+            let inks = shown.map { LoomFindInk(start: $0.range.location, x: 0, y: 0, advance: Double($0.rect.width)) }
+            var found = Array(repeating: LoomFindGlyph(), count: inks.count), group = LoomFindGlyphGroup()
+            let count = loom_find_ink(text, text.count, [], 0, runs, runs.count, inks, inks.count, &found, inks.count)
+            for glyph in found.prefix(count) {
+                if let glyph = glyph.moved(by: .zero, visibleIn: clip) { group.append(glyph) }
             }
             return (string, group, { LoomRenderedTextEntry(element: element, text: string, sourceRange: $0, glyphs: $1) })
         }
