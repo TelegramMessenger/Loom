@@ -70,11 +70,19 @@ final class MetalGlassTests: XCTestCase {
         let page = try XCTUnwrap(view.rustPage)
         var now = Date().timeIntervalSince1970
         page.clock = { now }
+        func hasSizedLens() throws -> Bool {
+            page.flushPendingSync()
+            var state = try XCTUnwrap(page.observe([.string("glassSegments"), .string("tabs")]))
+            _ = try XCTUnwrap(state.count())
+            return try XCTUnwrap(state.byte()) != 0
+        }
         for tab in [1, 2] {
             view.runtime.set("size", .string("xl"))
             set(view, "tab", .int(tab))
             XCTAssertEqual(view.segmentFrames(id: "tabs").count, 3)
+            XCTAssertTrue(try hasSizedLens())
             set(view, "size", .string(""))
+            XCTAssertFalse(try hasSizedLens())
             page.flushPendingSync()
             now += 1
             page.sync(.motion)
@@ -536,16 +544,13 @@ extension MetalGlassTests {
             LoomMetalGlassPipelines.forceFetchFree = fetchFree
             var now = 100.0
             LoomMetalGlass.clock = { now }
-            let view = try loomView(Self.segments, width: 420, height: 160, encoded: true)
-            let window = makeWindow(view)
-            defer { window.close() }
-            view.updateNow()
-            let element = try XCTUnwrap(view.element(id: "seg"))
-            let target = try XCTUnwrap(view.rustPage?.segmentCenter(element, index: 1))
-            view.mouseDown(with: event(view, .leftMouseDown, target.point))
+            let (native, root, _) = try mountedMetalSegments()
+            defer { native.unmount() }
+            let target = native.layout.pillFrames[1]
+            native.press(at: CGPoint(x: target.midX, y: target.midY))
+            XCTAssertTrue(native.model.pressing)
             now = 100.15
-            let image = try XCTUnwrap(LoomView.withSoftwareSnapshot { view.snapshotImage(scale: 2) })
-            return try XCTUnwrap(image.dataProvider?.data as Data?)
+            return try drawSegments(native, in: root)
         }
         let a = try shot(fetchFree: false), b = try shot(fetchFree: true)
         XCTAssertEqual(a.count, b.count)
@@ -577,29 +582,40 @@ extension MetalGlassTests {
         XCTAssertEqual(move(nil), 1)
     }
 
+    private func mountedMetalSegments() throws -> (LoomGlassSegmentedControl, CALayer, LoomLayer) {
+        let native = LoomGlassSegmentedControl(labels: ["One", "Two", "Three"], size: .extraLarge, selected: 0)
+        guard #available(macOS 10.14, *) else { throw XCTSkip("Missing Metal support") }
+        let root = CALayer(), host = LoomLayer()
+        root.frame = CGRect(x: 0, y: 0, width: 420, height: 160)
+        root.backgroundColor = CGColor(gray: 1, alpha: 1)
+        host.frame = CGRect(x: 100, y: 40, width: 151.5, height: 36)
+        root.addSublayer(host)
+        native.mount(on: host)
+        XCTAssertEqual(native.layout.controlSize.height, host.bounds.height)
+        XCTAssertEqual(native.layout.controlSize.width, host.bounds.width, accuracy: 0.5)
+        native.input.origin = native.input.origin(in: host.bounds)
+        XCTAssertEqual(native.input.pillFrames(), native.layout.pillFrames)
+        return (native, root, host)
+    }
+
+    private func drawSegments(_ native: LoomGlassSegmentedControl, in root: CALayer) throws -> Data {
+        guard #available(macOS 10.14, *) else { throw XCTSkip("Missing Metal support") }
+        XCTAssertTrue(native.draw(root: root, scale: 2, background: CGColor(gray: 1, alpha: 1), space: .sRGB, skipped: [], still: true))
+        XCTAssertNotNil(native.output.contents)
+        let row = Int(root.bounds.width) * 8
+        return try picture(of: root, root.bounds, bytesPerRow: row)
+    }
+
     func testNativeSegmentsDrawTheToolbarControlAndSelectOnRelease() throws {
         try requireGPU()
         let view = try loomView(Self.segments, width: 420, height: 160, encoded: true)
         let window = makeWindow(view)
         view.updateNow()
         defer { window.close() }
-        let native = LoomGlassSegmentedControl(labels: ["One", "Two", "Three"], size: .extraLarge, selected: 0)
-        guard #available(macOS 10.14, *) else { return XCTFail("Missing Metal support") }
-        let root = CALayer(), host = LoomLayer()
-        root.frame = view.bounds
-        root.backgroundColor = CGColor(gray: 1, alpha: 1)
-        host.frame = CGRect(x: 100, y: 40, width: 151.5, height: 36)
-        root.addSublayer(host)
-        native.mount(on: host)
+        let (native, root, host) = try mountedMetalSegments()
         defer { native.unmount() }
-        XCTAssertEqual(native.layout.controlSize.height, host.bounds.height)
-        XCTAssertEqual(native.layout.controlSize.width, host.bounds.width, accuracy: 0.5)
-        native.input.origin = native.input.origin(in: host.bounds)
-        XCTAssertEqual(native.input.pillFrames(), native.layout.pillFrames)
-        XCTAssertTrue(native.draw(root: root, scale: 2, background: CGColor(gray: 1, alpha: 1), space: .sRGB, skipped: [], still: true))
-        XCTAssertNotNil(native.output.contents)
         let row = Int(root.bounds.width) * 8
-        let pixels = try picture(of: root, root.bounds, bytesPerRow: row)
+        let pixels = try drawSegments(native, in: root)
         let pill = native.layout.pillFrames[0]
         let x = Int((host.frame.minX + pill.midX) * 2), y = Int(host.frame.midY * 2)
         XCTAssertLessThan(Int(pixels[y * row + x * 4]), 250)

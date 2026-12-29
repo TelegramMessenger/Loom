@@ -222,12 +222,14 @@ final class SegmentsIconTests: XCTestCase {
         VStack(alignment: .leading) { Segments(titles: [["id": "g", "title": "Gifts", "icons": icons]], selected: 0).id("s") }
         """, images: images)
         XCTAssertEqual(try parts(v, count: 1).names, ["icon:1", "icon:2"])
+        let keptLayer = try XCTUnwrap(parts(v, count: 1).icons.last).layer
         let kept = try XCTUnwrap(images.loads.first { $0.name == "icon:2" })
         v.runtime.set("icons", .list([.string("icon:2"), .string("icon:3")]))
         update(v)
         let after = try parts(v, count: 1)
         XCTAssertEqual(after.names, ["icon:2", "icon:3"])
         let image = IconSource.image()
+        XCTAssertTrue(after.icons.first?.layer === keptLayer)
         kept.update(image, false)
         XCTAssertTrue(try XCTUnwrap(after.icons.first).layer.contents as AnyObject? === image)
         XCTAssertEqual(images.loads.map(\.name), ["icon:1", "icon:2", "icon:3"])
