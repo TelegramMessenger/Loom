@@ -119,10 +119,9 @@ final class TabGroupSegmentsTests: XCTestCase {
     }
 
     private func checkSlide(_ view: LoomView, segment index: Int, echo: () -> Void = {}) throws -> CGRect {
-        let page = try XCTUnwrap(view.rustPage), now = Date().timeIntervalSince1970
+        let page = try XCTUnwrap(view.rustPage), element = try XCTUnwrap(view.element(id: "s")), now = Date().timeIntervalSince1970
         page.clock = { now }
         page.reducesMotion = false
-        let element = try XCTUnwrap(view.element(id: "s"))
         click(view, try XCTUnwrap(page.segmentCenter(element, index: index)).point)
         let start = try segmentSelection(view, "s"), target = try XCTUnwrap(view.segmentFrames(id: "s").dropFirst(index).first)
         XCTAssertEqual(start.index, index)
@@ -131,6 +130,7 @@ final class TabGroupSegmentsTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(try segmentSelection(view, "s").frame, start.frame)
         page.clock = { now + 0.05 }
+        page.backingChanged()
         page.sync(.motion)
         let slide = try segmentSelection(view, "s"), frame = try XCTUnwrap(slide.frame)
         XCTAssertEqual(slide.index, index)
