@@ -8,9 +8,11 @@ pub enum Error {
 }
 
 mod animation;
+mod handed;
 mod morph;
 mod surface;
 pub use animation::{Clip, Event, Joint, Track, clip_key};
+pub use handed::{Block, Table};
 pub use morph::{MorphClip, MorphTrack, Target};
 pub use surface::Surface;
 

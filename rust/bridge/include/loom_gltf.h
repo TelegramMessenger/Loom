@@ -5,7 +5,7 @@
 LoomBridgeAnswer loom_gltf_read(const uint8_t *_Nullable model, size_t length, const uint64_t *_Nullable numbers, size_t count,
                                 const uint8_t *_Nullable files, size_t files_length);
 uint8_t loom_model_check(const uint8_t *_Nullable payload, size_t length, const uint64_t *_Nullable numbers, size_t count);
-LoomBridgeAnswer loom_gltf_picture(uint64_t id, size_t index);
+LoomBridgeAnswer loom_model_read(const uint8_t *_Nullable payload, size_t length, const uint64_t *_Nullable numbers, size_t count);
 bool loom_gltf_floats(uint64_t id, size_t index, float *_Nonnull output, size_t length);
 bool loom_gltf_indices(uint64_t id, size_t index, uint32_t *_Nonnull output, size_t length);
 bool loom_gltf_joints(uint64_t id, size_t index, uint16_t *_Nonnull output, size_t length);

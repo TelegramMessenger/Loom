@@ -8594,6 +8594,20 @@ extern "C" fn loom_model_check(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_model_read(
+    payload: *const u8,
+    length: usize,
+    numbers: *const u64,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(payload, length, |payload| {
+            lend(numbers, count, |numbers| gltf::model(payload, numbers))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_gltf_floats(id: u64, index: usize, output: *mut f32, length: usize) -> bool {
     guard(false, || {
         lend_mut(output, length, |output| gltf::floats(id, index, output))
@@ -8626,11 +8640,6 @@ extern "C" fn loom_gltf_range(id: u64, offset: usize, output: *mut u8, length: u
     guard(false, || {
         lend_mut(output, length, |output| gltf::range(id, offset, output))
     })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_gltf_picture(id: u64, index: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || gltf::picture(id, index))
 }
 
 use crate::scroll::{

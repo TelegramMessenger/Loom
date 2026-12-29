@@ -128,6 +128,44 @@ fn optional_names_respect_the_boundaries() {
     assert_eq!(model.encoded(), bytes);
 }
 
+fn painted(material_name: &str) -> Vec<u8> {
+    let one = 1.0f32.to_bits();
+    let mut bytes = Vec::new();
+    words(&mut bytes, &[0x334d4754, 2, 1, 0, 1, 0, 0, 0]);
+    words(&mut bytes, &[one, one, one, one, 0, one, u32::MAX, 0, 2]);
+    name(&mut bytes, material_name);
+    words(&mut bytes, &[3, 1, 0, 0]);
+    words(&mut bytes, &[0, 0, 0, one, 0, 0, 0, one, 0, 0, 1, 2]);
+    bytes
+}
+
+#[test]
+fn a_material_name_respects_the_boundaries() {
+    let limit = Limits::PLUGIN.name_bytes;
+    let longest = "a".repeat(limit);
+    let over = "a".repeat(limit - 1) + "é";
+    assert_eq!(
+        decode(&painted(&over), Limits::PLUGIN).unwrap_err(),
+        Error::LimitExceeded
+    );
+    for bad in ["a\0b", ""] {
+        assert_eq!(
+            decode(&painted(bad), Limits::PLUGIN).unwrap_err(),
+            Error::Malformed
+        );
+    }
+    for good in [longest.as_str(), "\u{feff}skin"] {
+        let bytes = painted(good);
+        let model = decode(&bytes, Limits::PLUGIN).unwrap();
+        assert_eq!(model.materials()[0].name, good);
+        assert_eq!(
+            model.handed().0[16..][..good.len()],
+            good.bytes().map(u32::from).collect::<Vec<_>>()
+        );
+        assert_eq!(model.encoded(), bytes);
+    }
+}
+
 #[test]
 fn plugin_limits_take_sixty_four_clips() {
     assert_eq!(Limits::PLUGIN.clips, 64);
