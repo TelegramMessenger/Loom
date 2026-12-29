@@ -8770,6 +8770,7 @@ mod text_checking {
 
 mod search_field {
     use super::{ControlRect, guard, lend_optional};
+    use loom_render::search_icon::{PAINT, SearchIcon};
     use loom_runtime::controls::{
         Point,
         search::{self, Binding, CaretMove, Layout, Replacement, Search},
@@ -8824,6 +8825,17 @@ mod search_field {
             let mut slide = loom_render::search_slide::Slide::resumed(self.known.then_some(self.target), self.focused, self.from, self.start);
             let offset = slide.offset(x, focused, still, time);
             Self { target: x, from: slide.from, start: slide.start, offset, known: true, focused }
+        }
+    }
+
+    #[repr(C)]
+    #[derive(Debug, Default, PartialEq)]
+    pub(super) struct Step { ax: f64, ay: f64, bx: f64, by: f64, x: f64, y: f64, verb: u8 }
+
+    impl Step {
+        fn at(solid: bool, index: usize) -> Self {
+            let icon = if solid { SearchIcon::Clear } else { SearchIcon::Magnifier };
+            icon.step(index).map_or(Self { verb: u8::MAX, ..Self::default() }, |(verb, [ax, ay, bx, by, x, y])| Self { ax, ay, bx, by, x, y, verb })
         }
     }
 
@@ -8887,10 +8899,23 @@ mod search_field {
             }
         };
         fn loom_search_slide(slide:Slide,x:f64,focused:bool,still:bool,time:f64) -> Slide = Slide { offset: 0., ..slide }, slide.moved(x, focused, still, time);
+        fn loom_search_outline(solid:bool,index:usize) -> Step = Step { verb: u8::MAX, ..Step::default() }, Step::at(solid, index);
         fn loom_search_clear(metrics:Metrics,scale:f64,zone:bool) -> ControlRect = ControlRect::default(), {
             let layout = metrics.layout();
             if zone { layout.clear_zone(scale).into() } else { layout.clear(scale).into() }
         };
+    }
+
+    #[test]
+    fn the_icon_outlines_are_read_step_by_step_until_the_end_mark() {
+        let point = |x, y, verb| Step { x, y, verb, ..Step::default() };
+        assert_eq!(loom_search_outline(false, 0), point(13., 8.5, 0));
+        assert_eq!((loom_search_outline(false, 9).verb, loom_search_outline(false, 12).verb), (PAINT, PAINT));
+        assert_eq!((loom_search_outline(false, 10), loom_search_outline(false, 11)), (point(11.5, 11.5, 0), point(15.5, 15.5, 1)));
+        assert_eq!(loom_search_outline(false, 13), Step { verb: u8::MAX, ..Step::default() });
+        assert_eq!(loom_search_outline(true, 0), point(15., 8., 0));
+        assert_eq!((loom_search_outline(true, 5).verb, loom_search_outline(true, 22).verb, loom_search_outline(true, 23).verb), (4, 4, PAINT));
+        assert_eq!((loom_search_outline(true, 24).verb, loom_search_outline(true, usize::MAX).verb), (u8::MAX, u8::MAX));
     }
 
     #[test]
