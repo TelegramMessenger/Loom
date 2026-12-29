@@ -662,7 +662,7 @@ final class ParagraphTests: XCTestCase {
             let breaker = content(text).breaker(), line = breaker.rest(at: 0), mark = content("\u{2026}").breaker().rest(at: 0)
             func shown(_ result: LoomClusterLine?, _ truncated: Bool = false) -> String {
                 let marks = result?.glyphs.filter(\.isToken).count
-                return (marks == nil ? "none" : marks == 0 ? "whole" : marks == result?.glyphs.count ? "mark" : "cut") + (truncated ? "+" : "")
+                return (marks == nil ? "none" : result === mark || marks == result?.glyphs.count ? "mark" : marks == 0 ? "whole" : "cut") + (truncated ? "+" : "")
             }
             let reserved = line.truncated(maxWidth: box, reserve: 0, truncation: .end) { mark }
             let last = breaker.lastLine(at: 0, count: breaker.length, width: box, truncation: .end) { mark }.line
