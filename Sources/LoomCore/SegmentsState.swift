@@ -62,9 +62,9 @@ public struct LoomSegmentsLayout {
     }
 
     private var look: LoomSegmentsLook {
-        LoomSegmentsLook(width: bounds.width, height: bounds.height, customHeight: compactStyle?.height ?? 0,
-                         minimum: compactStyle?.minimumSlotWidth ?? 0, inset: compactStyle?.titleInset ?? 0,
-                         selection: compactStyle?.selectionInset ?? 0, compact: compact, custom: compactStyle != nil,
+        LoomSegmentsLook(width: bounds.width, height: bounds.height, customHeight: Double(compactStyle?.height ?? 0),
+                         minimum: Double(compactStyle?.minimumSlotWidth ?? 0), inset: Double(compactStyle?.titleInset ?? 0),
+                         selection: Double(compactStyle?.selectionInset ?? 0), compact: compact, custom: compactStyle != nil,
                          overlapping: overlapping, rightToLeft: rightToLeft, fillsHeight: fillsHeight)
     }
 
