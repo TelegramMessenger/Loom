@@ -34,6 +34,12 @@ final class HostWebEngine {
         return pages[lastPage]
     }
 
+    func owns(_ page: HostWebPage) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running && pages[page.id] === page
+    }
+
     func start(_ helper: String) -> Bool {
         lock.lock()
         guard !running else {
