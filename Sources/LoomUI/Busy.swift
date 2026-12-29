@@ -4,7 +4,7 @@ import LoomCore
 extension LoomView {
     public static var busyAnnouncementDelay: Double = 0.25
 
-    package func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
+    package func isBusy(_ e: Element) -> Bool { runtime.hasBusy && (e.isInBusySubtree || rustPage?.isBusy(e) == true) }
 
     public var hasBusyElement: Bool { rustDeferredLayout && rustPage?.isLive == true ? rustPage?.hasBusy == true : runtime.hasBeenBusy && LoomBusyAnnouncement.containsBusy(runtime.root) }
 
