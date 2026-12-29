@@ -169,17 +169,22 @@ public final class HostWebPage: LinuxWebPage {
         deny?()
     }
 
+    private func withdrawOptions() {
+        guard pane?.page === self else { return }
+        pane?.withdrawOptions()
+    }
+
     private func dismissOptions() {
         invalidateOptions()
         if offering {
             offering = false
             releaseHold(id)
         }
-        pane?.withdrawOptions()
+        withdrawOptions()
     }
 
     private func show(_ options: [HostWebOption], over area: CGRect?, deny: (() -> Void)? = nil, chosen: @escaping (Int?) -> Void) {
-        guard id != 0, !ending, let pane else { return chosen(nil) }
+        guard id != 0, !ending, let pane, pane.page === self else { return chosen(nil) }
         invalidateOptions()
         let token = optionToken
         denyPaste = deny
@@ -262,7 +267,7 @@ public final class HostWebPage: LinuxWebPage {
             releaseHold(id)
         }
         (field, composed, fillsScreen, heldButton) = (nil, "", false, nil)
-        pane?.withdrawOptions()
+        withdrawOptions()
         failAnswers()
         client?.receive(.crashed)
         ending = false
@@ -274,7 +279,7 @@ public final class HostWebPage: LinuxWebPage {
         invalidateOptions()
         offering = false
         client = nil
-        pane?.withdrawOptions()
+        withdrawOptions()
         HostWebEngine.shared.close(id)
         id = 0
         pane?.page = nil
