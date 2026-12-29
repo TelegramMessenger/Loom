@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
-use crate::{LoomBridgeAnswer, bytes, find, keep};
+use crate::{DONE, LoomBridgeAnswer, REFUSED_ANSWER, bytes, find, free, keep};
 use loom_gltf::{
     Block, Error, Options, Picture, ask_for_buffers, encoded_payload, payload_with_pictures_apart,
 };
-use loom_model_payload::Limits;
+use loom_model_payload::{Limits, Rule, Step, Walk};
 use std::cell::RefCell;
 use std::sync::{Mutex, PoisonError};
 
@@ -19,7 +19,6 @@ const NEEDS: u8 = 5;
 
 const NUMBERS: usize = 33;
 const LIMIT_NUMBERS: usize = 16;
-pub(crate) const CHECK_FAILED: u8 = 255;
 const STAND_IN: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
     0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 248, 15, 4, 0, 9, 251, 3,
@@ -46,19 +45,6 @@ fn limits(numbers: &[u64]) -> Option<Limits> {
         name_bytes: size(14),
         duration: f32::from_bits(u32::try_from(numbers[15]).ok()?),
     })
-}
-
-pub(crate) fn check(payload: Option<&[u8]>, numbers: Option<&[u64]>) -> u8 {
-    let (Some(payload), Some(numbers)) = (payload, numbers) else {
-        return CHECK_FAILED;
-    };
-    let Some(limits) = (numbers.len() == LIMIT_NUMBERS)
-        .then(|| limits(numbers))
-        .flatten()
-    else {
-        return CHECK_FAILED;
-    };
-    loom_model_payload::decode(payload, limits).map_or_else(refusal, |_| 0)
 }
 
 fn options(numbers: &[u64]) -> Option<(Options, bool)> {
@@ -225,20 +211,107 @@ fn refusal(error: loom_model_payload::Error) -> u8 {
     }
 }
 
-pub(crate) fn model(payload: Option<&[u8]>, numbers: Option<&[u64]>) -> LoomBridgeAnswer {
-    let limits = numbers
-        .filter(|numbers| numbers.len() == LIMIT_NUMBERS)
-        .and_then(limits);
-    let (Some(payload), Some(limits)) = (payload, limits) else {
-        return keep(|_: &Blocks| 0, || None);
-    };
-    match loom_model_payload::decode(payload, limits) {
-        Ok(model) => {
-            let (table, blocks) = model.handed();
-            kept_blocks(table, blocks.into_iter())
-        }
-        Err(error) => kept_blocks(vec![u32::from(refusal(error))], std::iter::empty()),
+#[repr(C)]
+pub struct LoomModelStep {
+    pub answer: LoomBridgeAnswer,
+    pub start: u64,
+    pub end: u64,
+}
+
+fn stopped(answer: LoomBridgeAnswer) -> LoomModelStep {
+    LoomModelStep {
+        answer,
+        start: 0,
+        end: 0,
     }
+}
+
+pub(crate) const WALK_FAILED: LoomModelStep = LoomModelStep {
+    answer: crate::FAILED_ANSWER,
+    start: 0,
+    end: 0,
+};
+
+fn started(base: u64, total: usize, numbers: Option<&[u64]>) -> Option<Mutex<Walk>> {
+    let numbers = numbers.filter(|numbers| numbers.len() == LIMIT_NUMBERS)?;
+    Walk::new(base, total, limits(numbers)?.into()).map(Mutex::new)
+}
+
+pub(crate) fn walk(
+    id: u64,
+    window: Option<&[u8]>,
+    base: u64,
+    total: usize,
+    numbers: Option<&[u64]>,
+) -> LoomModelStep {
+    let id = match id {
+        0 => keep(|_| 0, || started(base, total, numbers)).id,
+        id => id,
+    };
+    let Some(walk) = find::<Mutex<Walk>>(id) else {
+        return stopped(REFUSED_ANSWER);
+    };
+    let Some(window) = window else {
+        free(id);
+        return stopped(REFUSED_ANSWER);
+    };
+    let step = walk
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .step(window);
+    match step {
+        Ok(Step::Need(start, end)) => LoomModelStep {
+            answer: LoomBridgeAnswer {
+                id,
+                length: 0,
+                state: DONE,
+                reason: 0,
+            },
+            start,
+            end,
+        },
+        Ok(Step::Done(table, blocks)) => {
+            free(id);
+            stopped(kept_blocks(table, blocks.into_iter()))
+        }
+        Err(error) => {
+            free(id);
+            stopped(kept_blocks(
+                vec![u32::from(refusal(error))],
+                std::iter::empty(),
+            ))
+        }
+    }
+}
+
+pub(crate) struct Lent {
+    pub(crate) bytes: usize,
+    rules: Vec<Rule>,
+}
+
+impl Lent {
+    pub(crate) fn holds(&self, values: Option<&[u8]>) -> bool {
+        values.is_some_and(|values| self.rules.iter().all(|rule| rule.holds(values)))
+    }
+}
+
+pub(crate) fn lent(id: u64, index: usize, count: usize) -> Option<Lent> {
+    let blocks = find::<Blocks>(id)?;
+    let mut blocks = blocks.lock().unwrap_or_else(PoisonError::into_inner);
+    let slot = blocks.get_mut(index)?;
+    let Some(Block::Lent {
+        size,
+        count: lent,
+        rules,
+        ..
+    }) = slot.take_if(|block| matches!(block, Block::Lent { count: lent, .. } if *lent == count))
+    else {
+        return None;
+    };
+    Some(Lent {
+        bytes: lent.checked_mul(size)?,
+        rules,
+    })
 }
 
 fn handed<T: Copy>(
@@ -364,76 +437,82 @@ mod tests {
         words.into_iter().flat_map(u32::to_le_bytes).collect()
     }
 
-    #[test]
-    fn check_names_each_refusal_of_a_payload() {
-        let bytes = triangle();
-        let numbers = limit_numbers();
-        assert_eq!(check(Some(&bytes), Some(&numbers)), 0);
-        for length in 0..bytes.len() {
-            assert_eq!(
-                check(Some(&bytes[..length]), Some(&numbers)),
-                1,
-                "length {length}"
-            );
+    fn walked(bytes: &[u8], numbers: &[u64]) -> LoomBridgeAnswer {
+        let mut step = walk(0, Some(&[]), 0, bytes.len(), Some(numbers));
+        while step.end > step.start {
+            let window = &bytes[step.start as usize..step.end as usize];
+            step = walk(step.answer.id, Some(window), 0, bytes.len(), Some(numbers));
         }
-        let mut longer = bytes.clone();
-        longer.push(0);
-        assert_eq!(check(Some(&longer), Some(&numbers)), 1);
-        let mut damaged = bytes.clone();
-        damaged[36..40].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert_eq!(check(Some(&damaged), Some(&numbers)), 1);
-        let mut small = numbers.clone();
-        small[4] = 2;
-        assert_eq!(check(Some(&bytes), Some(&small)), 2);
-        let mut small = numbers.clone();
-        small[8] = bytes.len() as u64 - 1;
-        assert_eq!(check(Some(&bytes), Some(&small)), 2);
-        let mut empty = bytes[..20].to_vec();
-        empty[16] = 0;
-        assert_eq!(check(Some(&empty), Some(&numbers)), 3);
-        assert_eq!(check(Some(&bytes), Some(&numbers[..15])), CHECK_FAILED);
-        assert_eq!(check(None, Some(&numbers)), CHECK_FAILED);
-        assert_eq!(check(Some(&bytes), None), CHECK_FAILED);
-        let mut bad = numbers.clone();
-        bad[15] = u64::MAX;
-        assert_eq!(check(Some(&bytes), Some(&bad)), CHECK_FAILED);
+        step.answer
+    }
+
+    fn refused(payload: &[u8], numbers: &[u64]) -> u32 {
+        let answer = walked(payload, numbers);
+        let mut word = [0u32];
+        assert_eq!(answer.length, 1);
+        assert!(indices(answer.id, 0, Some(&mut word)));
+        word[0]
     }
 
     #[test]
-    fn a_read_model_hands_a_table_and_its_blocks_or_one_word_of_refusal() {
+    fn a_walk_names_each_refusal_of_a_payload() {
         let bytes = triangle();
         let numbers = limit_numbers();
-        let answer = model(Some(&bytes), Some(&numbers));
-        let mut table = vec![0u32; answer.length];
-        assert!(indices(answer.id, 0, Some(&mut table)));
-        assert_eq!(
-            table,
-            [0, 0, 1, 0, 0, 0, u32::MAX, 0, 9, 0, 0, 0, 0, 0, 0, 0, 3]
-        );
-        let mut positions = [0f32; 9];
-        assert!(!floats(answer.id, 1, Some(&mut positions[..8])));
-        assert!(floats(answer.id, 1, Some(&mut positions)));
-        assert_eq!(positions, [0., 0., 0., 1., 0., 0., 0., 1., 0.]);
-        let mut corners = [0u32; 3];
-        assert!(indices(answer.id, 2, Some(&mut corners)));
-        assert_eq!(corners, [0, 1, 2]);
-        assert!(!indices(answer.id, 3, Some(&mut corners)));
-        let refused = |payload: &[u8], numbers: &[u64]| {
-            let answer = model(Some(payload), Some(numbers));
-            let mut word = [0u32];
-            assert_eq!(answer.length, 1);
-            assert!(indices(answer.id, 0, Some(&mut word)));
-            word[0]
-        };
-        assert_eq!(refused(&bytes[..bytes.len() - 1], &numbers), 1);
+        for length in 0..bytes.len() {
+            assert_eq!(refused(&bytes[..length], &numbers), 1, "{length}");
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert_eq!(refused(&longer, &numbers), 1);
         let mut small = numbers.clone();
         small[4] = 2;
+        assert_eq!(refused(&bytes, &small), 2);
+        small = numbers.clone();
+        small[8] = bytes.len() as u64 - 1;
         assert_eq!(refused(&bytes, &small), 2);
         let mut empty = bytes[..20].to_vec();
         empty[16] = 0;
         assert_eq!(refused(&empty, &numbers), 3);
-        assert_eq!(model(Some(&bytes), Some(&numbers[..15])).id, 0);
-        assert_eq!(model(None, Some(&numbers)).id, 0);
+        assert_eq!(walked(&bytes, &numbers[..15]).id, 0);
+        let mut bad = numbers.clone();
+        bad[15] = u64::MAX;
+        assert_eq!(walked(&bytes, &bad).id, 0);
+        assert_eq!(walk(0, None, 0, bytes.len(), Some(&numbers)).answer.id, 0);
+        assert_eq!(walk(0, Some(&[]), 0, bytes.len(), None).answer.id, 0);
+        assert_eq!(walk(0, Some(&[]), u64::MAX, bytes.len(), Some(&numbers)).answer.id, 0);
+    }
+
+    #[test]
+    fn a_walked_model_hands_a_table_and_lends_its_arrays_once_for_their_rules() {
+        let bytes = triangle();
+        let numbers = limit_numbers();
+        let answer = walked(&bytes, &numbers);
+        let mut table = vec![0u32; answer.length];
+        assert!(indices(answer.id, 0, Some(&mut table)));
+        assert_eq!(
+            table,
+            [
+                0, 0, 1, 0, 0, 0, u32::MAX, 0, 9, 36, 0, 72, 0, 0, 0, 0, 0, 0, 0, 0, 3, 72, 0, 84,
+                0
+            ]
+        );
+        assert!(lent(answer.id, 1, 8).is_none());
+        let positions = lent(answer.id, 1, 9).unwrap();
+        assert_eq!(positions.bytes, 36);
+        assert!(positions.holds(Some(&bytes[36..72])));
+        assert!(!positions.holds(None));
+        let mut damaged = bytes[36..72].to_vec();
+        damaged[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(!positions.holds(Some(&damaged)));
+        assert!(lent(answer.id, 1, 9).is_none());
+        let corners = lent(answer.id, 2, 3).unwrap();
+        assert_eq!(corners.bytes, 12);
+        assert!(corners.holds(Some(&bytes[72..84])));
+        let mut outside = bytes[72..84].to_vec();
+        outside[0] = 3;
+        assert!(!corners.holds(Some(&outside)));
+        assert!(lent(answer.id, 3, 3).is_none());
+        assert!(lent(answer.id, 0, answer.length).is_none());
     }
 
     fn numbers(resolver: bool) -> Vec<u64> {

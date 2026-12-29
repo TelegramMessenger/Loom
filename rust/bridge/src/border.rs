@@ -8580,30 +8580,27 @@ extern "C" fn loom_gltf_read(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_model_check(
-    payload: *const u8,
+extern "C" fn loom_model_walk(
+    id: u64,
+    window: *const u8,
     length: usize,
+    base: u64,
+    total: usize,
     numbers: *const u64,
     count: usize,
-) -> u8 {
-    guard(gltf::CHECK_FAILED, || {
-        lend(payload, length, |payload| {
-            lend(numbers, count, |numbers| gltf::check(payload, numbers))
+) -> gltf::LoomModelStep {
+    guard(gltf::WALK_FAILED, || {
+        lend_optional(window, length, |window| {
+            lend(numbers, count, |numbers| gltf::walk(id, window, base, total, numbers))
         })
     })
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_model_read(
-    payload: *const u8,
-    length: usize,
-    numbers: *const u64,
-    count: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(payload, length, |payload| {
-            lend(numbers, count, |numbers| gltf::model(payload, numbers))
-        })
+extern "C" fn loom_model_holds(id: u64, block: usize, values: *const u8, count: usize) -> bool {
+    guard(false, || {
+        gltf::lent(id, block, count)
+            .is_some_and(|lent| lend(values, lent.bytes, |values| lent.holds(values)))
     })
 }
 

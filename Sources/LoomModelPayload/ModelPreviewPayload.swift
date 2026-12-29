@@ -783,17 +783,20 @@ public struct ModelPreviewPayload: Equatable {
     }
 
     public static func decode(_ data: Data, limits: ModelPreviewLimits) throws -> ModelPreviewPayload {
-        let bytes = [UInt8](data)
         let numbers = limits.words
-        let answer = loom_model_read(bytes, bytes.count, numbers, numbers.count)
-        guard answer.state == LOOM_BRIDGE_DONE, let kept = try? LoomBridgeObject(answer) else {
+        var step = loom_model_walk(0, [], 0, UInt64(data.startIndex), data.count, numbers, numbers.count)
+        while step.end > step.start {
+            let window = [UInt8](data[Int(step.start) ..< Int(step.end)])
+            step = loom_model_walk(step.answer.id, window, window.count, UInt64(data.startIndex), data.count, numbers, numbers.count)
+        }
+        guard step.answer.state == LOOM_BRIDGE_DONE, let kept = try? LoomBridgeObject(step.answer) else {
             throw ModelPreviewPayloadError.malformed
         }
-        return try ModelPreviewPayload(table: answer.length, from: kept)
+        return try ModelPreviewPayload(table: step.answer.length, from: kept, lending: data)
     }
 
-    package init(table count: Int, from kept: LoomBridgeObject) throws {
-        var table = try ModelPreviewTable(kept, count: count)
+    package init(table count: Int, from kept: LoomBridgeObject, lending source: Data? = nil) throws {
+        var table = try ModelPreviewTable(kept, count: count, lending: source)
         let materialCount = try table.count()
         let textureCount = try table.count()
         let meshCount = try table.count()
@@ -822,11 +825,12 @@ public struct ModelPreviewPayload: Equatable {
 
 struct ModelPreviewTable {
     private let kept: LoomBridgeObject
+    private let source: Data?
     private let words: [UInt32]
     private var offset = 0
     private var block = 1
 
-    init(_ kept: LoomBridgeObject, count: Int) throws {
+    init(_ kept: LoomBridgeObject, count: Int, lending source: Data?) throws {
         var words = [UInt32](repeating: 0, count: count)
         guard count > 0, kept.use({ loom_gltf_indices($0, 0, &words, count) }) else {
             throw ModelPreviewPayloadError.malformed
@@ -835,6 +839,7 @@ struct ModelPreviewTable {
             throw words[0] == 2 ? ModelPreviewPayloadError.limitExceeded : (words[0] == 3 ? .empty : .malformed)
         }
         self.kept = kept
+        self.source = source
         self.words = words
     }
 
@@ -879,40 +884,46 @@ struct ModelPreviewTable {
         return items
     }
 
-    mutating func floats() throws -> [Float] {
-        var values = [Float](repeating: 0, count: try count())
-        guard values.isEmpty || kept.use({ loom_gltf_floats($0, block, &values, values.count) }) else {
+    private mutating func values<Value>(
+        _ zero: Value,
+        lent: (Data, Range<Int>) -> [Value],
+        handed: (UInt64, Int, inout [Value]) -> Bool
+    ) throws -> [Value] {
+        let count = try count()
+        guard count > 0 else {
+            return []
+        }
+        var values: [Value]
+        if let source {
+            let start = UInt64(try word()) | UInt64(try word()) << 32
+            let end = UInt64(try word()) | UInt64(try word()) << 32
+            values = lent(source, Int(start) ..< Int(end))
+        } else {
+            values = [Value](repeating: zero, count: count)
+        }
+        let index = block
+        let isLent = source != nil
+        guard values.count == count, kept.use({ isLent ? loom_model_holds($0, index, values, count) : handed($0, index, &values) }) else {
             throw ModelPreviewPayloadError.malformed
         }
-        block += values.isEmpty ? 0 : 1
+        block += 1
         return values
+    }
+
+    mutating func floats() throws -> [Float] {
+        try values(0, lent: LoomWireBytes.floats) { loom_gltf_floats($0, $1, &$2, $2.count) }
     }
 
     mutating func indices() throws -> [UInt32] {
-        var values = [UInt32](repeating: 0, count: try count())
-        guard values.isEmpty || kept.use({ loom_gltf_indices($0, block, &values, values.count) }) else {
-            throw ModelPreviewPayloadError.malformed
-        }
-        block += values.isEmpty ? 0 : 1
-        return values
+        try values(0, lent: LoomWireBytes.words32) { loom_gltf_indices($0, $1, &$2, $2.count) }
     }
 
     mutating func joints() throws -> [UInt16] {
-        var values = [UInt16](repeating: 0, count: try count())
-        guard values.isEmpty || kept.use({ loom_gltf_joints($0, block, &values, values.count) }) else {
-            throw ModelPreviewPayloadError.malformed
-        }
-        block += values.isEmpty ? 0 : 1
-        return values
+        try values(0, lent: LoomWireBytes.words16) { loom_gltf_joints($0, $1, &$2, $2.count) }
     }
 
     mutating func bytes() throws -> [UInt8] {
-        var values = [UInt8](repeating: 0, count: try count())
-        guard values.isEmpty || kept.use({ loom_gltf_colors($0, block, &values, values.count) }) else {
-            throw ModelPreviewPayloadError.malformed
-        }
-        block += values.isEmpty ? 0 : 1
-        return values
+        try values(0, lent: { [UInt8]($0[$1]) }) { loom_gltf_colors($0, $1, &$2, $2.count) }
     }
 
     mutating func material() throws -> ModelPreviewPayload.Material {
