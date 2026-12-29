@@ -202,6 +202,13 @@ impl State {
         change
     }
 
+    fn counted(slider: &mut StepSlider, accepted: bool) -> bool {
+        if accepted {
+            slider.current = StepSlider::index(slider.target(), slider.count);
+        }
+        accepted
+    }
+
     pub fn show(self, value: f64, count: isize, changed: bool, time: f64) -> Change {
         self.change(|s, _| s.show(value, step(count), changed, time))
     }
@@ -210,12 +217,15 @@ impl State {
         self.change(|s, change| {
             let from = s.press(Point { x: point.x, y: point.y }, &track.geometry(), lifts, reduce_motion, time);
             change.from = from.unwrap_or_default();
-            from.is_some()
+            Self::counted(s, from.is_some())
         })
     }
 
     pub fn drag(self, track: Track, x: f64) -> Change {
-        self.change(|s, _| s.drag(x, &track.geometry()))
+        self.change(|s, _| {
+            let moved = s.drag(x, &track.geometry());
+            Self::counted(s, moved)
+        })
     }
 
     pub fn release(self, reduce_motion: bool, time: f64) -> Change {
@@ -337,6 +347,19 @@ mod tests {
         let cancelled = dragged.state.cancel();
         assert!(cancelled.accepted);
         assert_eq!((cancelled.state.current, cancelled.state.pressed), (1, false));
+    }
+
+    #[test]
+    fn a_press_and_a_drag_stop_at_the_last_step_the_state_was_shown() {
+        let t = track(5, &[]);
+        let pressed = shown(0., 3).press(t, at(t, 4), false, true, 10.);
+        assert!(pressed.accepted);
+        assert_eq!((pressed.state.position, pressed.state.current), (4., 2));
+        let dragged = pressed.state.drag(t, t.geometry().center(3));
+        assert!(dragged.accepted);
+        assert_eq!((dragged.state.position, dragged.state.current), (3., 2));
+        let wide = shown(0., 5).press(track(3, &[]), at(track(3, &[]), 2), false, true, 10.);
+        assert_eq!((wide.state.position, wide.state.current), (2., 2));
     }
 
     #[test]
