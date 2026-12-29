@@ -19,16 +19,17 @@ const UNSUPPORTED: u8 = 4;
 const NEEDS: u8 = 5;
 
 const NUMBERS: usize = 33;
+const LIMIT_NUMBERS: usize = 16;
+pub(crate) const CHECK_FAILED: u8 = 255;
 const STAND_IN: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
     0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 248, 15, 4, 0, 9, 251, 3,
     253, 251, 94, 107, 43, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
 
-fn options(numbers: &[u64]) -> Option<(Options, bool)> {
-    let numbers: &[u64; NUMBERS] = numbers.try_into().ok()?;
+fn limits(numbers: &[u64]) -> Option<Limits> {
     let size = |index: usize| usize::try_from(numbers[index]).unwrap_or(usize::MAX);
-    let limits = Limits {
+    Some(Limits {
         file_bytes: size(0),
         meshes: size(1),
         materials: size(2),
@@ -45,7 +46,31 @@ fn options(numbers: &[u64]) -> Option<(Options, bool)> {
         events: size(13),
         name_bytes: size(14),
         duration: f32::from_bits(u32::try_from(numbers[15]).ok()?),
+    })
+}
+
+pub(crate) fn check(payload: Option<&[u8]>, numbers: Option<&[u64]>) -> u8 {
+    let (Some(payload), Some(numbers)) = (payload, numbers) else {
+        return CHECK_FAILED;
     };
+    let Some(limits) = (numbers.len() == LIMIT_NUMBERS)
+        .then(|| limits(numbers))
+        .flatten()
+    else {
+        return CHECK_FAILED;
+    };
+    match loom_model_payload::decode(payload, limits) {
+        Ok(_) => 0,
+        Err(loom_model_payload::Error::Malformed) => 1,
+        Err(loom_model_payload::Error::LimitExceeded) => 2,
+        Err(loom_model_payload::Error::Empty) => 3,
+    }
+}
+
+fn options(numbers: &[u64]) -> Option<(Options, bool)> {
+    let numbers: &[u64; NUMBERS] = numbers.try_into().ok()?;
+    let size = |index: usize| usize::try_from(numbers[index]).unwrap_or(usize::MAX);
+    let limits = limits(numbers)?;
     let options = Options {
         limits,
         json_bytes: size(16),
@@ -294,6 +319,75 @@ pub(crate) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn limit_numbers() -> Vec<u64> {
+        let mut numbers = vec![1 << 20; LIMIT_NUMBERS];
+        numbers[15] = u64::from(3600f32.to_bits());
+        numbers
+    }
+
+    fn triangle() -> Vec<u8> {
+        let one = 1.0f32.to_bits();
+        let words = [
+            0x334d4754,
+            1,
+            0,
+            0,
+            1,
+            3,
+            1,
+            0,
+            u32::MAX,
+            0,
+            0,
+            0,
+            one,
+            0,
+            0,
+            0,
+            one,
+            0,
+            0,
+            1,
+            2,
+        ];
+        words.into_iter().flat_map(u32::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn check_names_each_refusal_of_a_payload() {
+        let bytes = triangle();
+        let numbers = limit_numbers();
+        assert_eq!(check(Some(&bytes), Some(&numbers)), 0);
+        for length in 0..bytes.len() {
+            assert_eq!(
+                check(Some(&bytes[..length]), Some(&numbers)),
+                1,
+                "length {length}"
+            );
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert_eq!(check(Some(&longer), Some(&numbers)), 1);
+        let mut damaged = bytes.clone();
+        damaged[36..40].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(check(Some(&damaged), Some(&numbers)), 1);
+        let mut small = numbers.clone();
+        small[4] = 2;
+        assert_eq!(check(Some(&bytes), Some(&small)), 2);
+        let mut small = numbers.clone();
+        small[8] = bytes.len() as u64 - 1;
+        assert_eq!(check(Some(&bytes), Some(&small)), 2);
+        let mut empty = bytes[..20].to_vec();
+        empty[16] = 0;
+        assert_eq!(check(Some(&empty), Some(&numbers)), 3);
+        assert_eq!(check(Some(&bytes), Some(&numbers[..15])), CHECK_FAILED);
+        assert_eq!(check(None, Some(&numbers)), CHECK_FAILED);
+        assert_eq!(check(Some(&bytes), None), CHECK_FAILED);
+        let mut bad = numbers.clone();
+        bad[15] = u64::MAX;
+        assert_eq!(check(Some(&bytes), Some(&bad)), CHECK_FAILED);
+    }
 
     fn numbers(resolver: bool) -> Vec<u64> {
         let mut numbers = vec![1 << 20; NUMBERS];

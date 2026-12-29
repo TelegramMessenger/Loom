@@ -8580,6 +8580,20 @@ extern "C" fn loom_gltf_read(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_model_check(
+    payload: *const u8,
+    length: usize,
+    numbers: *const u64,
+    count: usize,
+) -> u8 {
+    guard(gltf::CHECK_FAILED, || {
+        lend(payload, length, |payload| {
+            lend(numbers, count, |numbers| gltf::check(payload, numbers))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_gltf_floats(id: u64, index: usize, output: *mut f32, length: usize) -> bool {
     guard(false, || {
         lend_mut(output, length, |output| gltf::floats(id, index, output))
