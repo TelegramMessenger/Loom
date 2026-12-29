@@ -87,6 +87,30 @@ final class HostWebEngineTests: XCTestCase {
         _ = firstPage
     }
 
+    func testALateEndFromAnOldGenerationDoesNotClearAReopenedPage() {
+        let engine = HostWebEngine.shared
+        engine.startHelper = { _ in true }
+
+        XCTAssertTrue(engine.start("helper-1"))
+        let firstClient = Client()
+        let firstPage = makePage(client: firstClient)
+        let oldGeneration = engine.currentGeneration
+        engine.handleEvent(2, 0, "", generation: oldGeneration)
+        XCTAssertFalse(engine.isRunning)
+
+        XCTAssertTrue(engine.start("helper-2"))
+        let secondClient = Client()
+        let secondPage = makePage(client: secondClient)
+        engine.handleEvent(2, 0, "", generation: oldGeneration)
+
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertTrue(engine.latest === secondPage)
+        drainMainQueue()
+        XCTAssertEqual(firstClient.crashCount, 1)
+        XCTAssertEqual(secondClient.crashCount, 0)
+        _ = firstPage
+    }
+
     func testExitWhileMakingPaneDoesNotLeaveAnUnopenedPageAfterRestart() {
         let engine = HostWebEngine.shared
         engine.startHelper = { _ in true }
