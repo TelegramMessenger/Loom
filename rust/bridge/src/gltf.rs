@@ -295,23 +295,21 @@ impl Lent {
     }
 }
 
-pub(crate) fn lent(id: u64, index: usize, count: usize) -> Option<Lent> {
+fn agrees(block: &Block, count: usize, length: usize) -> bool {
+    let Block::Lent { size, count: lent, .. } = block else {
+        return false;
+    };
+    *lent == count && lent.checked_mul(*size) == Some(length)
+}
+
+pub(crate) fn lent(id: u64, index: usize, count: usize, length: usize) -> Option<Lent> {
     let blocks = find::<Blocks>(id)?;
     let mut blocks = blocks.lock().unwrap_or_else(PoisonError::into_inner);
     let slot = blocks.get_mut(index)?;
-    let Some(Block::Lent {
-        size,
-        count: lent,
-        rules,
-        ..
-    }) = slot.take_if(|block| matches!(block, Block::Lent { count: lent, .. } if *lent == count))
-    else {
+    let Some(Block::Lent { rules, .. }) = slot.take_if(|block| agrees(block, count, length)) else {
         return None;
     };
-    Some(Lent {
-        bytes: lent.checked_mul(size)?,
-        rules,
-    })
+    Some(Lent { bytes: length, rules })
 }
 
 fn handed<T: Copy>(
@@ -496,23 +494,47 @@ mod tests {
                 0
             ]
         );
-        assert!(lent(answer.id, 1, 8).is_none());
-        let positions = lent(answer.id, 1, 9).unwrap();
+        assert!(lent(answer.id, 1, 8, 32).is_none());
+        let positions = lent(answer.id, 1, 9, 36).unwrap();
         assert_eq!(positions.bytes, 36);
         assert!(positions.holds(Some(&bytes[36..72])));
         assert!(!positions.holds(None));
         let mut damaged = bytes[36..72].to_vec();
         damaged[..4].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(!positions.holds(Some(&damaged)));
-        assert!(lent(answer.id, 1, 9).is_none());
-        let corners = lent(answer.id, 2, 3).unwrap();
+        assert!(lent(answer.id, 1, 9, 36).is_none());
+        let corners = lent(answer.id, 2, 3, 12).unwrap();
         assert_eq!(corners.bytes, 12);
         assert!(corners.holds(Some(&bytes[72..84])));
         let mut outside = bytes[72..84].to_vec();
         outside[0] = 3;
         assert!(!corners.holds(Some(&outside)));
-        assert!(lent(answer.id, 3, 3).is_none());
-        assert!(lent(answer.id, 0, answer.length).is_none());
+        assert!(lent(answer.id, 3, 3, 12).is_none());
+        assert!(lent(answer.id, 0, answer.length, answer.length * 4).is_none());
+    }
+
+    #[test]
+    fn a_lent_array_shorter_than_its_count_is_refused_and_stays_for_the_right_length() {
+        let bytes = triangle();
+        let answer = walked(&bytes, &limit_numbers());
+        assert!(lent(answer.id, 1, 9, 35).is_none());
+        assert!(lent(answer.id, 1, 9, 32).is_none());
+        assert!(lent(answer.id, 1, 9, 0).is_none());
+        assert!(lent(answer.id, 1, 9, 37).is_none());
+        assert!(lent(answer.id, 1, usize::MAX, 36).is_none());
+        assert!(lent(answer.id, 1, 9, 36).is_some());
+    }
+
+    #[test]
+    fn a_lent_array_of_another_element_type_is_refused() {
+        let bytes = triangle();
+        let answer = walked(&bytes, &limit_numbers());
+        assert!(lent(answer.id, 1, 9, 9 * size_of::<u16>()).is_none());
+        assert!(lent(answer.id, 1, 9, 9 * size_of::<u8>()).is_none());
+        assert!(lent(answer.id, 1, 9, 9 * size_of::<f64>()).is_none());
+        assert!(lent(answer.id, 2, 3, 3 * size_of::<u16>()).is_none());
+        assert!(lent(answer.id, 1, 9, 9 * size_of::<f32>()).is_some());
+        assert!(lent(answer.id, 2, 3, 3 * size_of::<u32>()).is_some());
     }
 
     fn numbers(resolver: bool) -> Vec<u64> {

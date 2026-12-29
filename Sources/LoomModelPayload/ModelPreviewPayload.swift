@@ -903,7 +903,7 @@ struct ModelPreviewTable {
         }
         let index = block
         let isLent = source != nil
-        guard values.count == count, kept.use({ isLent ? loom_model_holds($0, index, values, count) : handed($0, index, &values) }) else {
+        guard values.count == count, kept.use({ isLent ? loom_model_holds($0, index, values, values.count * MemoryLayout<Value>.stride, count) : handed($0, index, &values) }) else {
             throw ModelPreviewPayloadError.malformed
         }
         block += 1

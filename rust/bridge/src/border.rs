@@ -8597,9 +8597,15 @@ extern "C" fn loom_model_walk(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_model_holds(id: u64, block: usize, values: *const u8, count: usize) -> bool {
+extern "C" fn loom_model_holds(
+    id: u64,
+    block: usize,
+    values: *const u8,
+    length: usize,
+    count: usize,
+) -> bool {
     guard(false, || {
-        gltf::lent(id, block, count)
+        gltf::lent(id, block, count, length)
             .is_some_and(|lent| lend(values, lent.bytes, |values| lent.holds(values)))
     })
 }
