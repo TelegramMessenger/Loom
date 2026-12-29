@@ -1454,9 +1454,7 @@ impl<'a> Turn<'a, '_> {
                     let mut args = self.arguments(args, locals)?;
                     let label = self.doc.constants.string(name).ok_or(Error::InvalidReference)?;
                     if self.handler_depth < 8
-                        && let Some(h) = self.doc.handlers.iter().find(|h| {
-                            self.doc.constants.string(h.name) == Some(label)
-                        })
+                        && let Some(h) = self.doc.handler(label)
                     {
                         self.journal(Moment::Handled { name: label, arguments: &args });
                         if self.state.records_handlers {
@@ -1939,7 +1937,7 @@ impl<'a> Session<'a> {
     }
 
     pub fn has_handler(&self, name: &str) -> bool {
-        self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name))
+        self.document.handler(name).is_some()
     }
 
     pub fn advance_scene(&mut self, now: f64) -> Result<()> {
@@ -2965,12 +2963,7 @@ impl<'a> Session<'a> {
                     {
                         continue;
                     }
-                    let Some(h) = self
-                        .document
-                        .handlers
-                        .iter()
-                        .find(|h| self.document.constants.string(h.name) == Some(name))
-                    else {
+                    let Some(h) = self.document.handler(name) else {
                         continue;
                     };
                     let taken = if crate::journal::active() { args.len() } else { h.parameters as usize };
