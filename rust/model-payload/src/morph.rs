@@ -120,10 +120,10 @@ pub(super) fn validate(
 ) -> Result<(), Error> {
     let mut words_left = limits.payload_bytes / 4;
     for mesh in meshes {
-        consume(&mut words_left, mesh.morph_weights.0.len())?;
+        consume(&mut words_left, mesh.morph_weights.len())?;
         for target in &mesh.targets {
-            consume(&mut words_left, target.positions.0.len())?;
-            consume(&mut words_left, target.normals.0.len())?;
+            consume(&mut words_left, target.positions.len())?;
+            consume(&mut words_left, target.normals.len())?;
         }
     }
     let mut names = HashSet::new();
@@ -137,12 +137,12 @@ pub(super) fn validate(
         }
         let mut seen = vec![false; meshes.len()];
         for track in &clip.tracks {
-            if std::mem::replace(&mut seen[track.mesh as usize], true) || track.times.0.is_empty() {
+            if std::mem::replace(&mut seen[track.mesh as usize], true) || track.times.is_empty() {
                 return Err(Malformed);
             }
-            consume(&mut limits.total_keys, track.times.0.len())?;
-            consume(&mut words_left, track.times.0.len())?;
-            consume(&mut words_left, track.weights.0.len())?;
+            consume(&mut limits.total_keys, track.times.len())?;
+            consume(&mut words_left, track.times.len())?;
+            consume(&mut words_left, track.weights.len())?;
             if !valid_times(track.times, clip.duration) || !valid_weights(track.weights) {
                 return Err(Malformed);
             }

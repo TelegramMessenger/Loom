@@ -1,10 +1,15 @@
-use crate::{Model, Words};
+use crate::{Model, Place, Rule, Words};
 
 pub enum Block {
     F32(Vec<f32>),
     U32(Vec<u32>),
     U16(Vec<u16>),
     U8(Vec<u8>),
+    Lent {
+        size: usize,
+        count: usize,
+        rules: Vec<Rule>,
+    },
 }
 
 #[derive(Default)]
@@ -37,10 +42,37 @@ impl Table {
 struct Handed {
     table: Table,
     blocks: Vec<Block>,
+    lent: Option<(Vec<Place>, usize, u64)>,
 }
 
 impl Handed {
+    fn next(&mut self, size: usize) -> bool {
+        let Some((places, cursor, base)) = self.lent.as_mut() else {
+            return false;
+        };
+        let Some(place) = places.get_mut(*cursor).filter(|p| p.size == size) else {
+            return false;
+        };
+        *cursor += 1;
+        let count = (place.end - place.start) / size;
+        self.table.count(count);
+        for edge in [place.start, place.end] {
+            let edge = *base + edge as u64;
+            self.table.word(edge as u32);
+            self.table.word((edge >> 32) as u32)
+        }
+        self.blocks.push(Block::Lent {
+            size,
+            count,
+            rules: std::mem::take(&mut place.rules),
+        });
+        true
+    }
+
     fn floats(&mut self, words: Words<'_>) {
+        if words.1.is_some() && self.next(4) {
+            return;
+        }
         let values: Vec<f32> = words.floats().collect();
         self.table.count(values.len());
         if !values.is_empty() {
@@ -49,6 +81,9 @@ impl Handed {
     }
 
     fn bytes(&mut self, bytes: &[u8]) {
+        if self.next(1) {
+            return;
+        }
         self.table.count(bytes.len());
         if !bytes.is_empty() {
             self.blocks.push(Block::U8(bytes.to_vec()))
@@ -58,7 +93,18 @@ impl Handed {
 
 impl Model<'_> {
     pub fn handed(&self) -> (Vec<u32>, Vec<Block>) {
-        let mut out = Handed::default();
+        self.handed_from(None)
+    }
+
+    pub(crate) fn lent(&self, places: Vec<Place>, base: u64) -> (Vec<u32>, Vec<Block>) {
+        self.handed_from(Some((places, 0, base)))
+    }
+
+    fn handed_from(&self, lent: Option<(Vec<Place>, usize, u64)>) -> (Vec<u32>, Vec<Block>) {
+        let mut out = Handed {
+            lent,
+            ..Handed::default()
+        };
         for count in [
             self.materials.len(),
             self.textures.len(),
@@ -103,10 +149,12 @@ impl Model<'_> {
             out.floats(m.positions);
             out.floats(m.normals);
             out.floats(m.texcoords);
-            out.table.count(m.joint_indices.len());
-            if !m.joint_indices.is_empty() {
-                let joints = m.joint_indices.iter().map(|j| u16::from_le_bytes(*j));
-                out.blocks.push(Block::U16(joints.collect()))
+            if !out.next(2) {
+                out.table.count(m.joint_indices.len());
+                if !m.joint_indices.is_empty() {
+                    let joints = m.joint_indices.iter().map(|j| u16::from_le_bytes(*j));
+                    out.blocks.push(Block::U16(joints.collect()))
+                }
             }
             out.floats(m.joint_weights);
             out.floats(m.cards);
@@ -119,10 +167,12 @@ impl Model<'_> {
                 out.floats(target.positions);
                 out.floats(target.normals);
             }
-            let indices: Vec<u32> = m.indices.integers().collect();
-            out.table.count(indices.len());
-            if !indices.is_empty() {
-                out.blocks.push(Block::U32(indices))
+            if !(m.indices.1.is_some() && out.next(4)) {
+                let indices: Vec<u32> = m.indices.integers().collect();
+                out.table.count(indices.len());
+                if !indices.is_empty() {
+                    out.blocks.push(Block::U32(indices))
+                }
             }
         }
         for j in &self.joints {

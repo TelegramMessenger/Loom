@@ -13,7 +13,7 @@ pub enum Rule {
 
 impl Rule {
     pub fn holds(self, bytes: &[u8]) -> bool {
-        let words = Words(bytes.as_chunks().0);
+        let words = Words::from_little_endian_words(bytes.as_chunks().0);
         match self {
             Self::Finite => magnitude(words) < f32::INFINITY.to_bits(),
             Self::Within(bound) => {
