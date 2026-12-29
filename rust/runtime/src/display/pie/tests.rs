@@ -1,5 +1,5 @@
 use super::*;
-use crate::{binary::Constants, session::Input, values::Arena};
+use crate::{binary::Constants, layout::page::STEPS, session::Input, values::Arena};
 
 #[test]
 fn a_stopped_drift_goes_on_where_it_stopped() {
@@ -24,7 +24,7 @@ fn read(items: Input<'_>) -> Pie {
     let mut arena = Arena::default();
     let value = items.value(constants, &mut arena).unwrap();
     let props = [EvaluatedProperty {
-        key: 65,
+        key: STEPS,
         value,
         action: None,
         binding: None,
@@ -285,17 +285,19 @@ fn a_bubble_that_a_new_model_brings_is_there_at_once() {
 
 #[test]
 fn a_bubble_that_a_new_size_brings_is_there_at_once() {
-    let (mut motion, pie, _) = settled();
-    let outside = Some([300., 100.]);
-    sample(&mut motion, &pie, 4., outside);
-    assert!(motion.hovered.is_none());
-    let wide = Frame {
-        width: 460.,
-        ..FRAME
-    };
-    motion.sample(&pie, INKS, wide, outside, Some(5.), true);
-    assert!(motion.hovered.is_some());
-    assert_eq!(motion.bubble.as_ref().unwrap().opacity(5.), 1.);
+    for x in [300., 299.] {
+        let (mut motion, pie, _) = settled();
+        let outside = Some([x, 100.]);
+        sample(&mut motion, &pie, 4., outside);
+        assert!(motion.hovered.is_none());
+        let wide = Frame {
+            width: 460.,
+            ..FRAME
+        };
+        motion.sample(&pie, INKS, wide, outside, Some(5.), true);
+        assert!(motion.hovered.is_some());
+        assert_eq!(motion.bubble.as_ref().unwrap().opacity(5.), 1.);
+    }
 }
 
 #[test]

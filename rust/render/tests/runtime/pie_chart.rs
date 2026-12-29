@@ -9,6 +9,7 @@ use loom_runtime::{
     model::Trust,
     page::{Page, Surface},
 };
+use std::collections::HashSet;
 
 fn labels(
     counts: &[i64],
@@ -71,18 +72,18 @@ fn wide_digits_keep_their_own_width() {
     for (text, digit_width, expected) in [("42", 6., 16.), ("42", 11., 22.), ("AB", 11., 16.)] {
         labels(&[1], text, 2500., 2500., |pie, frame| {
             assert_eq!(pie.layout.total_limit(), 1000.);
-            let mut digits = '0'..='9';
+            let mut calibrated = HashSet::new();
             let mut width = None;
             StepFills::rolling_pie(
                 pie,
                 frame,
                 |glyph, size, _, _, _| {
                     assert_eq!(size, 15.);
-                    let width = if let Some(digit) = digits.next() {
-                        assert_eq!(glyph, digit.to_string());
-                        digit_width
-                    } else {
-                        8.
+                    let width = match glyph.as_bytes() {
+                        [digit] if digit.is_ascii_digit() && calibrated.insert(*digit) => {
+                            digit_width
+                        }
+                        _ => 8.,
                     };
                     Ok(Label {
                         block: 1,
@@ -92,6 +93,7 @@ fn wide_digits_keep_their_own_width() {
                     })
                 },
                 |total| {
+                    assert_eq!(total.cells, [[0., 8.], [8., 8.]]);
                     width = Some(total.width);
                     Ok(None)
                 },
@@ -108,20 +110,15 @@ fn tiny_text_is_cut_and_never_smaller_than_one_point() {
         labels(&[1], "aaaaaaaaaa", side, side, |pie, frame| {
             assert_eq!(pie.layout.total_limit(), limit);
             let mut tries = Vec::new();
-            let mut first_glyph = false;
             let mut widths = Vec::new();
             let mut fitted = None;
             StepFills::rolling_pie(
                 pie,
                 frame,
                 |glyph, size, remaining, _, _| {
-                    if glyph == "0" {
-                        tries.push(size);
-                        first_glyph = true;
-                    }
                     let width = if glyph == "a" {
-                        if first_glyph {
-                            first_glyph = false;
+                        if tries.last() != Some(&size) {
+                            tries.push(size);
                             widths.push(remaining);
                         }
                         f64::from(size)

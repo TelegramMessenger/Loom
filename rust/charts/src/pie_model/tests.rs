@@ -39,7 +39,8 @@ fn counts_start_at_the_mean_and_retarget_from_the_shown_value() {
     let items = [item("a", 10, 1), item("b", 30, 2)];
     let mut counts = CountUp::default();
     let shown = |items: &[PieItem<i32>], counts: &CountUp| {
-        layout(300., 200., 1.).sectors(items, counts.counts(), |_| 0.).0[0].count
+        let (sectors, _) = layout(300., 200., 1.).sectors(items, counts.counts(), |_| 0.);
+        sectors[0].count
     };
     counts.retarget(&items, &[]);
     assert_eq!(shown(&items, &counts), 20);
