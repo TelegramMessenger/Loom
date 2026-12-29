@@ -304,7 +304,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
             send(view, .leftMouseDown, center(3), at: 40)
             XCTAssertTrue(shown.isHeld)
             assertStretch(shown.stretchTarget, values(LoomGlassTouch.transform(size: CGSize(width: 333, height: 48), tracking: true, stretch: .zero)))
-            XCTAssertEqual(log(view), before + "p3;")
+            XCTAssertEqual(log(view), before + "p-1;p3;")
             cancelAtOnce(view)
             XCTAssertFalse(shown.isHeld)
             XCTAssertNil(shown.spring)
