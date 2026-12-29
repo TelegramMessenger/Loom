@@ -19,7 +19,7 @@ pub(crate) fn process_cpu_time() -> Option<Duration> {
     }
 
     unsafe extern "C" {
-        fn clock_gettime(clock: ClockId, time: *mut Timespec) -> c_int;
+        safe fn clock_gettime(clock: ClockId, time: &mut Timespec) -> c_int;
     }
 
     #[cfg(target_os = "linux")]
@@ -31,7 +31,7 @@ pub(crate) fn process_cpu_time() -> Option<Duration> {
         seconds: 0,
         nanoseconds: 0,
     };
-    if unsafe { clock_gettime(PROCESS_CPU_CLOCK, &mut time) } != 0 {
+    if clock_gettime(PROCESS_CPU_CLOCK, &mut time) != 0 {
         return None;
     }
     let seconds = u64::try_from(time.seconds).ok()?;
@@ -52,27 +52,25 @@ pub(crate) fn process_cpu_time() -> Option<Duration> {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut c_void;
-        fn GetProcessTimes(
+        safe fn GetCurrentProcess() -> *mut c_void;
+        safe fn GetProcessTimes(
             process: *mut c_void,
-            created: *mut FileTime,
-            exited: *mut FileTime,
-            kernel: *mut FileTime,
-            user: *mut FileTime,
+            created: &mut FileTime,
+            exited: &mut FileTime,
+            kernel: &mut FileTime,
+            user: &mut FileTime,
         ) -> i32;
     }
 
     let [mut created, mut exited, mut kernel, mut user] =
         std::array::from_fn(|_| FileTime::default());
-    if unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &mut created,
-            &mut exited,
-            &mut kernel,
-            &mut user,
-        )
-    } == 0
+    if GetProcessTimes(
+        GetCurrentProcess(),
+        &mut created,
+        &mut exited,
+        &mut kernel,
+        &mut user,
+    ) == 0
     {
         return None;
     }
