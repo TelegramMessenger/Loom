@@ -3610,32 +3610,32 @@ pub extern "C" fn loom_physics_validated(settings: protocol::Settings) -> protoc
 }
 
 fn physics_field<R: Default>(bytes: *const u8, count: usize, work: impl FnOnce(&[u8]) -> Option<R>) -> R {
-    guard(R::default(), || lend(bytes, count, |data| data.and_then(work).unwrap_or_default()))
+    lend(bytes, count, |data| data.and_then(work).unwrap_or_default())
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_report_field(bytes: *const u8, count: usize, cursor: usize) -> protocol::ReportField {
-    physics_field(bytes, count, |b| protocol::report_field(b, cursor).ok())
+    guard(Default::default(), || physics_field(bytes, count, |b| protocol::report_field(b, cursor).ok()))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_shape_info(bytes: *const u8, count: usize, table: protocol::EventRange, id: i32) -> protocol::ShapeInfo {
-    physics_field(bytes, count, |b| protocol::shape_info(b, table, id))
+    guard(Default::default(), || physics_field(bytes, count, |b| protocol::shape_info(b, table, id)))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_joint_info(bytes: *const u8, count: usize, table: protocol::EventRange, id: i32, kind: u8) -> protocol::JointInfo {
-    physics_field(bytes, count, |b| protocol::joint_info(b, table, id, kind))
+    guard(Default::default(), || physics_field(bytes, count, |b| protocol::joint_info(b, table, id, kind)))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_interpolate(bytes: *const u8, count: usize, table: protocol::SnapshotTable, id: i32, alpha: f32) -> protocol::FramePose {
-    physics_field(bytes, count, |b| protocol::interpolate(b, table, id, alpha, camera::frame_rotation))
+    guard(Default::default(), || physics_field(bytes, count, |b| protocol::interpolate(b, table, id, alpha, camera::frame_rotation)))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_physics_angular_mass(bytes: *const u8, count: usize, table: protocol::SnapshotTable, id: i32, x: f32, y: f32, z: f32) -> f32 {
-    physics_field(bytes, count, |b| protocol::angular_mass(b, table, id, [x, y, z]))
+    guard(Default::default(), || physics_field(bytes, count, |b| protocol::angular_mass(b, table, id, [x, y, z])))
 }
 
 impl Number for protocol::FrameContact {}
@@ -3684,8 +3684,7 @@ extern "C" fn loom_scene_body(
     id: u64, setup: camera::BodySetup, spec: *const u8, length: usize,
     pieces: *const camera::BodyPiece, count: usize, vertices: *const loom_terrain_particles::Vertex, vertex_count: usize,
 ) -> camera::InstalledBody {
-    let failed = camera::InstalledBody { id: -1, ..Default::default() };
-    guard(failed, || {
+    guard(camera::InstalledBody { id: -1, ..Default::default() }, || {
         lend_short(spec, length, |bytes| {
             let bytes = bytes?;
             lend_optional(pieces, count, |parts| {
@@ -3697,7 +3696,7 @@ extern "C" fn loom_scene_body(
                     })?
                 })
             })
-        }).unwrap_or(failed)
+        }).unwrap_or(camera::InstalledBody { id: -1, ..Default::default() })
     })
 }
 
