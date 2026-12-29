@@ -12,10 +12,6 @@ pub struct Slide {
 }
 
 impl Slide {
-    pub fn resumed(target: Option<f64>, focused: bool, from: f64, start: f64) -> Self {
-        Self { target, focused, from, start, drawn: false }
-    }
-
     pub fn offset(&mut self, x: f64, focused: bool, still: bool, time: f64) -> f64 {
         match self.target {
             Some(target) if focused != self.focused && !still => {
@@ -64,6 +60,19 @@ impl SearchSlides {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_prompt_slides_only_when_the_focus_changes() {
+        let mut slide = Slide::default();
+        assert_eq!(slide.offset(110., false, false, 0.), 0.);
+        assert_eq!(slide.offset(90., false, false, 1.), 0.);
+        assert_eq!(slide.offset(10., true, false, 2.), 80.);
+        let middle = slide.offset(10., true, false, 2.1);
+        assert!((1. ..40.).contains(&middle), "{middle}");
+        assert_eq!(slide.offset(90., false, false, 2.1), middle - 80.);
+        assert_eq!(slide.offset(90., false, false, 2.3), 0.);
+        assert_eq!(slide.offset(10., true, true, 3.), 0.);
+    }
 
     #[test]
     fn a_slide_starts_where_the_icon_was_and_turns_back_midway() {
