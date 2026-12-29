@@ -704,6 +704,29 @@ fn pill_slides_from_visible_selection_and_tracks_fractional_positions_immediatel
 }
 
 #[test]
+fn the_slide_uses_the_destination_after_scroll_clamping() {
+    let frame = Frame { width: 150., height: 40., ..Default::default() };
+    for (shorter, keeps_sliding) in [(0, true), (3, false)] {
+        let mut titles = SegmentTitles { labels: vec!["Tab".into(); 4], value: 3., ..Default::default() };
+        let mut strip = Strip::default();
+        let mut widths = [36.; 4];
+        strip.place(&titles, frame, false, &widths);
+        strip.update(&titles, Some(0.));
+        let point = Point { x: 45., y: 20. };
+        strip.touch(Touch::Press(point), Some(1.));
+        strip.touch(Touch::Release(point), Some(1.));
+        titles.value = 2.;
+        assert!(strip.update(&titles, Some(1.05)));
+        let target = strip.state.layout.pill(strip.state.scroll_offset, 2.).unwrap();
+        widths[shorter] = 24.;
+        strip.place(&titles, frame, false, &widths);
+        let moving = strip.update(&titles, Some(1.1));
+        assert_eq!(strip.state.layout.pill(strip.state.scroll_offset, 2.), Some(if keeps_sliding { target } else { Frame { x: target.x + 12., ..target } }));
+        assert_eq!(moving, keeps_sliding);
+    }
+}
+
+#[test]
 fn the_clicked_pill_keeps_its_spring_only_until_its_target_frame_changes() {
     let mut titles = SegmentTitles {
         labels: vec!["All".into(), "New".into()],
