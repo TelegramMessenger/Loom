@@ -4506,20 +4506,10 @@ extern "C" fn loom_shader_sprites(
     })
 }
 
-#[repr(C)]
-#[derive(Default, Clone, Copy)]
-struct LoomShaderWork {
-    count: usize,
-    boxes: f64,
-    covered: f64,
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn loom_shader_records(
     id: u64,
-    x: f32,
-    y: f32,
-    width: usize,
+    bounds: shader::LoomShaderRecordBounds,
     params: *const f32,
     count: usize,
     packed: *const f32,
@@ -4534,21 +4524,23 @@ extern "C" fn loom_shader_records(
     capacity: usize,
     sample: Option<Sample>,
     context: u64,
-) -> u32 {
-    guard(FAILED, || {
+) -> shader::LoomShaderRecordFit {
+    guard(shader::LoomShaderRecordFit::FAILED, || {
+        let mut fitted = shader::LoomShaderRecordFit::default();
         if bytes > (4 << 20) || count > 33 || length > 20 * 16384 || capacity > 4 * shader::MAX_PIXELS {
-            return REFUSED;
+            fitted.state = REFUSED;
+            return fitted;
         }
-        change(
+        let state = change(
             (params, count),
-            (packed, length),
+            (if length == 0 { NonNull::dangling().as_ptr() } else { packed }, length),
             (if bytes == 0 { no_input() } else { texture }, bytes),
-            (picture, capacity),
+            (if capacity == 0 { NonNull::dangling().as_ptr() } else { picture }, capacity),
             |params, packed, pixels, picture| {
-                shader::records(
+                shader::fitted_records(
                     id,
-                    [x, y],
-                    width,
+                    &bounds,
+                    &mut fitted,
                     params,
                     packed,
                     shader::Atlas { pixels, width: columns, linear, allow_nonfinite_args },
@@ -4557,7 +4549,9 @@ extern "C" fn loom_shader_records(
                     &mut sampler(sample, context),
                 )
             },
-        )
+        );
+        fitted.state = state;
+        fitted
     })
 }
 
@@ -7687,16 +7681,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_shader_workload(packed:*const f32,length:usize,width:usize,height:usize,x:f32,y:f32) -> LoomShaderWork = LoomShaderWork::default(), {
-        if length > 20 * 16384 || !length.is_multiple_of(20) { return LoomShaderWork::default() }
-        lend(packed, length, |items| {
-            let (count, boxes, covered) = shader::workload(items.unwrap_or_default(), width, height, [x, y]);
-            LoomShaderWork { count, boxes, covered }
-        })
-    };
-}
-
-control_calls! {
     fn loom_compiler_build(call:Option<crate::page::host::Call>) -> LoomBridgeAnswer = FAILED_ANSWER,
         compiler_call(call, crate::compiler::screens::build);
 }
@@ -9036,7 +9020,6 @@ mod search_field {
             clears: flags.cancellation() == search::Cancellation::Clear,
         };
         fn loom_search_action(flags:Search,event:*const u8,count:usize,responder:bool) -> u8 = 0, string(event, count, |s| flags.editor_action(s, responder) as u8);
-        fn loom_search_press(flags:Search,x:f64,y:f64,metrics:Metrics,scale:f64) -> bool = false, flags.presses_clear(Point { x, y }, metrics.layout(), scale);
         fn loom_search_release(flags:Search,x:f64,y:f64,pressed:bool,responder:bool,metrics:Metrics,scale:f64) -> u8 = 0, flags.release(Point { x, y }, pressed, responder, metrics.layout(), scale) as u8;
         fn loom_search_frames(metrics:Metrics) -> Frames = Frames::default(), {
             let layout = metrics.layout();
