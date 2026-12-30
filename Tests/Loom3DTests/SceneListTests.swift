@@ -212,6 +212,43 @@ final class SceneListTests: XCTestCase {
         XCTAssertTrue(layer.isCovered)
     }
 
+    func testASnapshotShowsTheSceneAsTheCardDrewIt() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Fixtures/scene3d")
+        for name in ["plain", "linear", "terrain", "small-letters", "blurred-edge"] {
+            let frame = try frame(of: String(contentsOf: folder.appendingPathComponent(name + ".loom"), encoding: .utf8))
+            let card = try pixels(of: frame), layers = frame.layer.superlayer?.sublayers?.count, size = frame.layer.drawableSize
+            for isGivenBack in [false, true] {
+                if isGivenBack { frame.layer.drawableSize = CGSize(width: 1, height: 1) }
+                let image = try XCTUnwrap(frame.view.snapshotImage(scale: CGFloat(card.width) / 200), name)
+                XCTAssertEqual([image.width, image.height], [card.width, card.height], name)
+                let data = try XCTUnwrap(image.dataProvider?.data) as Data
+                var sum = 0
+                for pixel in 0 ..< card.width * card.height {
+                    let place = pixel / card.width * image.bytesPerRow + pixel % card.width * 4
+                    sum += (0 ..< 3).map { abs(Int(card.bytes[pixel * 3 + $0]) - Int(data[place + $0])) }.max() ?? 0
+                }
+                XCTAssertLessThan(Double(sum) / Double(card.width * card.height), 1, name)
+                XCTAssertEqual(frame.layer.superlayer?.sublayers?.count, layers, name)
+                XCTAssertEqual(frame.layer.targetCount, 0, name)
+                if !isGivenBack { XCTAssertEqual(frame.layer.drawableSize, size, name) }
+            }
+        }
+    }
+
+    func testASnapshotKeepsTheShaderOfASceneAtRest() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Fixtures/scene3d/own-material.loom")
+        let frame = try frame(of: String(contentsOf: file, encoding: .utf8))
+        let snapshot = { try XCTUnwrap(frame.view.snapshotImage(scale: 1)?.dataProvider?.data) as Data }
+        let before = try snapshot(), program = frame.words[try frame.last(15) + 1]
+        let has = { (id: UInt64) in [UInt8(120)].withUnsafeBufferPointer { LoomSceneLayer.hasProgram(id, text: $0.baseAddress!, length: 1, display: nil) } }
+        XCTAssertTrue(has(program))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 5.2))
+        for other in 0 ..< 32 { XCTAssertFalse(has(.max - UInt64(other))) }
+        XCTAssertFalse(has(program))
+        XCTAssertEqual(try snapshot(), before)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 5.2))
+    }
+
     func testAListWithOneWrongNumberShowsNothing() throws {
         let frame = try frame(of: "Scene3D(shadows: true) { Mesh(.box).position([0, 1, 0]); Mesh(.plane).size([9, 1, 9]) }.frame(width: 200, height: 160)")
         XCTAssertTrue(frame.isShown)

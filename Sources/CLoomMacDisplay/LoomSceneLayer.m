@@ -233,13 +233,14 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
     id<MTLRenderCommandEncoder> _pass;
     id<CAMetalDrawable> _drawable;
     int _flying;
-    BOOL _isAwaited, _isWatched, _hasShown, _hasGivenBack;
+    BOOL _isAwaited, _isWatched, _hasShown, _hasGivenBack, _isStill;
     CFTimeInterval _keeps, _restsAt;
     NSUInteger _turn;
     NSData *_words;
     id<MTLBuffer> _numbers;
     LoomSceneStore *_store;
     NSMutableDictionary<NSNumber *, LoomSceneProgram *> *_programs;
+    id<MTLTexture> _still;
 }
 
 + (CFTimeInterval)coveredDelay { return coveredDelay; }
@@ -352,6 +353,67 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
     for (int i = 0; i < mostSlots; i++) _targets[i] = nil;
 }
 
++ (NSArray<CALayer *> *)stillsUnder:(NSArray<CALayer *> *)roots {
+    NSMutableArray<CALayer *> *open = [roots mutableCopy], *stills = [NSMutableArray new];
+    while (open.count) {
+        CALayer *layer = open.lastObject;
+        [open removeLastObject];
+        if (layer.hidden) continue;
+        [open addObjectsFromArray:layer.sublayers ?: @[]];
+        if (![layer isKindOfClass:LoomSceneLayer.class] || !layer.superlayer) continue;
+        CALayer *still;
+        @autoreleasepool { still = [(LoomSceneLayer *)layer still]; }
+        if (!still) continue;
+        [layer.superlayer insertSublayer:still above:layer];
+        [stills addObject:still];
+    }
+    return stills;
+}
+
+- (CALayer *)still {
+    id<MTLCommandBuffer> frame = _words ? [queue commandBuffer] : nil;
+    if (!frame) return nil;
+    const uint64_t *words = _words.bytes;
+    _isStill = YES;
+    BOOL isWhole = [self carryOut:words until:words + _words.length / 8 numbers:_numbers store:_store in:frame] && !_pass;
+    [_pass endEncoding];
+    id<MTLTexture> picture = _still;
+    _pass = nil;
+    _still = nil;
+    _isStill = NO;
+    if (!_isWatched) [self clear];
+    if (!isWhole || !picture) return nil;
+    size_t width = picture.width, height = picture.height, row = (width * 4 + 255) & ~(size_t)255;
+    id<MTLBuffer> pixels = [gpu newBufferWithLength:row * height options:MTLResourceStorageModeShared];
+    id<MTLBlitCommandEncoder> copy = pixels ? [frame blitCommandEncoder] : nil;
+    if (!copy) return nil;
+    [copy copyFromTexture:picture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(width, height, 1)
+                 toBuffer:pixels destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:row * height];
+    [copy endEncoding];
+    [frame commit];
+    [frame waitUntilCompleted];
+    if (frame.status != MTLCommandBufferStatusCompleted) return nil;
+    CGDataProviderRef bytes = CGDataProviderCreateWithCFData((__bridge CFDataRef)[NSData dataWithBytes:pixels.contents length:row * height]);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = CGImageCreate(width, height, 8, 32, row, space, kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst, bytes, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(bytes);
+    if (!image) return nil;
+    CALayer *still = CALayer.layer;
+    still.anchorPoint = self.anchorPoint;
+    still.bounds = self.bounds;
+    still.position = self.position;
+    still.transform = self.transform;
+    still.zPosition = self.zPosition;
+    still.opaque = self.opaque;
+    still.opacity = self.opacity;
+    still.contentsGravity = self.contentsGravity;
+    still.contentsScale = self.contentsScale;
+    still.contents = (__bridge id)image;
+    CGImageRelease(image);
+    return still;
+}
+
 - (NSUInteger)targetCount {
     NSUInteger count = 0;
     for (int i = 0; i < mostSlots; i++) count += _targets[i] != nil;
@@ -450,6 +512,7 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
 
 - (id<MTLTexture>)target:(NSUInteger)slot {
     if (slot != screenSlot) return slot < mostSlots ? _targets[slot] : nil;
+    if (_isStill) return _still;
     if (!_drawable) _drawable = [self nextDrawable];
     return _drawable.texture;
 }
@@ -473,6 +536,13 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
             case 1: {
                 if (!isSide(x) || !isSide(y)) return NO;
                 MTLPixelFormat format = a ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatBGRA8Unorm;
+                if (_isStill) {
+                    MTLTextureDescriptor *plan = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:x height:y mipmapped:NO];
+                    plan.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+                    plan.storageMode = MTLStorageModePrivate;
+                    _still = [gpu newTextureWithDescriptor:plan];
+                    break;
+                }
                 if (self.pixelFormat != format || !_hasShown) {
                     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
                     self.pixelFormat = format;
@@ -587,7 +657,7 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
                 bound[0][0] = (Records){mesh->corner, 0};
                 break;
             case 10: case 11: {
-                id<MTLTexture> picture = kind == 10 ? [store pictureOf:more decoded:b != 0] : b < mostSlots ? (b ? _targets[b] : _drawable.texture) : nil;
+                id<MTLTexture> picture = kind == 10 ? [store pictureOf:more decoded:b != 0] : b < mostSlots ? (b ? _targets[b] : _isStill ? _still : _drawable.texture) : nil;
                 if (!picture || picture.sampleCount > 1 || !(picture.usage & MTLTextureUsageShaderRead)) return NO;
                 for (int i = 0; i < 4; i++) if (picture == shown[i]) return NO;
                 [_pass setFragmentTexture:picture atIndex:a];
