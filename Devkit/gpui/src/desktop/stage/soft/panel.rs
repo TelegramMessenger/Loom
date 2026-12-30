@@ -516,7 +516,7 @@ mod tests {
         let page = picture_page(source, &page_config(1., 0, &[]));
         for scale in [1, 100] {
             loom_panel_begin(40., 20.);
-            assert!(loom_host_page_element_picture(page, 0, 40., 20., (scale as f32).min(64.), 0., 0.));
+            assert!(loom_host_page_element_picture(page, 0, 40., 20., (scale as f32).min(64.), 0., 0., false));
             let panel = loom_panel_end(1, scale as f32);
             assert_eq!([panel.width, panel.height], [40 * scale, 20 * scale]);
             let drawn = pixels(1, panel).unwrap();
@@ -542,7 +542,7 @@ mod tests {
             let source = format!(r##"Text {{ Span("M").color("#ff0000"){conceal} }}.frame(width: 200, height: 100)"##);
             let page = picture_page(&source, &config);
             loom_panel_begin(200., 100.);
-            assert!(loom_host_page_element_picture(page, 0, 200., 100., 1., 0., 0.));
+            assert!(loom_host_page_element_picture(page, 0, 200., 100., 1., 0., 0., false));
             let drawn = pixels(id, loom_panel_end(id, 1.)).unwrap();
             assert_eq!(drawn.iter().any(|pixel| pixel[0] > pixel[1] && pixel[0] > pixel[2]), conceal.is_empty());
             assert!(loom_bridge::loom_bridge_free(page));
@@ -566,7 +566,7 @@ mod tests {
         let before = state();
         let root = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.root()).0).unwrap();
         assert_ne!(root, 0);
-        let take = |element| loom_host_page_element_picture(page, element, 200., 100., 1., 0., 0.);
+        let take = |element| loom_host_page_element_picture(page, element, 200., 100., 1., 0., 0., element != 0);
         let drawn = panel(1, 1., || {
             assert!(!take(root));
             assert!(take(0));
