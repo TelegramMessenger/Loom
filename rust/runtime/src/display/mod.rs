@@ -1,6 +1,7 @@
 mod finite;
 mod answers;
 mod glass_pull;
+pub use glass_pull::GlassPull;
 pub(crate) use answers::Answers;
 mod scroller;
 pub use scroller::ScrollerFade;
@@ -75,9 +76,10 @@ pub use chart::{
 mod affine;
 mod flight;
 mod row_flight;
+mod row_settle;
 mod row_moves;
 pub(crate) use row_flight::RowFlight;
-pub use row_flight::RowLabel;
+pub use row_flight::{OpenRow, RowButton, RowLabel, RowSettling};
 mod matched;
 pub(crate) use matched::Matches;
 pub use flight::FlightGroup;

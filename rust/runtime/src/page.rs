@@ -57,7 +57,6 @@ pub struct Surface {
     pub reduces_motion: bool,
     pub reduces_transparency: bool,
     pub flat_glass: bool,
-    pub nests_glass: bool,
     pub raises_thumbs: bool,
     pub overflows_viewport: bool,
     pub inactive: bool,
@@ -77,6 +76,7 @@ pub struct Surface {
     pub resources: u64,
     pub accessibility: bool,
     pub rests: bool,
+    pub host_window_input: bool,
 }
 
 pub struct HostPlacement {
@@ -279,6 +279,7 @@ pub struct Page<'doc> {
     /// The host asked the document's handlers about the key or the paste it is sending.
     host_asked_document: bool,
     host_changed: bool,
+    pin_readers: Option<row_pins::Readers>,
     told_offsets: Vec<(InstanceId, [f64; 2])>,
     pending_environment: bool,
     host_animation: Option<PendingAnimation>,
@@ -613,6 +614,9 @@ impl<'doc> Page<'doc> {
         let mut display = Box::<Display>::default();
         display.scene_only = config.scene_only;
         session.draws_named_effects = surface.draws_named_effects;
+        if session.has_document_scope() && surface.now.is_finite() && surface.now > 0.0 {
+            session.set_scope_clock(surface.now);
+        }
         let facts = session.document().facts();
         display.exits = config.exits;
         display.skip_field_labels = facts.skip_field_labels;
@@ -663,6 +667,7 @@ impl<'doc> Page<'doc> {
             reports_edits: config.exits == Exits::Hosted,
             host_asked_document: false,
             host_changed: config.deferred,
+            pin_readers: None,
             told_offsets: Vec::new(),
             pending_environment: false,
             host_animation: None,
@@ -1027,6 +1032,34 @@ impl<'doc> Page<'doc> {
         &self.session
     }
 
+    pub fn document_scope(&self) -> Option<&crate::document_scope::DocumentScope> {
+        self.session.document_scope()
+    }
+
+    pub fn inherit_document_scope(&mut self, previous: &mut Self) {
+        self.session.inherit_document_scope(&mut previous.session);
+    }
+
+    pub fn attach_scope(&mut self, scope: &crate::document_scope::DocumentScope) -> bool {
+        if !scope.attach(&mut self.session) {
+            return false;
+        }
+        if self.surface.now.is_finite() && self.surface.now > 0.0 {
+            self.session.set_scope_clock(self.surface.now);
+        }
+        true
+    }
+
+    pub fn detach_scope(&mut self, scope: &crate::document_scope::DocumentScope) {
+        scope.detach(&mut self.session);
+    }
+
+    pub(crate) fn attached_scope_member(&self) -> Option<(u64, u64)> {
+        self.session
+            .attached_scope_membership()
+            .map(|membership| (membership.scope.id(), membership.member))
+    }
+
     pub fn set_host_texts(&mut self, names: &[&str]) -> Vec<u32> {
         let current = &self.layout.host_texts;
         if current.len() == names.len() && names.iter().all(|name| current.contains(*name)) {
@@ -1180,6 +1213,55 @@ impl<'doc> Page<'doc> {
     pub fn restore_swiped_rows(&mut self, rows: Vec<crate::controls::reveal::RowState>) {
         self.layout.restore_rows(rows);
         self.host_changed = true;
+    }
+
+    pub fn wheel_rows(
+        &mut self,
+        event: crate::controls::row_wheel::RowWheelEvent,
+        slide: Option<Scroll>,
+    ) -> Result<crate::controls::row_wheel::RowWheelAnswer> {
+        if !self.session.document().facts().has_reveal {
+            return Ok(crate::controls::row_wheel::RowWheelAnswer { rests: true, ..Default::default() });
+        }
+        self.layout.hosts_row_wheel = true;
+        let rows: Vec<_> = self.layout.swiped_rows().collect();
+        let is_open = self.layout.wants_open_row();
+        self.after_slide(slide, |controls, scene, _| controls.wheel_rows(scene, event, &rows, is_open))
+    }
+
+    pub fn take_row_steps(&mut self) -> Vec<crate::controls::row_wheel::RowStep> {
+        self.interaction.as_mut().map_or_else(Vec::new, |state| state.controls.take_row_steps())
+    }
+
+    pub fn drop_row_wheel(&mut self) {
+        if let Some(state) = &mut self.interaction {
+            state.controls.drop_row_wheel();
+        }
+    }
+
+    pub fn open_row(&mut self) -> Option<(crate::display::OpenRow, String)> {
+        let row = self.layout.open_row()?;
+        Some((row, self.layout.id(&self.session, row.element())))
+    }
+
+    pub fn lies_on_open_row(&mut self, point: Point, slide: Option<Scroll>) -> Result<bool> {
+        let row = self.layout.active_row().and_then(|(element, size)| Some((self.layout.instance(element)?, size)));
+        let Some((instance, size)) = row else { return Ok(false) };
+        self.after_slide(slide, |controls, scene, _| controls.lies_on_row(scene, instance, size, point))
+    }
+
+    pub fn settling_rows(&self) -> Vec<crate::display::RowSettling> {
+        self.layout.settling_rows()
+    }
+
+    pub fn buttons_without_icons(&self) -> Vec<crate::display::RowButton> {
+        self.layout.buttons_without_icons()
+    }
+
+    pub fn give_row_icons(&mut self, icons: Vec<Option<crate::controls::reveal::RowIcon>>, host: &mut impl TextHost) -> Result<bool> {
+        let changed = self.layout.give_row_icons(icons, &self.session, host)?;
+        self.host_changed |= changed;
+        Ok(changed)
     }
 
     pub fn held_swipe(&self) -> Option<crate::controls::swipe::Held> {
@@ -1379,6 +1461,7 @@ impl<'doc> Page<'doc> {
         if !step.is_finite() || self.layout.layout.tree.n(scroll).kind != crate::layout::tree::Kind::Scroll {
             return None;
         }
+        self.navigation.cancel(id);
         self.layout.scroll_by_key(&self.session, scroll, step, glides);
         Some(())
     }
@@ -1558,6 +1641,9 @@ impl<'doc> Page<'doc> {
 
     pub fn host_motion_schedule(&self) -> (bool, f64) {
         let (immediate, frame, due) = self.schedule(false);
+        if self.navigation.has_replies() {
+            return (true, due);
+        }
         if !immediate && frame && self.display.drawing().is_some_and(|s| {
             s.wake.into_iter().chain(s.field_wake).all(|delay| delay > crate::display::FRAME)
         }) {
@@ -1627,6 +1713,7 @@ impl<'doc> Page<'doc> {
             || wake.is_some_and(|delay| delay <= 0.);
         let due = [
             if self.host_timers { None } else { self.session.next_deadline() },
+            self.session.next_frame(self.surface.now),
             scene.and_then(|s| s.next(self.surface.now, turns)),
             self.tips().and_then(|tips| tips.next_due()),
             self.layout.row_drag.as_ref().and_then(|drag| drag.due()),
@@ -1634,7 +1721,7 @@ impl<'doc> Page<'doc> {
             self.interaction.as_ref().and_then(|i| i.controls.bar_page_due()),
             self.interaction.as_ref().and_then(|i| i.typing.as_ref()?.drag.scrolls_at()),
             self.interaction.as_ref().and_then(|i| i.drops.due()),
-            self.document_events.due(),
+            self.document_events_due(),
             self.effects.due(),
         ]
         .into_iter()
@@ -1834,6 +1921,7 @@ impl<'doc> Page<'doc> {
         if self.effects.take_changed() {
             self.revision = self.revision.checked_add(1).ok_or(Error::Limit("revision"))?;
         }
+        if self.pin_readers.is_some() { self.publish_pin_rows(); }
         self.snapshot()
     }
 
@@ -2434,7 +2522,7 @@ impl<'doc> Page<'doc> {
         self.sync_controls()?;
         let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
         view.position_pins(&self.session, &self.layout, plan.positions().collect())?;
-        view.pin_offset = plan.offset;
+        view.set_pin_offset(plan.offset);
         if self.layout.limits.draws_pins {
             let changed = self.layout.place_pins(&plan.local);
             let previous = self.layout.pin_scroll.as_deref();
@@ -2454,7 +2542,7 @@ impl<'doc> Page<'doc> {
         let previous = plan.offset;
         if !plan.slide(offset) { return false; }
         if previous != plan.offset {
-            if let Some(input) = &mut self.interaction { input.view.pin_offset = plan.offset; }
+            if let Some(input) = &mut self.interaction { input.view.set_pin_offset(plan.offset); }
             if self.layout.limits.draws_pins && plan.local.len() > plan.fixed_count {
                 let y = plan.offset;
                 self.slide_pin_groups(y);
@@ -2477,7 +2565,7 @@ impl<'doc> Page<'doc> {
             self.host_changed = true;
         }
         let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
-        view.pin_offset = 0.;
+        view.set_pin_offset(0.);
         view.position_pins(&self.session, &self.layout, pins.into_iter().map(|(id, y)| (id, crate::display::PinPosition::Viewport(y))).collect())
     }
 
@@ -2830,8 +2918,12 @@ impl<'doc> Page<'doc> {
         self.interaction.as_ref()?.controls.hold_deadline()
     }
 
-    pub fn forward_glass_presses(&mut self, presses: impl IntoIterator<Item = (InstanceId, [f64; 4])>) {
-        self.layout.forward_glass_presses(presses);
+    pub fn forward_glass_presses(&mut self, presses: impl IntoIterator<Item = (InstanceId, [f64; 4], Option<(f64, bool)>)>) {
+        self.layout.forward_glass_presses(presses, self.surface.grid.density());
+    }
+
+    pub fn glass_press_pose(&self, id: InstanceId, time: f64) -> Option<[f64; 4]> {
+        Some(self.layout.glass_pull(self.layout.live(id)?)?.pose(time))
     }
 
     pub fn glass_press(&mut self, point: Point) -> Result<crate::controls::page::GlassPress> {
@@ -5346,6 +5438,7 @@ impl<'doc> Page<'doc> {
                     }
                     if let Change::ScrollByKey { instance, step, glides } = change {
                         let e = self.layout.element(instance as usize).ok_or(Error::InvalidReference)?;
+                        self.navigation.cancel(self.layout.identity(e));
                         self.layout.scroll_by_key(session, e, step, glides);
                         changed = true;
                     }
@@ -5525,8 +5618,14 @@ impl<'doc> Page<'doc> {
         let prior = self.session.revision();
         self.layout.hear_typing(&self.session, events);
         self.session.draws_named_effects = surface.draws_named_effects;
+        if self.session.has_document_scope() && surface.now.is_finite() {
+            self.session.set_scope_clock(surface.now);
+        }
         self.session.step_with_more(&mut self.layout, events)?;
         self.session.keep_animation(self.host_animation.take());
+        if self.layout.draws_frame {
+            self.session.advance_frames(surface.now)?;
+        }
         let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
         if surface.now > self.surface.now {
             for (name, id, [x, y, z, _]) in hovered {
@@ -5784,7 +5883,6 @@ impl<'doc> Page<'doc> {
             self.layout.redraw();
         }
         self.layout.reduces_transparency = surface.reduces_transparency;
-        self.layout.nests_glass = surface.nests_glass;
         self.layout.raises_thumbs = surface.raises_thumbs;
         self.layout.overflows_viewport = surface.overflows_viewport;
         self.layout.button_feedback = surface.button_feedback;
@@ -5941,6 +6039,7 @@ pub mod hosted;
 pub(crate) mod row_drag;
 mod scene_input;
 
+pub mod row_pins;
 mod code_input;
 mod document_events;
 mod document_keys;

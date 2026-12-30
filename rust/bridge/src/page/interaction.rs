@@ -593,6 +593,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(23), Input::Bool(bounces)] => Control::HostBounces(bounces),
         &[Input::Int(25), x, y, delta, Input::Bool(vertical)] => Control::StretchEdge { point: point(x, y)?, delta: scalar(delta)?, vertical },
         &[Input::Int(24), Input::Bool(rests)] => Control::HostRests(rests),
+        &[Input::Int(27)] => Control::CancelScroll,
         &[Input::Int(22), x, y] => Control::LiftSpeed { velocity: point(x, y)? },
         &[Input::Int(14)] => Control::DropSwipe,
         &[Input::Int(13), Input::Bool(late), Input::Bool(trailing), Input::Bool(leading)] => Control::SwipeRules { late, refused: [trailing, leading] },
@@ -5901,6 +5902,221 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(count, 59);
     }
 
+    const MOVE_ROWS: &str = r#"state rows = ["a", "b", "c", "d"]
+        VStack(spacing: 0) {
+            for row in rows key row {
+                Rect().frame(width: 200, height: 40).id(row).onTap { emit("tap", row) }
+            }.onMove { emit("move", from, to) }
+            Spacer()
+        }"#;
+
+    fn row_input(id: u64, now: f64, event: &[Input<'_>]) {
+        use Input::{Int, List, Text};
+        let mut surface = small_surface(now);
+        surface[1] = Int(200);
+        requested(id, &[Text("render"), List(&surface), List(&[])]);
+        if !event.is_empty() {
+            hosted_input(id, &surface, 0., 0., &[List(event)]).unwrap();
+        }
+    }
+
+    fn lifted_frames(id: u64) -> Option<(Frame, Frame)> {
+        crate::with_page_snapshot(id, |s| {
+            (0..s.session.instances().len()).find_map(|i| {
+                let e = s.layout.element(i)?;
+                let offset = s.layout.lifted_offset(e)?;
+                let slot = s.layout.shifted_frame(e);
+                (slot.width > 0. && slot.height > 0.).then_some((slot, Frame {
+                    x: slot.x + offset.x, y: slot.y + offset.y, ..slot
+                }))
+            })
+        }).unwrap()
+    }
+
+    #[test]
+    fn row_lift_follows_the_pointer_then_lands_in_the_gap() {
+        use Input::{Bool, Int, Null};
+        use loom_runtime::display::Step;
+        install_field_host();
+        let id = hosted(&format!("{MOVE_ROWS}.background(.card)"));
+        row_input(id, 0., &[Int(0), Int(100), Int(20), Int(1)]);
+        row_input(id, 0., &[Int(6), Int(100), Int(70), Int(4)]);
+        let left = 1. - loom_motion::Curve::named("default", 0.25, 0.).progress(0.1);
+        for (now, y) in [(0., 0.), (0.05, 33.3), (0.07, 41.4), (0.1, 47.1), (0.2, 50.), (0.25, 50.)] {
+            row_input(id, now, &[]);
+            let (slot, at) = lifted_frames(id).unwrap();
+            assert!((at.y - y).abs() <= 0.1, "{now}: {at:?}");
+            if let Some((_, shift)) = [(0., -40.), (0.1, -40. * left), (0.25, 0.)].into_iter().find(|&(t, _)| t == now) {
+                let gap = crate::with_page_snapshot(id, |s| s.display.drawing().unwrap().commands.iter().find_map(|cmd| match cmd.step {
+                    Step::Fill { shell, .. } if shell.frame.height == 40. => Some(shell.frame.y),
+                    _ => None,
+                })).unwrap().unwrap();
+                assert!((gap - slot.y - shift).abs() < 0.001, "{now}: {gap} {slot:?}");
+            }
+        }
+        row_input(id, 1., &[Int(1), Int(100), Int(70), Null, Bool(false)]);
+        let (_, at) = lifted_frames(id).unwrap();
+        assert_eq!(at.y, 50.);
+        row_input(id, 1.1, &[]);
+        assert!((lifted_frames(id).unwrap().1.y - (40. + 10. * left)).abs() < 0.001);
+        row_input(id, 1.25, &[]);
+        assert!(lifted_frames(id).is_none());
+        let y = crate::with_page_snapshot(id, |s| {
+            (0..s.session.instances().len()).filter_map(|i| s.layout.element(i))
+                .find(|&e| s.layout.id(s.session, e) == "a")
+                .map(|e| s.layout.shifted_frame(e).y)
+        }).unwrap();
+        assert_eq!(y, Some(40.));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn row_lift_keeps_the_grab_point_in_lists_chips_and_grids() {
+        use Input::Int;
+        install_field_host();
+        let id = hosted(MOVE_ROWS);
+        row_input(id, 0., &[Int(0), Int(100), Int(10), Int(1)]);
+        row_input(id, 0., &[Int(6), Int(100), Int(60), Int(4)]);
+        row_input(id, 1., &[]);
+        let at = lifted_frames(id).unwrap().1;
+        assert_eq!((at.x, at.y), (0., 50.));
+        row_input(id, 1., &[Int(6), Int(130), Int(110), Int(4)]);
+        row_input(id, 2., &[]);
+        let at = lifted_frames(id).unwrap().1;
+        assert_eq!((at.x, at.y), (0., 100.));
+        assert!(crate::free(id));
+        let id = hosted(&MOVE_ROWS.replace(".onMove {", ".onMove(hold: true) {"));
+        row_input(id, 0., &[Int(0), Int(100), Int(20), Int(1)]);
+        for y in [20, 50] {
+            row_input(id, 1., &[Int(6), Int(130), Int(y), Int(4)]);
+            let at = lifted_frames(id).unwrap().1;
+            assert_eq!((at.x, at.y, at.height), (0., 0., 40.));
+        }
+        row_input(id, 2., &[]);
+        let at = lifted_frames(id).unwrap().1;
+        assert_eq!((at.x, at.y), (0., 30.));
+        assert!(crate::free(id));
+        let chips = r#"VStack(spacing: 0) { HStack(spacing: 0) {
+            for chip in ["a", "b", "c", "d"] key chip { Rect().frame(width: 50, height: 40).id(chip).onTap { emit("tap", chip) } }.onMove { emit("move", from, to) }
+        } Spacer() }"#;
+        let grid = r#"Grid(columns: 2, spacing: 0) {
+            for cell in ["a", "b", "c", "d"] key cell { Rect().frame(width: 100, height: 100).id(cell) }.onMove { emit("move", from, to) }
+        }"#;
+        let wrap = r#"state chips = [["id": "a", "width": 50], ["id": "b", "width": 100], ["id": "c", "width": 100], ["id": "d", "width": 50]]
+        Wrap(spacing: 0) {
+            for chip in chips key chip.id { Rect().frame(width: chip.width, height: 40).id(chip.id) }.onMove { emit("move", from, to) }
+        }.frame(width: 200)"#;
+        for (page, down, first, last, expected) in [
+            (chips, (25, 20), Some((25, 120)), (130, 30), (105., 0.)),
+            (grid, (50, 50), Some((52, 52)), (150, 160), (100., 110.)),
+            (wrap, (100, 20), None, (100, 60), (50., 40.)),
+        ] {
+            let id = hosted(page);
+            row_input(id, 0., &[Int(0), Int(down.0), Int(down.1), Int(1)]);
+            if let Some((x, y)) = first {
+                row_input(id, 0., &[Int(6), Int(x), Int(y), Int(4)]);
+                assert!(lifted_frames(id).is_none());
+            }
+            row_input(id, 0., &[Int(6), Int(last.0), Int(last.1), Int(4)]);
+            row_input(id, 1., &[]);
+            let (slot, at) = lifted_frames(id).unwrap();
+            assert_eq!((at.x, at.y), expected, "{page}");
+            if page == wrap { assert_eq!(slot.x, 0.); }
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn row_lift_slides_only_the_neighbour_into_the_first_slot() {
+        use Input::Int;
+        use loom_runtime::display::{Effect, Step};
+        install_field_host();
+        let id = hosted(&MOVE_ROWS.replace("Rect()", "Rect().fill(.accent)"));
+        row_input(id, 0., &[Int(0), Int(100), Int(20), Int(1)]);
+        row_input(id, 0., &[Int(6), Int(100), Int(60), Int(4)]);
+        row_input(id, 0., &[]);
+        let shifts = || crate::with_page_snapshot(id, |s| {
+            s.display.drawing().unwrap().commands.iter().filter_map(|cmd| match cmd.step {
+                Step::Group { effect: Effect::Transform(t), .. } if t.ty > 0. => {
+                    let key = s.session.instances()[cmd.instance as usize].row_key.unwrap();
+                    assert_eq!(s.session.values().text(key).unwrap(), "b");
+                    Some(t.ty)
+                }
+                _ => None,
+            }).collect::<Vec<_>>()
+        }).unwrap();
+        assert_eq!(shifts(), [40.]);
+        row_input(id, 1., &[]);
+        assert!(shifts().is_empty());
+        assert!(!crate::with_page_snapshot(id, |s| s.moves_on).unwrap());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn row_lift_follows_a_scroll_path_and_stops_at_the_start_of_a_strip() {
+        use Input::{Bool, Int};
+        install_field_host();
+        let id = hosted(r#"state y = 0
+        ZStack(alignment: .topLeading) {
+            ScrollView(offset: $y) { Rect().frame(height: 2000).fillWidth().onTap { emit("page") } }.fillWidth().fillHeight().id("scroll")
+            VStack(spacing: 0) { for row in ["a", "b", "c"] key row { Rect().frame(width: 100, height: 40).id(row) }.onMove { emit("move", from, to) } }
+                .offset(y: 200).scrollPath(offset: 0, at: [0, 200], y: [200, 0])
+        }.fillWidth().fillHeight()"#);
+        row_input(id, 0., &[Int(3), Int(50), Int(10), Int(0), Int(-200), Int(0), Int(0), Bool(true), Int(0), Bool(false)]);
+        row_input(id, 0.001, &[Int(0), Int(50), Int(10), Int(1)]);
+        row_input(id, 0.001, &[Int(6), Int(50), Int(100), Int(4)]);
+        row_input(id, 2., &[]);
+        let at = lifted_frames(id).unwrap().1;
+        assert_eq!((at.x, at.y), (0., 90.));
+        assert!(crate::free(id));
+        let id = hosted(r#"VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.horizontal) { HStack(spacing: 0) {
+                for chip in range(20) key chip { Rect().frame(width: 50, height: 40).id("\(chip)") }.onMove { emit("move", from, to) }
+            } }.frame(width: 160, height: 40)
+            Spacer()
+        }"#);
+        row_input(id, 0., &[Int(0), Int(25), Int(20), Int(1)]);
+        for x in [60, 172, -500] {
+            row_input(id, 0., &[Int(6), Int(x), Int(20), Int(4)]);
+        }
+        row_input(id, 1., &[]);
+        let at = lifted_frames(id).unwrap().1;
+        assert_eq!((at.x, at.y, at.width), (0., 0., 50.));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn row_lift_does_not_slide_recycled_rows_across_the_list() {
+        use Input::Int;
+        use loom_runtime::display::{Effect, Step};
+        use loom_runtime::layout::tree::Kind;
+        install_field_host();
+        let id = hosted(r#"VStack(spacing: 0) {
+            ScrollView { List(spacing: 0) {
+                for row in range(400) key row { Rect().fill(.accent).frame(width: 200, height: 40).id("\(row)") }.onMove { emit("move", from, to) }
+            } }.frame(width: 200, height: 160)
+            Rect().frame(width: 200, height: 40)
+        }"#);
+        row_input(id, 0., &[Int(0), Int(100), Int(20), Int(1)]);
+        let mut slides = 0;
+        for step in 0..60 {
+            row_input(id, step as f64 * 0.01, &[Int(6), Int(100), Int(200), Int(4)]);
+            row_input(id, (step + 1) as f64 * 0.01, &[]);
+            crate::with_page_snapshot(id, |s| {
+                for command in &s.display.drawing().unwrap().commands {
+                    if let Step::Group { effect: Effect::Transform(t), .. } = command.step
+                        && s.session.instances()[command.instance as usize].kind == Kind::Group as u8
+                    {
+                        assert!(t.ty.abs() <= 80., "{step}: {t:?}");
+                        slides += 1;
+                    }
+                }
+            }).unwrap();
+        }
+        assert!(slides > 0);
+        assert!(crate::free(id));
+    }
+
     #[test]
     fn a_row_held_past_the_edge_goes_on_scrolling_its_list() {
         use Input::{Bool, Double, Int, List, Null, Text};
@@ -9459,5 +9675,72 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert_eq!(lit(id), "a");
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn hosted_live_scroll_reports_and_ends_on_cancel_scroll_and_host_window_input_flag() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+
+        let source = r#"
+            state live = ""
+            state inputs = ""
+            state taps = 0
+            on liveScroll(phase, y, id) { live += phase + ":" + str(y) + "," }
+            on windowInput(kind, dx, dy, phase, precise, over, momentum) { inputs += kind + ":" + phase + "," }
+            ScrollView {
+                VStack(spacing: 0) {
+                    Rect().frame(width: 200, height: 100).onTap { taps += 1 }
+                    Rect().frame(width: 200, height: 900)
+                }
+            }.fillWidth().fillHeight().id("feed")
+        "#;
+        let send = |id: u64, surface: &[Input<'_>], x: f64, y: f64, events: &[Input<'_>]| {
+            let packet = [List(surface), List(&[]), List(&[Double(x), Double(y), Int(0), Bool(true)]), List(events)];
+            let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+            assert_eq!(answer.state, crate::DONE);
+            assert!(crate::free(answer.id));
+        };
+
+        let id = hosted(source);
+        let surface_at = |now: f64, flags: i64| {
+            [Int(200), Int(200), Double(now), Int(1), Int(1), Int(flags), Null, Int(1)]
+        };
+        let host_flags = 4096 | 16777216;
+        let s0 = surface_at(0., host_flags);
+        requested(id, &[Text("render"), List(&s0), List(&[])]);
+
+        send(id, &s0, 50., 50., &[List(&[Int(0), Double(50.), Double(50.), Int(1)])]);
+        send(id, &s0, 50., 50., &[List(&[Int(1), Double(50.), Double(50.), Null, Bool(false)])]);
+        assert_eq!(slot(id, 2), "1");
+        assert_eq!(slot(id, 1), "");
+
+        let wheel = [Int(3), Double(100.), Double(100.), Double(0.), Double(-1.), Int(0), Int(0), Bool(false), Int(0), Bool(false)];
+        send(id, &s0, 100., 100., &[List(&wheel)]);
+        assert_eq!(slot(id, 0), "began:0,changed:40,");
+        assert_eq!(slot(id, 1), "");
+
+        let s1 = surface_at(0.125, host_flags);
+        requested(id, &[Text("render"), List(&s1), List(&[])]);
+        assert_eq!(slot(id, 0), "began:0,changed:40,ended:40,");
+        assert_eq!(slot(id, 1), "");
+
+        let s2 = surface_at(0.5, host_flags);
+        let precise = [Int(3), Double(100.), Double(100.), Double(0.), Double(-20.), Int(0), Int(0), Bool(true), Int(0), Bool(false)];
+        send(id, &s2, 100., 100., &[List(&precise)]);
+        assert_eq!(slot(id, 0), "began:0,changed:40,ended:40,began:40,changed:60,");
+        send(id, &s2, 0., 0., &[List(&[Int(27)])]);
+        assert_eq!(slot(id, 0), "began:0,changed:40,ended:40,began:40,changed:60,ended:60,");
+        assert_eq!(slot(id, 1), "");
+        assert!(crate::free(id));
+
+        let standalone = hosted(source);
+        let a0 = surface_at(0., 4096);
+        requested(standalone, &[Text("render"), List(&a0), List(&[])]);
+        send(standalone, &a0, 50., 50., &[List(&[Int(0), Double(50.), Double(50.), Int(1)])]);
+        send(standalone, &a0, 100., 100., &[List(&precise)]);
+        send(standalone, &a0, 0., 0., &[List(&[Int(27)])]);
+        assert_eq!(slot(standalone, 1), "press:,scroll:began,scroll:cancelled,");
+        assert_eq!(slot(standalone, 0), "began:0,changed:20,ended:20,");
+        assert!(crate::free(standalone));
     }
 }

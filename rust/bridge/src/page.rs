@@ -46,6 +46,7 @@ pub(crate) use media_slots::lifted;
 mod projection;
 mod queries;
 mod find;
+mod pins;
 mod pointer;
 mod row_ways;
 pub(crate) mod navigation;
@@ -106,6 +107,7 @@ struct LivePage {
     pressed_search: Option<loom_runtime::identity::InstanceId>,
     find: find::Find,
     scrolls: ScrollPlaces,
+    pins: Option<Box<pins::Pins>>,
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
@@ -164,8 +166,16 @@ fn reply(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> 
     answer(id, |guard, reason| work(guard, reason).map(|data| bytes(|| Some(data))))
 }
 
+fn reply_handle(handle: &PageHandle, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> Option<Vec<u8>>) -> LoomBridgeAnswer {
+    answer_handle(handle, |guard, reason| work(guard, reason).map(|data| bytes(|| Some(data))))
+}
+
 fn answer(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> Option<LoomBridgeAnswer>) -> LoomBridgeAnswer {
     let Some(handle) = find::<PageHandle>(id) else { return Reason::Stale.refused() };
+    answer_handle(&handle, work)
+}
+
+fn answer_handle(handle: &PageHandle, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> Option<LoomBridgeAnswer>) -> LoomBridgeAnswer {
     let mut guard = match handle.try_lock() {
         Ok(guard) if guard.is_some() => guard,
         Err(std::sync::TryLockError::WouldBlock) => return Reason::Busy.refused(),
@@ -187,6 +197,11 @@ impl LivePage {
         }
     }
 
+    fn with_pins(&self, (moving, due): (bool, f64)) -> (bool, f64) {
+        let (animating, rest) = self.pins.as_deref().map_or((false, f64::INFINITY), pins::Pins::schedule);
+        (moving || animating, due.min(rest))
+    }
+
     #[inline(never)]
     fn boxed(page: Box<Page<'static>>, surface: Surface, metrics: Measurements, library: std::sync::Arc<library::Library>) -> Box<Self> {
         Box::new(Self {
@@ -202,6 +217,7 @@ impl LivePage {
             pressed_search: None,
             find: Default::default(),
             scrolls: ScrollPlaces::default(),
+            pins: None,
             moves: Default::default(),
             swipe_calls: Vec::new(),
             key_calls: Vec::new(),
@@ -292,7 +308,6 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
         flat_glass: flags & 65536 != 0,
-        nests_glass: flags & 1024 != 0,
         raises_thumbs: flags & 1048576 != 0,
         overflows_viewport: flags & 524288 != 0,
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0, keeps_size: flags & 2097152 != 0 },
@@ -307,8 +322,9 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         draws_named_effects: flags & 4096 != 0 && flags & 4194304 != 0,
         capturing: flags & 262144 != 0,
         layout_only: flags & 8192 != 0,
-        collecting_pins: flags & 0x2000000 != 0,
+        collecting_pins: false,
         rests: flags & 256 != 0,
+        host_window_input: flags & 16777216 != 0,
         fields: fields(value, flags & 128 != 0)?,
         indicator: indicator(value)?,
         row_keep: match row_keep {
@@ -1602,6 +1618,15 @@ pub(crate) fn open_with_facts(
                 };
                 #[cfg(feature = "language-server")]
                 let probe = _profile.then(loom_runtime::probe::Probe::start);
+                let (mode, scope, previous) = match mode {
+                    [mode @ .., Input::Text("documentScope"), Input::List([page])] => {
+                        (mode, None, Some(find::<PageHandle>(integer::<u64>(*page)?)?))
+                    }
+                    [mode @ .., Input::Text("documentScope"), scope_id] => {
+                        (mode, Some(find::<loom_runtime::DocumentScope>(integer::<u64>(*scope_id)?)?), None)
+                    }
+                    _ => (mode, None, None),
+                };
                 let (mode, eager) = match mode {
                     [mode @ .., Input::Text("eagerRows")] => (mode, true),
                     _ => (mode, false),
@@ -1675,6 +1700,7 @@ pub(crate) fn open_with_facts(
                 let mut env = input::appearance(library.environment(), colors)?;
                 env.eager_rows = eager;
                 if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
+                if let Some(scope) = scope { env = env.with_document_scope((*scope).clone()); }
                 if !snapshots.is_empty() {
                     env = env.with_snapshot(std::sync::Arc::new(move |slot, start, count| {
                         if !snapshots.contains(&slot) {
@@ -1720,7 +1746,7 @@ pub(crate) fn open_with_facts(
                     out.profile(probe)?;
                     metrics.hosted.as_mut()?.opening_profile = out.0;
                 }
-                Some(page.map(|page| LivePage::boxed(page, surface, metrics, library)))
+                Some(page.map(|page| (LivePage::boxed(page, surface, metrics, library), previous)))
             });
             match opened {
                 None if broken.is_some() => {
@@ -1741,10 +1767,16 @@ pub(crate) fn open_with_facts(
                     refuse(limit.into())
                 }
                 Some(Err(error)) => refuse(format!("{error:?}")),
-                Some(Ok(live)) if live.metrics.missing => {
+                Some(Ok((live, _))) if live.metrics.missing => {
                     refuse("a text or a picture was not measured".into())
                 }
-                Some(Ok(live)) => {
+                Some(Ok((mut live, previous))) => {
+                    if let Some(previous) = previous {
+                        let mut previous = previous.try_lock().ok()?;
+                        let previous = previous.as_mut()?;
+                        if previous.metrics.hosted.as_ref()?.asker.host != asker.host { return None; }
+                        live.page.inherit_document_scope(&mut previous.page);
+                    }
                     facts.set(facts::of(live.page.session()));
                     Some(Mutex::new(Some(live)))
                 }
@@ -2158,7 +2190,7 @@ pub(crate) fn slide_due(id: u64, now: f64) -> Option<bool> {
     let handle = find::<PageHandle>(id)?;
     let guard = handle.try_lock().ok()?;
     let live = guard.as_ref()?;
-    let (moving, due) = live.page.host_motion_schedule();
+    let (moving, due) = live.with_pins(live.page.host_motion_schedule());
     Some(moving || crate::split::moves(live.split) || due.is_finite() && due <= now)
 }
 
@@ -2254,7 +2286,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
         let slides = live.page.slide_targets();
-        let (moving, due) = live.page.host_motion_schedule();
+        let (moving, due) = live.with_pins(live.page.host_motion_schedule());
         let moving = moving || crate::split::moves(live.split);
         let is_busy = live.page.shows_busy().ok()?;
         let rows = u8::from(live.page.is_reordering()) << 5;
@@ -2655,7 +2687,7 @@ pub fn page_wait(id: u64, host_time: f64, turns: bool) -> Option<f64> {
     if live.page.effect_needs_turn(crate::reels::effect_needs_turn) {
         return Some(0.);
     }
-    let (moving, due) = live.page.schedule_without(turns);
+    let (moving, due) = live.with_pins(live.page.schedule_without(turns));
     Some(if moving || crate::split::moves(live.split) { 0. } else { (due + clock - host_time).max(0.) })
 }
 
@@ -2678,7 +2710,13 @@ pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
 }
 
 pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
-    reply(id, |guard, reason| {
+    let Some(handle) = find::<PageHandle>(id) else {
+        if let Some(scope) = find::<loom_runtime::DocumentScope>(id) {
+            return state::scope_observe(&scope, request);
+        }
+        return Reason::Stale.refused();
+    };
+    reply_handle(&handle, |guard, reason| {
         let live = guard.as_mut()?;
         packet(request?, |input| {
             let request = list(input)?;
@@ -3306,7 +3344,7 @@ fn perform(
         }
         return None;
     }
-    live.surface = Surface { collecting_pins: false, ..surface };
+    live.surface = surface;
     if before == snap.revision && snap.session.effects().is_empty() {
         return Some(None);
     }
@@ -3526,16 +3564,6 @@ pub(crate) mod motion_tests {
 
     pub(crate) fn schedule(id: u64) -> (bool, f64) {
         find::<PageHandle>(id).unwrap().lock().unwrap().as_ref().unwrap().page.motion_schedule()
-    }
-
-    pub(crate) fn nesting_page(source: &str) -> u64 {
-        let id = test_page(source);
-        let handle = find::<PageHandle>(id).unwrap();
-        let mut guard = handle.lock().unwrap();
-        let live = guard.as_mut().unwrap();
-        let surface = Surface { nests_glass: true, ..live.surface };
-        perform(live, surface, &[], &[], Output::Advance).unwrap();
-        id
     }
 
     pub(crate) fn change(id: u64, time: f64, value: bool) {
@@ -4083,13 +4111,13 @@ mod measurement_tests {
             let [one, zero] = [Input::Double(1.), Input::Double(0.)];
             let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
             surface(Input::List(&fields))
-                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass, s.renders_frames, s.layout_only, s.flat_glass, s.button_feedback.keeps_size])
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.renders_frames, s.layout_only, s.flat_glass, s.button_feedback.keeps_size])
         };
-        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024, 4096, 8192, 65536, 2097152].into_iter().enumerate() {
+        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 4096, 8192, 65536, 2097152].into_iter().enumerate() {
             assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
         }
-        assert_eq!((read(0), read(16)), (Some([false; 14]), Some([false; 14])));
-        assert_eq!(read(16383 | 65536 | 2097152), Some([true; 14]));
+        assert_eq!((read(0), read(16)), (Some([false; 13]), Some([false; 13])));
+        assert_eq!(read(16383 | 65536 | 2097152), Some([true; 13]));
     }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {

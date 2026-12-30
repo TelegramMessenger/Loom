@@ -127,7 +127,7 @@ thread_local! {
     static STAGING: Cell<bool> = const { Cell::new(false) };
     static BATCHED: Cell<bool> = const { Cell::new(false) };
     static GENERATION: Cell<u64> = const { Cell::new(0) };
-    static STAGED_AT: Cell<f64> = const { Cell::new(0.) };
+    pub(super) static STAGED_AT: Cell<f64> = const { Cell::new(0.) };
     static REFRESH: Cell<f64> = const { Cell::new(0.) };
     static TURN_AT: Cell<Option<f64>> = const { Cell::new(None) };
     static PACED: Cell<Option<f64>> = const { Cell::new(None) };
@@ -1189,8 +1189,10 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
         NEXT.set(Some(Shown { scene, source, steps, ..shown }));
         return;
     }
+    let covered = shown.paint == PaintState::Current && !private_scene && shown.private_page.is_none()
+        && !shown.is_marked && scene.same_cover(&shown.scene, shown.scale);
     let unchanged = match shown.paint {
-        PaintState::Current => scene.looks_like(&shown.scene)
+        PaintState::Current => covered || scene.looks_like(&shown.scene)
             || PENDING.with_borrow(|p| p.feedback) && scene.same_overlay_frame(&shown.scene),
         PaintState::Faded(end) => scene.matches_underlay(&shown.scene, end),
         PaintState::Required => false,
@@ -1204,7 +1206,7 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
             refresh_cursor(window, cx);
         }
         scene.reuse_overlay_layers(&shown.scene);
-        let steps = shown.steps.filter(|_| scene.len() == shown.scene.len());
+        let steps = shown.steps.filter(|_| !covered && scene.len() == shown.scene.len());
         SHOWN.set(Some(Shown { scene, source, steps, paint: PaintState::Current, ..shown }));
         surface::unchanged();
         frame_log::shown(None);
@@ -1326,6 +1328,15 @@ fn next_look() -> Option<f64> {
     SHOWN.with_borrow(|shown| shown.as_ref()?.scene.next_look())
 }
 
+impl Shown {
+    fn finish_navigation(&mut self) {
+        if !self.scene.advancing() && self.scene.finger_sample().is_none() && !self.scene.held_by_finger() {
+            self.paint = self.scene.finish_navigation().map_or(PaintState::Required, PaintState::Faded);
+            redraw_for(280);
+        }
+    }
+}
+
 fn turn_scene(window: &mut Window, cx: &mut App) {
     if STAGING.get() { return; }
     let prepared = contact::flight::FLIGHT.get().and_then(|flight| NEXT.with_borrow_mut(|next| {
@@ -1345,7 +1356,9 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         return restage(window, cx);
     };
     if shown.paint == PaintState::Current && scene.repeats_picture(&shown.scene) {
-        SHOWN.set(Some(Shown { scene, ..shown }));
+        let mut next = Shown { scene, ..shown };
+        if next.scene.handing_over() { next.finish_navigation(); }
+        SHOWN.set(Some(next));
         surface::unchanged();
         frame_log::shown(None);
         return settle(window, cx);
@@ -1797,8 +1810,62 @@ fn covered(window: &Window) -> Pixels {
 
 struct Page;
 
+impl Page {
+    fn repaint(window: &mut Window, cx: &mut App) -> bool {
+        panes::enter(window);
+        let next = NEXT.with_borrow_mut(|next| next.take_if(|s| {
+            s.window == window.window_handle() && s.view == window.current_view()
+                && s.viewport == page_size(window) && s.scale == window.scale_factor()
+                && s.paint == PaintState::Current && !s.private_scene && s.private_page.is_none()
+                && !s.is_marked && !stage::SHOWS_DAMAGE.get()
+                && !PENDING.with_borrow(|p| p.rust_guarded || p.shield.is_some())
+                && !field::moved() && !access::is_behind(window)
+                && SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|old| {
+                    old.bounds == s.bounds && old.paint == PaintState::Current && !old.private_scene && old.private_page.is_none()
+                        && s.scene.shares_strip(&old.scene) && !s.scene.cursor_differs(&old.scene)
+                        && s.steps.as_ref().zip(old.steps.as_ref()).is_some_and(|(a, b)| Rc::ptr_eq(a, b))
+                }))
+        }));
+        let Some(shown) = next else { return false };
+        surface::painted(shown.scene.len());
+        frame::fill_below(shown.bounds, window);
+        let before = stage::painted_items();
+        shown.steps.as_ref().unwrap().paint(&shown.scene, None, window, cx);
+        SHOWN.set(Some(shown));
+        Self::finish(before, false, window, cx);
+        true
+    }
+
+    fn finish(before: usize, install: bool, window: &mut Window, cx: &mut App) {
+        frame_log::shown(Some(stage::painted_items() - before));
+        if protected_surface() && let Some(page) = SHOWN.with_borrow(|s| {
+            s.as_ref().filter(|s| s.window == window.window_handle() && s.view == window.current_view())?.private_page
+        }) {
+            text::private::paint(page, window, cx);
+        }
+        if text::waits() {
+            frame_log::asked(Why::Text);
+            SHOWN.with_borrow_mut(|shown| shown.iter_mut().for_each(|shown| shown.paint = PaintState::Required));
+            redraw_for(281);
+        }
+        if install {
+            listen(window);
+            drops::listen(window);
+            drag_out::listen(window, cx);
+            field::install(window, cx);
+        }
+        window.defer(cx, settle);
+        contact::prepare(window, cx);
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+thread_local! { static PAGE_LAYOUTS: Cell<usize> = const { Cell::new(0) }; }
+
 impl Render for Page {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, feature = "capture"))]
+        PAGE_LAYOUTS.set(PAGE_LAYOUTS.get() + 1);
         canvas(
             |bounds, window, cx| {
                 panes::enter(window);
@@ -1851,35 +1918,21 @@ impl Render for Page {
                 }
                 let before = stage::painted_items();
                 match stills {
-                    Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
+                    Some((stills, steps)) => {
+                        if scene.has_strip() && !steps.is_whole() && !stage::SHOWS_DAMAGE.get() {
+                            window.retain_canvas(Self::repaint);
+                        }
+                        steps.paint(&scene, Some(stills), window, cx);
+                    }
                     None if scene.handing_over() => {
                         scene.compose(window, cx);
-                        if !scene.advancing() && scene.finger_sample().is_none() && !scene.held_by_finger() {
-                            SHOWN.with_borrow_mut(|shown| {
-                                if let Some(s) = shown { s.paint = s.scene.finish_navigation().map_or(PaintState::Required, PaintState::Faded); }
-                            });
-                            redraw_for(280);
-                        }
+                        SHOWN.with_borrow_mut(|shown| {
+                            if let Some(s) = shown { s.finish_navigation(); }
+                        });
                     }
                     None => scene.paint(window, cx),
                 }
-                frame_log::shown(Some(stage::painted_items() - before));
-                if protected_surface() && let Some(page) = SHOWN.with_borrow(|s| {
-                    s.as_ref().filter(|s| s.window == window.window_handle() && s.view == window.current_view())?.private_page
-                }) {
-                    text::private::paint(page, window, cx);
-                }
-                if text::waits() {
-                    frame_log::asked(Why::Text);
-                    SHOWN.with_borrow_mut(|shown| shown.iter_mut().for_each(|shown| shown.paint = PaintState::Required));
-                    redraw_for(281);
-                }
-                listen(window);
-                drops::listen(window);
-                drag_out::listen(window, cx);
-                field::install(window, cx);
-                window.defer(cx, settle);
-                contact::prepare(window, cx);
+                Self::finish(before, true, window, cx);
             },
         )
         .size_full()
@@ -3757,6 +3810,7 @@ pub(crate) mod tests {
     thread_local! {
         static PREPARED: Cell<u32> = const { Cell::new(0) };
         static FRAME_REDRAWS: Cell<bool> = const { Cell::new(false) };
+        static COVERED: Cell<bool> = const { Cell::new(false) };
         static MOUSE_REDRAWS: Cell<bool> = const { Cell::new(false) };
         static PACES: Cell<bool> = const { Cell::new(false) };
         static SOFTWARE: Cell<bool> = const { Cell::new(false) };
@@ -3769,7 +3823,17 @@ pub(crate) mod tests {
             loom_host_redraw();
             loom_host_drawing();
         }
+        if COVERED.get() { stage::loom_part_begin(); }
         stage::loom_quad(PREPARED.get() as f32, 0., 10., 10., 0., 0., 0., 0., 0xff00_00ff, 0., 0);
+        if COVERED.get() {
+            extern "C" fn done(_: u32, _: f64) -> f64 { -1. }
+            stage::loom_part_end(1., done);
+            let tick = ((now() - 10.) * 120.).round() as u32;
+            if tick < 6 {
+                let color = match tick { 0..=2 => 0x203040ff, 3..=4 => 0x405060ff, _ => 0x405060fe };
+                stage::loom_quad(0., 0., 480., 320., 0., 0., 0., 0., color, 0., 0);
+            }
+        }
         if FRAME_REDRAWS.get() {
             loom_host_redraw();
         }
@@ -3915,6 +3979,14 @@ pub(crate) mod tests {
         picture_expired();
         assert_eq!(ANSWERS.take(), vec![(1, 0), (2, 0)]);
         PICTURE.set(None);
+    }
+
+    #[test]
+    fn a_changing_page_under_the_same_opaque_cover_is_not_presented_again() {
+        COVERED.set(true);
+        let counts = prepared_and_shown(Animated { frame_redraws: false, mouse_redraws: None, is_described: false });
+        COVERED.set(false);
+        assert_eq!(counts, [(1, 0), (1, 0), (1, 1), (1, 0), (1, 1), (1, 1)]);
     }
 
     #[test]

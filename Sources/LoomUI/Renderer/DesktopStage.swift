@@ -319,7 +319,7 @@ extension Screen: LoomViewSurface {
     public func completed(_ libraries: LoomLibraries) -> LoomLibraries { installed(in: clock.install(in: libraries, for: document)) }
 
     public var holdsSwipedRow: Bool { painter.swipes.open != nil }
-    public var isReordering: Bool { holdsRow }
+    public var isReordering: Bool { rustHoldsRow }
     public var allowsSwipe: ((CGFloat) -> Bool)? {
         get { painter.swipes.allows }
         set { painter.swipes.allows = newValue }
@@ -388,6 +388,7 @@ extension Screen: LoomViewSurface {
         slides[ObjectIdentifier(element)] = nil
         guard glideTarget?.element === element else { return }
         endGlide()
+        cancelRustScroll()
         endLiveScroll()
     }
 
@@ -804,17 +805,18 @@ public final class DesktopStage: LoomWindowSystem {
 
         init(scale: Double = 1) { self.scale = scale }
 
-        func show(_ image: LoomPixelImage, following layer: SimpleLayer? = nil) {
+        func show(_ image: LoomPixelImage, following layer: SimpleLayer? = nil, moves: Bool = false) {
             owner = nil
             if shown !== image, PicturePixels.show(image, as: id) { shown = image }
             guard let layer, layer.picture === shown, let rect = layer.pictureFrame else { return }
             owner = layer
-            var previous = rect.offsetBy(dx: layer.frame.minX, dy: layer.frame.minY)
+            let place = layer.frame
+            var previous = rect.offsetBy(dx: place.minX, dy: place.minY)
             layer.updatePicture = { [weak self] layer in
-                guard let self, self.owner === layer, let painted = layer.paintedPicture, painted.tint == nil, layer.affineTransform.isIdentity,
-                      layer.mask == nil, !layer.masksToBounds, layer.sublayers?.isEmpty != false, layer.cornerRadius == 0, layer.borderWidth == 0, layer.backgroundColor == nil else { return false }
+                guard let self, self.owner === layer, let painted = layer.paintedPicture, painted.tint == nil, layer.mask == nil else { return false }
                 let frame = painted.frame.offsetBy(dx: layer.frame.minX, dy: layer.frame.minY), by = CGRect(x: frame.minX - previous.minX, y: frame.minY - previous.minY, width: frame.width - previous.width, height: frame.height - previous.height)
-                guard PicturePixels.show(painted.image, as: self.id, change: by) else { return false }
+                guard by == .zero && layer.frame == place || moves && layer.affineTransform.isIdentity && !layer.masksToBounds && layer.sublayers?.isEmpty != false && layer.cornerRadius == 0 && layer.borderWidth == 0 && layer.backgroundColor == nil,
+                      PicturePixels.show(painted.image, as: self.id, change: by) else { return false }
                 (self.shown, previous) = (painted.image, frame)
                 return true
             }
@@ -1273,6 +1275,9 @@ public final class DesktopStage: LoomWindowSystem {
         if followedTarget !== window.focusTarget {
             followedTarget = window.focusTarget
             window.keepField(for: window.router.front?.owner)
+            for view in order where followedTarget.map({ $0 !== window && $0 !== view && ($0 as? LoomViewInput)?.view !== view }) == true {
+                if let screen = view.surface as? Screen, screen.holdsKeyboard, view.window === window, view.isReachable { screen.releaseKeyboard() }
+            }
         }
         let view = window.focusedTextInput
         guard editedView !== view else { return }
@@ -1442,8 +1447,8 @@ public final class DesktopStage: LoomWindowSystem {
         func paint(_ item: Placed) -> CGRect? {
             guard let shown = item.picture else { return nil }
             let id = item.id, picture = pictures[id]?.next(shown.image, item.fade) ?? Picture()
-            let simple = item.fade == nil && item.blend == nil && item.document == nil && item.cuts.isEmpty && item.clips.isEmpty && item.scale == CGSize(width: 1, height: 1)
-            picture.show(shown.image, following: simple ? item.layer : nil)
+            let follows = item.fade == nil && item.blend == nil && item.document == nil && item.turn == 0
+            picture.show(shown.image, following: follows ? item.layer : nil, moves: item.cuts.isEmpty && item.clips.isEmpty && item.scale == CGSize(width: 1, height: 1))
             drawn[id] = picture
             if let leaving = picture.leaving { drawn[Self.leaving(id)] = leaving }
             return shown.frame
@@ -2452,7 +2457,7 @@ public final class DesktopStage: LoomWindowSystem {
             pointed = window.root.hitTest(p).map { hit in sequence(first: hit, next: \.superview).first { $0 is LoomView || $0 is LoomPresentationHost } ?? hit }
         }
         guard !isCovered, let pointed else { return p }
-        return sequence(first: pointed, next: \.superview).filter { $0.shownScale != CGSize(width: 1, height: 1) }.reduce(p) { p, view in
+        return sequence(first: pointed, next: \.superview).filter { view in view.shownScale != CGSize(width: 1, height: 1) && !tracks.contains { $0.view == UInt64(UInt(bitPattern: ObjectIdentifier(view))) && [5, 7, 8].contains($0.property) } }.reduce(p) { p, view in
             let at = view.convert(p, from: nil), shown = view.shownFrame, scaled = CGPoint(x: shown.minX + at.x * view.shownScale.width, y: shown.minY + at.y * view.shownScale.height)
             return view.superview?.convert(view.centerTurn?.apply(scaled, around: CGPoint(x: shown.midX, y: shown.midY)) ?? scaled, to: nil) ?? p
         }

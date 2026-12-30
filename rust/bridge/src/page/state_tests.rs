@@ -1,5 +1,6 @@
 mod chat_selection_layout;
 mod keyed_rows;
+mod row_pins;
 mod patched_reads;
 
 use super::{Input, Output, host, motion_tests, open, open_hosted, requirements, step};
@@ -4627,6 +4628,95 @@ FireTimer(deadline: deadline, timeout: 20).frame(width: 16, height: 16).onChange
 }
 
 #[test]
+fn a_frame_clock_counts_the_frames_its_page_draws() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state on = true
+        state run = 0
+        state ms = 5 from time.frame(10, run, on)
+        state exact = 0 from time.frame(0, 0, on, true)
+        Rect()
+    "#);
+    let draw = |now: f64| {
+        let surface = list(&[int(100), int(80), num(now), int(1), int(1), int(0), int(0), int(0)]);
+        ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        let exact = ask(page, &[text("read"), int(3)]).unwrap();
+        let exact = if exact[0] == 4 { f64::from_le_bytes(exact[1..].try_into().unwrap()) } else { 0. };
+        (ask(page, &[text("read"), int(2)]).unwrap(), exact.round())
+    };
+    let set = |slot, value: Vec<u8>, now| drop(ask(page, &[text("send"), num(now), list(&[int(0), int(slot), value])]).unwrap());
+    let due = || motion_tests::schedule(page).1;
+    ask(page, &[text("suspend")]).unwrap();
+    ask(page, &[text("resume"), num(10.)]).unwrap();
+    let shown = [10., 10.05, 10.1, 10.15, 10.2].map(draw);
+    assert_eq!(shown, [(0, 0.), (0, 50.), (100, 100.), (100, 150.), (200, 200.)].map(|(ms, exact)| (int(ms), exact)));
+    assert_eq!(due(), 10.2, "the page asks for its next frame");
+    assert_eq!(draw(60.), (int(450), 450.), "a long gap counts as at most 250 ms");
+
+    draw(60.05);
+    ask(page, &[text("pauseFrames"), num(4.95)]).unwrap();
+    assert_eq!(draw(65.), (int(500), 500.), "the time in which the page was not drawn");
+    assert_eq!(draw(65.05), (int(500), 550.));
+
+    set(0, vec![1], 65.06);
+    assert_eq!((due(), draw(66.)), (f64::INFINITY, (int(500), 550.)), "paused");
+    set(0, vec![2], 66.01);
+    assert!(due().is_finite());
+    assert_eq!([70., 70.1].map(draw), [(int(500), 550.), (int(600), 650.)], "goes on");
+    set(1, int(1), 70.15);
+    assert_eq!([70.2, 70.3].map(draw), [(int(0), 750.), (int(100), 850.)], "a new restart value");
+
+    ask(page, &[text("suspend")]).unwrap();
+    assert_eq!((due(), draw(70.4)), (f64::INFINITY, (int(100), 850.)), "a hidden page");
+    ask(page, &[text("resume"), num(71.)]).unwrap();
+    assert_eq!([90., 90.1].map(draw), [(int(100), 850.), (int(200), 950.)]);
+
+    ask(page, &[text("pauseFrames"), num(f64::INFINITY)]).unwrap();
+    assert_eq!([95., 96.].map(draw), [(); 2].map(|_| (int(200), 950.)), "updates of a page in a hidden view");
+    assert!(due().is_finite());
+    ask(page, &[text("pauseFrames"), num(0.)]).unwrap();
+    assert_eq!([100., 100.1].map(draw), [(int(200), 950.), (int(300), 1050.)], "shown again");
+
+    let exact = || {
+        let value = ask(page, &[text("read"), int(3)]).unwrap();
+        assert_eq!(value[0], 4);
+        f64::from_le_bytes(value[1..].try_into().unwrap())
+    };
+    let before = exact();
+    for frame in [1., 2.] {
+        draw(100.1 + frame / 120.);
+        assert!((exact() - before - frame * 1000. / 120.).abs() < 1e-9, "a part of a millisecond counts");
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_frame_clock_goes_on_from_any_value_of_its_page() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state on = true
+        state ms = 0 from time.frame(60, 0, on)
+        on huge() { ms = pow(10, 20); on = false }
+        on endless() { ms = pow(10, 308) * 2; on = false }
+        on resume() { on = true }
+        Rect()
+    "#);
+    ask(page, &[text("suspend")]).unwrap();
+    ask(page, &[text("resume"), num(10.)]).unwrap();
+    for (name, now, step, ms) in [("huge", 11., 1. / 60., i64::MAX as usize), ("endless", 12., 0.05, 50)] {
+        for name in [name, "resume"] {
+            ask(page, &[text("send"), num(now), list(&[int(1), text(name), list(&[])])]).unwrap();
+        }
+        for now in [now + 1., now + 1. + step] {
+            let surface = list(&[int(100), int(80), num(now), int(1), int(1), int(0), int(0), int(0)]);
+            ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        }
+        assert_eq!(ask(page, &[text("read"), int(1)]).unwrap(), int(ms), "{name}");
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
 fn pausing_a_frame_source_from_input_finishes_the_current_frame_without_delaying_a_restart() {
     extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
     let document = motion_tests::test_document(r#"
@@ -5948,4 +6038,232 @@ Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {
     assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), int(1));
     assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), text("[]"));
     assert!(pointer(3, 50.).is_some());
+}
+
+#[test]
+fn document_scope_bridge_routes_events_and_journal_through_existing_page_endpoints() {
+    let compile_user = |source: &str| {
+        loom_compiler::compile(
+            source,
+            &loom_compiler::Options {
+                trust: loom_compiler::Trust::User,
+                prelude: None,
+                libraries: &loom_compiler::libraries::Libraries::standard(),
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            },
+        )
+        .unwrap()
+        .document
+        .encoded()
+        .unwrap()
+    };
+    let doc = compile_user(
+        r#"
+import events
+import journal
+state received = ""
+on send() { events.send("selected", "one"); events.send("selected", "two"); journal.print("sent") }
+on log(value) { journal.print(value) }
+on message(topic, payload) { received = received + topic + ":" + payload + ";" }
+Text(received)
+"#,
+    );
+    let make_scope = || {
+        let packet = [b"LPS1LPI1".to_vec(), list(&[text("documentScope")])].concat();
+        let ans = step(0, Some(&packet), Output::Advance);
+        assert_eq!(ans.state, crate::DONE);
+        assert_ne!(ans.id, 0);
+        ans.id
+    };
+    let open = |scope: Vec<u8>| {
+        let surface = list(&[int(0), int(0), int(0), int(1), int(1), int(0), vec![0], int(0)]);
+        let items = vec![surface, list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs"), text("documentScope"), scope];
+        let cfg = [b"LPI1".to_vec(), list(&items)].concat();
+        extern "C" fn silent(_: u64, _: u32, _: u64, _: usize) {}
+        let ans = open_hosted(Some(&doc), 1, Some(&cfg), host::Asker::new(0, silent));
+        assert_eq!(ans.state, crate::DONE);
+        ans.id
+    };
+    let open_with_scope = |scope| open(int(scope as usize));
+    let reopen = |page| {
+        let reopened = open(list(&[int(page as usize)]));
+        assert!(crate::free(page));
+        reopened
+    };
+    let read_entries = |scope: u64| {
+        let req = [b"LPI1".to_vec(), list(&[text("journalEntries")])].concat();
+        let bytes = read(super::observe(scope, Some(&req))).unwrap();
+        let count = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let mut at = 4;
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            at += 4;
+            entries.push(std::str::from_utf8(&bytes[at..at + len]).unwrap().to_owned());
+            at += len;
+        }
+        assert_eq!(at, bytes.len());
+        entries
+    };
+    let read_received = |page: u64| {
+        let bytes = ask(page, &[text("read"), int(0)]).unwrap();
+        assert_eq!(bytes[0], 5);
+        let len = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
+        std::str::from_utf8(&bytes[5..5 + len]).unwrap().to_owned()
+    };
+
+    let scope = make_scope();
+    let other = make_scope();
+    let first = open_with_scope(scope);
+    let second = open_with_scope(scope);
+    let outside = open_with_scope(other);
+    let unattached = open_with_scope(scope);
+
+    assert_eq!(ask(first, &[text("attachScope"), int(scope as usize)]), Some(vec![1]));
+    assert_eq!(ask(first, &[text("attachScope"), int(scope as usize)]), Some(vec![1]));
+    assert_eq!(ask(second, &[text("attachScope"), int(scope as usize)]), Some(vec![1]));
+    assert_eq!(ask(outside, &[text("attachScope"), int(other as usize)]), Some(vec![1]));
+    assert_eq!(ask(second, &[text("attachScope"), int(other as usize)]), Some(vec![0]));
+    let first = reopen(first);
+
+    let sent = ask(first, &[text("send"), num(10.0), list(&[int(1), text("send"), list(&[])]), vec![1]]).unwrap();
+    let changed_count = u32::from_le_bytes(sent[12..16].try_into().unwrap()) as usize;
+    let effects_at = 16 + changed_count * 4;
+    let effects_count = u32::from_le_bytes(sent[effects_at..effects_at + 4].try_into().unwrap());
+    assert_eq!(effects_count, 1);
+    assert_eq!(sent[effects_at + 4], 2);
+    let name_len = u32::from_le_bytes(sent[effects_at + 5..effects_at + 9].try_into().unwrap()) as usize;
+    assert_eq!(&sent[effects_at + 9..effects_at + 9 + name_len], b"events.send");
+    let arg_count = u32::from_le_bytes(sent[effects_at + 9 + name_len..effects_at + 13 + name_len].try_into().unwrap());
+    assert_eq!(arg_count, 0);
+
+    let take = [b"LPS1LPI1".to_vec(), list(&[text("takeScopeMessages")])].concat();
+    let batch = step(scope, Some(&take), Output::Advance);
+    assert_eq!(batch.state, crate::DONE);
+    assert_eq!(batch.length, 2);
+    assert_ne!(batch.id, 0);
+    for index in 0..batch.length {
+        for page in [first, second, outside] {
+            ask(page, &[text("send"), num(10.0), list(&[int(13), int(batch.id as usize), int(index)]), vec![1]]).unwrap();
+        }
+    }
+    assert!(crate::free(batch.id));
+    let empty = step(scope, Some(&take), Output::Advance);
+    assert_eq!((empty.state, empty.id, empty.length), (crate::DONE, 0, 0));
+
+    assert_eq!(read_received(first), "selected:one;selected:two;");
+    assert_eq!(read_received(second), "selected:one;selected:two;");
+    assert_eq!(read_received(outside), "");
+    assert_eq!(read_entries(scope), vec!["sent"]);
+    assert!(read_entries(other).is_empty());
+
+    ask(unattached, &[text("theme"), vec![7, 0, 0, 0, 0], vec![0]]).unwrap();
+    let euros = "\u{20AC}".repeat(700);
+    ask(unattached, &[text("send"), num(11.0), list(&[int(1), text("log"), list(&[text(&euros)])]), vec![1]]).unwrap();
+    assert_eq!(read_entries(scope), vec!["sent".to_owned(), "\u{20AC}".repeat(682)]);
+
+    assert_eq!(ask(unattached, &[text("bindings"), list(&[]), int(other as usize)]), Some(vec![1]));
+    ask(unattached, &[text("send"), num(12.0), list(&[int(1), text("log"), list(&[text("moved")])]), vec![1]]).unwrap();
+    assert_eq!(read_entries(other), vec!["moved"]);
+    assert_eq!(ask(unattached, &[text("bindings"), list(&[]), vec![0]]), Some(vec![1]));
+    let unattached = reopen(unattached);
+    ask(unattached, &[text("send"), num(13.0), list(&[int(1), text("log"), list(&[text("removed")])]), vec![1]]).unwrap();
+    assert_eq!(read_entries(other), vec!["moved"]);
+
+    assert_eq!(ask(scope, &[text("clearJournal")]), Some(vec![1]));
+    assert!(read_entries(scope).is_empty());
+
+    assert_eq!(ask(second, &[text("detachScope"), int(scope as usize)]), Some(vec![1]));
+    let second = reopen(second);
+    ask(second, &[text("send"), num(13.0), list(&[int(1), text("log"), list(&[text("detached")])]), vec![1]]).unwrap();
+    assert!(read_entries(scope).is_empty());
+    assert_eq!(ask(second, &[text("attachScope"), int(other as usize)]), Some(vec![1]));
+
+    for id in [first, second, outside, unattached, scope, other] {
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
+fn document_scope_bridge_refills_using_each_pages_elapsed_clock() {
+    let doc = loom_compiler::compile(
+        r#"
+import events
+import journal
+on log(value) { journal.print(value) }
+on relay(topic, payload) { events.send(topic, payload) }
+Text("")
+"#,
+        &loom_compiler::Options {
+            trust: loom_compiler::Trust::User,
+            prelude: None,
+            libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let packet = [b"LPS1LPI1".to_vec(), list(&[text("documentScope")])].concat();
+    let scope = step(0, Some(&packet), Output::Advance).id;
+    assert_ne!(scope, 0);
+    let open_page = || {
+        let surface = list(&[int(0), int(0), int(0), int(1), int(1), int(0), vec![0], int(0)]);
+        let items = vec![
+            surface,
+            list(&[]),
+            list(&[]),
+            vec![7, 0, 0, 0, 0],
+            vec![0],
+            vec![2],
+            text("rawInputs"),
+            text("documentScope"),
+            int(scope as usize),
+        ];
+        let cfg = [b"LPI1".to_vec(), list(&items)].concat();
+        extern "C" fn silent(_: u64, _: u32, _: u64, _: usize) {}
+        let ans = open_hosted(Some(&doc), 1, Some(&cfg), host::Asker::new(0, silent));
+        assert_eq!(ans.state, crate::DONE);
+        ans.id
+    };
+    let take_count = || {
+        let take = [b"LPS1LPI1".to_vec(), list(&[text("takeScopeMessages")])].concat();
+        let batch = step(scope, Some(&take), Output::Advance);
+        assert_eq!(batch.state, crate::DONE);
+        let len = batch.length;
+        if batch.id != 0 {
+            assert!(crate::free(batch.id));
+        }
+        len
+    };
+
+    let first = open_page();
+    let second = open_page();
+    assert_eq!(ask(first, &[text("attachScope"), int(scope as usize)]), Some(vec![1]));
+    assert_eq!(ask(second, &[text("attachScope"), int(scope as usize)]), Some(vec![1]));
+
+    for i in 0..64 {
+        ask(first, &[text("send"), num(1000.0), list(&[int(1), text("log"), list(&[int(i)])]), vec![1]]).unwrap();
+    }
+    ask(second, &[text("send"), num(10.0), list(&[int(1), text("relay"), list(&[text("blocked"), int(0)])]), vec![1]]).unwrap();
+    assert_eq!(take_count(), 0);
+
+    for i in 0..33 {
+        ask(second, &[text("send"), num(11.0), list(&[int(1), text("relay"), list(&[text("ok"), int(i)])]), vec![1]]).unwrap();
+    }
+    assert_eq!(take_count(), 32);
+
+    ask(first, &[text("send"), num(1001.0), list(&[int(1), text("relay"), list(&[text("no-double"), int(1)])]), vec![1]]).unwrap();
+    assert_eq!(take_count(), 0);
+
+    for id in [first, second, scope] {
+        assert!(crate::free(id));
+    }
 }

@@ -1493,11 +1493,6 @@ extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordin
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ca_hold(handle: u64, identity: u64, holds: bool) -> u64 {
-    guard(0, || crate::mac_display::hold(handle, identity, holds).unwrap_or(0))
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_ca_letters(handle: u64, page: u64, node: u32, ordinal: u32) -> u64 {
     guard(0, || crate::mac_display::letters(handle, page, node, ordinal).unwrap_or(0))
 }
@@ -2337,7 +2332,7 @@ mod tests {
 
     #[test]
     fn page_navigation_matches_the_swift_recording() {
-        nav::replay::compare(loom_nav_back, loom_nav_swipe);
+        nav::replay::compare(loom_nav_swipe);
     }
 
     #[test]
@@ -5021,8 +5016,6 @@ control_calls! {
             use loom_render::inline::Band;
             Band { origin: [x, y], ascent, descent }.placement(left, right, emoji, fixed.then_some(height), font_height)
         };
-    fn loom_inline_pixels(frame:paint::Bounds,scale:f64)
-        -> paint::Bounds = paint::Bounds::default(), frame.on_pixels(scale);
 }
 
 use loom_runtime::controls::{editing, input_keys};
@@ -5554,7 +5547,6 @@ mod text_checking {
 
 mod search_field {
     use super::{ControlRect, guard, lend_optional};
-    use loom_render::search_icon::SearchIcon;
     use loom_runtime::controls::{
         Point,
         search::{self, Binding, CaretMove, Layout, Replacement, Search},
@@ -5597,29 +5589,6 @@ mod search_field {
                 left: self.left,
                 bare_insets: self.bare.then_some((self.leading, self.trailing)),
             }
-        }
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
-    pub(super) struct Slide { target: f64, from: f64, start: f64, offset: f64, known: bool, focused: bool }
-
-    impl Slide {
-        fn moved(self, x: f64, focused: bool, still: bool, time: f64) -> Self {
-            let mut slide = loom_render::search_slide::Slide::resumed(self.known.then_some(self.target), self.focused, self.from, self.start);
-            let offset = slide.offset(x, focused, still, time);
-            Self { target: x, from: slide.from, start: slide.start, offset, known: true, focused }
-        }
-    }
-
-    #[repr(C)]
-    #[derive(Debug, Default, PartialEq)]
-    pub(super) struct Step { ax: f64, ay: f64, bx: f64, by: f64, x: f64, y: f64, verb: u8 }
-
-    impl Step {
-        fn at(solid: bool, index: usize) -> Self {
-            let icon = if solid { SearchIcon::Clear } else { SearchIcon::Magnifier };
-            icon.step(index).map_or(Self { verb: u8::MAX, ..Self::default() }, |(verb, [ax, ay, bx, by, x, y])| Self { ax, ay, bx, by, x, y, verb })
         }
     }
 
@@ -5681,42 +5650,10 @@ mod search_field {
                 input: layout.input().into(), spinner: layout.spinner().into(), inset: layout.inset(),
             }
         };
-        fn loom_search_slide(slide:Slide,x:f64,focused:bool,still:bool,time:f64) -> Slide = Slide { offset: 0., ..slide }, slide.moved(x, focused, still, time);
-        fn loom_search_outline(solid:bool,index:usize) -> Step = Step { verb: u8::MAX, ..Step::default() }, Step::at(solid, index);
         fn loom_search_clear(metrics:Metrics,scale:f64,zone:bool) -> ControlRect = ControlRect::default(), {
             let layout = metrics.layout();
             if zone { layout.clear_zone(scale).into() } else { layout.clear(scale).into() }
         };
-    }
-
-    #[test]
-    fn the_icon_outlines_are_read_step_by_step_until_the_end_mark() {
-        use loom_render::search_icon::PAINT;
-        let point = |x, y, verb| Step { x, y, verb, ..Step::default() };
-        assert_eq!(loom_search_outline(false, 0), point(13., 8.5, 0));
-        assert_eq!((loom_search_outline(false, 9).verb, loom_search_outline(false, 12).verb), (PAINT, PAINT));
-        assert_eq!((loom_search_outline(false, 10), loom_search_outline(false, 11)), (point(11.5, 11.5, 0), point(15.5, 15.5, 1)));
-        assert_eq!(loom_search_outline(false, 13), Step { verb: u8::MAX, ..Step::default() });
-        assert_eq!(loom_search_outline(true, 0), point(15., 8., 0));
-        assert_eq!((loom_search_outline(true, 5).verb, loom_search_outline(true, 22).verb, loom_search_outline(true, 23).verb), (4, 4, PAINT));
-        assert_eq!((loom_search_outline(true, 24).verb, loom_search_outline(true, usize::MAX).verb), (u8::MAX, u8::MAX));
-    }
-
-    #[test]
-    fn the_prompt_slides_from_where_it_was_only_when_the_focus_changes() {
-        let step = |slide, x, focused, still, time| loom_search_slide(slide, x, focused, still, time);
-        let first = step(Slide::default(), 110., false, false, 0.);
-        assert_eq!(first, Slide { target: 110., known: true, ..Slide::default() });
-        let moved = step(first, 90., false, false, 1.);
-        assert_eq!((moved.offset, moved.target), (0., 90.));
-        let opened = step(moved, 10., true, false, 2.);
-        assert_eq!(opened, Slide { target: 10., from: 80., start: 2., offset: 80., known: true, focused: true });
-        let middle = step(opened, 10., true, false, 2.1);
-        assert!(middle.offset > 1. && middle.offset < 40., "{}", middle.offset);
-        let back = step(middle, 90., false, false, 2.1);
-        assert_eq!((back.offset, back.start), (middle.offset - 80., 2.1));
-        assert_eq!(step(back, 90., false, false, 2.3).offset, 0.);
-        assert_eq!(step(back, 10., true, true, 3.), Slide { target: 10., start: 2.1, known: true, focused: true, ..Slide::default() });
     }
 }
 
@@ -5820,7 +5757,6 @@ mod token_input {
             };
             action(tokens::step(key, enabled, start..start.saturating_add(length), selected.try_into().ok(), count, removes))
         };
-        fn loom_token_after_removing(index:usize,count:usize) -> TokenAction = TokenAction::default(), action((tokens::after_removing(index, count), true));
         fn loom_token_advance(x:f64,y:f64,item:f64,next:f64,more:bool,width:f64) -> Position = Position::default(), {
             let end = tokens::advance(Point { x, y }, item, more.then_some(next), width);
             Position { x: end.x, y: end.y, height: tokens::content_height(end) }
@@ -6088,8 +6024,6 @@ control_calls! {
     fn loom_route_width(stage:nav::Stage) -> f64 = 0., StageGeometry::from(stage).slot_width();
     fn loom_route_duration(stage:nav::Stage,base:f64) -> f64 = base, StageGeometry::from(stage).scaled(base);
     fn loom_route_x(x:f64,width:f64,container:f64,rtl:bool) -> f64 = x, StageGeometry::new(container).page_x(x,width,rtl);
-    fn loom_route_transition(stage:nav::Stage,push:bool,incoming:nav::Route,outgoing:nav::Route,from:f64,interactive:f64,shift:f64) -> nav::Positions = nav::Positions::default(), nav::transition(stage,push,incoming,outgoing,from,interactive,shift);
-    fn loom_route_swipe(width:f64,depth:f64,delta:f64,active:f64,previous:f64,full:bool) -> nav::PositionsAtSwipe = nav::PositionsAtSwipe::default(), nav::swipe(width,depth,delta,active,previous,full);
     fn loom_swipe_begins(x:f64,y:f64) -> bool = false, SwipeTracker::begins(x,y);
     fn loom_swipe_delta(x:f64,inverted:bool,rtl:bool) -> f64 = 0., SwipeTracker::finger_delta(x,inverted,rtl);
     fn loom_swipe_track(state:nav::Sample,delta:f64,now:f64) -> nav::Sample = state, state.track(delta,now);
@@ -6336,31 +6270,6 @@ control_calls! {
     fn loom_span_place(bounds:scroll::PinBounds,offset:f64,scale:f64,viewport:f64,leaders:*const scroll::PinBounds,count:usize,path:*const f64,length:usize,relative:bool,spot:f64)
         -> scroll::PinPlacement = scroll::PinPlacement { leader: -1, ..Default::default() },
         lend(leaders, count, |values| lend(path, length, |steps| bounds.along(offset, scale, viewport, values.unwrap_or_default().iter().copied(), steps.unwrap_or_default(), relative, spot)));
-    fn loom_span_layer(start:f64,end:f64,height:f64,origin:f64,viewport:f64,
-        first:isize,target:isize,before:bool,lower:bool,level:isize,rule:scroll::PinBounds) -> scroll::PinLayer = scroll::PinLayer::default(), {
-        scroll::PinLayer::resolve(start, end, height, origin, viewport, first, target,
-            before, lower, level, rule).unwrap_or_default()
-    };
-    fn loom_span_leaders(layers:*const scroll::PinLayer,count:usize,index:usize,out:*mut usize) -> usize = 0, {
-        let mut size = 0;
-        let result = fill(layers, count, out, count, |layers, output| {
-            let Some(layer) = layers.get(index) else { return false };
-            size = layer.leaders(layers, output);
-            true
-        });
-        if result == DONE { size } else { 0 }
-    };
-    fn loom_span_moved(from:f64,old_end:f64,offset:f64,end:f64,handler:bool) -> bool = false,
-        scroll::PinLayer::moved(from, old_end, offset, end, handler);
-    fn loom_span_keeps(origin:f64,at:f64,old:f64,previous:f64,distance:f64) -> bool = false,
-        scroll::PinLayer::keeps(origin, at, old, previous, distance);
-    fn loom_span_range(offsets:*const f64,heights:*const f64,count:usize,origin:f64,top:f64,bottom:f64,window:bool,previous:usize,old:scroll::PinRange)
-        -> scroll::PinRange = scroll::PinRange::default(), {
-            lend(offsets, count, |ys| lend(heights, count, |hs| {
-                let range = scroll::PinBounds::rows(ys.unwrap_or_default(), hs.unwrap_or_default(), origin, top, bottom, window.then_some((previous, old.first..old.end)));
-                scroll::PinRange { first: range.start, end: range.end }
-            }))
-        };
     fn loom_span_turns(bounds:scroll::PinBounds,leaders:*const scroll::PinBounds,count:usize,out:*mut f64,length:usize) -> usize = 0, {
         let mut n = 0;
         let result = fill(leaders, count, out, length, |input, output| {
@@ -6371,20 +6280,6 @@ control_calls! {
             true
         });
         if result == DONE { n } else { 0 }
-    };
-    fn loom_span_motion(bounds:scroll::PinBounds,old:scroll::PinBounds,from:f64,known:bool,end:f64,release:bool,out:*mut f64,length:usize) -> usize = 0, {
-        if length != 10 { 0 } else {
-            lend_mut(out, length, |output| {
-                let Some(v) = output else { return 0 };
-                let mut n = 0;
-                bounds.motion(old, known.then_some(from), release.then_some(end), |t, y| {
-                    v[n] = t;
-                    v[n + 5] = y;
-                    n += 1;
-                });
-                n
-            })
-        }
     };
 }
 
@@ -6404,15 +6299,9 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_nav_push(animated:bool,depth:isize,clear:bool,empty:bool,immediate:bool,always:bool,primary:bool,main:bool) -> nav::Stack = nav::Stack::default(), nav::push(animated,depth,clear,empty,immediate,always,primary,main);
     fn loom_nav_change(attached:bool,motion:bool,push:bool,swiping:bool,remove:bool,inset:f64) -> nav::Stack = nav::Stack::default(), nav::change(attached,motion,push,swiping,remove,inset);
-    fn loom_nav_back(animated:bool,empty:bool,always:bool,forced:bool) -> bool = false, forced || always || (animated && !empty);
-    fn loom_nav_key(locked:bool,covered:bool,depth:isize) -> nav::KeyRoute = nav::KeyRoute::default(), nav::key_route(locked,covered,depth);
-    fn loom_nav_depart(in_stack:bool,animated:bool,left:f64,previous:f64,known:bool) -> u8 = 1, nav::departure(in_stack,animated,left,previous,known);
-    fn loom_nav_release(shown:bool,replaced:bool,animated:bool) -> u8 = 0, if !shown || !replaced {0} else if animated {2} else {1};
     fn loom_nav_target(close:bool,empty:bool,index:isize,specified:bool,depth:isize,locked:bool,at_root:bool) -> isize = -1, nav::target(close,empty,index,specified,depth,locked,at_root);
-    fn loom_nav_remove(root:bool,index:isize,specified:bool,depth:isize,opens:bool) -> u8 = 0, nav::removal(root,index,specified,depth,opens);
-    fn loom_nav_kept(index:isize) -> isize = 1, index.saturating_add(1);
+    fn loom_nav_key(locked:bool,covered:bool,depth:isize) -> nav::KeyRoute = nav::KeyRoute::default(), nav::key_route(locked,covered,depth);
     fn loom_nav_frame(input:nav::Layout) -> nav::PageFrame = nav::PageFrame::default(), input.frame();
     fn loom_nav_initial(frame:ControlRect,left:f64,top:f64) -> ControlRect = ControlRect::default(), nav::initial(frame,left,top);
     fn loom_nav_columns(w:f64,l:f64,t:f64,k:f64,rtl:bool,own:f64,host:f64,reserved:bool,hosted:bool) -> nav::Columns = nav::Columns::default(), nav::columns(w,l,t,k,rtl,own,host,reserved,hosted);
@@ -6425,11 +6314,8 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_nav_stage(push:bool,interactive:bool,duration:f64) -> nav::FadePlan = nav::FadePlan::default(), nav::staging(push,interactive,duration);
-    fn loom_nav_park(push:bool,attached:bool) -> bool = false, loom_motion::pages::Staging::new(push,false,0.).parks_before_attach(attached);
     fn loom_nav_step(current:ControlRect,target:ControlRect,animated:bool,layer:bool) -> u8 = 0, nav::frame_step(current,target,animated,layer);
     fn loom_nav_resize(y:f64,shown:ControlRect,placed_y:f64,placed:ControlRect) -> u8 = 0, nav::frame_change(y,shown,placed_y,placed);
-    fn loom_nav_back_plan(stage:nav::Stage,active:nav::Route,previous:nav::Route,shift:f64) -> nav::BackPlan = nav::BackPlan::default(), nav::back(stage,active,previous,shift);
 }
 
 control_calls! {
@@ -6708,10 +6594,6 @@ control_calls! {
     fn loom_segment_turn(page:u64,x:f64,y:f64,slide:crate::page::Slide,phase:u64,momentum:u64,dx:f64,dy:f64,shift:bool,continuing:bool) -> crate::page::SegmentStep = Default::default(), crate::page::turn_segments(page,x,y,slide,phase,momentum,dx,dy,shift,continuing).unwrap_or_default();
 }
 
-control_calls! {
-    fn loom_reveal_probe(event:scroll::RevealInput) -> scroll::RevealDecision = Default::default(), scroll::probe_reveal(event);
-    fn loom_reveal_turn(event:scroll::RevealInput,present:bool,rtl:bool,same:bool,active:bool,open:bool) -> scroll::RevealDecision = Default::default(), scroll::reveal_turn(event,present,rtl,same,active,open);
-}
 
 control_calls! {
     fn loom_paging_open(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::paging_open(id);
@@ -6730,7 +6612,6 @@ control_calls! {
 
 impl Number for scroll::SwipeLabel {}
 impl Number for scroll::PinBounds {}
-impl Number for scroll::PinLayer {}
 #[unsafe(no_mangle)]
 extern "C" fn loom_swipe_layout(p:scroll::SwipePlacement,labels:*const scroll::SwipeLabel,count:usize)->LoomBridgeAnswer{
     guard(FAILED_ANSWER, || {
@@ -6798,26 +6679,11 @@ control_calls! {
     fn loom_split_can_show(id:u64,width:f64,minimum:f64) -> bool = false, split::with(id, |split| split.can_show_trailing(width,minimum));
 }
 
-use crate::step_slider;
-use loom_runtime::controls::step_slider::StepSlider;
-
-control_calls! {
-    fn loom_step_index(value:f64,count:isize) -> isize = 0, StepSlider::index(value,step_slider::step(count)) as isize;
-}
-
 use crate::segments;
 
 control_calls! {
     fn loom_segments_selection(position:f64,slots:*const ControlRect,count:usize) -> ControlRect = Default::default(),
         lend(slots, count, |slots| segments::selection(position, slots.unwrap_or_default()));
-}
-
-use crate::time_picker;
-
-control_calls! {
-    fn loom_time_metrics() -> time_picker::Metrics = Default::default(), time_picker::metrics();
-    fn loom_time_frames(size:LoomVectorPoint,colon:LoomVectorPoint,hours:LoomVectorPoint,minutes:LoomVectorPoint,seconds:LoomVectorPoint,has_seconds:bool) -> time_picker::Frames = Default::default(),
-        time_picker::frames(size,colon,[hours,minutes,seconds],has_seconds);
 }
 
 use loom_runtime::controls::editor_menu;
