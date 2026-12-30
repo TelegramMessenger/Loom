@@ -674,18 +674,6 @@ public final class LoomRustSession {
         return true
     }
 
-    func handle(_ name: String, together calls: [[Value]]) {
-        #if !DEBUG && !LOOM_DIAGNOSTICS
-        if calls.count > 1, traceInput == nil, !pageRefused, !isPreparingLazyRowResource, askedCurve == nil,
-           let h = document.handlers.first(where: { $0.name == name }), let pageSession {
-            pageSession.send(calls.map { .list([.int(9), .int(Int(h.action)), .list(h.arguments($0))]) })
-            lastActionError = pageSession.actionError
-            return
-        }
-        #endif
-        for args in calls { handle(name, args) }
-    }
-
     public var isHandlingDirectInput: Bool { pageSession?.directInput == true }
     public private(set) var userActions: UInt64 = 0
     public private(set) var userActionUptime: Double = 0

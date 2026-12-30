@@ -520,14 +520,16 @@ fn held_changes_are_sorted_with_removed_ids_first_and_no_repeats() {
         ZStack(alignment: .topLeading) {
             Rect().fillWidth().frame(height: 20).rowPin(id: "z", from: 0, until: 1)
             Rect().fillWidth().frame(height: 20).rowPin(id: "a", from: 0, until: 2)
-            Rect().fillWidth().frame(height: 20).rowPin(id: "b", from: 1, until: 3)
+            Rect().frame(width: 20 + count(log), height: 20).rowPin(id: "b", from: 1, until: 3).id("b")
         }.fillHeight().fillWidth()
     "#, false);
     pair.at(0.);
     pair.at(6.);
+    assert_eq!(motion_tests::rect(pair.overlay, "b").width, 22.);
     pair.at(7.);
     assert_eq!(pair.log(), list(&["a true false", "z true false"].map(text)));
     pair.at(56.);
+    assert_eq!(motion_tests::rect(pair.overlay, "b").width, 25.);
     assert_eq!(pair.log(), list(&["a true false", "z true false", "z false false", "a true true", "b true false"].map(text)));
 }
 
