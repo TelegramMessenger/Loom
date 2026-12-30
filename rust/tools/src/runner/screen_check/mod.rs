@@ -183,12 +183,12 @@ impl Picture {
 struct Lens<'s, 'a> {
     screen: &'s mut Screen<'a>,
     paint: &'s shot::Paint<'s>,
-    taken: Option<Rc<Picture>>,
+    taken: &'s mut Option<Rc<Picture>>,
 }
 
 impl Lens<'_, '_> {
     fn picture(&mut self) -> Result<Rc<Picture>, String> {
-        if let Some(taken) = &self.taken {
+        if let Some(taken) = &*self.taken {
             return Ok(taken.clone());
         }
         let (_, image) = shot::rasterize_screen(self.screen, 1., None, self.paint)?;
@@ -200,7 +200,7 @@ impl Lens<'_, '_> {
         if taken.pixels.is_empty() {
             return Err("could not take the picture of a frame".into());
         }
-        self.taken = Some(taken.clone());
+        *self.taken = Some(taken.clone());
         Ok(taken)
     }
 }
@@ -464,6 +464,7 @@ impl Check<'_> {
         let mut revision = None;
         let mut scroller = None;
         let mut display = Display::default();
+        let mut taken = None;
         let turns = turns(self.steps, screen.viewport.size.width);
         for (index, &(step, turn)) in turns.iter().enumerate() {
             let mut scrolled = None;
@@ -480,7 +481,9 @@ impl Check<'_> {
                 Turn::Resize(width) => screen.viewport.size.width = width,
             }
             next_frame(screen, arrivals, index, if index == 0 { 0. } else { FRAME })?;
-            screen.draw(&mut display);
+            if screen.draw(&mut display) || arrivals.at(index) {
+                taken = None;
+            }
             let now = Some(screen.runtime.revision());
             let rows_changed = revision != now && rows_changed(screen, &mut keys)?;
             revision = now;
@@ -501,7 +504,7 @@ impl Check<'_> {
             if let Some(jumps) = &mut jumps {
                 findings.extend(jumps.see(&moment));
             }
-            let mut lens = Lens { screen, paint: self.paint, taken: None };
+            let mut lens = Lens { screen, paint: self.paint, taken: &mut taken };
             if let Some(flashes) = &mut flashes {
                 findings.extend(flashes.see(&moment, &mut lens)?);
             }
