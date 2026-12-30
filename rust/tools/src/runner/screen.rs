@@ -217,6 +217,7 @@ pub(super) struct Screen<'a> {
     journal: Option<Rc<Log>>,
     active: Option<InstanceId>,
     time: f64,
+    pub animated: f64,
     pub opened: std::time::Instant,
     observer: Option<Observer>,
     pub styles: Option<&'a TextStyles>,
@@ -441,6 +442,7 @@ impl Screen<'_> {
                 journal: p.journal.clone(),
                 active: None,
                 time: 0.,
+                animated: 0.,
                 opened: std::time::Instant::now(),
                 observer: p.observer.clone(),
                 styles,
@@ -816,6 +818,10 @@ impl Screen<'_> {
         let mut queued_scroll = false;
         let mut immediate = Vec::new();
         for _ in 0..10000 {
+            let animation = f64::from(self.runtime.animation_ms());
+            if animation > 0. {
+                self.animated = self.animated.max((self.time + animation) / 1000.);
+            }
             if let Some(journal) = &self.journal {
                 journal.hide(self.secret_slots().into_iter())
             }

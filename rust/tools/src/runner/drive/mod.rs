@@ -205,7 +205,7 @@ fn foreground(screen: &Screen<'_>, index: usize) -> (usize, Ink) {
         .unwrap_or((index, Ink::NONE))
 }
 
-fn kind_of(screen: &Screen<'_>, i: usize) -> Option<NodeKind> {
+pub(super) fn kind_of(screen: &Screen<'_>, i: usize) -> Option<NodeKind> {
     let kind = screen.runtime.instances()[i].kind;
     NodeKind::ALL.iter().copied().find(|k| *k as u8 == kind)
 }
