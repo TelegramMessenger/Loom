@@ -270,7 +270,8 @@ extension Screen {
         if kind == 1, top.painter.menu != nil {
             let shown = Self.rustField.shown, isSame = range.map { $0.upperBound <= shown.text.utf16.count && (shown.text as NSString).substring(with: NSRange($0)) == text } == true
             if !isSame { top.painter.menu = nil } else if selected == nil, let range {
-                selected = max(0, Int(shown.anchor) - range.lowerBound)..<max(0, Int(shown.caret) - range.lowerBound)
+                let ends = [shown.anchor, shown.caret].map { max(0, Int($0) - range.lowerBound) }
+                selected = min(ends[0], ends[1])..<max(ends[0], ends[1])
             }
         }
         switch kind {
