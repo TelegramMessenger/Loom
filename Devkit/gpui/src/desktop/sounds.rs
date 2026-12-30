@@ -227,6 +227,16 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_stopped_before_its_turn_is_not_decoded() {
+        let decoding = lock(&DECODING);
+        let [stopped, played] = [b"stopped", b"played!"].map(|file| (file, loom_sound_start(file[..].into(), 0., -1)));
+        loom_sound_stop(stopped.1);
+        drop(decoding);
+        assert!(!held_until(played.1, || !SPEAKER.holds(played.1)));
+        assert_eq!([stopped.0, played.0].map(|file| known(file, true, &KEPT).is_some()), [false, true]);
+    }
+
+    #[test]
     #[ignore = "needs an audio device"]
     fn a_long_file_goes_to_windows_and_a_short_one_does_not() {
         for (seconds, here) in [(5, true), (11, false)] {
