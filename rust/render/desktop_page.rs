@@ -1404,7 +1404,13 @@ impl DesktopPages {
         let mut picture = DesktopPage::default();
         picture.root.redacting = true;
         picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
-        let own = loom_bridge::with_page_snapshot(handle, |s| s.layout.shown_opacity(loom_render::runtime::InstanceId(element), crate::desktop::window::staged_at())).flatten();
+        let own = if element == 0 { None } else {
+            loom_bridge::with_page_snapshot(handle, |s| {
+                let id = loom_render::runtime::InstanceId(element);
+                let at = s.layout.mounted_instance(id)?;
+                s.allows_picture(Some(at as usize), true).then(|| s.layout.shown_opacity(id, crate::desktop::window::staged_at()))
+            }).flatten().ok_or(Error::Resource)?
+        };
         let placing = Placing { opacity: own.unwrap_or(1.), ..placing };
         picture.root.scenes.frames.models.clone_from(&root.scenes.frames.models);
         if leaving && top && !source.protected_history
@@ -2574,12 +2580,12 @@ mod tests {
             stage::begin(stage::rect(0., 0., 200., 100.), 1.);
             assert!(pages.place(handle, surface, placing).unwrap());
             assert_eq!(pages.finish_frame(stage::end(), |_| None).0.len(), 1);
-            frame_log::shown(0., None);
+            frame_log::shown(None);
             frame_log::system::lines().concat()
         });
         frame_log::system::open(false);
         assert!(loom_bridge::loom_bridge_free(handle));
-        assert_eq!(logged, ["[] measured=1 arranged=1 recorded=1 replayed=0 placed=1 unchanged", "[] measured=0 arranged=0 recorded=0 replayed=0 placed=1 unchanged"]);
+        assert_eq!(logged, ["[] m=1 a=1 r=1 e=0 p=1 d=-1", "[] m=0 a=0 r=0 e=0 p=1 d=-1"]);
     }
 
     #[test]

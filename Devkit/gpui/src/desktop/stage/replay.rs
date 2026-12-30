@@ -138,7 +138,7 @@ pub(super) fn translate_glass(effect: &gpui::BackdropEffect, by: Point<gpui::Sca
                         shift(&mut bindings[2], CANVAS_ORIGIN, -1.);
                         shift(&mut bindings[6], TARGET_ORIGIN, 1.);
                     }
-                    "glass_frag" | "glass_rim_frag" | "glass_tint_rim_frag" | "tint_frag" | "rim_frag" | "foreground_frag" => {
+                    "glass_frag" | "glass_rim_frag" | "tint_frag" | "rim_frag" | "foreground_frag" => {
                         if frame { shift(&mut bindings[2], CANVAS_ORIGIN, -1.); }
                         if *fragment == "foreground_frag" && matches!(bindings[0], EffectBinding::Frame) {
                             shift(&mut bindings[3], FOREGROUND_ORIGIN, -1.);
@@ -551,7 +551,7 @@ mod tests {
         for step in &after.effect.steps {
             let at = match step {
                 EffectStep::Compute { entry: "lg_capture", .. } => 9,
-                EffectStep::Draw { target: EffectTarget::Frame, fragment: "glass_frag" | "glass_rim_frag" | "glass_tint_rim_frag", .. } => 134,
+                EffectStep::Draw { target: EffectTarget::Frame, fragment: "glass_frag" | "glass_rim_frag", .. } => 134,
                 _ => continue,
             };
             let EffectBinding::Uniform(values) = &step.bindings()[2] else { panic!() };
@@ -629,18 +629,18 @@ mod tests {
             row_at = recorded(|| row(50.));
             number = loom_replay_number();
         });
-        frame_log::shown(0., None);
+        frame_log::shown(None);
         frame(|| assert!(loom_replay(number, row_at.start, row_at.end, 0., -20.).whole));
-        frame_log::shown(0., None);
+        frame_log::shown(None);
         frame(|| {
             row_at = recorded(|| [50., 100.].into_iter().for_each(row));
             stage(|s| s.retain_row(&mut row_at));
             number = loom_replay_number();
         });
-        frame_log::shown(0., None);
+        frame_log::shown(None);
         frame(|| assert!(loom_replay(number, row_at.start, row_at.end, 0., -20.).whole));
-        frame_log::shown(0., None);
-        assert_eq!(frame_log::system::lines(), [(3, 0), (1, 2), (5, 0), (1, 4)].map(|(recorded, replayed)| format!("[] measured=0 arranged=0 recorded={recorded} replayed={replayed} placed=0 unchanged")));
+        frame_log::shown(None);
+        assert_eq!(frame_log::system::lines(), [(3, 0), (1, 2), (5, 0), (1, 4)].map(|(recorded, replayed)| format!("[] m=0 a=0 r={recorded} e={replayed} p=0 d=-1")));
         frame_log::system::open(false);
         reset();
     }
