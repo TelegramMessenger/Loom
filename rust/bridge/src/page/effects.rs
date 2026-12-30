@@ -345,8 +345,8 @@ mod tests {
         assert_eq!(late.running.len(), 2);
         assert_eq!(late.running[1].2, first.running[1].2);
         assert!(!late.moves);
-        picture_shown(late.running[0].0, 9., Some(0.5));
-        effect_seen(late.running[1].0, false, true);
+        super::picture_shown(late.running[0].0, 9., Some(0.5));
+        super::effect_seen(late.running[1].0, false, true);
         let shown = at(id, 9.1, None, false);
         assert_eq!((shown.running.len(), shown.due, shown.moves), (1, 9.5, true));
         assert_eq!(at(id, 9.6, None, false).counts[0], 1);
