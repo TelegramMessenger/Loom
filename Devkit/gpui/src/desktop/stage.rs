@@ -27,7 +27,7 @@ use super::{
     backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern, soft::Painted},
     frame_log,
-    glass::{Glass, loom_glass_supported},
+    glass::{Glass, Panel as GlassPanel, loom_glass_supported},
     group::{self, Group},
     media, pointer, shader, text,
     turn::Turned,
@@ -342,6 +342,8 @@ struct StepCaches {
 
 #[derive(Default)]
 pub struct Stage {
+    #[cfg(feature = "desktop")]
+    tooltip: Option<Box<runtime_render::Overlay>>,
     navigation: navigation::Draft,
     preparing: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     of_steps: StepCaches,
@@ -457,6 +459,8 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
     STAGE.with_borrow_mut(|s| {
         s.navigation = navigation::Draft::default();
         s.is_painting = true;
+        #[cfg(feature = "desktop")]
+        if let Some(tip) = &mut s.tooltip { tip.active = false; }
         s.scale = scale;
         s.layers.begin();
         let mut items = take(&mut s.frame.items);
@@ -494,6 +498,8 @@ pub fn expect_single_frame() {
 }
 
 pub fn end() -> Scene {
+    #[cfg(feature = "desktop")]
+    runtime_render::draw_tooltip();
     let (scene, moves, next) = STAGE.with_borrow_mut(|s| {
         (s.is_single, s.is_painting) = (false, false);
         let parts = s.end_parts();
@@ -550,15 +556,17 @@ pub fn end() -> Scene {
         frame_log::staged(used + s.frame.packed, s.frame.replayed, s.frame.placed);
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
         s.layers.forget(0);
-        if let Some(old) = s.replay.keep(frame.clone()).and_then(|old| Rc::try_unwrap(old).ok()) {
+        if let Some(old) = s.replay.keep(frame.clone(), &parts).and_then(|old| Rc::try_unwrap(old).ok()) {
             s.recycle(old);
         }
         (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None, navigation: None }, s.layers.asks_again(), next)
     });
     if moves {
+        frame_log::count(frame_log::Work::Motion);
         loom_host_redraw();
     }
     if let Some(next) = next {
+        frame_log::count(frame_log::Work::Cycle);
         loom_host_wake((next - scene.time).max(0.001));
     }
     scene
@@ -1216,6 +1224,13 @@ impl Scene {
                     painted += item.drawings();
                     let turned = turning.next_if(|cycling| cycling.item == at).map(|cycling| cycling.color(self.colors(), self.time));
                     let mut paint = |window: &mut Window| match item.curve {
+                        _ if let Shape::Glass(glass) = &item.shape => {
+                            let timing = window.initial_effect_frame_time();
+                            let panel = self.scroll.as_ref().filter(|s| !s.sample.finished && GlassPanel::needed(timing))
+                                .and_then(|s| s.panels.iter().find(|panel| panel.item == at));
+                            let moving = panel.and_then(|p| p.paint(&glass.effect, self.time, window, cx));
+                            window.paint_backdrop_effect(moving.unwrap_or_else(|| glass.effect.clone()));
+                        }
                         _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(Point::default(), &Fill::Solid(color), stops, window),
                         CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, letters),
                         curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, letters)),
@@ -1383,6 +1398,14 @@ pub fn forget_glyphs() {
 
 pub fn pixel_scale() -> Option<f32> {
     stage(|s| (!s.layers.is_open() && !s.layers.is_in_panel()).then_some(s.scale))
+}
+
+pub(super) fn inline(key: u64, draw: media::Draw) {
+    stage(|s| s.put_inline(key, draw));
+}
+
+pub(super) fn park(still: media::ParkedStill) {
+    stage(|s| s.park(still));
 }
 
 pub fn image(draw: media::Draw) {
@@ -2036,6 +2059,106 @@ mod tests {
             }
             outline
         }
+    }
+
+    #[cfg(all(feature = "desktop", feature = "capture"))]
+    #[test]
+    fn the_live_tooltip_is_above_a_flight_and_a_menu_and_leaves_with_its_page() {
+        use crate::desktop::window::{loom_host_page_begin, loom_host_page_place, tests::open_page};
+        use gpui::{BgraImage, ImageFrame, RenderImage};
+        use std::{sync::Arc, time::Duration};
+
+        let _guard = media::tests::exclusive();
+        crate::desktop::text::tests::install_bundled();
+        reset();
+        let viewport = rect(0., 0., 200., 100.);
+        let page = open_page("4c4f4f4d04000500134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64000000000001110007500005017e00050214000503150003065a0005040a0003500b000350000000000700", 1., false, false);
+        let place = |text| {
+            loom_host_page_begin();
+            assert!(loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0,
+                text, 20., 10., 0xffffffff, 0x112233ff, 0x445566ff));
+        };
+        let flight = Arc::new(RenderImage::from_frames([ImageFrame {
+            image: BgraImage::from_premultiplied_bgra(1, 1, vec![0, 0, 255, 255]).unwrap(),
+            delay: Duration::ZERO,
+        }]));
+        begin(viewport, 1.);
+        place(c"Yesterday".into());
+        let overlap = rect(15., 25., 100., 50.);
+        image(media::Draw::whole(overlap, flight));
+        loom_shadow(15., 25., 100., 50., 5., 5., 5., 5., 0., 2., 8., 0., false, 0x33);
+        loom_quad(15., 25., 100., 50., 5., 5., 5., 5., 0x556677ff, 0., 0);
+        let scene = end();
+        let items = scene.items();
+        let tail = &items[items.len() - 6..];
+        assert!(matches!(tail[0].shape, Shape::Image(_)));
+        assert!(matches!(tail[1].shape, Shape::Shadow(..)));
+        assert!(matches!(tail[2].shape, Shape::Quad(..)));
+        assert!(matches!(tail[3].shape, Shape::Shadow(..)));
+        assert!(matches!(tail[4].shape, Shape::Quad(..)));
+        assert!(matches!(tail[5].shape, Shape::Text(..)));
+        let generation = stage(|s| s.tooltip.as_ref().unwrap().generation());
+        begin(viewport, 1.);
+        place(c"Today".into());
+        assert_eq!(stage(|s| s.tooltip.as_ref().unwrap().generation()), generation + 1);
+        assert!(end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
+        begin(viewport, 1.);
+        place(c"Today".into());
+        assert_eq!(stage(|s| s.tooltip.as_ref().unwrap().generation()), generation + 1);
+        place(c"".into());
+        assert!(!end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
+        begin(viewport, 1.);
+        place(c"Yesterday".into());
+        assert!(end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
+        begin(viewport, 1.);
+        assert_eq!(end().len(), 0);
+        assert!(stage(|s| s.tooltip.is_none()));
+        begin(viewport, 1.);
+        place(c"Yesterday".into());
+        assert!(loom_bridge::loom_bridge_free(page));
+        assert!(!end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
+        begin(viewport, 1.);
+        assert_eq!(end().len(), 0);
+    }
+
+    #[test]
+    fn a_parked_still_shrinks_about_its_center_and_fades_once_before_clipping() {
+        use crate::desktop::{media::{loom_image_from, loom_image_paint, LoomImagePose}, window};
+        let _guard = media::tests::exclusive();
+        reset();
+        let id = loom_image_from((&[200u8, 100, 50, 255][..]).into(), 1);
+        let pose = LoomImagePose { scale: 0., duration: 0.2, fade: 0.2, elapsed: 0.1, spring: false, dropping: true };
+        let draw = |clip: bool| {
+            begin(rect(0., 0., 100., 90.), 2.);
+            window::loom_host_page_begin();
+            if clip {
+                assert!(window::loom_host_page_clip(80., 60., 200., 180., 8., 0., 0., 0., true));
+            }
+            assert!(loom_image_paint(id, 0., 10., 20., 80., 40., 10., 20., 80., 40.,
+                8., 8., 8., 8., 0, 0.5, 1., Some(&pose)));
+            let scene = end();
+            assert_eq!(scene.len(), 1);
+            scene
+        };
+        let still = draw(false);
+        let clipped = draw(true);
+        let reference = |x, w, left, smooth| {
+            begin(rect(0., 0., 100., 90.), 2.);
+            loom_smooth_corners(smooth);
+            assert!(loom_image_paint(id, 0., x, 30., w, 20., 30., 30., 40., 20.,
+                4., 4., 4., left, 0, 0.25, 2., None));
+            end()
+        };
+        assert!(still.items() == reference(30., 40., 4., false).items());
+        assert!(clipped.items() == reference(40., 30., 0., true).items());
+        assert!(still.has_parts());
+        let next = still.step(window::staged_at() + 0.05).unwrap();
+        assert!(!next.looks_like(&still));
+        let done = next.step(window::staged_at() + 0.12).unwrap();
+        assert!(done.next_look().is_none());
+        window::loom_host_page_begin();
+        media::loom_image_close(id);
+        reset();
     }
 
     #[test]

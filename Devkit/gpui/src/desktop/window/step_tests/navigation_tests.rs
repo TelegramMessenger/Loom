@@ -39,7 +39,7 @@ extern "C" fn navigation_frame(_: f32, _: f32, scale: f32, time: f64) {
     loom_host_page_begin();
     assert!(loom_host_page_child(c"one".into(), a, 0, false));
     assert!(loom_host_page_child(c"two".into(), b, 0, false));
-    assert!(loom_host_page_place(root, 120., 90., scale, 0., 0., 1., 1., false, 0));
+    assert!(loom_host_page_place(root, 120., 90., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0));
 }
 
 fn page(i: usize, x: f32, time: f64) {
@@ -261,7 +261,7 @@ fn the_finger_drives_the_pages_until_lift_without_repainting() {
             }).unwrap();
             stand.cx.run_until_parked();
             stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
-            assert_eq!(frame_log::system::lines(), ["[Scroll] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=0"]);
+            assert_eq!(frame_log::system::lines(), ["[S] m=0 a=0 r=0 e=0 p=0 d=0"]);
             frame_log::system::open(false);
             let sample = loom_host_scroll_modifiers();
             assert!(sample.tracked);

@@ -3,9 +3,6 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomGeometry
-#if LOOM_PORTABLE
-import struct LoomUI.LoomInkScene
-#endif
 
 struct ShownChildren: Sequence, IteratorProtocol {
     private let painter: Painter
@@ -198,7 +195,6 @@ public final class Painter {
     var menu: EditMenu? { didSet { if menu == nil, oldValue?.isReady == true { closingMenu = oldValue } } }
     var closingMenu: EditMenu?
     #if LOOM_PORTABLE
-    var inkScene: LoomInkScene?
     var spelled: [SpelledField] = []
     #endif
     weak var leftPress: Element?
@@ -1699,20 +1695,6 @@ public final class Painter {
         let shader = e.kind == .rect && !hasStencil ? ShaderFill(s.shader) : nil
         let spaced = spaceInks != nil && s.gradient.fields?["space"]?.asString?.isEmpty == false
         let gradient = shader != nil ? nil : spaced ? spacedGradient(e, s.gradient, bounds, on: c) : Self.gradient(s.gradient, bounds, palette, shown: shown)
-        #if LOOM_ANDROID_DEMO
-        if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
-           let parent = e.parent, parent.style.mask.asString == "content", parent.children.count == 2,
-           let mask = parent.children.first(where: { $0.style.maskContent }) {
-            var names = Set<String>()
-            mask.forEachDescendant { child in
-                if !child.style.hidden, !child.style.image.isEmpty { names.insert(child.style.image) }
-            }
-            if names.count == 1, let name = names.first, case let .vector(vector, _)? = images.art(name) {
-                c.vector(vector, bounds, current: tint, tint: tint)
-                return nil
-            }
-        }
-        #endif
         let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette, maxDuration: limits.duration) : nil
         let shimmer = shader == nil && look == nil ? Shimmer(s.gradient, palette, bounds.size) : nil
         let filled = gradient == nil && shader == nil && wallpaper == nil
@@ -1788,19 +1770,11 @@ public final class Painter {
         let rawInks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
         let ordered = LoomGradientPlan.orderedStops(stops: shown?.gradientStops ?? plan.locations, colors: rawInks)
         let places = ordered.stops
-        #if !LOOM_ANDROID_DEMO
         let inks = ordered.colors
         if plan.kind == .conic {
             let angle = shown?.gradientAngle.map(LoomGradientPlan.normalizedConicAngle) ?? plan.conicAngle
             return Gradient(stops: zip(places, inks).map { ($0, $1) }, angle: angle, conic: plan.startPoint)
         }
-        #else
-        var inks = ordered.colors
-        for i in inks.indices where inks.count > 2 && inks[i].a == 0 && plan.kind != .radial {
-            let near = inks.indices.contains(i - 1) && inks[i - 1].a > 0 ? inks[i - 1] : inks.indices.contains(i + 1) ? inks[i + 1] : inks[i]
-            inks[i] = near.opaque(0)
-        }
-        #endif
         let w = Double(bounds.width), h = Double(bounds.height)
         let from = CGPoint(x: Double(plan.startPoint.x) * w, y: Double(plan.startPoint.y) * h)
         let to = CGPoint(x: Double(plan.endPoint.x) * w, y: Double(plan.endPoint.y) * h)
@@ -1914,16 +1888,8 @@ public final class Painter {
 
     private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area = .everywhere) {
         #if LOOM_PORTABLE
-        let source: (handle: UInt64, instance: Int)
-        if let inkScene {
-            guard let pair = inkScene.emission(e) else { return }
-            source = pair
-        } else {
-            guard let page = (followed?.runtime.delegate as? Screen)?.hostedPage, let handle = page.handle,
-                  let index = page.handles([e]).first?.index else { return }
-            source = (handle, index)
-        }
-        guard let particles = ParticlePicture(source.handle, source.instance) else { return }
+        guard let page = (followed?.runtime.delegate as? Screen)?.hostedPage, let handle = page.handle,
+              let index = page.handles([e]).first?.index, let particles = ParticlePicture(handle, index) else { return }
         if particles.isSprite {
             guard !reducesMotion, !c.t.area(bounds).shared(visible).isEmpty else { return }
             c.clipping(bounds, Radii()) { drawParticles(e, $0, particles) }
@@ -2013,14 +1979,6 @@ public final class Painter {
     }
 
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ view: CGSize, _ visible: Area) {
-        #if LOOM_PORTABLE
-        if let scene = inkScene, !e.style.id.isEmpty, let label = scene.labels[e.style.id] {
-            let color = scene.theme.color(e.effectiveForeground, default: "text")
-            guard let layout = label.replacingForeground(color).layout(width: .greatestFiniteMagnitude) else { return }
-            let text = HostedText(layout, generation: 0, palette: palette)
-            return draw(text, at: .zero, ink: palette.ink(e.effectiveForeground, "text"), c)
-        }
-        #endif
         if let hosted = look.changes?.hosted(turn: turn) ?? type.hosted(e) {
             let placed = placed(hosted, e, inner, view), cut = placed.cut
             c.cut(to: cut) { c in

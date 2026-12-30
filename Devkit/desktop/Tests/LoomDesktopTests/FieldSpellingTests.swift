@@ -166,6 +166,27 @@ final class FieldSpellingTests: DesktopTextTestCase {
         XCTAssertEqual(field.spelling.marks, [])
     }
 
+    func testASecretFieldNeverReachesTheChecker() throws {
+        for (arguments, modifier, reached) in [(", text: $text", "", true), (", text: $text", ".secure()", false), ("", ".secretField(\"pin\")", false)] {
+            var asked = false
+            Screen.speller = try checker({ asked = true })
+            let source = "state text = \"\"\nVStack { TextField(\"Message\"\(arguments)).id(\"name\")\(modifier).lineLimit(5).frame(width: 400, height: 90) }"
+            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+            screen.painter.glass.keyWindow = { true }
+            draw(screen)
+            XCTAssertTrue(screen.focus(on: "name"))
+            draw(screen)
+            for letter in "wrold teh " {
+                screen.type(String(letter))
+                draw(screen)
+            }
+            screen.key("home", modifiers: 0)
+            draw(screen)
+            XCTAssertEqual(asked, reached, modifier)
+            XCTAssertEqual(screen.painter.spelled.flatMap(\.spelling.marks), reached ? [0..<5, 6..<9] : [], modifier)
+        }
+    }
+
     func testAnEmptyFieldWithALongHintIsDrawn() throws {
         Screen.speller = try checker()
         let hint = String(repeating: "a hint of many lines ", count: 20)
@@ -310,7 +331,7 @@ final class FieldSpellingTests: DesktopTextTestCase {
             let (screen, field) = try open()
             screen.paste(String(repeating: part, count: 40))
             draw(screen)
-            let e = try XCTUnwrap(field.element), drawn = Field(e, texts: screen.painter.texts, session: 0, since: 0), words = LoomSpellingWord.words(in: Array(field.edit.text.utf16), 0..<field.edit.length).map(\.range)
+            let e = try XCTUnwrap(field.element), drawn = Field(e, texts: screen.painter.texts, session: 0, since: 0), words = LoomSpellingWord.words(in: field.edit.text).map(\.range)
             XCTAssertGreaterThan(words.count, 70)
             var shown = 0
             for scroll in stride(from: 0.0, through: FieldLayout(e, screen.type, field: drawn, texts: screen.painter.texts).overflow, by: 7) {

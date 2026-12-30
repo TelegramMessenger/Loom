@@ -97,8 +97,7 @@ public final class Images {
     }
 
     private let folder, mediaFolder: URL?
-    private let icons: [String: Icon]
-    private let media: [String: String]
+    private let icons: [String: Icon], media: [String: String]
     private var arts: [String: Art?] = [:]
     private var notes: [String: Note] = [:], leaving: Set<String> = []
     private var frame = 0, isPainting = false
@@ -106,7 +105,7 @@ public final class Images {
     private var paths: [String: PathShape?] = [:]
     var symbols: [SystemSymbol.Look: SystemSymbol?] = [:]
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
-    private var registryObserver: NSObjectProtocol?
+    private var registryObserver: NSObjectProtocol?, awaitingData: Set<String> = []
     typealias ThemePicture = (pixels: [UInt8], width: Int, scale: Double)
 
     enum NamedPicture { case vector(LoomVector), bitmap(ThemePicture) }
@@ -125,21 +124,33 @@ public final class Images {
     var close: (UInt32) -> Void = loom_image_close
     private var session = loom_image_session()
 
+    #if LOOM_PORTABLE
+    static let inkKey = "LoomRenderer.inkPainter"
+    private static var inkPainter: Painter? { Thread.current.threadDictionary[inkKey] as? Painter }
+    private static var pageOwner: Screen? { inkPainter == nil ? Screen.rustResourceOwner : nil }
+    private static var pagePalette: Palette? { inkPainter?.palette ?? pageOwner?.theme }
+    private static func requestImage(_ name: String, _ mode: String, _ width: Double, _ height: Double, _ scale: Double, _ current: UInt32, media: Bool) -> LoomPageImage {
+        guard let painter = inkPainter else { return Screen.requestImage(name, mode, width, height, scale, current, media: media) }
+        return painter.images.pageImage(name, mode: mode, size: CGSize(width: width, height: height), scale: scale, current: Ink(rgba: current), painter: painter, media: media)
+    }
+    #endif
+
     public init(icons: URL?, media: URL?) throws {
         #if LOOM_PORTABLE
         loom_host_page_font_source { name in
-            guard let theme = Screen.rustResourceOwner?.theme, case let name = String(cString: name), theme.nativeFonts[name] != nil || theme.fonts[name] != nil, case let face = theme.face(FontSpec(style: name)) else { return LoomPageFont() }
+            guard let theme = Images.pagePalette, case let name = String(cString: name), theme.nativeFonts[name] != nil || theme.fonts[name] != nil, case let face = theme.face(FontSpec(style: name)) else { return LoomPageFont() }
             return LoomPageFont(size: face.size, weight: face.weight)
         }
         loom_host_page_family_source { weight, isHost in
             let spec = FontSpec(weight: LoomFontWeight(number: weight).name, design: isHost ? FontSpec.designCode(.string("app")) : 0)
-            Screen.rustResourceOwner?.theme.face(spec).family.withCString(loom_host_page_family)
+            Images.pagePalette?.face(spec).family.withCString(loom_host_page_family)
         }
         loom_host_page_text_images_source { host, generation, request in
-            guard let text = Screen.rustResourceOwner?.rustHostText(String(cString: host)), text.generation == generation else { return }
+            guard let text = Images.pageOwner?.rustHostText(String(cString: host)), text.generation == generation else { return }
             let items = text.emoji.filter { !$0.id.isEmpty && !$0.id.contains("\n") }
             let visible = CGRect(x: request.x, y: request.y, width: request.width, height: request.height)
-            let tiles = text.tiles?()(visible, request.scale, Ink(request.r, request.g, request.b, request.a)) ?? []
+            let draw = Images.pageOwner?.hostedPage == nil ? text.pictureTiles : text.tiles
+            let tiles = draw?(visible, request.scale, Ink(request.r, request.g, request.b, request.a)) ?? []
             var places = tiles.map { LoomPageTextImage(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: $0.frame.height, handle: $0.picture.id, in_line: false, covered: false) }
             places += items.map { LoomPageTextImage(x: $0.rect.minX, y: $0.rect.minY, width: $0.rect.width, height: $0.rect.height, handle: 0, in_line: true, covered: $0.spoiler) }
             withExtendedLifetime(tiles) {
@@ -150,16 +161,16 @@ public final class Images {
         registrationsChanged = loom_host_page_registered_image_changed
         loom_host_page_image_versions { name in
             let name = String(cString: name)
-            guard let screen = Screen.rustResourceOwner, screen.images.supplementalMedia == nil, screen.images.host == nil || screen.images.hostUsesDeclaredNames else { return LoomRegisteredAsset() }
+            guard let screen = Images.pageOwner, screen.images.supplementalMedia == nil, screen.images.host == nil || screen.images.hostUsesDeclaredNames else { return LoomRegisteredAsset() }
             guard let source = screen.painter.mediaPlayers.source(name), let id = source.dataID, !screen.images.hostHandles(name) else { return LoomRegisteredAsset(version: .max, handle: 0) }
             let image = screen.images.registeredImages[id]?.image
             return LoomRegisteredAsset(version: UInt64(source.payload?.revision ?? 0) + 1, handle: image.flatMap { loom_image_lottie_exists($0) ? $0.id : nil } ?? 0)
         }
         loom_host_page_image_relation { old, new in
-            Screen.rustResourceOwner?.images.sameContent(String(cString: old), String(cString: new)).map { $0 ? 2 : 1 } ?? 0
+            Images.pageOwner?.images.sameContent(String(cString: old), String(cString: new)).map { $0 ? 2 : 1 } ?? 0
         }
         loom_host_page_inline_media { owner, tint, index, count, name, x, y, width, height, hidden in
-            guard let screen = Screen.rustResourceOwner, screen.hostedPage != nil, screen.hostingView?.images != nil, screen.document.uses(.spans),
+            guard let screen = Images.pageOwner, screen.hostedPage != nil, screen.hostingView?.images != nil, screen.document.uses(.spans),
                   let element = screen.runtime.projectedElement(instance: owner), element.kind == .text, !element.style.spans.isNull else { return }
             if index == 0 { screen.emojiItems.removeAll(keepingCapacity: true) }
             screen.emojiItems.append((CGRect(x: x, y: y, width: width, height: height), String(cString: name), hidden))
@@ -168,25 +179,18 @@ public final class Images {
                 if let p = picture { loom_host_page_inline_reply(UInt32(i), p.id, p.frame.minX, p.frame.minY, p.frame.width, p.frame.height) }
             }
         }
-        loom_host_page_media_source { Screen.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, media: true) }
-        loom_host_page_image_source { Screen.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, media: false) }
-        loom_host_page_model_source { Screen.rustResourceOwner?.requestModel(String(cString: $0), $1) }
+        loom_host_page_media_source { Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, media: true) }
+        loom_host_page_image_source { Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, media: false) }
+        loom_host_page_model_source { Images.pageOwner?.requestModel(String(cString: $0), $1) }
         #endif
         let isSet = icons?.pathExtension.lowercased() == "lvt"
         iconSet = isSet ? try icons.map(LoomIconCatalog.init(file:)) : nil
-        let folder = isSet ? nil : icons
-        self.folder = folder
+        folder = isSet ? nil : icons
         let index = folder?.appendingPathComponent("icons.json")
         self.icons = try index.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
             .map { try JSONDecoder().decode([String: Icon].self, from: Data(contentsOf: $0)) } ?? [:]
         mediaFolder = media?.deletingLastPathComponent()
         self.media = try media.map { try JSONDecoder().decode([String: String].self, from: Data(contentsOf: $0)) } ?? [:]
-        registryObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak self] notification in
-            guard let self, let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
-            self.closeRegisteredImage(id)
-            self.registrationsChanged()
-            loom_host_redraw()
-        }
     }
 
     deinit {
@@ -206,13 +210,21 @@ public final class Images {
     }
 
     func registeredPicture(_ source: LoomMediaSource) -> (image: LoomLottieImage, revision: Int)? {
-        guard source.kind == "lottie", let id = source.dataID, let payload = source.payload else { return nil }
-        if let known = registeredImages[id], known.revision == payload.revision {
-            if known.image.id == 0 { return nil }
-            if loom_image_lottie_exists(known.image) { return known }
+        guard source.kind == "lottie", let id = source.dataID else { return nil }
+        if registryObserver == nil {
+            registryObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak self] notification in
+                guard let self, let key = notification.userInfo?[LoomMediaData.changedIDKey] as? String,
+                      self.awaitingData.remove(key) != nil || self.registeredImages[key] != nil else { return }
+                self.closeRegisteredImage(key)
+                self.registrationsChanged()
+                RenderWindows.current.redraw(64)
+            }
+        }
+        guard let payload = source.payload, !payload.data.isEmpty, payload.data.count <= loom_image_lottie_limit() else { awaitingData.insert(id); return nil }
+        if let known = registeredImages[id], known.revision == payload.revision, known.image.id == 0 || loom_image_lottie_exists(known.image) {
+            return known.image.id == 0 ? nil : (known.image, known.revision)
         }
         closeRegisteredImage(id)
-        guard !payload.data.isEmpty, payload.data.count <= loom_image_lottie_limit() else { return nil }
         let image = loom_image_load_lottie(Array(payload.data), payload.data.count)
         registeredImages[id] = (payload.revision, image)
         return image.id == 0 ? nil : (image, payload.revision)
@@ -259,7 +271,7 @@ public final class Images {
         let current = loom_image_session()
         if session != current {
             session = current
-            (handles, symbols, registeredImages) = ([:], [:], [:])
+            (handles, symbols, registeredImages, awaitingData) = ([:], [:], [:], [])
             wear(icons: iconSet, pictures: themed, named: named)
         }
         for name in leaving where !mayShow(name) || isWatched(name) { drop(name) }

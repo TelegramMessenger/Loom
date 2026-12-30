@@ -50,6 +50,7 @@ pub(super) struct Flights {
     kept: Vec<InstanceId>,
     focused: Option<InstanceId>,
     pressed: Option<InstanceId>,
+    gestures: [Option<InstanceId>; 4],
     pressed_host: Option<InstanceId>,
     pub built: bool,
 }
@@ -209,14 +210,20 @@ impl PageLayout {
         self.flights.pending.push(Pending { request, keyed: Some(id), previous_row: None, flash: false });
     }
 
-    pub(crate) fn first_shown_scroll(&mut self) -> Option<u32> {
-        let found = (0..self.elements.len()).find_map(|at| {
-            let e = self.element(at)?;
+    pub(crate) fn first_shown_scroll(&mut self, horizontal: bool) -> Option<u32> {
+        let mut first = None;
+        for i in 0..self.scrolls.len() {
+            let e = self.scrolls[i];
             let tree = &self.layout.tree;
-            let scrolls = tree.n(e).kind == Kind::Scroll && furthest(tree, e) > 0.;
-            (scrolls && !self.is_out_of_sight(e)).then_some(e)
-        })?;
-        self.instance(found)
+            if !tree.is_live(e) || (tree.n(e).kind == Kind::HScroll) != horizontal || tree.is_pager(e) {
+                continue;
+            }
+            let Some(index) = self.instance(e) else { continue };
+            if first.is_none_or(|best| index < best) && furthest(tree, e) > 0. && !self.out_of_view(e, true) {
+                first = Some(index);
+            }
+        }
+        first
     }
 
     pub(crate) fn scroll_by_key(&mut self, session: &Session<'_>, scroll: u32, step: f64, glides: bool) {
@@ -313,6 +320,10 @@ impl PageLayout {
         self.flights.pressed = id;
     }
 
+    pub(crate) fn keep_gestures(&mut self, ids: [Option<InstanceId>; 4]) {
+        self.flights.gestures = ids;
+    }
+
     pub(super) fn keep_targets(&mut self) {
         let Flights { moving, kept, .. } = &mut self.flights;
         kept.clear();
@@ -322,7 +333,17 @@ impl PageLayout {
     pub(super) fn kept_elements_into(&self, kept: &mut Vec<u32>, spoken: Option<InstanceId>) {
         kept.clear();
         let dragged = self.row_drag.as_deref().map(|drag| drag.id());
-        for &id in self.flights.kept.iter().chain(&dragged).chain(&self.flights.focused).chain(&self.flights.pressed).chain(&self.flights.pressed_host).chain(&spoken) {
+        for &id in self
+            .flights
+            .kept
+            .iter()
+            .chain(&dragged)
+            .chain(&self.flights.focused)
+            .chain(&self.flights.pressed)
+            .chain(self.flights.gestures.iter().flatten())
+            .chain(&self.flights.pressed_host)
+            .chain(&spoken)
+        {
             let mut e = self.live(id).unwrap_or(NIL);
             while e != NIL && !kept.contains(&e) {
                 kept.push(e);
@@ -805,11 +826,16 @@ impl<H: TextHost> Mover<'_, '_, H> {
             let mut delayed = false;
             let mut before = None;
             if !animates || up {
+                let asked = request.aim;
                 if !animates {
-                    request.aim = page.settled_aim(request.aim, e, to);
+                    request.aim = page.settled_aim(asked, e, to);
                 }
                 self.put(page, to.scroll, end);
                 self.settle(page, &request, target, scroll, !animates)?;
+                if request.aim != asked {
+                    request.aim = asked;
+                    self.settle(page, &request, target, scroll, true)?;
+                }
                 self.stick(page, scroll, to.sticks_to_bottom);
                 page.note_reveal(request.aim, scroll);
                 let Some(s) = page.live(scroll).filter(|_| animates) else {

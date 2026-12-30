@@ -294,14 +294,6 @@ public final class LoomRustSession {
         document.functions.firstIndex(of: name).map { bindings?.pure[$0]?(args) ?? .null }
     }
 
-    package func answer(builtin code: UInt8, _ args: [Value]) -> Value? {
-        guard let fn = Builtin(rawValue: code) else { return nil }
-        if fn == .imageSize, let name = args.first?.asString, !name.isEmpty, let size = imageSizes?(name) {
-            return VM.imageSizeValue(size)
-        }
-        return VM.hostValue(fn, ValueBuffer(args), environment)
-    }
-
     public private(set) lazy var readsImageSizes: Bool = document.exprs.contains { expr in
         expr.code.contains { if case .call(.imageSize, _) = $0 { return true } else { return false } }
     }
@@ -351,14 +343,6 @@ public final class LoomRustSession {
     @_spi(LoomTools) public var developerTimerClock: ((LoomTimerKind, Double, @escaping () -> Void) -> (() -> Void)?)? { get { actionTimerClock } set { actionTimerClock = newValue } }
 
     @_spi(LoomTools) public var developerAwaitClock: ((Double, @escaping () -> Void) -> (() -> Void)?)?
-
-    @_spi(LoomTools) public var developerAwaits: [(id: UInt64, exclusive: Bool, timed: Bool)] {
-        guard pendingAwaitCount != 0, var reader = request([.string("awaits")]), let count = reader.count() else { return [] }
-        return (0 ..< count).compactMap { _ in
-            guard let id = reader.integer(8), let exclusive = reader.byte(), let timed = reader.byte(), reader.text() != nil else { return nil }
-            return (id, exclusive != 0, timed != 0)
-        }.sorted { $0.0 < $1.0 }
-    }
 
     public func suspendSources() { if sourcesStarted { stopSources(suspending: true) } }
 
@@ -780,28 +764,6 @@ public final class LoomRustSession {
             current = node.parent
         }
         return handle("link", [.string(target)])
-    }
-
-    public func writeChartRange(_ element: Element, _ range: ClosedRange<Double>) {
-        let value: Value = .list([.double(range.lowerBound), .double(range.upperBound)])
-        if let slot = element.storedStyle.chartRangeBinding { set(slot: Int(slot), value) }
-        if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [value]) }
-    }
-
-    public func writeChartVisible(_ element: Element, _ ids: [String]) {
-        let value: Value = .list(ids.map { .string($0) })
-        if let slot = element.storedStyle.chartVisibleBinding { set(slot: Int(slot), value) }
-        if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [value]) }
-    }
-
-    public func performChartZoom(_ element: Element, x: Double, index: Int) {
-        guard let a = element.storedStyle.onZoom else { return }
-        perform(action: a, on: element, arguments: [.double(x), .int(index)])
-    }
-
-    public func performChartZoomOut(_ element: Element) {
-        guard let a = element.storedStyle.onZoomOut else { return }
-        perform(action: a, on: element, arguments: [])
     }
 
     package var awaitsFlush: Bool { trust < .app || pendingAnimation > 0 || hasPendingChanges }
@@ -1391,11 +1353,6 @@ public final class LoomRustSession {
                 if value == nil, name == "time.media" { value = .double(session.windowClock?.media() ?? LoomTraceClock.uptime()) }
                 answer = value.map { LoomRustPacket($0).bytes }
             }
-        case 3:
-            guard let runtime, let code = reader.byte(), let args = reader.values(), reader.isAtEnd else { return }
-            if LoomSwiftTrial.rustOnly, runtime.trust == .app {
-                runtime.document.refused("vm.builtin.\(code)", "answer(builtin:_:)", ""); answer = LoomRustPacket(.null).bytes
-            } else { answer = runtime.answer(builtin: code, args).map { LoomRustPacket($0).bytes } }
         case 4:
             let message = String(decoding: bytes, as: UTF8.self)
             if let owner = session.owner { owner.reason = message } else { NSLog("Loom page session %@", message) }
@@ -1821,7 +1778,7 @@ extension LoomRustSession {
                     self.runtime?.traceInput?("source", slotName, [value])
                     self.send([.int(4), .int(slot), .int(Int(request)), value])
                 }
-                if Thread.isMainThread { send() } else { DispatchQueue.main.async(execute: send) }
+                if self?.thread == ObjectIdentifier(Thread.current) { send() } else { DispatchQueue.main.async(execute: send) }
             }
             if live(i, request, pageID) { subscriptions[i]?.cancel = cancel } else { cancel() }
         default:

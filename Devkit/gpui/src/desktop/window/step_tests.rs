@@ -176,7 +176,7 @@ fn show(part: &Part, time: f64) {
     match *part {
         Part::Block([x, y, w, h], radius, color) => loom_quad(x, y, w, h, radius, radius, radius, radius, color, 0., 0),
         Part::Rounded([x, y, w, h]) => {
-            DRAWN.set(loom_image_paint(PICTURE.get(), 0., x, y, w, h, x, y, w, h, 3., 3., 3., 3., 0, 1., 1.));
+            DRAWN.set(loom_image_paint(PICTURE.get(), 0., x, y, w, h, x, y, w, h, 3., 3., 3., 3., 0, 1., 1., None));
         }
         Part::Glass(side) => assert!(loom_glass(shift_program(side, 0.).as_slice().into())),
         Part::Frost([x, y, w, h], radius, opacity) => {
@@ -247,7 +247,7 @@ fn show(part: &Part, time: f64) {
         Part::BlurOpen => loom_blur_begin(),
         Part::BlurClose(sigma) => assert!(loom_blur_end(sigma)),
         Part::ClipOpen([x, y, w, h]) => loom_clip_push(x, y, w, h),
-        Part::Picture(id, [x, y, w, h]) => assert!(media::loom_image_paint(id, 0., x, y, w, h, x, y, w, h, 0., 0., 0., 0., 0, 1., 1.)),
+        Part::Picture(id, [x, y, w, h]) => assert!(media::loom_image_paint(id, 0., x, y, w, h, x, y, w, h, 0., 0., 0., 0., 0, 1., 1., None)),
         Part::ClipClose => loom_clip_pop(),
         Part::Text(words, [x, y, scale], opacity, ink) => loom_text_paint(text_of(words), 0, x, y, scale, opacity, ink > 0, ink),
         Part::Moving(x, y) => moving(x, y, time),
@@ -2629,7 +2629,7 @@ extern "C" fn draw_page(_: f32, _: f32, scale: f32, time: f64) {
     loom_host_page_begin();
     let [left, top, right, bottom] = [x, y, x + 200. * zoom, y + 100. * zoom].map(|v| f64::from(v * scale));
     assert!(radius == 0. || loom_host_page_clip(left, top, right, bottom, radius, radius, radius, radius, false));
-    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back));
+    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back, c"".into(), 0., 0., 0, 0, 0));
 }
 
 fn scroll_page(page: u64, scale: f64, time: f64, distance: i64) {
@@ -2673,14 +2673,91 @@ fn emoji_tick(stand: &mut PageStand, tick: u32) {
     stand.0.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
 }
 
+const INLINE: &str = "4c4f4f4d0600060005656d6f6a6904746578740d696e6c696e653a6b3a6c6f6f7001780723666630303030010201020000000000010300037d000601080005030504190003201200050500000000070000";
+
+fn open_emoji(document: &str, scale: f64, flags: u8) -> u64 {
+    let int = [vec![3], vec![0; 8]].concat();
+    let sizes = [200., 16., 18.].map(|n: f64| [vec![4], n.to_le_bytes().to_vec()].concat()).concat();
+    let text = [vec![6, 1, 0, 0, 0, 6, 8, 0, 0, 0], int.clone(), int.clone(), vec![5, 1, 0, 0, 0, b'x'], int, sizes, vec![2]].concat();
+    super::tests::open_configured_page(document, 2, &super::tests::measured_config(scale, flags, text))
+}
+
+#[test]
+fn inline_answers_change_only_the_texture_for_a_hundred_frames_at_rest_and_in_a_fling() {
+    use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
+    use runtime_render::{loom_host_page_inline_media, loom_host_page_inline_reply};
+    thread_local! {
+        static HANDLE: Cell<u32> = const { Cell::new(0) };
+        static SLOT: Cell<[f64; 4]> = const { Cell::new([0.; 4]) };
+        static REQUESTS: Cell<u32> = const { Cell::new(0) };
+    }
+    extern "C" fn answer(_: u64, _: u32, index: u32, _: u32, _: char_p::Raw, x: f64, y: f64, w: f64, h: f64, _: bool) {
+        if HANDLE.get() == 0 {
+            HANDLE.set(media::loom_image_create());
+            upload(0);
+        }
+        REQUESTS.set(REQUESTS.get() + 1);
+        SLOT.set([x, y, w, h]);
+        loom_host_page_inline_reply(index, HANDLE.get(), x, y, w, h);
+    }
+    let _guard = exclusive();
+    fn upload(tick: u32) {
+        let pixels = [(tick % 2) as u8 * 200, 30, 220 - tick as u8, 255].repeat(16);
+        assert!(media::loom_image_push_rows(HANDLE.get(), 4, 4, 16, Some(pixels.as_slice().into())));
+    }
+    let edges = Edges { furthest: 300., length: 90., bounces_at_start: false, bounces_at_end: false };
+    let motion = Motion::fling(10., 0., 105., edges, 1., FlingCurve::Exponential).unwrap();
+    let page = Page { document: INLINE, open: open_emoji, at: [0., 20., 1., 0.75], ..PAGE };
+    loom_host_page_inline_media(Some(answer));
+    for moving in [false, true] {
+        HANDLE.set(0);
+        let mut stand = PageStand::new(page, 1.);
+        let handle = HANDLE.get();
+        let start = stand.0.painted();
+        let asked = REQUESTS.get();
+        assert!(asked > 0);
+        let [x, y, w, h] = SLOT.get();
+        assert!(!loom_host_page_inline_reply(1, handle, x, y, w, h));
+        assert!(!loom_host_page_inline_reply(0, handle, x, y, w + 1., h));
+        assert!(!loom_host_page_inline_reply(0, handle, x + 1., y, w, h));
+        if moving {
+            let last = SHOWN.with_borrow(|s| s.as_ref().unwrap().scene.len() as usize);
+            assert!(release_scroll(ScrollBand {
+                generation: 7, items: 2..last, viewport: rect(0., 0., 120., 90.), prepared: 0. ..=300., origin: 0., motion,
+            }));
+        }
+        let mut frames = Vec::new();
+        for tick in 1..=100 {
+            upload(tick);
+            assert!(loom_host_page_inline_reply(0, handle, x, y, w, h), "frame {tick}, moving {moving}");
+            stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+            emoji_tick(&mut stand, tick);
+            if moving { assert_eq!(scroll_sample(7), Some(motion.sample(10. + f64::from(tick) / 90.))); }
+            frames.push(stand.0.pixels());
+        }
+        assert_eq!(REQUESTS.get(), asked);
+        assert_eq!(stand.0.painted(), (start.0, start.1 + 100));
+        assert_eq!(frames.windows(2).filter(|p| p[0] != p[1]).count(), 99, "moving {moving}, slot {:?}", SLOT.get());
+        assert!(media::loom_image_push_rows(handle, 2, 2, 8, Some([255; 16].as_slice().into())));
+        assert!(!loom_host_page_inline_reply(0, handle, x, y, w, h));
+        drop(stand);
+        HANDLE.set(0);
+        let mut whole = PageStand::new(page, 1.);
+        for (tick, actual) in (1..=100).zip(frames) {
+            upload(tick);
+            let time = 10. + f64::from(tick) / 90.;
+            TEST_TIME.set(Some(time));
+            if moving { whole.change(|p| p.at[1] = page.at[1] - motion.sample(time).position as f32); }
+            whole.0.repaint();
+            let expected = whole.0.pixels();
+            assert!(actual == expected, "frame {tick}, moving {moving}, {} differing bytes", actual.iter().zip(expected).filter(|(a,b)| **a != *b).count());
+        }
+    }
+    loom_host_page_inline_media(None);
+}
+
 fn emoji_page() -> PageStand {
-    let open = |document: &str, scale, flags| {
-        let int = [vec![3], vec![0; 8]].concat();
-        let sizes = [200., 16., 18.].map(|n: f64| [vec![4], n.to_le_bytes().to_vec()].concat()).concat();
-        let text = [vec![6, 1, 0, 0, 0, 6, 8, 0, 0, 0], int.clone(), int.clone(), vec![5, 1, 0, 0, 0, b'x'], int, sizes, vec![2]].concat();
-        super::tests::open_configured_page(document, 2, &super::tests::measured_config(scale, flags, text))
-    };
-    let mut stand = PageStand::new(Page { document: LOOP, open, ..PAGE }, 1.);
+    let mut stand = PageStand::new(Page { document: LOOP, open: open_emoji, ..PAGE }, 1.);
     media::frame_pictures::loom_frames_never_key(SPINS.get().unwrap().0, true);
     stand.0.repaint();
     for _ in 0..3 {
@@ -3518,12 +3595,12 @@ fn the_log_names_why_a_frame_came_and_what_it_cost() {
         stand.pass(time);
         frame_log::system::lines()
     };
-    assert_eq!(logged(&mut Stand::new(Content::Steady, 1.), 10.02), ["[Pace] measured=0 arranged=0 recorded=3 replayed=0 placed=0 unchanged"]);
+    assert_eq!(logged(&mut Stand::new(Content::Steady, 1.), 10.02), ["Swift q=P retry=0", "[P] m=0 a=0 r=3 e=0 p=0 d=-1"]);
     let mut stand = Stand::new(Content::Bare, 1.);
-    assert_eq!(logged(&mut stand, moment(1)), ["[Turn] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=8"]);
-    assert_eq!(logged(&mut stand, moment(2)), ["[Turn] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=5"]);
+    assert_eq!(logged(&mut stand, moment(1)), ["[T] m=0 a=0 r=0 e=0 p=0 d=8"]);
+    assert_eq!(logged(&mut stand, moment(2)), ["[T] m=0 a=0 r=0 e=0 p=0 d=5"]);
     WAIT.set(Some(EVERY));
-    assert_eq!(logged(&mut Stand::new(Content::Bare, 1.), moment(1)), ["[Turn] measured=0 arranged=0 recorded=1 replayed=0 placed=0 painted=4"]);
+    assert_eq!(logged(&mut Stand::new(Content::Bare, 1.), moment(1)), ["[T] m=0 a=0 r=1 e=0 p=0 d=4"]);
     WAIT.set(None);
 
     let mut stand = Stand::new(Content::Steady, 1.);
@@ -3532,10 +3609,10 @@ fn the_log_names_why_a_frame_came_and_what_it_cost() {
     loom_host_wake(0.);
     stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
     stand.pass(10.02);
-    assert_eq!(frame_log::system::lines(), ["[Redraw, Wake, Pace] measured=0 arranged=0 recorded=3 replayed=0 placed=0 unchanged"]);
+    assert_eq!(frame_log::system::lines(), ["Swift q=RWP retry=0", "[RWP] m=0 a=0 r=3 e=0 p=0 d=-1"]);
 
     stand.repaint();
-    assert_eq!(frame_log::system::lines(), ["[Window] measured=0 arranged=0 recorded=3 replayed=0 placed=0 painted=3"]);
+    assert_eq!(frame_log::system::lines(), ["Swift q=N retry=0", "[N] m=0 a=0 r=3 e=0 p=0 d=3"]);
     frame_log::system::open(false);
     stand.repaint();
     assert!(frame_log::system::lines().is_empty());
@@ -3545,7 +3622,7 @@ fn the_log_names_why_a_frame_came_and_what_it_cost() {
 fn a_reason_stays_with_its_window_and_ends_with_the_log() {
     let _guard = exclusive();
     let line = || {
-        frame_log::shown(0., None);
+        frame_log::shown(None);
         frame_log::system::lines().concat()
     };
     let mut other = frame_log::Frame::default();
@@ -3553,9 +3630,9 @@ fn a_reason_stays_with_its_window_and_ends_with_the_log() {
     frame_log::asked(Why::Redraw);
     frame_log::swap(&mut other);
     frame_log::asked(Why::Picture);
-    assert!(line().starts_with("[Picture] "));
+    assert!(line().starts_with("[I] "));
     frame_log::swap(&mut other);
-    assert!(line().starts_with("[Redraw] "));
+    assert!(line().starts_with("[R] "));
 
     frame_log::asked(Why::Wake);
     frame_log::system::open(false);

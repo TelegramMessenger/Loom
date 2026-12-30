@@ -5,6 +5,9 @@ import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
 import XCTest
+#if os(Windows)
+import ucrt
+#endif
 
 final class FlightTests: XCTestCase {
     private static let size = CGSize(width: 400, height: 400)
@@ -26,8 +29,13 @@ final class FlightTests: XCTestCase {
     private func retainPageBetweenFrames() {
         let key = "LOOM_CAPTURE_RETAIN_RESOURCES"
         guard ProcessInfo.processInfo.environment[key] == nil else { return }
+        #if os(Windows)
+        _ = _putenv_s(key, "1")
+        addTeardownBlock { _ = _putenv_s(key, "") }
+        #else
         setenv(key, "1", 1)
         addTeardownBlock { _ = unsetenv(key) }
+        #endif
     }
 
     private func closeWindow() { Desktop.endDocuments(); origin = HeldClock.start }
@@ -288,9 +296,9 @@ final class FlightTests: XCTestCase {
         XCTAssertNotNil(picture)
         XCTAssertEqual(scene.due, 0.1)
         XCTAssertNil(scene.painterWake, "a waiting flight asks for no frames")
-        scene.frame(0.11)
+        _ = try shot { scene.frame(0.11) }
         XCTAssertFalse(scene["input"].isFlightPending("send"))
-        XCTAssertEqual(scene.painterWake, 1.0 / 60, "the parked snapshot fades")
+        XCTAssertEqual(loom_host_page_pace(), 1.0 / 60, "the parked snapshot fades")
         scene.frame(0.2)
         XCTAssertNotNil(picture)
         scene.frame(0.27)
@@ -1387,9 +1395,10 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(scene["input"].launchFlight("send", parks: true, timeout: 0.1, drop: .shrink(to: 0.5, duration: 0.3, fadeDuration: 0.1)))
         picture = try XCTUnwrap(scene.window.flights).held.first
         scene.frame(0.11)
-        scene.frame(0.4)
+        _ = try shot { scene.frame(0.4) }
         XCTAssertNotNil(picture)
-        XCTAssertEqual(scene.painterWake, 1.0 / 60)
+        XCTAssertEqual(try XCTUnwrap(scene.due), 0.41, accuracy: 1e-9)
+        XCTAssertEqual(loom_host_page_pace(), 1.0 / 60)
         scene.frame(0.42)
         XCTAssertNil(picture)
         XCTAssertTrue(scene.isAtRest)

@@ -78,25 +78,11 @@ struct FieldSpelling {
     private mutating func check(_ seen: Range<Int>, typingAt caret: Int?, _ checker: LoomSpellingChecker) {
         let waiting = pending.intersection(IndexSet(integersIn: seen.clamped(to: letters.indices)))
         guard let wanted = waiting.rangeView.first else { return }
-        var range = LoomSpellingWord.surroundings(of: wanted, in: letters)
-        if range.count > Self.mostLetters {
-            let cut = range.lowerBound + Self.mostLetters
-            range = range.lowerBound..<LoomSpellingWord.surroundings(of: cut..<cut, in: letters).upperBound
-        }
-        let words = LoomSpellingWord.words(in: letters, range)
-        let typed = caret.flatMap { LoomSpellingWord.typed(at: $0, in: words) }
-        var found: [Range<Int>] = []
-        let start = DispatchTime.now().uptimeNanoseconds
-        for word in words where word != typed {
-            found += checker.misspellings(among: [word])
-            guard DispatchTime.now().uptimeNanoseconds - start > Self.longestTurn, word.range.upperBound < range.upperBound else { continue }
-            range = range.lowerBound..<word.range.upperBound
-            break
-        }
-        pending.remove(integersIn: range)
-        let flags = session.classifyResults(found.map { .spelling(NSRange($0)) }, activeCaret: nil, textLength: letters.count).compactMap { Range($0.range) }
-        if let typed { session.skippedRange = NSRange(typed.range) }
-        marks = (marks.filter { !$0.overlaps(range) } + flags).sorted { $0.lowerBound < $1.lowerBound }
+        let found = checker.check(letters, in: wanted, typingAt: caret, mostLetters: Self.mostLetters, longestTurn: Self.longestTurn)
+        pending.remove(integersIn: found.checked)
+        let flags = session.classifyResults(found.misspellings.map { .spelling(NSRange($0)) }, activeCaret: nil, textLength: letters.count).compactMap { Range($0.range) }
+        if let typed = found.typed { session.skippedRange = NSRange(typed) }
+        marks = (marks.filter { !$0.overlaps(found.checked) } + flags).sorted { $0.lowerBound < $1.lowerBound }
     }
 }
 
@@ -176,7 +162,9 @@ extension Screen {
             if page.observe([.string("spelling"), .list(way), .string(marks.isEmpty ? "" : field.spelling.text), .list(marks)]) != nil { (field.spelling.sent, changed) = (handle, true) }
         }
         if changed { _ = page.tick() }
-        if let wake = painter.wake { RenderWindows.current.wake(after: wake) }
+        if let field = painter.field, field.edit.selection.isEmpty, painter.glass.keyWindow(),
+           var reply = page.observe([.string("fieldWake"), .double(field.since)]), let delay = reply.double() { painter.again(delay) }
+        if let wake = painter.wake { RenderWindows.current.wake(after: wake, reason: 106) }
     }
 
     func spellingMenu(_ e: Element, over offset: Int?, at p: CGPoint, enabled: Set<EditMenu.Command>) -> EditMenu? {

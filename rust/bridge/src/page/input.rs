@@ -51,12 +51,33 @@ pub(super) fn size(bytes: &[u8]) -> Option<[f64; 2]> {
     Some([read_side(&rest[0..9])?, read_side(&rest[9..18])?])
 }
 
-pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>)> {
-    if let Some(pair) = size(bytes) {
-        return Some((pair, None));
+pub(super) fn line_carets(raw: Input<'_>) -> Option<Vec<f64>> {
+    let values = list(raw)?;
+    let finite = |value| number(value).filter(|n| n.is_finite());
+    if let &[width, height, origin, Input::List(offsets)] = values {
+        if offsets.len() > 128 { return None; }
+        let origin = finite(origin)?;
+        let mut line = Vec::with_capacity(2 + offsets.len());
+        line.extend([finite(width)?, finite(height)?]);
+        for &offset in offsets {
+            let x = origin + finite(offset)?;
+            if !x.is_finite() { return None; }
+            line.push(x);
+        }
+        return Some(line);
     }
-    let rest = bytes.strip_prefix(b"LPI1\x06\x03\0\0\0")?;
-    if rest.len() != 19 {
+    if values.len() > 130 { return None; }
+    values.iter().copied().map(finite).collect()
+}
+
+pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>, Option<f64>)> {
+    if let Some(pair) = size(bytes) {
+        return Some((pair, None, None));
+    }
+    let rest = bytes.strip_prefix(b"LPI1\x06")?;
+    let extended = rest.starts_with(&[4, 0, 0, 0]);
+    let rest = rest.strip_prefix(if extended { &[4, 0, 0, 0] } else { &[3, 0, 0, 0] })?;
+    if !(rest.len() == 19 && !extended || extended && matches!(rest.len(), 20 | 28)) {
         return None;
     }
     let pair = [read_side(&rest[0..9])?, read_side(&rest[9..18])?];
@@ -66,7 +87,12 @@ pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>)> {
         2 => Some(true),
         _ => return None,
     };
-    Some((pair, broke))
+    let baseline = match &rest[19..] {
+        [] | [0] => None,
+        field if field.len() == 9 => Some(read_side(field)?),
+        _ => return None,
+    };
+    Some((pair, broke, baseline))
 }
 
 #[cfg(test)]
@@ -104,6 +130,19 @@ fn size_agrees_with_a_packet_of_two_numbers() {
 
 #[cfg(test)]
 #[test]
+fn native_line_carets_add_the_origin_once_and_keep_utf16_order() {
+    use Input::{Double, Int, List};
+    let positions = [Double(7.5), Double(3.), Double(3.), Double(-2.)];
+    let run = [Int(40), Int(18), Double(2.5), List(&positions)];
+    let expected = vec![40., 18., 10., 5.5, 5.5, 0.5];
+    assert_eq!(line_carets(List(&run)), Some(expected.clone()));
+    assert_eq!(line_carets(List(&[Int(40), Int(18), Int(10), Double(5.5), Double(5.5), Double(0.5)])), Some(expected));
+    assert!(line_carets(List(&[Int(40), Int(18), Int(0), List(&[Int(0); 129])])).is_none());
+    assert!(line_carets(List(&[Int(40), Int(18), Double(f64::MAX), List(&[Double(f64::MAX)])])).is_none());
+}
+
+#[cfg(test)]
+#[test]
 fn text_size_reads_optional_broke_flag() {
     let mut bytes = b"LPI1\x06\x03\0\0\0".to_vec();
     bytes.push(4);
@@ -113,8 +152,19 @@ fn text_size_reads_optional_broke_flag() {
     for (tag, expected) in [(0u8, None), (1, Some(false)), (2, Some(true))] {
         bytes.truncate(27);
         bytes.push(tag);
-        assert_eq!(text_size(&bytes), Some(([12.5, 20.0], expected)));
+        assert_eq!(text_size(&bytes), Some(([12.5, 20.0], expected, None)));
     }
+    bytes[5] = 4;
+    bytes.push(4);
+    bytes.extend(13.5f64.to_le_bytes());
+    assert_eq!(text_size(&bytes), Some(([12.5, 20.0], Some(true), Some(13.5))));
+    bytes.truncate(29);
+    bytes[28] = 0;
+    assert_eq!(text_size(&bytes), Some(([12.5, 20.0], Some(true), None)));
+    bytes[28] = 4;
+    bytes.extend(f64::NAN.to_le_bytes());
+    assert_eq!(text_size(&bytes), None);
+    bytes[5] = 3;
     bytes.truncate(27);
     bytes.push(3);
     assert_eq!(text_size(&bytes), None);

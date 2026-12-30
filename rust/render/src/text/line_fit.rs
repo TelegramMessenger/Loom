@@ -87,6 +87,28 @@ pub struct Breaks {
     pub tabs: bool,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Prepared {
+    pub unchanged: isize,
+    pub tabs: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Direction {
+    pub right_to_left: bool,
+    pub found: bool,
+}
+
+impl Breaks {
+    pub fn prepared(self, clusters: &[Shaped], now: &[Reading], earlier: &[Reading]) -> Prepared {
+        let kept = self.unchanged.checked_sub(1).and_then(|last| clusters.get(last));
+        let unchanged = kept.map_or(0, |c| c.location.saturating_add(c.length).min(Reading::unchanged(now, earlier)));
+        Prepared { unchanged, tabs: self.tabs }
+    }
+}
+
 pub fn prepare(
     clusters: &mut [Shaped],
     kept: usize,
@@ -240,7 +262,7 @@ pub fn index_at(cs: &[Shaped], location: isize) -> usize {
     cs.partition_point(|c| c.location.saturating_add(c.length) <= location)
 }
 
-pub fn line_range(cs: &[Shaped], parts: &[Reading], length: isize, start: isize, width: f64, wrap: bool) -> LineRange {
+pub fn line_range(cs: &[Shaped], parts: &[Reading], length: isize, start: isize, width: f64, wrap: bool, limit: usize) -> LineRange {
     if start >= length || wrap && !(width > 0.) {
         return LineRange::default();
     }
@@ -249,6 +271,7 @@ pub fn line_range(cs: &[Shaped], parts: &[Reading], length: isize, start: isize,
         return LineRange { length: if wrap { length.saturating_sub(start) } else { 0 }, ..Default::default() };
     }
     let Fit { end, check_tabs } = fit(cs, first, width, Reading::right_to_left(parts, start), wrap);
+    let end = if end <= limit { end } else { retreat(cs, first, limit.saturating_add(1)) };
     let cluster = cs[end.max(first + 1) - 1];
     let length = cluster.location.saturating_add(cluster.length).saturating_sub(start);
     LineRange { first, end, length, check_tabs }
@@ -404,10 +427,10 @@ mod tests {
         assert_eq!(levels, [0, 1]);
         assert!(Reading::right_to_left(&parts, 2));
         assert_eq!(Reading::unchanged(&parts, &[]), 2);
-        assert_eq!(line_range(&cs, &parts, 3, 0, 10., true).length, 2);
-        assert_eq!(line_range(&cs, &parts, 7, 3, 10., true).length, 4);
-        assert_eq!(line_range(&cs, &parts, 7, 3, 10., false).length, 0);
-        assert_eq!(line_range(&[], &[], 4, 1, 10., true).length, 3);
+        assert_eq!(line_range(&cs, &parts, 3, 0, 10., true, cs.len()).length, 2);
+        assert_eq!(line_range(&cs, &parts, 7, 3, 10., true, cs.len()).length, 4);
+        assert_eq!(line_range(&cs, &parts, 7, 3, 10., false, cs.len()).length, 0);
+        assert_eq!(line_range(&[], &[], 4, 1, 10., true, 0).length, 3);
     }
 
     fn shaped(text: &str, breaks: Option<&[isize]>) -> Vec<Shaped> {
@@ -450,6 +473,14 @@ mod tests {
     }
 
     #[test]
+    fn a_bounded_line_ends_at_the_break_before_its_bound() {
+        let cs = shaped("A🙂bc", Some(&[2, 3]));
+        let end = |limit| line_range(&cs, &[], 5, 0, 100., true, limit).end;
+        assert_eq!([end(usize::MAX), end(4), end(3), end(2), end(1), end(0)], [4, 4, 2, 2, 1, 0]);
+        assert_eq!(line_range(&cs, &[], 5, 0, 100., true, 3).length, 3);
+    }
+
+    #[test]
     fn growing_text_marks_the_first_changed_break_in_the_reused_prefix() {
         let mut cs = shaped("ab 🙂", Some(&[1, 3]));
         cs.push(Shaped { location: 5, length: 1, tab: 1, ..Default::default() });
@@ -458,6 +489,19 @@ mod tests {
         assert!(cs[4].allowed());
         assert_eq!(prepare(&mut cs, 5, &[], 6, &[1, 2, 3, 6], &[]).unwrap().unchanged, 5);
         assert!(prepare(&mut cs, 6, &[], 6, &[], &[]).is_none());
+    }
+
+    #[test]
+    fn a_grown_paragraph_keeps_the_breaks_before_its_first_change_of_breaks_or_reading() {
+        let cs = shaped("ab 🙂", Some(&[1, 3]));
+        let parts = [Reading { end: 2, level: 0, paragraph: 0 }, Reading { end: 5, level: 1, paragraph: 0 }];
+        let changed = [Reading { end: 1, level: 0, paragraph: 0 }, Reading { end: 5, level: 1, paragraph: 0 }];
+        let prepared = |unchanged, now: &[Reading], earlier: &[Reading]| Breaks { unchanged, tabs: true }.prepared(&cs, now, earlier);
+        assert_eq!(prepared(0, &[], &[]), Prepared { unchanged: 0, tabs: true });
+        assert_eq!(prepared(4, &[], &[]).unchanged, 5);
+        assert_eq!(prepared(3, &parts, &parts).unchanged, 3);
+        assert_eq!(prepared(4, &parts, &changed).unchanged, 1);
+        assert_eq!(prepared(9, &parts, &parts).unchanged, 0);
     }
 
     #[test]

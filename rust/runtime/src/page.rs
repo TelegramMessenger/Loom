@@ -43,6 +43,7 @@ pub enum ContextMenu {
 pub struct ButtonFeedback {
     pub enabled: bool,
     pub hover: bool,
+    pub keeps_size: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -196,7 +197,7 @@ impl access::ToldPlaces for ToldView<'_> {
     }
 
     fn is_interactive(&self, instance: u32) -> bool {
-        self.view.answers(instance)
+        self.view.is_interactive_control(instance)
     }
 
     fn text_action_owner(&self, instance: u32) -> Option<u32> {
@@ -219,19 +220,20 @@ struct Interaction {
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
     typing_system: Option<crate::controls::input_keys::System>,
+    opening_field: Option<InstanceId>,
     entry: Option<crate::identity::InstanceId>,
     entry_clicks: i64,
     activation: Option<(u64, InstanceId)>,
 }
 
-fn typing_lines(session: &Session<'_>, props: &[crate::session::EvaluatedProperty]) -> (bool, bool, usize) {
+fn typing_lines(session: &Session<'_>, kind: u8, props: &[crate::session::EvaluatedProperty]) -> (bool, bool, usize) {
     use crate::controls::{editing::FieldActions, field_label::{LINE_LIMIT, SECURE}};
     let values = session.values();
     let value = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map(|p| p.value);
     let secure = value(SECURE).is_some_and(|v| values.truth(v).unwrap_or(true));
     let line_limit = value(LINE_LIMIT).and_then(|v| values.integer(v)).unwrap_or(1);
     let limit = value(64).and_then(|v| values.integer(v)).unwrap_or(0).max(0) as usize;
-    let field = FieldActions { plain: true, line_limit, secure, ..Default::default() };
+    let field = FieldActions { plain: kind == Kind::TextField as u8, line_limit, secure, ..Default::default() };
     (field.takes_lines(), secure, limit)
 }
 
@@ -252,6 +254,7 @@ pub struct Page<'doc> {
     follows_pointer: bool,
     reveals_focus: bool,
     framed_at: Option<f64>,
+    codes_shown: Option<(u64, Surface)>,
     slides: crate::layout::slides::Slides,
     session: Box<Session<'doc>>,
     layout: Box<PageLayout>,
@@ -625,6 +628,7 @@ impl<'doc> Page<'doc> {
             follows_pointer: false,
             reveals_focus: false,
             framed_at: None,
+            codes_shown: None,
             slides: Default::default(),
             session,
             layout,
@@ -2140,6 +2144,7 @@ impl<'doc> Page<'doc> {
                     budget.charge(1 + self.session.instances().len() + id.len()).ok()?;
                     let at = self.named_instance(id).filter(|_| !id.is_empty())?;
                     let laid = self.layout.laid_instance(&self.session, at)?;
+                    self.layout.element(laid as usize).filter(|&element| !self.layout.is_hidden(element))?;
                     self.inspected_frame(laid).ok()
                 }
                 effects::Place::Rect(rect) => Some(*rect),
@@ -2911,7 +2916,8 @@ impl<'doc> Page<'doc> {
 
     pub fn wheel_hit(&mut self, point: Option<Point>, horizontal: bool, bounce: bool, slide: Option<Scroll>) -> Result<Option<u32>> {
         let Some(point) = point else {
-            return Ok(crate::controls::page::ControlPage::keyboard_scroll(&mut self.layout, horizontal));
+            self.layout.follow_page();
+            return Ok(self.layout.first_shown_scroll(horizontal));
         };
         let can_bypass = self
             .interaction
@@ -2933,7 +2939,7 @@ impl<'doc> Page<'doc> {
             let matches = |index: usize, elastic: bool| {
                 let target = &scene.targets[index];
                 let policy = &target.scroll_policy;
-                target.scroll.is_some_and(|s| s.horizontal == horizontal && !(horizontal && policy.pager)
+                scene.visible_scroll(index as u32).is_some_and(|s| s.horizontal == horizontal && !(horizontal && policy.pager)
                     && if elastic { policy.elastic_start || policy.elastic_end } else { s.furthest > 0. })
             };
             let mut walk = crate::controls::hit::HitWalk::default();
@@ -3616,6 +3622,7 @@ impl<'doc> Page<'doc> {
                 property: crate::controls::pointer_lock::ON_LOOK,
                 arguments: &args,
             }])?;
+            self.follows_pointer = true;
             if self.session.revision() != before {
                 self.pager_turns.clear();
                 self.present_with_field(self.surface, host, false, None, captured)?;
@@ -4178,7 +4185,7 @@ impl<'doc> Page<'doc> {
         use crate::controls::{text_drag::dropped, typing::Typing};
         let node = self.session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
-        let (multiline, secure, limit) = typing_lines(&self.session, props);
+        let (multiline, secure, limit) = typing_lines(&self.session, node.kind, props);
         let (is_search, identity) = (node.kind == Kind::SearchField as u8, node.identity);
         let shown = self.layout.content(&self.session, instance)?.0;
         let mut target = Typing::field(identity, &shown, multiline, limit, system, secure);
@@ -4219,7 +4226,7 @@ impl<'doc> Page<'doc> {
             offset
         };
         let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
-        let (multiline, secure, limit) = typing_lines(&self.session, props);
+        let (multiline, secure, limit) = typing_lines(&self.session, node.kind, props);
         let mut target = Typing::field(node.identity, &text, multiline, limit, system, secure);
         state.view.sync_field_allow(node.identity, &mut target.editor.edit);
         if target.land(&mut drag, rules, point, offset, flags).map_err(|_| Error::InvalidReference)? {
@@ -4449,7 +4456,7 @@ impl<'doc> Page<'doc> {
         let identity = node.identity;
         let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
         let search = node.kind == crate::layout::tree::Kind::SearchField as u8;
-        let (multiline, secure, limit) = typing_lines(&self.session, props);
+        let (multiline, secure, limit) = typing_lines(&self.session, node.kind, props);
         let has_secret_name = access::has_secret_name(&self.session, instance)?;
         let binding = props.iter().find(|p| p.key == 37).and_then(|p| p.binding);
         let changes = props.iter().any(|p| p.key == 36 && p.action.is_some());
@@ -4462,7 +4469,7 @@ impl<'doc> Page<'doc> {
         typing.follow(rules, &text).map_err(|_| Error::InvalidReference)?;
         typing.secret = secure || has_secret_name;
         typing.editor.edit.multiline = multiline;
-        typing.editor.edit.limit = limit;
+        typing.editor.edit.follow_limit(rules, limit, &text, has_secret_name).map_err(|_| Error::InvalidReference)?;
         interaction.view.sync_field_allow(identity, &mut typing.editor.edit);
         let has_tokens = self.layout.has_tokens(&self.session, instance);
         if has_tokens
@@ -4598,12 +4605,16 @@ impl<'doc> Page<'doc> {
                     let id = self.session.instances().get(instance as usize)?.identity;
                     self.display.drawing()?.strip_scroll(id)
                 });
+                choice.show_glass(|instance| {
+                    let id = self.session.instances().get(instance as usize)?.identity;
+                    self.display.drawing()?.glass_titles(id)
+                });
             }
             if inputs.iter().any(|input| matches!(input.event, crate::controls::batch::Input::Key(_))) {
                 let Size { width, height } = surface.viewport;
                 interaction.controls.keys_scroll = crate::controls::batch::KeysScroll {
                     middle: Point { x: width / 2., y: height / 2. },
-                    first: self.layout.first_shown_scroll(),
+                    first: self.layout.first_shown_scroll(false),
                 };
             }
             let stays = matches!(inputs, [TimedInput { event: crate::controls::batch::Input::Traverse { forward }, .. }, ..] if self.layout.tab_in_time(*forward));
@@ -4630,11 +4641,19 @@ impl<'doc> Page<'doc> {
                 )?;
                 let mut press_point = interaction.controls.take_press_point();
                 let changes = interaction.controls.changes();
-                self.follows_pointer = changes.iter().any(|change| match change {
-                    Change::Drag { report, .. } | Change::LeaveDragged(report) => !report.ended,
-                    Change::Wheel { .. } => true,
-                    _ => false,
-                });
+                for change in changes {
+                    match change {
+                        Change::Drag { report, .. } | Change::LeaveDragged(report) => {
+                            self.follows_pointer = !report.ended;
+                        }
+                        Change::Wheel { .. }
+                        | Change::Pinch { .. }
+                        | Change::LeavePinch { .. } => {
+                            self.follows_pointer = true;
+                        }
+                        _ => {}
+                    }
+                }
                 let mut changed = interaction.view.row_dirty || before != session.revision();
                 for input in inputs {
                     use crate::controls::batch::Input;
@@ -4825,7 +4844,7 @@ impl<'doc> Page<'doc> {
                 && !props.iter().any(|p| p.key == crate::controls::field_label::SECRET_FIELD)
             {
                 let text = self.layout.content(&self.session, instance)?.0;
-                let (multiline, secure, limit) = typing_lines(&self.session, props);
+                let (multiline, secure, limit) = typing_lines(&self.session, node.kind, props);
                 let typing = interaction.typing.get_or_insert_with(|| {
                     crate::controls::typing::Typing::field(node.identity, &text, multiline, limit, system, secure)
                 });
@@ -4961,7 +4980,17 @@ impl<'doc> Page<'doc> {
         } else {
             self.session.discard_focused();
         }
-        let is_unseen = !is_held && focused.is_some_and(|at| !self.focus_visible(at));
+        let opening = state.opening_field.take();
+        let is_unseen = !is_held && focused.is_some_and(|at| {
+            if self.layout.element(at as usize).is_none_or(|e| self.layout.is_out_of_sight(e)) {
+                return true;
+            }
+            if state.view.is_visible_instance(at) {
+                return false;
+            }
+            state.opening_field = opening.filter(|id| self.session.instances()[at as usize].identity == *id);
+            state.opening_field.is_none()
+        });
         if !removed && !closed && !is_unseen {
             return Ok(());
         }
@@ -5047,9 +5076,21 @@ impl<'doc> Page<'doc> {
                 break;
             }
             self.leave_unseen_focus(host)?;
+            let instances = self.session.instances();
+            let calls: Vec<_> = focus_events.into_iter().filter_map(|(id, mut event)| {
+                if let Event::ActivateWith { instance, .. } = &mut event
+                    && instances.get(*instance as usize).is_none_or(|item| item.identity != id)
+                {
+                    *instance = instances.iter().position(|item| item.identity == id)? as u32;
+                }
+                Some(event)
+            }).collect();
+            if calls.is_empty() {
+                break;
+            }
             self.failed = true;
             let captured = self.interaction.as_ref().map(|state| state.controls.capture(&mut self.session));
-            self.session.step(&focus_events)?;
+            self.session.step(&calls)?;
             focus_events = self.present_pass(surface, host, false, None, captured)?;
         }
         Ok(())
@@ -5062,7 +5103,7 @@ impl<'doc> Page<'doc> {
         environment_changed: bool,
         field: Option<crate::controls::field_display::FieldUpdate<'_>>,
         captured: Option<CapturedInstances>,
-    ) -> Result<Vec<Event<'static>>> {
+    ) -> Result<Vec<(InstanceId, Event<'static>)>> {
         self.failed = true;
         if let Some(media) = &mut self.media {
             // An overlay can be laid out on its own clock before it joins the window.
@@ -5123,15 +5164,17 @@ impl<'doc> Page<'doc> {
             reduces_motion: surface.reduces_motion,
         };
         self.slides.step(&mut self.layout, moment);
-        let (focused, pressed) = match (&captured, &self.interaction) {
-            (Some(captured), _) => (captured.focused(), captured.pressed()),
+        let (focused, pressed, gestures) = match (&captured, &self.interaction) {
+            (Some(captured), _) => (captured.focused(), captured.pressed(), captured.kept_gestures()),
             (None, state) => (
                 state.as_ref().and_then(|state| state.controls.focused(self.session.instances())),
                 state.as_ref().and_then(|state| state.controls.pressed(self.session.instances())),
+                state.as_ref().map_or([None; 4], |state| state.controls.kept_gestures(self.session.instances())),
             ),
         };
         self.layout.keep_focused(focused);
         self.layout.keep_pressed(pressed);
+        self.layout.keep_gestures(gestures);
         self.layout.build_more_rows();
         self.session
             .show(&mut self.layout, host, surface.viewport)?;

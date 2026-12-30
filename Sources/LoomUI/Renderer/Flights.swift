@@ -44,7 +44,7 @@ public final class Flights {
     private final class Parked {
         let serial: Int, picture: FlightPicture, drop: LoomFlightDrop
         let frame: CGRect, radii: Radii
-        var dropped: Double?
+        var dropping: (start: Double, end: Double)?
 
         init(_ record: LoomFlightRecord, _ picture: FlightPicture) {
             let launch = record.launch
@@ -73,7 +73,7 @@ public final class Flights {
     private var nextPoll: Double?
 
     var isIdle: Bool { registry.isEmpty && parked.isEmpty && posters.isEmpty }
-    var next: Double? { isIdle ? nil : [registry.pending.map(\.deadline).min(), registry.landings.map(\.end).min(), posters.compactMap(\.end).min(), nextPoll].compactMap { $0 }.min() }
+    var next: Double? { isIdle ? nil : [registry.pending.map(\.deadline).min(), registry.landings.map(\.end).min(), posters.compactMap(\.end).min(), parked.compactMap { $0.dropping?.end }.min(), nextPoll].compactMap { $0 }.min() }
     var concealed: [Element] { registry.pending.compactMap(\.concealedElement) + registry.landings.compactMap(\.record.concealedElement) }
     func airborne(in screen: Screen) -> [Element] { registry.landings.compactMap { $0.screen === screen ? $0.element : nil } }
     var held: [FlightPicture] { registry.pending.compactMap { $0.picture as? FlightPicture } }
@@ -131,7 +131,7 @@ public final class Flights {
     private func take(_ record: LoomFlightRecord, dropping time: Double? = nil) {
         registry.take(record)
         record.capture = nil
-        if let time { parked.first { $0.serial == record.serial }?.dropped = time } else { parked.removeAll { $0.serial == record.serial } }
+        if let time { parked.first { $0.serial == record.serial }?.dropping = (time, time + record.launch.drop.span) } else { parked.removeAll { $0.serial == record.serial } }
     }
 
     private func land(_ landing: FlightLanding) { if registry.finish(landing) { finish(landing.record) } }
@@ -219,25 +219,24 @@ public final class Flights {
 
     func holdsBack(_ e: Element) -> Bool { registry.holdsConcealed(e) || registry.landings.contains { $0.element === e } }
 
-    func paint(on canvas: Canvas, in window: Screen) {
+    func placeStills(on canvas: Canvas, in window: Screen) {
         guard !isIdle else { return }
         let painter = window.painter, time = painter.time
         for record in registry.pending where record.capture != nil {
             (record.picture, record.capture) = (record.capture?(), nil)
             if record.launch.parks, let picture = record.picture as? FlightPicture { parked.append(Parked(record, picture)) }
         }
-        parked.removeAll { parked in parked.dropped.map { time - $0 >= parked.drop.span } == true }
-        for parked in parked { paint(parked, on: canvas, at: time) }
-        if parked.contains(where: { $0.dropped != nil }) || posters.contains(where: { $0.faded != nil }) { painter.again(1.0 / 60) }
-    }
-
-    private func paint(_ parked: Parked, on canvas: Canvas, at time: Double) {
-        let look = parked.dropped.map { parked.drop.look(at: time - $0) } ?? (opacity: 1, scale: 1), frame = parked.frame
-        var canvas = canvas
-        canvas.alpha *= look.opacity
-        let x = Double(frame.midX), y = Double(frame.midY)
-        canvas.t = Affine.translation(-x, -y).then(.scale(look.scale, look.scale)).then(.translation(x, y)).then(canvas.t)
-        _ = canvas.image(parked.picture.id, frame, picture: frame, parked.radii, time: 0, tint: nil)
+        parked.removeAll { ($0.dropping?.end ?? .infinity) <= time }
+        for parked in parked {
+            let drop = parked.drop
+            var pose = LoomImagePose(scale: Double(drop.scale), duration: drop.duration, fade: drop.fadeDuration,
+                                     elapsed: time - (parked.dropping?.start ?? time), spring: drop.spring, dropping: parked.dropping != nil)
+            let frame = canvas.t.area(parked.frame), radius = Float(parked.radii.tl * canvas.t.magnitude)
+            let x = Float(frame.left), y = Float(frame.top), w = Float(frame.width), h = Float(frame.height)
+            _ = loom_image_paint(parked.picture.id, 0, x, y, w, h, x, y, w, h, radius, radius, radius, radius,
+                                 0, Float(canvas.alpha), Float(max(1, 1 / canvas.t.magnitude)), &pose)
+        }
+        if posters.contains(where: { $0.faded != nil }) { painter.again(1.0 / 60) }
     }
 }
 

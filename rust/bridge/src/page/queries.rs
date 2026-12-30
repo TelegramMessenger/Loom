@@ -388,7 +388,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         return Some(out.0);
     }
     let page = &mut live.page;
-    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "measure" | "measureHost" | "offscreen")))
+    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "measure" | "measureHost" | "offscreen")))
         && let Some(end) = page.motion_end()
         && let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         && (live.surface.now..=end).contains(&time.as_secs_f64())
@@ -431,14 +431,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("captureAllowed"), Input::Text(name), Input::Bool(subtree)] => {
             let s = page.snapshot().ok()?;
             if Some(s.revision) != live.presented { *reason = Reason::Pending; return None }
-            use loom_runtime::controls::field_capture::{protected_ancestor, protected_group, protected_page};
-            let protected = if name.is_empty() {
-                protected_page(s.session)
-            } else {
-                let at = unique(&s, name, None, reason)? as usize;
-                if subtree { protected_group(&s, at) } else { protected_ancestor(s.session, at) }
-            };
-            w.byte(u8::from(!protected))?;
+            let at = if name.is_empty() { None } else { Some(unique(&s, name, None, reason)? as usize) };
+            w.byte(u8::from(s.allows_picture(at, subtree)))?;
         }
         [Input::Text(kind @ ("pictureClip" | "pictureClipInPage")), Input::Text(name)] => {
             use loom_runtime::display::{Effect, Op, Step};
@@ -817,12 +811,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             w.byte(if field { 2 } else { state })?;
         }
-        [Input::Text("mediaSlots")] => super::media_slots::write(page, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
+        [Input::Text("mediaSlots")] => super::media_slots::write(page, live.surface.now, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
         [Input::Text(mode @ ("mediaSlots" | "mediaUpdates")), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
             let presented = match rest { [] => &[], [Input::List(presented)] => *presented, _ => return None };
-            live.media.write(page, kinds, since as u64, controls, presented, mode == "mediaUpdates", &mut w)?
+            live.media.write(page, live.surface.now, kinds, since as u64, controls, presented, mode == "mediaUpdates", &mut w)?
         }
-        [Input::Text("mediaSlots"), Input::List(kinds)] => super::media_slots::write(page, kinds, &mut w)?,
+        [Input::Text("mediaSlots"), Input::List(kinds)] => super::media_slots::write(page, live.surface.now, kinds, &mut w)?,
         [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, Input::Int(owner), distance] => {
             let viewport = loom_motion::Rect::new(number(x)?, number(y)?, number(width)?, number(height)?);
             let slide = super::Slide { instance: u32::try_from(owner).ok()?, distance: number(distance)? };
@@ -1644,8 +1638,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.byte(cell.unwrap_or(u8::MAX))?;
             }
             w.byte(state.focused.map_or(u8::MAX, |cell| cell as u8))?;
-            w.byte(state.shaken.map_or(u8::MAX, |(cell, _)| cell as u8))?;
-            w.floats(&[state.shaken.map_or(0., |(_, start)| start)])?;
         }
         [Input::Text("forgetCode"), Input::Int(id)] => {
             w.byte(page.forget_code(loom_runtime::identity::InstanceId(id as u64)).into())?;

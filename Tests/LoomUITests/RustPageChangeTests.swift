@@ -166,7 +166,8 @@ final class RustPageChangeTests: XCTestCase {
             let (view, window) = try makeHostedView(Self.fixture("rust-hosted-key-fields"), state: [:], size: CGSize(width: 300, height: 100))
             let code = try XCTUnwrap(view.rustPage?.inputField(id: "code")?.renderObject as? CodeFieldLayer)
             code.focus(2); view.theme = .dark; window.setContentSize(CGSize(width: 380, height: 100)); view.updateNow(); flush(view)
-            XCTAssertTrue(code.isFocused); XCTAssertEqual(code.focusedCell, 2); XCTAssertNotNil(code.inkPlace)
+            XCTAssertTrue(code.isFocused); XCTAssertEqual(code.focusedCell, 2)
+            XCTAssertEqual(pieces(try XCTUnwrap(view.rustPage?.shownContent)).filter { $0.cornerRadius == 10 }.map(\.borderWidth), [0, 0, 1, 0, 0])
             XCTAssertNotNil((view.rustPage?.inputField(id: "time")?.renderObject as? TimePickerLayer)?.inkPlace)
             XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(view.renderPasses, 0)
         }
@@ -2518,6 +2519,20 @@ final class RustPageChangeTests: XCTestCase {
         let choose = try XCTUnwrap(fresh.accessibilityCustomActions()?.first)
         XCTAssertEqual(choose.handler?(), true); XCTAssertEqual(view.runtime.value(of: "count"), .int(1))
         XCTAssertEqual(choose.handler?(), false); XCTAssertEqual(view.runtime.value(of: "count"), .int(1))
+    }
+
+    func testSpokenRightsExpireWhenThePageMovesOn() throws {
+        let (view, _) = try makeHostedView("state count = 0\nVStack(spacing: 0) { Text(\"\\(count)\"); Rect().frame(width: 100, height: 40).accessibilityLabel(\"Add\").onTap { count += 1 } }", state: [:], size: CGSize(width: 100, height: 120))
+        func add() throws -> LoomAccessibilityElement {
+            view.updateNow(); flush(view); XCTAssertEqual(view.rustPage?.isLive, true)
+            return try XCTUnwrap((view.accessibilityChildren() as? [LoomAccessibilityElement])?.first { $0.accessibilityLabel() == "Add" })
+        }
+        let press = #selector(NSAccessibilityElement.accessibilityPerformPress), held = try add()
+        XCTAssertTrue(held.isAccessibilitySelectorAllowed(press))
+        view.runtime.set("count", .int(5)); view.updateNow(); flush(view)
+        XCTAssertFalse(held.isAccessibilitySelectorAllowed(press))
+        XCTAssertFalse(held.accessibilityPerformPress()); XCTAssertEqual(view.runtime.value(of: "count"), .int(5))
+        XCTAssertTrue(try add().isAccessibilitySelectorAllowed(press))
     }
 
     func testDeferredSwiftLayoutSupportsClickAccessibilityAndText() throws {

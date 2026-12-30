@@ -65,12 +65,14 @@ fn signs(q: vec2f) -> H2 { return H2(select(vec2f(-1.0), vec2f(1.0), q >= vec2f(
 fn element_sdf(pt: vec2f, i: i32, rounded: bool) -> H4 {
     let b = U_elements + i * U_element_stride;
     let stretch = F2(b + 2);
-    if (stretch.x <= 0.0) { return shape_sdf(pt - F2(b), b, rounded); }
-    let shape = vec4f(shape_sdf((pt - F2(b)) / stretch, b, rounded));
-    let normal = shape.yz / stretch;
+    var q = pt - F2(b);
+    if (stretch.x > 0.0) { q /= stretch; }
+    let shape = shape_sdf(q, b, rounded);
+    if (stretch.x <= 0.0) { return shape; }
+    let normal = vec2f(shape.yz) / stretch;
     let size = length(normal);
-    if (size < 0.25) { return H4(shape); }
-    return H4(vec4f(shape.x, normal, size) / size);
+    if (size < 0.25) { return shape; }
+    return H4(vec4f(f32(shape.x), normal, size) / size);
 }
 
 fn shape_sdf(q: vec2f, b: i32, rounded: bool) -> H4 {
@@ -106,11 +108,15 @@ fn scene_sdf(point: vec2f, rounded: bool) -> H4 {
     var pt = point;
     let X = F4(U_shape_xform);
     if (X.z > 0.0) { pt = X.xy + (pt - X.xy) / X.zw; }
-    let a = element_sdf(pt, 0, rounded);
     let n = i32(F(U_element_count));
-    if (n < 2) { return a; }
-    var f = vec4f(a);
-    for (var i = 1; i < n; i++) { f = sdf_union(f, vec4f(element_sdf(pt, i, rounded)), F(U_smoothness)); }
+    var f = vec4f(0.0);
+    for (var i = 0; ; i++) {
+        let shape = element_sdf(pt, i, rounded);
+        if (n < 2) { return shape; }
+        if (i == 0) { f = vec4f(shape); }
+        else { f = sdf_union(f, vec4f(shape), F(U_smoothness)); }
+        if (i + 1 >= n) { break; }
+    }
     return H4(f);
 }
 
@@ -163,36 +169,31 @@ fn disp_scale() -> vec2f {
     let X = F4(U_shape_xform);
     return select(vec2f(1.0), X.zw, X.z > 0.0);
 }
-fn tap4(p: vec2f, o: H2, l: f32) -> H4 {
-    let x = f32(o.x);
-    let y = f32(o.y);
-    let a = sample(vec2f(x, y) + p, l);
-    let b = sample(vec2f(x, -y) + p, l);
-    let c = sample(vec2f(-x, y) + p, l);
-    let d = sample(vec2f(-x, -y) + p, l);
-    return (((b + a) + c) + d) * H(0.25);
-}
 fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
     let l = H(lod(r));
-    let o = H2(l) * texel4;
+    let o = vec2f(H2(l) * texel4);
     var acc = H4(H(0.0));
+    var block = H4(H(0.0));
     var w = 1.0;
-    for (var k = 0; k < 3; k++) {
-        let s = tap4(w * off + uv, o, f32(l));
-        let q = select(s.rg, H2(H(0.0)), abs(s.rg) < H2(H(EPS))) / max(s.a, H(EPS));
-        acc.r = H(w * f32(q.x) + f32(acc.r));
-        acc.g = H((1.0 - w) * f32(q.y) + f32(acc.g));
+    for (var i = 0; i < 28; i++) {
+        let center = select(uv - w * off, w * off + uv, i < 12);
+        let delta = select(o, -o, (vec2i(i) & vec2i(2, 1)) != vec2i(0));
+        let tap = sample(delta + center, f32(l));
+        block = select(block + tap, tap, (i & 3) == 0);
+        if ((i & 3) != 3) { continue; }
+        let s = block * H(0.25);
+        let pair = select(s.gb, s.rg, i < 12);
+        let q = select(pair, H2(H(0.0)), abs(pair) < H2(H(EPS))) / max(s.a, H(EPS));
+        if (i < 12) {
+            acc.r = H(w * f32(q.x) + f32(acc.r));
+            acc.g = H((1.0 - w) * f32(q.y) + f32(acc.g));
+            w = select(w - 0.33333334, 0.0, i == 11);
+        } else {
+            acc.g = H((1.0 - w) * f32(q.x) + f32(acc.g));
+            acc.b = H(w * f32(q.y) + f32(acc.b));
+            w = w + 0.33333334;
+        }
         acc.a = s.a + acc.a;
-        w = w + -0.33333334;
-    }
-    w = 0.0;
-    for (var k = 0; k < 4; k++) {
-        let s = tap4(uv - w * off, o, f32(l));
-        let q = select(s.gb, H2(H(0.0)), abs(s.gb) < H2(H(EPS))) / max(s.a, H(EPS));
-        acc.g = H((1.0 - w) * f32(q.x) + f32(acc.g));
-        acc.b = H(w * f32(q.y) + f32(acc.b));
-        acc.a = s.a + acc.a;
-        w = w + 0.33333334;
     }
     let a = H(f32(acc.a) * 0.14285715);
     let rgb = acc.rgb * H3(H(0.5), H(0.333251953125), H(0.5));
@@ -204,14 +205,8 @@ fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
     return glass_color(pos, scene_sdf(canvas_point(pos), false));
 }
 
-fn glass_color(pos: vec4f, s: H4) -> H4 {
+fn glass_lighting(pt: vec2f, s: H4) -> H4 {
     let hasC = F(U_flag_c) > 0.5;
-    let hasR = F(U_flag_r) > 0.5;
-    let hasE = F(U_flag_e) > 0.5;
-    let pt = canvas_point(pos);
-    let size = vec2f(textureDimensions(tex, 0));
-    let uv = (pt - F2(U_capture_origin)) * F(U_points_to_texels) / size;
-
     let d = s.x;
     let fw = max(H(fwidth(f32(d))), H(EPS));
     if (textured() && !covered(pt)) { return H4(H(0.0)); }
@@ -224,9 +219,6 @@ fn glass_color(pos: vec4f, s: H4) -> H4 {
     if (hasC) { ringOp = HF(U_ring_shadow_opacity); }
     let ringMask = HF(U_ring_shadow_mask);
 
-    let dm = F4(U_displacement_mat);
-    var N = H2(H(dot(n, dm.xy)), H(dot(n, dm.zw)));
-    if (F(U_shape_xform + 2) > 0.0) { N = H2(vec2f(N) * F2(U_shape_xform + 2)); }
     let stroke = F(U_stroke_mode) > 0.5;
 
     var hl = H(0.0);
@@ -265,9 +257,37 @@ fn glass_color(pos: vec4f, s: H4) -> H4 {
         ring = ((ringOp * rs.w) * g) * mix(H(1.0), alpha, ringMask);
     }
 
+    let sh = (gauss_cdf(H(F(U_shadow_inv_radius) * f32(sh2.x)), H(0.25)) * sh2.w) * HF(U_shadow_opacity);
+    return H4(alpha, select(H(0.0), sh, outside), ring, hl);
+}
+
+fn glass_fill(base: H3, Fb: H3) -> H4 {
+    let dk = HF(U_blur_fill_darken_opacity);
+    let lt = HF(U_blur_fill_lighten_opacity);
+    let t = (H3(lt) * max(base, Fb) + H3(dk) * min(base, Fb)) + H3(H(1.0) - (dk + lt)) * base;
+    return H4(mix(t, Fb, H3(HF(U_blur_fill_normal_opacity))), H(1.0));
+}
+
+fn glass_color(pos: vec4f, s: H4) -> H4 {
+    let hasC = F(U_flag_c) > 0.5;
+    let hasR = F(U_flag_r) > 0.5;
+    let hasE = F(U_flag_e) > 0.5;
+    let pt = canvas_point(pos);
+    let size = vec2f(textureDimensions(tex, 0));
+    let uv = (pt - F2(U_capture_origin)) * F(U_points_to_texels) / size;
+
+    let d = s.x;
+    let light = glass_lighting(pt, s);
+    let alpha = light.x;
+    let sh = light.y;
+    let ring = light.z;
+    let hl = light.w;
+    let n = vec2f(s.yz);
+    let dm = F4(U_displacement_mat);
+    var N = H2(H(dot(n, dm.xy)), H(dot(n, dm.zw)));
+    if (F(U_shape_xform + 2) > 0.0) { N = H2(vec2f(N) * F2(U_shape_xform + 2)); }
     var shadow = H4(H(0.0));
-    if (outside) {
-        let sh = (gauss_cdf(H(F(U_shadow_inv_radius) * f32(sh2.x)), H(0.25)) * sh2.w) * HF(U_shadow_opacity);
+    if (alpha < H(1.0)) {
         if (alpha == H(0.0) && sh < H(EPS) && hl < H(EPS) && ring < H(EPS)) { return H4(H(0.0)); }
         let k = H(F(U_shadow_contribution));
         var sc = H4(bias(U_shadow_cm0), HF(U_shadow_face_opacity));
@@ -310,10 +330,7 @@ fn glass_color(pos: vec4f, s: H4) -> H4 {
             let l = lod(HF(U_blur_fill_blur_radius));
             let o = vec2f(H2(H(l) * H(0.25)) / H2(size)) * vec2f(1.0, -1.0);
             let Fb = unpremul((sample(uv - o, l) + sample(o + uv, l)) * H(0.5));
-            let dk = HF(U_blur_fill_darken_opacity);
-            let lt = HF(U_blur_fill_lighten_opacity);
-            let t = (H3(lt) * max(base, Fb) + H3(dk) * min(base, Fb)) + H3(H(1.0) - (dk + lt)) * base;
-            c = H4(mix(t, Fb, H3(HF(U_blur_fill_normal_opacity))), H(1.0));
+            c = glass_fill(base, Fb);
         }
         let refrOp = HF(U_refraction_opacity);
         let refraction = refrOp * H(ramp(f32(d), F(U_refraction_threshold0), F(U_refraction_threshold1)));
@@ -341,12 +358,19 @@ fn glass_color(pos: vec4f, s: H4) -> H4 {
     var col = mix(shadow, body, H4(alpha));
     col = col * (H(1.0) - ring) + H4(H(0.0), H(0.0), H(0.0), ring);
 
+    var under = H3(H(0.0));
+    if (hl > H(EPS) && col.a < H(1.0)) { under = unpremul(sample(uv, 0.0)); }
+    return finish_glass(col, hl, d, under);
+}
+
+fn finish_glass(color: H4, hl: H, d: H, under: H3) -> H4 {
+    var col = color;
     if (hl > H(EPS)) {
         let a = col.a;
         var rgb = col.rgb;
         var src = H3(H(0.0));
         if (a < H(1.0)) {
-            src = unpremul(sample(uv, 0.0));
+            src = under;
             var sp = src;
             let faceOp = HF(U_face_opacity);
             if (faceOp > H(0.0)) {
@@ -384,18 +408,19 @@ fn glass_color(pos: vec4f, s: H4) -> H4 {
 }
 
 
-fn value(values: array<vec4f, 13>, i: i32) -> f32 { return values[i >> 2][i & 3]; }
-
-fn matrix_row(values: array<vec4f, 13>, i: i32, x: H3, a: H) -> H {
-    return x.r * H(value(values, i)) + x.g * H(value(values, i + 1)) + x.b * H(value(values, i + 2)) + a * H(value(values, i + 3)) + H(value(values, i + 4));
+fn matrix_row(row: vec4f, bias_value: f32, x: H3, a: H) -> H {
+    return x.r * H(row.x) + x.g * H(row.y) + x.b * H(row.z) + a * H(row.w) + H(bias_value);
 }
 
 fn vibrant(srcA: f32, dst: vec4f, values: array<vec4f, 13>, eightBit: bool) -> vec4f {
-    let clampv = value(values, 20);
+    let clampv = values[5].x;
     let x = H3(dst.rgb / max(dst.a, 1e-06));
     let da = H(dst.a);
-    var u = vec3f(H3(matrix_row(values, 0, x, da), matrix_row(values, 5, x, da), matrix_row(values, 10, x, da)));
-    let a = saturate(f32(matrix_row(values, 15, x, da)));
+    let r = matrix_row(values[0], values[1].x, x, da);
+    let g = matrix_row(vec4f(values[1].yzw, values[2].x), values[2].y, x, da);
+    let b = matrix_row(vec4f(values[2].zw, values[3].xy), values[3].z, x, da);
+    var u = vec3f(H3(r, g, b));
+    let a = saturate(f32(matrix_row(vec4f(values[3].w, values[4].xyz), values[4].w, x, da)));
     if (clampv > 0.0) { u = clamp(u, vec3f(-0.75), vec3f(clampv)); }
     var c = vec4f(u * a, a) * srcA;
     if (eightBit) { c = round(saturate(c) * 255.0) / 255.0; }
@@ -418,12 +443,13 @@ fn bezier_y(x: f32, b: vec4f) -> f32 {
 fn tint_amount(pt: vec2f, d: f32, values: array<vec4f, 13>) -> f32 {
     let fw = max(fwidth(d), 0.0001);
     if (textured() && !covered(pt)) { return 0.0; }
-    var g = value(values, 27);
-    if (d <= value(values, 22)) { g = value(values, 25); }
-    else if (d <= value(values, 23)) { g = mix(value(values, 25), value(values, 26), (d - value(values, 22)) / max(value(values, 23) - value(values, 22), 1e-6)); }
-    else if (d <= value(values, 24)) { g = mix(value(values, 26), value(values, 27), bezier_y((d - value(values, 23)) / max(value(values, 24) - value(values, 23), 1e-6), vec4f(value(values, 29), value(values, 30), value(values, 31), value(values, 32)))); }
-    let cov = g * saturate(0.5 - (d + value(values, 28)) / fw);
-    return cov;
+    let distance = vec3f(values[5].zw, values[6].x);
+    let gain_at = values[6].yzw;
+    var g = gain_at.z;
+    if (d <= distance.x) { g = gain_at.x; }
+    else if (d <= distance.y) { g = mix(gain_at.x, gain_at.y, (d - distance.x) / max(distance.y - distance.x, 1e-6)); }
+    else if (d <= distance.z) { g = mix(gain_at.y, gain_at.z, bezier_y((d - distance.y) / max(distance.z - distance.y, 1e-6), vec4f(values[7].yzw, values[8].x))); }
+    return g * saturate(0.5 - (d + values[7].x) / fw);
 }
 
 @fragment fn tint_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {

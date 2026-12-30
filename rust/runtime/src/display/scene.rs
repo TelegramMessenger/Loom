@@ -393,6 +393,8 @@ pub struct Scene {
     dust_clock: super::media_dust::Clock,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
+    /// Views whose backdrop bends. Without a window they draw nothing.
+    pub bent_backdrops: Vec<u32>,
     pub guarded: bool,
     guarded_before: bool,
     pub(crate) focused_field_seen: bool,
@@ -1046,6 +1048,7 @@ impl Scene {
         self.shaders.clear();
         self.dashes.clear();
         self.missing.clear();
+        self.bent_backdrops.clear();
         self.hscrolls.clear();
         self.order.clear();
         self.open.clear();
@@ -1720,7 +1723,7 @@ impl PageLayout {
         }
         into.cleanup = self.entrances.cleanup().into_iter().chain(self.matching.cleanup()).chain(self.content_cleanup()).reduce(f64::min);
         if stage.is_some() {
-            self.begin_motion([viewport.width, viewport.height], grid);
+            self.begin_motion([viewport.width, viewport.height], grid, self.layout.right_to_left);
         }
         self.begin_naps(stage);
         self.tilts.begin();
@@ -2186,6 +2189,12 @@ impl PageLayout {
 
     pub fn sprite_particles(&self, element: u32) -> bool {
         self.effects.get(&element).and_then(|fx| fx.emitter()).is_some_and(|emitter| emitter.is_sprite())
+    }
+
+    pub(crate) fn covered_for_picture(&self, element: u32, scene: Option<&Scene>) -> bool {
+        self.covers_words(element) || self.effects.get(&element).and_then(|fx| fx.dust()).is_some_and(|dust| {
+            dust.shown() > 0. || scene.and_then(|s| s.dusts.get(&self.identity(element))).is_some_and(|fade| fade.moves)
+        })
     }
 
     pub fn draws_particles(&self, element: u32) -> bool {
@@ -4037,6 +4046,9 @@ impl Traversal<'_> {
                 }
                 if effects.missing != 0 && !(displacement && pen.into.native_loops && effects.missing == key::BACKDROP) {
                     pen.into.missing.push((e, effects.missing));
+                    if displacement {
+                        pen.into.bent_backdrops.push(e);
+                    }
                 }
                 if effects.loses_particles && effects.missing != key::PARTICLES {
                     pen.into.missing.push((e, key::PARTICLES));
@@ -5955,13 +5967,24 @@ impl PageLayout {
                 .unwrap_or("");
             let caret = active.map(|(_, caret)| caret);
             let now = self.movers.time.unwrap_or(0.);
+            let native = pen.into.native_loops && self.movers.time.is_some();
             let digits = pen.into.code_digits.of(self.view(e));
-            let wake = digits.update(pen.instance, typed, count, text, caret, active.is_some(), disabled, self.draws_frame, now);
+            let wake = digits.update(pen.instance, typed, count, text, caret, active.is_some(), disabled, self.draws_frame, native, now);
             digits.sample.shifts.clear();
-            digits.sample.shifts.extend(self.signs.cell_shifts(e));
+            digits.sample.shakes.clear();
+            if native {
+                digits.sample.shakes.extend(self.signs.cell_shakes(e));
+            } else {
+                digits.sample.shifts.extend(self.signs.cell_shifts(e));
+            }
             let wake = wake.or((!digits.sample.shifts.is_empty()).then_some(FRAME));
             let (outlined, shifts) = (digits.sample.outlined, digits.sample.shifts.clone());
+            let tracks = digits.sample.digits.iter().filter_map(|digit| digit.track.as_ref()).chain(digits.sample.shakes.iter().map(|shake| &shake.1));
+            let end = tracks.filter_map(super::Loop::cleanup).reduce(f64::min);
             pen.into.breaks += 1;
+            if let Some(end) = end {
+                pen.finish_at(end);
+            }
             if let Some(wake) = wake {
                 pen.again(wake);
             }

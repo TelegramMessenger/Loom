@@ -39,6 +39,7 @@ struct Input {
 
 #[derive(Default, PartialEq)]
 struct Pending {
+    inline: bool,
     redraw: bool,
     redraw_alone: bool,
     quit: bool,
@@ -357,8 +358,15 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prepar
 }
 
 fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prepared: Option<f64>, retry: bool) -> Option<(stage::Scene, Option<PublicFrame>)> {
+    frame_log::count(frame_log::Work::Staged);
     STAGING.set(false);
+    let had_redraw = PENDING.with_borrow(|p| p.redraw);
     contact::flush();
+    let scroll_redraw = !had_redraw && PENDING.with_borrow(|p| p.redraw);
+    if scroll_redraw {
+        panes::share_requests();
+        PENDING.with_borrow_mut(|p| p.redraw = false);
+    }
     wheel::flush();
     hand_frame(window);
     media::sweep(cx, window);
@@ -374,6 +382,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
     surface::set_visible(is_first || window.is_visible());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
+    if !drawn && scroll_redraw { loom_host_redraw(); }
     if drawn {
         let time = prepared.unwrap_or_else(|| frame_time(cx));
         contact::flight::restage(time);
@@ -394,6 +403,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
         hooks(|hooks| {
             #[cfg(feature = "desktop")]
             RUST_PAGE.with_borrow_mut(|page| page.frame());
+            frame_log::swift(retry);
             (hooks.frame)(w, h, window.scale_factor(), time);
         });
         media::read_asked();
@@ -482,6 +492,15 @@ pub fn loom_host_page_presented_scene(name: char_p::Ref<'_>, handle: u64, root: 
 #[ffi_export]
 pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64, background: u32, media_only: bool) -> bool {
     RUST_PAGE.with_borrow_mut(|page| page.child(name.to_str(), handle, background, media_only))
+}
+
+pub(super) fn image_clips() -> Vec<loom_render::clip::RoundedRect> {
+    RUST_PAGE.with_borrow(|page| page.image_clips())
+}
+
+#[cfg(feature = "capture")]
+pub(super) fn image_pace(wait: f64) {
+    PAGE_PACE.set(PAGE_PACE.get().min(wait));
 }
 
 #[cfg(feature = "desktop")]
@@ -651,6 +670,8 @@ fn show_rust_page(
         return false;
     };
     note_rust_page_shield(guarded);
+    if plays { frame_log::source(84); }
+    if wait.is_finite() { frame_log::source(85); }
     let mut pace = if plays { 1. / 60. } else { f64::INFINITY };
     if wait > 0. && wait <= SOON { pace = pace.min(wait + EARLY) } else { loom_host_wake(wait) }
     if pace.is_finite() { loom_host_pace(pace) }
@@ -846,9 +867,17 @@ pub fn loom_host_page_take_media_event(handle: u64) -> LoomMediaEvent {
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f64, is_flat: bool, background: u32) -> bool {
+pub fn loom_host_page_place(
+    handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f64,
+    is_flat: bool, background: u32, tooltip: char_p::Ref<'_>, tip_x: f64, tip_y: f64,
+    tip_text: u32, tip_fill: u32, tip_border: u32,
+) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
-    show_rust_page(handle, |page| page.place(handle, surface, stage::runtime_render::Placing { x, y, zoom, opacity, is_flat, background }))
+    frame_log::count(frame_log::Work::Placed);
+    let shown = show_rust_page(handle, |page| page.place(handle, surface, stage::runtime_render::Placing { x, y, zoom, opacity, is_flat, background }));
+    stage::runtime_render::queue_tooltip(handle, shown.then(|| tooltip.to_str()).unwrap_or(""),
+        [tip_x, tip_y], [width, height], [tip_text, tip_fill, tip_border]);
+    shown
 }
 
 #[cfg(feature = "desktop")]
@@ -945,6 +974,7 @@ fn queue_frame(window: &mut Window, cx: &App) {
     if SHOWN.with_borrow(Option::is_none) {
         return window.refresh();
     }
+    frame_log::count(frame_log::Work::Queued);
     STAGING.set(true);
     await_frame(window, cx);
 }
@@ -1028,6 +1058,7 @@ fn idles() -> bool {
 }
 
 fn advance(window: &mut Window, cx: &mut App) {
+    frame_log::count(frame_log::Work::Advanced);
     let _stage = stages::enter(stages::Stage::Frame);
     #[cfg(feature = "capture")]
     if idles() {
@@ -1079,7 +1110,7 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
         }
         SHOWN.set(Some(Shown { scene, source, ..shown }));
         surface::unchanged();
-        frame_log::shown(now(), None);
+        frame_log::shown(None);
         settle(window, cx);
     } else {
         let steps = (!shown.waits).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), shown.scale, cx)).flatten();
@@ -1095,6 +1126,20 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
 
 pub fn staged_at() -> f64 {
     STAGED_AT.get()
+}
+
+pub(super) fn update_inline(key: u64, data: std::sync::Arc<gpui::RenderImage>) -> bool {
+    if STAGING.get() { return false; }
+    let queued = NEXT.with_borrow(Option::is_some);
+    let target = if queued { &NEXT } else { &SHOWN };
+    let found = target.with_borrow_mut(|shown| shown.as_mut().is_some_and(|s| {
+        !s.waits && !s.private_scene && s.private_page.is_none() && !s.scene.handing_over()
+            && s.scene.update_inline(key, data, s.scale, queued)
+    }));
+    if found && !queued && !PENDING.with_borrow_mut(|p| std::mem::replace(&mut p.inline, true)) {
+        loom_host_signal();
+    }
+    found
 }
 
 pub fn release_scroll(band: stage::ScrollBand) -> bool {
@@ -1135,7 +1180,10 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     else {
         return restage(window, cx);
     };
-    let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else { return restage(window, cx) };
+    let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else {
+        frame_log::count(frame_log::Work::Missed);
+        return restage(window, cx);
+    };
     let steps = (!scene.handing_over()).then(|| shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx))));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps, ..shown }));
@@ -1407,7 +1455,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         frame_log::asked(Why::Redraw);
         request_frame(window, cx);
     }
-    let delay = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min);
+    let access = access::next_update(now());
+    if access.is_some() { frame_log::count(frame_log::Work::Access); }
+    let delay = pending.wake.into_iter().chain(access).reduce(f64::min);
     let paced = pending.pace.map(|wait| paced(STAGED_AT.get(), wait));
     let linked = pending.link.filter(|wait| wait.is_finite()).map(|wait| STAGED_AT.get() + wait - EARLY);
     if pending.link.is_some() {
@@ -1630,7 +1680,7 @@ impl Render for Page {
                     }
                     None => scene.paint(window, cx),
                 }
-                frame_log::shown(now(), Some(stage::painted_items() - before));
+                frame_log::shown(Some(stage::painted_items() - before));
                 if protected_surface() && let Some(page) = SHOWN.with_borrow(|s| {
                     s.as_ref().filter(|s| s.window == window.window_handle() && s.view == window.current_view())?.private_page
                 }) {
@@ -1799,6 +1849,7 @@ fn await_rest(position: gpui::Point<Pixels>, window: &mut Window) {
         }
         MOMENTUM.take();
         step(position.x.into(), position.y.into(), 0., 0.);
+        frame_log::rested();
         settle(window, cx);
     });
 }
@@ -1808,6 +1859,7 @@ pub(super) fn turn_wheel(at: gpui::Point<Pixels>, dy: f32) {
 }
 
 fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
+    frame_log::count(frame_log::Work::Glide);
     STEP.get().map_or_else(
         || {
             input(|h| (h.scroll)(x, y, dx, dy, true));
@@ -2013,6 +2065,9 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
     let momentum = MOMENTUM.take();
     let (x, y) = (e.position.x.into(), e.position.y.into());
     let is_finger = e.source == gpui::ScrollSource::Touch;
+    if matches!(momentum, Momentum::Moves(_)) && (!momentum.continues(now()) || e.touch_phase == gpui::TouchPhase::Started) {
+        frame_log::rested();
+    }
     if !normalized.precise || is_finger && e.touch_phase == gpui::TouchPhase::Started {
         stop_fling(false);
     }
@@ -2022,12 +2077,16 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
                 step(x, y, normalized.dx, normalized.dy);
             }
             step(x, y, 0., 0.);
+            frame_log::rested();
             settle(window, cx);
         }
         return;
     }
     let momentum_arrives = is_finger || !glides_after_lift();
     if momentum_arrives && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
+        if matches!(momentum, Momentum::Waits(_)) && !normalized.is_zero() {
+            frame_log::moving(frame_log::Work::Momentum);
+        }
         let next = momentum.next(normalized.is_zero(), now(), || {
             if is_finger && contact::shift(e.position, normalized.dx, normalized.dy, contact::Source::Glide, window, cx) {
                 return true;
@@ -2037,6 +2096,7 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
             step(x, y, normalized.dx, normalized.dy)
         });
         MOMENTUM.set(next);
+        if matches!(next, Momentum::Dropped(_)) && !matches!(momentum, Momentum::Dropped(_)) { frame_log::rested(); }
         if cfg!(target_os = "windows") && !is_finger && matches!((momentum, next), (Momentum::Waits(_), Momentum::Moves(_))) {
             await_rest(e.position, window);
         }
@@ -2558,8 +2618,10 @@ pub fn loom_host_run(
                                 window.refresh();
                             }
                             if signalled {
+                                frame_log::count(frame_log::Work::Signal);
                                 settle(window, cx);
                             } else if surface::request_redraw() {
+                                frame_log::count(frame_log::Work::Picture);
                                 frame_log::asked(Why::Picture);
                                 request_frame(window, cx);
                             }
@@ -2875,11 +2937,18 @@ pub fn retain_probe_text() -> u32 {
 }
 
 pub fn redraw_alone() {
+    frame_log::count(frame_log::Work::Window);
     PENDING.with_borrow_mut(|p| p.redraw_alone = true);
 }
 
-#[ffi_export]
+#[ffi_export(rename = "loom_host_redraw")]
+pub fn redraw_from_host(reason: u32) {
+    frame_log::source(reason);
+    loom_host_redraw();
+}
+
 pub fn loom_host_redraw() {
+    frame_log::count(frame_log::Work::Redraw);
     PENDING.with_borrow_mut(|p| p.redraw = true);
 }
 
@@ -2973,9 +3042,15 @@ pub fn loom_host_attention() {
     loom_host_signal();
 }
 
-#[ffi_export]
+#[ffi_export(rename = "loom_host_wake")]
+pub fn wake_from_host(seconds: f64, reason: u32) {
+    if seconds.is_finite() { frame_log::source(reason); }
+    loom_host_wake(seconds);
+}
+
 pub fn loom_host_wake(seconds: f64) {
     if seconds.is_finite() {
+        frame_log::count(frame_log::Work::Wake);
         PENDING.with_borrow_mut(|p| p.wake = Some(p.wake.map_or(seconds, |w| w.min(seconds)).max(0.)));
     }
 }
@@ -2983,12 +3058,14 @@ pub fn loom_host_wake(seconds: f64) {
 #[ffi_export]
 pub fn loom_host_pace(seconds: f64) {
     if seconds.is_finite() {
+        frame_log::count(frame_log::Work::Pace);
         PENDING.with_borrow_mut(|p| p.pace = Some(p.pace.map_or(seconds, |pace| pace.min(seconds)).max(0.)));
     }
 }
 
 #[ffi_export]
 pub fn loom_host_link(seconds: f64) {
+    frame_log::count(frame_log::Work::Link);
     PENDING.with_borrow_mut(|p| p.link = Some(seconds));
 }
 
@@ -3648,11 +3725,18 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn page_config(scale: f64, flags: u8, text_sizes: &[(i64, f64, f64, f64)]) -> Vec<u8> {
+        text_page_config(scale, flags, "", text_sizes)
+    }
+
+    pub(crate) fn text_page_config(scale: f64, flags: u8, text: &str, text_sizes: &[(i64, f64, f64, f64)]) -> Vec<u8> {
         let int = |n: i64| [vec![3], n.to_le_bytes().to_vec()].concat();
         let mut measurements = [vec![6], (text_sizes.len() as u32).to_le_bytes().to_vec()].concat();
         for &(instance, available, width, height) in text_sizes {
             measurements.extend([6, 8, 0, 0, 0]);
-            measurements.extend([int(0), int(instance), vec![5, 0, 0, 0, 0], int(0)].concat());
+            measurements.extend([int(0), int(instance), vec![5]].concat());
+            measurements.extend((text.len() as u32).to_le_bytes());
+            measurements.extend(text.as_bytes());
+            measurements.extend(int(0));
             for n in [available, width, height] {
                 measurements.push(4);
                 measurements.extend(n.to_le_bytes());
@@ -3797,7 +3881,7 @@ pub(crate) mod tests {
                 let slot = std::ffi::CString::new(slot).unwrap();
                 assert!(loom_host_page_child(slot.as_c_str().into(), page, 0, false));
             }
-            assert!(loom_host_page_place(pages[0], 200., 100., scale, shown.x, 0., 1., 1., false, 0));
+            assert!(loom_host_page_place(pages[0], 200., 100., scale, shown.x, 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0));
         }
         extern "C" fn touched(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
             IS_TOUCHED.set(true);
@@ -4991,7 +5075,7 @@ pub(crate) mod tests {
         glass::set_window_effects(false);
         stage::begin(stage::rect(0., 0., 200., 100.), 1.);
         loom_host_page_begin();
-        let placed = loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0);
+        let placed = loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0);
         stage::end();
         let pending = RUST_PAGE.with_borrow_mut(|pages| pages.take());
         glass::set_window_effects(effects);
@@ -5018,7 +5102,7 @@ pub(crate) mod tests {
                 loom_host_page_begin();
                 let [left, top, right, bottom, radius] = [x, y, x + 200., y + 100., RADIUS.get()].map(|v| f64::from(v * scale));
                 assert!(radius == 0. || loom_host_page_clip(left, top, right, bottom, radius, radius, radius, radius, false));
-                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, background));
+                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, background, c"".into(), 0., 0., 0, 0, 0));
             } else {
                 let radius = RADIUS.get();
                 if radius > 0. {
@@ -5084,7 +5168,7 @@ pub(crate) mod tests {
             for part in 0..if is_split { 3 } else { 1 } {
                 loom_host_page_begin();
                 loom_host_page_part(part, if is_split { 6 } else { 0 });
-                assert!(loom_host_page_place(page, 80., 80., scale, 0., 0., 1., 1., false, 0));
+                assert!(loom_host_page_place(page, 80., 80., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0));
                 if is_split && part < 2 {
                     stage::loom_quad(20. * part as f32, 0., 20., 80., 0., 0., 0., 0., 0x0000_ffff, 0., 0);
                 }

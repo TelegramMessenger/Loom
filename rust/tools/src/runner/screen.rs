@@ -26,12 +26,11 @@ use loom_runtime::{
         choice::ChoiceInput,
         editing::FieldActions,
         focus::focused_slot,
-        hit::HitWalk,
+        hit::{Hit, HitWalk},
         input_keys::{self, System},
         keyboard::{COMMAND, CONTROL, KeyChord, OPTION, SHIFT},
         page::ControlPage,
         typing::{Row, Rows, Segmented, Typed, Typing},
-        widgets::Kind as ControlKind,
     },
     display::{Display, Grid, Stage, Theme},
     document::decode,
@@ -130,6 +129,7 @@ struct Keyboard {
     controls: Controls,
     actions: Actions,
     held: CapturedInstances,
+    notified_focus: Option<InstanceId>,
     revision: Option<u64>,
     typing: Option<Typing>,
 }
@@ -257,13 +257,9 @@ impl Screen<'_> {
         p: &Prepared,
         scenario: &Scenario,
         host: &mut dyn LayoutHost,
-        backing: f64,
+        surface: Surface,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let surface = Surface {
-            scale: Some(backing),
-            ..Surface::default()
-        };
         Self::run_with_layout(p, scenario, host, None, surface, play)
     }
 
@@ -551,30 +547,67 @@ impl Screen<'_> {
         }
         Err("too many appearance updates".into())
     }
+    fn visible_in_scene(nodes: &[loom_runtime::controls::hit::HitNode], instance: u32) -> bool {
+        let mut current = Some(instance);
+        let mut steps = nodes.len();
+        while let Some(index) = current {
+            if steps == 0 {
+                return false;
+            }
+            steps -= 1;
+            let Some(node) = nodes.get(index as usize) else {
+                return false;
+            };
+            if node.hidden || node.invisible {
+                return false;
+            }
+            current = node.parent;
+        }
+        true
+    }
     fn follow_focus(&mut self) -> Result<bool, String> {
         let Some(keyboard) = &mut self.keyboard else {
             return Ok(false);
         };
         let revision = self.runtime.revision();
-        if keyboard.revision.replace(revision) == Some(revision) {
-            return Ok(false);
-        }
-        if let Some(removed) = keyboard.follow(&mut self.runtime) {
+        if keyboard.revision.replace(revision) != Some(revision)
+            && let Some(removed) = keyboard.follow(&mut self.runtime)
+        {
+            let notified = keyboard.notified_focus == Some(removed);
+            if notified {
+                keyboard.notified_focus = None;
+            }
             keyboard.typing = None;
             if self.active == Some(removed) {
                 self.active = None;
             }
-            let mut events = vec![Event::LeaveFocused];
+            let mut events = Vec::new();
+            if notified {
+                events.push(Event::LeaveFocused);
+            }
             if let Some(slot) = focused_slot(&self.runtime).map_err(reason)? {
                 events.push(Event::Set(slot, Input::Text("")));
             }
-            self.runtime.step(&events).map_err(|e| error(self.doc, e))?;
-            return Ok(true);
+            if !events.is_empty() {
+                self.runtime.step(&events).map_err(|e| error(self.doc, e))?;
+                return Ok(true);
+            }
+            return Ok(false);
         }
-        if let Some(i) = self.focused()
-            && self.ancestors(i).any(|n| self.hidden(n))
-        {
-            self.controls(ControlInput::Focus(None))?;
+        let Some((i, id)) = self.held_focus() else {
+            return Ok(false);
+        };
+        let out_of_sight = self.viewport.is_out_of_sight(i);
+        self.sync_control_page()?;
+        let keyboard = self.keyboard.as_mut().ok_or("control page unavailable")?;
+        let invisible = !keyboard
+            .page
+            .scene()
+            .is_some_and(|scene| Self::visible_in_scene(scene.tree.nodes, i as u32));
+        let closed = self.viewport.page.closes_field(&keyboard.page, i as u32);
+        if out_of_sight || invisible || closed {
+            let previous = (keyboard.notified_focus == Some(id)).then_some((i, id));
+            self.prepared_controls(ControlInput::Focus(None), previous)?;
         }
         Ok(false)
     }
@@ -927,7 +960,14 @@ impl Screen<'_> {
         Some((index, self.runtime.instances().get(index)?.identity))
     }
     fn controls(&mut self, event: ControlInput<'_>) -> Result<bool, String> {
-        let previous = self.held_focus();
+        self.sync_control_page()?;
+        self.prepared_controls(event, self.held_focus())
+    }
+    fn prepared_controls(
+        &mut self,
+        event: ControlInput<'_>,
+        previous: Option<(usize, InstanceId)>,
+    ) -> Result<bool, String> {
         let aimed = match event {
             ControlInput::Pick { instance, .. } => {
                 let index = instance as usize;
@@ -936,9 +976,8 @@ impl Screen<'_> {
             }
             _ => previous,
         };
-        let keyboard = self.keyboard.get_or_insert_with(Default::default);
+        let keyboard = self.keyboard.as_mut().ok_or("control page unavailable")?;
         let page = &mut self.viewport.page;
-        keyboard.page.sync(&self.runtime, page).map_err(reason)?;
         let before = self.runtime.revision();
         let changes = keyboard
             .page
@@ -977,21 +1016,61 @@ impl Screen<'_> {
         } else {
             None
         };
-        let instances = self.runtime.instances();
-        keyboard.held = keyboard.controls.capture_instances(instances);
+        let stepped_focus = changes.iter().rev().find_map(|change| match change {
+            Change::Focus(next) => Some(*next),
+            _ => None,
+        });
+        let dropped_by_step = keyboard.controls.focus.is_none()
+            && match stepped_focus {
+                Some(Some(_)) => true,
+                Some(None) => false,
+                None => previous.is_some(),
+            };
+        let dropped_notified = dropped_by_step
+            && stepped_focus.is_none()
+            && previous.is_some_and(|(_, id)| keyboard.notified_focus == Some(id));
+        if dropped_notified {
+            keyboard.notified_focus = None;
+            keyboard.typing = None;
+            if previous.is_some_and(|(_, id)| self.active == Some(id)) {
+                self.active = None;
+            }
+        }
+        keyboard.held = keyboard.controls.capture(&mut self.runtime);
         if self.runtime.revision() != before {
             self.record()?;
             self.advance(0.)?
+        } else if self.held_focus().is_some() {
+            self.follow_focus()?;
+        }
+        if dropped_by_step {
+            let mut events = Vec::new();
+            if dropped_notified {
+                events.push(Event::LeaveFocused);
+            }
+            if let Some(slot) = focused_slot(&self.runtime).map_err(reason)? {
+                events.push(Event::Set(slot, Input::Text("")));
+            }
+            if !events.is_empty() {
+                self.step(&events)?;
+            }
         }
         let current = self.held_focus();
+        let notified = self.keyboard.as_ref().and_then(|keyboard| keyboard.notified_focus);
+        let previous = previous.filter(|&(_, id)| notified == Some(id));
         if current.map(|focus| focus.1) != previous.map(|focus| focus.1) {
             if let Some(keyboard) = &mut self.keyboard {
+                keyboard.notified_focus = current.map(|(_, id)| id);
                 keyboard.typing = None;
             }
             if activated.is_none() {
                 self.active = current.map(|(_, id)| id);
             }
-            for (focus, focused) in [(previous, false), (current, true)] {
+            let mut events = Vec::new();
+            for (focus, arguments) in [
+                (previous, &[Input::Bool(false)]),
+                (current, &[Input::Bool(true)]),
+            ] {
                 if let Some((at, identity)) = focus
                     && let Some(i) = self.follow(at, identity)
                     && self.runtime.instances().get(i).is_some_and(|instance| {
@@ -1010,12 +1089,38 @@ impl Screen<'_> {
                         .prop(i, PropKey::OnFocus)
                         .is_some_and(|p| p.action.is_some())
                 {
-                    self.activate(i, PropKey::OnFocus, &[Value::Bool(focused)])?
+                    events.push(Event::ActivateWith {
+                        instance: i as u32,
+                        property: PropKey::OnFocus as u16,
+                        arguments,
+                    });
                 }
+            }
+            if !events.is_empty() {
+                self.step(&events)?;
             }
         }
         Ok(handled)
     }
+    pub(super) fn hit_behind_field(
+        &mut self,
+        field: usize,
+        point: Point,
+    ) -> Result<Option<Hit>, String> {
+        self.sync_control_page()?;
+        let controls = self.keyboard.as_mut().ok_or("control page unavailable")?;
+        let scene = controls.page.scene().ok_or("control page unavailable")?;
+        let hit = HitWalk::default().first(&scene.tree, scene.root, point, |hit| {
+            let target = &scene.targets[hit.instance as usize];
+            target.takes_press_first || target.takes_press()
+        });
+        Ok(hit.filter(|hit| {
+            self.ancestors(field)
+                .skip(1)
+                .any(|i| i == hit.instance as usize)
+        }))
+    }
+
     pub(super) fn pointer(
         &mut self,
         index: usize,
@@ -1075,8 +1180,9 @@ impl Screen<'_> {
                 local: Some(tap.local),
             }
         };
-        let control = scene.targets[index].control;
-        if !menu && !control.interactive() {
+        let target = scene.targets[index];
+        let control = target.control;
+        if !menu && !target.takes_press() {
             return if control.disabled {
                 Ok(())
             } else {
@@ -1285,7 +1391,7 @@ impl Screen<'_> {
         chord: &KeyChord,
     ) -> Result<bool, String> {
         let key = input_keys::navigation(chord.code).unwrap_or(&chord.key);
-        if self.flag(index, PropKey::Disabled) {
+        if self.flag(index, PropKey::Disabled) || self.viewport.is_out_of_sight(index) {
             self.controls(ControlInput::Focus(None))?;
             return Ok(true);
         }
@@ -1581,7 +1687,7 @@ impl Screen<'_> {
             || self
                 .prop(index, PropKey::Opacity)
                 .and_then(|prop| self.runtime.values().double(prop.value))
-                .is_some_and(|v| v <= 0.)
+                .is_some_and(|v| v.is_finite() && v <= 0.)
     }
     pub fn ancestors(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(index), |i| self.parent(*i))
@@ -1620,11 +1726,7 @@ impl Screen<'_> {
         let scene = self.keyboard.as_mut()?.page.scene()?;
         let hit = HitWalk::default().first(&scene.tree, scene.root, point, |hit| {
             let target = &scene.targets[hit.instance as usize];
-            hit.instance as usize == index
-                || match target.control.kind {
-                    ControlKind::Field => !target.is_shut_field,
-                    _ => target.is_picker || target.control.interactive(),
-                }
+            hit.instance as usize == index || target.takes_press()
         })?;
         Some(hit.instance as usize)
     }
@@ -1745,3 +1847,75 @@ impl Screen<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{check::Environment, files, runner::prepare};
+    use loom_compiler::Options;
+
+    #[test]
+    fn resizing_the_viewport_clears_focus_when_fits_changes_branch_without_state_change() {
+        let env = Environment::default();
+        let options = Options {
+            libraries: &env.libraries,
+            trust: env.trust,
+            prelude: env.prelude.as_ref(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let compiled = files::compile_file(
+            r#"state text = "ab"
+VStack {
+    Button("Accept") { emit("accept") }.frame(width: 100, height: 20).id("accept")
+    ViewThatFits {
+        TextField("Wide", text: $text).frame(width: 360, height: 20).id("wide").onFocus { emit("focus", "wide", focused) }
+        TextField("Short", text: $text).frame(width: 100, height: 20).id("short").onFocus { emit("focus", "short", focused) }
+    }
+}
+"#,
+            &options,
+            false,
+        )
+        .unwrap();
+        let page = prepare(
+            compiled.document,
+            &env.libraries,
+            &env,
+            compiled.document_functions,
+        )
+        .unwrap();
+        let scenario = Scenario::default();
+        Screen::run(&page, &scenario, |screen| {
+            let wide = screen.index("wide").unwrap();
+            screen.focus(wide)?;
+            assert_eq!(screen.focused(), Some(wide));
+            let revision = screen.runtime.revision();
+            screen.viewport.size.width = 380.;
+            screen.layout()?;
+            assert_eq!(screen.runtime.revision(), revision);
+            assert_eq!(screen.focused(), Some(wide));
+            screen.viewport.size.width = 320.;
+            screen.layout()?;
+            assert_eq!(screen.focused(), None);
+            assert_eq!(
+                screen.events,
+                vec![
+                    ("focus".into(), vec![Value::string("wide"), Value::Bool(true)]),
+                    ("focus".into(), vec![Value::string("wide"), Value::Bool(false)]),
+                ]
+            );
+            screen.viewport.size.width = 400.;
+            screen.layout()?;
+            assert_eq!(screen.focused(), None);
+            screen.key("tab")?;
+            screen.key("space")?;
+            assert_eq!(screen.events.last().map(|(n, _)| n.as_str()), Some("accept"));
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+

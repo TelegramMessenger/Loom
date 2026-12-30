@@ -49,6 +49,7 @@ impl PlatformKeyboardLayout for KeyboardLayout {
 
 pub struct AndroidPlatform {
     foreground_executor: ForegroundExecutor,
+    pending_purge: Cell<Option<Task<()>>>,
     tasks: RefCell<WakeQueueReceiver<RunnableVariant>>,
     callbacks: Rc<PlatformCallbacks>,
     display: Rc<AndroidDisplay>,
@@ -75,6 +76,7 @@ impl AndroidPlatform {
         let (dispatcher, tasks) = AndroidDispatcher::new();
         Self {
             foreground_executor: ForegroundExecutor::new(Arc::new(dispatcher)),
+            pending_purge: Cell::new(None),
             tasks: RefCell::new(tasks),
             callbacks: Rc::default(),
             display: Rc::default(),
@@ -84,6 +86,47 @@ impl AndroidPlatform {
             text_input: RefCell::default(),
             is_quitting: Cell::new(false),
             is_resumed: Cell::new(false),
+        }
+    }
+
+    fn cache_loader(&self) -> impl FnOnce(&gpui_renderer_wgpu::WgpuContext) {
+        use crate::pipeline_file::{PipelineFile, digest};
+        use gpui_renderer_wgpu::wgpu;
+        let folder = activity::cache_path();
+        let stamp = activity::install_stamp();
+        let executor = self.foreground_executor.background_executor();
+        let (send, mut receive) = oneshot::channel();
+        let path = folder.clone();
+        executor.spawn(async move {
+            let _ = send.send(path.and_then(PipelineFile::read_file));
+        }).detach();
+        move |context| {
+            if !context.device.features().contains(wgpu::Features::PIPELINE_CACHE) { return; }
+            let Some(folder) = folder else { return };
+            let info = context.adapter.get_info();
+            let Some(adapter) = wgpu::util::pipeline_cache_key(&info) else { return };
+            let Some(file) = PipelineFile::new(folder, &stamp, &adapter, &info.driver, &info.driver_info) else { return };
+            let loaded = receive.try_recv().ok().flatten().flatten();
+            let stale = loaded.as_ref().is_some_and(|(key, _)| !file.accepts(*key));
+            let previous = loaded.filter(|(key, _)| file.accepts(*key)).map(|(_, bytes)| bytes);
+            let cache = unsafe {
+                context.device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                    label: Some("loom-vulkan"),
+                    data: previous.as_deref(),
+                    fallback: true,
+                })
+            };
+            context.install_pipeline_cache(cache.clone());
+            executor.clone().spawn(async move {
+                if stale { file.discard(); }
+                let mut last = previous.map(digest);
+                for seconds in [3, 12] {
+                    executor.timer(Duration::from_secs(seconds)).await;
+                    let Some(data) = cache.get_data() else { continue };
+                    let current = digest(&data);
+                    if last != Some(current) && file.save(&data).is_ok() { last = Some(current); }
+                }
+            }).detach();
         }
     }
 
@@ -119,7 +162,7 @@ impl AndroidPlatform {
                 }
                 MainEvent::Start => phases.push(AppLifecyclePhase::Foreground),
                 MainEvent::Stop => phases.push(AppLifecyclePhase::Background),
-                MainEvent::LowMemory => activity::ask_memory(),
+                MainEvent::LowMemory => activity::ask_memory(true),
                 MainEvent::Destroy => self.is_quitting.set(true),
                 _ => {}
             }
@@ -200,6 +243,15 @@ impl AndroidPlatform {
         Some(Duration::from_millis(wait.as_micros().div_ceil(1_000) as u64))
     }
 
+    fn purge_after_image_resizes(&self) {
+        let worker = self.foreground_executor.background_executor();
+        let delay = worker.timer(Duration::from_millis(500));
+        self.pending_purge.set(Some(worker.spawn(async move {
+            delay.await;
+            unsafe { ndk_sys::mallopt(ndk_sys::M_PURGE, 0) };
+        })));
+    }
+
     fn pass(&self, timeout: Option<Duration>) -> bool {
         for phase in self.poll(timeout) {
             self.callbacks.app_lifecycle.with(|callback| callback(phase));
@@ -207,11 +259,13 @@ impl AndroidPlatform {
         if self.is_quitting.get() {
             return false;
         }
-        if activity::take_memory_ask() {
+        if let Some(pressure) = activity::take_memory_ask() {
             self.callbacks.memory_warning.with(|callback| callback());
             if let Some(window) = self.window() {
-                window.give_back();
+                self.text_system().trim_caches(gpui::TextCacheTrimMode::Hidden);
+                window.give_back(pressure);
             }
+            self.purge_after_image_resizes();
         }
         if let Some(interval) = self.window().and_then(|window| window.refreshed()) {
             self.display.follow(interval);
@@ -297,8 +351,9 @@ impl Platform for AndroidPlatform {
             return unsupported("a second window");
         }
         let surface = self.surface.borrow().clone().ok_or_else(|| anyhow::anyhow!("the activity has no surface"))?;
-        let window = AndroidWindow::new(self.gpu.clone(), surface, self.display.clone())?;
+        let window = AndroidWindow::new(self.gpu.clone(), surface, self.display.clone(), self.cache_loader())?;
         self.window.replace(Some((handle, window.inner())));
+        window.inner().prepare_layers(&self.foreground_executor);
         Ok(Box::new(window))
     }
 

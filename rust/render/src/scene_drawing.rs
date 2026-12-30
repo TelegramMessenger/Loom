@@ -143,6 +143,7 @@ fn is_drawn(scene: &Scene, layout: Option<&PageLayout>, (element, key): (u32, u1
     const KEYFRAMES: u16 = 72;
     const MASK: u16 = 79;
     const PARTICLES: u16 = 82;
+    const BACKDROP: u16 = 87;
     match key {
         KEYFRAMES => layout.is_some_and(|layout| layout.only_drives_control(element)),
         MASK => scene.commands.iter().any(|item| item.element == element && matches!(
@@ -150,6 +151,8 @@ fn is_drawn(scene: &Scene, layout: Option<&PageLayout>, (element, key): (u32, u1
             Step::Group { effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. }, .. }
         )),
         PARTICLES => layout.is_some_and(|layout| layout.draws_particles(element)),
+        // A bending backdrop draws nothing without a window: what is behind stays.
+        BACKDROP => scene.bent_backdrops.contains(&element),
         _ => false,
     }
 }
@@ -282,13 +285,14 @@ impl SceneDrawing {
                     && let Some(page) = resources.layout()
                     && let Some((titles, _)) = page.segment_titles(item.element)
                     && crate::scene_lens::has_segment_size(titles)
-                    && let Some((bytes, slots)) = crate::scene_lens::segment_program_with_slots(
+                    && let Some((bytes, shown)) = crate::scene_lens::segment_program_with_titles(
                         titles,
                         frame,
                         viewport,
                         (scale, 1.),
                         style.dark,
                         active,
+                        |layout| scene.segment_lens(page.identity(item.element), layout),
                         |text, font, point, light, read| {
                             resources.segment_label(text, font, scale as f32, point, light, read)
                         },
@@ -303,7 +307,7 @@ impl SceneDrawing {
                         panel: Quad::default(),
                     });
                     drawing.commands.push(Command::Glass(index));
-                    scene.show_glass_segments(page.identity(item.element), slots);
+                    scene.show_glass_segments(page.identity(item.element), shown);
                     skip_glass_until = end + 1;
                     continue;
                 }
@@ -853,6 +857,10 @@ impl SceneDrawing {
                             }),
                             ..Default::default()
                         }),
+                        // Without a radius there is no ellipse to paint, as in Swift.
+                        GradientShape::Radial { radius, .. } if radius.iter().any(|&r| r <= 0.) => {
+                            drawing.quad(Quad::default())
+                        }
                         other => {
                             let (angle, center, radius) = match other {
                                 GradientShape::Radial { center, radius } => {

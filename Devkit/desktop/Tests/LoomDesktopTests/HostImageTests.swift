@@ -370,7 +370,7 @@ final class HostImageTests: LayerWindowTestCase {
         hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
         hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
         hold(LoomHostMotion.now, { [unowned self] in clock }) { LoomHostMotion.now = $0 }
-        hold(LoomHostMotion.onNeedsWindowFrame, { asked.insert(ObjectIdentifier($0)) }) { LoomHostMotion.onNeedsWindowFrame = $0 }
+        hold(LoomHostMotion.onNeedsWindowFrame, { window, _ in asked.insert(ObjectIdentifier(window)) }) { LoomHostMotion.onNeedsWindowFrame = $0 }
         let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: layer.frame, trust: .app)
         view.hostedLayers = { $0.kind == .media ? artwork : nil }
         window.root.addSubview(view)
@@ -1142,7 +1142,9 @@ final class HostImageTests: LayerWindowTestCase {
             marker = peers
             view.images = peers
             _ = stage.picture("peer:1", size, mode: "fit", of: view)
-            peers.deliver(try solid([20, 30, 220, 255]), to: "peer:1")
+            let host = TestRenderWindow(), red = try solid([20, 30, 220, 255])
+            host.perform { for _ in 0...100 { peers.deliver(red, to: "peer:1") } }
+            XCTAssertEqual(host.redraws, 1)
             picture = try XCTUnwrap(stage.picture("peer:1@large", size, mode: "fit", of: view))
             XCTAssertTrue(picture.isLent)
             view.images = nil

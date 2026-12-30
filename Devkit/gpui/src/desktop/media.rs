@@ -70,6 +70,7 @@ const BLURRED: f32 = 1.1;
 const GROWING: Range<f32> = 1.005..1.5;
 const RETRY_FILE: Duration = Duration::from_secs(2);
 
+#[derive(Clone)]
 struct Pixmap {
     width: u32,
     height: u32,
@@ -129,7 +130,7 @@ impl StillImages {
         hash
     }
 
-    fn intern(&mut self, mut pixels: Pixmap) -> Pixmap {
+    fn record_insertion(&mut self) {
         self.insertions = self.insertions.wrapping_add(1);
         if self.insertions % 256 == 0 {
             self.by_content.retain(|_, bucket| {
@@ -138,6 +139,18 @@ impl StillImages {
             });
             self.shared.retain(|_, weak| weak.strong_count() != 0);
         }
+    }
+
+    fn share(&mut self, pixels: &Pixmap) -> Pixmap {
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.shared.entry(pixels.image.id) {
+            slot.insert(Arc::downgrade(&pixels.image));
+            self.record_insertion();
+        }
+        pixels.clone()
+    }
+
+    fn intern(&mut self, mut pixels: Pixmap) -> Pixmap {
+        self.record_insertion();
         let key = (pixels.width, pixels.height, Self::fingerprint(pixels.bytes()));
         if let Some(bucket) = self.by_content.get_mut(&key) {
             bucket.retain(|weak| weak.strong_count() != 0);
@@ -379,6 +392,7 @@ struct Media {
     handle: u64,
     ticket: u64,
     host_ticket: u64,
+    inline: Option<Box<Inline>>,
     derived_ticket: u64,
     owners: u32,
     path: String,
@@ -465,6 +479,10 @@ impl Media {
     }
 
     fn can_shrink(&self) -> bool {
+        !self.shrunk && self.can_return_to_thumbnail()
+    }
+
+    fn can_return_to_thumbnail(&self) -> bool {
         let is_shown_smaller = (1..self.size.0.max(self.size.1)).contains(&self.rest);
         self.whole && self.idle > 0 && !self.softens && self.wanted.is_none() && is_shown_smaller
     }
@@ -499,7 +517,7 @@ impl Media {
             return;
         }
         let side = if self.enlarged { u32::MAX } else { side };
-        if side < u32::MAX || self.shrunk {
+        if side < u32::MAX {
             self.rest = side;
         }
         self.wanted = Some(0);
@@ -695,6 +713,38 @@ pub fn count() -> u32 {
     STORE.with_borrow(|s| s.items.len() as u32)
 }
 
+#[cfg(any(test, target_os = "android"))]
+pub(super) fn picture_bytes() -> std::collections::BTreeMap<&'static str, u64> {
+    STORE.with_borrow(|s| {
+        let mut seen = HashSet::new();
+        let mut totals = std::collections::BTreeMap::new();
+        let mut add = |key, image: &Arc<RenderImage>| {
+            if seen.insert(image.id) {
+                let bytes = (0..image.frame_count()).filter_map(|i| image.as_bytes(i)).map(|p| p.len() as u64).sum::<u64>();
+                *totals.entry(key).or_insert(0) += bytes;
+            }
+        };
+        for media in &s.items {
+            if let Some(pixels) = &media.pixels {
+                let key = match media.handle {
+                    hosted::HANDLE => "hosted",
+                    0 => "derived",
+                    _ if media.frames > 1 => "animated",
+                    _ => "still",
+                };
+                add(key, &pixels.image);
+            }
+        }
+        for media in &s.items {
+            if let Some(reduced) = &media.reduced { add("reduced", &reduced.image); }
+            for image in media.prepared.values().chain(&media.strips) { add("prepared", image); }
+            for image in media.soft.iter().flat_map(Soft::images) { add("blurred", image); }
+        }
+        for image in &s.retired { add("retired", image); }
+        totals
+    })
+}
+
 #[cfg(test)]
 pub fn cpu_bytes() -> usize {
     STORE.with_borrow(|s| {
@@ -739,6 +789,42 @@ pub fn reset() {
             loom_media_close(handle);
         }
     }
+}
+
+struct Inline {
+    key: u64,
+    pane: u32,
+    index: u32,
+    frame: loom_render::Frame,
+    size: (u32, u32),
+}
+
+impl Inline {
+    fn matches(&self, index: u32, frame: loom_render::Frame, size: (u32, u32)) -> bool {
+        self.pane == super::panes::current() && self.index == index && self.frame == frame && self.size == size
+    }
+}
+
+pub(super) fn mount_inline(id: u32, index: u32, frame: loom_render::Frame) -> u32 {
+    STORE.with_borrow_mut(|s| {
+        let Some(media) = s.items.get_mut(id.wrapping_sub(1) as usize) else { return 0 };
+        if media.handle == hosted::HANDLE && media.host_ticket != 0
+            && media.inline.as_ref().is_none_or(|slot| !slot.matches(index, frame, media.size))
+        {
+            media.inline = Some(Box::new(Inline { key: media.host_ticket, pane: super::panes::current(), index, frame, size: media.size }));
+        }
+        media.content
+    })
+}
+
+pub(super) fn update_inline(id: u32, index: u32, frame: loom_render::Frame) -> bool {
+    let Some((key, data)) = STORE.with_borrow(|s| {
+        let media = s.items.get(id.wrapping_sub(1) as usize)?;
+        let slot = media.inline.as_ref()?.as_ref();
+        if !slot.matches(index, frame, media.size) { return None; }
+        Some((slot.key, media.pixels.as_ref()?.image.clone()))
+    }) else { return false };
+    window::update_inline(key, data)
 }
 
 pub fn still(id: u32) -> Option<Arc<RenderImage>> {
@@ -920,6 +1006,11 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
 pub fn release_closed(cx: &mut App) {
     let retired = STORE.with_borrow_mut(|s| {
         s.shrink_closed(0);
+        for (index, media) in s.items.iter_mut().enumerate() {
+            if media.can_return_to_thumbnail() {
+                media.fit(s.generation, index as u32);
+            }
+        }
         let mut retired = std::mem::take(&mut s.retired);
         remove_live_retirements(s, &mut retired);
         retired
@@ -1097,7 +1188,62 @@ pub fn loom_snapshot_paint(id: u32, x: f32, y: f32, w: f32, h: f32, opacity: f32
         true
     }));
     if !painted {
-        loom_image_paint(id, 0., x, y, w, h, x, y, w, h, 0., 0., 0., 0., 0, opacity, 1.);
+        loom_image_paint(id, 0., x, y, w, h, x, y, w, h, 0., 0., 0., 0., 0, opacity, 1., None);
+    }
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LoomImagePose {
+    pub scale: f64,
+    pub duration: f64,
+    pub fade: f64,
+    pub elapsed: f64,
+    pub spring: bool,
+    pub dropping: bool,
+}
+
+pub(super) struct ParkedStill {
+    pose: LoomImagePose,
+    frame: loom_render::Frame,
+    radii: [f32; 4],
+    opacity: f32,
+    clips: Vec<loom_render::clip::RoundedRect>,
+    scale: f64,
+    data: Arc<RenderImage>,
+}
+
+impl ParkedStill {
+    pub(super) fn sample(&self, elapsed: f64) -> (Option<Draw>, f64, bool) {
+        let p = self.pose;
+        let (zoom, alpha, wait) = if p.dropping {
+            let time = p.elapsed + elapsed;
+            let look = loom_bridge::drop_look(p.scale, p.duration, p.fade, p.spring, time);
+            if time >= look.span { return (None, f64::INFINITY, false); }
+            (look.scale, look.opacity, 1. / 60.)
+        } else {
+            (1., 1., f64::INFINITY)
+        };
+        if !zoom.is_finite() || zoom <= 0. { return (None, wait, false); }
+        let width = self.frame.width * zoom;
+        let height = self.frame.height * zoom;
+        let frame = loom_render::Frame {
+            x: self.frame.x + (self.frame.width - width) * 0.5,
+            y: self.frame.y + (self.frame.height - height) * 0.5,
+            width,
+            height,
+        };
+        let shape = loom_render::list::BoxShape {
+            frame, radii: self.radii.map(|r| (f64::from(r) * zoom) as f32), smooth: false,
+        }.clipped(&self.clips, self.scale);
+        let bounds = |r: loom_render::Frame| rect(r.x as f32, r.y as f32, r.width as f32, r.height as f32);
+        let [a, b, c, d] = shape.radii;
+        let draw = (shape.frame.width > 0. && shape.frame.height > 0.).then(|| Draw {
+            bounds: bounds(shape.frame), image: bounds(frame), radii: corners(a, b, c, d),
+            opacity: unit_opacity((f64::from(self.opacity) * alpha) as f32), data: self.data.clone(),
+        });
+        (draw, wait, shape.smooth)
     }
 }
 
@@ -1120,13 +1266,28 @@ pub fn loom_image_paint(
     tint: u32,
     opacity: f32,
     grows: f32,
+    pose: Option<&LoomImagePose>,
 ) -> bool {
-    let data = image_data(id, time, iw, ih, tint, grows, stage::scale());
-    let Some(data) = data else { return false };
+    let scale = stage::scale();
+    let Some(data) = image_data(id, time, iw, ih, tint, grows, scale) else { return false };
+    if let Some(&pose) = pose {
+        stage::park(ParkedStill {
+            pose, frame: loom_render::Frame { x: ix.into(), y: iy.into(), width: iw.into(), height: ih.into() },
+            radii: [a, b, c, d], opacity, clips: window::image_clips(), scale: scale.into(), data,
+        });
+        return true;
+    }
     let whole = Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: unit_opacity(opacity), data };
     match strips::place(id, seen(tint), &whole) {
         Some(strips) => strips.into_iter().for_each(stage::image),
-        None => stage::image(whole),
+        None => {
+            let key = STORE.with_borrow(|s| s.items.get(id.wrapping_sub(1) as usize)?.inline.as_ref().map(|slot| slot.key));
+            if let Some(key) = key.filter(|_| seen(tint) == 0) {
+                stage::inline(key, whole);
+            } else {
+                stage::image(whole);
+            }
+        }
     }
     true
 }
@@ -1566,7 +1727,7 @@ pub mod tests {
         assert!(!loom_image_frame_starts(id + 1, starts.as_mut_slice().into()));
         let handle = read(id, |media| media.handle);
         for (time, expected_tick) in [(0.3, 18), (2.299999, 17), (2.3, 18), (3., 0)] {
-            loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1., 1.);
+            loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1., 1., None);
             wait_until(|| read(id, |media| media.wanted.is_none()));
             let expected = frame(handle, loom_media::loom_media_clock(handle, time, true), u32::MAX).unwrap();
             let actual = read(id, |media| {
@@ -1608,7 +1769,7 @@ pub mod tests {
     }
 
     fn paint_at(id: u32, time: f64) -> bool {
-        loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1., 1.)
+        loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1., 1., None)
     }
 
     fn handle_of(id: u32) -> u64 {
@@ -1874,7 +2035,7 @@ pub mod tests {
 
     pub fn paint_scaled(id: u32, width: f32, scale: f32) -> bool {
         stage::begin(rect(0., 0., 900., 700.), scale);
-        loom_image_paint(id, 0., 0., 0., width, width * 0.75, 0., 0., width, width * 0.75, 0., 0., 0., 0., 0, 1., 1.)
+        loom_image_paint(id, 0., 0., 0., width, width * 0.75, 0., 0., width, width * 0.75, 0., 0., 0., 0., 0, 1., 1., None)
     }
 
     pub fn leave() {
@@ -1887,7 +2048,7 @@ pub mod tests {
 
     fn paint_wide(id: u32, width: f32, grows: f32) -> bool {
         stage::begin(rect(0., 0., 900., 700.), 2.);
-        loom_image_paint(id, 0., 0., 0., width, width * 0.75, 0., 0., width, width * 0.75, 0., 0., 0., 0., 0, 1., grows)
+        loom_image_paint(id, 0., 0., 0., width, width * 0.75, 0., 0., width, width * 0.75, 0., 0., 0., 0., 0, 1., grows, None)
     }
 
     pub fn kept(id: u32) -> Option<(u32, u32)> {
@@ -2020,6 +2181,35 @@ pub mod tests {
     }
 
     #[test]
+    fn memory_pressure_returns_zoomed_photos_to_their_list_size_only_after_they_leave() {
+        let _guard = exclusive();
+        reset();
+        let cx = gpui::TestAppContext::single();
+        cx.update(|cx| super::super::window::follow_memory(cx));
+        let photos = ["zoomed", "visible"].map(|name| Photo::new(name, 1600, 1200));
+        let ids = photos.each_ref().map(Photo::open);
+        wait_until(|| ids.map(|id| paint_wide(id, 100., 1.)) == [true; 2]);
+        for _ in 0..3 {
+            for id in ids {
+                assert!(paint_wide(id, 800., 1.));
+            }
+            wait_until(|| ids.map(kept) == [Some((1600, 1200)); 2]);
+            for _ in 0..2 {
+                assert!(paint_wide(ids[1], 800., 1.));
+                STORE.with_borrow_mut(retire_idle);
+            }
+            assert_eq!(cpu_bytes(), 2 * 1600 * 1200 * 4);
+            gpui::Platform::callbacks(cx.platform()).memory_warning.with(|callback| callback());
+            wait_until(|| !ids.into_iter().any(is_reading));
+            assert_eq!(cpu_bytes(), (200 * 150 + 1600 * 1200) * 4);
+            assert_eq!(ids.map(kept), [Some((200, 150)), Some((1600, 1200))]);
+            assert!(paint_wide(ids[0], 100., 1.) && !is_reading(ids[0]));
+        }
+        reset();
+        stage::reset();
+    }
+
+    #[test]
     fn a_photo_that_was_only_shown_large_stays_whole_out_of_sight() {
         let _guard = exclusive();
         reset();
@@ -2076,7 +2266,7 @@ pub mod tests {
         let id = photo.open();
         let paint = |scale| {
             stage::begin(rect(0., 0., 900., 700.), scale);
-            loom_image_paint(id, 0., 0., 0., 200., 150., 0., 0., 200., 150., 0., 0., 0., 0., 0, 1., 1.)
+            loom_image_paint(id, 0., 0., 0., 200., 150., 0., 0., 200., 150., 0., 0., 0., 0., 0, 1., 1., None)
         };
         wait_until(|| paint(1.));
         assert_eq!(kept(id), Some((200, 150)));
@@ -2349,7 +2539,7 @@ pub mod tests {
             });
         });
         for tint in [0, 0x12345600] {
-            assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., tint, 1., 1.));
+            assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., tint, 1., 1., None));
         }
         STORE.with_borrow_mut(|s| {
             let media = &mut s.items[0];
@@ -2367,7 +2557,7 @@ pub mod tests {
                 media.prepared.insert(tint as u32, dummy_image(1, 1));
             }
         });
-        assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., 0x123456ff, 1., 1.));
+        assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., 0x123456ff, 1., 1., None));
         STORE.with_borrow(|s| {
             let cache = &s.items[0].prepared;
             assert_eq!(cache.len(), 2);
@@ -2382,7 +2572,7 @@ pub mod tests {
         reset();
         let handle = open_sample();
         STORE.with_borrow_mut(|s| s.items.push(Media { handle, pixels: Pixmap::from_rgba(1, 1, vec![255; 4]), ..Media::default() }));
-        let paint = |tint| assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., tint, 1., 1.));
+        let paint = |tint| assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., tint, 1., 1., None));
         let sweep = || {
             STORE.with_borrow_mut(|s| {
                 retire_idle(s);
@@ -2485,7 +2675,7 @@ pub mod tests {
             media.pixels = Pixmap::from_rgba(512, 512, vec![255; 512 * 512 * 4]);
         });
         for step in 0..64 {
-            assert!(loom_image_paint(id, 0., 0., 0., 512., 512., 0., 0., 512., 512., 0., 0., 0., 0., 0, 1. - step as f32 / 63., 1.));
+            assert!(loom_image_paint(id, 0., 0., 0., 512., 512., 0., 0., 512., 512., 0., 0., 0., 0., 0, 1. - step as f32 / 63., 1., None));
             assert_eq!(cpu_bytes(), 512 * 512 * 4);
             STORE.with_borrow_mut(retire_idle);
         }
@@ -2504,7 +2694,7 @@ pub mod tests {
         clear();
         let shot = shot("faded-picture", 40., || {
             let paint = |x: f32, opacity: f32, tint: u32| {
-                assert!(loom_image_paint(1, 0., x, 0., 10., 40., x, 0., 10., 40., 0., 0., 0., 0., tint, opacity, 1.));
+                assert!(loom_image_paint(1, 0., x, 0., 10., 40., x, 0., 10., 40., 0., 0., 0., 0., tint, opacity, 1., None));
             };
             STORE.with_borrow_mut(|s| {
                 if s.items.is_empty() {
@@ -2593,7 +2783,7 @@ pub mod tests {
         stage::reset();
         let id = still::loom_image_from((&[200u8, 100, 50, 255][..]).into(), 1);
         assert_unit_opacity_scene(|opacity| {
-            loom_image_paint(id, 0., 0., 0., 16., 16., 0., 0., 16., 16., 0., 0., 0., 0., 0, opacity, 1.)
+            loom_image_paint(id, 0., 0., 0., 16., 16., 0., 0., 16., 16., 0., 0., 0., 0., 0, opacity, 1., None)
         });
         reset();
         stage::reset();

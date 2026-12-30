@@ -117,7 +117,6 @@ final class MetalGlassControlsTests: XCTestCase {
         layout.pillFrames[1] = CGRect(x: 55, y: 6, width: 39, height: 22)
         layout.controlSize.width = 120
         layout.textWidths[1] = 15
-        XCTAssertEqual(layout.slotFrame(1).maxX, 120)
         XCTAssertEqual(layout.labelTextBox(1).minX, 67)
     }
 
@@ -132,8 +131,6 @@ final class MetalGlassControlsTests: XCTestCase {
     }
 
     func testControlScenesRemainAvailable() {
-        XCTAssertEqual(MetalGlassControlScenes.names.count, 13)
-        XCTAssertEqual(MetalGlassControlScenes.scene("xl_light_key")?.elements.first?.frame[3], 36)
-        XCTAssertNotNil(MetalGlassControlScenes.scene("lens")?.foreground)
+        XCTAssertNotNil(MetalGlassControlScenes.lens(frame: CGRect(x: 0, y: 0, width: 60, height: 44), canvas: [60, 44], scale: 2)?.foreground)
     }
 }

@@ -5721,7 +5721,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         LoomHostMotion.now = { [unowned self] in caretClock }
         LoomHostMotion.onNeedsWindowFrame = { [unowned self] in
             caretAsks += 1
-            redraw?($0)
+            redraw?($0, $1)
         }
         window.isKeyWindow = true
     }
@@ -7066,6 +7066,19 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(draws, 1)
         for row in 0 ..< 20 { XCTAssertNotNil(view.snapshotPicture(in: CGRect(x: 0, y: row * 10, width: 80, height: 10))) }
         XCTAssertEqual(draws, 1)
+    }
+
+    func testAnUnshownPageRedactsPrivateContentWithoutPresenting() throws {
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+        let source = ##"ZStack { Rect().fill("#00ff00").fillWidth().fillHeight() Rect().fill("#ff0000").fillWidth().fillHeight().preventsCapture() CodeField(count: 4).secretField("pin").background("#0000ff") }"##
+        let frame = CGRect(x: 0, y: 0, width: 120, height: 40)
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: frame, trust: .app)
+        XCTAssertNil(view.snapshotImage(scale: 1))
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        let shot = try XCTUnwrap(screen.picture(of: view.runtime.root, in: frame, scale: 1))
+        XCTAssertEqual(shot.pixels, Array(repeating: [UInt8(0), 255, 0, 255], count: 4800).flatMap { $0 })
+        XCTAssertNil(screen.hostedPage)
+        XCTAssertNil(view.snapshotImage(scale: 1))
     }
 
     func testSnapshotRespectsCaptureProtectionAndBitmapLimits() throws {

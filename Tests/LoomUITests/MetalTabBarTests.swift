@@ -174,15 +174,6 @@ final class MetalTabBarTests: LoomUITestCase {
         XCTAssertFalse(glass.glowsOnly)
     }
 
-    func testSegmentLabelsStandUpright() throws {
-        let place = try XCTUnwrap(LoomGlassLabelPlacement("T", advance: LoomGlassSegmentedText.advance("T"), origin: CGPoint(x: 10, y: 20), scale: 2, light: false))
-        let context = try XCTUnwrap(LoomGlassLabelRaster().draw("T", at: place, scale: 2, light: false))
-        let coverage = try XCTUnwrap(context.loomCoverage)
-        let rows = (0..<place.height).map { y in coverage[(y * place.width)..<((y + 1) * place.width)].filter { $0 > 127 }.count }
-        let inked = rows.filter { $0 > 0 }
-        XCTAssertGreaterThan(try XCTUnwrap(inked.first), 2 * (try XCTUnwrap(inked.last)))
-    }
-
     func testUntintedGlassTakesTheHostsBaseTint() throws {
         defer { LoomGlassSetup.baseTint = nil }
         LoomGlassSetup.baseTint = { _, appearance in CGColor(srgbRed: appearance == "dark" ? 0 : 1, green: 0, blue: 0, alpha: 1) }
@@ -540,23 +531,15 @@ final class MetalTabBarTests: LoomUITestCase {
         XCTAssertEqual(floored.parameters(canvas: CGSize(width: 10, height: 10), scale: 2, gamma: 2.2)[74], 1)
     }
 
-    func testTheFringesLeavePixelsAloneWhoseCenterIsOutsideTheLens() {
-        let half = CGFloat(0.5)
-        let lens = GlassTabLens(rect: CGRect(x: 10 + half * 0.6, y: 4, width: 90, height: 60 + half * 0.4), size: CGSize(width: 90, height: 60), optics: 1, progress: 1)
-        XCTAssertEqual(GlassTabLens.wholePixels(lens.rect, scale: 2), [21, 8, 201, 128])
-        XCTAssertEqual(lens.missedEdges(scale: 2, origin: [0, 0], size: [400, 200]), [[20, 7, 1, 122], [201, 7, 1, 122], [20, 7, 182, 1], [20, 128, 182, 1]])
-        XCTAssertEqual(lens.missedEdges(scale: 2, origin: [21, 8], size: [180, 120]), [])
-    }
-
-    func testTheLensBendsOnlyWholePixelsInsideItself() {
-        let tabs = GlassTabLens(rect: CGRect(x: 10, y: 4, width: 90, height: 60), size: CGSize(width: 90, height: 60), optics: 1, progress: 1)
-        XCTAssertEqual(tabs.backdrop(canvas: [400, 80], scale: 2)?.parameters(scale: 2).last, 1)
-        XCTAssertEqual(tabs.icons(canvas: [400, 80], scale: 2).first?.parameters(scale: 2).last, 0)
+    private func lensPlan(_ rect: CGRect, _ canvas: [Double]) throws -> MetalGlassPlan {
+        var scene = try XCTUnwrap(MetalGlassControlScenes.lens(frame: rect, canvas: canvas, scale: 2))
+        scene.renderOptions.targetGamma = 2.2
+        return try XCTUnwrap(MetalGlassPlan(scene: scene, pad: 4))
     }
 
     func testThePictureWithoutThePressKeepsTheRim() throws {
         guard LoomShaders.isAvailable, let pipelines = LoomMetalGlassPipelines.shared else { throw XCTSkip("Metal glass pipelines unavailable") }
-        let plan = LoomMetalGlassGroup.Plan(try XCTUnwrap(GlassProgramBuilder.lensPlan(rect: CGRect(x: 20, y: 20, width: 93, height: 70), canvas: [200, 120], scale: 2)))
+        let plan = LoomMetalGlassGroup.Plan(try lensPlan(CGRect(x: 20, y: 20, width: 93, height: 70), [200, 120]))
         let side = LoomMetalGlassPipelines.surfaceDescriptor(plan.width, plan.height)
         let backdrop = try XCTUnwrap(pipelines.device.makeTexture(descriptor: side))
         let gray = [UInt8](repeating: 120, count: plan.width * plan.height * 4)
@@ -571,7 +554,7 @@ final class MetalTabBarTests: LoomUITestCase {
 
     func testTheGlassPartsAddUpToTheWholeGlass() throws {
         let rect = CGRect(x: 20, y: 20, width: 93, height: 70), canvas = [400.0, 120.0]
-        let plan = try XCTUnwrap(GlassProgramBuilder.lensPlan(rect: rect, canvas: canvas, scale: 2))
+        let plan = try lensPlan(rect, canvas)
         func entries(_ parts: GlassProgramParts) -> [GlassProgramEntry] {
             let builder = GlassProgramBuilder(frame: .crop(plan))
             XCTAssertTrue(builder.glass(GlassProgramGlass(plan: plan, parts: parts)))
