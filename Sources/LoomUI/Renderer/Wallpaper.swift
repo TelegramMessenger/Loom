@@ -100,8 +100,8 @@ extension Painter {
     }
 
     func releaseOldPattern() {
-        if let cached = themePattern, type.patternOwner?.runtime.request([.string("needsWallpaper")], observing: true)?.firstFlag == true,
-           case let .pattern(image, _, _, _, _)? = palette.wallpaper().mode, image === cached.image { return }
+        guard let cached = themePattern, let needs = type.patternOwner?.runtime.handle?.observe([.string("needsWallpaper")]) else { return }
+        if needs.firstFlag, case let .pattern(image, _, _, _, _)? = palette.wallpaper().mode, image === cached.image { return }
         themePattern = nil
     }
 
