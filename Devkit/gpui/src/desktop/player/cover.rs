@@ -24,7 +24,10 @@ impl Cover {
         DirBuilder::new().mode(0o700).create(&folder).ok()?;
         let file = folder.join("cover.png");
         let cover = Self { uri: uri(&file), folder };
-        fs::write(file, picture).ok()?;
+        if fs::write(file, picture).is_err() {
+            let _ = fs::remove_dir(&cover.folder);
+            return None;
+        }
         Some(cover)
     }
 
