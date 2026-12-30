@@ -15,3 +15,4 @@ mod tabs;
 mod time;
 mod typing;
 mod vertical;
+mod views_that_lean;
