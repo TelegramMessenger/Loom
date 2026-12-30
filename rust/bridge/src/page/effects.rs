@@ -123,13 +123,17 @@ mod tests {
             on finished() {{ done = done + 1 }}
             on missed() {{ missed = missed + 1 }}
         "##));
+        bind_effects(id);
+        id
+    }
+
+    fn bind_effects(id: u64) {
         let int = |n: usize| [&[3][..], &n.to_le_bytes()].concat();
         let text = |s: &str| [&[5][..], &(s.len() as u32).to_le_bytes(), s.as_bytes()].concat();
         let list = |items: &[Vec<u8>]| [&[6][..], &(items.len() as u32).to_le_bytes(), &items.concat()].concat();
         let bound = [("effects.play", 2), ("effects.fly", 3)].map(|(name, least)| list(&[text(name), int(1), int(0), int(least), int(least + 1)]));
         let packet = [b"LPS1LPI1".to_vec(), list(&[text("bindings"), list(&bound)])].concat();
         assert_eq!(super::super::step(id, Some(&packet), Output::Advance).state, crate::DONE);
-        id
     }
 
     struct Seen {
@@ -331,7 +335,7 @@ mod tests {
             state landed = 0
             state missed = 0
             state off = false
-            on land() { landed += 1 }
+            on land() { landed = landed + 1 }
             on hide() { off = true }
             on play() { effects.play("effect:1", "status", ["then": "land"]) }
             on missing() { effects.play("effect:1", "gone", ["then": "land"]) }
@@ -339,6 +343,7 @@ mod tests {
             ZStack(alignment: .topLeading) {
                 Rect().frame(width: 40, height: 40).offset(x: 200, y: 40).hidden(off).id("status")
             }.frame(width: 300, height: 300)"#);
+        bind_effects(id);
         {
             let handle = find::<PageHandle>(id).unwrap();
             let mut guard = handle.lock().unwrap();
