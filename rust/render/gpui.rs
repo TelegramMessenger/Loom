@@ -923,6 +923,7 @@ impl<'a> Batch<'a> {
                     any_zoom
                 });
                 if any_zoom {
+                    crate::desktop::frame_log::source(113);
                     crate::desktop::window::loom_host_redraw();
                 }
                 return Ok(());
@@ -1041,6 +1042,7 @@ impl<'a> Batch<'a> {
                 (f64::from(p.opacity) * opacity) as f32
             },
             p.grows,
+            None,
         );
         super::loom_smooth_corners(false);
         scene_batch::note(&p, drawn || unseen);

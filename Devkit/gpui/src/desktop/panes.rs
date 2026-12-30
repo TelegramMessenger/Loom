@@ -132,6 +132,10 @@ pub fn is_opening() -> bool {
     !(OPENING.with_borrow(Vec::is_empty) && ASKED.with_borrow(Vec::is_empty))
 }
 
+pub(super) fn shares_redraw() -> bool {
+    OPEN.with_borrow(|open| open.iter().any(|pane| pane.id != CURRENT.get())) || is_opening()
+}
+
 pub fn has_others(id: u32) -> bool {
     is_opening() || OPEN.with_borrow(|open| open.iter().any(|pane| pane.id != id && !place::floats(pane.id)))
 }
@@ -418,9 +422,7 @@ pub fn loom_host_redraw_window(id: u32, track: stage::navigation::LoomPageTrack,
     if track.clock != 0 {
         return CURRENT.get() == id && stage::navigation::offer(track);
     }
-    if CURRENT.get() == id {
-        super::frame_log::source(reason);
-    }
+    if CURRENT.get() == id && window::requested(reason, true) { return true; }
     redraw_window(id);
     true
 }
@@ -755,7 +757,7 @@ mod tests {
     }
 
     fn image(id: u32, tint: u32, side: f32) {
-        media::loom_image_paint(id, 0., 0., 0., side, side, 0., 0., side, side, 0., 0., 0., 0., tint, 1., 1.);
+        media::loom_image_paint(id, 0., 0., 0., side, side, 0., 0., side, side, 0., 0., 0., 0., tint, 1., 1., None);
     }
 
     fn pattern(id: u32) {

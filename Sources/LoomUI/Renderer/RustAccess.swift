@@ -19,7 +19,7 @@ extension Screen {
         if LoomSwiftTrial.rustOnly, Self.rustTypist == nil { publish() } else { publishRustField() }
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }
         renderPageMedia { screen in
-            if screen.hostedPage?.sendMediaEvents() == true { redraw() }
+            if screen.hostedPage?.sendMediaEvents() == true { redraw(196) }
         }
         if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next, reason: 105) }
     }
@@ -90,7 +90,7 @@ extension Screen {
                 takeRustKeys(except: self)
                 Self.rustTypingScreen = self
             }
-            publishRustField(); redraw()
+            publishRustField(); redraw(197)
         }
         return node
     }

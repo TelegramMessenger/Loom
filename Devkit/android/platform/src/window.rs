@@ -67,6 +67,8 @@ pub struct WindowInner {
     pointer: Cell<Point<Pixels>>,
     modifiers: Cell<Modifiers>,
     background: Cell<WindowBackgroundAppearance>,
+    preparing: Cell<bool>,
+    last_draw: Cell<Option<Instant>>,
     needs_frame: Cell<bool>,
     needs_redraw: Cell<bool>,
     pacing: RefCell<Pacing>,
@@ -108,7 +110,40 @@ impl WindowInner {
         state.surface = None;
     }
 
+    pub fn prepare_layers(self: &Rc<Self>, executor: &gpui::ForegroundExecutor) {
+        use gpui_renderer_wgpu::TransitionResource::*;
+        crate::fonts::collect_emoji(self.state.borrow().scale);
+        let weak = Rc::downgrade(self);
+        let worker = executor.background_executor();
+        executor.spawn_when_idle(None, async move {
+            let mut steps = [Layer, Images, Instances, Uploads, Uniforms].into_iter();
+            let mut interval = 16;
+            for _ in 0..90 {
+                worker.timer(Duration::from_millis(interval)).await;
+                interval = 16;
+                let Some(window) = weak.upgrade() else { break };
+                if !window.preparing.get() || window.is_closed() { break; }
+                if !window.is_active() || window.wants_frame() { continue; }
+                if window.last_draw.get().is_none_or(|at| at.elapsed() < Duration::from_millis(48)) { continue; }
+                let mut state = window.state.borrow_mut();
+                if state.surface.is_none() { continue; }
+                interval = 8;
+                if let Some(next) = steps.next() {
+                    if matches!(next, Images) && state.renderer.sprite_atlas().memory_stats().image_bytes != 0 { continue; }
+                    state.renderer.prepare_transition(next);
+                } else if !crate::fonts::prepare_emoji() {
+                    break;
+                }
+            }
+            crate::fonts::stop_collecting();
+            if let Some(window) = weak.upgrade() {
+                window.preparing.set(false);
+            }
+        }).detach();
+    }
+
     pub fn give_back(&self, pressure: bool) {
+        self.preparing.set(false);
         let mut state = self.state.borrow_mut();
         if state.is_given_back {
             return;
@@ -173,6 +208,7 @@ impl WindowInner {
     }
 
     pub fn dispatch(&self, input: PlatformInput) -> bool {
+        if matches!(&input, PlatformInput::Touch(_) | PlatformInput::Scroll(_)) { self.preparing.set(false); }
         match &input {
             PlatformInput::Touch(touch) => {
                 if touch.phase == gpui::TouchPhase::Started {
@@ -302,6 +338,7 @@ impl WindowInner {
             self.require_redraw(93);
         }
         if is_presented {
+            if self.preparing.get() { self.last_draw.set(Some(Instant::now())); }
             return DrawOutcome::Presented;
         }
         crate::requested(95);
@@ -324,8 +361,8 @@ pub struct AndroidWindow {
 }
 
 impl AndroidWindow {
-    pub fn new(gpu: GpuContext, surface: Surface, display: Rc<AndroidDisplay>) -> anyhow::Result<Self> {
-        let renderer = WgpuRenderer::new(gpu.clone(), &surface, surface.config(), None)?;
+    pub fn new(gpu: GpuContext, surface: Surface, display: Rc<AndroidDisplay>, prepare: impl FnOnce(&gpui_renderer_wgpu::WgpuContext)) -> anyhow::Result<Self> {
+        let renderer = WgpuRenderer::new_with_options(gpu.clone(), &surface, surface.config(), None, false, prepare)?;
         if let Some(specs) = renderer.gpu_specs() {
             log::info!("{specs:?}");
         }
@@ -339,6 +376,8 @@ impl AndroidWindow {
             pointer: Cell::default(),
             modifiers: Cell::default(),
             background: Cell::new(WindowBackgroundAppearance::Opaque),
+            preparing: Cell::new(true),
+            last_draw: Cell::new(None),
             needs_frame: Cell::new(true),
             needs_redraw: Cell::new(true),
             pacing: RefCell::default(),

@@ -19,11 +19,11 @@ public final class LoomGradientLayer: SimpleLayer {
         var scale: CGFloat
     }
 
-    public var type = Kind.axial { didSet { if type != oldValue { changed() } } }
-    public var colors: [LoomColor]? { didSet { changed() } }
-    public var locations: [NSNumber]? { didSet { changed() } }
-    public var startPoint = CGPoint(x: 0.5, y: 0) { didSet { if startPoint != oldValue { changed() } } }
-    public var endPoint = CGPoint(x: 0.5, y: 1) { didSet { if endPoint != oldValue { changed() } } }
+    public var type = Kind.axial { didSet { if type != oldValue { changed(305) } } }
+    public var colors: [LoomColor]? { didSet { if colors != oldValue { changed(306) } } }
+    public var locations: [NSNumber]? { didSet { if locations != oldValue { changed(307) } } }
+    public var startPoint = CGPoint(x: 0.5, y: 0) { didSet { if startPoint != oldValue { changed(308) } } }
+    public var endPoint = CGPoint(x: 0.5, y: 1) { didSet { if endPoint != oldValue { changed(309) } } }
     private var drawn: (look: Look, image: LoomPixelImage?)?
 
     override var drawsItself: Bool { true }
@@ -77,16 +77,16 @@ public final class LoomShapeLayer: SimpleLayer {
         var scale: CGFloat
     }
 
-    public var path: LoomShapePath? { didSet { if path != oldValue { changed() } } }
-    public var fillColor: LoomColor? = .black { didSet { changed() } }
-    public var strokeColor: LoomColor? { didSet { changed() } }
-    public var lineWidth: CGFloat = 1 { didSet { if lineWidth != oldValue { changed() } } }
-    public var lineCap = LoomStrokeCap.butt { didSet { if lineCap != oldValue { changed() } } }
-    public var lineJoin = LoomStrokeJoin.miter { didSet { if lineJoin != oldValue { changed() } } }
-    public var miterLimit: CGFloat = 10 { didSet { if miterLimit != oldValue { changed() } } }
-    public var fillRule = LoomPathFillRule.winding { didSet { if fillRule != oldValue { changed() } } }
-    public var strokeStart: CGFloat = 0 { didSet { if strokeStart != oldValue { changed() } } }
-    public var strokeEnd: CGFloat = 1 { didSet { if strokeEnd != oldValue { changed() } } }
+    public var path: LoomShapePath? { didSet { if path != oldValue { changed(310) } } }
+    public var fillColor: LoomColor? = .black { didSet { if fillColor != oldValue { changed(311) } } }
+    public var strokeColor: LoomColor? { didSet { if strokeColor != oldValue { changed(312) } } }
+    public var lineWidth: CGFloat = 1 { didSet { if lineWidth != oldValue { changed(313) } } }
+    public var lineCap = LoomStrokeCap.butt { didSet { if lineCap != oldValue { changed(314) } } }
+    public var lineJoin = LoomStrokeJoin.miter { didSet { if lineJoin != oldValue { changed(315) } } }
+    public var miterLimit: CGFloat = 10 { didSet { if miterLimit != oldValue { changed(316) } } }
+    public var fillRule = LoomPathFillRule.winding { didSet { if fillRule != oldValue { changed(317) } } }
+    public var strokeStart: CGFloat = 0 { didSet { if strokeStart != oldValue { changed(318) } } }
+    public var strokeEnd: CGFloat = 1 { didSet { if strokeEnd != oldValue { changed(319) } } }
     private var drawn: (look: Look, content: (image: LoomPixelImage, frame: CGRect)?)?
 
     override var drawsItself: Bool { true }
@@ -176,7 +176,7 @@ extension LoomShapePath {
         self = builder.path
     }
 
-    func mapped(_ transform: (CGPoint) -> CGPoint) -> LoomShapePath {
+    package func mapped(_ transform: (CGPoint) -> CGPoint) -> LoomShapePath {
         var next = LoomShapePath()
         next.elements = elements.map { element in
             switch element {
@@ -187,6 +187,17 @@ extension LoomShapePath {
             }
         }
         return next
+    }
+
+    package var data: String {
+        elements.map {
+            switch $0 {
+            case let .move(point): "M\(point.x) \(point.y)"
+            case let .line(point): "L\(point.x) \(point.y)"
+            case let .curve(first, second, end): "C\(first.x) \(first.y) \(second.x) \(second.y) \(end.x) \(end.y)"
+            case .close: "Z"
+            }
+        }.joined()
     }
 
     func scaled(by scale: CGFloat) -> LoomShapePath { mapped { CGPoint(x: $0.x * scale, y: $0.y * scale) } }

@@ -1181,6 +1181,10 @@ impl<'doc> Page<'doc> {
         self.host_changed |= std::mem::replace(&mut self.layout.tabs.turns_motion, differs) != differs;
     }
 
+    pub fn set_lifts_over_media(&mut self, lifts: bool) {
+        self.host_changed |= std::mem::replace(&mut self.layout.lifts_over_media, lifts) != lifts;
+    }
+
     pub fn set_loop_pause(&mut self, pause: LoopPause) {
         if self.loop_pause != pause {
             self.loop_pause = pause;
@@ -3129,6 +3133,14 @@ impl<'doc> Page<'doc> {
         Ok(self.filter_invisible_access(nodes))
     }
 
+    pub fn set_lifted(&mut self, lifted: crate::hashing::Set<u32>) -> Result<()> {
+        self.sync_controls()?;
+        if let Some(state) = &mut self.interaction {
+            state.view.lifted = lifted;
+        }
+        Ok(())
+    }
+
     pub fn foreground_hit(&mut self, point: Point) -> Result<bool> {
         self.sync_controls()?;
         Ok(self
@@ -4602,6 +4614,10 @@ impl<'doc> Page<'doc> {
                 choice.scroll(|instance| {
                     let id = self.session.instances().get(instance as usize)?.identity;
                     self.display.drawing()?.strip_scroll(id)
+                });
+                choice.show_glass(|instance| {
+                    let id = self.session.instances().get(instance as usize)?.identity;
+                    self.display.drawing()?.glass_titles(id)
                 });
             }
             if inputs.iter().any(|input| matches!(input.event, crate::controls::batch::Input::Key(_))) {

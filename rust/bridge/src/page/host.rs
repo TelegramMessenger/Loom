@@ -603,6 +603,14 @@ pub(super) fn append_press(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8
     append_rows(page, instance, None, None, false, Rows::Press, bytes)
 }
 
+pub(super) fn append_text_hit(page: &Session<'_>, instance: u32, right_to_left: bool, bytes: &mut Vec<u8>) -> Option<()> {
+    if right_to_left {
+        append_rows(page, instance, None, None, true, Rows::Element, bytes)
+    } else {
+        append_text_measure(page, instance, bytes)
+    }
+}
+
 pub(crate) fn append_text_measure(
     page: &Session<'_>,
     instance: u32,
@@ -993,6 +1001,10 @@ pub(crate) mod tests {
             return;
         }
         ASKED.fetch_add(1, Ordering::Relaxed);
+        if kind == GLASS_WAVES && host == 17 {
+            assert!(answer(request, Some(&[1])));
+            return;
+        }
         let mut w = Writer(b"LPI1".to_vec());
         if kind == LINE_CARETS && host == 14 {
             w.byte(6).unwrap();

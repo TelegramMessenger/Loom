@@ -281,6 +281,7 @@ struct WindowPage {
 
 #[derive(Default)]
 struct Frame {
+    pictures: std::cell::OnceCell<std::collections::HashMap<gpui::ImageId, Option<usize>>>,
     strip: Option<scroll::Strip>,
     #[cfg(feature = "desktop")]
     pages: Vec<WindowPage>,
@@ -309,6 +310,7 @@ impl Frame {
         #[cfg(feature = "desktop")]
         self.pages.clear();
         self.strip = None;
+        self.pictures.take();
         self.snapshot = 0;
         self.items.clear();
         self.stops.clear();
@@ -1229,7 +1231,7 @@ impl Scene {
                             let panel = self.scroll.as_ref().filter(|s| !s.sample.finished && GlassPanel::needed(timing))
                                 .and_then(|s| s.panels.iter().find(|panel| panel.item == at));
                             let moving = panel.and_then(|p| p.paint(&glass.effect, self.time, window, cx));
-                            window.paint_backdrop_effect(moving.unwrap_or_else(|| glass.effect.clone()));
+                            if let Some(effect) = moving { window.paint_backdrop_effect(effect); } else { glass.paint(window, cx); }
                         }
                         _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(Point::default(), &Fill::Solid(color), stops, window),
                         CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, letters),
@@ -1257,8 +1259,8 @@ impl Shape {
             Shape::Row(row, offset) => row.paint(*offset + by, window, cx, last_text, letters),
             Shape::Masked(shape, bands) => {
                 let clip = window.content_mask().bounds;
-                for band in bands.iter().filter(|b| b.intersects(&clip)) {
-                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, cx, last_text, letters));
+                for bounds in bands.iter().map(|band| *band + by).filter(|b| b.intersects(&clip)) {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| shape.paint_at(by, stops, window, cx, last_text, letters));
                 }
             }
             Shape::Quad(bounds, radii, fill, edges, border) => {
@@ -1307,7 +1309,7 @@ impl Shape {
                 }
             }
             Shape::Image(draw) => draw.paint_at(by, window),
-            Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
+            Shape::Glass(glass) => glass.paint(window, cx),
             Shape::Pattern(pattern) if pattern.is_covered => {}
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
@@ -1402,6 +1404,10 @@ pub fn pixel_scale() -> Option<f32> {
 
 pub(super) fn inline(key: u64, draw: media::Draw) {
     stage(|s| s.put_inline(key, draw));
+}
+
+pub(super) fn park(still: media::ParkedStill) {
+    stage(|s| s.park(still));
 }
 
 pub fn image(draw: media::Draw) {
@@ -2029,6 +2035,7 @@ pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, op
         zooms
     });
     if zooms {
+        crate::desktop::frame_log::source(113);
         loom_host_redraw();
     }
 }
@@ -2115,6 +2122,46 @@ mod tests {
         assert!(!end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
         begin(viewport, 1.);
         assert_eq!(end().len(), 0);
+    }
+
+    #[test]
+    fn a_parked_still_shrinks_about_its_center_and_fades_once_before_clipping() {
+        use crate::desktop::{media::{loom_image_from, loom_image_paint, LoomImagePose}, window};
+        let _guard = media::tests::exclusive();
+        reset();
+        let id = loom_image_from((&[200u8, 100, 50, 255][..]).into(), 1);
+        let pose = LoomImagePose { scale: 0., duration: 0.2, fade: 0.2, elapsed: 0.1, spring: false, dropping: true };
+        let draw = |clip: bool| {
+            begin(rect(0., 0., 100., 90.), 2.);
+            window::loom_host_page_begin();
+            if clip {
+                assert!(window::loom_host_page_clip(80., 60., 200., 180., 8., 0., 0., 0., true));
+            }
+            assert!(loom_image_paint(id, 0., 10., 20., 80., 40., 10., 20., 80., 40.,
+                8., 8., 8., 8., 0, 0.5, 1., Some(&pose)));
+            let scene = end();
+            assert_eq!(scene.len(), 1);
+            scene
+        };
+        let still = draw(false);
+        let clipped = draw(true);
+        let reference = |x, w, left, smooth| {
+            begin(rect(0., 0., 100., 90.), 2.);
+            loom_smooth_corners(smooth);
+            assert!(loom_image_paint(id, 0., x, 30., w, 20., 30., 30., 40., 20.,
+                4., 4., 4., left, 0, 0.25, 2., None));
+            end()
+        };
+        assert!(still.items() == reference(30., 40., 4., false).items());
+        assert!(clipped.items() == reference(40., 30., 0., true).items());
+        assert!(still.has_parts());
+        let next = still.step(window::staged_at() + 0.05).unwrap();
+        assert!(!next.looks_like(&still));
+        let done = next.step(window::staged_at() + 0.12).unwrap();
+        assert!(done.next_look().is_none());
+        window::loom_host_page_begin();
+        media::loom_image_close(id);
+        reset();
     }
 
     #[test]
