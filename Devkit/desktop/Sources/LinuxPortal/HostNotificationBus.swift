@@ -27,14 +27,14 @@ public final class HostNotificationBus: DesktopNotificationBus {
 
     private let askCapabilities: (UInt32) -> Bool
     private let askInhibited: (UInt32) -> Bool
-    private let applicationID: () -> String
+    private let applicationID: (String) -> String
     private let sendNotification: (UInt32, UInt32, DesktopNotificationCall, String?, String) -> Bool
     private let closeNotification: (UInt32) -> Void
 
     init(
         askCapabilities: @escaping (UInt32) -> Bool = { loom_notifications_capabilities($0) },
         askInhibited: @escaping (UInt32) -> Bool = { loom_notifications_inhibited($0) },
-        applicationID: @escaping () -> String = { HostLauncher.applicationID() },
+        applicationID: @escaping (String) -> String = HostLauncher.applicationID,
         sendNotification: @escaping (UInt32, UInt32, DesktopNotificationCall, String?, String) -> Bool = HostNotificationBus.send,
         closeNotification: @escaping (UInt32) -> Void = { loom_notifications_close($0) }
     ) {
@@ -137,9 +137,10 @@ public final class HostNotificationBus: DesktopNotificationBus {
         if case let .string(path) = call.hints["sound-file"] {
             soundFile = tones.playableFile(path)
         }
+        let desktopFile = HostLauncher.desktopFile()
         let outcome: CallOutcome = Self.sending.withLock {
             guard let id = begin(replies, reply) else { return .rejected }
-            let entry = applicationID()
+            let entry = applicationID(desktopFile)
             guard isCurrent else { return .failed(id) }
             return sendNotification(id, replaces, call, soundFile, entry) ? .sent : .failed(id)
         }

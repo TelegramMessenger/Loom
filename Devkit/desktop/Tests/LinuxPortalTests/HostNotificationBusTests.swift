@@ -278,11 +278,11 @@ final class HostNotificationBusTests: XCTestCase {
 
         guard let first = HostNotificationBus.connect(open: { true }, make: {
             HostNotificationBus(
-                applicationID: {
+                applicationID: { desktopFile in
                     stateLock.withLock { entryLookups += 1 }
                     paused.signal()
                     release.wait()
-                    return "telegram"
+                    return HostLauncher.applicationID(desktopFile)
                 },
                 sendNotification: { _, _, _, _, _ in
                     stateLock.withLock { firstSendCount += 1 }

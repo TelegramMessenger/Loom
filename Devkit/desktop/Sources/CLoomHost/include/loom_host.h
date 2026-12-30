@@ -1125,9 +1125,9 @@ typedef struct { const LoomNotificationHint *_Nonnull data; size_t length; } Loo
 bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body,
                              const char *_Nonnull entry, const char *_Nonnull text, LoomNotificationActionLengths lengths, LoomNotificationHints hints);
 static inline bool loom_notifications_post(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body,
-                                           const char *_Nonnull entry, const char *_Nonnull text, const size_t *_Nonnull lengths, size_t actionCount,
+                                           const char *_Nonnull entry, const char *_Nonnull text, const size_t *_Nonnull lengths, size_t actionStringCount,
                                            const LoomNotificationHint *_Nonnull hints, size_t hintCount) {
-    return loom_notifications_send(id, replaces, summary, body, entry, text, (LoomNotificationActionLengths){lengths, actionCount}, (LoomNotificationHints){hints, hintCount});
+    return loom_notifications_send(id, replaces, summary, body, entry, text, (LoomNotificationActionLengths){lengths, actionStringCount}, (LoomNotificationHints){hints, hintCount});
 }
 void loom_notifications_close(uint32_t id);
 bool loom_fprint_connect(uint64_t generation, void (*_Nonnull event)(uint64_t generation, uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
