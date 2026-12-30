@@ -1102,6 +1102,90 @@ ZStack {
     }
 
     #[cfg(feature = "capture")]
+    fn sampled_material(child: Option<bool>, hidden: bool) -> [[u8; 4]; 2] {
+        use super::super::{DesktopPages, Placing, Surface};
+        use crate::desktop::{stage, window::tests::page_config};
+        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
+
+        let _guard = exclusive();
+        let art = if child.is_some() {
+            r#"Media("child")"#
+        } else {
+            r##"HStack(spacing: 0) {
+                Rect().fill("#FF0000").frame(width: 10, height: 20)
+                Rect().fill("#0000FF").frame(width: 10, height: 20)
+            }"##
+        };
+        let hide = if hidden { ".hidden(true)" } else { "" };
+        let source = format!(r##"
+shader glaze """
+LOOM_MATERIAL(glaze) {{ return half4(inputs.sample0(float2(0.75, 0.5)).rgb, 1); }}
+"""
+HStack(spacing: 0) {{
+    ZStack {{
+        {art}.frame(width: 20, height: 20).id("art"){hide}
+    }}.frame(width: 20, height: 20).opacity(0)
+    Scene3D(camera: ["position": [0, 0, 3], "target": [0, 0, 0]]) {{
+        Mesh(.box).size([9, 9, 1]).material(.shader("glaze", textures: [["element": "art", "wrap": "zero"]]))
+    }}.frame(width: 20, height: 20)
+}}.frame(width: 40, height: 20).background("#000000")
+"##);
+        let options = Options {
+            trust: CompileTrust::App, prelude: None, libraries: &Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let mut config = page_config(1., 0, &[]);
+        config[15..23].copy_from_slice(&40f64.to_le_bytes());
+        config[24..32].copy_from_slice(&20f64.to_le_bytes());
+        let open = |source: &str| {
+            let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+            let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+            assert_eq!(page.state, 0);
+            page.id
+        };
+        let page = open(&source);
+        let mut pages = DesktopPages::default();
+        pages.confirm_shield(true);
+        let surface = Surface { width: 40., height: 20., scale: 1., effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        pages.frame();
+        pages.begin_at(10.);
+        let hosted = child.map(|guarded| {
+            let protect = if guarded { ".preventsCapture()" } else { "" };
+            let id = open(&format!(r##"Rect().fill("#00FF00").frame(width: 20, height: 20){protect}"##));
+            assert!(pages.child(&format!("\u{1f}{page}:child"), id, 0, false));
+            id
+        });
+        stage::begin(stage::rect(0., 0., surface.width, surface.height), surface.scale);
+        panel::loom_panel_begin(surface.width, surface.height);
+        let placed = pages.place(page, surface, placing);
+        let picture = panel::finish_texture(surface.scale);
+        stage::end();
+        if let Some(id) = hosted {
+            assert!(loom_bridge::loom_bridge_free(id));
+        }
+        assert!(loom_bridge::loom_bridge_free(page));
+        assert_eq!(placed, Ok(true));
+        let (width, height, rgba) = picture.unwrap();
+        assert_eq!((width, height), (40, 20));
+        [25, 35].map(|x| rgba.as_chunks::<4>().0[10 * width + x])
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn element_input_reaches_the_material_of_a_scene() {
+        assert_eq!(sampled_material(None, false), [[0, 0, 255, 255]; 2]);
+        assert_eq!(sampled_material(None, true), [[0, 0, 0, 255]; 2]);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_material_cannot_sample_a_protected_child() {
+        assert_eq!(sampled_material(Some(true), false), [[0, 0, 0, 255]; 2]);
+        assert_eq!(sampled_material(Some(false), false), [[0, 255, 0, 255]; 2]);
+    }
+
+    #[cfg(feature = "capture")]
     fn check_shader_planes(scale: usize, moving: bool, guarded: bool) {
         use super::super::{DesktopPages, Placing, Surface};
         use crate::desktop::{stage, window::tests::page_config};
