@@ -529,24 +529,23 @@ extension ModalHost {
 
     func resizeContent(to size: CGSize, animated: Bool) {
         guard !traits.fullScreen else { return }
-        state.contentSize = ModalContainerLayout.contentSize(size)
+        let morphing = state.morph?.isOpening == true, bounds = surfaces.view.bounds.size
+        let resize = loom_modal_resize(.init(width: size.width, height: size.height), animated, morphing,
+                                       .init(bounds: .init(width: bounds.width, height: bounds.height), current: .init(surfaces.container.frame), bordered: traits.bordered,
+                                             sheet: traits.sheet != nil, top: traits.sheet == .top, bottom: traits.sheet == .bottom))
+        state.contentSize = CGSize(width: resize.content.width, height: resize.content.height)
         if traits.contentBelow {
             surfaces.content.setFrameSize(state.contentSize)
             centerContentBelow()
             return
         }
-        let morphing = state.morph?.isOpening == true
-        let resize = ModalResize(content: state.contentSize, bordered: traits.bordered, place: traits.sheet.map { .sheet(edge: $0.rawValue) } ?? .centered)
-        switch resize.outcome(from: surfaces.container.frame, in: surfaces.view.bounds.size, animated: animated, morphing: morphing) {
-        case .keep:
-            break
-        case let .move(layout, duration):
-            surfaces.container.change(to: layout.container, duration: duration)
-            surfaces.clip.change(to: layout.clip, duration: duration)
-            if traits.bordered { changeBorder(to: layout.container.size, duration: duration) }
-            surfaces.content.change(to: layout.content, duration: duration)
-            if morphing { state.morph?.retarget(to: layout.container, contentSize: layout.clip.size) }
-        }
+        guard resize.moves else { return }
+        let layout = ModalContainerLayout(container: resize.container.tokenRect, bordered: traits.bordered), duration = resize.animates ? resize.duration : nil
+        surfaces.container.change(to: layout.container, duration: duration)
+        surfaces.clip.change(to: layout.clip, duration: duration)
+        if traits.bordered { changeBorder(to: layout.container.size, duration: duration) }
+        surfaces.content.change(to: layout.content, duration: duration)
+        if morphing { state.morph?.retarget(to: layout.container, contentSize: layout.clip.size) }
     }
 
     private func handOverDim(in window: Window?, closing: Bool, animated: Bool) {

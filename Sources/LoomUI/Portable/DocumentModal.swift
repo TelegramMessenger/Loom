@@ -363,8 +363,8 @@ public final class LoomDocumentModal: NSObject {
 
     public func resize(to size: CGSize, animated: Bool = true, values extra: [String: Value] = [:]) {
         guard let content else { return }
-        let resize = Resize(to: size, animated: animated, morphOpening: morph?.isOpening == true)
-        contentSize = resize.size
+        let resize = loom_modal_resize(.init(width: size.width, height: size.height), animated, morph?.isOpening == true, .init())
+        contentSize = CGSize(width: resize.content.width, height: resize.content.height)
         apply(Self.resizeValues(extra, size: contentSize), animate: resize.animates, resizing: true)
         content.modalDidResize(contentSize, animated: resize.animates)
     }
