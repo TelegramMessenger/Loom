@@ -369,7 +369,13 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
     track_editor(live);
     if report {
         live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;
-        outcome.reports.retain(|(at, report)| matches!(report, Report::Finished(_)) || matches!(report, Report::Submit(_)) && live.page.secret_name(*at).is_some());
+        let tells_time = live.page.host_holds_focus();
+        outcome.reports.retain(|(at, report)| match report {
+            Report::Finished(_) => true,
+            Report::Submit(_) => live.page.secret_name(*at).is_some(),
+            Report::Time(_) => tells_time,
+            _ => false,
+        });
         if matches!(outcome.stored, Some((Keeper::Slot(_), _))) || live.page.typing().is_some_and(|field| field.secure()) {
             outcome.stored = None;
         }
@@ -2664,6 +2670,41 @@ pub(super) mod tests {
         assert_eq!(field_state(id), (log.into(), "b".into(), Some((1..1, None))));
         assert!(crate::free(id));
         assert!(handled);
+    }
+
+    #[test]
+    fn releasing_a_chip_outside_preserves_a_focused_code_field() {
+        use Input::{Bool, Double, Int, Null, Text};
+
+        install_field_host();
+        let id = hosted(r#"
+            state query = ""
+            VStack(spacing: 0) {
+                TokenField("Find", text: $query, tokens: [["id": 1, "title": "Ada"]]).id("find").frame(width: 180, height: 60)
+                CodeField(count: 4).id("code").frame(width: 180, height: 30)
+            }
+        "#);
+        send_to_field(id, &[Int(16), Text("code"), Int(0)]);
+        let code_is_focused = || {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            guard.as_mut().unwrap().page.code_caret(None).is_some()
+        };
+        assert!(code_is_focused());
+        let chips = told(id, false).unwrap();
+        let frame = &chips[0][7..11];
+        let number = |column: usize| frame[column].parse::<f64>().unwrap();
+        let (x, y) = (Double(number(0) + 4.), Double(number(1) + number(3) / 2.));
+        send_to_field(id, &[Int(0), x, y, Int(1)]);
+        send_to_field(id, &[Int(16), Null, x, y, Int(1), Bool(false)]);
+        assert!(code_is_focused());
+        send_to_field(id, &[Int(1), Int(10), Int(10), Null, Bool(false), Int(1)]);
+        assert!(code_is_focused());
+        send_to_field(id, &[Int(0), x, y, Int(1)]);
+        send_to_field(id, &[Int(16), Null, x, y, Int(1), Bool(false)]);
+        send_to_field(id, &[Int(1), x, y, Null, Bool(false), Int(1)]);
+        assert!(!code_is_focused());
+        assert!(crate::free(id));
     }
 
     #[test]

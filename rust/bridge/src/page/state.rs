@@ -176,11 +176,12 @@ fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<
     let Input::Record(entries) = colors else { return None };
     let (backdrop, phase) = wallpaper(backdrop)?;
     let env = input::appearance(live.library.environment(), entries)?;
-    if live.page.has_appearance(&env, &backdrop, phase) {
-        return Some(());
+    if !live.page.has_appearance(&env, &backdrop, phase) {
+        live.page.defer_environment(env).ok()?;
+        live.page.set_wallpaper(backdrop, phase);
+    } else if live.page.session().used_host_values() {
+        live.page.with_session(|session| session.refresh_environment(env)).ok()?;
     }
-    live.page.defer_environment(env).ok()?;
-    live.page.set_wallpaper(backdrop, phase);
     if let Some(hosted) = &mut live.metrics.hosted { hosted.context = None; }
     let affected = live.page.clear_host_text_layouts();
     if !affected.is_empty() {
@@ -208,7 +209,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let snap = live.page.snapshot().ok()?;
             let session = snap.session;
             let before = session.revision();
-            let mut drop_result = None;
+            let mut verdict = None;
             let mut pointer_result = None;
             let mut flights = frame::Writer(Vec::new());
             let mut prefix = frame::Writer(Vec::new());
@@ -340,6 +341,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                     live.page.hold_row(scroll, key, offset, once).ok()?;
                     return Some(vec![1]);
+                }
+                [Input::Text("stepTime"), Input::Int(id), Input::Int(field), Input::Bool(up)] => {
+                    let id = loom_runtime::identity::InstanceId(id as u64);
+                    let field = usize::try_from(field).unwrap_or(usize::MAX);
+                    verdict = Some(live.page.step_time(id, field, up, live.surface, &mut live.metrics).ok()?);
                 }
                 [Input::Text("writeField"), Input::List(&[Input::Int(generation), Input::Int(field)]), Input::Text(text)] => {
                     *reason = Reason::Stale;
@@ -498,7 +504,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let point = Point { x: number(x)?, y: number(y)? };
                     let paths = paths.iter().map(|&path| text(path).map(str::to_owned)).collect::<Option<Vec<_>>>()?;
                     let drop = DropContents { kinds: DropKinds::from_bits(integer(kinds)?)?, files: paths, text: content.to_owned(), board: board.to_owned() };
-                    drop_result = Some(match phase {
+                    verdict = Some(match phase {
                         "over" => live.page.drag_over(point, &drop, live.surface, &mut live.metrics).ok()?,
                         "land" => live.page.drop_at(point, &drop, live.surface, &mut live.metrics).ok()?,
                         "leave" => { live.page.drag_left(&drop, live.surface, &mut live.metrics).ok()?; false }
@@ -648,13 +654,24 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                     live.page.forget_loose_codes(surface);
                     let pending = live.page.begin_host_frame();
-                    let events: &[Event<'_>] = match &events {
-                        Some(events) => events,
-                        None if pending => &[Event::Refresh],
-                        None => &[],
+                    let events: Vec<Event<'_>> = match events {
+                        Some(events) => events.into(),
+                        None if pending => vec![Event::Refresh],
+                        None => Vec::new(),
                     };
                     fit_surface(live, &mut surface, reason)?;
-                    perform(live, surface, events, &scrolls, Output::Advance)?;
+                    if let Some(split) = crate::split::show(live.split, id, Some(surface.now)) {
+                        let slot = crate::split::view_slot(live.page.session().document());
+                        split.tell(slot, |told| {
+                            let events: Vec<_> = events.iter().cloned().chain(told).collect();
+                            perform(live, surface, &events, &scrolls, Output::Advance)
+                        }).or_else(|| crate::split::with(live.split, |split| {
+                            split.draw_again();
+                            None
+                        }))?;
+                    } else {
+                        perform(live, surface, &events, &scrolls, Output::Advance)?;
+                    }
                     let shown = live.page.snapshot().ok()?;
                     if shown.layout.asks_for_more() && shown.session.effects().is_empty() {
                         perform(live, surface, &[], &[], Output::Advance)?;
@@ -815,6 +832,15 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                     let mut updates = Vec::new();
                     let command = match *list(input)? {
+                        [Input::List([Input::Int(9), action, Input::List(args)]), ref more @ ..] => {
+                            let action = ActionId(integer(*action)?);
+                            for &entry in more {
+                                let &[Input::Int(9), id, Input::List(arguments)] = list(entry)? else { return None };
+                                if ActionId(integer(id)?) != action { return None }
+                                updates.push(Event::ActionFor(action, arguments, ""));
+                            }
+                            Event::ActionFor(action, args, "")
+                        }
                         [Input::List([Input::Int(0), slot, value]), ref more @ ..] => {
                             for &entry in more {
                                 let &[Input::Int(0), id, v] = list(entry)? else { return None };
@@ -856,6 +882,12 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         [Input::Int(12), slot, known, ..] => Some((SlotId(integer(slot)?), optional_integer(known)?)),
                         _ => None,
                     };
+                    if let Some(split) = crate::split::show(live.split, id, None) {
+                        let slot = crate::split::view_slot(live.page.session().document());
+                        split.tell(slot, |told| {
+                            live.page.with_session(|s| s.step_at(now, told, hosted, false, false))
+                        }).ok()?;
+                    }
                     live.page
                         .with_session(|s| {
                             let was = written.and_then(|(slot, _)| s.slot_revision(slot));
@@ -930,7 +962,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 return Some(writer.0);
             }
             reply.extend(flights.0);
-            reply.extend(drop_result.map(u8::from));
+            reply.extend(verdict.map(u8::from));
             reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));
             if let Some((before, after, flags)) = placement {
                 for (start, end) in before.into_iter().zip(after) {

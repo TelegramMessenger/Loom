@@ -858,10 +858,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let all = session.instances();
             let mut keep = vec![false; all.len()];
             let mut lists = false;
-            let mut drops = false;
+            let drops = session.document().tree.properties.iter().any(|p| matches!(p.key, 184 | 185));
             for (at, item) in all.iter().enumerate() {
                 if item.kind == 30 && item.properties.slice(session.properties())?.iter().any(|p| p.key == 192 && session.values().truth(p.value).unwrap_or(true)) { return None }
-                drops |= item.properties.slice(session.properties())?.iter().any(|p| matches!(p.key, 184 | 185) && p.action.is_some());
                 let lazy = item.kind == 16 && session.lazy_rows(item.identity).is_some();
                 if !lazy && !matches!(item.kind, 12 | 30) { continue }
                 lists |= lazy;
@@ -1661,6 +1660,20 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.byte(cell.unwrap_or(u8::MAX))?;
             }
             w.byte(state.focused.map_or(u8::MAX, |cell| cell as u8))?;
+        }
+        [Input::Text("timePicker"), Input::Int(id)] => {
+            let state = live.page.time_state(loom_runtime::identity::InstanceId(id as u64), &mut live.metrics).ok()??;
+            w.count(state.fields.len())?;
+            for (value, f) in state.fields {
+                w.put(&value.to_le_bytes())?;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
+            w.byte(state.focused.map_or(u8::MAX, |field| field as u8))?;
+        }
+        [Input::Text("timePicker"), Input::Int(id), x, y] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            let field = live.page.time_field_at(loom_runtime::identity::InstanceId(id as u64), point, &mut live.metrics).ok()??;
+            w.byte(field.map_or(u8::MAX, |field| field as u8))?;
         }
         [Input::Text("forgetCode"), Input::Int(id)] => {
             w.byte(page.forget_code(loom_runtime::identity::InstanceId(id as u64)).into())?;
@@ -5356,6 +5369,18 @@ fn drop_registration_tracks_mounted_handlers() {
         assert_eq!(query(id, &[Input::Text("takesDrops")]).unwrap(), [u8::from(show)]);
     }
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_list_that_opens_empty_tells_that_its_rows_take_drops() {
+    for (row, takes) in [("Rect().onDrop { }", 1), ("Rect().onDropHover { }", 1), ("Rect()", 0)] {
+        let id = super::motion_tests::test_page(&format!(
+            "state rows = []\nScrollView {{ List {{ for item in rows key item {{ {row}.frame(height: 40) }} }} }}"
+        ));
+        assert_eq!(query(id, &[Input::Text("platformNodes"), Input::Bool(false)]).unwrap()[0], takes, "{row}");
+        assert_eq!(query(id, &[Input::Text("takesDrops")]).unwrap(), [0]);
+        assert!(crate::free(id));
+    }
 }
 
 #[test]
