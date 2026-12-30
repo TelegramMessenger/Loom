@@ -68,8 +68,6 @@ extension PictureSheet.Result {
 }
 
 extension PicturePixels: LoomInkBackend {
-    func draw(_ scene: LoomInkScene, in context: LoomDrawingContext, dirtyRect: CGRect) -> Bool { false }
-
     private func draw(_ scene: LoomInkScene, region: CGRect, scale: Double) -> PictureSheet.Result {
         guard let session = scene.session, let handle = session.handle?.id, let palette = try? Palette(scene.theme),
               let images = try? Images(icons: nil, media: nil) else { return .failed }
