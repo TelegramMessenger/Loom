@@ -24,7 +24,6 @@ final class PortableContextPaintTests: XCTestCase {
         var texts = 0, regions: [CGRect] = [], ink: ((Int, Int) -> [UInt8])?
 
         func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
-        func draw(_ scene: LoomInkScene, in context: LoomDrawingContext, dirtyRect: CGRect) -> Bool { false }
 
         func image(of text: LoomHostTextLayout, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
             texts += 1
@@ -318,6 +317,24 @@ final class PortableContextPaintTests: XCTestCase {
         tiles.invalidate(CGRect(x: 5, y: 5, width: 2, height: 3))
         XCTAssertEqual(shot(tiles, scale: 2).painted, picture.painted)
         XCTAssertEqual(backend.regions.last, CGRect(x: 2, y: 1, width: 2, height: 3))
+    }
+
+    func testPreparedInkIsAskedOnlyForWhatItDraws() throws {
+        let backend = Backend(), tiles = LoomContextPaintTiles()
+        LoomPictureBackends.current = backend
+        defer { LoomPictureBackends.current = nil }
+        let caret = "ZStack(alignment: .topLeading) { if shown { Rect().frame(width: 2, height: 8).offset(x: 9, y: 5) } }.fillWidth().fillHeight()"
+        let ink = LoomContextInk(document: try LoomCompiler.compile("state shown = false\n\(caret)"))
+        tiles.plan = .prepared(ink)
+        for regions in [[], [CGRect(x: 8, y: 4, width: 4, height: 10)]] {
+            ink.prepare(state: ["shown": .bool(!regions.isEmpty)], size: Self.side, theme: .light)
+            tiles.invalidate()
+            _ = shot(tiles)
+            XCTAssertEqual(backend.regions, regions)
+        }
+        let turned = LoomContextInk(document: try LoomCompiler.compile("Rect().frame(width: 20, height: 4).rotation(45)"))
+        turned.prepare(state: [:], size: CGSize(width: 20, height: 4), theme: .light)
+        XCTAssertEqual(turned.drawnFrame, .infinite)
     }
 
     func testInkPreparationKeepsImageFallbackAndState() throws {
