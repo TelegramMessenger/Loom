@@ -175,6 +175,7 @@ pub struct Display {
     pub(crate) flights: Vec<super::FlightGroup>,
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
+    pub picture_labels: Vec<(u32, Frame, Op)>,
     drawing: Option<Box<super::Scene>>,
     thumbs: Vec<(InstanceId, super::ThumbLook)>,
     pub(super) presenting: bool,
@@ -214,13 +215,13 @@ impl Display {
         let mut drawing = blank_scene();
         if !layout.display_scene(&display, &mut drawing) { return None; }
         drawing.session_id = snapshot.session_id;
-        for command in &mut drawing.commands {
+        for command in &drawing.commands {
             if let super::Step::Control { kind: Kind::TextField | Kind::SearchField | Kind::TokenField, frame } = command.step
                 && !layout.hosted_fields.contains(&command.element)
             {
                 let layer = DisplayLayer { element: command.element, instance: command.instance, frame, clip: frame, opacity: 1., ops: 0 };
                 if let Some(label) = FieldLabel::read(layout, snapshot.session, &layer).ok()? {
-                    command.step = super::Step::Content(label.text_op());
+                    display.picture_labels.push((command.instance, frame, label.text_op()));
                 }
             }
         }
@@ -268,7 +269,8 @@ impl Display {
         {
             return None;
         }
-        Some(Self { drawing: Some(drawing), shown: self.shown, presenting: self.presenting, ..Self::default() })
+        let picture_labels = self.picture_labels.iter().copied().filter(|(id, _, _)| includes(*id)).collect();
+        Some(Self { drawing: Some(drawing), picture_labels, shown: self.shown, presenting: self.presenting, ..Self::default() })
     }
 
     pub fn drawing(&self) -> Option<&super::Scene> {
