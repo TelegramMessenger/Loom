@@ -76,13 +76,13 @@ pub(super) fn render(live: &mut LivePage, surface: Surface, settings: &[Input<'_
         gliding: false, keep_departing: false, path: Vec::new(),
     };
     let mut times = Vec::new();
-    if let Input::List(&[offset, Input::Bool(gliding), Input::Bool(keep), Input::List(clock), Input::List(way)]) = presentation {
-        if clock.len() != way.len() || way.len() > 4096 { return None }
+    if let Input::List(&[offset, Input::Bool(gliding), Input::Bool(keep), Input::List(glide_times), Input::List(glide_offsets)]) = presentation {
+        if glide_times.len() != glide_offsets.len() || glide_offsets.len() > 4096 { return None }
         follow.native_offset = Some(finite(offset)?);
         follow.gliding = gliding;
         follow.keep_departing = keep;
-        times = clock.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
-        follow.path = way.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
+        times = glide_times.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
+        follow.path = glide_offsets.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
     } else if !matches!(presentation, Input::Null) { return None }
     let pins = live.pins.get_or_insert_default();
     let notices = {

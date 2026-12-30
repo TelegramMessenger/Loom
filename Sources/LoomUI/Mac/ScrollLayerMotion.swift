@@ -44,13 +44,17 @@ extension LoomRowPins {
             follower.follow(layer, times: move.glide.map(\.time), values: move.glide.map(\.value), base: shift, content: glide.content)
         }
         if !move.release.isEmpty, let transition {
+            let key: String
             if let slide = rowSlide, move.release.count == 2, abs(move.release[0].value - slide.distance) < 0.01 {
-                layer.add(slide.animation, forKey: LoomRowMotion.positionKey)
+                key = LoomRowMotion.positionKey
+                layer.add(slide.animation, forKey: key)
             } else {
+                key = nextMotionKey()
                 layer.removeAnimation(forKey: LoomRowMotion.positionKey)
                 LoomRowMotion.installVerticalKeyframes(on: layer, values: move.release.map(\.value), progress: move.release.map { CGFloat($0.time) },
-                    duration: transition.duration, timing: transition.timing, key: nextMotionKey())
+                    duration: transition.duration, timing: transition.timing, key: key)
             }
+            if changes.departing, releaseTrack == nil { releaseTrack = (layer, key) }
         }
     }
 }

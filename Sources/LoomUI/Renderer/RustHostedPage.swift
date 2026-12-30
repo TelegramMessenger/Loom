@@ -456,7 +456,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         if next == nil { now = (runtime.delegate as? Screen)?.drawing == true ? clock.advanced : clock.now }
         let gave = giveSwipes()
         let saved = restoring ? (runtime.delegate as? Screen)?.carried?.view : nil
-        if let (id, old) = pinScroll, let scroll = scrolls.first, scroll.identity == id,
+        if let (id, old) = pinScroll, let scroll = scrolls.first(where: { $0.identity == id }),
            let element = runtime.projectedElement(instance: id), element.scrollOffset != old, element.scrollOffset != scroll.offset {
             (isAwake, element.rendered) = (true, true)
         }
@@ -486,10 +486,9 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     }
 
     private func render(_ settings: [Value], _ scrolls: [Value], theme: (Value, Value)?) -> Bool {
-        let pins = (runtime.delegate as? Screen)?.painter.rowPins
-        guard runtime.render(settings, scrolls, theme: theme, pins: pins?.begin(runtime)) else { return false }
-        pins?.presented()
-        return true
+        func draw(_ layers: LoomPinLayers?) -> Bool { runtime.render(settings, scrolls, theme: theme, pins: layers) }
+        guard let pins = (runtime.delegate as? Screen)?.painter.rowPins else { return draw(nil) }
+        return pins.render(runtime, draw)
     }
 
     private func path(_ element: Element) -> [Value]? { var known: [ObjectIdentifier: [Value]] = [:]; return runtime.pagePath(to: element, &known) }

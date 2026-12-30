@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -310,6 +311,97 @@ final class RowPinsTests: XCTestCase {
         check(pair.tops(["d0"]), [8])
     }
 
+    func testTheWindowWaitsForTheLastScrollOfAnEmbeddedList() throws {
+        let pair = try Pair(Self.days)
+        pair.scroll(to: 10)
+        pair.frame(after: 0.15)
+        pair.scroll(to: 20)
+        XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, ["scroll true"])
+        pair.frame(after: 0.19)
+        XCTAssertEqual(loom_host_page_pace(), 0.014, accuracy: 0.001)
+        XCTAssertNil(pair.pins.hostedPage?.nextWake)
+        XCTAssertEqual(pair.log(), [])
+        pair.frame(after: 0.011)
+        XCTAssertEqual(pair.log(), ["scroll false"])
+        pair.frame()
+        XCTAssertTrue(loom_host_page_pace().isInfinite)
+        XCTAssertNil(pair.pins.hostedPage?.nextWake(includingParts: true))
+        XCTAssertNil(pair.page.painter.wake)
+    }
+
+    func testChangingTheSourceWhileHoldingDoesNotFreezeTheNextList() throws {
+        for detach in [false, true] {
+            let pair = try Pair(Self.days), other = try Pair(Self.days)
+            pair.pins.holdRowPins()
+            pair.scroll(to: 150)
+            check(pair.tops(["d1"]), [500])
+            if detach {
+                pair.pins.pinRows(to: nil)
+                pair.frame()
+            }
+            pair.pins.pinRows(to: other.list)
+            pair.frame()
+            other.scroll(to: 160)
+            pair.frame()
+            check(pair.tops(["d1"]), [340])
+            other.scroll(to: 190)
+            pair.frame()
+            check(pair.tops(["d1"]), [310])
+        }
+    }
+
+    func testTheOverlayRestsIfTheSourceHasNotDrawnOrIsDirtyOffscreen() throws {
+        let pair = try Pair(Self.days)
+        let other = try Screen(document: LoomCompiler.compile(Self.rows), title: "", size: Self.size, state: [:])
+        other.clock.uptime = { 0 }
+        pair.pins.pinRows(to: other)
+        func rests() throws {
+            for _ in 0..<3 {
+                pair.frame()
+                XCTAssertFalse(pair.page.pinsLag)
+                XCTAssertNil(pair.page.painter.wake)
+                XCTAssertNil(pair.pins.hostedPage?.nextWake(includingParts: true))
+                XCTAssertFalse(try XCTUnwrap(pair.pins.hostedPage).isMoving)
+            }
+        }
+        try rests()
+        other.frame(Self.size, scale: 1, time: pair.time)
+        pair.frame()
+        check(pair.tops(["d1"]), [500])
+        other.wakeForReading()
+        let scroll = try XCTUnwrap(other.runtime.root.firstScrollDescendant)
+        scroll.settleScroll(at: 150)
+        other.frame(Self.size, scale: 1, time: pair.time)
+        pair.frame()
+        check(pair.tops(["d1"]), [350])
+        XCTAssertNotNil(pair.pins.hostedPage?.nextWake(includingParts: true))
+        other.runtime.set("rows", .list((0..<50).map(Value.int)))
+        try rests()
+        other.frame(Self.size, scale: 1, time: pair.time)
+        pair.frame()
+        check(pair.tops(["d1"]), [350])
+        try rests()
+    }
+
+    func testADirectScrollFollowsTheListInTheChosenAlternative() throws {
+        let strip = """
+        ZStack(alignment: .topLeading) {
+            ScrollView(.horizontal) { Rect().frame(width: 500, height: 50) }.frame(width: 200, height: 50)
+            ScrollView { List(spacing: 0) { for row in range(40) key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50) } }.fillWidth().fillHeight()
+        }.fillWidth().fillHeight()
+        """
+        for source in [Self.fits, strip] {
+            let pair = try Pair(Self.days, over: source)
+            pair.list.wakeForReading()
+            let scroll = try XCTUnwrap(pair.list.runtime.root.firstScrollDescendant)
+            pair.frame()
+            scroll.settleScroll(at: 160)
+            pair.frame()
+            XCTAssertEqual(pair.list.shownOffset(of: scroll).y, 160)
+            check(pair.tops(["d1"]), [340])
+        }
+    }
+
     func testTheDocumentHearsWhenTheListScrollsAndRests() throws {
         let pair = try Pair(Self.days)
         XCTAssertEqual(pair.log(), ["rows 0 11", "d0 true false"])
@@ -320,7 +412,8 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual(pair.log(), ["rows 4 22", "d0 false false", "d1 true true"])
         pair.frame(after: 0.19)
         XCTAssertEqual(pair.log(), [])
-        XCTAssertEqual(try XCTUnwrap(pair.pins.hostedPage?.nextWake), 0.01, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(pair.pins.hostedPage?.nextWake(includingParts: true)), 0.01, accuracy: 0.001)
+        XCTAssertNil(pair.pins.hostedPage?.nextWake)
         pair.frame(after: 0.02)
         XCTAssertEqual(pair.log(), ["scroll false"])
         pair.frame()

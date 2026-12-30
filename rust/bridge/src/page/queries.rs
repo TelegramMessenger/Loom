@@ -700,7 +700,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let mut wait = wake.map_or(f64::INFINITY, |wake| wake - elapsed);
             if let Some(pins) = &live.pins {
                 let (moving, deadline) = pins.schedule();
-                wait = if moving { 0. } else { wait.min(deadline - now.unwrap_or(live.surface.now)) };
+                if moving {
+                    wait = 0.;
+                } else if matches!(request[0], Input::Text("nextWake")) {
+                    wait = wait.min(deadline - now.unwrap_or(live.surface.now));
+                }
             }
             if wait.is_finite() { w.floats(&[wait.max(0.)])?; }
         }

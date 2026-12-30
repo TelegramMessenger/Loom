@@ -1666,10 +1666,14 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
     private(set) var questions = 0
     func observe(_ command: [Value]) -> LoomRustReader? { questions += 1; return page?.observe(command) }
 
-    var pinScroll: Element? { places.first { $0.element?.kind == .scroll }?.element }
+    var pinScroll: Element? {
+        places.first { $0.row != nil }?.element ?? places.first { $0.element?.kind == .scroll && $0.element?.isInactiveAlternative == false }?.element
+    }
 
     func refreshPins(_ plugin: LoomRowPins) {
-        guard isLive, !isWorking, let session = view.runtime.pageSession, session.handle === page, let pins = plugin.prepare() else { return }
+        guard isLive, !isWorking, let session = view.runtime.pageSession, session.handle === page else { return }
+        if session.dirty { return show(.update, swift: 0) }
+        guard let pins = plugin.prepare() else { return }
         guard session.render(surfaceValues(currentSurface()), [], pins: pins) else { return fail("pins", reason) }
         if pins.deadline < deadline {
             deadline = pins.deadline

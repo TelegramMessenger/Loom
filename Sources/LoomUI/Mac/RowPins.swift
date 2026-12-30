@@ -7,7 +7,9 @@ final class LoomRowPins: LoomViewPlugin {
     let changes = LoomPinLayers()
     let follower = LoomGlideFollower(key: "loom.rowPin.glide")
     private var heldOrigin: CGFloat?
-    private var motionSerial = 0, placing = false
+    private var motionSerial = 0, placing = false, pending = false
+    var releaseTrack: (layer: CALayer, key: String)?
+    private var reducesMotion: Bool { LoomStandardLibrary.reduceMotionOverride ?? LoomMotionPreferences.reduceMotion }
     private(set) var glide: LoomGlidePath?
     private(set) var rowSlide: (animation: CABasicAnimation, distance: CGFloat)?
     private(set) var transition: (duration: Double, timing: CAMediaTimingFunction)?
@@ -30,6 +32,8 @@ final class LoomRowPins: LoomViewPlugin {
         follower.stopAll()
         heldOrigin = nil
         rowSlide = nil
+        transition = nil
+        releaseTrack = nil
         changes.holding = false
         changes.release = nil
         place()
@@ -41,7 +45,7 @@ final class LoomRowPins: LoomViewPlugin {
         changes.source = source?.runtime.pageSession?.handle?.id ?? 0
         if let source, let scroll = source.rustPage?.pinScroll {
             glide = Self.flightPath(of: scroll, page: source.rustPage)
-            changes.presentation = .list([.double(Double(scroll.scrollPosition)), .bool(view?.window == nil || source.isGliding(scroll)),
+            changes.presentation = .list([.double(Double(scroll.scrollPosition)), .bool(view?.window == nil || reducesMotion || source.isGliding(scroll)),
                                          .bool(rowSlide != nil), .list((glide?.times ?? []).map(Value.double)),
                                          .list((glide?.offsets ?? []).map { .double(Double($0)) })])
         } else {
@@ -67,7 +71,7 @@ final class LoomRowPins: LoomViewPlugin {
         guard changes.holding else { return }
         heldOrigin = nil
         changes.holding = false
-        let animated = duration > 0 && view?.window != nil && !(LoomStandardLibrary.reduceMotionOverride ?? LoomMotionPreferences.reduceMotion)
+        let animated = duration > 0 && view?.window != nil && !reducesMotion
         if animated {
             transition = (duration, timing)
             changes.release = (duration, .named("easeOut"))
@@ -77,22 +81,33 @@ final class LoomRowPins: LoomViewPlugin {
 
     func finish() {
         transition = nil
-        if changes.departing, let slide = rowSlide {
-            LoomLayerTransaction.onCompletion { [weak self] in
-                guard let self, self.rowSlide?.animation === slide.animation else { return }
-                self.rowSlide = nil
-                self.place()
-            }
-        } else { rowSlide = nil }
+        defer { releaseTrack = nil }
+        guard changes.departing, let slide = rowSlide, let track = releaseTrack else {
+            rowSlide = nil
+            if changes.departing { place() }
+            return
+        }
+        LoomFrameCommit.afterAnimations(on: track.layer, keys: [track.key]) { [weak self] in
+            guard let self, self.rowSlide?.animation === slide.animation else { return }
+            self.rowSlide = nil
+            self.place()
+        }
     }
 
     func place() {
-        view?.rustPage?.whenIdle { [weak self] in
-            guard let self, let view = self.view, !self.placing else { return }
-            self.placing = true
+        guard !placing else { pending = true; return }
+        guard let page = view?.rustPage else { return }
+        placing = true
+        page.whenIdle { [weak self] in
+            guard let self, let view = self.view else { return }
             defer { self.placing = false }
-            view.rustPage?.refreshPins(self)
-            view.updateIfPending()
+            for _ in 0..<2 {
+                self.pending = false
+                view.rustPage?.refreshPins(self)
+                view.updateIfPending()
+                if !self.pending { return }
+            }
+            DispatchQueue.main.async { [weak self] in self?.place() }
         }
     }
 
@@ -122,5 +137,5 @@ extension LoomView {
     public func holdRowPins() { rowPins?.hold() }
 
     func notePinnedRowsRendered() { rowPinFollowers.forEach { $0.view?.rowPins?.place() } }
-    func notePinnedRowsGlide() { rowPinFollowers.forEach { $0.view?.rowPins?.place() } }
+    func notePinnedRowsGlide() { notePinnedRowsRendered() }
 }

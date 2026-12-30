@@ -30,6 +30,7 @@ struct Pair {
     scale: f64,
     flags: usize,
     native: bool,
+    keep_departing: bool,
 }
 
 impl Drop for Pair {
@@ -44,14 +45,18 @@ impl Pair {
     }
 
     fn over(list: &str, overlay: &str, native: bool) -> Self {
+        Self::with_overlay(list, page(overlay, !native), native)
+    }
+
+    fn with_overlay(list: &str, overlay: u64, native: bool) -> Self {
         let source = PointerPage::at_size(list, 0, [200, 300], 1., 0);
         let scroll = with_page_snapshot(source.0, |s| s.session.instances().iter().position(|i| i.kind == Kind::Scroll as u8).unwrap()).unwrap();
-        Self { source: Some(source), overlay: page(overlay, !native), scroll, offset: 0., now: 1., scale: 1., flags: 0, native }
+        Self { source: Some(source), overlay, scroll, offset: 0., now: 1., scale: 1., flags: 0, native, keep_departing: false }
     }
 
     fn follow(&self, holding: bool, duration: f64) -> Vec<u8> {
         let release = if duration > 0. { list(&[num(duration), int(0), int(0), int(1), int(1)]) } else { vec![0] };
-        let native = if self.native { list(&[num(self.offset), vec![1], vec![1], list(&[]), list(&[])]) } else { vec![0] };
+        let native = if self.native { list(&[num(self.offset), vec![1], vec![if self.keep_departing { 2 } else { 1 }], list(&[]), list(&[])]) } else { vec![0] };
         let pins = list(&[int(self.source.as_ref().map_or(0, |p| p.0 as usize)), vec![if holding { 2 } else { 1 }], release, native]);
         ask(self.overlay, &[text("render"), surface(self.now, self.scale, self.flags), list(&[]), pins]).unwrap()
     }
@@ -86,6 +91,34 @@ impl Pair {
     fn motion(&self) -> (bool, f64) {
         let data = super::read(crate::page::motion(self.overlay)).unwrap();
         (data[0] & 1 != 0, f64::from_le_bytes(data[1..9].try_into().unwrap()))
+    }
+
+    fn native_motion(&self, bytes: &[u8], name: &str) -> (Option<(f64, f64)>, Vec<(f64, f64)>) {
+        fn take<const N: usize>(input: &mut &[u8]) -> [u8; N] {
+            let (bytes, rest) = input.split_first_chunk().unwrap();
+            *input = rest;
+            *bytes
+        }
+        let handle = crate::find::<PageHandle>(self.overlay).unwrap();
+        let guard = handle.lock().unwrap();
+        let page = &guard.as_ref().unwrap().page;
+        let id = page.session().instances()[page.named_instance(name).unwrap() as usize].identity.0;
+        let mut data = &bytes[28..];
+        assert_eq!(take::<1>(&mut data), [0]);
+        for _ in 0..u32::from_le_bytes(take(&mut data)) {
+            let layer = u64::from_le_bytes(take(&mut data));
+            let _shift = f64::from_le_bytes(take(&mut data));
+            let _fixed = take::<1>(&mut data);
+            let _residual = f64::from_le_bytes(take(&mut data));
+            let distance = f64::from_le_bytes(take(&mut data));
+            let hop = (distance != 0.).then(|| (distance, f64::from_le_bytes(take(&mut data))));
+            let release = (0..u32::from_le_bytes(take(&mut data))).map(|_| {
+                (f64::from_le_bytes(take(&mut data)), f64::from_le_bytes(take(&mut data)))
+            }).collect();
+            assert_eq!(u32::from_le_bytes(take(&mut data)), 0);
+            if layer == id { return (hop, release) }
+        }
+        panic!("missing layer for {name}")
     }
 
     fn count(&self) -> usize {
@@ -150,7 +183,7 @@ fn switches_leaders_holds_and_releases_at_the_actual_positions() {
         let hop = pair.at(460.);
         if native {
             assert_eq!(pair.y("topic"), 60.);
-            assert!(hop.windows(16).any(|w| w[..8] == (-32_f64).to_le_bytes() && w[8..] == 0.35_f64.to_le_bytes()));
+            assert_eq!(pair.native_motion(&hop, "topic"), (Some((-32., 0.35)), vec![]));
         } else {
             assert_eq!(pair.y("topic"), 28.);
             pair.now += 0.36;
@@ -167,14 +200,14 @@ fn switches_leaders_holds_and_releases_at_the_actual_positions() {
         assert_eq!(pair.y("topic"), 28.);
         let release = pair.follow(false, 0.2);
         if native {
-            assert!(release.windows(8).any(|w| w == (-32_f64).to_le_bytes()));
+            assert_eq!(pair.native_motion(&release, "topic"), (None, vec![(0., -32.), (1., 0.)]));
         } else {
             assert_eq!(pair.y("topic"), 28.);
             pair.now += 0.1;
             pair.follow(false, 0.);
             assert!((pair.y("topic") - 44.).abs() < 0.01);
         }
-        pair.now += 0.21;
+        pair.now += if native { 0.2 } else { 0.1 };
         pair.follow(false, 0.);
         assert_eq!(pair.y("topic"), 60.);
     }
@@ -185,14 +218,28 @@ fn scroll_notice_starts_and_rests_once() {
     let mut pair = Pair::new(fixture!("motion-notices"), false);
     for y in [0., 10., 20., 30., 40.] { pair.at(y); }
     assert_eq!(pair.log(), list(&[vec![2]]));
-    assert!((pair.wake("frameWake").unwrap() - 0.2).abs() < 0.001);
+    assert_eq!(pair.wake("frameWake"), None);
+    assert!((pair.wake("nextWake").unwrap() - 0.2).abs() < 0.001);
     assert_eq!(pair.motion(), (false, pair.now + 0.2));
+    for turns in [true, false] {
+        assert!((crate::page::page_wait(pair.overlay, 70., turns).unwrap() - 0.2).abs() < 0.001);
+        assert!((crate::page::page_wait(pair.overlay, 70.19, turns).unwrap() - 0.01).abs() < 0.001);
+    }
+    pair.now += 0.18;
+    pair.at(50.);
+    assert!((crate::page::page_wait(pair.overlay, 70.19, true).unwrap() - 0.2).abs() < 0.001);
+    assert!((crate::page::page_wait(pair.overlay, 70.20, true).unwrap() - 0.19).abs() < 0.001);
+    pair.now += 0.01;
+    pair.follow(false, 0.);
+    assert_eq!(pair.log(), list(&[vec![2]]));
     for _ in 0..2 {
         pair.now += 0.25;
         pair.follow(false, 0.);
         assert_eq!(pair.log(), list(&[vec![2], vec![1]]));
         assert_eq!(pair.motion(), (false, f64::INFINITY));
         assert_eq!(pair.wake("frameWake"), None);
+        assert_eq!(pair.wake("nextWake"), None);
+        assert_eq!(crate::page::page_wait(pair.overlay, 71., true), Some(f64::INFINITY));
     }
 }
 
@@ -436,4 +483,98 @@ fn a_pin_on_the_document_root_follows_the_list() {
         pair.follow(false, 0.);
         assert_eq!(pair.y("pin"), 0.);
     }
+}
+
+#[test]
+fn an_unobserved_held_pin_stays_for_its_slide_and_is_forgotten_afterwards() {
+    let mut pair = Pair::new(r#"Rect().frame(height: 20).fillWidth().rowPin(id: "header", from: 0, to: 9)"#, true);
+    pair.at(10.);
+    pair.at(10.);
+    pair.keep_departing = true;
+    for y in [510., 520.] { assert_eq!(pair.at(y)[28] & 2, 2); }
+    pair.keep_departing = false;
+    assert_eq!(pair.at(520.)[28] & 2, 0);
+    pair.keep_departing = true;
+    assert_eq!(pair.at(540.)[28] & 2, 0);
+}
+
+#[test]
+fn row_keys_follow_equal_length_reorders_and_changes_of_salt() {
+    let mut pair = Pair::over(r#"
+        state rows = range(40)
+        state salt = 0
+        ScrollView { List(spacing: 0) {
+            for row in rows key row + salt { Rect().frame(height: 50).fillWidth() }.rowHeight(50)
+        } }.fillWidth().fillHeight()
+    "#, r#"
+        ZStack(alignment: .topLeading) {
+            for row in [3, 4, 13, 14] key row { Rect().frame(height: 20).fillWidth().rowPin(from: row).id("p\(row)") }
+        }.fillWidth().fillHeight()
+    "#, false);
+    pair.at(0.);
+    assert_eq!([pair.y("p3"), pair.y("p4")], [150., 200.]);
+    let mut rows: Vec<_> = (0..40).map(int).collect();
+    rows.swap(3, 4);
+    for (slot, value, ids) in [(0, list(&rows), ["p3", "p4"]), (1, int(10), ["p13", "p14"]), (1, int(0), ["p3", "p4"])] {
+        ask(pair.source.as_ref().unwrap().0, &[text("send"), num(pair.now), list(&[int(0), int(slot), value])]).unwrap();
+        pair.at(0.);
+        assert_eq!(ids.map(|id| pair.y(id)), [200., 150.]);
+    }
+}
+
+#[test]
+fn an_earlier_document_timer_runs_before_the_list_rests() {
+    let overlay = motion_tests::test_page(r#"
+        state log = []
+        on rowPinScroll(moving) {
+            log = log + [moving]
+            if moving { after(0.05) { log = log + ["timer"] } }
+        }
+        ZStack { Rect().frame(height: 20).fillWidth().rowPin(from: 0, until: nil) }.fillWidth().fillHeight()
+    "#);
+    let mut pair = Pair::with_overlay(&fixture!("source-list").replace("__rows__", "40"), overlay, false);
+    let tick = |now| ask(overlay, &[text("send"), num(now), list(&[int(2), int(0)])]).unwrap();
+    pair.at(0.);
+    pair.scroll(10.);
+    tick(pair.now);
+    pair.follow(false, 0.);
+    assert!((crate::page::page_wait(pair.overlay, 50., false).unwrap() - 0.05).abs() < 0.001);
+    pair.now += 0.06;
+    tick(pair.now);
+    pair.follow(false, 0.);
+    assert_eq!(pair.log(), list(&[vec![2], text("timer")]));
+    assert!((crate::page::page_wait(pair.overlay, 50.06, false).unwrap() - 0.14).abs() < 0.001);
+    pair.now += 0.15;
+    pair.follow(false, 0.);
+    assert_eq!(pair.log(), list(&[vec![2], text("timer"), vec![1]]));
+    assert_eq!(crate::page::page_wait(pair.overlay, 50.21, false), Some(f64::INFINITY));
+}
+
+#[test]
+fn pins_follow_the_vertical_list_of_the_chosen_alternative() {
+    let mut pair = Pair::over(r#"
+        ViewThatFits {
+            HStack { ScrollView { List(spacing: 0) {
+                for item in range(40) key item { Rect().frame(height: 20).fillWidth() }.rowHeight(20)
+            } }.fillHeight().fillWidth().id("wide") }.frame(minWidth: 480)
+            ZStack(alignment: .topLeading) {
+                ScrollView(.horizontal) { Rect().frame(width: 600, height: 100) }.fillWidth().frame(height: 100)
+                ScrollView { List(spacing: 0) {
+                    for item in range(40) key item { Rect().frame(height: 60).fillWidth() }.rowHeight(60)
+                } }.fillHeight().fillWidth().id("narrow")
+            }.fillHeight().fillWidth()
+        }
+    "#, r#"
+        ZStack(alignment: .topLeading) { Rect().frame(height: 10).fillWidth().rowPin(from: 2).id("pin") }.fillWidth().fillHeight()
+    "#, false);
+    let source = pair.source.as_ref().unwrap().0;
+    pair.scroll = {
+        let handle = crate::find::<PageHandle>(source).unwrap();
+        let guard = handle.lock().unwrap();
+        guard.as_ref().unwrap().page.named_instance("narrow").unwrap() as usize
+    };
+    pair.at(0.);
+    assert_eq!(pair.y("pin"), 120.);
+    pair.at(25.);
+    assert_eq!(pair.y("pin"), 95.);
 }
