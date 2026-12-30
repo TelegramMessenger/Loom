@@ -7,10 +7,8 @@ import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
 import LoomCoreAnimation
-#if !LOOM_ANDROID_DEMO
 import Loom3D
 import LoomUI
-#endif
 #if LOOM_PORTABLE
 import LoomAudio
 import LoomSpelling
@@ -508,10 +506,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public let origin: AnyObject?
-    #if !LOOM_ANDROID_DEMO
     let models: LoomModelAssetSource?
     let ownSounds: LoomAudioAssetSource?
-    #endif
     let probe: Probe?
     private(set) var openedSession: LoomLayoutSession?
     public var session: LoomLayoutSession { openedSession ?? open() }
@@ -730,9 +726,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var submitted: ((String, String) -> Void)?
     public var returned: (() -> Void)?
     var opened: ((String) -> Void)?
-    #if !LOOM_ANDROID_DEMO
     private(set) lazy var scenes = SceneDriver3D.applies(to: document) ? Scenes(self) : nil
-    #endif
     #if LOOM_PORTABLE
     var wordLayers: [String: LoomDustLayer] = [:]
     private var holdsSecretInput: Bool { !secretInputs.isEmpty || painter.texts.holdsSecret || painter.field?.element?.style.secretField.isEmpty == false || rustFieldElement?.style.secretField.isEmpty == false }
@@ -754,9 +748,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (self.document, title, state, updates, libraries) = (document, parts.title, parts.state, parts.updates, parts.libraries)
         (size, initialSize, opensRightToLeft, trust) = (parts.size, parts.size, parts.rightToLeft, parts.trust)
         (origin, probe) = (parts.origin, parts.probe)
-        #if !LOOM_ANDROID_DEMO
         (models, ownSounds) = (parts.models, parts.sounds)
-        #endif
         (theme, chosenTheme, self.images, environment, clock) = (parts.theme, parts.chosenTheme, images, parts.environment, parts.clock)
         shade = parts.background ?? document.meta["background"]?.asString
         (tooltips, type) = (Tooltips(clock), Typesetter(palette: theme, images: images))
@@ -873,9 +865,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func installed(in libraries: LoomLibraries) -> LoomLibraries {
         var installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
-        #if !LOOM_ANDROID_DEMO
         if let scenes { installed = scenes.install(in: installed) }
-        #endif
         return installed
     }
 
@@ -967,7 +957,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         type.spoilers.time = time
         if rootScreen === self { flights?.step(at: time) }
         painter.flights = rootScreen.flights.flatMap { $0.isIdle ? nil : $0 }
-        #if LOOM_NO_SWIFT_ENGINE && LOOM_PORTABLE
+        #if LOOM_PORTABLE
         if holdsOldSecrets || type.needsSweep { type.sweep() }
         if holdsSecretInput || !pendingFieldText.isEmpty || holdsOldSecrets {
             takeUpdates(in: size)
@@ -1183,11 +1173,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
-    #if LOOM_ANDROID_DEMO
-    private static let textKeepsPress = false
-    #else
     private static let textKeepsPress = true
-    #endif
 
     private static func takesPressFirst(_ e: Element) -> Bool {
         [.colorPicker, .timePicker, .codeField, .keyEntry, .tokenField, .searchField].contains(e.kind)
@@ -1360,9 +1346,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let cause {
             if !drawsRustPage { hoverTextAction(at: p) }
             if hoverSegments(p, found.segments?.element) { acted = true }
-            #if !LOOM_ANDROID_DEMO
             if scenes?.hover(p) == true { acted = true }
-            #endif
             if !runtime.rustOnly, !drawsRustPage, hoverHandler.update(found.action, cause: cause, leavingAt: { old in
                 guard let point = p ?? leavingAt, LoomLazyAnchor.isAttached(old, in: runtime) else { return nil }
                 return inside(point, of: old)
@@ -1535,9 +1519,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let e = painter.swipes.open?.element, let local = swipePoint(e, p) { painter.swipes.aim(local) }
             return
         }
-        #if !LOOM_ANDROID_DEMO
         if held { scenes?.drag(to: p) } else { scenes?.cancelPress() }
-        #endif
         if held { gestures.pressedPoint = p }
         if held, let drag = painter.textDrag, drag.isActive || lift(drag, at: p) {
             aim(drag, at: p, modifiers: modifiers)
@@ -1815,9 +1797,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             hostedPointer([[.int(1), .double(point.x), .double(point.y), .null, .bool(true)]], at: point, modifiers: 0)
         } else { hostedPointer([[.int(7), .bool(endsScrub)]], at: .zero, modifiers: 0) }
         releaseCursor()
-        #if !LOOM_ANDROID_DEMO
         scenes?.cancelPress()
-        #endif
         cancelLongPress()
         cancelTextDrag()
         cancelToggle()
@@ -1933,9 +1913,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if modifiers & 2 != 0 { return pressSecondary(at: p) }
         #endif
         if startsLook(at: p, modifiers: modifiers) { return resign() }
-        #if !LOOM_ANDROID_DEMO
         let takenByScene = modifiers & 2 == 0 && scenes?.press(at: p) == true
-        #endif
         cancelLongPress()
         pointerPress = nil
         buttonPressCancelled = false
@@ -1947,14 +1925,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         gestures.pressedPoint = p
         pressStart = p
         if let held = gestures.drag?.last { _ = gestureMouseUp(held, time: clock.now, modifiers: Self.pointerModifiers(modifiers)) }
-        #if !LOOM_ANDROID_DEMO
         if takenByScene {
             buttonPressCancelled = true
             pressedSpoiler = nil
             resign()
             return gestureMouseDown(p, time: clock.now)
         }
-        #endif
         if reachesBody(at: p) {
             if !drawsRustPage { pressBegin(at: p) }
             if bodyPointer(.down, p) { return loom_host_redraw() }
@@ -2153,9 +2129,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let toggle = painter.toggleDrag?.element
         if button == 0, releaseGlass(p, modifiers: modifiers) { return loom_host_redraw() }
         guard button == 0 else { return loom_host_redraw() }
-        #if !LOOM_ANDROID_DEMO
         scenes?.release(at: p)
-        #endif
         let selectsText = Self.textKeepsPress && (selectingText || selectionGrew)
         offerSelection()
         selecting = false
@@ -2733,9 +2707,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func settle() -> Element? {
         var root: Element?
         for _ in 0..<4 {
-            #if !LOOM_ANDROID_DEMO
             scenes?.pendingLayout = true
-            #endif
             let appeared = session.runAppearanceHandlers(), cleared = clearQueries(), measured = runtime.publishGeometry(feedback: .heldUntilSettled)
             guard appeared || cleared || measured else { break }
             root = layout(in: size)
