@@ -2072,14 +2072,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         case .beep:
             LoomView.beep()
         case let .element(e, beep):
-            (e.renderObject as? CodeFieldLayer)?.view = self
-            ((e.renderObject as? CALayer).map { [$0] } ?? attachmentLayers(id: id)).forEach(LoomView.addShake)
+            let drawn = e.kind == .codeField ? rustPage?.layers(of: [e])[ObjectIdentifier(e)] : (e.renderObject as? CALayer).map { [$0] }
+            (drawn ?? attachmentLayers(id: id)).forEach(LoomView.addShake)
             if beep { LoomView.beep() }
         case let .codeFieldEmptyCell(e):
-            if let field = e.renderObject as? CodeFieldLayer {
-                field.view = self
-                field.focusAndShakeEmpty()
-            }
+            (e.renderObject as? CodeFieldLayer)?.focusAndShakeEmpty()
         case let .input(e, isSilent):
             if let input = materializedInput(e) {
                 if isSilent { input.shake(silent: true) } else { input.shake() }
