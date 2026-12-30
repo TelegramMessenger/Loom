@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "loom-animation-clock"
 version = "0.1.0"
+dependencies = [
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-ascii-3d"
@@ -290,6 +293,7 @@ name = "loom-shader-program"
 version = "0.1.0"
 dependencies = [
  "loom-strings",
+ "loom-wire-bytes",
 ]
 
 [[package]]
@@ -310,6 +314,9 @@ version = "0.1.0"
 [[package]]
 name = "loom-strings"
 version = "0.1.0"
+dependencies = [
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-svg"
@@ -327,6 +334,7 @@ name = "loom-text-tools"
 version = "0.1.0"
 dependencies = [
  "loom-strings",
+ "loom-wire-bytes",
 ]
 
 [[package]]
@@ -363,6 +371,9 @@ dependencies = [
 [[package]]
 name = "loom-vectors"
 version = "0.1.0"
+dependencies = [
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-wire-bytes"
