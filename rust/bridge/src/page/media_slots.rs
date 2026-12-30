@@ -537,14 +537,14 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     } else {
         None
     };
-    let cube = match cube {
-        Some((owner, side)) => Some((owner, side, page.unposed_frame(owner).ok()?)),
-        None => None,
-    };
     let ordinary = !controls && found.moves && !found.tilts && found.matrices.is_empty()
         && found.path_scale.is_none() && cube.is_none() && found.tracks.iter().any(|&index| {
             layout.element(index as usize).is_some_and(|element| layout.slot_track(element).is_some())
         });
+    let cube = match cube {
+        Some((owner, side)) => Some((owner, side, page.unposed_frame(owner).ok()?)),
+        None => None,
+    };
     let has_projection = !found.matrices.is_empty() || found.tilts || found.turns || ordinary;
     found.unsupported |= found.turns && (found.path_scale.is_some() || found.moves && !ordinary || cube.is_some());
     let local = found.host.as_ref().filter(|_| !has_projection && cube.is_none() && found.path_scale.is_none()).map(|host| host.owner);
