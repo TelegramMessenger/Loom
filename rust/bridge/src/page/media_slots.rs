@@ -15,6 +15,7 @@ struct Ancestry {
     turns: bool,
     window: bool,
     ancestors: Vec<u32>,
+    levels: Vec<f64>,
     raised: bool,
     own: [f64; 2],
     opacity: f64,
@@ -179,7 +180,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
                                 Value::List(range) if range.count != 0 => {
                                     match values.string(key).ok()? {
                                         "times" | "curves" => continue,
-                                        "opacity" | "x" | "y" | "scale" | "scaleX" | "scaleY" => {}
+                                        "opacity" | "x" | "y" | "scale" | "scaleX" | "scaleY" | "rotation" => {}
                                         "matrix" => found.tilts = true,
                                         "maskRect" if i == at => (found.window, found.tilts) = (true, true),
                                         _ => found.unsupported = true,
@@ -225,6 +226,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
                 found.shift[1] += dy;
             }
         }
+        found.levels.push(shown);
         if i == at { found.own = [opacity, shown]; } else { found.opacity *= shown; }
         let kind = Kind::from_code(parent.kind);
         if clips && i != at { found.clips.push(Clip { inside, depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, path, radius }) }
@@ -405,6 +407,7 @@ fn pulled_back(window: Frame, bounds: Frame, own: Matrix) -> (Frame, String) {
 struct Link {
     element: u32,
     bounds: Frame,
+    level: f64,
     still: Option<Matrix>,
     required: bool,
     keyed: bool,
@@ -430,9 +433,10 @@ impl Handed {
 const SAMPLES_A_SECOND: f64 = 120.;
 const MOST_SAMPLES: f64 = 2048.;
 
-fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame) -> Option<Vec<Handed>> {
+fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame, ordinary: bool) -> Option<Vec<Handed>> {
     let own_window = |i: usize| has_window && i == 0;
     let loops: Vec<_> = chain.iter().enumerate().map(|(i, link)| {
+        if ordinary { return layout.slot_track(link.element) }
         layout.handed_track(link.element).filter(|track| track.has(LoopPart::Matrix) || own_window(i))
     }).collect();
     let spans = loops.iter().flatten().map(|track| track.span()).collect::<Option<Vec<_>>>()?;
@@ -447,6 +451,7 @@ fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame) 
     let pieces = (span[1] * SAMPLES_A_SECOND).ceil().clamp(1., MOST_SAMPLES);
     let mut times: Vec<f64> = (0..=pieces as usize).map(|i| i as f64 / pieces).collect();
     for (track, own) in loops.iter().flatten().zip(&spans) {
+        if ordinary && shared { times.extend(track.slot_times()); }
         if shared { times.extend(track.placing_times()); continue }
         for cycle in 0..(own[3] * (1. + own[2])).ceil().min(MOST_SAMPLES) as usize {
             let back = own[2] != 0. && cycle % 2 == 1;
@@ -462,15 +467,28 @@ fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame) 
     let start = loops.iter().flatten().next().filter(|_| shared).and_then(|track| track.media_start());
     let timing = [span[0], span[1], span[2], span[3], start.unwrap_or(-1.)];
     let mut poses = Handed { kind: 6, span: timing, rows: Vec::with_capacity(times.len()) };
+    let mut fades = Handed { kind: 9, span: timing, rows: Vec::new() };
     let mut windows = Vec::new();
-    let turns = loops.iter().flatten().any(|track| track.has(LoopPart::Matrix));
+    let turns = loops.iter().flatten().any(|track| track.has(LoopPart::Matrix) || ordinary && track.has(LoopPart::Turn));
+    let fades_active = ordinary && loops.iter().flatten().any(|track| track.has(LoopPart::Fade));
     for time in times {
         let mut total = Matrix::IDENTITY;
+        let mut opacity = 1.;
         for (i, (link, track)) in chain.iter().zip(&loops).enumerate() {
             let moment = track.and_then(|track| {
                 let now = span[0] + time * span[1];
                 if shared { Some(time) } else { track.progress(now).or((now < track.span()?[0]).then_some(0.)) }.map(|at| (track, at))
             });
+            if ordinary {
+                let (own, level) = if let Some((track, at)) = moment {
+                    layout.slot_sample(link.element, link.bounds, track, at)?
+                } else {
+                    (link.still.unwrap_or(Matrix::IDENTITY), None)
+                };
+                total = total.concat(own);
+                opacity *= level.unwrap_or(link.level);
+                continue;
+            }
             let plane = moment.and_then(|(track, at)| track.plane(at));
             let own = match plane {
                 Some(_) => layout.mounted_pose(link.element, link.bounds, link.required, link.keyed, plane)?.0,
@@ -482,6 +500,7 @@ fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame) 
             total = total.concat(own);
         }
         if turns { poses.rows.push((time, total.0.to_vec())); }
+        if fades_active { fades.rows.push((time, vec![opacity.clamp(0., 1.)])); }
     }
     let plain = windows.iter().all(|(_, _, _, own)| *own == Matrix::IDENTITY);
     let windows = windows.into_iter().map(|(time, rect, bounds, own)| (time, if plain {
@@ -492,7 +511,7 @@ fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame) 
         (0..keyframe_mask::MAX_VERTICES).flat_map(|i| [points[i.min(last)][0] - frame.x, points[i.min(last)][1] - frame.y]).collect()
     })).collect();
     let windows = Handed { kind: if plain { 7 } else { 8 }, span: timing, rows: windows };
-    Some([poses, windows].into_iter().filter(|track| track.rows.len() > 1).collect())
+    Some([poses, windows, fades].into_iter().filter(|track| track.rows.len() > 1).collect())
 }
 
 fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>], w: &mut Writer) -> Option<Option<std::ops::Range<usize>>> {
@@ -522,8 +541,12 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         Some((owner, side)) => Some((owner, side, page.unposed_frame(owner).ok()?)),
         None => None,
     };
-    let has_projection = !found.matrices.is_empty() || found.tilts || found.turns;
-    found.unsupported |= found.turns && (found.path_scale.is_some() || found.moves || cube.is_some());
+    let ordinary = !controls && found.moves && !found.tilts && found.matrices.is_empty()
+        && found.path_scale.is_none() && cube.is_none() && found.tracks.iter().any(|&index| {
+            layout.element(index as usize).is_some_and(|element| layout.slot_track(element).is_some())
+        });
+    let has_projection = !found.matrices.is_empty() || found.tilts || found.turns || ordinary;
+    found.unsupported |= found.turns && (found.path_scale.is_some() || found.moves && !ordinary || cube.is_some());
     let local = found.host.as_ref().filter(|_| !has_projection && cube.is_none() && found.path_scale.is_none()).map(|host| host.owner);
     let inspect = |page: &mut Page<'_>, index| {
         if has_projection || cube.is_some() && index == at as u32 { page.unposed_frame(index).ok() }
@@ -559,14 +582,18 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         frame.y += (frame.height - height) * 0.5;
         (frame.width, frame.height) = (width, height);
     }
-    let transform = if found.moves && !found.unsupported && !has_projection { Some(motion(page, &found)?) } else { None };
+    let mut transform = if found.moves && !found.unsupported && !has_projection { Some(motion(page, &found)?) } else { None };
     let mut matrix = None;
+    if let Some(t) = transform.filter(|t| t.b != 0. || t.c != 0.) {
+        matrix = Some(Matrix([t.a, t.b, 0., 0., t.c, t.d, 0., 0., 0., 0., 1., 0., t.tx, t.ty, 0., 1.]));
+        transform = None;
+    }
     let mut window = None;
     let mut tracks = Vec::new();
     if has_projection && !found.unsupported {
         let mut total = Matrix::IDENTITY;
         let mut chain = Vec::with_capacity(found.ancestors.len());
-        for &index in &found.ancestors {
+        for (&index, &level) in found.ancestors.iter().zip(&found.levels) {
             let bounds = page.unposed_frame(index).ok()?;
             let layout = page.snapshot().ok()?.layout;
             let element = layout.element(index as usize)?;
@@ -584,11 +611,11 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
             if let Some(own) = own {
                 total = total.concat(own);
             }
-            chain.push(Link { element, bounds, still: own, required, keyed });
+            chain.push(Link { element, bounds, still: own, required, keyed, level });
         }
         if !found.unsupported && !controls {
             let layout = page.snapshot().ok()?.layout;
-            match handed(layout, &chain, found.window, &frame) {
+            match handed(layout, &chain, found.window, &frame, ordinary) {
                 Some(found) => tracks = found,
                 None => found.unsupported = true,
             }
@@ -1489,6 +1516,42 @@ fn moment(rows: &[Vec<f64>], progress: f64) -> Vec<f64> {
 fn rest_frame(corners: [[f64; 2]; 4]) -> [f64; 4] {
     let [a, _, _, d] = corners;
     [a[0], a[1], d[0] - a[0], d[1] - a[1]]
+}
+
+#[test]
+fn hosted_turn_and_fade_are_one_run_under_the_static_parent_opacity() {
+    use super::{host, motion_tests::{change, hosted, test_document}};
+    let source = r#"state on = false
+        ZStack(alignment: .topLeading) {
+            ZStack {
+                Media("probe").frame(width: 40, height: 24).opacity(0.5)
+            }.frame(width: 40, height: 24).keyframes(
+                rotation: on ? [0, 90] : [], x: on ? [0, 20] : [],
+                opacity: on ? [0.2, 1] : [], duration: 0.4, curve: "linear")
+        }.opacity(0.5).fillWidth().fillHeight()"#;
+    let id = hosted(host::tests::hosted_document(&test_document(source), 1));
+    change(id, 0.5, false);
+    change(id, 1., true);
+    let (rest, flags) = slot_probe_corners(id);
+    assert_eq!(flags & 37, 0);
+    let tracks = slot_tracks(id);
+    let [(6, turn, poses), (9, fade, levels)] = &tracks[..] else { panic!("tracks: {}", tracks.len()) };
+    assert_eq!(turn, fade);
+    let [x, y, w, h] = rest_frame(rest);
+    for (time, level) in [(0., 0.05), (0.5, 0.15), (1., 0.25)] {
+        let actual = moment(levels, time)[0];
+        assert!((actual - level).abs() < 1e-6, "{time}: {actual}");
+        let pose = Matrix(moment(poses, time).try_into().unwrap());
+        let corners = project_corners([x, y, w, h], pose);
+        let angle = time * std::f64::consts::FRAC_PI_2;
+        let expected = rest.map(|[a, b]| {
+            let (dx, dy) = (a - x - w / 2., b - y - h / 2.);
+            [x + w / 2. + dx * angle.cos() - dy * angle.sin() + 20. * time,
+                y + h / 2. + dx * angle.sin() + dy * angle.cos()]
+        });
+        assert_corners_near(corners, expected, "native turn");
+    }
+    assert!(crate::free(id));
 }
 
 #[test]

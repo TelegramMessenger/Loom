@@ -349,7 +349,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
 
     private typealias MediaTracks = (control: LoomNativeControl, tracks: [LoomSlotTrack])
     private var mediaTracks: [ObjectIdentifier: MediaTracks] = [:]
-    private static let trackKeys = ["transform", "position", "bounds", "path"].map { "loom.slot." + $0 }
+    private static let trackKeys = ["transform", "position", "bounds", "path", "opacity"].map { "loom.slot." + $0 }
 
     private func playTracks(_ next: [ObjectIdentifier: MediaTracks]) {
         for (key, old) in mediaTracks where next[key]?.tracks != old.tracks {
@@ -368,6 +368,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         for track in item.tracks {
             var played: [(CALayer?, String, [Any])] = []
             switch track.kind {
+            case 9:
+                played = [(layer, "opacity", track.values.map { NSNumber(value: $0[0]) })]
             case 6:
                 played = [(layer, "transform", track.values.map { LoomTransform3D(loom: .list($0.map(Value.double))) ?? .identity }.map { NSValue(caTransform3D: .init(view.nativeLayerTransform($0, for: item.control))) })]
             case 7:
@@ -436,10 +438,15 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             guard let control = view.nativeControl(for: slot.element) else { continue }
             if control.followsAncestorOpacity {
                 view.followStaticOpacity(control, slot.element, nil, level: slot.level)
-                if updateFades { followFade(control, id) }
+                if updateFades && !slot.tracks.contains(where: { $0.kind == 9 }) { followFade(control, id) }
             } else if let opacity = slot.pathOpacity { view.followedOpacity.apply(Float(opacity), to: control.view) }
             else { view.followedOpacity.reset(control.view) }
-            if !slot.tracks.isEmpty, control.followsAncestorMotion || control.followsAncestorTransforms { playing[ObjectIdentifier(control.view)] = (control, slot.tracks) }
+            let tracks = slot.tracks.filter { track in
+                track.kind == 9 ? control.followsAncestorOpacity : control.followsAncestorMotion || control.followsAncestorTransforms
+            }
+            if !tracks.isEmpty {
+                playing[ObjectIdentifier(control.view)] = (control, tracks)
+            }
             guard let pose = slot.pose, control.followsAncestorMotion || control.followsAncestorTransforms else { continue }
             let key = ObjectIdentifier(control.view)
             view.applyNativePose(pose, to: control)
