@@ -1251,7 +1251,7 @@ MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
     #[test]
     fn a_scaled_blur_counts_each_column_in_the_requested_light() {
         let stripes = "fract(position.x * 0.5) < 0.5 ? half4(0, 0, 0, 1) : half4(1, 1, 1, 1)";
-        for (linear, grey) in [(false, 128), (true, 188)] {
+        for (linear, grey) in [(false, 128u8), (true, 188u8)] {
             let passes = format!(r#"["blur": 3, "scale": 0.5, "edge": "extend", "linear": {linear}], ["shader": "mirror"]"#);
             let row = fill_row(stripes, &passes);
             assert_eq!(row[20][3], 255);
