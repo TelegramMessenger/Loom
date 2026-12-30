@@ -68,6 +68,7 @@ mod desktop_dust;
 #[path = "runtime_batch.rs"]
 mod runtime_batch;
 use runtime_batch::desktop_field;
+pub(super) use runtime_batch::DustStep;
 #[path = "token_batch.rs"]
 mod token_batch;
 #[path = "scene_batch.rs"]

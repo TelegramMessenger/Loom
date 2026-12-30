@@ -62,7 +62,10 @@ final class HostDustTests: LayerWindowTestCase {
         }
     }
 
-    private var asks: Bool { (stage.screen.drawsRustPage ? stage.screen : stage.screen.nested.values.first ?? stage.screen).painter.wake.map { $0 <= Dust.frame } == true }
+    private var asks: Bool {
+        XCTAssertFalse(stage.screen.painter.wake.map { $0 <= Dust.frame } == true)
+        return stage.screen.hostedPage?.handle.map { loom_host_page_dust_count($0).tick <= Dust.frame } == true
+    }
 
     func testDustOfAHostedLayerMovesOnlyWhileItIsNotFrozen() throws {
         cover([word])
@@ -111,9 +114,9 @@ final class HostDustTests: LayerWindowTestCase {
     }
 
     func testALayerWithoutWordsIsNotDrawn() throws {
-        func drawn(onlyDust: Bool = false) throws -> Int {
-            if stage.screen.drawsRustPage { return Int(loom_host_page_dust_count(try XCTUnwrap(stage.screen.hostedPage?.handle))) }
-            return try XCTUnwrap(stage.screen.nested.values.first).painter.layers.values.flatMap(\.parts).filter { !onlyDust || $0.dust != nil }.count
+        func drawn() throws -> Int {
+            XCTAssertTrue(stage.screen.drawsRustPage)
+            return Int(loom_host_page_dust_count(try XCTUnwrap(stage.screen.hostedPage?.handle)).count)
         }
         cover([])
         try show()
@@ -122,7 +125,7 @@ final class HostDustTests: LayerWindowTestCase {
         XCTAssertFalse(asks)
         cover([word])
         draw()
-        XCTAssertEqual(try drawn(onlyDust: true), 1)
+        XCTAssertEqual(try drawn(), 1)
         XCTAssertTrue(asks)
     }
 

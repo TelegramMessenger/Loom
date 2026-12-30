@@ -522,7 +522,7 @@ mod tests {
         pages.frame();
         pages.begin_at(11.);
         let word = HostedWord { rect: [60., 40., 80., 20.], births: 100., stream: 1, from: 0., until: 1. };
-        assert!(pages.dust("dust", [200., 100.], 0xff0000ff, 0.75, word));
+        assert!(pages.dust("dust", [200., 100.], 0xff0000ff, 0.75, true, word));
         let surface = Surface { width: 200., height: 100., scale: 1., effects: false };
         pages.draw(page, surface).unwrap();
         let id = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "word").unwrap()).0).unwrap();

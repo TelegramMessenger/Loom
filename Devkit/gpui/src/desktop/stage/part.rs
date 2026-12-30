@@ -26,6 +26,8 @@ pub(super) enum Draw {
     Spin(super::soft::Spin),
     #[cfg(feature = "desktop")]
     Particles(Rc<super::runtime_render::ParticleStep>, gpui::Point<Pixels>),
+    #[cfg(feature = "desktop")]
+    Dust(Rc<super::runtime_render::DustStep>, gpui::Point<Pixels>),
 }
 
 #[cfg(feature = "desktop")]
@@ -161,6 +163,7 @@ impl Stage {
                 Draw::Inline(key, _) if !self.parts.is_open() => Draw::Inline(*key, None),
                 Draw::Quad(step) => Draw::Quad(TimedQuad { clip, bounds: step.bounds + by, ..step.clone() }),
                 Draw::Particles(step, offset) => Draw::Particles(step.clone(), *offset + by),
+                Draw::Dust(step, offset) => Draw::Dust(step.clone(), *offset + by),
                 Draw::Spin(step) => {
                     let placed = step.placed(by, clip);
                     if !step.current() {
@@ -407,7 +410,7 @@ impl Part {
             #[cfg(feature = "desktop")]
             Draw::Spin(spin) => spin.reach(stage.scale),
             #[cfg(feature = "desktop")]
-            Draw::Particles(..) => self.clip,
+            Draw::Particles(..) | Draw::Dust(..) => self.clip,
         };
         Some(area.intersect(&self.clip))
     }
@@ -495,6 +498,8 @@ impl Part {
             #[cfg(feature = "desktop")]
             Draw::Particles(step, by) => step.play(time, *by),
             #[cfg(feature = "desktop")]
+            Draw::Dust(step, by) => step.play(time, *by),
+            #[cfg(feature = "desktop")]
             Draw::Quad(step) => {
                 let (item, wait) = step.sample(time);
                 if let Some(item) = item { stage(|s| s.frame.items.push(item)); }
@@ -541,6 +546,11 @@ impl Part {
 }
 
 impl Scene {
+    #[cfg(all(feature = "capture", feature = "desktop"))]
+    pub(crate) fn dust_tick(&self) -> Option<f64> {
+        self.visible_parts().filter(|part| matches!(part.draw, Draw::Dust(..)) && part.due.is_finite()).map(|part| part.wait).reduce(f64::min)
+    }
+
     #[cfg(feature = "desktop")]
     pub(super) fn spin_count(&self) -> usize {
         self.parts.iter().filter(|part| matches!(part.draw, Draw::Spin(_))).count()

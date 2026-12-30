@@ -1182,12 +1182,12 @@ impl DesktopPages {
     }
 
     #[cfg(feature = "capture")]
-    pub(crate) fn dust_count(&self, handle: u64) -> Option<usize> {
+    pub(crate) fn dust_count(&self, handle: u64) -> Option<(usize, Option<f64>)> {
         let (_, _, page) = self.pages.iter().find(|(id, _, _)| *id == handle)?;
         if page.is_guarded() || page.root.public.is_some() { return None; }
         loom_bridge::with_page_snapshot(handle, |snapshot| {
             let protection = protection::inspect(&snapshot, true).ok()?;
-            (!protection.guarded && protection.public.is_none() && page.root.resources.text.revision()? == (&snapshot).into()).then_some(page.dust_count)
+            (!protection.guarded && protection.public.is_none() && page.root.resources.text.revision()? == (&snapshot).into()).then(|| (page.dust_count, page.presenter.scene.as_ref().and_then(Scene::dust_tick)))
         })?
     }
 
@@ -1200,7 +1200,7 @@ impl DesktopPages {
         }
     }
 
-    pub(crate) fn dust(&mut self, name: &str, size: [f64; 2], color: u32, time: f64, word: loom_render::word_dust::HostedWord) -> bool {
+    pub(crate) fn dust(&mut self, name: &str, size: [f64; 2], color: u32, time: f64, frozen: bool, word: loom_render::word_dust::HostedWord) -> bool {
         if name.is_empty() || name.len() > 256 || self.words >= 16_384 || !time.is_finite()
             || !size.into_iter().all(|v| v.is_finite() && v > 0.)
             || !word.rect.into_iter().all(f64::is_finite) || !(word.births > 0. && word.births <= 6001.)
@@ -1211,7 +1211,7 @@ impl DesktopPages {
         self.words += 1;
         let layers = &mut self.asked.dust;
         if !layers.contains_key(name) {
-            layers.insert(name.to_owned(), loom_render::word_dust::HostedDust { size, color, time, words: Vec::new() });
+            layers.insert(name.to_owned(), loom_render::word_dust::HostedDust { size, color, time, frozen, words: Vec::new() });
         }
         layers.get_mut(name).unwrap().words.push(word);
         true
