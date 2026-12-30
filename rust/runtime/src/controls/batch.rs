@@ -1877,7 +1877,7 @@ impl Controls {
                         }
                         continue;
                     }
-                    if precise || self.reduces_motion {
+                    if precise {
                         self.wheel_roll = None;
                     }
                     if precise
@@ -3384,8 +3384,11 @@ impl Controls {
                     entry.redirects = !strip.horizontal_only
                         || !precise && strip.passing_distance(delta.y).is_some();
                     entry.mirrored = !precise && t.rtl;
-                } else if rolls && let Some((at, roll)) = self.wheel_roll && at == id {
+                } else if let Some((at, roll)) = self.wheel_roll && at == id {
                     pending = Some((id, roll.pending));
+                    if self.reduces_motion {
+                        self.wheel_roll = None;
+                    }
                     if roll.pending * delta.y < 0. {
                         entry.offset = s.clamp(entry.offset + roll.pending);
                     }
@@ -3410,10 +3413,10 @@ impl Controls {
                 self.changes.push(Change::Consumed);
                 return;
             }
+            if pending.is_some_and(|(id, _)| id == step.instance) {
+                pending = None;
+            }
             let place = if rolls && step.axis == Axis::Vertical {
-                if pending.is_some_and(|(id, _)| id == step.instance) {
-                    pending = None;
-                }
                 let Some(earlier) = turned.replace(step) else {
                     return;
                 };
@@ -3442,7 +3445,7 @@ impl Controls {
         if axis == Axis::Vertical && let Some((id, distance)) = pending {
             if distance * pixels.y > 0. {
                 self.wheel_roll = None;
-            } else if turned.is_some() && let Some(mut s) = scene.targets[id as usize].scroll {
+            } else if (turned.is_some() || self.reduces_motion) && let Some(mut s) = scene.targets[id as usize].scroll {
                 let start = s.value;
                 s.settle(s.clamp(start + distance));
                 if s.value != start {

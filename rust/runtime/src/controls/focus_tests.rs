@@ -589,10 +589,16 @@ fn small_wheel_remainders_keep_rolling_at_fractional_scale() {
         (-1., (0., 197.), 77., [200., 200., 200.]),
         (1., (77., 3.), 0., [0., 0., 0.]),
     ] {
-        for (reduced, extra) in [(false, 0), (true, 0), (false, 1), (false, 2)] {
+        for (first_reduced, next_reduced, extra) in [
+            (false, false, 0),
+            (true, true, 0),
+            (false, true, 0),
+            (false, false, 1),
+            (false, false, 2),
+        ] {
             let mut f = Fixture::default();
             let mut c = Controls::default();
-            c.reduces_motion = reduced;
+            c.reduces_motion = first_reduced;
             let mut scene = f.scene();
             scene.scale = 1.25;
             scene.targets[1].identity = crate::identity::InstanceId(1);
@@ -602,8 +608,9 @@ fn small_wheel_remainders_keep_rolling_at_fractional_scale() {
                 TimedInput { time: 1., event: Input::WheelRules { rolls: true, embedded: false } },
                 wheel_notch(1., dy),
                 TimedInput { time: 1.20, event: Input::WheelFrame },
-                wheel_notch(1.21, dy),
             ]);
+            c.reduces_motion = next_reduced;
+            c.batch(&mut scene, &[wheel_notch(1.21, dy)]);
             assert_eq!(scene.targets[1].scroll.unwrap().value, end_child);
             let first_step = scene.targets[0].scroll.unwrap().value;
             if extra != 0 {
@@ -612,7 +619,7 @@ fn small_wheel_remainders_keep_rolling_at_fractional_scale() {
             c.batch(&mut scene, &[TimedInput { time: 2., event: Input::WheelFrame }]);
             assert_eq!(scene.targets[1].scroll.unwrap().value, end_child);
             assert_eq!(scene.targets[0].scroll.unwrap().value, end_parent[extra]);
-            assert_eq!(first_step, if reduced { end_parent[0] } else { parent });
+            assert_eq!(first_step, if next_reduced { end_parent[0] } else { parent });
         }
     }
 }

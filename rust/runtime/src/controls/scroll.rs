@@ -177,23 +177,24 @@ impl WheelRoll {
         let bend = Self::PACE * self.rest - self.speed;
         let fade = (-Self::PACE * past).exp();
         let left = (self.rest + bend * past) * fade;
-        let start = position.value;
-        let destination = start + self.pending;
         let finished = left.abs() < 1.;
-        let wanted = if finished {
-            destination
-        } else {
-            let rounded = (left * scale).round() / scale;
-            if rounded.abs() >= self.pending.abs() { start } else { destination - rounded }
-        };
-        let reached = position.clamp(wanted);
-        if start != wanted && start != reached {
-            position.settle(reached);
+        let rounded = if finished { 0. } else { (left * scale).round() / scale };
+        let mut pending = self.pending;
+        if rounded.abs() < pending.abs() {
+            let destination = position.value + pending;
+            let wanted = destination - rounded;
+            let reached = position.clamp(wanted);
+            if position.value != reached {
+                position.settle(reached);
+            }
+            if (wanted - reached).abs() > 1e-6 {
+                return None;
+            }
+            pending = destination - reached;
         }
-        let stopped = finished || start != wanted && (wanted - reached).abs() > 1e-6;
-        (!stopped).then_some(Self {
+        (!finished).then_some(Self {
             rest: left,
-            pending: destination - position.value,
+            pending,
             speed: Self::PACE * left - bend * fade,
             time: now,
         })
