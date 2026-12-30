@@ -252,6 +252,7 @@ impl DesktopScenes {
                     program,
                     words: effect.words.as_slice().into(),
                     reaches: effect.reaches,
+                    inputs: effect.inputs.clone(),
                 });
             }
         }

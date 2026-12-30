@@ -1316,7 +1316,7 @@ impl Shader {
         } else {
             None
         };
-        let raw_textures = if fills && placed.is_none() {
+        let raw_textures = if placed.is_none() && (fills || name != "mosaic") {
             fields.find("textures")?.filter(|&v| v != Value::Null)
         } else {
             None
