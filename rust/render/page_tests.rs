@@ -3734,6 +3734,39 @@ fn a_blurred_picture_keeps_its_round_corners_and_the_background_of_its_view() {
 }
 
 #[test]
+fn a_glyph_range_fades_between_only_the_visible_parts() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let _guard = media::tests::exclusive();
+    let bytes = scroll_document(r##"state text = "AAA111"
+        Text(text).font(20).color("#ff0000").glyphRange(0, 3).contentTransition("textMorph")
+            .frame(width: 160, height: 40, alignment: .topLeading)"##);
+    let mut capture = Capture::open(160., 40., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 160., height: 40. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut native = NativePage::default();
+    let mut show = |now, value: &str| {
+        surface.now = now;
+        let change = PageEvent::Set(SlotId(0), StateInput::Text(value));
+        let snapshot = page.step(&[change], &[], surface, &mut measure).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        capture.expose().unwrap()
+    };
+    let before = show(1., "AAA111");
+    let start = show(2., "BBB222");
+    let middle = show(2.06, "BBB222");
+    let after = show(3., "BBB222");
+    assert!(start == before);
+    assert!(middle != before && middle != after && before != after);
+    for image in [before, middle, after] {
+        let last = image.enumerate_pixels().filter(|(_, _, pixel)| pixel[0] > 0).map(|(x, _, _)| x).max().unwrap();
+        assert!(last < 48, "{last}");
+    }
+}
+
+#[test]
 fn a_glyph_range_draws_only_its_part_of_the_text() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 
