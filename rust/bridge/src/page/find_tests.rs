@@ -572,6 +572,7 @@ fn kept_rows_have_a_limit() {
 fn search(count: u32, glyphs: usize, found: usize) -> Search {
     let place = |_| Found { row: 0, spot: Spot { list: InstanceId(0), key: Vec::new(), path: Vec::new() }, units: 0..1, string: String::new() };
     Search {
+        kept: None,
         id: 1,
         node: 0,
         query: "aa".into(),
@@ -682,6 +683,22 @@ fn equal_rows_of_two_lists_keep_their_matches_apart() {
     assert_eq!(segments.len(), 2);
     let found: Vec<_> = ids.iter().map(|&id| page.ask("findShown", &[Int(id), Int(0), Int(generation)]).unwrap().count()).collect();
     assert_eq!(found, [0, 1]);
+}
+
+#[test]
+fn a_search_keeps_the_row_it_was_told_to_keep() {
+    let page = TestPage::new(ROWS);
+    let scroll = with_page_snapshot(page.0, |s| s.session.instances().iter().position(|i| i.kind == Kind::Scroll as u8).unwrap()).unwrap() as u32;
+    let move_by = |distance| page.live(|live| bridge::perform(live, live.surface, &[], &[bridge::Scroll { instance: scroll, distance }], Output::Advance).unwrap());
+    let is_built = |row| with_page_snapshot(page.0, |s| s.session.instances().iter().any(|i| i.row_index == Some(row))).unwrap();
+    assert!(is_built(0));
+    let mut reply = page.ask("findOpen", &[Int(page.list()), word("needle"), Null, Bool(true), Int(0)]).unwrap();
+    let id = reply.count() as i64;
+    move_by(2000.);
+    assert!(is_built(0), "the kept row was let go");
+    page.ask("findEnd", &[Int(id)]).unwrap();
+    move_by(10.);
+    assert!(!is_built(0), "the row is still kept after the search ended");
 }
 
 #[test]

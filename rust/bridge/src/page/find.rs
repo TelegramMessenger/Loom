@@ -115,6 +115,7 @@ enum Status {
 }
 
 struct Search {
+    kept: Option<u32>,
     id: u32,
     node: u32,
     query: String,
@@ -387,6 +388,13 @@ fn name_rows(snapshot: &Snapshot<'_, '_>, searches: &[Search], leaves: &mut [Lea
     Some(())
 }
 
+fn built_row(snapshot: &Snapshot<'_, '_>, node: u32, wanted: &[u8]) -> Option<u32> {
+    let (list, ..) = queries::search_list(snapshot, node)?;
+    let session = snapshot.session;
+    let rows = session.instances().iter().enumerate().filter(|(_, item)| item.parent == Some(list));
+    rows.filter(|&(at, _)| key(session, at as u32).is_some_and(|key| key == wanted)).find_map(|(_, item)| item.row_index)
+}
+
 fn values(session: &Session<'_>, scope: &Scope) -> Option<Vec<u8>> {
     let mut values = Writer(Vec::new());
     for (slot, _) in &scope.inputs {
@@ -653,8 +661,8 @@ impl LivePage {
             ("findGlyphs", &[id, Input::List(answers)]) => self.find_glyphs(id, answers),
             ("findMatches", &[generation, Input::Text(query)]) => self.find.matches(generation, query),
             ("findMarks", &[generation, Input::List(matches), chosen]) => self.find.marks(generation, matches, chosen),
-            ("findOpen", &[node, Input::Text(query), basis, Input::Bool(has_trees)]) => {
-                self.find_open(node, query, basis, has_trees)
+            ("findOpen", &[node, Input::Text(query), basis, Input::Bool(has_trees), ref kept @ ..]) => {
+                self.find_open(node, query, basis, has_trees, kept.first().copied())
             }
             ("findRows", &[id, most]) => self.find_rows(id, most),
             ("findShown", &[id, index, generation]) => self.find.shown(id, index, generation),
@@ -698,11 +706,19 @@ impl LivePage {
         Some(Vec::new())
     }
 
-    fn find_open(&mut self, node: Input<'_>, query: &str, basis: Input<'_>, has_trees: bool) -> Option<Vec<u8>> {
+    fn find_open(&mut self, node: Input<'_>, query: &str, basis: Input<'_>, has_trees: bool, kept: Option<Input<'_>>) -> Option<Vec<u8>> {
         let node = integer(node)?;
         let snapshot = self.page.snapshot().ok()?;
         let (scope, environment) = scope(&snapshot, node)?;
         let values = values(snapshot.session, &scope)?;
+        let kept = match kept {
+            None | Some(Input::Null) => None,
+            Some(wanted) => {
+                let mut w = Writer(Vec::new());
+                library::input(&mut w, wanted)?;
+                built_row(&snapshot, node, &w.0)
+            }
+        };
         let basis = match basis {
             Input::Null => None,
             basis => {
@@ -741,7 +757,9 @@ impl LivePage {
             omitted: false,
             found: Vec::new(),
             waiting: Vec::new(),
+            kept,
         });
+        self.keep_found_rows();
         Some(w.0)
     }
 
@@ -890,12 +908,18 @@ impl LivePage {
         Some(w.0)
     }
 
+    fn keep_found_rows(&mut self) {
+        let rows = self.find.searches.iter().filter_map(|search| Some((search.scope.list, search.kept?)));
+        self.page.keep_for_search(rows.collect());
+    }
+
     fn find_end(&mut self, id: Input<'_>) -> Option<Vec<u8>> {
         match id {
             Input::Null => self.find.kept = Kept::default(),
             id => {
                 let id: u32 = integer(id)?;
                 self.find.searches.retain(|search| search.id != id);
+                self.keep_found_rows();
             }
         }
         Some(Vec::new())

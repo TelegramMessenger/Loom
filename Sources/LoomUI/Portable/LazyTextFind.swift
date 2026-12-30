@@ -39,7 +39,9 @@ public final class LoomLazyTextSearch {
         let environment = view.runtime.environment
         let basis: Value = keeps ? .list([.int(facts.theme), .int(Int(truncatingIfNeeded: facts.revealed)), .int(LoomTextMetrics.fontsRevision), .double(view.layoutEngine.scale),
                                           .string(environment?.loomLocale.identifier ?? ""), .string(environment?.loomTimeZone.identifier ?? "")]) : .null
-        guard var reply = page.observe([.string("findOpen"), .int(Int(list.node)), .string(query), basis, .bool(LoomView.typesetsElements)]),
+        var selected = view.activeTextSelection?.element
+        while let row = selected, let parent = row.parent, parent !== list { selected = parent }
+        guard var reply = page.observe([.string("findOpen"), .int(Int(list.node)), .string(query), basis, .bool(LoomView.typesetsElements), selected.flatMap { $0.parent === list ? $0.key : nil } ?? .null]),
               let id = reply.count(), let count = reply.count() else { return nil }
         (self.view, self.list, self.page, self.id, self.facts, self.projection, totalRows) = (view, list, page, id, facts, projection, count)
         if query.isEmpty { status = .complete }
@@ -62,6 +64,7 @@ public final class LoomLazyTextSearch {
         guard retainsSelection, status != .incomplete else { return }
         retainsSelection = false
         view?.activeTextSearches -= 1
+        _ = page.observe([.string("findEnd"), .int(id)])
     }
 
     private func holdsFacts() -> Bool {
