@@ -322,7 +322,9 @@ final class LoomPlainSurface: LoomViewSurface {
     }
 
     func wear(_ theme: LoomTheme) {
+        let refonts = !measurer.theme.sameFonts(theme)
         measurer.theme = theme
+        if refonts { measurer.reset() }
         session.runtime.root.invalidateSubtreeLayout()
     }
 }

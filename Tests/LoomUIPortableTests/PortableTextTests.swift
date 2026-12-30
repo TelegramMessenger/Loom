@@ -207,6 +207,15 @@ final class PortableTextTests: XCTestCase {
         return ink
     }
 
+    func testInkMeasuresTheSameLabelAgainWhenTheThemeFontChanges() throws {
+        let ink = try ink("Text(\"Topic\").font(.body).id(\"label\")")
+        let before = try XCTUnwrap(ink.geometry(of: "label")).frame.height
+        var theme = LoomTheme.light
+        theme.fontSizes["body"] = (36, "regular")
+        ink.prepare(state: [:], size: CGSize(width: 200, height: 100), theme: theme)
+        XCTAssertGreaterThan(try XCTUnwrap(ink.geometry(of: "label")).frame.height, before)
+    }
+
     func testInkLaysOutADocumentAndReportsItsParts() throws {
         let ink = try ink("""
         VStack {

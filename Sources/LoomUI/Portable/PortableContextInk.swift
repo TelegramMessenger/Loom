@@ -27,7 +27,10 @@ public final class LoomContextInk {
     public init(document: Document, trust: LoomTrust) { page = LoomInkPage(document, trust, measurer) }
 
     public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme, fonts: [String: LoomFont], labels: [String: LoomCoreTextBackend.Label] = [:]) {
-        measurer.theme = resolve(theme: theme, fonts: fonts)
+        let resolved = resolve(theme: theme, fonts: fonts)
+        let refonts = !measurer.theme.sameFonts(resolved)
+        measurer.theme = resolved
+        if refonts { measurer.reset() }
         self.labels = labels
         resources &+= 1
         page.place(state, size, scale: 2, resources: resources)
