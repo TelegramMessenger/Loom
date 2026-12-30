@@ -116,14 +116,17 @@ LoomModalMotion loom_modal_retarget(LoomModalRun run, LoomControlRect modal, dou
 LoomModalPlayback loom_modal_run_play(LoomModalRun *_Nonnull run, LoomModalMotion motion, double scale);
 LoomModalEnding loom_modal_run_finish(LoomModalRun *_Nonnull run, uint64_t generation, bool cancel);
 typedef struct { LoomModalFrame frame; LoomModalEnding finish; bool completed; } LoomModalTick;
+typedef struct { double duration; size_t count; uint64_t generation; } LoomModalTrack;
+typedef struct { LoomControlRect frame, viewport; LoomModalPoint origin, unit; bool live; } LoomModalLanding;
 
 LoomModalFrame loom_modal_frame(LoomModalStyle style, LoomControlRect control, LoomControlRect modal, LoomModalSize content, LoomModalPoint anchor, LoomControlRect landing, LoomControlRect viewport, bool live, LoomModalPoint center, double fraction, LoomModalSample sample);
 LoomControlRect loom_modal_displayed(LoomControlRect bounds, LoomModalSize layer, LoomModalPoint anchor, double a, double b, double c, double d, double tx, double ty);
 LoomModalSize loom_modal_content(LoomModalSize size);
-LoomBridgeAnswer loom_modal_player(LoomModalStyle style, LoomControlRect control, LoomControlRect modal, bool opening, LoomControlRect start, bool starting, LoomModalSize size, LoomControlRect viewport, bool live, bool reduced);
+LoomBridgeAnswer loom_modal_player(LoomModalStyle style, LoomControlRect control, LoomControlRect modal, bool opening, LoomControlRect start, bool starting, LoomModalSize size, LoomModalPoint anchor, LoomModalLanding landing, bool reduced);
+LoomModalTrack loom_modal_track(uint64_t id, double scale, LoomModalFrame *_Nonnull frames, size_t capacity);
 LoomModalFrame loom_modal_redirect(uint64_t id, LoomControlRect modal, LoomModalSize size, double now, double shadow);
 LoomModalTick loom_modal_advance(uint64_t id, double now, bool running, double shadow);
-LoomModalEnding loom_modal_cancel(uint64_t id);
+LoomModalEnding loom_modal_end(uint64_t id, uint64_t generation, bool cancelled);
 
 
 #define LOOM_ROLL_DIGIT_LIMIT 32

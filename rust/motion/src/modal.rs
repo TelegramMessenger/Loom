@@ -234,6 +234,8 @@ pub struct Landing {
     pub frame: Rect,
     pub viewport: Rect,
     pub area: f64,
+    pub origin: Point,
+    pub unit: Point,
 }
 pub fn intersection(a: Rect, b: Rect) -> Option<Rect> {
     if a.is_null() || b.is_null() {
@@ -260,7 +262,12 @@ fn area(a: Rect, b: Rect) -> f64 {
 }
 impl Landing {
     pub fn new(frame: Rect, viewport: Rect) -> Self {
-        Self { frame, viewport, area: area(viewport, frame) }
+        let (origin, unit) = (Point::default(), Point { x: 1., y: 1. });
+        Self { frame, viewport, area: area(viewport, frame), origin, unit }
+    }
+    pub fn place(self, p: Point) -> Point {
+        let Self { origin: o, unit: u, .. } = self;
+        Point { x: o.x + p.x * (u.x - o.x), y: o.y + p.y * (u.y - o.y) }
     }
     pub fn offset(self, center: Point) -> Point {
         Point { x: center.x - self.frame.mid_x(), y: center.y - self.frame.mid_y() }
@@ -323,7 +330,7 @@ impl Morph {
         (0..count).map(move |i| self.frame(motion, i as f64 / count.saturating_sub(1) as f64))
     }
     pub fn frame(&self, motion: &ModalMotion, fraction: f64) -> ModalMorphFrame {
-        self.converted_frame(motion, fraction, |p| p)
+        self.converted_frame(motion, fraction, |p| self.landing.map_or(p, |landing| landing.place(p)))
     }
     pub fn converted_frame(
         &self,
@@ -467,6 +474,7 @@ pub struct ModalMorphPlayer {
     morph: Morph,
     run: ModalMorphRun,
     start: Option<f64>,
+    scale: f64,
     shown: Rect,
     playing: bool,
 }
@@ -475,6 +483,12 @@ pub struct Tick {
     pub finish: Option<Finish>,
     pub completed: bool,
 }
+pub struct Track<F> {
+    pub duration: f64,
+    pub count: usize,
+    pub generation: u64,
+    pub frames: F,
+}
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerConfig {
     pub opening: bool,
@@ -482,29 +496,24 @@ pub struct PlayerConfig {
     pub modal: Rect,
     pub starting: Option<Rect>,
     pub size: Size,
+    pub anchor: Point,
     pub style: ModalMorphStyle,
-    pub viewport: Option<Rect>,
+    pub landing: Option<Landing>,
     pub reduced: bool,
 }
 
 impl ModalMorphPlayer {
     pub fn new(config: PlayerConfig) -> Option<Self> {
-        let PlayerConfig { opening, control, modal, starting, size, style, viewport, reduced } = config;
+        let PlayerConfig { opening, control, modal, starting, size, anchor, style, landing, reduced } = config;
         if !ModalMorphRun::can_start(reduced, ModalMorphRun::moves_content(size), control, modal) {
             return None;
         }
-        let morph = Morph {
-            control,
-            style,
-            content_size: size,
-            anchor: Point { x: 0.5, y: 0.5 },
-            landing: viewport.map(|v| Landing::new(control, v)),
-        };
-        let mut run = ModalMorphRun::new(opening, viewport.is_some());
+        let morph = Morph { control, style, content_size: size, anchor, landing };
+        let mut run = ModalMorphRun::new(opening, landing.is_some());
         let motion = ModalMotion::transition(control, modal, opening, starting);
         let shown = motion.sample(0.).0;
         run.play(motion);
-        Some(Self { morph, run, start: None, shown, playing: true })
+        Some(Self { morph, run, start: None, scale: 1., shown, playing: true })
     }
     pub fn set_shadow_opacity(&mut self, opacity: f64) {
         self.morph.style.shadow_opacity = opacity;
@@ -519,13 +528,24 @@ impl ModalMorphPlayer {
         Some(self.morph.frame(self.run.motion()?, 0.))
     }
     pub fn retarget(&mut self, modal: Rect, size: Size, now: f64) -> Option<ModalMorphFrame> {
-        let next = self.run.retargeted(modal, springs(true), || self.start.map_or(0., |t| elapsed(now, t, 1.)))?;
+        let next =
+            self.run.retargeted(modal, springs(true), || self.start.map_or(0., |t| elapsed(now, t, self.scale)))?;
         self.morph.content_size = content_size(size);
         self.start = None;
         self.run.play(next);
         let frame = self.first()?;
         self.shown = frame.rect;
         Some(frame)
+    }
+    pub fn track(&mut self, scale: f64) -> Option<Track<impl Iterator<Item = ModalMorphFrame> + '_>> {
+        (self.start, self.scale) = (Some(0.), scale);
+        let motion = self.run.motion()?;
+        let (duration, count) = motion.playback(scale);
+        Some(Track { duration, count, generation: self.run.generation, frames: self.morph.frames(motion, count) })
+    }
+    pub fn end(&mut self, generation: u64) -> (Stop, Option<Finish>) {
+        let stop = self.run.stopped(generation);
+        (stop, if stop == Stop::Finishes { self.run.finish() } else { None })
     }
     pub fn advance(&mut self, now: f64) -> Option<Tick> {
         if !self.playing {
@@ -537,8 +557,7 @@ impl ModalMorphPlayer {
         self.shown = frame.rect;
         let completed = fraction == 1.;
         self.playing = !completed;
-        let finish =
-            if completed && self.run.stopped(self.run.generation) == Stop::Finishes { self.run.finish() } else { None };
+        let finish = if completed { self.end(self.run.generation).1 } else { None };
         Some(Tick { frame, finish, completed })
     }
     pub fn cancel(&mut self) -> Option<Finish> {

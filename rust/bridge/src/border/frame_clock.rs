@@ -5,7 +5,7 @@ mod roll;
 mod swipe;
 mod text_path;
 
-use super::{Number, guard, lend, lend_written};
+use super::{Number, guard, lend, lend_mut, lend_written};
 use loom_animation_clock::{
     self as clock, FramePacer, Kind, Preset, RatePreference, ResidualMotion, Timing,
 };
@@ -210,7 +210,7 @@ impl From<Style> for ModalMorphStyle {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Frame {
     fraction: f64,
     rect: Rect,
@@ -321,6 +321,31 @@ fn refused_motion() -> ModalMotion {
 
 #[repr(C)]
 #[derive(Default)]
+struct Track {
+    duration: f64,
+    count: usize,
+    generation: u64,
+}
+
+#[repr(C)]
+struct LandingPlace {
+    frame: Rect,
+    viewport: Rect,
+    origin: Point,
+    unit: Point,
+    live: bool,
+}
+
+impl From<LandingPlace> for Option<Landing> {
+    fn from(l: LandingPlace) -> Self {
+        l.live.then(|| Landing { origin: l.origin, unit: l.unit, ..Landing::new(l.frame, l.viewport) })
+    }
+}
+
+impl Number for Frame {}
+
+#[repr(C)]
+#[derive(Default)]
 struct Tick {
     frame: Frame,
     finish: Ending,
@@ -342,10 +367,17 @@ control_calls! {
     fn loom_modal_displayed(bounds:Rect, layer:Size, anchor:Point, a:f64, b:f64, c:f64, d:f64, tx:f64, ty:f64) -> Rect = bounds,
         modal::displayed_bounds(bounds, layer, anchor, [a, b, c, d, tx, ty]);
     fn loom_modal_content(size:Size) -> Size = Size::default(), modal::content_size(size);
-    fn loom_modal_player(style:Style, control:Rect, modal:Rect, opening:bool, start:Rect, starting:bool, size:Size, viewport:Rect, live:bool, reduced:bool) -> crate::LoomBridgeAnswer = crate::FAILED_ANSWER, {
-        let config = PlayerConfig { opening, control, modal, starting: starting.then_some(start), size, style: style.into(), viewport: live.then_some(viewport), reduced };
+    fn loom_modal_player(style:Style, control:Rect, modal:Rect, opening:bool, start:Rect, starting:bool, size:Size, anchor:Point, landing:LandingPlace, reduced:bool) -> crate::LoomBridgeAnswer = crate::FAILED_ANSWER, {
+        let config = PlayerConfig { opening, control, modal, starting: starting.then_some(start), size, anchor, style: style.into(), landing: landing.into(), reduced };
         crate::keep(|_| 0, || ModalMorphPlayer::new(config).map(Mutex::new))
     };
+    fn loom_modal_track(id:u64, scale:f64, frames:*mut Frame, capacity:usize) -> Track = Track::default(), player(id, |p| {
+        let Some(track) = p.track(scale) else { return Track::default() };
+        if track.count <= capacity {
+            lend_mut(frames, capacity, |out| out.into_iter().flatten().zip(track.frames).for_each(|(out, frame)| *out = frame.into()));
+        }
+        Track { duration: track.duration, count: track.count, generation: track.generation }
+    });
     fn loom_modal_redirect(id:u64, modal:Rect, size:Size, now:f64, shadow:f64) -> Frame = Frame::default(), player(id, |p| {
         p.set_shadow_opacity(shadow);
         p.retarget(modal, size, now).map(Frame::from).unwrap_or_default()
@@ -358,7 +390,13 @@ control_calls! {
         let Some(tick) = p.advance(now) else { return Tick::default() };
         Tick { frame: tick.frame.into(), finish: tick.finish.into(), completed: tick.completed }
     });
-    fn loom_modal_cancel(id:u64) -> Ending = Ending::default(), player(id, |p| Ending::from(p.cancel()));
+    fn loom_modal_end(id:u64, generation:u64, cancelled:bool) -> Ending = Ending::default(), player(id, |p| {
+        if cancelled {
+            return p.cancel().into();
+        }
+        let (stop, finish) = p.end(generation);
+        Ending { outdated: stop == modal::Stop::Outdated, ..finish.into() }
+    });
 }
 
 #[derive(Default)]
