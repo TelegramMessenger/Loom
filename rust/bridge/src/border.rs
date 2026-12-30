@@ -568,13 +568,8 @@ extern "C" fn loom_spelling_check(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_spelling_accept(speller: u64, word: *const u16, length: usize, keeps: bool) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(word, length, |word| spelling::accept(speller, word, keeps)))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_suggestions(speller: u64, text: *const u16, length: usize, limit: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(text, length, |text| spelling::suggestions(speller, text, limit)))
+extern "C" fn loom_spelling_suggestions(speller: u64, word: *const u16, length: usize, limit: usize, accepts: bool, keeps: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(word, length, |word| spelling::spelling_word(speller, word, limit, accepts, keeps)))
 }
 
 #[unsafe(no_mangle)]
@@ -4012,12 +4007,12 @@ mod spelling_tests {
         let word: Vec<u16> = "wrold".encode_utf16().collect();
         let check = |text| loom_spelling_check(opened.id, text, word.len(), 0, word.len(), usize::MAX, usize::MAX, u64::MAX, true);
         assert_eq!(check(null()).state, REFUSED);
-        assert_eq!(loom_spelling_accept(opened.id, null(), 1, true).state, REFUSED);
-        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 4).state, REFUSED);
+        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 0, true, true).state, REFUSED);
+        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 4, false, false).state, REFUSED);
         let answers = [
             check(word.as_ptr()),
-            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 4),
-            loom_spelling_accept(opened.id, word.as_ptr(), word.len(), true),
+            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 4, false, false),
+            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 0, true, true),
         ];
         for answer in answers {
             assert!(answer.state == DONE && loom_bridge_free(answer.id));

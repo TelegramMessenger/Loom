@@ -62,7 +62,7 @@ public final class LoomSpellingChecker {
 
     private func search(_ letters: [UInt16], _ limit: Int, _ isWanted: @escaping @Sendable () -> Bool, _ done: @escaping ([String]) -> Void) {
         let find = { @Sendable [speller] in
-            isWanted() ? (try? speller.use { loom_spelling_suggestions($0, letters, letters.count, max(0, limit)) }.numbers()) ?? [] : []
+            isWanted() ? (try? speller.use { loom_spelling_suggestions($0, letters, letters.count, max(0, limit), false, false) }.numbers()) ?? [] : []
         }
         let read = { (found: [UInt32]) in
             done(String(decoding: found.map { UInt16(truncatingIfNeeded: $0) }, as: UTF16.self).split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init))
@@ -72,7 +72,7 @@ public final class LoomSpellingChecker {
 
     private func accept(_ word: String, keeps: Bool) {
         let letters = Array(word.utf16)
-        follow((try? speller.use { loom_spelling_accept($0, letters, letters.count, keeps) }.numbers()) ?? [])
+        follow((try? speller.use { loom_spelling_suggestions($0, letters, letters.count, 0, true, keeps) }.numbers()) ?? [])
     }
 
     private func follow(_ found: [UInt32]) {
