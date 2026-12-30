@@ -2081,7 +2081,7 @@ impl DesktopPage {
                             continue;
                         }
                     };
-                    if split[index] != 0 && let Some(mut visible) = child.runs.part(Split { part, holds: split[index] }.hides()) {
+                    if child.holds != 0 && let Some(mut visible) = child.runs.part(Split { part, holds: child.holds }.hides()) {
                         visible.origin = origin;
                         parts.push((instance, visible));
                     }
@@ -2406,6 +2406,7 @@ fn child_key(key: &str, root: u64) -> (u64, &str) {
 struct ChildFrame<'a> {
     earlier: Option<&'a Self>,
     guarded: bool,
+    holds: u32,
     runs: &'a Runs,
     index: usize,
     key: (u64, &'a str),
@@ -2499,12 +2500,18 @@ fn borrow_children(
         ).with_scene_generation(page.generation()).track_children(&mut page.revisions, &stamps)?;
         page.reported.finish();
         let mut runs = Runs::default();
-        if split[index] != 0 {
+        let scrolls = snapshot.layout.raised_in_scrolls();
+        let holds = if scrolls.is_empty() || page.presentation.is_some() {
+            split[index]
+        } else {
+            split[index] | (u32::MAX << planes::COUNT)
+        };
+        if holds != 0 {
             let projections: Vec<_> = page.projections.iter().enumerate().map(|(i, p)| (p.root, p.foreground, 31 - i)).collect();
-            runs.read_presented(snapshot.session, snapshot.display.drawing(), snapshot.layout.raised_in_scrolls(), &projections);
+            runs.read_presented(snapshot.session, snapshot.display.drawing(), scrolls, &projections);
         }
         let guarded = !guarded.is_empty() || page.guarded && page.shielded && !page.redacting;
-        Ok(descend(ChildFrame { earlier: previous, guarded, index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
+        Ok(descend(ChildFrame { earlier: previous, guarded, holds, index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
     };
     let prepared = if redacting {
         loom_bridge::with_page_snapshot(*handle, prepare)
@@ -2513,7 +2520,7 @@ fn borrow_children(
     }.unwrap_or(Err(Error::Resource));
     match prepared {
         Ok(result) => result,
-        Err(error) => descend(ChildFrame { earlier: previous, guarded: false, index, key, runs: &Runs::default(), content: Err(error) }),
+        Err(error) => descend(ChildFrame { earlier: previous, guarded: false, holds: 0, index, key, runs: &Runs::default(), content: Err(error) }),
     }
 }
 
