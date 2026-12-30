@@ -1,4 +1,4 @@
-use super::{key_entry::*, people::{Field, REDUCED, ease, head, iconed, moves, near, plain, value}, *};
+use super::{key_entry::*, people::{Field, REDUCED, RETURN, ease, head, iconed, moves, near, plain, value}, *};
 use crate::mac_display::Shown;
 use loom_runtime::layout::tree::Kind;
 
@@ -194,6 +194,136 @@ fn a_locked_field_closes_and_takes_no_press() {
     assert_eq!((holder(&field).frame[0], cross(&field).is_some()), (116., false));
     field.click(150., 15.);
     assert_eq!(holder(&field).frame[0], 116.);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_press_opens_the_field_and_places_the_native_text() {
+    let mut field = Field::of_kind(Kind::SearchField, SOURCE, LAYERS, iconed);
+    let idle = field.state();
+    assert_eq!((idle.enabled, idle.focused, idle.open, idle.hint, idle.text.as_str()), (true, false, false, true, ""));
+    field.click(150., 15.);
+    let open = field.state();
+    assert_eq!((open.focused, open.open, open.hint, open.editor), (true, true, true, [33., 7., 239., 21.]));
+    assert_eq!(holder(&field).frame[0], 10.);
+    field.write("cats");
+    field.leave(0.1);
+    let left = field.state();
+    assert_eq!((left.focused, left.open, left.hint, left.text.as_str()), (false, true, false, "cats"));
+    field.click(18., 15.);
+    let again = field.state();
+    assert_eq!((again.focused, again.text.as_str(), field.log().as_str()), (true, "cats", "cats|"));
+    field.focus();
+    field.write("");
+    field.leave(0.1);
+    assert_eq!((field.state().open, field.log().as_str()), (false, "cats||"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_press_on_the_cross_clears_the_query_and_then_closes_the_field() {
+    let field = focused();
+    field.write("cats");
+    field.click(262., 15.);
+    assert_eq!(field.log(), "cats|");
+    field.press(282., 15.);
+    field.release(200., 15.);
+    assert_eq!(field.log(), "cats|");
+    field.click(282., 15.);
+    let cleared = field.state();
+    assert_eq!((field.log().as_str(), cleared.focused, cleared.open, cleared.text.as_str()), ("cats||", true, true, ""));
+    field.click(282., 15.);
+    assert_eq!((holder(&field).frame[0], cross(&field).is_some(), field.state().focused), (116., false, false));
+    assert_eq!(field.log(), "cats||");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_press_on_the_cross_of_a_left_field_clears_it_and_then_closes_it() {
+    let field = focused();
+    field.write("cats");
+    field.leave(0.1);
+    field.click(282., 15.);
+    let cleared = field.state();
+    assert_eq!((field.log().as_str(), cleared.focused, cleared.open), ("cats||", false, true));
+    field.click(282., 15.);
+    assert_eq!((field.log().as_str(), field.state().open), ("cats||", false));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_press_on_the_spinner_clears_the_query() {
+    let field = focused();
+    field.write("cats");
+    field.set(BUSY, flag(true), 0.1);
+    field.click(283., 15.);
+    assert_eq!((field.log().as_str(), field.state().focused, spinner(&field).is_some()), ("cats||", true, true));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_locked_field_keeps_its_query_and_gives_the_keyboard_back() {
+    let field = focused();
+    field.write("cats");
+    field.set(LOCKED, flag(true), 0.1);
+    let locked = field.state();
+    assert_eq!((locked.enabled, locked.focused, locked.text.as_str()), (false, false, "cats"));
+    field.click(282., 15.);
+    field.click(150., 15.);
+    assert_eq!((field.log().as_str(), field.state().focused), ("cats|", false));
+    field.set(LOCKED, flag(false), 0.1);
+    field.click(150., 15.);
+    assert_eq!((field.state().enabled, field.state().focused, field.state().text.as_str()), (true, true, "cats"));
+    let field = search(SOURCE, LAYERS);
+    field.press(150., 15.);
+    for locked in [true, false] { field.set(LOCKED, flag(locked), 0.1); }
+    field.release(150., 15.);
+    assert_eq!((field.state().focused, field.state().open), (false, false));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_query_is_one_line_without_blanks_around_it() {
+    let field = focused();
+    for blank in [" ", "\u{3000}", "\n"] {
+        field.write(blank);
+        assert_eq!((field.state().text.as_str(), field.state().hint, field.log().as_str()), ("", true, ""));
+    }
+    field.write("one two ");
+    assert_eq!((field.state().text.as_str(), field.log().as_str()), ("one two ", "one two|"));
+    field.write("one two  ");
+    assert_eq!((field.state().text.as_str(), field.log().as_str()), ("one two  ", "one two|"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn escape_clears_and_closes_and_return_hands_the_query_over() {
+    let field = focused();
+    field.write("cats");
+    assert!(field.key(RETURN));
+    assert_eq!((field.log().as_str(), field.state().focused), ("cats|", true));
+    assert!(field.key(ESCAPE));
+    let closed = field.state();
+    assert_eq!((closed.focused, closed.open, closed.text.as_str(), field.log().as_str()), (false, false, "", "cats||"));
+    let mut field = search(&SOURCE.replace(".disabled(locked)", ".disabled(locked).onTap { log = log + \"find \" + q }"), LAYERS);
+    field.focus();
+    field.write("cats");
+    assert!(field.key(RETURN));
+    assert_eq!((field.log().as_str(), field.state().focused), ("cats|find cats", true));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_field_that_leaves_the_page_closes() {
+    let source = SOURCE.replace("    SearchField(", "    if !busy { SearchField(").replace("+ \"|\" }", "+ \"|\" } }").replace("loading: busy", "loading: locked");
+    let mut field = search(&source, LAYERS);
+    field.focus();
+    assert!(field.state().focused);
+    field.set(BUSY, flag(true), 0.1);
+    assert!(!field.find(Kind::SearchField));
+    field.set(BUSY, flag(false), 0.1);
+    assert!(field.find(Kind::SearchField));
+    assert_eq!((field.state().focused, field.state().open), (false, false));
 }
 
 #[cfg(target_os = "macos")]

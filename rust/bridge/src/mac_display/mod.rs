@@ -2173,15 +2173,6 @@ impl Presenter {
                             }
                             style.kind = if native.is_some() { 28 } else { 1 };
                             style.shell(placed);
-                            if native.is_some()
-                                && item.kind == Kind::SearchField as u8
-                                && scene.commands.get(i + 1).is_some_and(|next| {
-                                    next.instance == cmd.instance
-                                        && matches!(next.step, Step::Control { kind: Kind::SearchField, frame } if frame == shell.frame)
-                                })
-                            {
-                                style.flags |= 4;
-                            }
                             style.flags |= u32::from(hard || slider_linear) << 1;
                             style.color = color;
                             if style.kind == 28
@@ -2206,9 +2197,6 @@ impl Presenter {
                     style.shell(shell);
                     style.color = stroke.color;
                     style.args[0] = metrics.stroke(stroke.width);
-                    if item.kind == Kind::SearchField as u8 {
-                        style.flags |= 4;
-                    }
                     if style.kind == 31 && box_edges()?.0 {
                         style.flags |= 2;
                     }

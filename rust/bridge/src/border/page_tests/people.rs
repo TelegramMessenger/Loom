@@ -71,16 +71,17 @@ struct Person {
 }
 
 #[derive(Debug)]
-struct State {
-    enabled: bool,
-    focused: bool,
-    hint: bool,
+pub(super) struct State {
+    pub(super) enabled: bool,
+    pub(super) focused: bool,
+    pub(super) hint: bool,
     scrolls: bool,
+    pub(super) open: bool,
     shakes: u32,
-    editor: [f64; 4],
+    pub(super) editor: [f64; 4],
     visible: [f64; 4],
     content: f64,
-    text: String,
+    pub(super) text: String,
     people: Vec<Person>,
 }
 
@@ -101,13 +102,18 @@ impl Field {
 
     pub(super) fn of_kind(kind: loom_runtime::layout::tree::Kind, source: &str, flags: i64, measure: extern "C" fn(u64, u32, u64, usize)) -> Self {
         let page = Page::measured(source, flags, measure, &[flag(false), string("rawInputs")]);
-        let (at, id) = crate::with_page_snapshot(page.0, |s| {
-            let at = s.session.instances().iter().position(|item| item.kind == kind as u8)?;
-            Some((at as u32, s.session.instances()[at].identity.0 as i64))
-        }).flatten().unwrap();
-        let field = Self { page, editor: None, flags, id, at };
+        let mut field = Self { page, editor: None, flags, id: 0, at: 0 };
+        assert!(field.find(kind));
         field.render(0.1);
         field
+    }
+
+    pub(super) fn find(&mut self, kind: loom_runtime::layout::tree::Kind) -> bool {
+        let found = crate::with_page_snapshot(self.page.0, |s| {
+            let at = s.session.instances().iter().position(|item| item.kind == kind as u8)?;
+            Some((at as u32, s.session.instances()[at].identity.0 as i64))
+        }).flatten();
+        found.map(|found| (self.at, self.id) = found).is_some()
     }
 
     pub(super) fn focus(&mut self) {
@@ -182,7 +188,7 @@ impl Field {
         crate::with_page_snapshot(self.page.0, |s| s.layout.theme.token(name)).unwrap()
     }
 
-    fn state(&self) -> State {
+    pub(super) fn state(&self) -> State {
         let reply = self.page.ask(&[string("tokenField"), int(self.id)]).unwrap();
         let mut rest = reply.as_slice();
         let mut take = |length: usize| {
@@ -213,6 +219,7 @@ impl Field {
             focused: flags & 2 != 0,
             hint: flags & 4 != 0,
             scrolls: flags & 8 != 0,
+            open: flags & 16 != 0,
             shakes, editor, visible, content, text, people,
         }
     }
@@ -237,7 +244,7 @@ impl Field {
 
     pub(super) fn press(&self, x: f64, y: f64) -> Vec<u8> { self.pointer(&[int(0), int(1)], x, y, 0.1) }
 
-    fn release(&self, x: f64, y: f64) { self.pointer(&[int(1), vec![0], flag(false)], x, y, 0.1); }
+    pub(super) fn release(&self, x: f64, y: f64) { self.pointer(&[int(1), vec![0], flag(false)], x, y, 0.1); }
 
     pub(super) fn click(&self, x: f64, y: f64) {
         self.press(x, y);
@@ -259,7 +266,7 @@ impl Field {
         answer[4] & 1 != 0
     }
 
-    fn select(&self, from: i64, to: i64) {
+    pub(super) fn select(&self, from: i64, to: i64) {
         self.page.send(self.editor.as_deref(), &[int(18), int(from), int(to)]).unwrap();
     }
 
@@ -294,7 +301,7 @@ struct Chip {
 const DELETE: i64 = 51;
 const LEFT: i64 = 123;
 const RIGHT: i64 = 124;
-const RETURN: i64 = 36;
+pub(super) const RETURN: i64 = 36;
 
 pub(super) fn head(shown: &Shown, path: f64) -> Option<[f64; 7]> {
     shown.rows.iter().copied().find(|row| row[..2] == [7., path])

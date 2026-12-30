@@ -1,6 +1,5 @@
 use super::{Point, actions::property, search::{Layout, Search, query}};
 use crate::{
-    access::is_secret,
     identity::InstanceId,
     layout::{box_model::Size, page::{PageLayout, TextHost}, style::flag, tree::Kind},
     model::Value,
@@ -32,6 +31,7 @@ pub struct SearchState<'a> {
     pub search: Search,
     pub layout: Layout,
     pub hint: &'a str,
+    pub enabled: bool,
 }
 
 impl PageLayout {
@@ -48,7 +48,7 @@ impl PageLayout {
         let icon = host.icon_size("icon.searchField").unwrap_or(MAGNIFIER);
         let clear = host.icon_size("icon.searchClear").unwrap_or(CLEAR);
         for (at, node) in session.instances().iter().enumerate() {
-            if Kind::from_code(node.kind) != Some(Kind::SearchField) || is_secret(session, at as u32)? {
+            if Kind::from_code(node.kind) != Some(Kind::SearchField) {
                 continue;
             }
             let props = node.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
@@ -87,6 +87,6 @@ impl PageLayout {
             bare_insets: bare.then_some((style.padding.leading, style.padding.trailing)),
             ..Layout::default()
         };
-        Some(SearchState { search, layout, hint: &parts.hint })
+        Some(SearchState { search, layout, hint: &parts.hint, enabled: !self.paints[e as usize].is_disabled })
     }
 }
