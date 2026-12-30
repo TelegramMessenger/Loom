@@ -98,7 +98,7 @@ final class ThemeWallpaperTests: LayerWindowTestCase {
         try openWindow("Wallpaper", with: view)
         func picture(_ theme: LoomTheme) throws -> OwnedDerivedImage? {
             view.theme = theme
-            _ = try pictureData(stage.screen, ["--scale", "1"])
+            stageFrames(size, step: 1.0 / 60)
             return surface.painter.themePattern?.picture
         }
         let first = try XCTUnwrap(picture(theme(pattern(image))))
@@ -126,10 +126,11 @@ final class ThemeWallpaperTests: LayerWindowTestCase {
                 host.layer?.zPosition = way == "between host views" ? -1 : 0
                 view.addSubview(host)
             }
-            XCTAssertEqual(try pictureData(stage.screen, ["--scale", "1"]), expected, way)
+            stageFrames(size, step: 1.0 / 60)
             let picture = try XCTUnwrap(surface.painter.themePattern?.picture)
-            XCTAssertEqual(try pictureData(stage.screen, ["--scale", "1"]), expected, way)
+            stageFrames(size, step: 1.0 / 60)
             XCTAssertTrue(surface.painter.themePattern?.picture === picture, way)
+            for _ in 0..<2 { XCTAssertEqual(try pictureData(stage.screen, ["--scale", "1"]), expected, way) }
         }
     }
 
