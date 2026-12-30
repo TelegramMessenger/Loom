@@ -141,6 +141,11 @@ final class TurnedTests: XCTestCase {
         return (heights[2], heights[heights.count - 3])
     }
 
+    func testTheColorOfATiltIsPartOfTheTrapezoid() throws {
+        let heights = try sides("Rect().frame(width: 80, height: 60).pointerTransform(yaw: 45, perspective: 120, raw: true, colors: [\"#ff0000\", \"#ff0000\"])", ["--hover", "115,60", "--wait", "0.2"])
+        XCTAssertGreaterThan(abs(heights.left - heights.right), 4)
+    }
+
     func testTheColorOfATiltMixesAtRestAndWhenItTilts() throws {
         let views = "ZStack { Rect().fill(\"#0000ff\").frame(width: 120, height: 100) Rect().frame(width: 80, height: 60).pointerTransform(yaw: 45, perspective: 120, raw: true, colors: [\"#ff0000\", \"#ff0000\"]).blend(\"multiply\") }"
         for steps in [[], ["--hover", "115,60", "--wait", "0.2"]] {
@@ -169,6 +174,13 @@ final class TurnedTests: XCTestCase {
             return true
         }
         XCTAssertGreaterThan(size, 5)
+    }
+
+    func testAChildNearTheEyeLeavesItsParentATrapezoid() throws {
+        let child = "Rect().fill(\"#0000ff\").frame(width: 80, height: 10).rotation3D(80, axis: \"y\", perspective: 30)"
+        let parent = "ZStack { Rect().fill(\"#ff0000\").frame(width: 80, height: 60) \(child) }.frame(width: 80, height: 60).rotation3D(45, axis: \"y\", perspective: 120)"
+        XCTAssertEqual(try color(parent, 100, 60), [255, 0, 0])
+        XCTAssertGreaterThan(try color(parent, 106, 60)[1], 200)
     }
 
     func testAFarPartOfALongViewIsDrawn() {

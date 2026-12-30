@@ -1,9 +1,5 @@
-use crate::{
-    desktop_input::{Screen, at},
-    picture::Picture,
-    pointer::surface,
-};
-use loom_runtime::{controls::batch::Input as Touch, display::Pixels};
+use crate::{desktop_input::Screen, picture::Picture, pointer::surface};
+use loom_runtime::display::Pixels;
 
 const PLATE: &str = r#"Rect().fill("red").frame(width: 80, height: 20).shadow(radius: 6, y: 8)"#;
 
@@ -20,14 +16,8 @@ fn shot(body: &str) -> Picture {
 }
 
 fn rgb(picture: &Picture, x: usize, y: usize) -> [u8; 3] {
-    let [b, g, r, a] = picture.pixels[y * picture.width + x];
-    [r, g, b].map(|ink| ink.saturating_add(255 - a))
-}
-
-fn color(body: &str, x: f64, y: f64) -> [u8; 3] {
-    let picture = shot(body);
-    let scale = picture.width as f64 / 160.;
-    rgb(&picture, (x * scale) as usize, (y * scale) as usize)
+    let [b, g, r, _] = picture.pixels[y * picture.width + x];
+    [r, g, b]
 }
 
 fn sides(picture: &Picture) -> (usize, usize) {
@@ -40,15 +30,6 @@ fn sides(picture: &Picture) -> (usize, usize) {
         (0..picture.width).map(|x| (0..height).filter(|&y| is_red(x, y)).count()).filter(|&count| count > 0).collect();
     assert!(heights.len() > 10, "nothing red: {heights:?}");
     (heights[2], heights[heights.len() - 3])
-}
-
-fn tilted(body: &str, hovers: bool) -> Picture {
-    let mut screen = Screen::open(&format!("ZStack {{ {body} }}.fillWidth().fillHeight()"), surface(160., 120.));
-    if hovers {
-        screen.input(&[Touch::Hover { point: at(115., 60.), leave_local: None, content_changed: false }]);
-        screen.frame_at(0.2);
-    }
-    screen.picture_at(2.)
 }
 
 fn halves(stack: &str, colors: [&str; 2]) -> Picture {
@@ -112,13 +93,6 @@ fn a_cube_face_is_a_trapezoid() {
 }
 
 #[test]
-fn the_color_of_a_tilt_is_part_of_the_trapezoid() {
-    let view = r##"Rect().frame(width: 80, height: 60).pointerTransform(yaw: 45, perspective: 120, raw: true, colors: ["#ff0000", "#ff0000"])"##;
-    let (left, right) = sides(&tilted(view, true));
-    assert!(left.abs_diff(right) > 4, "{left} {right}");
-}
-
-#[test]
 fn a_view_without_width_or_height_shows_its_children_as_a_trapezoid() {
     for size in ["width: 80, height: 60", "width: 0, height: 60", "width: 80, height: 0", "width: 0, height: 0"] {
         let view = format!(
@@ -127,16 +101,6 @@ fn a_view_without_width_or_height_shows_its_children_as_a_trapezoid() {
         let (left, right) = sides(&shot(&view));
         assert!(left.abs_diff(right) > 4, "{size}: {left} {right}");
     }
-}
-
-#[test]
-fn a_child_near_the_eye_leaves_its_parent_a_trapezoid() {
-    let child = r##"Rect().fill("#0000ff").frame(width: 80, height: 10).rotation3D(80, axis: "y", perspective: 30)"##;
-    let parent = format!(
-        r##"ZStack {{ Rect().fill("#ff0000").frame(width: 80, height: 60) {child} }}.frame(width: 80, height: 60).rotation3D(45, axis: "y", perspective: 120)"##
-    );
-    assert_eq!(color(&parent, 100., 60.), [255, 0, 0]);
-    assert!(color(&parent, 106., 60.)[1] > 200);
 }
 
 #[test]
