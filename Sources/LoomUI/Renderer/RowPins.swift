@@ -109,12 +109,10 @@ final class RowPins {
 
     func awaitingPlacement(_ e: Element) -> Bool { shift(of: e) == Self.parked }
 
-    func shift(of e: Element) -> CGFloat? { pose(of: e)?.model }
-
-    func pose(of e: Element) -> (model: CGFloat, shift: CGFloat)? {
+    func shift(of e: Element, includingMotion: Bool = false) -> CGFloat? {
         guard isFollowing, e.style.rowPin != .null else { return nil }
-        guard let id = layer(e), let model = changes.shift(id) else { return (Self.parked, Self.parked) }
-        return (model, model + (changes.layers[id]?.motion ?? 0))
+        guard let id = layer(e), let model = changes.shift(id) else { return Self.parked }
+        return includingMotion ? model + (changes.layers[id]?.motion ?? 0) : model
     }
 }
 
