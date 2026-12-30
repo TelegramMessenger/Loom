@@ -226,6 +226,9 @@ final class HostTextRichTests: HostTextTestCase {
         let hidden = columns.indices.filter { view.concealsSpoiler(at: columns[$0]) }
         let link = columns.indices.filter { view.textLink(at: columns[$0])?.target == "terms" }
         XCTAssertFalse(hidden.isEmpty, "\(direction)")
+        if direction == .rightToLeft {
+            XCTAssertGreaterThan(try XCTUnwrap(hidden.first), image.pixelsWide / 2)
+        }
         func ink(_ range: [Int]) -> [NSColor] {
             range.flatMap { x in (0..<image.pixelsHigh).compactMap { image.colorAt(x: x, y: $0)?.usingColorSpace(.sRGB) } }
         }
