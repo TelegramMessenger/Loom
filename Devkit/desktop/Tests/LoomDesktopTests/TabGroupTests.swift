@@ -113,7 +113,7 @@ final class TabGroupTests: ScreenTestCase {
     func testANewTabMovesTheMarkerAtOnce() throws {
         let screen = try open(state: ["group": group(3)])
         screen.runtime.set("tabs", .list(["a", "b", "c", "d", "e"].map(Value.string)))
-        XCTAssertEqual(try marker(screen, at: 1), LoomTabGroupLayout(size: CGSize(width: 400, height: 48), count: 5, scale: 2).itemFrames[3])
+        XCTAssertEqual(try marker(screen, at: 1), CGRect(x: 239, y: 4, width: 78.5, height: 40))
         XCTAssertNil(wake(screen))
         let gliding = try open("on fewer() { withAnimation(1) { tabs = [\"a\", \"b\"] } }\n" + Self.bar)
         _ = gliding.runtime.handle("fewer", [])

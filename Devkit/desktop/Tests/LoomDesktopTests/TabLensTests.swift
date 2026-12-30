@@ -389,13 +389,13 @@ final class TabLensTests: XCTestCase {
     }
 
     func testTabsMayOverlap() throws {
-        let layout = LoomTabGroupLayout(size: CGSize(width: 400, height: 48), count: 4, scale: 2, overlap: 10)
-        XCTAssertNotEqual(layout.itemFrames[2], slot(2))
+        let overlapped = CGRect(x: 195, y: 4, width: 105.5, height: 40)
+        XCTAssertNotEqual(overlapped, slot(2))
         for wish in [true, false] {
             TabGroup.lensEnabled = { wish }
             let screen = try open("meta tabGroupOverlap = 10\n" + Self.bar, group(2))
-            XCTAssertEqual(screen.hostedPage?.tabMarker()?.frame, layout.itemFrames[2])
-            XCTAssertEqual(screen.hostedPage?.tabLens(at: 0)?.frame, wish ? layout.itemFrames[2] : nil)
+            XCTAssertEqual(screen.hostedPage?.tabMarker()?.frame, overlapped)
+            XCTAssertEqual(screen.hostedPage?.tabLens(at: 0)?.frame, wish ? overlapped : nil)
         }
     }
 
