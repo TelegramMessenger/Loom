@@ -497,6 +497,7 @@ impl PageLayout {
                 return Some((moving.end() - stage.time).max(FRAME));
             }
             if moving.travels() { return Some(FRAME); }
+            if !self.entrances.has_style(e) { return None; }
             self.entrances.first_fade_delay(e).map(|delay| delay.max(FRAME))
         }).chain(*wake).reduce(f64::min);
     }
