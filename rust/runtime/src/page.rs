@@ -2137,8 +2137,11 @@ impl<'doc> Page<'doc> {
             || self.layout.matching_row(&mut self.session, name, None).ok().flatten().is_some())
     }
 
-    pub fn begin_idle_effects(&mut self) -> bool {
-        if !self.surface.draws_named_effects || self.host_changed || !self.session.has_overlays() {
+    pub fn begin_idle_effects(&mut self, before: u64) -> bool {
+        if !self.surface.draws_named_effects || !self.session.has_overlays() {
+            return false;
+        }
+        if (0..self.session.state().len()).any(|index| self.session.slot_revision(SlotId(index as u32)).is_some_and(|revision| revision > before)) {
             return false;
         }
         self.begin_effects(self.surface);
