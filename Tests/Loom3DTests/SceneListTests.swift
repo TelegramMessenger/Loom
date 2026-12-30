@@ -198,6 +198,42 @@ final class SceneListTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testAFullDrawablePoolSkipsTheFrameWithoutWaitingOnTheMainThread() throws {
+        let source = try frame(of: "Scene3D(shadows: false) { Mesh(.box) }.frame(width: 200, height: 160)")
+        let layer = LoomSceneLayer()
+        let frame = Frame(layer: layer, store: source.store, view: source.view, words: source.words, bytes: source.bytes)
+        XCTAssertTrue(frame.isShown)
+        let display = LoomMacDisplay(root: CALayer())
+        layer.owner = display
+        defer { layer.owner = nil }
+        var wakes = 0
+        display.sceneChanged = { wakes += 1 }
+        var held: [CAMetalDrawable] = []
+        for _ in 0 ..< 3 {
+            guard let drawable = autoreleasepool(invoking: { layer.nextDrawable() }) else { break }
+            held.append(drawable)
+        }
+        XCTAssertFalse(held.isEmpty)
+        let start = CACurrentMediaTime()
+        let shown = layer.takesFrame() && frame.isShown
+        XCTAssertLessThan(CACurrentMediaTime() - start, 0.05)
+        XCTAssertFalse(shown)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        XCTAssertEqual(wakes, 1)
+        let again = CACurrentMediaTime()
+        XCTAssertFalse(layer.takesFrame() && frame.isShown)
+        XCTAssertLessThan(CACurrentMediaTime() - again, 0.05)
+        held.removeAll()
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while wakes == 1, deadline.timeIntervalSinceNow > 0 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertEqual(wakes, 2)
+        XCTAssertTrue(layer.takesFrame() && frame.isShown)
+        withExtendedLifetime(display) {}
+    }
+
     func testASceneThatOpensInACoveredWindowKnowsIt() throws {
         let frame = try frame(of: "Scene3D(shadows: false) { Mesh(.box) }.frame(width: 200, height: 160)")
         let window = NSWindow(contentRect: frame.view.frame, styleMask: [.borderless], backing: .buffered, defer: false)

@@ -13,7 +13,7 @@ Rust makes the whole frame: `Draw { bytes, commands, resources }` in `rust/raste
 | 30 | a mask of pipelines in the identifier; one text: the table of pipelines, an empty line, the shaders | yes if all are built. No starts the build on a background queue, then `sceneChanged` |
 | 31 | the number of a mesh or a picture, its shape in `args[0..5]`, its bytes | no if the bytes do not fit the shape |
 | 32 | the numbers of the resources to forget, in `children` | |
-| 33 | the layer | no while two frames are on their way, then `sceneChanged` when there is room |
+| 33 | the layer | no while two frames are on their way or all three drawables are in use, then `sceneChanged` when there is room |
 | 34 | the number of a program of a document; one text: `row, vertex function, fragment function`, a line break, the shaders | yes if it is built. No starts the build on the same queue, then `sceneChanged`. Rust asks after 30 has said yes; 32 are kept |
 | 35 | milliseconds | calls `sceneChanged` after that time. Rust sends it when the last scene leaves the page and drops the models and sprites when the time is over |
 | 2, kind 54 | the frame: the words in `children`, the numbers in `bytes` | no if the list is refused. Rust sends it again; after three times the scene is a picture |
