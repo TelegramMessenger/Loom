@@ -51,6 +51,16 @@ mod desktop_steps;
 use loom_render::recovery::{Change, Failures, Scope};
 use crate::desktop::window::log_page_failure;
 
+#[derive(Clone, Copy, Default)]
+struct TextureHosts<'a> {
+    pages: &'a [HostedPage<'a>],
+    parts: &'a [(u32, planes::Part<'a>)],
+    pictures: &'a [(u32, super::Picture)],
+    samplings: &'a [(u32, loom_render::sampling::Sampling)],
+    changed: bool,
+    guarded: &'a [u32],
+}
+
 #[derive(Default)]
 pub struct NativePage {
     presentation: Option<Presentation>,
@@ -416,13 +426,23 @@ impl NativePage {
         players.finish_frames();
     }
 
+    #[cfg(test)]
     fn prepare(
         &mut self,
         snapshot: &Snapshot<'_, '_>,
         bound: impl Fn(&str) -> bool,
     ) -> Result<(), Error> {
+        self.prepare_page(snapshot, bound)?;
+        self.scenes.prepare_hosted(snapshot, &mut self.pictures, &mut self.resources, TextureHosts::default())
+    }
+
+    fn prepare_page(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        bound: impl Fn(&str) -> bool,
+    ) -> Result<(), Error> {
         if !self.redacting { self.scenes.request_models(snapshot); }
-        self.prepare_resources(snapshot, false)
+        self.prepare_resources(snapshot, false, None)
             .map_err(|(_, error)| error)?;
         const PARTICLES: u16 = 82;
         if let Some(scene) = snapshot.display.drawing() {
@@ -476,7 +496,7 @@ impl NativePage {
         snapshot: &Snapshot<'a, '_>,
         missing: impl FnMut(&str) -> Result<(), String>,
     ) -> Result<PageScene<'a>, String> {
-        self.prepare_resources(snapshot, true)
+        self.prepare_resources(snapshot, true, Some(TextureHosts::default()))
             .map_err(|(kind, error)| format!("{kind}: {error:?}"))?;
         if self.public.is_some() || self.guarded {
             return Err("protected capture".into());
@@ -556,6 +576,7 @@ impl NativePage {
         &mut self,
         snapshot: &Snapshot<'_, '_>,
         strict: bool,
+        hosts: Option<TextureHosts<'_>>,
     ) -> Result<(), (String, Error)> {
         let empty_secret_host = !self.redacting && (strict || snapshot.layout.fields.empty_secret_host);
         if self.empty_secret_host != empty_secret_host || self.pictures.proof_appearance.is_some() != strict {
@@ -918,9 +939,9 @@ impl NativePage {
         }
         self.tokens
             .advance(&mut self.resources.token_fields, changed);
-        let mut panel_resource = None;
-        self.scenes
-            .prepare(
+        if let Some(hosts) = hosts {
+            let mut panel_resource = None;
+            self.scenes.prepare(
                 strict,
                 snapshot,
                 &mut self.pictures,
@@ -928,8 +949,9 @@ impl NativePage {
                 &mut self.resources.shader_text,
                 &mut self.resources.effects,
                 &mut panel_resource,
-            )
-            .map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;
+                hosts,
+            ).map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;
+        }
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
         }
@@ -983,6 +1005,7 @@ impl Placing {
 struct Presentation {
     root: u64,
     origin: [f64; 2],
+    isolated: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1001,7 +1024,14 @@ impl Presentation {
     }
 
     fn display(self, snapshot: &Snapshot<'_, '_>) -> Option<loom_render::runtime::Display> {
-        loom_render::runtime::alone(snapshot, self.element(snapshot)?)
+        let element = self.element(snapshot)?;
+        if self.isolated {
+            return loom_render::runtime::alone(snapshot, element);
+        }
+        let (viewport, grid) = snapshot.display.surface()?;
+        let mut display = loom_render::runtime::Display::default();
+        display.show_picture(snapshot.layout, element, grid, Some(viewport))?;
+        Some(display)
     }
 }
 
@@ -1222,7 +1252,7 @@ impl DesktopPages {
     }
 
     pub(crate) fn presented_scene(&mut self, name: &str, handle: u64, root: u64, origin: [f64; 2], at: [f64; 2], foreground: bool) {
-        let part = Presentation { root, origin };
+        let part = Presentation { root, origin, isolated: true };
         if handle == 0 || !origin.into_iter().all(f64::is_finite) { return; }
         let prior = self.asked.children[..self.asked.used].iter().position(|child| child.1 == handle);
         if loom_bridge::with_page_snapshot(handle, |s| part.element(&s)).flatten().is_none() { return; }
@@ -1441,17 +1471,19 @@ impl DesktopPages {
         Some(wait)
     }
 
-    pub(crate) fn public_picture(&self, handle: u64, element: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
+    pub(crate) fn public_picture(&self, handle: u64, element: u64, surface: Surface, placing: Placing, isolated: bool) -> Result<bool, Error> {
         surface.validate()?;
         if !super::stage(|stage| stage.layers.takes_picture(element != 0)) { return Err(Error::Resource); }
         let mut picture = DesktopPage::default();
         picture.root.redacting = true;
-        picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
+        picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2], isolated });
         let own = if element == 0 { None } else {
             loom_bridge::with_page_snapshot(handle, |s| {
                 let id = loom_render::runtime::InstanceId(element);
                 let at = s.layout.mounted_instance(id)?;
-                s.allows_picture(Some(at as usize), true).then(|| s.layout.shown_opacity(id, crate::desktop::window::staged_at()))
+                s.allows_picture(Some(at as usize), true).then(|| {
+                    if isolated { s.layout.shown_opacity(id, crate::desktop::window::staged_at()) } else { Some(1.) }
+                })
             }).flatten().ok_or(Error::Resource)?
         };
         let placing = Placing { opacity: own.unwrap_or(1.), ..placing };
@@ -1651,6 +1683,7 @@ impl DesktopPages {
 
 impl DesktopPage {
     fn invalidate_slots(&mut self) {
+        self.root.scenes.invalidate_textures();
         self.slot_changes = self.slot_changes.wrapping_add(1);
         self.ready = None;
         self.last = None;
@@ -1692,7 +1725,7 @@ impl DesktopPage {
                 self.last = None;
             } else if self.empty[self.empty_used] != name {
                 self.empty[self.empty_used] = name.to_owned();
-                self.last = None;
+                self.invalidate_slots();
             }
             self.empty_used += 1;
             return true;
@@ -1818,9 +1851,10 @@ impl DesktopPage {
                     raised.push((&part.name, index, slot, part.origin));
                 }
             }
-            if hides >> planes::BELOW & 1 == 0 || self.ready != Some(stamp.1) {
+            let prepare = hides >> planes::BELOW & 1 == 0 || self.ready != Some(stamp.1);
+            if prepare {
                 self.root.scenes.owner = handle;
-                self.root.prepare(&snapshot, |name| {
+                self.root.prepare_page(&snapshot, |name| {
                     self.empty.iter().any(|s| s == name)
                         || self.dust.contains_key(name) || self.blinks.contains_key(name) || keys.contains(&(handle, name))
                         || raised.iter().any(|slot| slot.0 == name)
@@ -1830,7 +1864,8 @@ impl DesktopPage {
                 self.ready = Some(stamp.1);
                 self.others.iter_mut().for_each(|other| other.1 = None);
             }
-            let snapshot = protection::snapshot(&snapshot, self.root.public.as_ref());
+            let original = snapshot;
+            let snapshot = protection::snapshot(&original, self.root.public.as_ref());
             if hides != 0 && self.runs.0 != Some(stamp.1) {
                 self.runs.1.read(snapshot.session, snapshot.display.drawing(), snapshot.layout.raised_in_scrolls());
                 self.runs.0 = Some(stamp.1);
@@ -1868,7 +1903,6 @@ impl DesktopPage {
             slots.sort_unstable_by_key(|s| s.0);
             blinks.sort_unstable_by_key(|p| p.0);
             dust.sort_unstable_by_key(|p| p.0);
-            let generation = self.root.generation().wrapping_add(self.slot_changes);
             let mut needed = active;
             for (index, &(parent, _)) in keys.iter().enumerate().rev() {
                 if parent != handle && self.children.iter().enumerate().skip(index + 1)
@@ -1879,8 +1913,10 @@ impl DesktopPage {
             drop(keys);
             let mut shown = active;
             borrow_children(&mut self.children, &self.empty, &split, needed, 0, None, &mut |pages| {
+                let snapshot = protection::snapshot(&original, self.root.public.as_ref());
                 let mut hosts = Vec::with_capacity(slots.len());
                 let mut parts = Vec::new();
+                let mut guarded = Vec::new();
                 let mut stamps = Vec::with_capacity(slots.len());
                 for &(instance, index, part, origin) in &slots {
                     let child = pages[pages.partition_point(|page| page.index < index)];
@@ -1897,12 +1933,25 @@ impl DesktopPage {
                         parts.push((instance, visible));
                     }
                     shown.include(mask);
+                    if child.guarded { guarded.push(instance); }
                     hosts.push(HostedPage {
                         instance,
                         page: frame,
                     });
                     stamps.push((instance, stamp));
                 }
+                if prepare {
+                    let textures = TextureHosts {
+                        pages: &hosts,
+                        parts: &parts,
+                        pictures: &self.root.slots,
+                        samplings: &self.root.slot_samplings,
+                        changed: self.revisions.children_changed(&stamps),
+                        guarded: &guarded,
+                    };
+                    self.root.scenes.prepare_hosted(&snapshot, &mut self.root.pictures, &mut self.root.resources, textures)?;
+                }
+                let generation = self.root.generation().wrapping_add(self.slot_changes);
                 let scene = self
                     .root
                     .resources
@@ -2193,6 +2242,7 @@ fn child_key(key: &str, root: u64) -> (u64, &str) {
 
 struct ChildFrame<'a> {
     earlier: Option<&'a Self>,
+    guarded: bool,
     runs: &'a Runs,
     index: usize,
     key: (u64, &'a str),
@@ -2228,15 +2278,14 @@ fn borrow_children(
             display = part.display(&snapshot).ok_or(Error::Resource)?;
             Snapshot { display: &display, ..snapshot }
         } else { snapshot };
-        {
-            let _child = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
-            page.scenes.owner = *handle;
-            page.prepare(&snapshot, |source| find(source).is_some() || empty.iter().any(|s| s == source))?;
-        }
+        let images = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
+        page.scenes.owner = *handle;
+        page.prepare_page(&snapshot, |source| find(source).is_some() || empty.iter().any(|s| s == source))?;
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);
         let mut slots = Vec::new();
         let mut mask = Slots::default();
+        let mut guarded = Vec::new();
         mask.insert(index);
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
             let (layer, slot) = entry?;
@@ -2245,6 +2294,7 @@ fn borrow_children(
                 match child.content {
                     Ok((frame, stamp, children)) => {
                         mask.include(children);
+                        if child.guarded { guarded.push(layer.instance); }
                         slots.push((layer.instance, frame, stamp));
                     }
                     Err(error) => NativePage::hide_child(&mut page.reported, &snapshot, layer.instance, error),
@@ -2262,6 +2312,16 @@ fn borrow_children(
         slots.sort_unstable_by_key(|entry| entry.0);
         let hosts: Vec<_> = slots.iter().map(|&(instance, page, _)| HostedPage { instance, page }).collect();
         let stamps: Vec<_> = slots.iter().map(|&(instance, _, stamp)| (instance, stamp)).collect();
+        let textures = TextureHosts {
+            pages: &hosts,
+            parts: &[],
+            pictures: &page.slots,
+            samplings: &page.slot_samplings,
+            changed: page.revisions.children_changed(&stamps),
+            guarded: &guarded,
+        };
+        page.scenes.prepare_hosted(&snapshot, &mut page.pictures, &mut page.resources, textures)?;
+        drop(images);
         let scene: PageScene<'_> = page.resources.scene(
             &snapshot,
             Prepared {
@@ -2280,7 +2340,8 @@ fn borrow_children(
             let projections: Vec<_> = page.projections.iter().enumerate().map(|(i, p)| (p.root, p.foreground, 31 - i)).collect();
             runs.read_presented(snapshot.session, snapshot.display.drawing(), snapshot.layout.raised_in_scrolls(), &projections);
         }
-        Ok(descend(ChildFrame { earlier: previous, index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
+        let guarded = !guarded.is_empty() || page.guarded && page.shielded && !page.redacting;
+        Ok(descend(ChildFrame { earlier: previous, guarded, index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
     };
     let prepared = if redacting {
         loom_bridge::with_page_snapshot(*handle, prepare)
@@ -2289,7 +2350,7 @@ fn borrow_children(
     }.unwrap_or(Err(Error::Resource));
     match prepared {
         Ok(result) => result,
-        Err(error) => descend(ChildFrame { earlier: previous, index, key, runs: &Runs::default(), content: Err(error) }),
+        Err(error) => descend(ChildFrame { earlier: previous, guarded: false, index, key, runs: &Runs::default(), content: Err(error) }),
     }
 }
 
