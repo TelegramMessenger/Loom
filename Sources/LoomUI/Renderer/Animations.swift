@@ -236,6 +236,12 @@ struct Shown {
     var maskSpace: CGRect { CGRect(origin: .zero, size: frame.size) }
 }
 
+final class KeptLook {
+    let shown: Shown
+
+    init(_ shown: Shown) { self.shown = shown }
+}
+
 final class LaidLook {
     let rest: Animations.Rest
     let lead: CGPoint
@@ -310,6 +316,15 @@ struct PathFrame: Blended {
 }
 
 final class Animations {
+    struct Rest: Equatable {
+        let frame: CGRect, stamp: UInt32, palette: Int, pressed: Bool, hovered: Bool, rightToLeft: Bool, mirrored: Bool
+
+        func looks(like other: Rest) -> Bool {
+            stamp == other.stamp && frame.size == other.frame.size && palette == other.palette && pressed == other.pressed && hovered == other.hovered
+                && rightToLeft == other.rightToLeft && mirrored == other.mirrored
+        }
+    }
+
     private(set) var lending = false
     private var left: [ObjectIdentifier: (element: Element, frame: CGRect)] = [:]
 
