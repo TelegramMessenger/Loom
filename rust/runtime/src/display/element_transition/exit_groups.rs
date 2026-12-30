@@ -995,6 +995,11 @@ impl ExitGroups {
                 self.out_of_sight.push(source.id);
                 continue;
             }
+            if moved.is_none() && source.row.is_some() && page.movers.updates.suppresses_structural_rows()
+                && matches!(source.departure.style, ExitStyle::Fade(None))
+            {
+                continue;
+            }
             if !places_sorted {
                 places.sort_by_key(|place| place.start);
                 places_sorted = true;
@@ -1913,6 +1918,10 @@ impl ExitGroups {
         if self.sources.len() >= LIMIT || matches!(node.kind, Kind::Media) {
             return None;
         }
+        let parent = page.layout.tree.host(element);
+        if parent.is_some_and(|host| page.swaps_children(host)) {
+            return None;
+        }
         let id = page.identity(element).0;
         if self.active.iter().any(|entry| entry.is_front && entry.exit.id() == id) && !page.watches_leaving(element) {
             return None;
@@ -1920,7 +1929,7 @@ impl ExitGroups {
         let instance = page.instance(element)? as usize;
         let index = self.sources.len();
         let departure = self.memory.departure(page, element, instance, index)?;
-        let parent = page.layout.tree.host(element).map(|e| (e, page.identity(e).0));
+        let parent = parent.map(|e| (e, page.identity(e).0));
         let parent_origin = parent.map_or([0.; 2], |(parent, _)| self.origin(page, parent));
         let shown_pose = page.movers.shown_pose(element);
         let arriving = page.matching.arriving_frame(element);

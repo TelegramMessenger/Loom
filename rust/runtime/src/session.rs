@@ -582,6 +582,7 @@ pub struct Session<'a> {
     projected_paint: bool,
     list_patch_base: u64,
     row_window_base: u64,
+    row_resource_base: u64,
     next_identity: u64,
     plans: kept_rows::Plans,
     calls: crate::vm::Calls,
@@ -703,7 +704,11 @@ impl<'a> Turn<'a, '_> {
             reads: &mut self.state.reads,
             stack: &mut self.state.stack,
         }
-        .eval_slow(expr, locals)?;
+        .eval_slow(expr, locals)
+        .or_else(|error| match error {
+            Error::Limit("instruction limit") if self.trust == Trust::App => Ok(Value::Null),
+            error => Err(error),
+        })?;
         self.state
             .arena
             .reclaim_since(&self.doc.constants, mark, value)
@@ -1790,6 +1795,7 @@ impl<'a> Session<'a> {
             projected_paint: true,
             list_patch_base: 1,
             row_window_base: 1,
+            row_resource_base: 1,
             plans: Default::default(),
             calls,
         })
@@ -2118,6 +2124,7 @@ impl<'a> Session<'a> {
 
     fn accept_revision(&mut self, revision: u64) {
         self.row_window_base = revision;
+        self.row_resource_base = revision;
         if !self.protected.is_empty() {
             let instances = &self.frame.instances;
             self.protected.retain(|id| instances.iter().any(|item| item.identity == *id));
@@ -2180,6 +2187,10 @@ impl<'a> Session<'a> {
     pub fn only_row_windows_since(&self, revision: u64) -> bool {
         (self.row_window_base..self.revision).contains(&revision)
             && self.rearranged().is_some_and(|change| !change.from_list_ops && change.dirty.is_empty())
+    }
+
+    pub fn row_resources_follow(&self, revision: u64) -> bool {
+        (self.row_resource_base..=self.revision).contains(&revision)
     }
 
     pub(crate) fn rearranged_since(&self, revision: u64) -> Option<&Rearranged> {

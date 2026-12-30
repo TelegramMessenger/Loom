@@ -41,30 +41,21 @@ typedef struct {
     double opacity, bigOpacity;
     bool active;
 } LoomPressState;
+typedef struct { double scale, little, big, side; } LoomPressSizes;
 
 LoomPressMotion loom_glass_press_initial(void);
-LoomPressMotion loom_glass_press_begin(LoomPressMotion motion, LoomPressPoint point, double time, LoomPressTiming timing, double lead, bool instant);
+LoomPressMotion loom_glass_press_begin(LoomPressMotion motion, LoomPressPoint point, double time, LoomPressTiming timing, double lead);
 LoomPressMotion loom_glass_press_drag(LoomPressMotion motion, LoomPressPoint point, double time, double distance);
-LoomPressMotion loom_glass_press_end(LoomPressMotion motion, LoomPressPoint point, double time, LoomPressTiming timing, double cutoff);
+LoomPressMotion loom_glass_press_end(LoomPressMotion motion, LoomPressPoint point, double time, LoomPressTiming timing);
 LoomPressState loom_glass_press_state(LoomPressMotion motion, double time, LoomPressDisplay display);
-double loom_glass_press_cutoff(double width);
-double loom_glass_press_side(double width, double height);
-double loom_glass_press_scale(double width, double height);
-LoomPressPoint loom_glass_press_levels(double width);
+LoomPressSizes loom_glass_press_sizes(double width, double height);
 LoomPressSize loom_glass_lens_source(LoomPressRect lens, double scale);
 
 typedef struct { double scaleX, scaleY, tx, ty; } LoomGlassTouchStretch;
 
 LoomGlassTouchStretch loom_glass_touch_stretch(double width, double height, double x, double y, double lift);
 
-typedef struct { LoomPressRect frame; double textWidth, next; } LoomSegmentPill;
-typedef struct {
-    double height, inset, padding, gap, pillHeight, liftX, liftY, displacement;
-} LoomSegmentMetrics;
-
 uint8_t loom_glass_segment_name(const uint8_t *_Nonnull bytes, size_t count);
-LoomSegmentMetrics loom_glass_segment_metrics(uint8_t kind);
-LoomSegmentPill loom_glass_segment_pill(uint8_t kind, double x, double advance);
-double loom_glass_segment_width(uint8_t kind, double next, bool empty);
+LoomPressSize loom_glass_segment_control(const uint8_t *_Nonnull name, size_t length, const double *_Nullable advances, size_t count);
 
 #endif
