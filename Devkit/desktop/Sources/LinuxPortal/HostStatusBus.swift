@@ -79,16 +79,18 @@ public final class HostStatusBus: StatusNotifierBus {
     private func publish(_ item: StatusNotifierItemDescriptor) {
         var entries: [LoomTrayEntry] = []
         var text: [UInt8] = []
-        func append(_ value: String) -> Int {
+        func append(_ value: String) -> LoomTrayString {
             let start = text.count
             text.append(contentsOf: value.utf8)
-            return text.count - start
+            return LoomTrayString(start: start, end: text.count)
         }
         func visit(_ menu: [PlatformStatusMenuItem]) {
             for row in menu {
-                entries.append(LoomTrayEntry(children: row.children.count, nameLength: append(row.id),
-                    keyLength: append(row.id.precomposedStringWithCanonicalMapping),
-                    labelLength: append(row.title.replacingOccurrences(of: "_", with: "__")),
+                let name = append(row.id)
+                let key = row.id.precomposedStringWithCanonicalMapping
+                entries.append(LoomTrayEntry(children: row.children.count, name: name,
+                    key: key.utf8.elementsEqual(row.id.utf8) ? name : append(key),
+                    label: append(row.title.replacingOccurrences(of: "_", with: "__")),
                     separator: row.isSeparator, checked: row.isChecked, enabled: row.isEnabled))
                 visit(row.children)
             }

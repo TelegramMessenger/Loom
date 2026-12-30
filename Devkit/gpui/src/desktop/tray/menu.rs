@@ -8,11 +8,25 @@ use std::{
 #[derive_ReprC]
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct LoomTrayString {
+    start: usize,
+    end: usize,
+}
+
+impl LoomTrayString {
+    fn get(self, text: &[u8]) -> Option<&str> {
+        std::str::from_utf8(text.get(self.start..self.end)?).ok()
+    }
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct LoomTrayEntry {
     children: usize,
-    name_length: usize,
-    key_length: usize,
-    label_length: usize,
+    name: LoomTrayString,
+    key: LoomTrayString,
+    label: LoomTrayString,
     separator: bool,
     pub(super) checked: bool,
     pub(super) enabled: bool,
@@ -29,12 +43,6 @@ pub(super) struct Identifiers {
     last: i32,
     numbers: HashMap<Key, i32>,
     names: HashMap<i32, Arc<str>>,
-}
-
-fn read<'a>(text: &mut &'a [u8], length: usize) -> Option<&'a str> {
-    let (value, rest) = text.split_at_checked(length)?;
-    *text = rest;
-    std::str::from_utf8(value).ok()
 }
 
 impl Identifiers {
@@ -61,15 +69,17 @@ impl Identifiers {
         Some(id)
     }
 
-    pub(super) fn replace(&mut self, entries: &[LoomTrayEntry], mut text: &[u8]) -> Option<Vec<Row>> {
+    pub(super) fn replace(&mut self, entries: &[LoomTrayEntry], text: &[u8]) -> Option<Vec<Row>> {
         let mut next = Self { last: self.last, ..Self::default() };
         let mut rows = Vec::with_capacity(entries.len());
         let mut parents: Vec<(i32, usize)> = Vec::new();
         let mut separators = 0;
+        let mut end = 0;
         for entry in entries {
-            let name = read(&mut text, entry.name_length)?;
-            let key = read(&mut text, entry.key_length)?;
-            let label = read(&mut text, entry.label_length)?;
+            let name = entry.name.get(text)?;
+            let key = entry.key.get(text)?;
+            let label = entry.label.get(text)?;
+            end = end.max(entry.name.end).max(entry.key.end).max(entry.label.end);
             let parent = if let Some((id, left)) = parents.last_mut() {
                 let parent = *id;
                 *left -= 1;
@@ -96,7 +106,7 @@ impl Identifiers {
                 }
             }
         }
-        if !parents.is_empty() || !text.is_empty() {
+        if !parents.is_empty() || end != text.len() {
             return None;
         }
         *self = next;
@@ -105,19 +115,23 @@ impl Identifiers {
 }
 
 #[cfg(test)]
+fn append(text: &mut Vec<u8>, value: &str) -> LoomTrayString {
+    let start = text.len();
+    text.extend_from_slice(value.as_bytes());
+    LoomTrayString { start, end: text.len() }
+}
+
+#[cfg(test)]
 pub(super) fn batch(items: &[(&str, Option<&str>, usize)]) -> (Vec<LoomTrayEntry>, Vec<u8>) {
     let mut text = Vec::new();
     let mut entries = Vec::new();
     for &(name, label, children) in items {
-        let title = label.unwrap_or_default();
-        text.extend_from_slice(name.as_bytes());
-        text.extend_from_slice(name.as_bytes());
-        text.extend_from_slice(title.as_bytes());
+        let name = append(&mut text, name);
         entries.push(LoomTrayEntry {
             children,
-            name_length: name.len(),
-            key_length: name.len(),
-            label_length: title.len(),
+            name,
+            key: name,
+            label: append(&mut text, label.unwrap_or_default()),
             separator: label.is_none(),
             checked: false,
             enabled: true,
@@ -206,14 +220,31 @@ mod tests {
     }
 
     #[test]
+    fn entries_can_share_strings_and_read_them_in_any_order() {
+        let mut ids = Identifiers::default();
+        let (mut entries, text) = batch(&[("Open", Some("first"), 0), ("Quit", Some("second"), 0)]);
+        entries.reverse();
+        for entry in &mut entries {
+            std::mem::swap(&mut entry.name, &mut entry.label);
+            entry.key = entry.name;
+        }
+        let rows = ids.replace(&entries, &text).unwrap();
+        assert_eq!(picked(&ids, &[rows[0].id, rows[1].id]), [Arc::from("second"), Arc::from("first")]);
+        assert_eq!(rows[0].label.as_deref(), Some("Quit"));
+        assert_eq!(rows[1].label.as_deref(), Some("Open"));
+        let next = publish(&mut ids, &[("first", Some("Changed"), 0)]);
+        assert_eq!(next[0].id, rows[1].id);
+    }
+
+    #[test]
     fn keeps_original_bytes_for_equivalent_keys_until_removal() {
         let mut ids = Identifiers::default();
         let name = "e\u{301}\0x";
         let key = "é\0x";
         let label = "A__B\0C";
-        let (mut entries, _) = batch(&[(key, Some(label), 0)]);
-        entries[0].name_length = name.len();
-        let first = ids.replace(&entries, [name, key, label].concat().as_bytes()).unwrap();
+        let (mut entries, mut text) = batch(&[(key, Some(label), 0)]);
+        entries[0].name = append(&mut text, name);
+        let first = ids.replace(&entries, &text).unwrap();
         assert_eq!(first[0].label.as_deref(), Some("A__B"));
         let current = (key, Some("Changed"), 0);
         let next = publish(&mut ids, &[current, ("é", Some("Other"), 0), ("", Some(""), 0)]);
@@ -232,7 +263,7 @@ mod tests {
         let mut ids = Identifiers::default();
         let old = publish(&mut ids, &[("keep", Some("A"), 0)]);
         let (mut entries, mut text) = batch(&[("new", Some("B"), 1), ("child", Some("C"), 0)]);
-        assert!(ids.replace(&entries[..1], &text[..7]).is_none());
+        assert!(ids.replace(&entries[..1], &text[..entries[0].label.end]).is_none());
         assert!(ids.replace(&entries, &text[..text.len() - 1]).is_none());
         text.push(0);
         assert!(ids.replace(&entries, &text).is_none());
@@ -240,7 +271,14 @@ mod tests {
         entries[0].separator = true;
         assert!(ids.replace(&entries, &text).is_none());
         entries[0].separator = false;
-        text[7] = 0xff;
+        let child = entries[1].name;
+        entries[1].key.start = child.end + 1;
+        assert!(ids.replace(&entries, &text).is_none());
+        entries[1].key = child;
+        entries[1].name.end = usize::MAX;
+        assert!(ids.replace(&entries, &text).is_none());
+        entries[1].name = child;
+        text[child.start] = 0xff;
         assert!(ids.replace(&entries, &text).is_none());
         assert_eq!(ids.name(old[0].id).as_deref(), Some("keep"));
         assert_eq!(publish(&mut ids, &[("next", Some("D"), 0)])[0].id, old[0].id + 1);

@@ -1144,8 +1144,10 @@ void loom_player_publish(const char *_Nonnull status, double rate, const char *_
 bool loom_player_register(void);
 void loom_player_seeked(int64_t position);
 void loom_player_withdraw(void);
+typedef struct { size_t start, end; } LoomTrayString;
 typedef struct {
-    size_t children, nameLength, keyLength, labelLength;
+    size_t children;
+    LoomTrayString name, key, label;
     bool separator, checked, enabled;
 } LoomTrayEntry;
 typedef struct { const LoomTrayEntry *_Nonnull data; size_t length; } LoomTrayEntries;
