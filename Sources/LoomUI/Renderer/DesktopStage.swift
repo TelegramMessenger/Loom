@@ -2194,7 +2194,7 @@ public final class DesktopStage: LoomWindowSystem {
         offersInput && LoomPortableInput.shared.offer(Self.pinch(kind, in: window, at: p, by: amount, phase) { _ in })
     }
 
-    private var isCovered: Bool { RenderWindows.current.screen !== screen || screen.painter.menu != nil }
+    private var isCovered: Bool { RenderWindows.current.screen !== screen || screen.showsMenu }
 
     private func pane(at p: CGPoint) -> PaintedPane? {
         guard !panes.isEmpty, !isCovered else { return nil }
