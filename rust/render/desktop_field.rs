@@ -334,7 +334,8 @@ pub(in crate::desktop) fn shift(
     let shape = Shape::new(&drawn, &lines, &active.prefix, &active.edit);
     let room = output.field_shift(area, size, &shape, &lines, height, has_suffix);
     ROOM.set(room.map(|room| (active.identity, room)));
-    room.map_or([0.; 2], |room| room.view)
+    // Spaces behind right-to-left text stand left of where the line starts, so the line makes room for them.
+    room.map_or([0.; 2], |room| [room.view[0] - room.placement.hang, room.view[1]])
 }
 
 pub(super) fn typed_area(
