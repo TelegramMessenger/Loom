@@ -1195,6 +1195,9 @@ LOOM_FILL(halves) {{ return {fill}; }}
 shader mirror """
 LOOM_LAYER_EFFECT(mirror) {{ return layer.sample(float2(u.size.x - position.x, position.y)); }}
 """
+shader interior """
+LOOM_LAYER_EFFECT(interior) {{ return layer.sample(float2(clamp(u.size.x - position.x, 1.0, u.size.x - 1.0), position.y)); }}
+"""
 MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
 "##);
         captured_row(&source, None)
@@ -1240,6 +1243,8 @@ MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
         let plain = edge_row(r#"["shader": "mirror"]"#);
         let zero = edge_row(r#"["blur": 0, "within": [0, 0, 20, 20], "scale": 0.25], ["shader": "mirror"]"#);
         assert_eq!(plain, zero);
+        let tiny = edge_row(r#"["blur": 0.004, "within": [0, 0, 20, 20], "scale": 0.25], ["shader": "mirror"]"#);
+        assert_eq!(plain, tiny);
     }
 
     #[cfg(feature = "capture")]
@@ -1250,6 +1255,8 @@ MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
             let passes = format!(r#"["blur": 3, "scale": 0.5, "edge": "extend", "linear": {linear}], ["shader": "mirror"]"#);
             let row = fill_row(stripes, &passes);
             assert_eq!(row[20][3], 255);
+            let interior = fill_row(stripes, &passes.replace("mirror", "interior"));
+            assert!(interior.iter().all(|c| c[0].abs_diff(grey) <= 6 && c[3] == 255), "{passes}: {interior:?}");
             for [red, green, blue, alpha] in row {
                 let expected = (f32::from(grey) * f32::from(alpha) / 255.).round() as u8;
                 assert!(alpha > 0 && red.abs_diff(expected) <= 6 && red == green && green == blue, "{passes}: {row:?}");
