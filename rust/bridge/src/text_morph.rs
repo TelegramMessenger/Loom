@@ -663,4 +663,121 @@ mod tests {
         assert_eq!(clipped([0., 0., 20., 10.]), [[9., 0., 11., 10.]]);
         assert!(clipped([100., 0., 20., 10.]).is_empty());
     }
+
+    /// A side of a change as a font of one width would lay it out: lines of at most `wide` letters, broken at spaces.
+    fn laid(text: &str, wide: usize) -> (Vec<u16>, Vec<Line>, Vec<f64>, Vec<LoomTextMorphLetter>) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let (mut lines, mut carets, mut found) = (Vec::new(), Vec::new(), Vec::new());
+        let mut start = 0;
+        while start < units.len() {
+            let mut end = units.len().min(start + wide);
+            if let Some(newline) = units[start..end].iter().position(|&unit| unit == 10) {
+                end = start + newline + 1;
+            } else if end < units.len()
+                && let Some(space) = units[start..end].iter().rposition(|&unit| unit == 32)
+            {
+                end = start + space + 1;
+            }
+            let baseline = 11. + lines.len() as f64 * 14.;
+            for unit in start..end {
+                if !matches!(units[unit], 10 | 32) {
+                    let x = (unit - start) as f64 * 7.;
+                    found.push(LoomTextMorphLetter { unit, line: lines.len(), x, y: baseline, width: 7., height: 13., style: 0 });
+                }
+            }
+            carets.extend((0..=end - start).map(|column| column as f64 * 7.));
+            lines.push(line(start, end, baseline));
+            start = end;
+        }
+        (units, lines, carets, found)
+    }
+
+    /// A change of `old` into `new`, taken as the Mac takes it: letter by letter while both are short enough, else the
+    /// changed part by letters and the rest as pieces of the picture, else line by line.
+    fn change_of(old: &str, new: &str, wide: usize) -> (LoomTextMorphPlan, usize) {
+        let (a, b) = (laid(old, wide), laid(new, wide));
+        let units = [a.0.clone(), b.0.clone()].concat();
+        let lines = [a.1.clone(), b.1.clone()].concat();
+        let carets = [a.2, b.2].concat();
+        let size = LoomTextMorphSize { old_units: a.0.len(), new_units: b.0.len(), old_lines: a.1.len(), new_lines: b.1.len(), keeps_lines: true };
+        let found = edit(&units, &lines, size).unwrap();
+        let [mut first, mut second] = [a.3, b.3];
+        let mut mode = 0;
+        if first.len() + second.len() > MAX_LETTERS * 3 / 2 {
+            let window = Window::from(found.redrawn);
+            first.retain(|letter| window.old.contains(&letter.unit));
+            second.retain(|letter| window.new.contains(&letter.unit));
+            mode = 1;
+            if first.len() + second.len() > MAX_LETTERS {
+                (first, second, mode) = (Vec::new(), Vec::new(), 2);
+            }
+        }
+        let all = [first.clone(), second.clone()].concat();
+        let rasters = [a.1.len(), b.1.len()].map(|count| Raster { width: wide * 7, height: count * 14, scale: 1., outset: [0.; 2] });
+        let texts = Texts {
+            units: &units, lines: &lines, carets: &carets, size, rasters,
+            letters: &all, cells: &cells(&all), fills: &[], old_is_hosted: false,
+        };
+        let window = if mode == 1 { found.redrawn } else { LoomTextWindow::default() };
+        let motion = LoomTextMorphChange { window, shift: [0., 0.], duration: 0., is_curved: false, ..change(mode, [size.old_units, size.new_units, first.len(), second.len()]) };
+        let mut output = vec![BLANK; all.len() * 2 + size.new_lines * 2 + MAX_LETTERS + 320];
+        let plan = layers(&texts, motion, &mut output).unwrap();
+        (plan, plan.count)
+    }
+
+    const SENTENCE: &str = "The quick brown fox jumps over the lazy dog and runs through the forest every single morning. ";
+
+    fn replaced_after(text: &str, from: usize, old: &str, new: &str) -> String {
+        let at = from + text[from..].find(old).unwrap();
+        [&text[..at], new, &text[at + old.len()..]].concat()
+    }
+
+    #[test]
+    fn a_short_text_that_changes_keeps_its_letters_and_brings_in_the_new_ones() {
+        let (plan, _) = change_of("Hello wrold, see you at five", "Hello world, see you at six or a little after that", 100);
+        assert!(plan.moved > 15 && plan.inserted > 10 && plan.removed > 0, "{} {} {}", plan.moved, plan.inserted, plan.removed);
+        assert!(change_of("Alpha beta", "Alpha delta", 100).0.moved >= 8);
+    }
+
+    #[test]
+    fn one_letter_of_a_long_text_morphs_only_its_word() {
+        let original = SENTENCE.repeat(32);
+        for (edited, most_moved) in [
+            (replaced_after(&original, 1450, "forest", "forast"), 12),
+            (replaced_after(&original, 0, "quick", "quack"), 20),
+            (replaced_after(&original, original.rfind("morning").unwrap(), "morning", "marning"), 12),
+        ] {
+            let (plan, layers) = change_of(&original, &edited, 45);
+            assert_eq!([plan.removed, plan.inserted], [1, 1]);
+            assert!(plan.moved > 0 && plan.moved <= most_moved, "{}", plan.moved);
+            assert!(plan.lines > 40 && layers < 30, "{} {layers}", plan.lines);
+        }
+        let (plan, layers) = change_of(&original, &replaced_after(&original, 0, "quick", "quicks"), 41);
+        assert_eq!([plan.removed, plan.inserted], [0, 1]);
+        assert!(plan.moved > 0 && layers < MAX_LETTERS + 20, "{} {layers}", plan.moved);
+    }
+
+    #[test]
+    fn a_word_added_to_a_long_text_or_taken_from_it_is_all_that_changes() {
+        let original = SENTENCE.replace(". ", ".\n").repeat(32);
+        let longer = replaced_after(&original, 1450, "the forest", "the deep forest");
+        let added = change_of(&original, &longer, 100).0;
+        assert_eq!([added.removed, added.inserted], [0, 4]);
+        let taken = change_of(&longer, &original, 100).0;
+        assert_eq!([taken.removed, taken.inserted], [4, 0]);
+    }
+
+    #[test]
+    fn a_long_text_that_is_rewritten_changes_line_by_line() {
+        let rewritten = "A fast silver wolf leaps across the sleepy bear and darts beneath the valley each quiet night. ".repeat(32);
+        let plan = change_of(&SENTENCE.repeat(32), &rewritten, 45).0;
+        assert_eq!(plan.moved, 0);
+        assert!(plan.lines > 40 && plan.removed > 40 && plan.inserted > 40, "{} {} {}", plan.lines, plan.removed, plan.inserted);
+        let russian = "Длинное сообщение на русском языке, которое переводится целиком и занимает много строк в пузыре. ".repeat(8);
+        let english = "A long message in Russian that is translated as a whole and takes many lines in the bubble. ".repeat(8);
+        let plan = change_of(&russian, &english, 41).0;
+        assert_eq!(plan.moved, 0);
+        assert!(plan.lines > 10 && plan.removed > 10 && plan.inserted > 10, "{} {} {}", plan.lines, plan.removed, plan.inserted);
+        assert!(plan.total < 0.75, "{}", plan.total);
+    }
 }
