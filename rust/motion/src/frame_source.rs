@@ -411,10 +411,15 @@ impl<P> FrameStore<P> {
         let mut seen: HashSet<&ClockId> = HashSet::new();
         self.swept = true;
         let mut held: HashSet<(&FrameKey, usize)> = HashSet::new();
-        let mut frames: HashMap<&FrameKey, bool> = HashMap::new();
+        #[derive(Default)]
+        struct VisibleFrame {
+            wanted: bool,
+            replay: bool,
+        }
+        let mut frames: HashMap<&FrameKey, VisibleFrame> = HashMap::new();
         for element in self.elements.values() {
             seen.insert(&element.clock);
-            frames.entry(&element.frame).or_default();
+            frames.entry(&element.frame).or_default().wanted = true;
             if !element.ahead.is_empty() && !self.pictures.get(&element.frame).is_some_and(|pictures| pictures.loops) {
                 held.extend(element.ahead.iter().map(|&index| (&element.frame, index)));
             }
@@ -430,7 +435,6 @@ impl<P> FrameStore<P> {
                 source.used = now;
             }
         }
-        let wanted: HashSet<&FrameKey> = self.elements.values().map(|element| &element.frame).collect();
         let mut unsent: HashSet<String> = HashSet::new();
         self.asks.retain(|ask| match ask {
             FrameAsk::Open { key } => {
@@ -441,7 +445,7 @@ impl<P> FrameStore<P> {
                 keeps
             }
             FrameAsk::Frames { request, frame, .. } => {
-                let keeps = wanted.contains(frame);
+                let keeps = frames.get(frame).is_some_and(|visible| visible.wanted);
                 if !keeps
                     && let Some(pictures) = self.pictures.get_mut(frame)
                 {
@@ -461,7 +465,7 @@ impl<P> FrameStore<P> {
                 && clock.clip.is_some_and(|clip| clip.passes > 1 && !clip.retained)
                 && let Some(item) = self.elements.get(&(*owner, *element))
             {
-                frames.insert(&item.frame, true);
+                frames.entry(&item.frame).or_default().replay = true;
             }
             match id {
                 ClockId::Own(..) => visible,
@@ -472,15 +476,15 @@ impl<P> FrameStore<P> {
         });
         let bytes = &mut self.bytes;
         self.pictures.retain(|frame, pictures| {
-            let replay = frames.get(frame);
-            let is_seen = replay.is_some();
+            let visible = frames.get(frame);
+            let is_seen = visible.is_some();
             pictures.visible = is_seen;
             if is_seen {
                 pictures.used = now;
             } else {
                 (pictures.failed, pictures.asked) = (false, None);
             }
-            let replay = replay == Some(&true) && !pictures.failed
+            let replay = visible.is_some_and(|active| active.replay) && !pictures.failed
                 && pictures.frames.values().all(|(_, size)| size.saturating_mul(pictures.total) <= BATCH_BYTES);
             if !pictures.loops && !replay {
                 pictures.frames.retain(|&index, (_, size)| {
