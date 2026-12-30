@@ -428,14 +428,14 @@ impl Hasher for FastHash {
 type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHash>>;
 
 #[derive(Default)]
-struct State {
+pub(in crate::desktop) struct State {
     system: Option<Rc<WindowTextSystem>>,
     platform: Option<Arc<dyn PlatformTextSystem>>,
     text: String,
     spans: Vec<Span>,
     base: Option<Style>,
     rows: Vec<Row>,
-    clusters: Vec<LoomTextCluster>,
+    pub(in crate::desktop) clusters: Vec<LoomTextCluster>,
     parts: Vec<LoomTextLevel>,
     broken: String,
     order: Option<Rc<ReadingOrder>>,
@@ -527,7 +527,7 @@ pub(in crate::desktop) fn generation() -> u64 {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::default();
+    pub(in crate::desktop) static STATE: RefCell<State> = RefCell::default();
 }
 
 static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
