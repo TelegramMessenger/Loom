@@ -11,11 +11,7 @@ final class FlightTests: XCTestCase {
     private var reduceMotion: Bool?
     private var origin = 0.0
 
-    private var retainedResources: String?
-
     override func setUp() {
-        retainedResources = ProcessInfo.processInfo.environment["LOOM_CAPTURE_RETAIN_RESOURCES"]
-        setenv("LOOM_CAPTURE_RETAIN_RESOURCES", "1", 1)
         reduceMotion = LoomStandardLibrary.reduceMotionOverride
         origin = HeldClock.start
         LoomStandardLibrary.reduceMotionOverride = false
@@ -25,10 +21,18 @@ final class FlightTests: XCTestCase {
         LoomStandardLibrary.reduceMotionOverride = reduceMotion
         closeWindow()
         HeldClock.letGo()
-        if let retainedResources {
-            setenv("LOOM_CAPTURE_RETAIN_RESOURCES", retainedResources, 1)
-        } else {
-            unsetenv("LOOM_CAPTURE_RETAIN_RESOURCES")
+    }
+
+    private func retainPageBetweenFrames() {
+        let key = "LOOM_CAPTURE_RETAIN_RESOURCES"
+        let previous = ProcessInfo.processInfo.environment[key]
+        setenv(key, "1", 1)
+        addTeardownBlock {
+            if let previous {
+                setenv(key, previous, 1)
+            } else {
+                unsetenv(key)
+            }
         }
     }
 
@@ -833,6 +837,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testAMatrixOfADocumentTurnsTheLandingAndOneOfTheSourceDoesNot() throws {
+        retainPageBetweenFrames()
         let turn = ".transform(matrix: [0, 1, -1, 0, 0, 160])"
         func landing(_ input: String = Self.squareComposer, layout: String = Self.layout) throws -> (box: [Double?], width: UInt32, height: UInt32) {
             let scene = try open(input: input, layout: layout)
@@ -993,6 +998,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testAPaddedImageInTheTargetShowsThePartBehindItsPicture() throws {
+        retainPageBetweenFrames()
         let scene = try open(Self.list("ZStack { Image(\"peer:a\").frame(width: 50, height: 40).padding(leading: 10, top: 20) }.frame(width: 50, height: 40).flightTarget(\"send\", hold: 0.2, standIn: true)"))
         scene["list"].images.host = { _, _ in nil }
         launch(scene)
@@ -1426,6 +1432,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testAClosedWindowReleasesItsFlights() throws {
+        retainPageBetweenFrames()
         weak var picture: FlightPicture?
         weak var flights: Flights?
         do {
