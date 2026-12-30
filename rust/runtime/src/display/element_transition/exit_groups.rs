@@ -44,6 +44,11 @@ struct Place {
     id: u64,
 }
 
+pub struct Lift {
+    pub index: usize,
+    zoom: Option<(f64, [f64; 2])>,
+}
+
 pub struct Source {
     pub scope: usize,
     pub is_unseen: bool,
@@ -66,7 +71,7 @@ pub struct Source {
     pub end: usize,
     pub element: u32,
     pub lifts: bool,
-    pub lifted: Vec<usize>,
+    pub lifted: Vec<Lift>,
     frame: Frame,
     anchor: [f64; 2],
     departure: Arc<Departure>,
@@ -1544,12 +1549,13 @@ impl ExitGroups {
             let (start, end) = (view.start, view.end);
             let mut at = tree.n(view.element).parent;
             while at != NIL {
-                if let Some(block) = self.sources.get_mut(self.memory.source(at)).filter(|block| block.element == at) {
+                let owner = self.memory.source(at);
+                if let Some(block) = self.sources.get(owner).filter(|block| block.element == at) {
                     let is_outer = block.departure.lifts_out();
                     if !block.is_unseen && block.start <= start && end <= block.end {
-                        block.lifted.push(index);
+                        let zoom = page.lift_zoom(&self.sources[index], at);
+                        self.sources[owner].lifted.push(Lift { index, zoom });
                         self.sources[index].lifts = true;
-                        self.sources[index].lift_zoom = page.lift_zoom(&self.sources[index], at);
                     }
                     if is_outer {
                         break;
@@ -1566,7 +1572,7 @@ impl ExitGroups {
             Vec::new()
         } else {
             former.iter().filter(|outer| !outer.lifted.is_empty() && page.concealed.sources.iter().any(|key| key.0 == outer.id))
-                .flat_map(|outer| outer.lifted.iter().copied()).collect()
+                .flat_map(|outer| outer.lifted.iter().map(|lift| lift.index)).collect()
         };
         for index in 0..former.len() {
             let block = &former[index];
@@ -1581,15 +1587,16 @@ impl ExitGroups {
                 continue;
             }
             let (id, host, parent, carrier, origin) = (block.id, block.host, block.parent, block.carrier, block.carrier_origin);
-            for view in std::mem::take(&mut former[index].lifted) {
-                if concealed.contains(&view) {
+            for lift in std::mem::take(&mut former[index].lifted) {
+                if concealed.contains(&lift.index) {
                     continue;
                 }
-                let view = &mut former[view];
+                let view = &mut former[lift.index];
                 if page.present(view.element, view.id) {
                     continue;
                 }
                 (view.host, view.parent, view.carrier, view.carrier_origin) = (host, parent, carrier, origin);
+                view.lift_zoom = lift.zoom;
                 lifted.push(view.id);
                 self.taken_parts.push((id, view.element, None));
             }
