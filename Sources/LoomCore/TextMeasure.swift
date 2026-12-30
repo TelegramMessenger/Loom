@@ -5,18 +5,23 @@ import LoomGeometry
 
 public protocol LoomTextFontProvider: AnyObject {
     func loomTextFont(style: String, weight: String?, size: CGFloat?) -> LoomFont?
+    func loomTextFont(_ spec: FontSpec) -> LoomFont?
+    var loomTextStyles: [String] { get }
+}
+
+public extension LoomTextFontProvider {
+    func loomTextFont(_ spec: FontSpec) -> LoomFont? { loomTextFont(style: spec.style ?? "", weight: spec.weight, size: spec.size) }
+
+    package var fontsOfStyles: Value { LoomTextMeasure.fonts(loomTextStyles) { loomTextFont($0).map(LoomTextMeasure.styleFont) } }
 }
 
 public protocol LoomSpanTextLayout: AnyObject {
-    var loomMeasuredTexts: LoomMeasuredTexts? { get }
     func loomSpanTextSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?
     func loomShapedSpanSize(_ spans: Value, font: Value, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)?
     func loomDrawnWidth(_ spans: Value, style: Style) -> CGFloat?
 }
 
 public extension LoomSpanTextLayout {
-    var loomMeasuredTexts: LoomMeasuredTexts? { nil }
-
     func loomDrawnWidth(_ spans: Value, style: Style) -> CGFloat? { nil }
 
     func loomShapedSpanSize(_ spans: Value, font: Value, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? { nil }
@@ -32,7 +37,6 @@ public enum LoomTextMeasure {
     public static let linesLimit = limits.lines
     public static let inkLimit = limits.ink
     public static let spanLimit = limits.spans
-    public static let containerPadding = limits.padding
 
     public struct Cluster: Equatable {
         public let text: String
@@ -103,11 +107,6 @@ public enum LoomTextMeasure {
         return scale == 0 ? nil : scale
     }
 
-    public static func containerRoom(_ maxWidth: Value?) -> Value {
-        let width = loom_text_container(maxWidth?.asDouble ?? 0)
-        return width == 0 ? .null : .double(width)
-    }
-
     public static func sizeValue(_ width: Double, _ height: Double, lines: Int? = nil) -> Value { lines.map { .list([.double(width), .double(height), .int($0)]) } ?? .list([.double(width), .double(height)]) }
 
     static let environmentQueryNames = ["text.drawingSize", "text.measure", "text.frames", "text.containerSize", "text.size", "text.clusters"]
@@ -172,10 +171,7 @@ public enum LoomTextMeasure {
     @_spi(PixelProof) public static var measured: ((String, [Value], Value) -> Void)?
 
     public static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
-        let answer: Value?
-        if let texts = layout.loomMeasuredTexts, let question = LoomMeasuredTexts.Question(name, args) {
-            answer = texts.answer(to: question) { laidOut(name, args, layout: layout) }
-        } else { answer = laidOut(name, args, layout: layout) }
+        let answer = laidOut(name, args, layout: layout)
         if let measured, let answer { measured(name, args, answer) }
         return answer
     }
@@ -358,6 +354,29 @@ public enum LoomTextMeasure {
 
     public static func fontWeight(_ name: String) -> LoomFontWeight { LoomFontWeight(named: name) }
     public static func font(_ value: Value) -> LoomFont { font(fontKey(value)) }
+
+    package typealias StyleFont = (size: Double, weight: Double, isMonospaced: Bool)
+
+    package static func styleFont(_ font: LoomFont) -> StyleFont { (Double(font.pointSize), font.weight.number, font.isMonospaced) }
+
+    package static func fonts(_ styles: some Sequence<String>, families: [[String]] = [[], []], _ font: (FontSpec) -> StyleFont?) -> Value {
+        func fields(_ font: StyleFont) -> [Value] { [.double(font.size), .double(font.weight), .bool(font.isMonospaced)] }
+        let styles = Set(styles), weights = styles.reduce(into: [String: [String]]()) { weights, style in
+            if let dot = style.lastIndex(of: ".") { weights[String(style[..<dot]), default: []].append(String(style[style.index(after: dot)...])) }
+        }
+        let fonts = styles.union(weights.keys).reduce(into: [String: Value]()) { fonts, style in
+            guard let base = font(FontSpec(style: style)) else { return }
+            let named = weights[style] ?? [], isFree: (String) -> Bool = { !named.contains($0) }
+            let contrast = base.weight < 600 ? LoomFontWeight.names.last(where: isFree) : LoomFontWeight.names.first(where: isFree)
+            let isOwn = contrast.map { font(FontSpec(style: style, weight: $0))?.weight == base.weight } ?? true
+            let variants = named.compactMap { name in font(FontSpec(style: style, weight: name)).map { (name, Value.list(fields($0))) } }
+            let other = isOwn ? font(FontSpec(style: style, size: CGFloat(base.size + 1))).map { other in
+                Value.list(fields((font(FontSpec(style: style, digits: true))?.size ?? base.size, other.weight, other.isMonospaced)))
+            } : nil
+            fonts[style] = .list(fields(base) + [.record(LoomRecord(Dictionary(uniqueKeysWithValues: variants))), other ?? .null])
+        }
+        return .list([.record(LoomRecord(fonts))] + families.map { .list($0.map(Value.string)) })
+    }
 
     public static func font(_ key: FontKey, fonts: LoomTextFontProvider?) -> LoomFont {
         guard !key.style.isEmpty, let fonts,

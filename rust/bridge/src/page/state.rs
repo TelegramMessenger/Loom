@@ -886,7 +886,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         [Input::Bool(enabled), Input::Bool(trace)] => (*enabled, *trace),
                         _ => return None,
                     };
-                    let (now, wall) = moment(time)?;
+                    let (now, wall) = if matches!(time, Input::Null) { (session.now(), None) } else { moment(time)? };
                     let (input, asked) = match list(input)? {
                         [event @ .., Input::Int(11), _, _, Input::Text(_), Input::List(_)] if !event.is_empty() => {
                             let (event, curve) = list(input)?.split_at(event.len());
@@ -907,6 +907,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             let Value::List(rows) = session.state().get(integer::<usize>(*slot)?)? else { return None };
                             positions = Some((rows.count, 0, Vec::new()));
                             Input::List(&list(input)?[..5])
+                        }
+                        [Input::Int(10), fonts] => {
+                            live.library.set_fonts(*fonts)?;
+                            Input::List(&list(input)?[..1])
                         }
                         _ => input,
                     };

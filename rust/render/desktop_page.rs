@@ -5,6 +5,7 @@ mod desktop_measure;
 pub use desktop_measure::DesktopMeasurer;
 #[path = "desktop_queries.rs"]
 mod desktop_queries;
+pub(crate) use desktop_queries::answer_pages;
 #[path = "desktop_quotes.rs"]
 mod desktop_quotes;
 #[path = "desktop_counter.rs"]
