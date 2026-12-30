@@ -55,9 +55,9 @@ final class HostSearchBus: GnomeSearchBus {
             callback?(call)
         }
         switch kind {
-        case 0: deliver(.initialResultSet(terms: terms, reply: results))
-        case 1: deliver(.subsearchResultSet(previous: ids, terms: terms, reply: results))
-        case 2: deliver(.resultMetas(ids: ids, reply: metas))
+        case 0: deliver(.initialResultSet(terms: terms, reply: { reply($0.lazy.map { ($0, nil) }) }))
+        case 1: deliver(.subsearchResultSet(previous: ids, terms: terms, reply: { reply($0.lazy.map { ($0, nil) }) }))
+        case 2: deliver(.resultMetas(ids: ids, reply: { reply($0.lazy.map { ($0.id, $0) }) }))
         case 3:
             guard let id = ids.first else { return }
             HostMainQueue.async { deliver(.activateResult(id: id, terms: terms)) }
@@ -66,21 +66,19 @@ final class HostSearchBus: GnomeSearchBus {
         }
     }
 
-    private static func validID(_ id: String) -> Bool {
-        id.utf8.count <= 1024 && !id.utf8.contains(0)
-    }
-
-    private static func results(_ ids: [String]) {
-        for id in ids.prefix(100) where validID(id) { loom_search_result(id) }
-    }
-
-    private static func metas(_ values: [GnomeSearchMeta]) {
-        for meta in values.prefix(100) where validID(meta.id) {
-            loom_search_meta(meta.id, String(meta.name.unicodeScalars.prefix(4096)), String(meta.description.unicodeScalars.prefix(4096)))
-            if let icon = meta.icon, icon.pixels.count <= 64 * 64 * 4 {
-                loom_search_pixels(icon.width, icon.height, icon.rowStride, icon.hasAlpha, icon.bitsPerSample, icon.channels, Array(icon.pixels), icon.pixels.count)
-            }
+    private static func reply(_ values: some Sequence<(String, GnomeSearchMeta?)>) {
+        var bytes = [UInt8]()
+        func append<C: Collection>(_ data: C) -> Int where C.Element == UInt8 { bytes.append(contentsOf: data); return data.count }
+        let rows = values.prefix(100).map { id, meta in
+            let icon = meta?.icon.flatMap { $0.pixels.count <= 64 * 64 * 4 ? $0 : nil }
+            return LoomSearchRow(id: append(id.utf8.prefix(1025)),
+                                 name: meta.map { append(String($0.name.unicodeScalars.prefix(4096)).utf8) } ?? 0,
+                                 detail: meta.map { append(String($0.description.unicodeScalars.prefix(4096)).utf8) } ?? 0,
+                                 pixels: icon.map { append($0.pixels) } ?? 0, width: icon?.width ?? 0, height: icon?.height ?? 0,
+                                 stride: icon?.rowStride ?? 0, bits: icon?.bitsPerSample ?? 0, channels: icon?.channels ?? 0,
+                                 alpha: icon?.hasAlpha ?? false, hasIcon: icon != nil)
         }
+        loom_search_send(rows, rows.count, bytes, bytes.count)
     }
 }
 

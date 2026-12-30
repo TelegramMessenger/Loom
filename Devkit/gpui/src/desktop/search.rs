@@ -23,8 +23,7 @@ struct Search {
 static CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
 
 thread_local! {
-    static METAS: RefCell<Vec<Meta>> = const { RefCell::new(Vec::new()) };
-    static RESULTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static REPLY: RefCell<Vec<Item>> = const { RefCell::new(Vec::new()) };
 }
 
 struct Words<const COUNT: usize, const BYTES: usize>(Vec<u8>);
@@ -85,7 +84,7 @@ impl Search {
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<Vec<String>> {
         self.send(connection, &header, 0, &[], &terms.0).await?;
-        Ok(RESULTS.take())
+        Ok(result_ids())
     }
 
     async fn get_subsearch_result_set(
@@ -96,7 +95,7 @@ impl Search {
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<Vec<String>> {
         self.send(connection, &header, 1, &previous_results.0, &terms.0).await?;
-        Ok(RESULTS.take())
+        Ok(result_ids())
     }
 
     async fn get_result_metas(
@@ -106,7 +105,7 @@ impl Search {
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<Vec<Meta>> {
         self.send(connection, &header, 2, &identifiers.0, &[]).await?;
-        Ok(METAS.take())
+        Ok(result_metas())
     }
 
     async fn activate_result(
@@ -154,27 +153,133 @@ pub fn loom_search_disconnect() {
     CONNECTION.lock().unwrap_or_else(PoisonError::into_inner).take();
 }
 
-#[ffi_export]
-pub fn loom_search_result(id: char_p::Ref<'_>) {
-    RESULTS.with_borrow_mut(|results| results.push(id.to_str().to_owned()));
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LoomSearchRow {
+    id: usize,
+    name: usize,
+    detail: usize,
+    pixels: usize,
+    width: i32,
+    height: i32,
+    stride: i32,
+    bits: i32,
+    channels: i32,
+    alpha: bool,
+    has_icon: bool,
 }
 
-#[ffi_export]
-pub fn loom_search_meta(id: char_p::Ref<'_>, name: char_p::Ref<'_>, description: char_p::Ref<'_>) {
-    METAS.with_borrow_mut(|metas| {
-        metas.push(HashMap::from([
-            ("id", id.to_str().to_owned().into()),
-            ("name", name.to_str().to_owned().into()),
-            ("description", description.to_str().to_owned().into()),
-        ]))
-    });
+struct Item {
+    id: String,
+    name: String,
+    detail: String,
+    icon: Option<Value<'static>>,
 }
 
-#[ffi_export]
-pub fn loom_search_icon(width: i32, height: i32, stride: i32, alpha: bool, bits: i32, channels: i32, pixels: c_slice::Ref<'_, u8>) {
-    METAS.with_borrow_mut(|metas| {
-        if let Some(meta) = metas.last_mut() {
-            meta.insert("icon-data", Value::from((width, height, stride, alpha, bits, channels, pixels.to_vec())));
+fn result_ids() -> Vec<String> {
+    REPLY.take().into_iter().map(|item| item.id).collect()
+}
+
+fn result_metas() -> Vec<Meta> {
+    REPLY.take().into_iter().map(|item| {
+        let mut meta = HashMap::from([("id", item.id.into()), ("name", item.name.into()), ("description", item.detail.into())]);
+        if let Some(icon) = item.icon {
+            meta.insert("icon-data", icon);
         }
-    });
+        meta
+    }).collect()
+}
+
+fn decode(rows: &[LoomSearchRow], mut bytes: &[u8]) -> Option<Vec<Item>> {
+    let text = |data: &[u8]| {
+        let value = std::str::from_utf8(data).ok()?;
+        Some(value.chars().take(4096).take_while(|&c| c != '\0').collect())
+    };
+    let mut items = Vec::with_capacity(rows.len().min(100));
+    for row in rows.iter().take(100) {
+        let id = bytes.split_off(..row.id)?;
+        let name = bytes.split_off(..row.name)?;
+        let detail = bytes.split_off(..row.detail)?;
+        let pixels = bytes.split_off(..row.pixels)?;
+        if id.len() > 1024 || id.contains(&0) {
+            continue;
+        }
+        let icon = (row.has_icon && pixels.len() <= 64 * 64 * 4)
+            .then(|| Value::from((row.width, row.height, row.stride, row.alpha, row.bits, row.channels, pixels.to_vec())));
+        items.push(Item { id: std::str::from_utf8(id).ok()?.to_owned(), name: text(name)?, detail: text(detail)?, icon });
+    }
+    Some(items)
+}
+
+#[ffi_export]
+pub fn loom_search_reply(rows: c_slice::Ref<'_, LoomSearchRow>, bytes: c_slice::Ref<'_, u8>) {
+    REPLY.set(decode(&rows, &bytes).unwrap_or_default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(rows: &[LoomSearchRow], bytes: &[u8]) {
+        loom_search_reply(rows.into(), bytes.into());
+    }
+
+    #[test]
+    fn ids_keep_order_and_apply_the_count_limit_before_filtering() {
+        let mut rows = [LoomSearchRow { id: 1, ..Default::default() }; 101];
+        rows[0].id = 1024;
+        rows[1].id = 1025;
+        rows[2].id = 0;
+        let id = "😀".repeat(256);
+        let mut bytes = id.as_bytes().to_vec();
+        bytes.extend_from_slice(id.as_bytes());
+        bytes.extend_from_slice(b"x\0");
+        bytes.extend([b'a'; 96]);
+        bytes.push(b'z');
+        reply(&rows, &bytes);
+        let mut expected = vec![id, String::new()];
+        expected.extend(vec!["a".to_owned(); 96]);
+        assert_eq!(result_ids(), expected);
+        assert!(result_ids().is_empty());
+    }
+
+    #[test]
+    fn metadata_preserves_scalar_boundaries_and_icon_ownership() {
+        let text = "😀".repeat(4096);
+        let row = LoomSearchRow {
+            id: 1, name: 3, detail: text.len() + 1, pixels: 16384,
+            width: 64, height: 64, stride: 256, bits: 8, channels: 4, alpha: true, has_icon: true,
+        };
+        let mut bytes = format!("1a\0b{text}x").into_bytes();
+        bytes.extend([42; 16384]);
+        bytes.push(b'2');
+        bytes.extend([7; 16385]);
+        bytes.push(b'3');
+        let plain = LoomSearchRow { id: 1, ..Default::default() };
+        reply(&[row, LoomSearchRow { name: 0, detail: 0, pixels: 16385, ..row }, plain], &bytes);
+        let metas = result_metas();
+        assert_eq!(metas.len(), 3);
+        assert_eq!(metas[0]["name"], Value::from("a"));
+        assert_eq!(metas[0]["description"], Value::from(text));
+        assert_eq!(metas[0]["icon-data"], Value::from((64, 64, 256, true, 8, 4, vec![42u8; 16384])));
+        assert_eq!(metas[1]["id"], Value::from("2"));
+        assert_eq!(metas[2]["id"], Value::from("3"));
+        assert!(!metas[1].contains_key("icon-data"));
+        assert!(!metas[2].contains_key("icon-data"));
+    }
+
+    #[test]
+    fn malformed_batches_never_publish_a_partial_or_previous_reply() {
+        let row = LoomSearchRow { id: 1, ..Default::default() };
+        reply(&[row], b"x");
+        reply(&[row, row], b"a");
+        assert!(result_ids().is_empty());
+        reply(&[row, row], b"a\xff");
+        assert!(result_ids().is_empty());
+        reply(&[LoomSearchRow { pixels: usize::MAX, ..row }], b"x");
+        assert!(result_metas().is_empty());
+        reply(&[], &[]);
+        assert!(result_metas().is_empty());
+    }
 }
