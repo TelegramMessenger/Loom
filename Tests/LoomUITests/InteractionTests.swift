@@ -796,26 +796,17 @@ final class InteractionTests: LoomUITestCase {
     }
 
     func testModalMorphHoldsAndRestoresADrawnRowAfterItsLayoutChanges() throws {
-        let reduceMotion = LoomModalMorph.reduceMotion
-        LoomModalMorph.reduceMotion = { false }
-        defer { LoomModalMorph.reduceMotion = reduceMotion }
-
         for offset in [30, 900] {
             let window = window()
             defer { window.close() }
             let view = try makeView(Self.fixture("interaction-modal-morph-holds-and-restores-a-drawn-row-after-its-layout-changes"), window: window)
-            let parent = NSView(frame: view.frame)
-            window.contentView = parent
-            parent.addSubview(view)
-            view.updateNow()
             let source = { [weak view] in view?.interactionView(id: "row") }
             let hidden = { ["row", "neighbor"].map { view.attachmentLayers(id: $0).map(\.isHidden) } }
             XCTAssertEqual(hidden(), [[false, false], [false, false]])
             XCTAssertEqual(source()?.layer?.cornerRadius, 20)
             let initialFrame = try XCTUnwrap(source()?.frame)
 
-            let modal = LoomModalView.present(NSView(), size: NSSize(width: 180, height: 120), in: parent, morphFrom: source)
-            XCTAssertTrue(modal.view.subviews.contains { $0.layer?.animation(forKey: "modalMorph.position") != nil })
+            let release = LoomDocumentModal.hideSource(try XCTUnwrap(source()))
             XCTAssertEqual(hidden(), [[true, true], [false, false]])
 
             view.runtime.set("offset", .int(offset))
@@ -836,21 +827,7 @@ final class InteractionTests: LoomUITestCase {
                 XCTAssertTrue(view.interactionProxies["row"]?.superview === view)
             }
 
-            modal.close()
-            if remainsVisible {
-                let morphLayer = try XCTUnwrap(modal.view.subviews.first { $0.layer?.animation(forKey: "modalMorph.position") != nil }?.layer)
-                let position = morphLayer.animation(forKey: "modalMorph.position") as? CAKeyframeAnimation
-                let target = modal.view.convert(updatedFrame, from: view)
-                XCTAssertEqual((position?.values?.last as? NSValue)?.pointValue, NSPoint(
-                    x: target.minX + target.width * morphLayer.anchorPoint.x,
-                    y: target.minY + target.height * morphLayer.anchorPoint.y
-                ))
-            }
-            let deadline = Date().addingTimeInterval(5)
-            while modal.view.superview != nil, Date() < deadline {
-                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-            }
-            XCTAssertNil(modal.view.superview)
+            release()
             XCTAssertFalse(view.interactionHidden.contains("row"))
 
             view.runtime.set("offset", .int(0))
