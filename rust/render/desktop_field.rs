@@ -227,11 +227,11 @@ pub(in crate::desktop) struct Shape<'a> {
 
 impl<'a> Shape<'a> {
     pub(in crate::desktop) fn new(rows: &'a [TextLine], lines: &'a [Line], prefix: &'a str, edit: &'a TextEdit) -> Self {
-        Self { rows, text: FieldText { prefix, edit, lines } }
+        Self { rows, text: FieldText { prefix, edit, lines, directions: Default::default() } }
     }
 
     fn layout(&self, area: Frame, align: Align) -> Option<FieldLayout<'_, Self>> {
-        let FieldText { prefix, edit, lines } = self.text;
+        let FieldText { prefix, edit, lines, .. } = self.text;
         let first = self.rows.first()?;
         let hint = prefix.is_empty() && edit.text().is_empty();
         Some(FieldLayout {
