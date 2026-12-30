@@ -2647,6 +2647,36 @@ mod tests {
         const PAPER: &str = r#"ZStack { Rect().gradient(type: "wallpaper").fillWidth().fillHeight() }.fillWidth().fillHeight()"#;
 
         #[test]
+        fn a_raised_child_stays_out_of_the_base_while_its_host_is_invisible() {
+            let _guard = exclusive();
+            let host = Hosted::open(r##"ZStack {
+                Rect().fill("#00ff00").fillWidth().fillHeight()
+                Media("base").fillWidth().fillHeight()
+                Media("moving").frame(width: 80, height: 40)
+            }.fillWidth().fillHeight()"##);
+            let child = Hosted::open(r##"ZStack { Rect().fill("#ffffff").frame(width: 80, height: 40) }.fillWidth().fillHeight()"##);
+            child.present_paper();
+            let root = loom_bridge::with_page_snapshot(child.0, |s| s.session.instances()[1].identity.0).unwrap();
+            let mut pages = DesktopPages::default();
+            for visible in [false, true, false] {
+                pages.frame();
+                pages.begin_at(0.);
+                assert!(pages.child("base", child.0, 0, false));
+                if visible {
+                    pages.presented_scene("moving", child.0, root, [0.; 2], [20., 30.], false);
+                }
+                pages.draw(host.0, Surface { width: 120., height: 100., scale: 1., effects: false }).unwrap();
+                let (scene, _) = pages.finish_frame(Scene::default(), |_| None);
+                let colors = scene.items().iter().filter_map(|item| match &item.shape {
+                    Shape::Quad(_, _, super::super::super::Fill::Solid(color), ..) => Some(*color),
+                    _ => None,
+                }).collect::<Vec<_>>();
+                assert!(colors.contains(&super::super::super::rgba(0x00ff00ff).into()));
+                assert_eq!(colors.iter().filter(|&&color| color == super::super::super::rgba(0xffffffff).into()).count(), usize::from(visible));
+            }
+        }
+
+        #[test]
         fn the_picture_of_a_pattern_is_kept_while_it_is_shown() {
             let _guard = exclusive();
             let page = Hosted::open(PAPER);
