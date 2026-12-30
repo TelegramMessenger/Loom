@@ -20,7 +20,7 @@ public protocol LoomInkBackend: LoomPictureBackend {
 
 public final class LoomContextInk {
     let page: LoomInkPage
-    private let measurer = LoomLabelMeasurer()
+    private let measurer = TextSystem(theme: .light)
     private var resources = 0
     private var labels: [String: LoomCoreTextBackend.Label] = [:]
 
