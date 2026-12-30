@@ -1,10 +1,12 @@
+#if DEBUG && os(macOS)
 import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 
-final class SwipedRowPressTests: VisibleWindowTestCase {
+/// What the Mac view does around a row the Rust page holds swiped open, on a page shown in a window.
+final class SwipedRowPressTests: RustPageTestCase {
     private static let source = """
     state rows = [1, 2, 3]
     state text = ""
@@ -25,41 +27,45 @@ final class SwipedRowPressTests: VisibleWindowTestCase {
 
     private final class Emitted { var actions: [String] = [] }
 
-    private func make() throws -> (LoomView, NSWindow, Emitted) {
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        let view = try loomView(Self.source, width: 400, height: 330)
-        window.contentView = view
-        view.updateNow()
-        let emitted = Emitted()
-        view.onEmit = { [weak emitted] name, args in
-            if name == "reveal" { emitted?.actions.append(args.first?.asString ?? "") }
+    private func play(_ check: (RustPageTestCase.Hand, Emitted) throws -> Void) throws {
+        _ = try playPage(Self.source, size: CGSize(width: 400, height: 330)) { hand in
+            let emitted = Emitted()
+            hand.view.onEmit = { [weak emitted] name, args in
+                if name == "reveal" { emitted?.actions.append(args.first?.asString ?? "") }
+            }
+            try check(hand, emitted)
         }
-        return (view, window, emitted)
     }
 
-    private func openFirstRow(_ view: LoomView) {
-        let row = CGPoint(x: 200, y: 61)
+    /// Two fingers along the row at `point`, then off the trackpad. The speed is the events', however long the machine takes between them.
+    private func swipe(_ view: LoomView, by step: CGFloat, steps: Int, at point: CGPoint) {
         view.revealSampleClock = { Double(Self.clock) / 1e9 }
         func wheel(_ finger: CGFloat, _ phase: Int64) {
             Self.clock += 50_000_000
-            view.scrollWheel(with: fingerWheel(finger, phase: phase, at: Self.clock), at: row)
+            view.scrollWheel(with: fingerWheel(finger, phase: phase, at: Self.clock), at: point)
+            CATransaction.flush()
         }
         wheel(0, 1)
-        for _ in 0..<3 { wheel(-30, 2) }
+        for _ in 0..<steps { wheel(step, 2) }
         wheel(0, 4)
-        RunLoop.main.run(until: Date().addingTimeInterval(1))
-        view.updateNow()
         Self.clock += 10_000_000_000
     }
 
-    private func click(_ view: LoomView, at point: CGPoint) throws {
-        let window = try XCTUnwrap(view.window)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-        }
+    private func openFirstRow(_ view: LoomView) {
+        swipe(view, by: -30, steps: 3, at: CGPoint(x: 200, y: 61))
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
         view.updateNow()
+        XCTAssertTrue(view.isRevealOpen, "the swipe leaves the row open")
+    }
+
+    /// A click, and whether the page took its press.
+    @discardableResult private func click(_ hand: RustPageTestCase.Hand, _ x: CGFloat, _ y: CGFloat) throws -> Bool {
+        try hand.send(.leftMouseDown, x, y)
+        let tookIt = hand.view.rustPress
+        try hand.send(.leftMouseUp, x, y)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        hand.view.updateNow()
+        return tookIt
     }
 
     func testCompilesToRevealProps() throws {
@@ -72,70 +78,75 @@ final class SwipedRowPressTests: VisibleWindowTestCase {
 
     func testTheAppsIconsStopWhenTheirButtonsAreReplacedOrGoAway() throws {
         final class Playback { var playing = false }
-        let (view, window, _) = try make()
-        defer { window.close() }
-        var icons: [Playback] = []
-        view.makeRevealIcon = { _, _, side, _ in
-            let playback = Playback()
-            icons.append(playback)
-            return LoomRevealIcon(layer: CALayer(), size: CGSize(width: side, height: side), verticalOffset: 0) { playback.playing = $0 }
+        try play { hand, _ in
+            let view = hand.view
+            var icons: [Playback] = []
+            view.makeRevealIcon = { _, _, side, _ in
+                let playback = Playback()
+                icons.append(playback)
+                return LoomRevealIcon(layer: CALayer(), size: CGSize(width: side, height: side), verticalOffset: 0) { playback.playing = $0 }
+            }
+            openFirstRow(view)
+            let first = try XCTUnwrap(icons.first)
+            XCTAssertTrue(first.playing)
+            view.runtime.set("actions", .list([.record(["id": .string("delete"), "title": .string("Remove")])]))
+            view.updateNow()
+            XCTAssertFalse(first.playing)
+            view.closeReveal(animated: false)
+            view.updateNow()
+            XCTAssertEqual(icons.filter(\.playing).count, 0)
         }
-        openFirstRow(view)
-        let first = try XCTUnwrap(icons.first)
-        XCTAssertTrue(first.playing)
-        view.runtime.set("actions", .list([.record(["id": .string("delete"), "title": .string("Remove")])]))
-        view.updateNow()
-        XCTAssertFalse(first.playing)
-        view.closeReveal(animated: false)
-        view.updateNow()
-        XCTAssertEqual(icons.filter(\.playing).count, 0)
     }
 
     func testALiveViewInTheRowMovesWithItToRest() throws {
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        defer { window.close() }
-        let view = try loomView("""
+        let source = """
         ZStack(alignment: .topLeading) {
-            ZStack { Media("sample").frame(width: 30, height: 30) }.frame(height: 62).fillWidth()
+            ZStack { Media("sample").frame(width: 30, height: 30).id("clip") }.frame(height: 62).fillWidth()
                 .reveal(trailing: [["id": "pin", "title": "Pin"]]) { }
         }.fillWidth().fillHeight()
-        """, width: 400, height: 330)
-        view.media = { _, _ in EmptyControl() }
-        window.contentView = view
-        view.updateNow()
-        func moves(_ shown: NSView) -> Bool {
-            shown.layer?.animation(forKey: "loom.reveal.nativePosition") != nil || shown.subviews.contains(where: moves)
+        """
+        _ = try playPage(source, size: CGSize(width: 400, height: 330)) { hand in
+            let view = hand.view
+            view.media = { _, _ in EmptyControl() }
+            view.updateNow()
+            try hand.look("mounted", after: 0.2)
+            let clip = try XCTUnwrap(view.element(id: "clip"))
+            XCTAssertNotNil(view.nativeView(for: clip)?.superview, "the live view is mounted")
+            swipe(view, by: -20, steps: 2, at: CGPoint(x: 200, y: 31))
+            XCTAssertTrue(view.isRevealActive, "the swipe shows the buttons")
+            let native = try XCTUnwrap(view.nativeView(for: clip))
+            var shown: NSView? = native, keys: [String] = []
+            while let each = shown, each !== view {
+                keys += each.layer?.animationKeys() ?? []
+                shown = each.superview
+            }
+            XCTAssertTrue(keys.contains("loom.reveal.nativePosition"), "layer \(native.layer != nil), animations \(keys)")
         }
-        let point = CGPoint(x: 200, y: 31)
-        view.revealSampleClock = { Double(Self.clock) / 1e9 }
-        for (finger, phase) in [(CGFloat(0), Int64(1)), (-20, 2), (-20, 2), (0, 4)] {
-            Self.clock += 50_000_000
-            view.scrollWheel(with: fingerWheel(finger, phase: phase, at: Self.clock), at: point)
-        }
-        Self.clock += 10_000_000_000
-        XCTAssertTrue(moves(view))
     }
 
     func testDeleteRunsOnTheFirstClickWhileAFieldHasTheFocus() throws {
-        let (view, window, emitted) = try make()
-        defer { window.close() }
-        XCTAssertTrue(view.focusField(id: "search"))
-        let typing = window.firstResponder
-        openFirstRow(view)
-        XCTAssertTrue(view.isRevealOpen)
-        try click(view, at: CGPoint(x: 362, y: 61))
-        XCTAssertEqual(emitted.actions, ["delete"])
-        XCTAssertTrue(window.firstResponder === typing, "the field keeps the focus")
+        try play { hand, emitted in
+            let view = hand.view
+            let window = try XCTUnwrap(view.window)
+            XCTAssertTrue(view.focusField(id: "search"))
+            let typing = window.firstResponder
+            openFirstRow(view)
+            XCTAssertEqual(view.rustPage?.liesOnOpenRow(CGPoint(x: 362, y: 61)), true, "the button is on the open row")
+            XCTAssertTrue(try click(hand, 362, 61), "the page takes the press")
+            XCTAssertEqual(emitted.actions, ["delete"])
+            XCTAssertTrue(window.firstResponder === typing, "the field keeps the focus")
+        }
     }
 
     func testAClickElsewhereOnlyClosesTheOpenRow() throws {
-        let (view, window, emitted) = try make()
-        defer { window.close() }
-        XCTAssertTrue(view.focusField(id: "search"))
-        openFirstRow(view)
-        XCTAssertTrue(view.isRevealOpen)
-        try click(view, at: CGPoint(x: 100, y: 280))
-        XCTAssertEqual(emitted.actions, [])
-        XCTAssertFalse(view.isRevealOpen)
+        try play { hand, emitted in
+            let view = hand.view
+            XCTAssertTrue(view.focusField(id: "search"))
+            openFirstRow(view)
+            try click(hand, 100, 280)
+            XCTAssertEqual(emitted.actions, [])
+            XCTAssertFalse(view.isRevealOpen)
+        }
     }
 }
+#endif
