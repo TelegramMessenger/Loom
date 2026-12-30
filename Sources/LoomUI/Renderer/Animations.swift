@@ -74,13 +74,6 @@ struct Turn {
     }
 }
 
-struct Tone {
-    var color: ColorRef?
-    var ink: Ink?
-    var state = false
-
-}
-
 enum PathFrame {
     static func fit(_ box: CGRect, in size: CGSize) -> Affine {
         let t = LoomPathPlacement.fit(box, in: size)
