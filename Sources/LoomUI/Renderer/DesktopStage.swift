@@ -321,7 +321,8 @@ extension Screen: LoomViewSurface {
             let layer = element.layerFrame
             shown = loom_host_page_element_picture(handle, UInt64(truncatingIfNeeded: id),
                                                    Float(layer.width), Float(layer.height), Float(scale),
-                                                   Float(layer.minX - frame.minX), Float(layer.minY - frame.minY))
+                                                   Float(layer.minX + element.style.offsetX - frame.minX),
+                                                   Float(layer.minY + element.style.offsetY - frame.minY))
         }
         return shown ? image : .failed
     }
