@@ -222,8 +222,10 @@ impl crate::layout::page::PageLayout {
         self.movers.looped(element).filter(|track| track.has(LoopPart::Matrix) || track.has(LoopPart::Mask))
     }
 
-    pub fn slot_track(&self, element: u32) -> Option<&Loop> {
-        self.movers.looped(element).filter(|track| track.has(LoopPart::Turn) || track.has(LoopPart::Fade))
+    pub fn slot_track(&self, element: u32, now: f64) -> Option<&Loop> {
+        self.movers.looped(element).filter(|track| {
+            (track.has(LoopPart::Turn) || track.has(LoopPart::Fade)) && track.progress(now).is_some()
+        })
     }
 
     pub fn slot_sample(&self, element: u32, frame: crate::model::Frame, track: &Loop, progress: f64)

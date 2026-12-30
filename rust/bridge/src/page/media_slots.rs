@@ -433,10 +433,10 @@ impl Handed {
 const SAMPLES_A_SECOND: f64 = 120.;
 const MOST_SAMPLES: f64 = 2048.;
 
-fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame, ordinary: bool) -> Option<Vec<Handed>> {
+fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame, ordinary: bool, now: f64) -> Option<Vec<Handed>> {
     let own_window = |i: usize| has_window && i == 0;
     let loops: Vec<_> = chain.iter().enumerate().map(|(i, link)| {
-        if ordinary { return layout.slot_track(link.element) }
+        if ordinary { return layout.slot_track(link.element, now) }
         layout.handed_track(link.element).filter(|track| track.has(LoopPart::Matrix) || own_window(i))
     }).collect();
     let spans = loops.iter().flatten().map(|track| track.span()).collect::<Option<Vec<_>>>()?;
@@ -540,9 +540,10 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     } else {
         None
     };
+    let now = page.snapshot().ok()?.seconds;
     let ordinary = !controls && found.moves && !found.tilts && found.matrices.is_empty()
         && found.path_scale.is_none() && cube.is_none() && found.tracks.iter().any(|&index| {
-            layout.element(index as usize).is_some_and(|element| layout.slot_track(element).is_some())
+            layout.element(index as usize).is_some_and(|element| layout.slot_track(element, now).is_some())
         });
     let cube = match cube {
         Some((owner, side)) => Some((owner, side, page.unposed_frame(owner).ok()?)),
@@ -618,7 +619,7 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         }
         if !found.unsupported && !controls {
             let layout = page.snapshot().ok()?.layout;
-            match handed(layout, &chain, found.window, &frame, ordinary) {
+            match handed(layout, &chain, found.window, &frame, ordinary, now) {
                 Some(found) => tracks = found,
                 None => found.unsupported = true,
             }

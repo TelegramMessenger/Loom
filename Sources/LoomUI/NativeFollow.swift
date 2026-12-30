@@ -125,11 +125,7 @@ extension LoomView {
         let now = LoomNativeFollow.now()
         var processed: [ObjectIdentifier: Int] = [:]
         var shared: [ObjectIdentifier: SharedMove] = [:]
-        for (id, control) in natives {
-            if rustPage?.slotFollowers.contains(id) == true {
-                if let layer = control.view.layer, followedTargets.contains(layer) { followedTargets.release(layer, ownsFilters: layer is LoomLayer) }
-                continue
-            }
+        for (id, control) in natives where rustPage?.slotFollowers.contains(id) != true {
             guard let e = controlElements[id], e.kind == .media, let superview = control.view.superview else { continue }
             let document = superview as? LoomMediaScrollContainer.Document
             guard superview === self || document != nil else { continue }
