@@ -219,7 +219,7 @@ public final class Flights {
 
     func holdsBack(_ e: Element) -> Bool { registry.holdsConcealed(e) || registry.landings.contains { $0.element === e } }
 
-    func paint(on canvas: Canvas, in window: Screen) {
+    func placeStills(on canvas: Canvas, in window: Screen) {
         guard !isIdle else { return }
         let painter = window.painter, time = painter.time
         for record in registry.pending where record.capture != nil {
@@ -227,17 +227,15 @@ public final class Flights {
             if record.launch.parks, let picture = record.picture as? FlightPicture { parked.append(Parked(record, picture)) }
         }
         parked.removeAll { parked in parked.dropped.map { time - $0 >= parked.drop.span } == true }
-        for parked in parked { paint(parked, on: canvas, at: time) }
+        for parked in parked {
+            let look = parked.dropped.map { parked.drop.look(at: time - $0) } ?? (opacity: 1, scale: 1)
+            var pose = LoomImagePose(scale: look.scale, opacity: look.opacity)
+            let frame = canvas.t.area(parked.frame), radius = Float(parked.radii.tl * canvas.t.magnitude)
+            let x = Float(frame.left), y = Float(frame.top), w = Float(frame.width), h = Float(frame.height)
+            _ = loom_image_paint(parked.picture.id, 0, x, y, w, h, x, y, w, h, radius, radius, radius, radius,
+                                 0, Float(canvas.alpha), Float(1 / canvas.t.magnitude), &pose)
+        }
         if parked.contains(where: { $0.dropped != nil }) || posters.contains(where: { $0.faded != nil }) { painter.again(1.0 / 60) }
-    }
-
-    private func paint(_ parked: Parked, on canvas: Canvas, at time: Double) {
-        let look = parked.dropped.map { parked.drop.look(at: time - $0) } ?? (opacity: 1, scale: 1), frame = parked.frame
-        var canvas = canvas
-        canvas.alpha *= look.opacity
-        let x = Double(frame.midX), y = Double(frame.midY)
-        canvas.t = Affine.translation(-x, -y).then(.scale(look.scale, look.scale)).then(.translation(x, y)).then(canvas.t)
-        _ = canvas.image(parked.picture.id, frame, picture: frame, parked.radii, time: 0, tint: nil)
     }
 }
 

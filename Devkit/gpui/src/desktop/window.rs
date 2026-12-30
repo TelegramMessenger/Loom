@@ -494,6 +494,10 @@ pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64, background: u32,
     RUST_PAGE.with_borrow_mut(|page| page.child(name.to_str(), handle, background, media_only))
 }
 
+pub(super) fn clip_image(shape: loom_render::list::BoxShape, scale: f64) -> loom_render::list::BoxShape {
+    RUST_PAGE.with_borrow(|page| page.clip_image(shape, scale))
+}
+
 #[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_clip(left: f64, top: f64, right: f64, bottom: f64, a: f64, b: f64, c: f64, d: f64, smooth: bool) -> bool {
