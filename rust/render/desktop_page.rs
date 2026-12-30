@@ -1400,14 +1400,14 @@ impl DesktopPages {
             }).flatten()
         };
         if root.presentation.is_some() { return Err(Error::Resource); }
-        let leaving = confirmed(handle, root).ok_or(Error::Resource)?;
+        let leaving = if element == 0 { confirmed(handle, root).ok_or(Error::Resource)? } else { false };
         let mut picture = DesktopPage::default();
         picture.root.redacting = true;
         picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
         let own = loom_bridge::with_page_snapshot(handle, |s| s.layout.shown_opacity(loom_render::runtime::InstanceId(element), crate::desktop::window::staged_at())).flatten();
         let placing = Placing { opacity: own.unwrap_or(1.), ..placing };
         picture.root.scenes.frames.models.clone_from(&root.scenes.frames.models);
-        if element == 0 && leaving && top && !source.protected_history
+        if leaving && top && !source.protected_history
             && source.children.is_empty() && !source.presenter.reads_below && source.presenter.hides == 0
             && source.last.is_some_and(|(size, _)| size.width == surface.width && size.height == surface.height && size.scale == surface.scale)
             && let Some(scene) = &source.presenter.scene
@@ -1425,7 +1425,7 @@ impl DesktopPages {
         }
         for (i, (name, id, child)) in source.children[..source.used].iter().enumerate() {
             if !slots.has(i) { continue; }
-            if confirmed(*id, child).is_none() || !picture.child(name, *id, child.background, child.media_only) { return Err(Error::Resource); }
+            if element == 0 && confirmed(*id, child).is_none() || !picture.child(name, *id, child.background, child.media_only) { return Err(Error::Resource); }
             let preview = &mut picture.children[picture.used - 1].2;
             preview.redacting = true;
             preview.scenes.frames.models.clone_from(&child.scenes.frames.models);
