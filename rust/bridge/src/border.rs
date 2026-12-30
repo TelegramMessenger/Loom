@@ -11,7 +11,7 @@ use crate::{
     asset_values::{self, LoomAssetLimits},
     charts, clock, find, free, glass, gltf,
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    pixels, radial, raster, read, regex, shader, shapes, signatures, spelling, split, svg, text_tools, tile_gids,
+    pixels, radial, raster, read, shader, shapes, signatures, spelling, split, svg, text_tools, tile_gids,
     wire_bytes,
 };
 use loom_physics_2d::Kernels;
@@ -863,68 +863,6 @@ extern "C" fn loom_spelling_choice(
             })
         })
     })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_regex_program(
-    pattern: *const u8,
-    length: usize,
-    group: i64,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(pattern, length, |pattern| regex::program(pattern, group))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_regex_matches(program: u64, text: *const u8, length: usize) -> i32 {
-    guard(-1, || {
-        lend(text, length, |text| regex::matches(program, text)).map_or(-1, i32::from)
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_regex_extract(program: u64, text: *const u8, length: usize) -> u32 {
-    guard(0, || {
-        lend(text, length, |text| regex::extract(program, text)).unwrap_or(0)
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_regex_find_all(
-    program: u64,
-    text: *const u8,
-    length: usize,
-    places: *mut u32,
-    count: usize,
-) -> u32 {
-    fill(text, length, places, count, |text, places| {
-        regex::find_all(program, text, places).is_some()
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_regex_filter(pattern: *const u8, length: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(pattern, length, regex::filter))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_regex_allows(filter: u64, text: *const u8, length: usize) -> i32 {
-    guard(-1, || {
-        lend(text, length, |text| regex::allows(filter, text)).map_or(-1, i32::from)
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_regex_cost(input: usize, pattern: *const u8, length: usize) -> usize {
-    guard(0, || {
-        lend(pattern, length, |pattern| regex::cost(input, pattern))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_regex_problem(pattern: *const u8, length: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(pattern, length, regex::problem))
 }
 
 #[unsafe(no_mangle)]
@@ -2841,7 +2779,7 @@ extern "C" fn loom_ca_last(handle: u64, page: u64, scroll: u32) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
+pub extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::motion(id))
 }
 
@@ -10847,12 +10785,24 @@ control_calls! {
     fn loom_bubble_frames(scale:f64,radius:f64,width:f64,height:f64,frames:*mut menu::Bubble,room:usize) -> usize = 0,
         lend_mut(frames, room, |frames| menu::bubble_frames(scale, radius, width, height, frames.unwrap_or_default()));
     fn loom_menu_reveal(x:f64,y:f64,shape:ControlRect,seconds:f64,samples:*const f64,length:usize,band:f64,frames:*mut menu::Reveal,room:usize) -> usize = 0,
-        lend(samples, length, |samples| lend_mut(frames, room, |frames| {
-            menu::reveal_frames(x, y, shape, seconds, samples.unwrap_or_default(), band, frames.unwrap_or_default())
-        }));
+        {
+            if overlaps(samples, length, frames, room) {
+                return 0;
+            }
+            lend(samples, length, |samples| lend_mut(frames, room, |frames| {
+                menu::reveal_frames(x, y, shape, seconds, samples.unwrap_or_default(), band, frames.unwrap_or_default())
+            }))
+        };
 }
 
-control_calls! {
+#[test]
+fn menu_reveal_requires_separate_buffers() {
+    let mut output = [menu::Reveal::default(); 2];
+    let frames = output.as_mut_ptr();
+    let shape = ControlRect { x: 0., y: 0., width: 80., height: 60. };
+    let samples = [1.; 8];
+    assert_eq!(loom_menu_reveal(0., 0., shape, 0.25, samples.as_ptr(), 8, 0., frames, 2), 2);
+    assert_eq!(loom_menu_reveal(0., 0., shape, 0.25, frames.cast(), 8, 0., frames, 2), 0);
 }
 
 #[unsafe(no_mangle)]
