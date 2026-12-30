@@ -19,5 +19,9 @@ final class ScreenCheckTests: XCTestCase {
         XCTAssertEqual(ids.count, 20_000)
         XCTAssertEqual(Set(ids.map(\.text)).count, 20_000)
     }
+
+    func testUnknownNamesAndOptionsOfAWindowAreRefused() throws {
+        XCTAssertThrowsError(try Options(["a.loom", "--data", "none"]))
+    }
 }
 #endif

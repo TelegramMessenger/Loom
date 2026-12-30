@@ -519,7 +519,7 @@ impl Check<'_> {
             }
             let mut lens = Lens { screen, check: self, taken: &mut taken };
             if let Some(flashes) = &mut flashes {
-                findings.extend(flashes.see(&moment, &mut lens)?);
+                findings.extend(flashes.see(&moment, || lens.picture())?);
             }
             if let Some(needless) = &mut needless {
                 findings.extend(needless.see(&moment, &mut lens)?);

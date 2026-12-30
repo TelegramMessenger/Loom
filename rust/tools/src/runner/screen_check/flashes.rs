@@ -1,5 +1,10 @@
-use super::{Finding, Item, Lens, Moment, Picture};
-use std::collections::{HashMap, HashSet};
+use super::{Finding, Item, Moment, Picture};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+type Taken = Result<Rc<Picture>, String>;
 
 type Pixel = [u8; 4];
 
@@ -26,14 +31,14 @@ pub(super) struct Flashes {
 impl Flashes {
     pub(super) const NAME: &str = "flashes";
 
-    pub(super) fn see(&mut self, frame: &Moment<'_>, lens: &mut Lens<'_, '_>) -> Result<Vec<Finding>, String> {
+    pub(super) fn see(&mut self, frame: &Moment<'_>, picture: impl FnMut() -> Taken) -> Result<Vec<Finding>, String> {
         let follows = self.last.is_some_and(|(index, step)| index + 1 == frame.index && step == frame.step);
         self.last = Some((frame.index, frame.step));
         if !follows || frame.rows_changed || frame.resized || frame.scrolled.is_some() {
             self.previous.clear();
             self.missing.clear();
         }
-        let current = samples(frame, lens)?;
+        let current = samples(frame, picture)?;
         let missing = std::mem::take(&mut self.missing);
         let mut findings = Vec::new();
         for item in &frame.items {
@@ -71,7 +76,7 @@ fn differs(pixels: &[Pixel], background: Pixel) -> bool {
     pixels.iter().filter(differs).count() >= 5
 }
 
-fn samples(frame: &Moment<'_>, lens: &mut Lens<'_, '_>) -> Result<HashMap<String, Sample>, String> {
+fn samples(frame: &Moment<'_>, mut picture: impl FnMut() -> Taken) -> Result<HashMap<String, Sample>, String> {
     let mut samples = HashMap::new();
     if frame.animating || frame.scrolled.is_some() || frame.resized {
         return Ok(samples);
@@ -80,7 +85,7 @@ fn samples(frame: &Moment<'_>, lens: &mut Lens<'_, '_>) -> Result<HashMap<String
     for item in frame.items.iter().filter(|item| is_watched(item, frame)) {
         if !seen.insert(&item.name) {
             samples.remove(&item.name);
-        } else if let Some(sample) = sample(item, &*lens.picture()?) {
+        } else if let Some(sample) = sample(item, &*picture()?) {
             samples.insert(item.name.clone(), sample);
         }
     }
@@ -121,4 +126,75 @@ fn sample(item: &Item, picture: &Picture) -> Option<Sample> {
         blank: (alpha == 0 || is_neutral) && pixels.iter().all(|pixel| *pixel == first),
         pixels,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_compiler::NodeKind;
+    use loom_runtime::{controls::Point, identity::InstanceId, layout::box_model::Size};
+
+    const NONE: Pixel = [255, 255, 255, 255];
+    const RED: Pixel = [0, 0, 255, 255];
+    const GREEN: Pixel = [0, 255, 0, 255];
+
+    fn found(colors: &[Pixel], change: impl Fn(&mut Moment<'_>)) -> Vec<(usize, String, i64)> {
+        let mut flashes = Flashes::default();
+        let mut findings = Vec::new();
+        for (index, color) in colors.iter().enumerate() {
+            let photo = Item {
+                identity: InstanceId::default(),
+                kind: NodeKind::Image,
+                name: "photo".into(),
+                line: 7,
+                origin: Point::default(),
+                size: Size { width: 40., height: 40. },
+                parent: None,
+                scrollers: Vec::new(),
+                is_painted: false,
+                is_row: false,
+                hidden: false,
+                image: Some("one".into()),
+                stamp: 0,
+                plays: false,
+            };
+            let mut frame = Moment {
+                data: "mock",
+                step: "open",
+                index,
+                view: Size { width: 120., height: 120. },
+                items: vec![photo],
+                scrolled: None,
+                resized: false,
+                rows_changed: false,
+                animating: false,
+            };
+            if index == 1 {
+                change(&mut frame);
+            }
+            let picture = Rc::new(Picture { columns: 120, pixels: color.repeat(120 * 120) });
+            findings.extend(flashes.see(&frame, || Ok(picture.clone())).unwrap());
+        }
+        findings.into_iter().map(|finding| (finding.frame, finding.element, finding.line)).collect()
+    }
+
+    #[test]
+    fn one_blank_frame_of_a_photo_is_reported() {
+        assert_eq!(found(&[RED, NONE, RED], |_| {}), [(1, "photo".into(), 7)]);
+    }
+
+    #[test]
+    fn a_first_load_a_replacement_and_a_longer_wait_are_not_flashes() {
+        for colors in [&[NONE, NONE, RED][..], &[RED, NONE, GREEN], &[RED, NONE, NONE, RED], &[RED, GREEN, RED]] {
+            assert_eq!(found(colors, |_| {}), [], "{colors:?}");
+        }
+    }
+
+    #[test]
+    fn an_animation_a_resize_and_a_change_of_rows_are_not_flashes() {
+        let changes: [fn(&mut Moment<'_>); 3] = [|frame| frame.animating = true, |frame| frame.resized = true, |frame| frame.rows_changed = true];
+        for change in changes {
+            assert_eq!(found(&[RED, NONE, RED], change), []);
+        }
+    }
 }
