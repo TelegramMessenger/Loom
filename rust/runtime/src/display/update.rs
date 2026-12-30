@@ -86,6 +86,10 @@ impl Updates {
         self.now = self.next.take();
     }
 
+    pub(super) fn suppresses_structural_rows(&self) -> bool {
+        self.suppress_rows && self.coming().is_none_or(|update| update.only_moves)
+    }
+
     pub fn coming(&self) -> Option<Update> {
         self.now.or(self.next)
     }
@@ -332,11 +336,7 @@ impl PageLayout {
         self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).is_some_and(|m| m.duration > 0.)
     }
 
-    pub(crate) fn suppresses_implicit_row_motion(&self, e: u32) -> bool {
-        self.movers.updates.suppress_rows && !self.movers.updates.records && self.holds_row_motion(e)
-    }
-
-    fn holds_row_motion(&self, e: u32) -> bool {
+    pub(super) fn holds_row_motion(&self, e: u32) -> bool {
         if self.moves_itself(e) {
             return false;
         }

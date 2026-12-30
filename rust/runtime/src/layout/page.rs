@@ -2662,8 +2662,7 @@ impl PageLayout {
                 side |= side::ENTRANCE;
             }
             let implicit = Self::layered(kind, &next.paint, next.effects.is_some(), next.pose_still, next.dynamic_layer);
-            let animated = implicit && (self.movers.updates.records || self.structural_animation > 0.0 || self.entrances.update_duration > 0.)
-                && !self.suppresses_implicit_row_motion(e);
+            let animated = implicit && (self.movers.updates.records || self.structural_animation > 0.0 || self.entrances.update_duration > 0.);
             if animated || !transition.is_empty() {
                 self.entrances.inserted(e, transition, animated);
                 side |= side::ENTRANCE;
