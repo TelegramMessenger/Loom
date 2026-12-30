@@ -44,14 +44,6 @@ package struct LoomFollowedAnimations {
         for (suffix, animation) in tracks { named[prefix + suffix] = animation }
         return LoomFollowedAnimations(named)
     }
-
-    package func excluding(_ other: LoomFollowedAnimations) -> LoomFollowedAnimations {
-        LoomFollowedAnimations(tracks.filter { other.tracks[$0.key] == nil })
-    }
-
-    package func countered(flipped: Bool) -> LoomFollowedAnimations {
-        LoomFollowedAnimations(LoomNativeFollow.counterTranslations(tracks, flipped: flipped))
-    }
 }
 
 package final class LoomFollowTargets {
@@ -184,39 +176,6 @@ package enum LoomNativeFollow {
     }
 
     package static let clipMaskName = "loom.clip"
-
-    fileprivate static func counterTranslations(_ animations: [String: CAAnimation], flipped: Bool) -> [String: CAAnimation] {
-        let ySign: Double = flipped ? 1 : -1
-        var result: [String: CAAnimation] = [:]
-        for (key, animation) in animations {
-            guard let property = animation as? CAPropertyAnimation, property.isAdditive, let keyPath = property.keyPath,
-                  let basic = property.copy() as? CABasicAnimation else { continue }
-            let countered: Bool
-            switch keyPath {
-            case "position.x": countered = negatePosition(basic, sign: -1)
-            case "position.y": countered = negatePosition(basic, sign: ySign)
-            case "transform": countered = negateTranslation(basic, flipped: flipped)
-            default: countered = false
-            }
-            if countered { result[key] = basic }
-        }
-        return result
-    }
-
-    private static func negatePosition(_ animation: CABasicAnimation, sign: Double) -> Bool {
-        guard let from = animation.fromValue as? NSNumber, let to = animation.toValue as? NSNumber else { return false }
-        animation.fromValue = NSNumber(value: sign * from.doubleValue)
-        animation.toValue = NSNumber(value: sign * to.doubleValue)
-        return true
-    }
-
-    private static func negateTranslation(_ animation: CABasicAnimation, flipped: Bool) -> Bool {
-        guard let from = (animation.fromValue as? NSValue)?.caTransform3DValue, let to = (animation.toValue as? NSValue)?.caTransform3DValue,
-              let start = LoomTransform3D(from).countermove(flipped: flipped), let end = LoomTransform3D(to).countermove(flipped: flipped) else { return false }
-        animation.fromValue = NSValue(caTransform3D: CATransform3D(start))
-        animation.toValue = NSValue(caTransform3D: CATransform3D(end))
-        return true
-    }
 
     package static func animates(_ animation: CAAnimation, _ keyPath: String) -> Bool {
         if let group = animation as? CAAnimationGroup { return group.animations?.contains { animates($0, keyPath) } ?? false }

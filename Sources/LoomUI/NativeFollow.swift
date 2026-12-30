@@ -167,18 +167,6 @@ extension LoomView {
                 animations.merge(own.animations)
             }
             followedTargets.apply(animations, to: layer, ownsFilters: layer is LoomLayer)
-            if let owners = clipOwners[id], !owners.isEmpty {
-                let motionPaths = pressed || !transforms ? LoomNativeFollow.none : LoomNativeFollow.transformPaths
-                var inner = LoomFollowedAnimations()
-                var mask = layer.mask
-                for owner in owners {
-                    guard let current = mask, current.name == LoomNativeFollow.clipMaskName else { break }
-                    let below = followedMotion(from: e, until: owner, target: target, own: e, appearing: appearing, paths: motionPaths, opacity: false).animations
-                    followedTargets.apply(below.excluding(inner).countered(flipped: layer.isGeometryFlipped), to: current, ownsFilters: current is LoomLayer)
-                    inner = below
-                    mask = current.mask
-                }
-            }
             if opacity { followedOpacity.apply(followed.opacity, to: control.view) }
         }
         if !renderer.raised.isEmpty { syncRaisedMotion(dirty: dirty) }
