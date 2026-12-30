@@ -237,6 +237,85 @@ fn hover_describes_the_name_under_the_pointer() {
 }
 
 #[test]
+fn source_and_await_targets_use_the_import_even_with_a_value_of_the_same_name() {
+    let mut client = Client::new(Host::default());
+    for (source, expected) in [
+        (
+            "state time = 0 from time.‸",
+            "tick(intervalMs: ) now() frame()",
+        ),
+        ("state time = 0 from time.no‸w()\nText(str(time))", "now"),
+        (
+            "state time: double = max(0, 0)\r\nfrom /* 🙂 */ time.no‸",
+            "now()",
+        ),
+        ("state time = 0\non load() { await time.‸ }", "sleep(ms: )"),
+        (
+            "on load(time) { await(timeout: max(1, 2)) time.sl‸eep(20) }",
+            "sleep",
+        ),
+        (
+            "on load() { let time = 0 await /* note */ time.sl‸ }",
+            "sleep(ms: )",
+        ),
+    ] {
+        assert_eq!(
+            client.inserted(&format!("import time\n{source}")),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn expressions_inside_source_and_await_calls_still_complete_the_value() {
+    let mut client = Client::new(Host::default());
+    for source in [
+        "state now = 0 from time.tick(str(time.up‸))",
+        "on load() { await time.sleep(str(time.up‸)) }",
+        "on load() { await(timeout: time.up‸) time.sleep(20) }",
+        "on load() { let x = box.await\n time.up‸ }",
+        "state value = box.from\n time.up‸",
+        "state text = \" from \" + time.up‸",
+        r#"state value = 0 from "\(time.up‸)""#,
+        r#"on load() { await "\(time.up‸)" }"#,
+        "Text(time.up‸)",
+    ] {
+        let text = format!("import time\nstate time = 0\n{source}");
+        assert!(client.inserted(&text).starts_with("upper"), "{source}");
+    }
+    let typed = "import time\ntype Clock { hours: int }\nstate time: Clock = [\"hours\": 1]";
+    assert_eq!(client.inserted(&format!("{typed}\nText(time.‸)")), "hours");
+}
+
+#[test]
+fn a_matching_value_never_grants_library_access() {
+    let manifest = r#"{"name":"store","functions":[
+        {"name":"store.read","kind":"source","access":"app"},
+        {"name":"store.write","kind":"async","access":"app"}]}"#;
+    let mut client = Client::new(Host {
+        manifests: vec![value(manifest)],
+        ..Host::default()
+    });
+    client
+        .0
+        .environment
+        .libraries
+        .declare(loom_compiler::libraries::Library::from_json(manifest).unwrap());
+    for (source, expected) in [
+        ("state store = nil from store.rea‸", "read()"),
+        ("on load(store) { await store.wri‸ }", "write()"),
+    ] {
+        client.0.environment.trust = loom_compiler::Trust::App;
+        assert!(!client.inserted(source).contains(expected));
+        let text = format!("import store\n{source}");
+        assert_eq!(client.inserted(&text), expected);
+        client.0.environment.trust = loom_compiler::Trust::User;
+        assert_eq!(client.inserted(&text), "");
+    }
+}
+
+#[test]
 fn argument_help_keeps_the_spelling_of_equivalent_local_names() {
     let mut client = Client::new(Host::default());
     for (name, usage) in [("café", "cafe\u{301}"), ("cafe\u{301}", "café")] {
@@ -568,6 +647,48 @@ fn a_local_does_not_hide_its_initializer() {
 }
 
 #[test]
+fn completions_offer_locals_after_the_initializer_and_before_the_next_token() {
+    let mut client = Client::new(Host::default());
+    let mut offers_local = |source| {
+        let list = client.at_mark("completion", source);
+        let items = list.field("items").as_list().unwrap();
+        let Some(item) = items
+            .iter()
+            .find(|item| item.string("label") == Some("clock"))
+        else {
+            return false;
+        };
+        let resolved = client.ask("completionItem/resolve", &encode(item));
+        let text = resolved.field("documentation").string("value").unwrap();
+        text.lines().nth(1) == Some("let clock")
+    };
+    for source in [
+        "Text(\"a\").onTap { let clock = after(1) { }‸\n clock.can",
+        "Text(\"a\").onTap { let clock = after(1) { }\n‸ clock.can",
+        "on load() { let clock = after(1) { ‸ } }",
+        "on load() { let clock = after(1) { ‸",
+        "on load() { var clock = 1\n    ‸\n    clock += 1 }",
+        "import ui\non load() { let clock = await ui.request(1)\n    ‸\n    emit(\"tick\", clock) }",
+        "VStack { let clock = n => n + 1\n    ‸\n    Text(str(clock(1))) }",
+        "VStack { let clock = str(\n    \"🙂\"\n)\r\n    ‸\r\n    Text(clock) }",
+        "component Card(clock: string) { VStack { let clock = clock\n    ‸\n    Text(clock) } }",
+    ] {
+        assert!(offers_local(source), "{source}");
+    }
+    for source in [
+        "on load() { let clock = after(‸1) { } }",
+        "on load() { let clock = 1 +\n    ‸2\n    emit(\"tick\", clock) }",
+        "on load() { let clock = 1 + ‸  }",
+        "on load() { if true { let clock = 1 }\n    ‸\n}",
+        "VStack { let clock = ‸  }",
+        "VStack { let clock = n => n + ‸1\n    Text(str(clock(1))) }",
+        "VStack { let clock = str(\n    ‸1\n)\n Text(clock) }",
+    ] {
+        assert!(!offers_local(source), "{source}");
+    }
+}
+
+#[test]
 fn local_completion_and_hover_use_the_same_binding() {
     let mut client = Client::new(Host::default());
     for (source, signature) in [
@@ -603,6 +724,10 @@ fn local_completion_and_hover_use_the_same_binding() {
         (
             "state grid = 1\non load() { var grid = gr‸id + 1 }",
             "state grid",
+        ),
+        (
+            "component Card(grid: string) { VStack { let grid = gr‸id; Text(grid) } }",
+            "let grid: string",
         ),
         (
             "component Card(grid: string) { VStack { let grid = 1; Text(gr‸id) } }",

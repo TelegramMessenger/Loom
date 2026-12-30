@@ -674,19 +674,18 @@ public final class TextSystem: TextMeasurer {
     private func box(_ e: Element, key k: TextKey, width: CGFloat) -> TextBox {
         if let b = e.textLayout as? TextBox, b.key == k, b.serves(width), adopt(b) { hits += 1; e.textStamp = e.styleStamp; return b }
         e.textStamp = e.styleStamp
-        let b = resolveBox(k, width: width, node: e.node)
+        let b = resolveBox(k, width: width)
         e.textLayout = b
         return b
     }
 
-    private func resolveBox(_ raw: TextKey, width: CGFloat, node: Int32? = nil) -> TextBox {
+    private func resolveBox(_ raw: TextKey, width: CGFloat) -> TextBox {
         let k = raw.hashingContentOnce()
         if !k.spans.isNull, Thread.isMainThread, let tail = lock.withLock({ preparingTail }), tail.width == width, tail.key == k { tail.job.wait() }
         if let b = cached(k, width: width) { hits += 1; return b }
         lock.lock(); measuring = (k, width); lock.unlock()
         let b = layout(k, width: width, generation: nil) ?? TextBox(key: k, width: width, lines: [], origins: [], size: .zero)
         mainLayouts += 1
-        if let node, b.wrapped && width < .greatestFiniteMagnitude { learn(node, width) }
         insert(b, generation: nil)
         lock.lock(); measuring = nil; lock.unlock()
         return b
@@ -1095,8 +1094,8 @@ public final class TextSystem: TextMeasurer {
         if let f = known { return f }
         let font = theme.font(spec)
         let attrs = LoomCoreTextBackend.Style(font: font)
-        let lh = floor(font.lineAscent + font.lineDescent)
-        let base = (font, attrs, lh, floor(lh * 0.12))
+        let lh = CGFloat(floor(font.lineAscent + font.lineDescent))
+        let base = (font, attrs, lh, CGFloat(floor(lh * 0.12)))
         lock.withLock { if g == nil || g == generation { fonts[spec] = base } }
         return base
     }

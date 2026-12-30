@@ -18,6 +18,9 @@ pub const LAYOUT: usize = 0;
 pub const RECORD: usize = 1;
 pub const PREPARE: usize = 2;
 const QUEUE: usize = 3;
+#[cfg(feature = "portable")]
+#[path = "portable.rs"]
+pub(in crate::desktop) mod portable;
 const SWIFT: usize = 4;
 const FRAME: usize = 5;
 const ACQUIRE: usize = 6;
@@ -53,6 +56,7 @@ struct Meter {
     stack: Vec<usize>,
     presented: bool,
     callbacks: usize,
+    swift_calls: usize,
     layouts: usize,
     records: usize,
     pending: Sample,
@@ -74,6 +78,74 @@ fn percentiles(mut samples: Vec<f64>) -> Value {
     samples.sort_unstable_by(f64::total_cmp);
     let at = |p: usize| samples[(samples.len() * p).div_ceil(100) - 1];
     json!({"p50": at(50usize), "p90": at(90usize), "p99": at(99usize)})
+}
+
+fn mappings() -> Option<Value> {
+    use io::{BufRead, BufReader};
+
+    let mut file = BufReader::new(fs::File::open("/proc/self/smaps").ok()?);
+    let mut line = String::new();
+    let mut fonts = 0;
+    let mut stacks = 0;
+    let mut scudo = 0;
+    let mut malloc = 0;
+    let mut other = 0;
+    let mut group = &mut other;
+    loop {
+        line.clear();
+        if file.read_line(&mut line).ok()? == 0 {
+            break;
+        }
+        if let Some(rss) = line.strip_prefix("Rss:") {
+            *group += rss.split_whitespace().next()?.parse::<u64>().ok()?;
+        } else if line.as_bytes().first()?.is_ascii_hexdigit()
+            && line.split_whitespace().next()?.contains('-')
+        {
+            group = if line.contains("/fonts/") {
+                &mut fonts
+            } else if line.contains("[anon:scudo") {
+                &mut scudo
+            } else if line.contains("[anon:libc_malloc") {
+                &mut malloc
+            } else if line.contains("[stack") || line.contains("[anon:stack") {
+                &mut stacks
+            } else {
+                &mut other
+            };
+        }
+    }
+    Some(json!({"fonts": fonts, "stacks": stacks, "scudo": scudo, "libc_malloc": malloc, "other": other}))
+}
+
+fn memory() -> Value {
+    let live = allocation_stats().map(|stats| stats.live_bytes());
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let field = |name: &str| {
+        status.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            (key == name).then_some(value)?.split_whitespace().next()?.parse::<u64>().ok()
+        })
+    };
+    let mut values = gpui_platform::lab_memory()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    for (key, name) in [
+        ("vm_rss_kib", "VmRSS"), ("vm_hwm_kib", "VmHWM"), ("vm_swap_kib", "VmSwap"),
+        ("rss_anon_kib", "RssAnon"), ("rss_file_kib", "RssFile"), ("rss_shmem_kib", "RssShmem"),
+        ("threads", "Threads"),
+    ] {
+        values[key] = json!(field(name));
+    }
+    values["rust_live_bytes"] = json!(live);
+    if let Some(stats) = gpui_platform::lab_renderer() {
+        let mut bytes = json!({});
+        for (name, value) in stats {
+            bytes[name] = json!(value);
+        }
+        values["renderer_bytes"] = bytes;
+    }
+    values["mapped_rss_kib"] = json!(mappings());
+    values
 }
 
 fn allocations() -> u64 {
@@ -124,6 +196,7 @@ impl Meter {
                 self.callbacks += 1;
                 self.pending.vsync_age = gpui_platform::lab_vsync_age();
             }
+            SWIFT => self.swift_calls += 1,
             _ => {}
         }
     }
@@ -170,7 +243,7 @@ impl Meter {
             "presented": count, "missed": if idle { 0 } else { expected.saturating_sub(count) },
             "refresh_hz": hz, "first_frame_ms": self.first, "elapsed_ms": elapsed,
             "backend": self.backend, "ms": ms, "cpu_ms": cpu, "gpu_samples": times.len(),
-            "counts": {"callbacks": self.callbacks, "layouts": self.layouts, "records": self.records,
+            "counts": {"callbacks": self.callbacks, "swift_calls": self.swift_calls, "layouts": self.layouts, "records": self.records,
                        "uploads_bytes": uploads, "draws": draws, "passes": passes, "allocations": allocated}
         })
     }
@@ -266,7 +339,7 @@ impl Run {
         match self.phase {
             Phase::Warm => {
                 LAB.with_borrow_mut(|lab| lab.prime(window::now()));
-                self.after(Phase::Ready, 0.18);
+                self.after(Phase::Ready, if cfg!(feature = "portable") { 0.08 } else { 0.18 });
             }
             Phase::Ready => {
                 let info = gpui_platform::lab_environment().unwrap_or_default();
@@ -284,6 +357,7 @@ impl Run {
             }
             Phase::Measuring => {
                 let mut stats = METER.with_borrow_mut(|meter| meter.finish(self.rate, name == "idle"));
+                stats["memory"] = memory();
                 stats["motion_ms"] = json!(self.seconds * 1000.);
                 stats["thermal_headroom"] = json!(self.thermal.map(|(_, value)| value));
                 stats["thermal_age_ms"] = json!(self.thermal.map(|(time, _)| milliseconds(time.elapsed())));
@@ -299,6 +373,9 @@ impl Run {
                     }
                     stats["counts"]["placements"] = json!(lab.placements);
                     stats["scroll_points"] = json!(lab.distance);
+                    if lab.flings() {
+                        stats["scroll_mode"] = json!(if lab.driven.is_some() { "swift-per-frame" } else { "retained" });
+                    }
                     stats["error"] = json!(lab.failure);
                     if lab.flings() && lab.distance < 2500. && lab.failure.is_none() {
                         stats["error"] = json!("fling stopped early");
@@ -375,7 +452,7 @@ pub fn run_lab() -> anyhow::Result<()> {
     RUN.set(Run {
         files,
         queue,
-        result: json!({"variant": option_env!("LAB_VARIANT").unwrap_or("rust"), "scenes": {}}),
+        result: json!({"variant": option_env!("LAB_VARIANT").unwrap_or(if cfg!(feature = "portable") { "swift" } else { "rust" }), "scenes": {}}),
         ..Default::default()
     });
     LAB.with_borrow_mut(|lab| lab.reset(name, gpui_platform::lab_dark()));
