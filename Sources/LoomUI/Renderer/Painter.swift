@@ -98,8 +98,6 @@ public final class Painter {
     var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
     let portableFills: PortableFills
     public var hovered: Element?
-    var focusRing: (() -> (frame: CGRect, radius: CGFloat)?)?
-    weak var ringed: Element?
     var overlays: ((Canvas) -> Double?)?
     var flights: Flights? { didSet { settle() } }
     var flightsPaint: ((Canvas) -> Void)?
@@ -167,7 +165,6 @@ public final class Painter {
     private(set) var listed = 0
     private(set) var rested = 0
     public var watch: DrawingWatch?
-    private var documentOnly = false
     var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
     private func layerParts(_ e: Element) -> [LayerPart]? {
         if let parts = layers[ObjectIdentifier(e)]?.parts { return parts }
@@ -193,7 +190,7 @@ public final class Painter {
     var menu: EditMenu? { didSet { if menu == nil, oldValue?.isReady == true { closingMenu = oldValue } } }
     var closingMenu: EditMenu?
     #if LOOM_PORTABLE
-    var leftFields: [Field] = []
+    var spelled: [SpelledField] = []
     #endif
     weak var leftPress: Element?
     var hoverColored: Element?
@@ -222,11 +219,9 @@ public final class Painter {
     var hostsContent: ((Element) -> Bool)?
     var trusted = true
     private var limits = LoomLimits.trusted
-    var framed: ((() -> Void) -> Void)?
     var replicaLimit = LoomReplicas.limit(.app)
     var silhouetteLimit: CGFloat = 64
     var wall: () -> Double = { Shot.wall }
-    var fireTimerEvents: [(Element, Int32, FireTimerEvent)] = []
     let mediaPlayers = MediaPlayers()
 
     var followsPointer = false
@@ -237,11 +232,9 @@ public final class Painter {
     var oldestTurn: Int { flights == nil && held.isEmpty && lifted.isEmpty && presented.isEmpty ? turn : turn - 1 }
     private(set) var contentSteps = 0
     let glass = GlassRenderer()
-    let glassLabels = GlassLabels()
     var swells: [ObjectIdentifier: PressGlass] = [:] { didSet { settle() } }
     var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:] { didSet { settle() } }
     var externalGlassPressTime = 0.0
-    var segmented: [ObjectIdentifier: SegmentedGlass] = [:]
     var grouped: Set<ObjectIdentifier> = []
     var flatPanels = 0
     private(set) var showsGuarded = false
@@ -376,7 +369,7 @@ public final class Painter {
         if !restless.isEmpty { restless = restless.filter { $0.value >= oldest } }
         if !refused.isEmpty { refused = refused.filter { $0.value.turn >= oldest } }
         if portableFills.finish(turn: oldest) { again(1.0 / 60) }
-        if !holdsContent { paintFront(root, on: canvas) }
+        if !holdsContent { paintFront(on: canvas) }
         awaitsRaised = !held.isEmpty || !presented.isEmpty
         if !swaps.isEmpty { swaps.removeAll { $0.finished(in: root, at: time) } }
         glass.end(keepingLast: oldestTurn < turn)
@@ -384,25 +377,11 @@ public final class Painter {
         return wake
     }
 
-    private func paintFront(_ root: Element, on canvas: Canvas) {
-        if !isRinged(held), !isRinged({ presented.contains(ObjectIdentifier($0)) }) { paintRing(on: canvas) }
+    private func paintFront(on canvas: Canvas) {
         rowMoves.paint(on: canvas, at: time)
         if let next = overlays?(canvas) { again(next) }
         flightsPaint?(canvas)
         editMenus(on: canvas)
-    }
-
-    private func paintRing(on canvas: Canvas) {
-        guard let ring = focusRing?() else { return }
-        canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
-    }
-
-    private func isRinged(_ parts: [Held]) -> Bool {
-        !parts.isEmpty && isRinged { e in parts.contains { $0.element === e } }
-    }
-
-    private func isRinged(_ holds: (Element) -> Bool) -> Bool {
-        ringed.map { sequence(first: $0, next: \.parent).contains(where: holds) } == true
     }
 
     func paintLifted(on canvas: Canvas) {
@@ -410,11 +389,9 @@ public final class Painter {
         raisedBefore = held.count
         paintingApart(holdingRaised: holdsRaised) {
             paint(lifted, on: canvas)
-            if !isBetweenFrames, let front { paintFront(front.root, on: front.canvas) }
+            if !isBetweenFrames, let front { paintFront(on: front.canvas) }
         }
     }
-
-    var awaitsParts: Bool { awaitsRaised || !lifted.isEmpty }
 
     private func beginAnimations(in size: CGSize) {
         animations.begin(at: time, mediaOffset: mediaOffset, size: size, tracking: followsPointer)
@@ -447,7 +424,6 @@ public final class Painter {
             return current == plane
         }
         paintingApart(holdingRaised: false) { paint(parts, on: canvas) }
-        if isRinged(parts) { paintRing(on: canvas) }
     }
 
     func paint(_ presented: RaisedLayer.Presented, in rect: CGRect, _ radii: Radii, on canvas: Canvas) -> Bool {
@@ -456,14 +432,8 @@ public final class Painter {
         defer { (isPresenting, showsGuarded) = (wasPresenting, seen || showsGuarded) }
         paintingApart(holdingRaised: !presented.isForeground) {
             canvas.clipping(rect, radii) { clipped in
-                let home = LoomFocusTraversal.absoluteFrame(e).origin
-                func ringCanvas() -> Canvas {
-                    let slid = animations.slid(e)
-                    return clipped.moved(Double(rect.minX + presented.origin.x - home.x - slid.x), Double(rect.minY + presented.origin.y - home.y - slid.y))
-                }
                 guard !presented.isForeground else {
                     paint(parts.held, on: clipped)
-                    if isRinged(parts.held) { paintRing(on: ringCanvas()) }
                     return
                 }
                 let look = look(e), outer = (held, wholeOpacity)
@@ -473,7 +443,6 @@ public final class Painter {
                 _ = animated(e)
                 let slid = animations.slid(e), corner = CGPoint(x: rect.minX + presented.origin.x - e.frame.minX - slid.x, y: rect.minY + presented.origin.y - e.frame.minY - slid.y)
                 draw(e, look, clipped.moved(Double(corner.x), Double(corner.y)), canvas.t.area(rect), raised: !e.style.aboveNatives)
-                if !isRinged(held), isRinged({ $0 === e }) { paintRing(on: ringCanvas()) }
                 parts.held = held
                 (held, wholeOpacity) = outer
             }
@@ -521,11 +490,11 @@ public final class Painter {
         return opacity > 0 ? opacity : 1
     }
 
-    func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, documentOnly: Bool = false, embed inner: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?, _ draw: () -> Void) {
-        let kept = (wake, paced, showsGuarded, strips, flights, embed, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly)
-        (flights, embed, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly) = (nil, inner, false, true, holdingRaised, holdingContent, documentOnly)
+    func betweenFrames(embed inner: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?, _ draw: () -> Void) {
+        let kept = (wake, paced, showsGuarded, strips, flights, embed, skipsContainers, isBetweenFrames, holdsRaised, holdsContent)
+        (flights, embed, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = (nil, inner, false, true, false, false)
         draw()
-        (wake, paced, showsGuarded, strips, flights, embed, skipsContainers, isBetweenFrames, holdsRaised, holdsContent, self.documentOnly) = kept
+        (wake, paced, showsGuarded, strips, flights, embed, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = kept
     }
 
     func picture(_ e: Element, on canvas: Canvas) {
@@ -533,7 +502,7 @@ public final class Painter {
         let kept = (bendCapture, blurDepth, maskOwner, shaded, isGuarded, hidesDividers), outer = (wake, paced)
         (bendCapture, blurDepth, maskOwner, shaded, isGuarded, hidesDividers) = (.idle, 0, nil, nil, false, false)
         var asked = outer
-        (framed ?? { [self] in betweenFrames(embed: nil, $0) }) { [self] in
+        betweenFrames(embed: nil) { [self] in
             (wake, paced) = (nil, nil)
             let shown = animated(e), radii = e.kind == .circle ? look.radii(e, size) : shown?.radii.clamped(size) ?? look.radii(e, size)
             compose(e, look, shown, canvas, bounds, radii, resting: canvas.place, Area(bounds))
@@ -1650,15 +1619,10 @@ public final class Painter {
         let radii = boxRadii(e, bounds, radii)
         defer { ripple(e, c, bounds, radii) }
         if shaded !== e { shadow(resolved, shown)?.paint(c, bounds, radii) }
-        let look = glass.enabled && glassSegments(e) == nil ? glassLook(e) : nil
+        let look = glass.enabled && s.pathData.isEmpty ? glassLook(e) : nil
         if !s.pathData.isEmpty {
-            if look == nil { flatOutline(e, c, bounds, frame: shown?.pathFrame) }
+            flatOutline(e, c, bounds, frame: shown?.pathFrame)
             path(e, resolved, c, bounds, shown)
-            if let look {
-                return single(e, look, c, resting, bounds, corner: shown?.radii.tl, frame: shown?.pathFrame) {
-                    flatOutline(e, c, bounds, frame: shown?.pathFrame)
-                }
-            }
             return nil
         }
         let stencil = e === maskOwner ? nil : imageMask(s.mask.fields)
@@ -1675,7 +1639,7 @@ public final class Painter {
             ink = nil
             again(1.0 / 60)
         }
-        let backdrop = e.kind == .segments ? e.glassBackdrop : s.desktopBackdrop, isFlat = look == nil && !(e.kind == .segments && glassSegments(e) != nil), baked = isFlat && GlassLook.isBaked(backdrop) && !GlassSetting.reducesTransparency
+        let backdrop = e.kind == .segments ? e.glassBackdrop : s.desktopBackdrop, isFlat = look == nil, baked = isFlat && GlassLook.isBaked(backdrop) && !GlassSetting.reducesTransparency
         if baked {
             if let ink, !hasStencil { c.fill(bounds, radii, ink) }
             BakedGlass(backdrop, palette, corner: Double(s.cornerRadius), size: bounds.size).paint(c, bounds)
@@ -1835,7 +1799,7 @@ public final class Painter {
             asking(e, look, shown: bounds.size) { media(e, c, inner, radii, visible) }
         case .divider: divider(e, c, inner, shown?.dividerInk)
         case .toggle: toggle(e, look, c, inner)
-        case .segments: if !drawGlassSegments(e, c) { segments(e, c, blurred: blurred) }
+        case .segments: segments(e, c, blurred: blurred)
         case .slider where LoomSeekBar.isLinear(e): linear(e, look, c, bounds, visible)
         case .slider: slider(e, c, e.style.vertical ? bounds : inner)
         case .stepSlider: steps(e, c)
@@ -2342,7 +2306,7 @@ public final class Painter {
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii, _ visible: Area) {
         let name = Self.source(e)
         if embed?(name, e, c, rect, radii, visible) == true { return }
-        if !documentOnly, PictureSlot.generation(e) != nil { return }
+        if PictureSlot.generation(e) != nil { return }
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode
         let source = mediaPlayers.source(name)
         let tint = palette.ink(e.style.tint) ?? (source?.flags.contains("tint") == true ? palette.ink(e.style.foreground) : nil)
@@ -2424,7 +2388,7 @@ public final class Painter {
             for dot in dots { inner.fill(dot, Radii(Double(dot.width) / 2), Field.ink(e, palette)) }
             if dots.isEmpty, layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left + layout.hang, y: layout.top, width: Double(layout.area.width), align: layout.align) }
             #if LOOM_PORTABLE
-            if let marks = checkSpelling(active, e, layout)?.spelling.marks, !marks.isEmpty {
+            if let marks = spelled.first(where: { $0.element === e })?.spelling.marks, !marks.isEmpty {
                 let ink = palette.isDark ? Self.misspelled.dark : Self.misspelled.light
                 for dot in layout.dots(under: marks) { inner.fill(dot, Radii(Double(dot.width) / 2), ink) }
             }

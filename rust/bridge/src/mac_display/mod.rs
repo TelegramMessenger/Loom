@@ -20,6 +20,7 @@ mod grid_tests;
 pub(crate) mod slide_tests;
 mod particles;
 pub(crate) mod panels;
+pub(crate) mod scene_letters;
 pub(crate) mod fits;
 mod leaving;
 mod places;
@@ -3661,6 +3662,7 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
         state.panels.begin();
         labels.clear();
         labels.native_rolls = Some(Vec::new());
+        state.pictures.glyph_mask = state.files.enabled.then_some(scene_letters::mask);
         let frame = state.collect_frame(s, scale, &mut command, Some(labels));
         if frame.is_none() { labels.native_rolls = None; }
         if labels.native_rolls.as_ref().is_some_and(Vec::is_empty) { state.counters.retire_rolls(); }

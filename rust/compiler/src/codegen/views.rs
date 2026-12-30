@@ -555,7 +555,7 @@ impl Codegen<'_> {
         if self.checks_types() || self.infers_types() {
             inner.set_type(item, self.type_of(items, scope, 0).iterated().cloned());
         }
-        if self.infers_types()
+        if (self.infers_types() || self.completing)
             && let Some(index) = index
         {
             inner.set_type(index, Some(LoomType::Named("int".into())));
@@ -642,7 +642,7 @@ impl Codegen<'_> {
                         Some(loc),
                     );
                     warning.file = imported.clone();
-                    self.dynamic_repeat_warnings.insert(index_node, warning);
+                    self.dynamic_repeat_warnings.insert(index_node, warning.linted("eager-loop"));
                     if let Ast::Ident(name, _) = items {
                         let file = self.file.clone();
                         let constant_list = file.constant_names.contains(name)
@@ -965,7 +965,7 @@ impl Codegen<'_> {
                     Some(loc),
                 );
                 warning.file = file;
-                self.unscrolled_lists.insert(index, warning);
+                self.unscrolled_lists.insert(index, warning.linted("unscrolled-list"));
             }
         }
         if split < modifiers.len() {
@@ -1473,7 +1473,7 @@ impl Codegen<'_> {
     }
 
     pub(super) fn binding_slot(
-        &mut self,
+        &self,
         e: &Ast,
         loc: Location,
         scope: Option<&Scope>,
@@ -1482,7 +1482,11 @@ impl Codegen<'_> {
         if let (Ast::Ident(name, _) | Ast::Binding(name, _), Some(scope)) = (e, scope)
             && let Some((ast, s)) = scope.lookup_param(name)
         {
-            return self.binding_slot(&ast, loc, Some(&s), advice);
+            let next_loc = match e {
+                Ast::Binding(_, l) => *l,
+                _ => loc,
+            };
+            return self.binding_slot(&ast, next_loc, Some(&s), advice);
         }
         if let Some(scope) = scope
             && let Some((value, origin)) = literal_member(e, scope, 0)
@@ -1552,10 +1556,12 @@ impl Codegen<'_> {
     fn bound_type(&self, props: &[Prop]) -> Option<LoomType> {
         let bound = props.iter().find_map(|p| match (p.key, &p.value) {
             (PropKey::Binding, PropValue::Binding(slot)) => Some(*slot),
+            (PropKey::ScrollBinding, PropValue::Constant(Value::Int(slot))) => Some(*slot as i32),
             _ => None,
         })?;
         let (name, _, loc) = self.file.state.get(bound as usize)?;
-        Some(self.type_of(&Ast::Ident(name.clone(), *loc), &Scope::root(0), 0))
+        let ty = self.type_of(&Ast::Ident(name.clone(), *loc), &Scope::root(0), 0);
+        (ty != LoomType::Unknown).then_some(ty)
     }
 
     pub(super) fn action_prop(
@@ -1566,12 +1572,7 @@ impl Codegen<'_> {
         exclusive: bool,
         props: &mut Vec<Prop>,
     ) -> Result<()> {
-        let point_names: &[&str] = match key {
-            PropKey::OnHover => &["x", "y"],
-            PropKey::OnMenu => &["x", "y", "rootX", "rootY", "segment"],
-            PropKey::OnTap => &["x", "y", "rootX", "rootY", "modifiers"],
-            _ => &[],
-        };
+        let point_names = super::modifiers::point_names(key);
         let free = if point_names.is_empty() {
             BTreeSet::new()
         } else {
@@ -1579,7 +1580,7 @@ impl Codegen<'_> {
         };
         if free.is_empty() {
             let action_scope = self.action_scope(key, scope);
-            if key == PropKey::OnChange && self.notes.is_some() {
+            if key == PropKey::OnChange && self.enriches_locals() {
                 action_scope.set_type("newValue", self.bound_type(props));
             }
             let action = self.action(stmts, &action_scope, exclusive)?;
@@ -1594,7 +1595,7 @@ impl Codegen<'_> {
                 inner.set_local(name, base + i as i32);
             }
         }
-        if self.notes.is_some() {
+        if self.enriches_locals() {
             for name in point_names.iter().filter(|name| free.contains(**name)) {
                 let ty = if *name == "modifiers" {
                     super::modifiers::modifiers_type()

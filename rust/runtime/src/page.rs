@@ -60,6 +60,7 @@ pub struct Surface {
     pub overflows_viewport: bool,
     pub inactive: bool,
     pub app_active: bool,
+    pub app_pointer: bool,
     pub draws_below: f64,
     pub renders_frames: bool,
     pub draws_named_effects: bool,
@@ -1000,10 +1001,12 @@ impl<'doc> Page<'doc> {
         }
         let next: std::collections::HashSet<String> = names.iter().map(|name| (*name).to_owned()).collect();
         let old = std::mem::take(&mut self.layout.host_texts);
-        self.layout.host_text_layouts.retain_names(&next);
-        let affected = self
-            .layout
-            .invalidate_host_texts(&self.session, |name| old.contains(name) != next.contains(name));
+        let cache = &mut self.layout.host_text_layouts;
+        let affected = if cache.retain_names(&next) || next.difference(&old).any(|name| cache.contains_name(name)) {
+            self.layout.invalidate_host_texts(&self.session, |name| old.contains(name) != next.contains(name))
+        } else {
+            Vec::new()
+        };
         self.layout.host_texts = next;
         self.resources += 1;
         self.host_changed = true;
@@ -1194,6 +1197,13 @@ impl<'doc> Page<'doc> {
 
     pub fn set_wallpaper(&mut self, wallpaper: crate::display::HostWallpaper, phase: i64) {
         self.layout.set_wallpaper(wallpaper, phase);
+    }
+
+    pub fn has_appearance(&self, environment: &crate::environment::Environment<'_>, wallpaper: &crate::display::HostWallpaper, phase: i64) -> bool {
+        self.layout.wallpaper.0 == *wallpaper && self.layout.wallpaper.1 == phase
+            && self.session.environment().is_some_and(|current| {
+                current.palette == environment.palette && current.compact == environment.compact
+            })
     }
 
     pub fn align_media(&mut self, time: f64) {
@@ -2735,7 +2745,7 @@ impl<'doc> Page<'doc> {
     pub fn search_clear_press(&mut self, point: Point, scale: f64) -> Result<Option<InstanceId>> {
         let Some((identity, local)) = self.search_control_at(point)? else { return Ok(None) };
         let Some((_, search, layout, local)) = self.search_at(identity, local)? else { return Ok(None) };
-        Ok(search.presses_clear(local, layout, scale).then_some(identity))
+        Ok((search.presses_clear(local, layout, scale) || search.presses_spinner(local, layout)).then_some(identity))
     }
 
     pub fn search_clear_release(&mut self, identity: InstanceId, point: Point, scale: f64) -> Result<Option<(u32, bool)>> {
@@ -3265,10 +3275,23 @@ impl<'doc> Page<'doc> {
         let commands = correction.as_ref().map_or_else(|| EditCommand::EDITING.to_vec(), Correction::commands);
         let offered = |command: EditCommand| OfferedCommand {
             title: command.title(|key| self.session.translated_text(key)),
-            enabled: if is_code { command == EditCommand::Paste } else { command.works_on(edit, is_secret) },
+            enabled: command.is_offered(edit, is_code, is_secret),
             command,
         };
         Ok(EditOffer { commands: commands.into_iter().map(offered).collect(), correction })
+    }
+
+    pub fn offered_edits(&mut self) -> Result<Option<[bool; 7]>> {
+        use crate::controls::edit_menu::EditCommand;
+        let Some(field) = self.focused_identity() else { return Ok(None) };
+        let Some(at) = self.focus() else { return Ok(None) };
+        let is_code = self.is_code(at);
+        let is_secret = access::is_secret(&self.session, at)?;
+        let typing = self.interaction.as_ref().and_then(|state| state.typing.as_ref()).filter(|typing| typing.identity == field);
+        if is_code {
+            return Ok(Some(EditCommand::EDITING.map(|command| command == EditCommand::Paste)));
+        }
+        Ok(typing.map(|typing| EditCommand::EDITING.map(|command| command.is_offered(&typing.editor.edit, false, is_secret))))
     }
 
     pub fn show_edit_menu(&mut self, click: Point, offer: EditOffer, widest_title: f64) {
@@ -4208,6 +4231,18 @@ impl<'doc> Page<'doc> {
         field.active_drag()
     }
 
+    pub fn takes_text(&mut self, instance: u32, text: &str, rules: &impl crate::controls::characters::Characters, system: crate::controls::input_keys::System) -> Result<bool> {
+        use crate::controls::{text_drag::dropped, typing::Typing};
+        let node = self.session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
+        let (multiline, secure, limit) = typing_lines(&self.session, node.kind, props);
+        let (is_search, identity) = (node.kind == Kind::SearchField as u8, node.identity);
+        let shown = self.layout.content(&self.session, instance)?.0;
+        let mut target = Typing::field(identity, &shown, multiline, limit, system, secure);
+        self.interaction.as_mut().ok_or(Error::PageFault)?.view.sync_field_allow(identity, &mut target.editor.edit);
+        Ok(dropped(&target.editor.edit, rules, text, 0, None, is_search).map_err(|_| Error::InvalidReference)?.is_some())
+    }
+
     pub fn drop_field(
         &mut self,
         point: Point,
@@ -4927,6 +4962,7 @@ impl<'doc> Page<'doc> {
             || self.display.drawing().is_some_and(|scene| {
                 self.layout.game_queries.is_some() && scene.physics_changed()
                     || surface.now < self.surface.now && scene.draws_emitters()
+                    || surface.now > self.surface.now && scene.passive_shader_clock
                     || scene.next(self.surface.now, false).is_some_and(|due| surface.now >= due)
                     || surface.renders_frames && surface.now > self.surface.now && scene.next_wake().is_some_and(|wake| wake <= crate::display::FRAME)
             })

@@ -68,6 +68,10 @@ impl NumberSeparators {
         min_grouped_digits: 4,
         percent_suffix: "%",
     };
+    const NONBREAKING_SPACE_GROUPING_FROM_FIVE: Self = Self {
+        min_grouped_digits: 5,
+        ..Self::NONBREAKING_SPACE_GROUPING
+    };
     const NARROW_NONBREAKING_SPACE_GROUPING: Self = Self {
         decimal: ",",
         grouping: "\u{202f}",
@@ -94,10 +98,13 @@ impl NumberSeparators {
                 Some(Self::DOT_GROUPING_FROM_FIVE.with_percent_suffix("\u{a0}%"))
             }
             "it" | "it_IT" | "it-IT" => Some(Self::DOT_GROUPING_FROM_FIVE),
-            "fr" | "fr_FR" | "fr-FR" | "fr_CA" | "fr-CA" => {
+            "fr" | "fr_FR" | "fr-FR" => {
                 Some(Self::NARROW_NONBREAKING_SPACE_GROUPING.with_percent_suffix("\u{a0}%"))
             }
-            "hu" | "hu_HU" | "hu-HU" => Some(Self::NONBREAKING_SPACE_GROUPING),
+            "fr_CA" | "fr-CA" => {
+                Some(Self::NONBREAKING_SPACE_GROUPING.with_percent_suffix("\u{a0}%"))
+            }
+            "hu" | "hu_HU" | "hu-HU" => Some(Self::NONBREAKING_SPACE_GROUPING_FROM_FIVE),
             "ja" | "ja_JP" | "ja-JP" | "ko" | "ko_KR" | "ko-KR"
             | "zh" | "zh_CN" | "zh-CN" | "zh_Hans" | "zh-Hans" | "zh_Hans_CN"
             | "zh-Hans-CN" => Some(Self::ENGLISH),
@@ -282,9 +289,8 @@ impl FileSize {
 
     fn separators(self) -> NumberSeparators {
         match self {
-            Self::Russian | Self::Hungarian | Self::CanadianFrench => {
-                NumberSeparators::NONBREAKING_SPACE_GROUPING
-            }
+            Self::Russian | Self::CanadianFrench => NumberSeparators::NONBREAKING_SPACE_GROUPING,
+            Self::Hungarian => NumberSeparators::NONBREAKING_SPACE_GROUPING_FROM_FIVE,
             Self::German => NumberSeparators::DOT_GROUPING,
             Self::French => NumberSeparators::NARROW_NONBREAKING_SPACE_GROUPING,
             Self::English | Self::Japanese | Self::Korean | Self::Chinese => NumberSeparators::ENGLISH,
@@ -374,6 +380,7 @@ pub(super) enum FullDuration {
     Spanish,
     German,
     French,
+    CanadianFrench,
     Japanese,
     Korean,
     Chinese,
@@ -398,6 +405,7 @@ impl FullDuration {
             "ru" => Some(Self::Russian),
             "es" => Some(Self::Spanish),
             "de" => Some(Self::German),
+            "fr" if matches!(identifier, "fr_CA" | "fr-CA") => Some(Self::CanadianFrench),
             "fr" => Some(Self::French),
             "ja" => Some(Self::Japanese),
             "ko" => Some(Self::Korean),
@@ -425,7 +433,15 @@ impl FullDuration {
     }
 
     fn full_part(self, count: i64, unit: usize) -> String {
-        let number = Decimal::from(count).write(0, 0, "", "");
+        let separators = match self {
+            Self::German | Self::Portuguese | Self::Dutch => NumberSeparators::DOT_GROUPING,
+            Self::Spanish | Self::Italian => NumberSeparators::DOT_GROUPING_FROM_FIVE,
+            Self::French => NumberSeparators::NARROW_NONBREAKING_SPACE_GROUPING,
+            Self::CanadianFrench => NumberSeparators::NONBREAKING_SPACE_GROUPING,
+            Self::Hungarian => NumberSeparators::NONBREAKING_SPACE_GROUPING_FROM_FIVE,
+            _ => NumberSeparators::ENGLISH,
+        };
+        let number = Decimal::from(count).write_separated(0, 0, "", "", separators);
         match self {
             Self::English => plural(count, ["hour", "minute", "second"][unit]),
             Self::Russian => {
@@ -461,7 +477,7 @@ impl FullDuration {
                 ];
                 format!("{number} {}", names[unit][usize::from(count != 1)])
             }
-            Self::French => {
+            Self::French | Self::CanadianFrench => {
                 let names = [
                     ["\u{a0}heure", "\u{a0}heures"],
                     [" minute", " minutes"],
@@ -518,10 +534,11 @@ impl FullDuration {
         let conjunction = match self {
             Self::Spanish => Some(" y "),
             Self::German => Some(" und "),
-            Self::French => Some(" et "),
+            Self::French | Self::CanadianFrench => Some(" et "),
             Self::Hungarian => Some(" és "),
             Self::Italian | Self::Portuguese => Some(" e "),
             Self::Dutch => Some(" en "),
+            Self::Ukrainian => Some(" і "),
             _ => None,
         };
         match self {
@@ -529,7 +546,6 @@ impl FullDuration {
             Self::German if parts.len() == 2 => parts.join(", "),
             Self::Japanese | Self::Korean => parts.join(" "),
             Self::Chinese => parts.concat(),
-            Self::Ukrainian if parts.len() == 2 => parts.join(" і "),
             _ => match conjunction {
                 Some(conjunction) if parts.len() == 2 => parts.join(conjunction),
                 Some(conjunction) if parts.len() > 2 => {
@@ -544,7 +560,7 @@ impl FullDuration {
         match self {
             Self::Russian => " д",
             Self::German => " Tg.",
-            Self::French => "\u{202f}j",
+            Self::French | Self::CanadianFrench => "\u{202f}j",
             Self::Spanish => " d",
             Self::Japanese => " 日",
             Self::Korean => "일",
@@ -561,7 +577,7 @@ impl FullDuration {
         match self {
             Self::Russian => " ч",
             Self::German => " Std.",
-            Self::French => "\u{202f}h",
+            Self::French | Self::CanadianFrench => "\u{202f}h",
             Self::Spanish => " h",
             Self::Japanese => " 時間",
             Self::Korean => "시간",
@@ -578,7 +594,7 @@ impl FullDuration {
         match self {
             Self::Russian => " мин",
             Self::German => " Min.",
-            Self::French => "\u{202f}min",
+            Self::French | Self::CanadianFrench => "\u{202f}min",
             Self::Spanish => " min",
             Self::Japanese => " 分",
             Self::Korean => "분",
@@ -595,7 +611,7 @@ impl FullDuration {
         match self {
             Self::Russian => " с",
             Self::German => " Sek.",
-            Self::French => "\u{202f}s",
+            Self::French | Self::CanadianFrench => "\u{202f}s",
             Self::Spanish => " s",
             Self::Japanese => " 秒",
             Self::Korean => "초",
@@ -610,7 +626,7 @@ impl FullDuration {
 
     fn join_short(self, parts: Vec<String>) -> String {
         match self {
-            Self::French => parts.join(" et "),
+            Self::French | Self::CanadianFrench => parts.join(" et "),
             Self::Spanish => parts.join(" y "),
             Self::German => parts.join(", "),
             Self::Hungarian => parts.join(" és "),
@@ -621,5 +637,149 @@ impl FullDuration {
             Self::Ukrainian => parts.join(" і "),
             _ => parts.join(" "),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hungarian_groups_numbers_from_five_digits() {
+        for name in ["hu", "hu_HU", "hu-HU", "hu_HU.UTF-8"] {
+            let separators = NumberSeparators::named(name).expect(name);
+            for (number, expected) in [
+                (999_i64, "999"),
+                (1_000, "1000"),
+                (-1_000, "-1000"),
+                (1_234, "1234"),
+                (10_000, "10\u{a0}000"),
+                (-99_999, "-99\u{a0}999"),
+                (1_234_567, "1\u{a0}234\u{a0}567"),
+            ] {
+                let text = Decimal::from(number).write_separated(0, 3, "", "", separators);
+                assert_eq!(text, expected, "{name}");
+            }
+            for (number, places, expected) in [
+                (999.9995, 3, "1000"),
+                (1_234.5, 3, "1234,5"),
+                (9_999.9999, 3, "10\u{a0}000"),
+                (12_345.678, 1, "12\u{a0}345,7"),
+            ] {
+                let text = Decimal::from(number).write_separated(0, places, "", "", separators);
+                assert_eq!(text, expected, "{name}");
+            }
+            for (fraction, places, expected) in [
+                (10.0, 0, "1000%"),
+                (12.3456, 0, "1235%"),
+                (12.3456, 1, "1234,6%"),
+                (100.0, 0, "10\u{a0}000%"),
+            ] {
+                let text = Decimal::from(fraction * 100.0).write_separated(
+                    0,
+                    places,
+                    "",
+                    separators.percent_suffix(),
+                    separators,
+                );
+                assert_eq!(text, expected, "{name}");
+            }
+        }
+        let hungarian = FileSize::named("hu_HU").unwrap();
+        for (bytes, expected) in [
+            (1e18, "1000 PB"),
+            (1.23456e18, "1234,6 PB"),
+            (1e21, "1\u{a0}000\u{a0}000 PB"),
+        ] {
+            let (count, exponent) = scaled(bytes);
+            assert_eq!(file_size(count, exponent, hungarian), expected);
+        }
+    }
+
+    #[test]
+    fn canadian_french_groups_numbers_with_a_no_break_space() {
+        for name in ["fr_CA", "fr-CA", "fr_CA.UTF-8"] {
+            let separators = NumberSeparators::named(name).expect(name);
+            for (number, expected) in [
+                (999_i64, "999"),
+                (1_000, "1\u{a0}000"),
+                (-1_000, "-1\u{a0}000"),
+                (1_234_567, "1\u{a0}234\u{a0}567"),
+            ] {
+                let text = Decimal::from(number).write_separated(0, 3, "", "", separators);
+                assert_eq!(text, expected, "{name}");
+            }
+            for (number, places, expected) in [
+                (999.9995, 3, "1\u{a0}000"),
+                (1_234.5, 3, "1\u{a0}234,5"),
+                (12_345.678, 1, "12\u{a0}345,7"),
+            ] {
+                let text = Decimal::from(number).write_separated(0, places, "", "", separators);
+                assert_eq!(text, expected, "{name}");
+            }
+            for (fraction, places, expected) in [
+                (0.5, 0, "50\u{a0}%"),
+                (10.0, 0, "1\u{a0}000\u{a0}%"),
+                (12.3456, 1, "1\u{a0}234,6\u{a0}%"),
+                (1e6, 0, "100\u{a0}000\u{a0}000\u{a0}%"),
+            ] {
+                let text = Decimal::from(fraction * 100.0).write_separated(
+                    0,
+                    places,
+                    "",
+                    separators.percent_suffix(),
+                    separators,
+                );
+                assert_eq!(text, expected, "{name}");
+            }
+        }
+        for name in ["fr", "fr_FR", "fr-FR"] {
+            let separators = NumberSeparators::named(name).expect(name);
+            let text = Decimal::from(1_234_567_i64).write_separated(0, 3, "", "", separators);
+            assert_eq!(text, "1\u{202f}234\u{202f}567", "{name}");
+        }
+    }
+
+    #[test]
+    fn ukrainian_full_durations_join_the_last_two_units() {
+        let duration = FullDuration::named("uk_UA").unwrap();
+        assert_eq!(duration.write(3_600), "1 година");
+        assert_eq!(duration.write(3_601), "1 година і 1 секунда");
+        assert_eq!(duration.write(3_661), "1 година, 1 хвилина і 1 секунда");
+        assert_eq!(duration.write(3_600_061), "1\u{a0}000 годин, 1 хвилина і 1 секунда");
+    }
+
+    #[test]
+    fn full_durations_group_thousands_of_hours_as_the_locale_does() {
+        for (name, thousand, many) in [
+            ("de_DE", "1.000 Stunden", "277.777 Stunden"),
+            ("es_ES", "1000 horas", "277.777 horas"),
+            (
+                "fr_FR",
+                "1\u{202f}000\u{a0}heures",
+                "277\u{202f}777\u{a0}heures",
+            ),
+            (
+                "fr_CA",
+                "1\u{a0}000\u{a0}heures",
+                "277\u{a0}777\u{a0}heures",
+            ),
+            ("hu_HU", "1000 óra", "277\u{a0}777 óra"),
+            ("it_IT", "1000 ore", "277.777 ore"),
+            ("nl_NL", "1.000 uur", "277.777 uur"),
+            ("pt_BR", "1.000 horas", "277.777 horas"),
+            ("en_US", "1,000 hours", "277,777 hours"),
+            ("ja_JP", "1,000 時間", "277,777 時間"),
+            ("ru_RU", "1\u{a0}000 часов", "277\u{a0}777 часов"),
+        ] {
+            let duration = FullDuration::named(name).expect(name);
+            assert_eq!(duration.write(3_600_000), thousand, "{name}");
+            assert_eq!(duration.write(999_997_200), many, "{name}");
+            assert!(duration.write(3_596_400).starts_with("999"), "{name}");
+        }
+        let spanish = FullDuration::named("es").unwrap();
+        assert_eq!(spanish.write(8_640_000), "2400 horas");
+        assert_eq!(spanish.write(86_400_000), "24.000 horas");
+        assert_eq!(spanish.write(3_600_001), "1000 horas y 1 segundo");
     }
 }

@@ -40,6 +40,7 @@ struct Input {
 #[derive(Default, PartialEq)]
 struct Pending {
     drawing: bool,
+    placing_rows: bool,
     feedback: bool,
     updates: bool,
     picture: bool,
@@ -115,6 +116,8 @@ thread_local! {
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
     #[cfg(test)]
     static TEST_COVERED: Cell<Option<Pixels>> = const { Cell::new(None) };
+    #[cfg(test)]
+    pub(super) static KEYBOARD_REQUESTS: Cell<usize> = const { Cell::new(0) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static START: Instant = Instant::now();
     #[cfg(feature = "desktop")]
@@ -359,6 +362,13 @@ fn hand_frame(window: &Window) {
 #[cfg(not(feature = "capture"))]
 fn hand_frame(_: &Window) {}
 
+fn collecting_rows(rows: bool, collect: impl FnOnce()) {
+    if !rows { return collect(); }
+    let previous = PENDING.with_borrow_mut(|p| std::mem::replace(&mut p.placing_rows, true));
+    collect();
+    PENDING.with_borrow_mut(|p| p.placing_rows = previous);
+}
+
 fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prepared: Option<f64>) -> Option<(stage::Scene, Option<PublicFrame>)> {
     stage_attempt(bounds, window, cx, prepared, false)
 }
@@ -368,7 +378,8 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
     STAGING.set(false);
     BATCHED.set(false);
     let had_redraw = PENDING.with_borrow(|p| p.redraw);
-    contact::flush();
+    let rows = prepared.is_some() || contact::moving();
+    collecting_rows(rows, contact::flush);
     let scroll_redraw = !had_redraw && PENDING.with_borrow(|p| p.redraw);
     if scroll_redraw {
         panes::share_requests();
@@ -426,7 +437,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
             RUST_PAGE.with_borrow_mut(|page| page.frame());
             frame_log::swift(retry);
             PENDING.with_borrow_mut(|p| p.drawing = true);
-            (hooks.frame)(w, h, window.scale_factor(), time);
+            collecting_rows(rows, || (hooks.frame)(w, h, window.scale_factor(), time));
             PENDING.with_borrow_mut(|p| p.drawing = false);
         });
         media::read_asked();
@@ -449,7 +460,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
         return stage_attempt(bounds, window, cx, Some(staged_at()), true);
     }
     if drawn && !scene.handing_over() { contact::flight::attach(&mut scene, staged_at()); }
-    if is_first && drawn { scene.keep_particles(window.scale_factor()); }
+    if is_first && drawn { scene.keep_overlays(window.scale_factor()); }
     drawn.then_some((scene, source))
 }
 
@@ -990,8 +1001,9 @@ fn await_frame(window: &mut Window, cx: &App) {
         }
         AWAITED.set(None);
         let follows = FOLLOWING.take();
-        BATCHED.set(false);
+        let batch = BATCHED.take();
         if STAGING.take() {
+            if batch && defer_page_updates(window, cx) { return; }
             advance(window, cx);
         } else if follows {
             show_due(window, cx);
@@ -1013,6 +1025,23 @@ fn await_frame(window: &mut Window, cx: &App) {
             rest = cx.update(undrawn).ok().flatten();
         }
     })));
+}
+
+fn defer_page_updates(window: &mut Window, cx: &mut App) -> bool {
+    if access::is_active() || field::moved() { return false; }
+    let eligible = |s: &Shown| !s.waits && !s.private_scene && s.private_page.is_none()
+        && s.window == window.window_handle() && s.scale == window.scale_factor() && s.viewport == page_size(window);
+    if NEXT.with_borrow(|next| next.as_ref().is_some_and(|s| eligible(s) && s.scene.finger_sample().is_some())) {
+        request_frame(window, cx);
+        BATCHED.set(true);
+    } else if NEXT.with_borrow(Option::is_none)
+        && SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|s| eligible(s) && s.scene.sliding_pages())) {
+        show_due(window, cx);
+    } else {
+        return false;
+    }
+    frame_log::count(frame_log::Work::Gathered);
+    true
 }
 
 fn undrawn(window: &mut Window, cx: &mut App) -> Option<Duration> {
@@ -1144,7 +1173,7 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
         return window.refresh();
     };
     let Some((mut scene, source)) = stage_frame(shown.bounds, window, cx, prepared) else { return };
-    if prepared.is_none() { scene.keep_particles(shown.scale); }
+    if prepared.is_none() { scene.keep_overlays(shown.scale); }
     let private_scene = private_scene();
     if scene.handing_over() || shown.scene.handing_over() || private_scene != shown.private_scene {
         NEXT.set(Some(Shown { scene, source, private_scene, steps: None, waits: false, ..shown }));
@@ -1155,7 +1184,9 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
         NEXT.set(Some(Shown { scene, source, steps, ..shown }));
         return;
     }
-    if scene.looks_like(&shown.scene) && !shown.waits && !field::moved() && !access::changed() {
+    let unchanged = scene.looks_like(&shown.scene)
+        || PENDING.with_borrow(|p| p.feedback) && scene.same_overlay_frame(&shown.scene);
+    if unchanged && !shown.waits && !field::moved() && !access::changed() {
         if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.feedback)) {
             frame_log::count(frame_log::Work::Suppressed);
         }
@@ -1163,12 +1194,12 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
             frame_log::asked(Why::Cursor);
             refresh_cursor(window, cx);
         }
-        scene.reuse_particle_layers(&shown.scene);
+        scene.reuse_overlay_layers(&shown.scene);
         SHOWN.set(Some(Shown { scene, source, ..shown }));
         surface::unchanged();
         frame_log::shown(None);
         settle(window, cx);
-    } else if scene.keeps_particles() || shown.scene.keeps_particles() {
+    } else if scene.keeps_overlays() || shown.scene.keeps_overlays() {
         NEXT.set(Some(Shown { scene, source, steps: None, waits: false, ..shown }));
         window.refresh();
     } else {
@@ -1286,7 +1317,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         frame_log::count(frame_log::Work::Missed);
         return restage(window, cx);
     };
-    let steps = (!scene.handing_over() && !scene.keeps_particles()).then(|| shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx))));
+    let steps = (!scene.handing_over() && !scene.keeps_overlays()).then(|| shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx))));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps, ..shown }));
 }
@@ -1341,6 +1372,8 @@ pub fn forget() {
     TRACKPAD_FLING.take();
     #[cfg(test)]
     GLIDES_AFTER_LIFT.set(None);
+    #[cfg(test)]
+    KEYBOARD_REQUESTS.set(0);
     GLIDE_GENERATION.set(GLIDE_GENERATION.get().wrapping_add(1));
     GENERATION.set(GENERATION.get() + 1);
     SHOWN.set(None);
@@ -2014,6 +2047,17 @@ fn closes_when_asked(pane: u32, window: &mut Window, cx: &mut App) -> bool {
     closes
 }
 
+#[cfg(test)]
+struct KeyboardProbe<'a>(&'a Window);
+
+#[cfg(test)]
+impl KeyboardProbe<'_> {
+    fn request_virtual_keyboard(self) {
+        self.0.request_virtual_keyboard();
+        KEYBOARD_REQUESTS.set(KEYBOARD_REQUESTS.get() + 1);
+    }
+}
+
 fn listen(window: &mut Window) {
     #[cfg(target_os = "android")]
     gpui_platform::observe_touch(|event| {
@@ -2037,11 +2081,12 @@ fn listen(window: &mut Window) {
             if frame::moved(e.position, e.pressed_button.is_some(), window, cx) {
                 return;
             }
-            if contact::travel(e, window, cx) { return; }
-            contact::finish();
+            let answered = contact::travel(e, window, cx);
+            if !answered { contact::finish(); }
             super::idle::received();
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
-            input(|h| (h.mouse)(0, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
+            let kind = if answered { 6 } else { 0 };
+            input(|h| (h.mouse)(kind, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
             settle(window, cx);
         }
     });
@@ -2097,6 +2142,15 @@ fn listen(window: &mut Window) {
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(2, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
             settle(window, cx);
+            #[cfg(any(target_os = "android", test))]
+            if e.button == MouseButton::Left
+                && window.last_input_was_touch()
+                && field::hit(e.position, window)
+            {
+                #[cfg(test)]
+                let window = KeyboardProbe(window);
+                window.request_virtual_keyboard();
+            }
         }
     });
     window.on_mouse_event(|e: &MouseExitEvent, phase, window, cx| {
@@ -3054,9 +3108,13 @@ pub fn redraw_alone() {
 pub(super) fn requested(reason: u32, local: bool) -> bool {
     frame_log::source(reason);
     let reason = match reason { 282..=319 => 73, other => other };
-    let drawing = PENDING.with_borrow(|p| p.drawing);
+    let (drawing, placing) = PENDING.with_borrow(|p| (p.drawing, p.placing_rows));
     if drawing { frame_log::count(frame_log::Work::DuringFrame); }
     if !local && panes::shares_redraw() { return false; }
+    if placing && (drawing && reason == 51 || matches!(reason, 67 | 71 | 73..=75 | 108..=110 | 129..=133 | 139 | 140)) {
+        frame_log::count(frame_log::Work::Suppressed);
+        return true;
+    }
     if contact::gather(reason) { return true; }
     if drawing && matches!(reason, 51 | 67 | 71 | 73 | 74 | 108..=110) {
         PENDING.with_borrow_mut(|p| p.feedback = true);

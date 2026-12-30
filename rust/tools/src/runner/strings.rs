@@ -51,10 +51,20 @@ fn decode(bytes: &[u8]) -> Option<HashMap<String, String>> {
     };
     let mut rest = source;
     let mut strings = HashMap::new();
+    skip_space(&mut rest);
+    let braced = rest.starts_with('{');
+    if braced {
+        rest = &rest[1..];
+    }
     loop {
         skip_space(&mut rest);
+        if braced && let Some(after) = rest.strip_prefix('}') {
+            rest = after;
+            skip_space(&mut rest);
+            return rest.is_empty().then_some(strings);
+        }
         if rest.is_empty() {
-            return Some(strings);
+            return (!braced).then_some(strings);
         }
         let key = word(&mut rest)?;
         skip_space(&mut rest);
@@ -96,10 +106,11 @@ fn word(source: &mut &str) -> Option<String> {
     (!word.is_empty()).then(|| word.to_owned())
 }
 
-fn hex_unit(text: &mut &str) -> Option<u16> {
-    let value = u16::from_str_radix(text.get(..4)?, 16).ok()?;
-    *text = &text[4..];
-    Some(value)
+fn hex_unit(text: &mut &str) -> u16 {
+    let digits = text.bytes().take(4).take_while(u8::is_ascii_hexdigit);
+    let (digits, rest) = text.split_at(digits.count());
+    *text = rest;
+    u16::from_str_radix(digits, 16).unwrap_or(0)
 }
 
 fn quoted(source: &mut &str, quote: char) -> Option<String> {
@@ -117,6 +128,7 @@ fn quoted(source: &mut &str, quote: char) -> Option<String> {
         let c = text.chars().next()?;
         text = &text[c.len_utf8()..];
         output.push(match c {
+            '0'..='7' => octal(c.to_digit(8)?, &mut text),
             'a' => '\u{7}',
             'b' => '\u{8}',
             'f' => '\u{c}',
@@ -125,12 +137,12 @@ fn quoted(source: &mut &str, quote: char) -> Option<String> {
             'r' => '\r',
             't' => '\t',
             'U' => {
-                let first = hex_unit(&mut text)?;
+                let first = hex_unit(&mut text);
                 if let Some(c) = char::from_u32(u32::from(first)) {
                     c
                 } else {
                     text = text.strip_prefix("\\U")?;
-                    char::decode_utf16([first, hex_unit(&mut text)?])
+                    char::decode_utf16([first, hex_unit(&mut text)])
                         .next()?
                         .ok()?
                 }
@@ -140,9 +152,33 @@ fn quoted(source: &mut &str, quote: char) -> Option<String> {
     }
 }
 
+const NEXTSTEP_HIGH: &str = "\u{a0}ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖÙÚÛÜÝÞµ×÷©¡¢£⁄¥ƒ§¤’“«‹›ﬁﬂ®–†‡·¦¶•‚„”»…‰¬¿¹ˋ´ˆ˜¯˘˙¨²˚¸³˝˛ˇ—±¼½¾àáâãäåçèéêëìÆíªîïðñŁØŒºòóôõöæùúûıüýłøœßþÿ";
+
+fn octal(first: u32, text: &mut &str) -> char {
+    let mut byte = first as u8;
+    for _ in 0..2 {
+        let Some(digit) = text.chars().next().and_then(|c| c.to_digit(8)) else {
+            break;
+        };
+        byte = byte.wrapping_mul(8).wrapping_add(digit as u8);
+        *text = &text[1..];
+    }
+    match byte.checked_sub(0x80) {
+        None => char::from(byte),
+        Some(high) => NEXTSTEP_HIGH.chars().nth(high.into()).unwrap_or('\0'),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn octal_escapes_are_decoded_as_nextstep_bytes_in_keys_and_values() {
+        let source = r#""\101" = "\60\061\7x\18\1012\200\341\375\376\501\8";"#;
+        let strings = decode(source.as_bytes()).unwrap();
+        assert_eq!(strings["A"], "01\u{7}x\u{1}8A2\u{a0}Æÿ\0A8");
+    }
+
     #[test]
     fn openstep_control_escapes_are_decoded_in_keys_and_values() {
         let source = r#""a\b" = "\a\b\f\v\n\r\t";"#;
@@ -170,6 +206,13 @@ mod tests {
         ] {
             assert!(decode(format!(r#""key" = "{value}";"#).as_bytes()).is_none());
         }
+    }
+
+    #[test]
+    fn utf16_escapes_take_up_to_four_hex_digits_in_keys_and_values() {
+        let source = r#""k\U41" = "\U41 \U4\Uabc\U00e9x\U00411\Uz\U+41\U";"#;
+        let strings = decode(source.as_bytes()).unwrap();
+        assert_eq!(strings["kA"], "A \u{4}\u{abc}éxA1\0z\0+41\0");
     }
 
     #[test]
@@ -240,5 +283,23 @@ Shorthand;
         assert!(load(&file).unwrap_err().ends_with("invalid strings"));
         std::fs::remove_file(file).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn a_table_in_braces_is_read_like_a_bare_one() {
+        let text = "/* c */ { a = b; \"c\"; } // t";
+        let expected = [("a", "b"), ("c", "c")].map(|(key, value)| (key.into(), value.into()));
+        assert_eq!(decode(text.as_bytes()).unwrap(), expected.into());
+        assert!(decode(b"{}").unwrap().is_empty());
+        for broken in [
+            "{a=b;",
+            "{a=b;} x",
+            "{a=b;}{c=d;}",
+            "{a=b;};",
+            "{a=b}",
+            "{;}",
+        ] {
+            assert!(decode(broken.as_bytes()).is_none(), "{broken}");
+        }
     }
 }

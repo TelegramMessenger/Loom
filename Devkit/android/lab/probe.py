@@ -4,6 +4,18 @@ import shutil
 import subprocess
 
 
+def measure_page(page):
+    key = '    live.page\n        .step(events, scrolls, surface, &mut live.metrics)'
+    if page.count(key) != 1:
+        raise ValueError("Expected exactly one page step")
+    return page.replace(key, """
+    let timing = crate::LAB_LAYOUT.get();
+    if let Some(layout) = timing { layout(true); }
+    let step = live.page.step(events, scrolls, surface, &mut live.metrics);
+    if let Some(layout) = timing { layout(false); }
+    step""")
+
+
 def instrument(renderer, out, write, replace):
     fork = renderer.parents[1]
     local = out / "graphics"
@@ -25,6 +37,14 @@ def instrument(renderer, out, write, replace):
         for before, after in changes:
             s = replace(s, before, after)
         s = re.sub(r"(?m)^( +)pass\.draw\(", r"\1crate::lab::add(0, 1); pass.draw(", s)
+        for call in reversed(list(re.finditer(r"device\.create_(render_pipeline|compute_pipeline|shader_module)\(", s))):
+            depth = 1
+            end = call.end()
+            while depth:
+                depth += (s[end] == "(") - (s[end] == ")")
+                end += 1
+            label = f"gpu.{call[1]}"
+            s = s[:call.start()] + f'{{ let _timing = crate::lab::span("{label}", "{label}.end"); ' + s[call.start():end] + " }" + s[end:]
         write(dest / file, s + tail)
 
     write(dest / "wgpu_renderer/lab.rs", Path(__file__).with_name("gpu.rs").read_text())

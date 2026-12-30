@@ -11,7 +11,7 @@ mod layer;
 pub(super) mod navigation;
 mod drawing;
 mod part;
-mod particles;
+mod overlays;
 mod replay;
 mod retained;
 mod scroll;
@@ -88,7 +88,7 @@ impl LoomSpeck {
 
 #[derive_ReprC]
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct LoomPathPlace {
     pub a: f64,
     pub b: f64,
@@ -351,6 +351,7 @@ pub struct Stage {
     tooltip: Option<Box<runtime_render::Overlay>>,
     navigation: navigation::Draft,
     preparing: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+    viewport_images: Vec<usize>,
     of_steps: StepCaches,
     conics: conic::Cache,
     drawings: drawing::Drawings,
@@ -397,7 +398,7 @@ pub struct Scene {
     parts: Vec<part::Part>,
     scroll: Option<scroll::Scroll>,
     navigation: Option<Rc<navigation::Navigation>>,
-    particles: Option<Rc<particles::Page>>,
+    overlays: Option<Rc<overlays::Page>>,
 }
 
 impl PartialEq for Scene {
@@ -571,7 +572,7 @@ pub fn end() -> Scene {
         if let Some(old) = s.replay.keep(frame.clone(), &parts).and_then(|old| Rc::try_unwrap(old).ok()) {
             s.recycle(old);
         }
-        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None, navigation: None, particles: None }, s.layers.asks_again(), next)
+        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None, navigation: None, overlays: None }, s.layers.asks_again(), next)
     });
     if moves {
         frame_log::count(frame_log::Work::Motion);
@@ -603,8 +604,8 @@ pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
 
 pub fn turn_parts(source: &Scene, time: f64, cx: &mut gpui::App, window: &mut Window) -> Option<Scene> {
     let mut scene = source.clone();
-    scene.keep_particles(window.scale_factor());
-    if scene.particles.as_ref().is_some_and(|page| page.direct())
+    scene.keep_overlays(window.scale_factor());
+    if scene.overlays.as_ref().is_some_and(|page| page.direct())
         || scene.scroll.is_some() && !scene.parts.iter().any(|part| part.due <= time && !part.is_loop() && !scene.is_behind(&part.items))
         || scene.handing_over() && !scene.has_parts()
     {
@@ -1168,7 +1169,7 @@ impl Scene {
         let mut handle = page.handle;
         let mut cursor = 0;
         for _ in 0..=page.children.len() {
-            let (kind, changed, nested) = loom_bridge::window_pointer(handle, point, |key| {
+            let (kind, changed, nested) = loom_bridge::window_pointer(handle, point, self.scroll.is_some(), |key| {
                 page.children.iter().find(|(owner, name, ..)| *owner == handle && name == key).map(|c| (c.2, c.3))
             })?;
             if kind != 0 { cursor = kind; }
@@ -1189,21 +1190,21 @@ impl Scene {
         window.set_window_cursor_style(pointer::style(self.cursor));
     }
 
-    pub(super) fn keep_particles(&mut self, scale: f32) {
+    pub(super) fn keep_overlays(&mut self, scale: f32) {
         if self.scroll.is_some() || self.handing_over() || !loom_glass_supported() {
-            self.particles = None;
-        } else if self.particles.is_none() && !SHOWS_DAMAGE.get() {
-            self.particles = particles::Page::new(self, scale).map(Rc::new);
+            self.overlays = None;
+        } else if self.overlays.is_none() && !SHOWS_DAMAGE.get() {
+            self.overlays = overlays::Page::new(self, scale).map(Rc::new);
         }
     }
 
-    pub fn keeps_particles(&self) -> bool {
-        self.particles.is_some()
+    pub fn keeps_overlays(&self) -> bool {
+        self.overlays.is_some()
     }
 
     pub fn paint(&self, window: &mut Window, cx: &mut gpui::App) {
         self.show_cursor(window);
-        if let Some(page) = &self.particles { return page.paint(self, window, cx); }
+        if let Some(page) = &self.overlays { return page.paint(self, window, cx); }
         group::begin_frame();
         let all = self.items();
         let shown = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
@@ -1227,7 +1228,7 @@ impl Scene {
     fn paint_parts(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
         let mut start = range.start;
         for (items, shown) in self.parts_in(&range) {
-            if self.particles.is_some() && items.is_empty() { continue; }
+            if self.overlays.is_some() && items.is_empty() { continue; }
             self.paint_run(start..items.start, letters, window, cx);
             shown.paint_run(0..shown.items().len(), letters, window, cx);
             start = items.end;
@@ -1339,7 +1340,11 @@ impl Shape {
             Shape::Glass(glass) => glass.paint(window, cx),
             Shape::Pattern(pattern) if pattern.is_covered => {}
             Shape::Pattern(pattern) => pattern.paint(window),
-            Shape::Backdrop(backdrop) => backdrop.paint(window),
+            Shape::Backdrop(backdrop) => {
+                let mut shifted = (**backdrop).clone();
+                shifted.bounds = shifted.bounds + by;
+                shifted.paint(window);
+            }
             Shape::Turned(turned) => turned.paint_at(by, window),
             Shape::Group(group, bounds) => group.paint(*bounds + by, window),
             Shape::Blend(blend, bounds, radii, fill) => {

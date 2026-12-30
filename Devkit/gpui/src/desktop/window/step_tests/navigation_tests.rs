@@ -281,3 +281,158 @@ fn the_finger_drives_the_pages_until_lift_without_repainting() {
 
 #[path = "surface_tests.rs"]
 mod surface_tests;
+
+#[test]
+fn page_updates_wait_for_the_slide_and_reach_the_destination() {
+    let _guard = exclusive();
+    extern "C" fn sliding(w: f32, h: f32, scale: f32, time: f64) {
+        if time < 11. {
+            navigation_frame(w, h, scale, time);
+            redraw_from_host(73);
+            redraw_from_host(108);
+        } else {
+            STAGED.set(STAGED.get() + 1);
+            page(0, 0., time);
+        }
+    }
+    PUSH.set(false);
+    GLASS.set(true);
+    for dark in [false, true] {
+        DARK.set(dark);
+        CHANGED.set(false);
+        let expected = [0., 0.25, 0.5, 0.75, 1.].map(|t| {
+            PROGRESS.set(1. - t);
+            stand_for(reference, 2.).pixels()
+        });
+        CHANGED.set(true);
+        let updated = stand_for(reference, 2.).pixels();
+        CHANGED.set(false);
+        let mut stand = stand_for(sliding, 2.);
+        let before = stand.painted();
+        let paints = painted_items();
+        for (i, pixels) in expected.into_iter().enumerate() {
+            if i > 0 {
+                CHANGED.set(true);
+                stand.cx.update_window(stand.window, |_, window, cx| {
+                    for reason in [52, 59, 64, 71, 75, 107, 109] { redraw_from_host(reason); }
+                    settle(window, cx);
+                }).unwrap();
+                advance(&mut stand, 10. + i as f64 / 4.);
+            }
+            assert_eq!(stand.painted(), (before.0, before.1 + i as u32));
+            assert_eq!(painted_items(), paints);
+            assert!(stand.pixels() == pixels, "step {i}, night {dark}");
+        }
+        assert_eq!(retained(), (0, 0));
+        advance(&mut stand, 11.02);
+        assert_eq!(stand.painted().0, before.0 + 1);
+        assert!(stand.pixels() == updated);
+    }
+}
+
+#[test]
+fn a_swipe_carries_the_batch_to_the_first_pause() {
+    let _guard = exclusive();
+    let mut stand = stand_for(dragging, 2.);
+    let before = stand.painted();
+    let paints = painted_items();
+    stand.cx.update_window(stand.window, |_, window, cx| {
+        redraw_from_host(52);
+        settle(window, cx);
+    }).unwrap();
+    for tick in 1..=4 {
+        stand.cx.update_window(stand.window, |_, window, cx| {
+            assert!(drag_page(4., window, cx));
+        }).unwrap();
+        advance(&mut stand, 10. + f64::from(tick) / 90.);
+        assert_eq!(stand.painted(), (before.0, before.1 + tick));
+        assert_eq!(painted_items(), paints);
+        assert_eq!(loom_host_scroll_modifiers().distance, 4. * f64::from(tick));
+    }
+    advance(&mut stand, 10.1);
+    assert_eq!(stand.painted().0, before.0 + 1);
+    assert_eq!(loom_host_scroll_modifiers().distance, 16.);
+    advance(&mut stand, 10.2);
+    assert_eq!(stand.painted().0, before.0 + 1);
+}
+
+#[test]
+fn a_redraw_interrupts_the_slide_even_if_page_updates_are_pending() {
+    let _guard = exclusive();
+    let mut stand = stand_for(navigation_frame, 1.);
+    let before = stand.painted();
+    stand.cx.update_window(stand.window, |_, window, cx| {
+        redraw_from_host(52);
+        settle(window, cx);
+        redraw_alone();
+        settle(window, cx);
+        redraw_from_host(73);
+        settle(window, cx);
+    }).unwrap();
+    advance(&mut stand, 10.25);
+    assert_eq!(stand.painted().0, before.0 + 1);
+}
+
+#[test]
+fn animations_on_a_moving_page_do_not_recapture_the_page() {
+    let _guard = exclusive();
+    thread_local! { static WHOLE: Cell<bool> = const { Cell::new(false) }; }
+    extern "C" fn sheets(_: f32, _: f32, scale: f32, time: f64) {
+        STAGED.set(STAGED.get() + 1);
+        for i in 0..2 {
+            if !navigation::test_track(page_slide(i, time), [40., 120.][i], 0., 1.) { break; }
+        }
+        loom_quad(0., 0., 120., 90., 0., 0., 0., 0., if DARK.get() { 0x122232ff } else { 0xe3edf7ff }, 0., 0);
+        for row in 0..15 {
+            block(6., 3. + row as f32 * 5., 92., 3., 0x446b8d63);
+        }
+        let footer = || block(6., 83., 100., 4., 0x446b8d63);
+        if !WHOLE.get() { footer(); }
+        for (i, id) in PAGES.get().into_iter().enumerate() {
+            let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+            assert_eq!(loom_bridge::loom_page_advance(id, tick.as_ptr(), tick.len()).state, 0);
+            loom_host_page_begin();
+            assert!(loom_host_page_place(id, 200., 100., scale, 4. + i as f32 * 23., 9., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
+        }
+        if WHOLE.get() { footer(); }
+        navigation::first_page();
+        navigation::test_glass(0., DARK.get(), 1.);
+        navigation::mark(2);
+        page(1, 0., time);
+    }
+    PUSH.set(true);
+    for dark in [false, true] {
+        DARK.set(dark);
+        for scale in [2., 1.875] {
+            let render = |whole| {
+                WHOLE.set(whole);
+                PAGES.set([ARC, SMALL_DOTS, SMALL_DOTS].map(|d| (PAGE.open)(d, scale, 0)));
+                let mut stand = stand_for(sheets, scale as f32);
+                let mut pixels = vec![stand.pixels()];
+                advance(&mut stand, 10.03125);
+                pixels.push(stand.pixels());
+                let before = stand.painted();
+                let mut captures = 0;
+                let paints = painted_items();
+                for tick in 2..=20 {
+                    advance(&mut stand, 10. + f64::from(tick) / 32.);
+                    captures += SHOWN.with_borrow(|s| s.as_ref().unwrap().scene.captured_bytes());
+                    pixels.push(stand.pixels());
+                }
+                assert_eq!(stand.painted(), (before.0, before.1 + 19));
+                let painted = painted_items() - paints;
+                drop(stand);
+                for id in PAGES.take() { assert!(loom_bridge::loom_bridge_free(id)); }
+                (pixels, captures, painted)
+            };
+            let (expected, full, all_items) = render(true);
+            let (actual, kept, live_items) = render(false);
+            assert!(kept > 0 && kept * 2 <= full);
+            assert!(live_items * 2 < all_items);
+            for (tick, (a, b)) in expected.iter().zip(actual).enumerate() {
+                let wrong = a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a, b)| a != b).count();
+                assert_eq!(wrong, 0, "night {dark}, scale {scale}, step {tick}");
+            }
+        }
+    }
+}

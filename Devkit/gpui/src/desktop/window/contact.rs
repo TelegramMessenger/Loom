@@ -488,10 +488,15 @@ fn pointer_travel_across_a_hosted_page_only_reports_an_action() {
     thread_local! {
         static PAGES: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
         static CALLS: Cell<usize> = const { Cell::new(0) };
+        static HEARD: Cell<usize> = const { Cell::new(0) };
+        static ANSWERED: Cell<usize> = const { Cell::new(0) };
     }
     extern "C" fn called() { CALLS.set(CALLS.get() + 1); }
+    extern "C" fn heard() { HEARD.set(HEARD.get() + 1); }
     extern "C" fn ignored() {}
-    extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) { called(); }
+    extern "C" fn mouse(kind: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
+        if kind == 6 { ANSWERED.set(ANSWERED.get() + 1); } else { called(); }
+    }
     extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) { called(); }
     extern "C" fn key(_: u32, _: u32, _: u32) { called(); }
     extern "C" fn draw(_: f32, _: f32, scale: f32, _: f64) {
@@ -530,7 +535,7 @@ fn pointer_travel_across_a_hosted_page_only_reports_an_action() {
     }"##);
     PAGES.set((root, child));
     install_hooks(draw, mouse, scroll, key);
-    crate::desktop::idle::loom_input_observe(called);
+    crate::desktop::idle::loom_input_observe(heard);
     let mut cx = capture_context();
     let window: AnyWindowHandle = cx.open_headless_window(size(px(240.), px(120.)), screen).unwrap().into();
     cx.update_window(window, |_, window, cx| {
@@ -538,21 +543,26 @@ fn pointer_travel_across_a_hosted_page_only_reports_an_action() {
         window.draw(cx).clear(cx);
         CALLS.set(0);
         frame_log::system::open(true);
-        for (x, cursor) in [(40., 1), (80., 1), (110., 0), (150., 0), (200., 0)] {
+        for (before, (x, cursor)) in [(40., 1), (80., 1), (110., 0), (150., 0), (200., 0)].into_iter().enumerate() {
             let position = point(px(x), px(50.));
             let event = MouseMoveEvent { position, pressed_button: None, modifiers: Default::default() };
             window.dispatch_event(PlatformInput::MouseMove(event), cx);
+            assert_eq!(HEARD.get(), before + 1);
             if x == 200. {
-                assert_eq!(CALLS.get(), 2);
+                assert_eq!((CALLS.get(), ANSWERED.get()), (1, before));
                 break;
             }
             if NEXT.with_borrow(Option::is_some) {
                 window.draw(cx).clear(cx);
                 assert_eq!(frame_log::system::lines(), ["[C] m=0 a=0 r=0 e=0 p=0 d=0"]);
             }
-            assert_eq!(CALLS.get(), 0, "travel to {x}");
+            assert_eq!((CALLS.get(), ANSWERED.get()), (0, before + 1), "travel to {x}");
             assert_eq!(SHOWN.with_borrow(|s| s.as_ref()?.scene.travel(position)), Some((child, cursor, false)));
         }
+        let told = (CALLS.get(), ANSWERED.get());
+        let held = MouseMoveEvent { position: point(px(110.), px(50.)), pressed_button: Some(gpui::MouseButton::Left), modifiers: Default::default() };
+        window.dispatch_event(PlatformInput::MouseMove(held), cx);
+        assert_eq!((CALLS.get(), ANSWERED.get()), (told.0 + 1, told.1));
     }).unwrap();
     frame_log::system::open(false);
     crate::desktop::idle::loom_input_observe(ignored);
@@ -619,7 +629,7 @@ fn a_page_with_an_empty_slot_keeps_its_child_bindings_through_refills() {
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[derive(Clone, Copy, PartialEq)]
-enum RowBinding { Plain, Reserved, Photo, Resized, Hosted, Icon }
+enum RowBinding { Plain, Reserved, Photo, Resized, Hosted, Icon, Vector, Button, Ring }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[test]
@@ -630,6 +640,18 @@ fn a_page_with_repeated_media_places_rows_without_requesting_the_image_again() {
         assert_eq!(actual.len(), 5);
         assert!(expected == actual);
         assert!(actual.iter().all(|shot| shot.chunks_exact(4).any(|p| p == [10, 20, 30, 255] || p == [30, 20, 10, 255])));
+    }
+}
+
+#[cfg(all(test, feature = "capture", feature = "desktop"))]
+#[test]
+fn vectors_buttons_and_progress_rings_enter_a_child_list_in_the_refill() {
+    for binding in [RowBinding::Vector, RowBinding::Button, RowBinding::Ring] {
+        let expected = scroll_rows(Source::Drag, false, false, true, false, binding);
+        let actual = scroll_rows(Source::Drag, false, false, false, false, binding);
+        assert_eq!(actual.len(), 5);
+        assert!(expected == actual);
+        assert!(actual.iter().any(|shot| shot.chunks_exact(4).any(|p| p == [7, 109, 66, 255] || p == [66, 109, 7, 255])));
     }
 }
 
@@ -687,7 +709,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
     extern "C" fn ignored() {}
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) { called(); }
     extern "C" fn key(_: u32, _: u32, _: u32) { called(); }
-    fn packet(dy: f32, width: f64, height: f64) -> Vec<u8> {
+    fn packet(dy: f32, width: f64, height: f64, measure_buttons: bool) -> Vec<u8> {
         let list = |items: Vec<Vec<u8>>| [vec![6], (items.len() as u32).to_le_bytes().to_vec(), items.concat()].concat();
         let number = |value: f64| [vec![4], value.to_le_bytes().to_vec()].concat();
         let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
@@ -698,14 +720,18 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
             }).flatten().unwrap();
             vec![list(vec![int(scroll as i64), number(-f64::from(dy))])]
         };
-        let sizes = if BADGE.get() != 0 && dy == 0. {
+        let sizes = if measure_buttons {
+            (1..=200).flat_map(|row| [16., 0.].map(|width| {
+                list(vec![int(0), int(6 * row + 1), b"\x05\x02\0\0\0Go".to_vec(), int(1), number(width), number(width), number(16.), vec![2]])
+            })).collect()
+        } else if BADGE.get() != 0 && dy == 0. {
             vec![list(vec![int(1), b"\x05\x08\0\0\0reaction".to_vec(), number(24.), number(24.)])]
         } else { Vec::new() };
         [b"LPI1".to_vec(), list(vec![settings, list(sizes), list(vec![]), list(moves)])].concat()
     }
     extern "C" fn wheel(_: f32, _: f32, _: f32, dy: f32, _: bool) {
         called();
-        let change = packet(dy, 360., 800.);
+        let change = packet(dy, 360., 800., false);
         let answer = loom_bridge::loom_page_advance(PAGE.get(), change.as_ptr(), change.len());
         if answer.state == 0 {
             WHEELS.set(WHEELS.get() + 1);
@@ -759,12 +785,21 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
         let width = if binding == RowBinding::Resized { "(i < 24 ? 24 : 20)" } else { "24" };
         let kind = if binding == RowBinding::Icon { "Image" } else { "Media" };
         source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40"##, &format!(r#"{kind}("reaction").frame(width: {width}"#))
+    } else if binding == RowBinding::Vector {
+        source_text.replace(r##"Rect().fill("#0000ff")"##,
+            r##"Svg("""<svg width="40" height="24"><path d="M0 0 H20 V24 H0Z" fill="#076d42"/></svg>""")"##)
+    } else if binding == RowBinding::Button {
+        source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##,
+            r##"Button("Go").frame(width: 40, height: 24).background("#076d42")"##)
+    } else if binding == RowBinding::Ring {
+        source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##,
+            r##"if i == 22 { InfiniteProgress(nil, lineWidth: 4).color("#076d42").frame(width: 24, height: 24) }"##)
     } else if binding == RowBinding::Hosted {
         source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##, r#"if i == 22 { Media("card").frame(width: 24, height: 24) }"#)
     } else { source_text.to_owned() };
     let doc = loom_compiler::compile(&source_text, &options).unwrap().document.encoded().unwrap();
     TEST_TIME.set(Some(1.));
-    let config = packet(0., 360., 800.);
+    let config = packet(0., 360., 800., binding == RowBinding::Button);
     let page = loom_bridge::loom_page_open(doc.as_ptr(), doc.len(), 2, config.as_ptr(), config.len());
     assert_eq!(page.state, 0);
     assert_eq!(loom_bridge::loom_page_advance(page.id, config.as_ptr(), config.len()).state, 0);
@@ -774,7 +809,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
     assert_eq!(loom_bridge::loom_page_advance(root.id, config.as_ptr(), config.len()).state, 0);
     if binding == RowBinding::Hosted {
         let doc = loom_compiler::compile(r##"Rect().fill("#1a2b3c").frame(width: 24, height: 24)"##, &options).unwrap().document.encoded().unwrap();
-        let config = packet(0., 24., 24.);
+        let config = packet(0., 24., 24., false);
         let child = loom_bridge::loom_page_open(doc.as_ptr(), doc.len(), 2, config.as_ptr(), config.len());
         assert_eq!(child.state, 0);
         assert_eq!(loom_bridge::loom_page_advance(child.id, config.as_ptr(), config.len()).state, 0);
@@ -939,7 +974,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
                 }
                 assert_eq!(total(Work::Staged), total(Work::Refill));
                 assert_eq!(total(Work::Placed), total(Work::Refill));
-                assert_eq!(total(Work::Scene), 14);
+                assert_eq!(total(Work::Scene), if binding == RowBinding::Ring { 26 } else { 14 });
                 assert_eq!(total(Work::Redraw), if echo { 7 } else { 0 });
                 assert_eq!(total(Work::Window), if echo { 7 } else { 0 });
                 assert_eq!(total(Work::Replaced), if echo && picture { 100 } else { 0 });

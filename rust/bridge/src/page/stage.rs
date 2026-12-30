@@ -105,6 +105,37 @@ pub(super) struct Stage {
     scrolls: Vec<(String, f64)>,
 }
 
+#[test]
+fn shader_fill_unresolved_does_not_wake() {
+    let mut stage = Stage::open(r#"MetalView("packaged", animated: true).frame(width: 60, height: 60)"#);
+    stage.draw(0., &[]);
+    assert_eq!(query(stage.id, &[Input::Text("nextWake")]).unwrap(), Vec::<u8>::new());
+}
+
+#[test]
+fn an_unresolved_fill_does_not_schedule_its_clock_start() {
+    let mut stage = Stage::open(r#"MetalView("packaged", animated: true, clock: ["since": 10]).frame(width: 60, height: 60)"#);
+    for now in [0., 10., 11.] {
+        stage.draw(now, &[]);
+        assert!(query(stage.id, &[Input::Text("nextWake")]).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn shader_fill_declared_and_builtin_wake() {
+    for name in ["ink", "blob", "packaged"] {
+        let mut stage = Stage::open(&format!(r#"
+            shader ink """
+            LOOM_FILL(ink) {{ return half4(half(fract(u.time)), 0.0h, 0.0h, 1.0h); }}
+            """
+            MetalView("{name}", animated: true).frame(width: 60, height: 60)
+        "#));
+        stage.draw(0., &[]);
+        let wake = query(stage.id, &[Input::Text("nextWake")]).unwrap();
+        assert_eq!(!wake.is_empty(), name != "packaged", "{name}");
+    }
+}
+
 impl Drop for Stage {
     fn drop(&mut self) {
         crate::free(self.id);
@@ -310,4 +341,23 @@ fn an_update_without_a_curve_eases_out() {
     for (progress, value) in [(0.1, 0.16057215423753346), (0.25, 0.37813813082510966), (0.5, 0.6846431874274606), (0.75, 0.9065353492811752)] {
         within(eased(progress), value, 1e-12);
     }
+}
+
+fn shader_fill_wakes(modifier: &str) -> bool {
+    let mut stage = Stage::open(&format!(r#"ZStack {{ MetalView("blob", "red", [7], animated: true).frame(width: 60, height: 60){modifier} }}.frame(width: 200, height: 200)"#));
+    stage.draw(0., &[]);
+    !query(stage.id, &[Input::Text("nextWake")]).unwrap().is_empty()
+}
+
+#[test]
+fn shader_fill_outside_the_window_is_idle() {
+    assert!(shader_fill_wakes(""));
+    assert!(shader_fill_wakes(".offset(x: 120)"));
+    assert!(shader_fill_wakes(".offset(x: 135).blur(8)"));
+    assert!(!shader_fill_wakes(".offset(x: 135)"));
+}
+
+#[test]
+fn shader_fill_scaled_to_zero_is_idle() {
+    assert!(!shader_fill_wakes(".scale(0)"));
 }

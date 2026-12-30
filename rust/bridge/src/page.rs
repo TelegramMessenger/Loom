@@ -78,6 +78,7 @@ struct ScrollAnchor {
 #[derive(Default)]
 struct ScrollPlaces {
     anchors: HashMap<InstanceId, ScrollAnchor>,
+    rows: HashMap<InstanceId, (f64, Vec<f64>)>,
     row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
@@ -269,6 +270,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0, keeps_size: flags & 2097152 != 0 },
         inactive: flags & 64 != 0,
         app_active: flags & 512 != 0,
+        app_pointer: flags & 8388608 != 0,
         draws_below: match list(value)?.get(15) {
             None => 0.,
             Some(&height) => number(height)?,

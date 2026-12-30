@@ -62,6 +62,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     }
 
     func testAnInputMethodMovesBetweenFieldsInsideATappableView() throws {
+        typeInSwift()
         let screen = try open("""
         VStack(spacing: 0) {
             Button("Before") { }
@@ -93,19 +94,18 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             ZStack {}.frame(width: 80, height: 40).glass(radius: 20, interactive: true).onTap { emit("glass") }.id("glass")
         }.frame(width: 400, height: 300)
         """, size: size)
-        var sent = 0
-        screen.painter.glass.send = { _ in sent += 1; return true }
-        screen.painter.glassLabels.rasterize = { text, _, _, _ in GlassLabel(advance: Double(text.count) * 7) }
+        screen.painter.glass.send = { _ in true }
         screen.frame(size, scale: 1, time: 0)
         func lenses() -> LoomRustReader? { screen.hostedPage?.observe([.string("glassSegments"), .string("tabs")]) }
         var rendered = lenses()
-        XCTAssertGreaterThan(screen.drawsRustPage ? try XCTUnwrap(rendered?.count()) : sent, 0)
+        XCTAssertTrue(screen.drawsRustPage)
+        XCTAssertGreaterThan(try XCTUnwrap(rendered?.count()), 0)
         XCTAssertEqual(press(screen, "tab", "space", "enter", step: 1), ["switch true", "switch false"])
         XCTAssertEqual(press(screen, "tab", "right", "right", "left", step: 1), ["step 1", "step 2", "step 1"])
         XCTAssertEqual(press(screen, "tab", "space", "right", step: 1), ["tab 2"])
         let tabs = try XCTUnwrap(screen.focused)
         rendered = lenses()
-        XCTAssertTrue(screen.drawsRustPage ? rendered?.count() != nil && rendered?.byte() == 1 : screen.painter.glassControl(tabs) != nil)
+        XCTAssertTrue(rendered?.count() != nil && rendered?.byte() == 1)
         XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Three"])
         let ring = try XCTUnwrap(screen.focusRing).frame, control = screen.window(tabs).bounds(CGRect(origin: .zero, size: tabs.frame.size))
         XCTAssertEqual(ring, control.insetBy(dx: -3, dy: -3))
@@ -114,7 +114,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         XCTAssertTrue(screen.painter.swells.isEmpty)
         let segment = CGPoint(x: control.midX, y: control.midY)
         screen.down(segment, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertTrue(screen.drawsRustPage ? screen.hostedPage?.observe([.string("segmentInteraction"), .string("tabs")])?.firstFlag == true : screen.segmenting != nil)
+        XCTAssertEqual(screen.hostedPage?.observe([.string("segmentInteraction"), .string("tabs")])?.firstFlag, true)
         XCTAssertNil(screen.focused)
         screen.up(segment, button: 0, clicks: 1, modifiers: 0)
     }
@@ -144,21 +144,21 @@ final class KeyboardFocusTests: DesktopTextTestCase {
 
     func testTheMenuKeyAndARightClickOpenTheEditMenuAndKeepTheSelection() throws {
         let screen = try run(nameField, "tab", "home", "shift+right", "shift+right", "menu")
-        XCTAssertEqual(screen.painter.field?.edit.selected, "on")
+        XCTAssertEqual(screen.typing?.edit.selected, "on")
         XCTAssertEqual(screen.openMenu?.enabled, [.cut, .copy, .paste, .delete, .selectAll])
         let clicked = try run(nameField, "tab", "home", "right", "right", "shift+left", "shift+left")
         clicked.click(CGPoint(x: 16, y: 50), button: 1)
         XCTAssertEqual(clicked.openMenu?.enabled, screen.openMenu?.enabled)
-        XCTAssertEqual(clicked.painter.field?.edit.caret, 0)
+        XCTAssertEqual(clicked.typing?.edit.caret, 0)
     }
 
     func testAnInputMethodThatMarksAWordAgainLeavesTheEditMenuOpen() throws {
-        let screen = try run(nameField, "tab", "home", "menu"), session = try XCTUnwrap(screen.painter.field?.session)
+        let screen = try run(nameField, "tab", "home", "menu"), session = try XCTUnwrap(screen.typing?.session)
         for (kind, range, text, isOpen) in [(2, nil, "", true), (1, 0..<3, "one", true), (1, 0..<3, "ones", false)] as [(UInt32, Range<Int>?, String, Bool)] {
             screen.edit(kind, session: session, range: range, text: text, selected: nil)
             XCTAssertEqual(screen.openMenu != nil, isOpen, text)
         }
-        XCTAssertEqual(screen.painter.field?.edit.text, "ones two")
+        XCTAssertEqual(screen.typing?.edit.text, "ones two")
     }
 
     private var copies: [String] = []
@@ -170,13 +170,13 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     func testCopyFromTheEditMenuTakesTheSelectedWordThatAnInputMethodMarksMeanwhile() throws {
         hold(Screen.copy, recordCopy) { Screen.copy = $0 }
         for selected in [nil, 0..<3] as [Range<Int>?] {
-            let screen = try run(nameField, "tab", "home", "shift+right", "shift+right", "shift+right", "menu"), session = try XCTUnwrap(screen.painter.field?.session)
+            let screen = try run(nameField, "tab", "home", "shift+right", "shift+right", "shift+right", "menu"), session = try XCTUnwrap(screen.typing?.session)
             screen.edit(1, session: session, range: 0..<3, text: "one", selected: selected)
-            XCTAssertEqual(screen.painter.field?.edit.marked, 0..<3)
+            XCTAssertEqual(screen.typing?.edit.marked, 0..<3)
             screen.choose(.copy)
             XCTAssertEqual(copies.popLast(), "one")
             XCTAssertNil(screen.openMenu)
-            XCTAssertEqual(screen.painter.field?.edit.text, "one two")
+            XCTAssertEqual(screen.typing?.edit.text, "one two")
         }
     }
 
@@ -236,7 +236,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         for _ in 0..<3 { child.key("right", modifiers: 0) }
         try menuKey(window)
         XCTAssertNil(window.openMenu)
-        let menu = try XCTUnwrap(child.openMenu), session = try XCTUnwrap(child.painter.field?.session)
+        let menu = try XCTUnwrap(child.openMenu), session = try XCTUnwrap(child.typing?.session)
         let caret = try XCTUnwrap(child.caret(session, 3..<3))
         XCTAssertGreaterThan(caret.minX, 130)
         XCTAssertEqual(menu.frame.minX, caret.minX, accuracy: 0.01)

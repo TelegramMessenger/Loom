@@ -1650,3 +1650,382 @@ fn uppercase_module_alias_record_field_hover_beats_stdlib_and_modifiers() {
         "padding: int *field · Record Field*"
     );
 }
+
+#[test]
+fn loop_on_change_and_event_parameters_complete_and_hover() {
+    let models = concat!(
+        "enum Mode { idle, active }\n",
+        "type Item { mode: Mode, title: string }\n",
+        "let items: [Item] = [[\"mode\": .idle, \"title\": \"One\"]]\n",
+        "let current: Item = [\"mode\": .active, \"title\": \"Two\"]\n",
+        "let mode: Mode = .active\n",
+    );
+    let environment = Environment {
+        modules: [("app:models".to_owned(), models.to_owned())].into(),
+        ..Environment::default()
+    };
+    let mut client = Client(Server::new(environment, Host::default()));
+    client.ask("initialize", "{}");
+
+    let header = concat!(
+        "enum Mode { idle, active }\n",
+        "type Item { mode: Mode, title: string }\n",
+        "state items: [Item] = []\n",
+        "state maybeItems: [Item]? = nil\n",
+        "state picked: Item = [\"mode\": .idle, \"title\": \"Hi\"]\n",
+        "state tab: Mode = .idle\n",
+        "state query: string = \"\"\n",
+        "state flag: bool = false\n",
+        "func load() -> [Item] = items\n",
+        "async func fetch() -> [Item] { return items }\n",
+    );
+
+    let field_pairs = |client: &mut Client, source: &str| -> Vec<(String, String)> {
+        let list = client.at_mark("completion", source);
+        let mut pairs: Vec<_> = list
+            .field("items")
+            .as_list()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                (
+                    item.string("label").unwrap().to_owned(),
+                    item.string("detail").unwrap().to_owned(),
+                )
+            })
+            .collect();
+        pairs.sort();
+        pairs
+    };
+    let expected_fields = vec![
+        ("mode".to_owned(), "Mode".to_owned()),
+        ("title".to_owned(), "string".to_owned()),
+    ];
+    let expected_modes = vec![
+        ("active".to_owned(), "Mode".to_owned()),
+        ("idle".to_owned(), "Mode".to_owned()),
+    ];
+
+    for source in [
+        format!("{header}VStack {{ for item, idx in maybeItems {{ Text(item.‸) }} }}"),
+        format!("{header}VStack {{ for item, idx in load() {{ Text(item.‸) }} }}"),
+        format!("{header}Button(\"Go\") {{ for item, idx in items {{ let t = item.‸ }} }}"),
+        format!("{header}Button(\"Go\") {{ for item in load() {{ let t = item.‸ }} }}"),
+        format!("{header}Button(\"Go\") {{ for item in filter(items, x => true) {{ let t = item.‸ }} }}"),
+        format!("{header}Button(\"Go\") {{ for item in await fetch() {{ let t = item.‸ }} }}"),
+        "import M from \"app:models\"\nButton(\"Go\") { for item in M.items { let t = item.‸ } }".to_owned(),
+        format!("{header}Text(\"x\").onChange(of: picked) {{ let t = newValue.‸ }}"),
+        format!("{header}Text(\"x\").onChange(of: picked) {{ let t = oldValue.‸ }}"),
+        "import M from \"app:models\"\nText(\"x\").onChange(of: M.current) { let t = newValue.‸ }".to_owned(),
+        "import M from \"app:models\"\nText(\"x\").onChange(of: M.current) { let t = oldValue.‸ }".to_owned(),
+    ] {
+        assert_eq!(field_pairs(&mut client, &source), expected_fields, "{source}");
+    }
+
+    for source in [
+        format!("{header}Button(\"Go\") {{ for item in load() {{ if item.mode == .‸ {{ emit(\"ok\") }} }} }}"),
+        format!("{header}Button(\"Go\") {{ for item in filter(items, x => true) {{ if item.mode == .‸ {{ emit(\"ok\") }} }} }}"),
+        format!("{header}Text(\"x\").onChange(of: tab) {{ if newValue == .‸ {{ emit(\"ok\") }} }}"),
+        format!("{header}Text(\"x\").onChange(of: tab) {{ if oldValue == .‸ {{ emit(\"ok\") }} }}"),
+        "import M from \"app:models\"\nText(\"x\").onChange(of: M.mode) { if newValue == .‸ { emit(\"ok\") } }".to_owned(),
+        format!("{header}Pager(selection: $tab) {{ Text(\"a\") }}.onChange {{ if newValue == .‸ {{ emit(\"ok\") }} }}"),
+    ] {
+        assert_eq!(field_pairs(&mut client, &source), expected_modes, "{source}");
+    }
+
+    for (source, expected) in [
+        (
+            format!("{header}VStack {{ for item, idx in maybeItems {{ Text(str(id‸x)) }} }}"),
+            "let idx: int *state · This Document*",
+        ),
+        (
+            format!("{header}VStack {{ for item, idx in load() {{ Text(it‸em.title) }} }}"),
+            "let item: Item *state · This Document*",
+        ),
+        (
+            format!("{header}Button(\"Go\") {{ for item, idx in items {{ emit(\"r\", it‸em, idx) }} }}"),
+            "let item: Item *state · This Document*",
+        ),
+        (
+            format!("{header}Button(\"Go\") {{ for item, idx in items {{ emit(\"r\", item, id‸x) }} }}"),
+            "let idx: int *state · This Document*",
+        ),
+        (
+            format!("{header}Button(\"Go\") {{ for item in filter(items, x => true) {{ let t = item.ti‸tle }} }}"),
+            "title: string *field · Record Field*",
+        ),
+        (
+            "import M from \"app:models\"\nButton(\"Go\") { for item in M.items { let t = item.ti‸tle } }".to_owned(),
+            "title: string *field · Record Field*",
+        ),
+        (
+            format!("{header}Text(\"x\").onChange(of: picked) {{ emit(\"c\", new‸Value, oldValue) }}"),
+            "let newValue: Item *state · This Document*",
+        ),
+        (
+            format!("{header}Text(\"x\").onChange(of: picked) {{ emit(\"c\", newValue, old‸Value) }}"),
+            "let oldValue: Item *state · This Document*",
+        ),
+        (
+            "import M from \"app:models\"\nText(\"x\").onChange(of: M.current) { let t = newValue.ti‸tle }".to_owned(),
+            "title: string *field · Record Field*",
+        ),
+        (
+            format!("{header}TextField(\"q\", text: $query).onChange {{ emit(\"q\", new‸Value) }}"),
+            "let newValue: string *state · This Document*",
+        ),
+        (
+            format!("{header}Toggle(value: $flag, onChange: {{ emit(\"t\", new‸Value) }})"),
+            "let newValue: bool *state · This Document*",
+        ),
+        (
+            "Rect().onDrag { emit(\"d\", d‸x, dy, vx, vy, began, ended, modifiers) }".to_owned(),
+            "let dx: double *state · This Document*",
+        ),
+        (
+            "Rect().onDrag { emit(\"d\", dx, dy, v‸x, vy, began, ended, modifiers) }".to_owned(),
+            "let vx: double *state · This Document*",
+        ),
+        (
+            "Rect().onDrag { emit(\"d\", dx, dy, vx, vy, beg‸an, ended, modifiers) }".to_owned(),
+            "let began: bool *state · This Document*",
+        ),
+        (
+            "Rect().onDrag { emit(\"d\", dx, dy, vx, vy, began, ended, modi‸fiers) }".to_owned(),
+            "let modifiers: [string] *state · This Document*",
+        ),
+        (
+            "Rect().onScroll { emit(\"s\", inve‸rted, momentumPhase) }".to_owned(),
+            "let inverted: bool *state · This Document*",
+        ),
+        (
+            "Rect().onScroll { emit(\"s\", inverted, momentum‸Phase) }".to_owned(),
+            "let momentumPhase: string *state · This Document*",
+        ),
+        (
+            "Rect().onHover { emit(\"h\", hover‸ing, x, y) }".to_owned(),
+            "let hovering: bool *state · This Document*",
+        ),
+        (
+            "Rect().onHover { emit(\"h\", hovering, ‸x, y) }".to_owned(),
+            "let x: double *state · This Document*",
+        ),
+        (
+            "state x: int = 1\nRect().onHover { emit(\"h\", hovering, ‸x) }".to_owned(),
+            "state x: int *state · This Document*",
+        ),
+        (
+            "Rect().onTap { emit(\"t\", ‸x, modifiers) }".to_owned(),
+            "let x: double *state · This Document*",
+        ),
+        (
+            "Rect().onTap { emit(\"t\", x, modi‸fiers) }".to_owned(),
+            "let modifiers: [string] *state · This Document*",
+        ),
+        (
+            "state x: int = 1\nRect().onTap { emit(\"t\", ‸x) }".to_owned(),
+            "state x: int *state · This Document*",
+        ),
+        (
+            "Rect().onMenu { emit(\"m\", seg‸ment) }".to_owned(),
+            "let segment: int *state · This Document*",
+        ),
+        (
+            "TextField(\"q\", text: $query).onFocus { emit(\"f\", focu‸sed, responder, animated) }".to_owned(),
+            "let focused: bool *state · This Document*",
+        ),
+        (
+            "TextField(\"q\", text: $query).onFocus { emit(\"f\", focused, resp‸onder, animated) }".to_owned(),
+            "let responder: bool *state · This Document*",
+        ),
+        (
+            "Rect().onPress { emit(\"p\", pres‸sed, x, y) }".to_owned(),
+            "let pressed: bool *state · This Document*",
+        ),
+        (
+            "Rect().onMagnify { emit(\"m\", magnifi‸cation, ended, cancelled) }".to_owned(),
+            "let magnification: double *state · This Document*",
+        ),
+        (
+            "Rect().onRotate { emit(\"r\", degr‸ees, ended, cancelled) }".to_owned(),
+            "let degrees: double *state · This Document*",
+        ),
+        (
+            "List { for r in [1] { Text(str(r)) }.onMove { emit(\"m\", fr‸om, to) } }".to_owned(),
+            "let from: int *state · This Document*",
+        ),
+        (
+            "Rect().onScrub { emit(\"s\", phase, val‸ue) }".to_owned(),
+            "let value: double *state · This Document*",
+        ),
+        (
+            "Rect().onPage { emit(\"p\", posi‸tion, animated) }".to_owned(),
+            "let position: double *state · This Document*",
+        ),
+        (
+            "Rect().onZoom { emit(\"z\", x, ind‸ex) }".to_owned(),
+            "let index: int *state · This Document*",
+        ),
+        (
+            "Rect().reveal(trailing: [[\"id\": \"a\"]]) { emit(\"r\", act‸ion) }".to_owned(),
+            "let action: string *state · This Document*",
+        ),
+        (
+            "Rect().onSwipe { emit(\"s\", dire‸ction) }".to_owned(),
+            "let direction: string *state · This Document*",
+        ),
+        (
+            "Rect().onLink { emit(\"l\", u‸rl) }".to_owned(),
+            "let url: string *state · This Document*",
+        ),
+        (
+            "Rect().onDrop { emit(\"d\", kinds, fi‸les, text, pasteboard) }".to_owned(),
+            "let files: [string] *state · This Document*",
+        ),
+        (
+            "Rect().onDrop { emit(\"d\", kinds, files, text, paste‸board) }".to_owned(),
+            "let pasteboard: string *state · This Document*",
+        ),
+        (
+            "Rect().onDropHover { emit(\"h\", hover‸ing, kinds, files, text) }".to_owned(),
+            "let hovering: bool *state · This Document*",
+        ),
+    ] {
+        assert_eq!(client.hover(&source), expected, "{source}");
+    }
+
+    assert!(client.inserted(&format!("{header}Text(\"x\").onChange(of: picked) {{ newV‸ }}")).contains("newValue"));
+    assert!(client.inserted(&format!("{header}Text(\"x\").onChange(of: picked) {{ oldV‸ }}")).contains("oldValue"));
+    assert!(client.inserted("Rect().onDrag { beg‸ }").contains("began"));
+    assert!(client.inserted("Rect().onDrop { paste‸ }").contains("pasteboard"));
+}
+
+#[test]
+fn hover_resolves_theme_color_and_font_tokens_without_hijacking_modifiers() {
+    let mut host = Host::default();
+    host.hints.colors = ["accent", "background", "border", "cancel"]
+        .map(String::from)
+        .to_vec();
+    host.hints.fonts = ["headline", "body", "caption"]
+        .map(String::from)
+        .to_vec();
+    let mut client = Client::new(host);
+
+    for (source, expected) in [
+        (
+            "Text(\"a\").color(.ac‸cent)",
+            ".accent *token · Theme Colours*",
+        ),
+        (
+            "Rect().fill(.backg‸round)",
+            ".background *token · Theme Colours*",
+        ),
+        (
+            "Rect().border(.bor‸der)",
+            ".border *token · Theme Colours*",
+        ),
+        (
+            "Rect().background(.backg‸round)",
+            ".background *token · Theme Colours*",
+        ),
+        (
+            "Text(\"a\").color(.can‸cel)",
+            ".cancel *token · Theme Colours*",
+        ),
+        (
+            "Text(\"a\").color(true ? .ac‸cent : .background)",
+            ".accent *token · Theme Colours*",
+        ),
+        (
+            "Text(\"a\").color(true ? .accent : .backg‸round)",
+            ".background *token · Theme Colours*",
+        ),
+        (
+            "Text(\"a\").color(light: .ac‸cent, dark: .background)",
+            ".accent *token · Theme Colours*",
+        ),
+        (
+            "Text(\"a\").color(light: .accent, dark: .backg‸round)",
+            ".background *token · Theme Colours*",
+        ),
+        (
+            "let tint = color(.ac‸cent, opacity: 0.5)\nText(\"a\")",
+            ".accent *token · Theme Colours*",
+        ),
+        (
+            "Physics { Rect().joint(color: .ac‸cent) }",
+            ".accent *token · Theme Colours*",
+        ),
+        (
+            "Text(\"a\").font(.head‸line)",
+            ".headline *token · Font Styles*",
+        ),
+        (
+            "Text(\"a\").font(style: .head‸line)",
+            ".headline *token · Font Styles*",
+        ),
+        (
+            "Text(\"a\").font(.bo‸dy)",
+            ".body *token · Font Styles*",
+        ),
+        ("Text(\"a\").color(.unkn‸own)", ""),
+        ("Text(\"a\").font(.unkn‸own)", ""),
+        ("Text(\"a\").font(size: 14, weight: .head‸line)", ""),
+        (
+            "state row = [\"accent\": \"#fff\"]\nText(\"a\").color(row.ac‸cent)",
+            "",
+        ),
+    ] {
+        assert_eq!(client.hover(source), expected, "{source}");
+    }
+
+    let color_hover = client.at_mark("hover", "Text(\"a\").color(.ac‸cent)");
+    let color_doc = color_hover
+        .field("contents")
+        .string("value")
+        .unwrap_or_default();
+    assert!(color_doc.contains("Theme colour token .accent."));
+    assert!(color_doc.contains(".color(.accent)"));
+
+    let font_hover = client.at_mark("hover", "Text(\"a\").font(.head‸line)");
+    let font_doc = font_hover
+        .field("contents")
+        .string("value")
+        .unwrap_or_default();
+    assert!(font_doc.contains("Theme font style .headline."));
+    assert!(font_doc.contains(".font(.headline)"));
+
+    for (source, prefix) in [
+        ("Rect().backg‸round(.accent)", ".background("),
+        ("Rect().bor‸der(.border)", ".border("),
+        ("Rect().background(Rect().bor‸der(.border))", ".border("),
+        (
+            "Rect().background(VStack { Text(\"a\") }.bor‸der(.border))",
+            ".border(",
+        ),
+        ("Physics { Rect().bo‸dy(.dynamic) }", ".body("),
+    ] {
+        let got = client.hover(source);
+        assert!(
+            got.starts_with(prefix) && got.contains("*modifier ·"),
+            "{source}: got {got:?}"
+        );
+    }
+}
+
+#[test]
+fn hover_resolves_parameter_labels_after_comments_and_interpolations() {
+    let mut client = Client::new(Host::default());
+    for (source, expected) in [
+        (
+            "component Row(title: string, note = \"a\") { Text(title) }\nRow(\"hi \\(str(\"x\"))\", no‸te: \"b\")",
+            "note = \"a\" *field · Row*",
+        ),
+        (
+            "component Row(title: string, note = \"a\") { Text(title) }\nRow(\"hi\" /* ( */, no‸te: \"b\")",
+            "note = \"a\" *field · Row*",
+        ),
+    ] {
+        assert_eq!(client.hover(source), expected, "{source}");
+    }
+}

@@ -1282,8 +1282,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.focusedFieldId, "next")
     }
 
-    private func composingField(_ source: String = "state query = \"\"\non key(name, modifiers, repeated) { emit(\"got\", name, repeated) }\nSearchField(\"Find\", text: $query).id(\"field\").frame(width: 200, height: 40)", keys: [String] = ["down"], onEmit: ((String, [Value]) -> Void)? = nil) throws -> (view: LoomView, screen: Screen, field: Field) {
-        let view = try fieldView(source, keys: keys, onEmit: onEmit), screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.painter.field)
+    private func composingField(_ source: String = "state query = \"\"\non key(name, modifiers, repeated) { emit(\"got\", name, repeated) }\nSearchField(\"Find\", text: $query).id(\"field\").frame(width: 200, height: 40)", keys: [String] = ["down"], onEmit: ((String, [Value]) -> Void)? = nil) throws -> (view: LoomView, screen: Screen, field: TypedField) {
+        let view = try fieldView(source, keys: keys, onEmit: onEmit), screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.typing)
         screen.edit(1, session: field.session, range: nil, text: "に", selected: nil)
         XCTAssertNotNil(field.edit.marked)
         return (view, screen, field)
@@ -1335,7 +1335,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             CodeField(count: 4, code: $code).id("code")
         }
         """) { name, _ in heard.append(name) }
-        let screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.painter.field)
+        let screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.typing)
         for shortcuts in [false, true] {
             view.routesShortcutKeys = shortcuts
             draw()
@@ -3934,7 +3934,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             try press("tab")
             XCTAssertEqual(view.focused?.style.id, control)
             typeText(0, session: 0, text: "n")
-            XCTAssertEqual([view.focusedFieldId, (view.surface as? Screen).flatMap { $0.drawsRustPage ? $0.activeEditor?.text : $0.painter.field?.edit.text }], [field, "n"])
+            XCTAssertEqual([view.focusedFieldId, (view.surface as? Screen).flatMap { $0.drawsRustPage ? $0.activeEditor?.text : $0.typing?.edit.text }], [field, "n"])
         }
     }
 
@@ -5013,19 +5013,17 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(Set(asked), ["label"])
     }
 
-    func testAHostStillChoosesThePointerAfterItsDocumentChanges() throws {
-        var asked: [CGPoint] = []
-        let view = try withNewDocument {
-            $0.setPointerCursor { point in
-                asked.append(point)
-                return "pointingHand"
-            }
-        }.view
+    func testAHostStillHearsAndChoosesThePointerAfterItsDocumentChanges() throws {
+        var asked: [CGFloat] = [], heard: [CGFloat] = []
+        _ = try withNewDocument { $0.setPointerCursor { asked.append($0.x); return "pointingHand" } }
+        let monitor = LoomPortableInput.shared.monitor([.moved]) { heard.append($0.locationInWindow.x); return false }
+        let shown = (Desktop.stage, GlassHost.capturing), places: [CGFloat] = [300, 340, 380, 320]
+        defer { monitor.cancel(); (Desktop.stage, GlassHost.capturing) = shown }
+        Desktop.stage = stage
         asked = []
-        let point = view.convert(CGPoint(x: 300, y: 500), to: nil)
-        mouse(0, Float(point.x), Float(point.y), 0, 1, 0)
-        draw(after: 0.5)
-        XCTAssertEqual(Set(asked.map(\.x)), [300])
+        _ = try pictureData(stage.screen, steps: places.flatMap { [.hover($0, 500), .wait(0.1)] as [Options.Step] })
+        XCTAssertEqual(heard, places)
+        XCTAssertEqual(Set(asked), Set(places))
     }
 
     func testRowsTheHostChangesMoveToTheirPlaces() throws {
@@ -5628,7 +5626,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let view = try shownView(source, CGRect(x: 0, y: 0, width: 200, height: 40), context: LoomUIContext(theme: .light, localize: { $0 }))
         let screen = try XCTUnwrap(view.surface as? Screen)
         func type(_ text: String) -> [Value?] {
-            screen.edit(0, session: screen.painter.field?.session ?? 0, range: nil, text: text, selected: nil)
+            screen.edit(0, session: screen.typing?.session ?? 0, range: nil, text: text, selected: nil)
             return ["code", "number"].map(view.runtime.value)
         }
         XCTAssertTrue(view.focusField(id: "code"))
@@ -6591,9 +6589,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         hold(Screen.isWindowActive, { true }) { Screen.isWindowActive = $0 }
         try openWindow("Pane", in: window)
         stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
-        for x: Float in [100, 20, 30] { mouse(0, x, 30, 0, 0, 0) }
-        XCTAssertEqual(sheet.log, ["mouse 0 10,10", "mouse 0 20,10"])
-        XCTAssertEqual(heard, ["1 100", "1 20", "1 30"])
+        for (kind, x): (UInt32, Float) in [(0, 100), (0, 20), (0, 30), (6, 110)] { mouse(kind, x, 30, 0, 0, 0) }
+        XCTAssertEqual(sheet.log, ["mouse 0 10,10", "mouse 0 20,10", "mouse 3 100,10"])
+        XCTAssertEqual(heard, ["1 100", "1 20", "1 30", "1 110"])
     }
 
     func testAHostGetsThePictureOfAnElementOverTheGroundOfItsView() throws {
@@ -6693,11 +6691,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         let typed = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
         typed.type(" ")
         settle()
-        XCTAssertEqual([field.query, typed.painter.field?.edit.text], ["", ""])
+        XCTAssertEqual([field.query, typed.typing?.edit.text], ["", ""])
         typed.type("a")
         typed.type(" ")
         settle()
-        XCTAssertEqual([field.query, typed.painter.field?.edit.text], ["a", "a "])
+        XCTAssertEqual([field.query, typed.typing?.edit.text], ["a", "a "])
         field.setString("ab")
         settle()
         try pressAndSettle("end")
@@ -6711,7 +6709,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         try pressAndSettle("backspace", 8 | 16)
         XCTAssertEqual(asked, [.deleteBackward, .submit, .cancel, .deleteBackward])
         let editor = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
-        XCTAssertTrue(editor.ime(.setComposingText, text: "ni", cursor: 1, session: try XCTUnwrap(editor.painter.field?.editor.sessionID)))
+        editor.edit(1, session: try XCTUnwrap(editor.typing).session, range: nil, text: "ni", selected: nil)
         settle()
         try pressAndSettle("escape")
         XCTAssertEqual(asked.count, 4)
@@ -6735,13 +6733,13 @@ final class DesktopStageTests: LayerWindowTestCase {
             for (text, startsRight) in [("שלום", true), ("hello", false), ("سلام", true), ("123", false)] {
                 field.setString("")
                 settle()
-                let typed = try XCTUnwrap(editor.painter.field), name = "\(text) \(rightToLeft)"
+                let typed = try XCTUnwrap(editor.typing), name = "\(text) \(rightToLeft)"
                 for letter in text { typeText(0, session: typed.session, text: String(letter)) }
                 settle()
                 XCTAssertEqual(field.query, text, name)
                 let word = try XCTUnwrap(stage.screen.caret(typed.session, 0..<typed.edit.length), name)
                 XCTAssertEqual(startsRight ? word.maxX : word.minX, startsRight ? 195 : 5, accuracy: 2, name)
-                typed.edit.place(0)
+                typed.select(0..<0)
                 for kind: UInt32 in 0...2 { mouse(kind, 100, Float(word.midY), 0, 1, 0) }
                 XCTAssertEqual(typed.edit.caret, typed.edit.length, name)
             }
@@ -7625,7 +7623,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func holder(_ walk: Walk) -> String? {
-        walk.views.lazy.compactMap { $0.value.surface as? Screen }.first { $0.holdsKeyboard }.flatMap { ($0.painter.field?.element ?? $0.focused)?.style.id }
+        walk.views.lazy.compactMap { $0.value.surface as? Screen }.first { $0.holdsKeyboard }.flatMap { ($0.typing?.element ?? $0.focused)?.style.id }
     }
 
     private func begin(_ walk: Walk, at id: String) throws {

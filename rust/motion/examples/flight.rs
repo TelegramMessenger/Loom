@@ -54,15 +54,16 @@ fn compare(d: [f64; 21]) -> Vec<f64> {
             has_control: true,
             shadow_opacity: 0.26,
         };
-        let viewport = live.then_some(Rect::new(d[13], d[14], d[15], d[16]));
+        let landing = live.then(|| Landing::new(a, Rect::new(d[13], d[14], d[15], d[16])));
         let Some(mut player) = ModalMorphPlayer::new(PlayerConfig {
             opening,
             control: a,
             modal: b,
             starting: None,
             size: b.size,
+            anchor: loom_motion::Point { x: 0.5, y: 0.5 },
             style,
-            viewport,
+            landing,
             reduced: i % 9 == 1,
         }) else {
             return vec![];
@@ -160,7 +161,7 @@ fn compare(d: [f64; 21]) -> Vec<f64> {
     }
     if d[0] == 3. {
         use loom_motion::{
-            effects, follow, menu, policy, scale,
+            effects, follow, policy, scale,
             transforms::{Affine, Matrix},
         };
         let a = Rect::new(d[2], d[3], d[4], d[5]);
@@ -183,9 +184,6 @@ fn compare(d: [f64; 21]) -> Vec<f64> {
         result.extend([scale.factor, scale.density(), scale.stroke(d[11]), scale.points(d[12])]);
         let mag = scale::zoomed_origin(Point { x: a.mid_x(), y: a.mid_y() }, a, b.size, other.size, d[12]);
         result.extend([mag.x, mag.y]);
-        let menu = menu::root_frame(p, (i.is_multiple_of(2)).then_some(a), b.size, i % 3 == 1, i % 5 == 2);
-        result.extend(parts(menu));
-        result.extend(parts(menu::adjusted(menu, other, i.is_multiple_of(3), (i % 2 == 1).then_some(a), i % 5 == 2)));
         let blur = effects::blur(b.size, d[11], d[12], i.is_multiple_of(3));
         result.extend(parts(blur.gradient));
         result.extend(parts(blur.solid));

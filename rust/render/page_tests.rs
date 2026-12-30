@@ -3066,6 +3066,41 @@ fn a_hosted_page_does_not_inherit_the_parent_scroll_view() {
 }
 
 #[test]
+fn a_carried_picture_moves_only_the_mask_when_attached_to_the_viewport() {
+    use loom_render::presentation::Motion;
+
+    let _guard = media::tests::exclusive();
+    let pixels: Vec<u8> = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]].iter().flat_map(|band| band.repeat(60 * 20)).collect();
+    let picture = resources::DecodedPicture::rgba(60, 60, &pixels).unwrap();
+    let viewport = rect(0., 0., 60., 60.);
+    let mut capture = Capture::open(60., 60., 1.).unwrap();
+    capture.render(Revision { session: 1, display: 1, resources: 1 }, DisplayList::default()).unwrap();
+    let draw = |offset: f64| {
+        crate::desktop::stage::begin(viewport, 1.);
+        let strip = stage(|s| s.begin_strip(0., 80.)).unwrap();
+        let area = Frame { x: 0., y: 0., width: 60., height: 60. };
+        let pictures = [0., 30.].map(|x| Picture {
+            handle: picture.handle().unwrap(), time: 0., tint: None, opacity: 1., grows: 0.,
+            shape: BoxShape { frame: Frame { x, y: 20. - offset, width: 30., height: 40. }, ..Default::default() },
+            image: Frame { y: if x == 0. { 0. } else { -offset }, ..area },
+        });
+        let list = DisplayList {
+            commands: &[Command::Picture(0), Command::Picture(1)], pictures: &pictures,
+            attached: &[(0, area)], ..Default::default()
+        };
+        Batch::new(list, true).draw(list.commands, 1.).unwrap();
+        stage(|s| s.end_strip(strip));
+        crate::desktop::stage::end()
+    };
+    let mut scene = draw(0.);
+    let motion = Motion::to(1., 0., 0., 20., 0.25).unwrap();
+    scene.carry(ScrollBand { generation: 3, items: 0..2, viewport, prepared: 0. ..=20., origin: 0., motion }, 1.).unwrap();
+    let shown = capture.present(scene.step(1.25).unwrap()).unwrap();
+    assert_ne!(shown.get_pixel(10, 10), shown.get_pixel(40, 10));
+    assert!(shown == capture.present(draw(20.)).unwrap());
+}
+
+#[test]
 fn a_picture_attached_to_its_scroll_view_stays_in_place_while_its_row_moves() {
     use loom_render::{
         geometry::Affine,
@@ -3894,6 +3929,31 @@ const CHANGING_NOTE: &str = concat!(
 fn changing_note() -> Vec<u8> {
     let hex = CHANGING_NOTE;
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+#[test]
+fn registering_text_waits_for_a_layout_before_remeasuring_a_row() {
+    use loom_render::page_text::host_text::{HostTextEntry, HostTextLayout};
+
+    let _guard = media::tests::exclusive();
+    let surface = PageSurface { viewport: Size { width: 140., height: 44. }, now: 1., ..Default::default() };
+    let mut measure = DesktopMeasurer::new(1.);
+    let bytes = changing_note();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let layout = || HostTextEntry::Ready(HostTextLayout {
+        size: Size { width: 130., height: 40. }, baseline: None, lines: 1, steps: Vec::new(),
+    });
+
+    assert!(page.set_host_texts(&["note"]).is_empty());
+    page.step(&[], &[], surface, &mut measure).unwrap();
+    assert_eq!(page.needed_host_texts(), &[("note".to_owned(), 0)]);
+    assert_eq!(page.put_host_text_layouts(vec![("note".into(), 0, layout())]).len(), 1);
+    page.step(&[], &[], surface, &mut measure).unwrap();
+    assert!(page.needed_host_texts().is_empty());
+    assert!(page.set_host_texts(&["note", "next"]).is_empty());
+    assert_eq!(page.set_host_texts(&["next"]).len(), 1);
+    page.put_host_text_layouts(vec![("note".into(), 0, layout())]);
+    assert_eq!(page.set_host_texts(&["note", "next"]).len(), 1);
 }
 
 #[test]
@@ -6731,7 +6791,7 @@ fn taken_ask() -> (u32, u64, Vec<u8>) {
 
 fn shown_frames(players: &mut resources::MediaPlayers, is_shown: bool) -> u32 {
     players.begin(0., true, [7].into_iter());
-    let image = is_shown.then(|| players.frame_picture(7, 0, "frames:k:loop", [2, 2], false));
+    let image = is_shown.then(|| players.frame_picture(7, 0, "frames:k:loop", [2, 2], false, true));
     players.finish_frames();
     image.map_or(0, |image| image.id)
 }
@@ -6764,7 +6824,7 @@ fn identical_loop_frames_only_keep_pace_when_the_player_emits_events() {
     let mut players = resources::MediaPlayers::default();
     let mut show = |name, emits| {
         players.begin(0., true, [7].into_iter());
-        let id = players.frame_picture(7, 0, name, [2, 2], emits).id;
+        let id = players.frame_picture(7, 0, name, [2, 2], emits, true).id;
         players.finish_frames();
         (id, players.moves(), players.waits(true))
     };
@@ -6844,7 +6904,7 @@ fn a_frames_picture_takes_a_tint_only_when_its_source_says_so() {
         let mut players = resources::MediaPlayers::default();
         let mut show = |players: &mut resources::MediaPlayers| {
             players.begin(0., true, [7].into_iter());
-            let image = players.frame_picture(7, 0, &name, [2, 2], false);
+            let image = players.frame_picture(7, 0, &name, [2, 2], false, true);
             players.finish_frames();
             image
         };

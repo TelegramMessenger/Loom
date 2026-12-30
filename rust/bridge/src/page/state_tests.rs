@@ -1470,13 +1470,25 @@ fn a_pointer_over_selectable_spans_asks_the_host_once_even_if_it_has_no_text_hit
 }
 
 #[test]
-fn only_a_hidden_text_takes_the_pointer_from_the_app() {
+fn a_page_whose_pointer_the_app_chooses_reports_each_move_that_no_child_takes_unless_it_scrolls() {
+    for (flags, scrolls, reports) in [(0, false, false), (1 << 23, false, true), (1 << 23, true, false)] {
+        let page = PointerPage::at_size(r#"HStack(spacing: 0) {
+            Rect().frame(width: 40, height: 40)
+            Media("child").frame(width: 40, height: 40)
+        }"#, 0, [80, 40], 1., flags);
+        let moved = |x| super::window_pointer(page.0, loom_runtime::controls::Point { x, y: 20. }, scrolls, |_| Some((7, 0))).unwrap().1;
+        assert_eq!([moved(20.), moved(60.)], [reports, false]);
+    }
+}
+
+#[test]
+fn a_hidden_text_and_an_action_take_the_pointer_from_the_app() {
     use super::Input::{Bool, Double, Text};
-    for (hit, cursor, hidden) in [(0, "iBeam", false), (1, "pointingHand", false), (2, "pointingHand", true), (3, "crosshair", false)] {
+    for (hit, cursor, decides) in [(0, "iBeam", false), (1, "pointingHand", false), (2, "pointingHand", true), (3, "crosshair", true)] {
         let page = PointerPage::with_text(r#"Text("word").selectable().onTextAction {}.id("target")"#, hit);
         let [x, y] = page.center();
         let look = super::queries::query(page.0, &[Text("pointer"), Double(x), Double(y), Bool(false)]).unwrap();
-        assert_eq!(look[0] & 2 != 0, hidden, "{hit}");
+        assert_eq!(look[0] & 2 != 0, decides, "{hit}");
         let shape = loom_runtime::controls::hover::cursor_kind(cursor);
         assert_eq!(look[1..5], shape.to_le_bytes(), "{hit}");
     }
@@ -4750,6 +4762,47 @@ fn a_placed_anchor_accounts_only_for_changes_the_host_has_seen() {
         assert_eq!(offset(), expected, "{frames:?} by {by}");
         assert!(crate::free(page));
     }
+}
+
+#[test]
+fn host_frames_tell_the_places_of_rows_again_only_after_they_changed() {
+    use super::{Input::Text, queries::query};
+    let page = motion_tests::hosted(motion_tests::test_page(r#"
+        ScrollView { List(spacing: 0) {
+            for i in range(300) key i { Rect().frame(height: 20 + (i * 37 % 11) * 26).fillWidth() }
+        } }.id("list").fillWidth().fillHeight()
+    "#));
+    let scroll = super::scroll_instance(page, Some("list")).unwrap() as usize;
+    let places = || {
+        let frames = query(page, &[Text("hostFrames")]).unwrap();
+        super::with_page_snapshot(page, |s| {
+            let items = s.session.instances();
+            let at = items.iter().position(|item| s.session.lazy_rows(item.identity).is_some()).unwrap();
+            let start = frames.windows(5).position(|b| b[..4] == items[at].node.0.to_le_bytes() && b[4] == items[at].kind).unwrap();
+            if frames[start + 5] & 64 == 0 { return None }
+            assert_eq!(frames[start + 78..start + 82], 300u32.to_le_bytes());
+            let place = |row: u32| f64::from_le_bytes(frames[start + 82 + 8 * row as usize..][..8].try_into().unwrap());
+            let visible = s.layout.row_window(s.layout.element(at).unwrap(), s.viewport).0;
+            let shown = items.iter().enumerate().filter_map(|(at, item)| {
+                let row = items[item.parent? as usize].row_index.filter(|row| visible.contains(row))?;
+                Some((row, s.layout.element(at)?))
+            });
+            let same = shown.map(|(row, e)| s.layout.layout.tree.n(e).frame.y == place(row)).collect::<Vec<_>>();
+            assert!(!same.is_empty() && !same.contains(&false));
+            Some(place(299))
+        }).unwrap()
+    };
+    anchor_render(page, 1, &[]);
+    assert_eq!(places(), None);
+    query(page, &[Text("placedFrames")]).unwrap();
+    assert_eq!(places(), None);
+    anchor_render(page, 2, &[(scroll, 17000., 0.)]);
+    let far = places().unwrap();
+    assert_eq!(places(), None);
+    anchor_render(page, 3, &[(scroll, -1500., 17000.)]);
+    assert_ne!(places().unwrap(), far);
+    assert_eq!(places(), None);
+    assert!(crate::free(page));
 }
 
 #[test]

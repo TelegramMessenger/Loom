@@ -824,7 +824,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         if !rows.isEmpty { _ = observe([.string("dropRows"), .list(rows.map { .int($0) })]) }
     }
 
-    fileprivate func tick() -> Bool {
+    func tick() -> Bool {
         let packet = Array("LPI0".utf8) + (0..<8).map { UInt8(truncatingIfNeeded: now.bitPattern >> (8 * $0)) }
         return page?.use { loom_page_advance($0, packet, packet.count) }.state == LOOM_BRIDGE_DONE && readMotion()
     }
@@ -912,26 +912,6 @@ extension Screen {
         return runtime.adoptFrames(runtime)
     }
 
-    func checkSpelling(_ page: RustHostedPage) {
-        guard Self.speller != nil, let handle = page.handle else { return }
-        let active = painter.field
-        var known: [ObjectIdentifier: [Value]] = [:], changed = false
-        for field in (active.map { [$0] } ?? []) + painter.leftFields {
-            guard let e = field.element, fieldIsVisible(e), Field.checksSpelling(e), active === field || active?.element !== e else { continue }
-            let layout = FieldLayout(e, type, field: field, texts: painter.texts)
-            guard let checked = painter.checkSpelling(active === field ? field : nil, e, layout), checked.spelling.sent != handle, let way = runtime.pagePath(to: e, &known) else { continue }
-            let marks = checked.spelling.marks.map { Value.list([.int($0.lowerBound), .int($0.upperBound)]) }
-            let text = marks.isEmpty ? "" : checked.spelling.text
-            if page.observe([.string("spelling"), .list(way), .string(text), .list(marks)]) != nil {
-                (checked.spelling.sent, changed) = (handle, true)
-            }
-        }
-        if changed { _ = page.tick() }
-        if let active, active.edit.selection.isEmpty, painter.glass.keyWindow(),
-           var reply = page.observe([.string("fieldWake"), .double(active.since)]), let delay = reply.double() { painter.again(delay) }
-        if let wake = painter.wake { RenderWindows.current.wake(after: wake, reason: 106) }
-    }
-
     var rustRowHole: Int? {
         guard rustHoldsRow, var row = hostedPage?.observe([.string("rowHole")]) else { return nil }
         return row.count()
@@ -964,7 +944,7 @@ extension Screen {
         if runtime.hasGeometryBindings, session.awaitsRows { session.buildMoreRows() }
         hostedPage = held
         held.rowRules = .init(fades: session.hostRules.fadesOffscreenMoves, suppressesMotion: session.hostRules.suppressesRowMotion, isRigid: session.hostRules.rigidRows, backdrop: session.hostRules.moveBackdrop)
-        let flags = rustFlags | LoomView.buttonFeedbackFlags | 4096 | (hostingView?.overlayEffects == nil ? 4194304 : 0) | (parent?.painter.isStage == true && hostingView?.masksToBounds == false ? 524288 : 0) | (document.meta["tabGroup"] == nil ? 0 : (painter.glass.enabled && TabGroup.lensEnabled() ? 0 : 2048) | (stillsTabs == reducesMotion ? 0 : 131072)) | 16 | (painter.glass.keyWindow() ? 0 : 64) | (painter.isActive() ? 512 : 0) | (painter.nativeControls.contains(.textField) ? 128 : 0)
+        let flags = rustFlags | LoomView.buttonFeedbackFlags | 4096 | (hostingView?.overlayEffects == nil ? 4194304 : 0) | (pointerCursor == nil ? 0 : 8388608) | (parent?.painter.isStage == true && hostingView?.masksToBounds == false ? 524288 : 0) | (document.meta["tabGroup"] == nil ? 0 : (painter.glass.enabled && TabGroup.lensEnabled() ? 0 : 2048) | (stillsTabs == reducesMotion ? 0 : 131072)) | 16 | (painter.glass.keyWindow() ? 0 : 64) | (painter.isActive() ? 512 : 0) | (painter.nativeControls.contains(.textField) ? 128 : 0)
         let insets = hostingView?.scrollInsets ?? fittedList.map { (top: $0.contentInsetTop, bottom: $0.contentInsetBottom) }
         let step = { held.update(palette: self.theme, theme: self.themeIdentity, type: self.type, names: self.hostingView?.registeredTextNames, hostText: { self.rustHostText($0) }, size: size, scale: scale, time: time, flags: flags, insets: insets, pause: self.hostLoopPause) }
         func failure(_ operation: String) -> String { "prepare surface \(operation) \(runtime.failure as? LoomPageFailure ?? .unavailable)" }

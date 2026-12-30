@@ -23,6 +23,7 @@ fn list(t: LoomType) -> LoomType {
 impl Codegen<'_> {
     pub(super) fn checks_types(&self) -> bool {
         self.notes.is_some()
+            || self.completing
             || (!self.prelude_types_only && !self.file.types.is_empty())
             || !self.file.state_types.is_empty()
             || !self.file.function_types.is_empty()
@@ -31,6 +32,10 @@ impl Codegen<'_> {
 
     pub(super) fn infers_types(&self) -> bool {
         self.pixels || self.notes.is_some()
+    }
+
+    pub(super) fn enriches_locals(&self) -> bool {
+        self.notes.is_some() || self.completing
     }
 
     pub(super) fn note_event(&mut self, name: &str, args: &[Ast], scope: &Scope, loc: Location) {
@@ -159,7 +164,7 @@ impl Codegen<'_> {
                 self.validate_type(ty, Some(*loc), &none)?;
             }
         }
-        let actions = self.file.action_functions.values().map(|f| (&f.name, &f.params, f.loc));
+        let actions = self.file.action_functions.iter().map(|(name, f)| (name, &f.params, f.loc));
         let functions = self.file.functions.iter().map(|f| (&f.name, &f.params, f.loc));
         for (function, parameters, loc) in actions.chain(functions) {
             let Some(types) = self.file.function_types.get(function) else { continue };

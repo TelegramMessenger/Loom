@@ -1,5 +1,25 @@
 # Loom phone lab
 
+## One alternating request (requires pair-v1 on the relay and broker)
+
+From `Devkit/android/lab` with this driver on **both** revisions, first build your baseline. Keep the same settings on both sides.
+
+```sh
+./build.sh && cp "$LANE_DIR/phone-lab/lab.apk" "$LANE_DIR/old.apk"
+```
+
+Make the change. Then run
+
+```sh
+LAB_SLOT=b ./build.sh
+name="$FW_LANE-$(date -u +%H%M%S)-pair"
+bash send-pair.sh "$name" rust "$LANE_DIR/old.apk" "$LANE_DIR/phone-lab/lab.apk" list chat
+```
+
+For the full host use `./build.sh app` for both builds, `app` in place of `rust` and explicit scenes like `app-list`. Use `swift` for two LAB_SWIFT builds. Read the returned file with `python3 -B read.py "$HOME/farm/night/results/$name.json"`. The broker installs each version once and alternates A B A B. Each launch samples once after the scene is ready (200 ms standalone, 220 ms after rows in app). Durations and gesture paths are unchanged.
+
+For a quick decision both pairs must agree on every scene. A gain or loss must reach 8% in main-thread CPU per presentation or presentations/s with neither metric nor missed fraction moving against it by over 3% (3 points for misses). Within 3% on all three is similar. Otherwise a third pair runs, and disagreement stays inconclusive. Idle uses all three pairs. Always check raw trials, heat and clocks before accepting a result. Ordinary send.sh keeps its original warm-up and three repeats.
+
 ## Full TelegramHost on the Studio
 
 Start in a clean Telegram farm slot with Loom on `rust` including the app lab. If the checkout lacks `packages/TelegramHost/Android/lab.py`, load the Telegram bundle once. This leaves the Loom checkout in place.
@@ -17,9 +37,50 @@ python3 -B read.py "$HOME/farm/night/results/$name.json"
 
 Edit in your slot and repeat from the build line. The builder includes uncommitted edits and holds `~/farm/shared/phone-lab/build.lock` until it has copied the signed APK into your lane. Leave this cache in place. A warm Rust edit took 32 s. Swift implementation edits took 107 s in TelegramHelpers and 146 s in ChatListUI. The builder replays SwiftPM's compile and link commands for a single target. A changed module interface, new files or a different source base can require a full build.
 
-The app starts a fresh offline sample with no permissions. Use only the relay. Each scene runs three times. Send `app-rest` (15 s) and `app-list` together. Use a new name for `app-chat`, `app-menu`, `app-modal`, `app-settings` or `app-tabs`. The driver resolves elements and sends touches and Back through the Android host. The three list flings run last so they can leave the top chat offscreen. Compare `initial_rows` and `rows` if there is no scrollbar offset. Check `variant` is `app` and each run has a null `error`.
+The app starts a fresh offline sample with no permissions. Use only the relay. The seven ordinary app scenes run three times each. Send `app-rest` (15 s) and `app-list` together. Use a new name for `app-chat`, `app-menu`, `app-modal`, `app-settings` or `app-tabs`. The driver resolves elements and sends touches and Back through the Android host. The three list flings run last so they can leave the top chat offscreen. Compare `initial_rows` and `rows` if there is no scrollbar offset. Check `variant` is `app` and each run has a null `error`.
 
 Read `fps`, `per_100_frames` or `per_second` at rest. `missed` estimates unfilled refresh slots through the last presentation, limited to frame overruns at rest. `cpu_ms` gives thread time per frame. `cpu_totals_ms` splits the whole run. `waiting` counts CPU during surface acquisition, `submit_work` the rest of submission. `swift_frame` excludes nested stages, `swift_inclusive` includes them and `when_swift_ran` omits frames without a Swift call. `ms` is wall time. `ms.off_cpu` counts time off the processor. Codes 1–9 count presentations, Swift frames, stagings, placements, refills, queued stages, advances, misses and glides. Codes 10–19 match `RWPLTSCIXN` in `reasons` (redraw, wake, pace, link, turn, scroll, cursor, picture, text, window). Higher codes identify request sites.
+
+## Full app flings
+
+Use the Telegram bundle and app build above. Keep at most one request in the queue per lane. Pair-v1 runs one long scene in both slots, once per launch. Choose history-fling or list-fling.
+
+```sh
+name="$FW_LANE-$(date -u +%H%M%S)-fling"
+bash send-pair.sh "$name" app "$LANE_DIR/old.apk" "$LANE_DIR/phone-lab/lab.apk" history-fling
+python3 -B read.py "$HOME/farm/night/results/$name.json"
+```
+
+On the Studio, from the same directory, use a disposable portable TelegramHost in your slot. The first build includes Swift and the four Mac decoder services. It enables OnDeviceSpeech’s existing Loom dependency in the disposable copy. For the next comparison relink the window library at each Loom revision, leaving Telegram unchanged. Use revisions with the same Swift bridge as the build. For a change outside that bridge, `relink COMMIT DELTA_BASE` takes GPUI and media at COMMIT and applies only the Rust diff DELTA_BASE..COMMIT to the original Rust tree. Use the same DELTA_BASE for both runs and record the host revision. A conflicting diff stops the build.
+
+```sh
+bash app-headless.sh build
+bash app-headless.sh relink COMMIT
+time bash app-headless.sh history-fling
+time bash app-headless.sh list-fling
+```
+
+Each command prints a private directory containing trace.log and result.json. Headless uses a 400 × 800 window at 2× and a 90 Hz test clock. Use its counts and causes for diagnosis. Only the Android release run measures phone speed, GPU work and presentation. Headless counts paints.
+
+The stress recipe seeds 1,200 messages per history. The driver resolves a seeded chat row by ID, taps it and waits for visible history. The list sample adds 500 chats. Ten touch flings travel five times toward older rows, then five back, with 975 ms after each release. Check the eleven visible ID sets in `checkpoints`. The m keys are local row numbers allocated by ChatHistoryListBindings, not Telegram message IDs. The reader requires keys beyond the initial 50-row allocation and a return to the opening batch, motion in both directions and a first cause for each Swift call. For direct evidence of the load, run `LAB_TRACE=1 bash app-headless.sh history-fling` and check `core.update` in history.log. Leave tracing off when timing.
+
+Read `ms.main` and `cpu_ms.main` at p50, p90 and p99. Compare `per_100_frames.swift_draws` to the share of draws that entered Swift. `swift_draw_first` counts the first cause once per such draw. `per_100_frames.swift_frames` and `swift_first` include repeated callbacks. The cause is the first pending request site or the first frame reason (0 if unknown). In `gaps` the ten largest presentation intervals include total wall, CPU and off-CPU time, frame stages [wall, CPU], remaining time outside that frame, Swift causes and source counts. `other_work` gives [calls, wall, CPU, longest wall] for loop operations such as input and runnable tasks. These operations may contain a frame. Do not sum them into stage totals.
+
+## Launch of the offline app
+
+Build the full host as above. Send this scene alone. The ordinary relay handles the complete cycle in one request.
+
+```sh
+name="$FW_LANE-$(date -u +%H%M%S)-start"
+bash send.sh "$name" app-start
+python3 -B startup.py --timeline "$HOME/farm/night/results/$name.json"
+```
+
+The initial process seeds the sample account, including a deliberate 1.5 s wait. It is reported separately as `setup`. A non-exported activity in a separate process then starts the app twice with that account (`cold` and a repeat with hot caches, `warm`). Both start new processes. Android's file cache is left alone. The helper waits for Android to report the old process’s exit through a private Binder before starting the next one. It then covers the app until it stops, then closes to return to that same process (`resume`). Partial checkpoints have done=false and are excluded. The reader rejects a wrong PID sequence, a missing stop, an empty list or a failed scroll.
+
+Times are milliseconds from Android's process start or the start of Activity.onResume. First means the host submitted a presentation. Rows means a presented layout with three visible chat rows. The driver immediately flings through Android touch input. Smooth is the end of the first four consecutive presentation intervals within 1.25 refresh periods each in the first second of the fling. A dash means no such sequence. These are host times, before the display scans out.
+
+The timeline shows elapsed, thread and process CPU deltas between markers on the same thread. When Android permits it, read_bytes is storage traffic and rchar includes cached reads. GPU and page spans are summed per operation and can overlap. Each frame records presentation time, wall and thread CPU in `startup.frames`. Slow loop operations include nested frames, so never add their totals. RSS and peak RSS are in MiB. Preserve the complete JSON for each run.
 
 ## Standalone lab
 

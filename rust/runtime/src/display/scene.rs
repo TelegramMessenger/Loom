@@ -353,6 +353,7 @@ pub struct Scene {
     pub row_labels: Vec<RowLabel>,
     pub letters: Vec<Arc<str>>,
     pub shaders: Vec<SceneShader>,
+    pub(crate) passive_shader_clock: bool,
     pub listed: usize,
     pub fill_draws: std::sync::atomic::AtomicU64,
     pub(super) turns: Map<InstanceId, Turns>,
@@ -1046,6 +1047,7 @@ impl Scene {
         self.row_labels.clear();
         self.letters.clear();
         self.shaders.clear();
+        self.passive_shader_clock = false;
         self.dashes.clear();
         self.missing.clear();
         self.bent_backdrops.clear();
@@ -1680,7 +1682,7 @@ impl PageLayout {
         if self.game_queries.is_some() && into.simulations.lock().is_ok_and(|mut s| std::mem::take(&mut s.changed)) {
             into.shown = None;
         }
-        if !flights && into.shown == shown && !self.tabs.is_stale() && (now == into.drawn || now < into.due && (now > into.drawn || !into.draws_emitters())) {
+        if !flights && into.shown == shown && !self.tabs.is_stale() && (now == into.drawn || !into.passive_shader_clock && now < into.due && (now > into.drawn || !into.draws_emitters())) {
             let passed = into.drawn - now;
             into.wake = into.wake.map(|wake| wake + passed);
             into.turns_at = into.turns_at.map(|at| at + passed);
@@ -3984,7 +3986,10 @@ impl Traversal<'_> {
                     pen.play(fill, [0.; 2]);
                     pen.put(Step::Fill { shell, color: shown.and_then(|s| s.fill.color).unwrap_or([0.; 4]) });
                 } else if effects.is_some_and(Effects::has_surface) {
+                    let unseen = pen.unseen;
+                    pen.unseen |= (is_flat || outside_ink) && effects.and_then(Effects::shader).is_some_and(|shader| !shader.is_effect());
                     self.surface(kind, &paint, effects, shell, shift, moved.map(|r| r.values[0]), shown.map(|shown| shown.fill.color), shown.map(|shown| shown.edge.color), &mut pen);
+                    pen.unseen = unseen;
                 } else {
                     let color = shown.map(|shown| shown.fill.color).unwrap_or_else(|| self.fill_ink(kind, &paint).1);
                     if let Some(color) = color.filter(|color| color[3] > 0.0) {

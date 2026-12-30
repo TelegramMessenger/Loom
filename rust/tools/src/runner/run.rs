@@ -62,19 +62,67 @@ struct Entry {
     fields: Vec<(&'static str, Value)>,
 }
 
-struct Redactor(Vec<String>);
+#[derive(Default)]
+pub(super) struct Redactor {
+    pub(super) secrets: Vec<String>,
+    pub(super) typed: bool,
+    pub(super) private_edit: bool,
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+
+    #[test]
+    fn redacts_secrets_in_nested_record_keys() {
+        let value = Value::Record(Record::from_pairs([(
+            "items".into(),
+            Value::list(vec![Value::Record(Record::from_pairs([(
+                "token hunter2".into(),
+                Value::string("safe"),
+            )]))]),
+        )]));
+        let result = Redactor {
+            secrets: vec!["hunter2".into()],
+            ..Default::default()
+        }
+        .value(value);
+        assert!(!printed(&result).contains("hunter2"));
+    }
+}
 
 impl Redactor {
-    fn hides(&self, text: &str) -> bool {
+    pub(super) fn from_slots(
+        values: Values<'_>,
+        slots: &[Runtime],
+        hidden: impl Iterator<Item = usize>,
+    ) -> Self {
+        let secrets = hidden
+            .filter_map(|slot| match slots.get(slot)? {
+                Runtime::String(id) => values.string(*id).ok(),
+                _ => None,
+            })
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Self { secrets, ..Default::default() }
+    }
+
+    pub(super) fn hides(&self, text: &str) -> bool {
         !text.is_empty()
-            && self.0.iter().any(|secret| {
+            && self.secrets.iter().any(|secret| {
                 text == secret
                     || (text.contains(secret.as_str())
-                        && loom_strings::characters(secret).nth(2).is_some())
+                        && (self.typed || loom_strings::characters(secret).nth(2).is_some()))
             })
     }
-    fn value(&self, value: Value) -> Value {
-        if self.0.is_empty() {
+    pub(super) fn value(&self, value: Value) -> Value {
+        if self.private_edit
+            && !matches!(value, Value::Null | Value::Int(_) | Value::Double(_) | Value::Bool(_))
+        {
+            return Value::string(HIDDEN);
+        }
+        if self.secrets.is_empty() {
             return value;
         }
         match value {
@@ -82,17 +130,33 @@ impl Redactor {
             Value::List(items) => {
                 Value::list(items.iter().map(|item| self.value(item.clone())).collect())
             }
-            Value::Record(fields) => Value::Record(Record::from_pairs(
-                fields
-                    .iter()
-                    .map(|(name, item)| (name.clone(), self.value(item.clone()))),
-            )),
+            Value::Record(fields) => {
+                let mut next = 0;
+                Value::Record(Record::from_pairs(fields.iter().map(|(name, item)| {
+                    let name = if self.hides(name) {
+                        loop {
+                            next += 1;
+                            let label = if next == 1 {
+                                "<redacted>".to_owned()
+                            } else {
+                                format!("<redacted {next}>")
+                            };
+                            if fields.get(&label).is_none() {
+                                break label.into();
+                            }
+                        }
+                    } else {
+                        name.clone()
+                    };
+                    (name, self.value(item.clone()))
+                })))
+            }
             value => value,
         }
     }
     fn read(&self, values: Values<'_>, value: Runtime) -> Value {
         if let Runtime::Spans(_) = value {
-            if values.text(value).is_ok_and(|text| self.hides(&text)) {
+            if self.private_edit || values.text(value).is_ok_and(|text| self.hides(&text)) {
                 return Value::string(HIDDEN);
             }
             return runs(values, value, export)
@@ -108,6 +172,8 @@ impl Redactor {
 pub(super) struct Log {
     names: RefCell<Vec<String>>,
     hidden: RefCell<BTreeSet<usize>>,
+    private_edit: Cell<bool>,
+    typed: Cell<bool>,
     entries: RefCell<VecDeque<Entry>>,
     discarded: Cell<usize>,
     playing: Cell<bool>,
@@ -129,18 +195,15 @@ impl Log {
         })
     }
     fn redactor(&self, values: Values<'_>, slots: &[Runtime]) -> Redactor {
-        Redactor(
-            self.hidden
-                .borrow()
-                .iter()
-                .filter_map(|&slot| match slots.get(slot)? {
-                    Runtime::String(id) => values.string(*id).ok(),
-                    _ => None,
-                })
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )
+        Redactor {
+            private_edit: self.private_edit.get(),
+            typed: self.typed.get(),
+            ..Redactor::from_slots(values, slots, self.hidden.borrow().iter().copied())
+        }
+    }
+    pub(super) fn editing(&self, active: bool) {
+        self.typed.set(true);
+        self.private_edit.set(active);
     }
     pub(super) fn hide(&self, slots: impl Iterator<Item = usize>) {
         *self.hidden.borrow_mut() = slots.collect()
