@@ -3734,6 +3734,42 @@ fn a_blurred_picture_keeps_its_round_corners_and_the_background_of_its_view() {
 }
 
 #[test]
+fn a_glyph_range_fades_between_only_the_visible_parts() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let _guard = media::tests::exclusive();
+    let bytes = scroll_document(r##"state text = "AAA111"
+        Text(text).font(20).color("#ff0000").glyphRange(0, 3).contentTransition("textMorph")
+            .frame(width: 160, height: 40, alignment: .topLeading)"##);
+    let mut capture = Capture::open(160., 40., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 160., height: 40. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut native = NativePage::default();
+    let mut show = |now, value: &str| {
+        surface.now = now;
+        let change = PageEvent::Set(SlotId(0), StateInput::Text(value));
+        let snapshot = page.step(&[change], &[], surface, &mut measure).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        let fade = snapshot.display.layers.iter().find_map(|layer| scene.frame().resources.text_parts(layer).ok()?.dissolved);
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        (capture.expose().unwrap(), fade)
+    };
+    let before = show(1., "AAA111").0;
+    let start = show(2., "BBB222").0;
+    let (middle, fade) = show(2.06, "BBB222");
+    let after = show(3., "BBB222").0;
+    assert!(start == before);
+    assert!(fade.is_some_and(|p| p > 0. && p < 1.));
+    assert!(middle != before && middle != after && before != after);
+    show(4., "AAA");
+    assert!(show(5., "AAA").0 == before);
+    show(6., "BBB");
+    assert!(show(6.06, "BBB").0 == middle);
+    assert!(show(7., "BBB").0 == after);
+}
+
+#[test]
 fn a_glyph_range_draws_only_its_part_of_the_text() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 
@@ -4117,6 +4153,23 @@ fn a_changed_text_that_the_app_has_laid_out_moves_its_letters() {
         assert!(still == before && start == after && rest == after, "{moves} {reduces_motion}");
     }
 
+    let marked = |mut steps: Vec<HostTextStep>| {
+        steps.push(HostTextStep::Fill { rect: loom_render::Frame { x: 0., y: 20., width: 40., height: 3. }, color: red });
+        steps
+    };
+    let ink = |picture: &image::RgbaImage| picture.pixels().map(|p| u32::from(p[0].saturating_sub(p[1]))).sum::<u32>();
+    let [_, before, start, middle, gone, end] = show(marked(old()), new(), true, false);
+    assert!(ink(&before) > 80 * 255);
+    assert_eq!(ink(&start), ink(&before));
+    assert!(0 < ink(&middle) && ink(&middle) < ink(&start));
+    assert!(gone == second);
+    assert_eq!(ink(&end), 0);
+    let [_, _, start, waiting, middle, end] = show(old(), marked(new()), true, false);
+    assert!(waiting == first);
+    assert_eq!(ink(&start), 0);
+    assert!(0 < ink(&middle) && ink(&middle) < ink(&end));
+    assert_eq!(ink(&end), ink(&before));
+
     let styled = || {
         vec![
             piece("Ada: ", 600., 0., 14., red),
@@ -4306,6 +4359,41 @@ fn a_view_leaves_inside_a_small_or_turned_container() {
     near(leave([0.5, 90.], [0.5, 90.], [0.5, 90.]), small_turned);
     near(leave([0.5, 0.], [0.5, 0.], [1., 90.]), large_turned);
     near(leave([1., 90.], [1., 90.], [0.5, 0.]), small);
+}
+
+#[test]
+fn a_tilted_wallpaper_keeps_its_blended_pattern_on_the_window() {
+    let _guard = media::tests::exclusive();
+    let paint = |pattern: &str, turn: &str, child: &str, shade| {
+        let wall = format!(r##"Rect().gradient(colors: ["#6080a0", "#6080a0"], type: "wallpaper"{pattern}).frame(width: 120, height: 100)"##);
+        let view = if child.is_empty() { wall } else { format!("ZStack {{ {wall}{child} }}") };
+        let bytes = scroll_document(&format!("ZStack {{ {view}{turn} }}.frame(width: 160, height: 120)"));
+        let surface = PageSurface { viewport: Size { width: 160., height: 120. }, ..Default::default() };
+        let mut capture = Capture::open(160., 120., 1.).unwrap();
+        let shared = if shade == 0 { 0 } else { shared_image(shade) };
+        HOST_IMAGES.set(HostImages { shared, ..Default::default() });
+        media::named_pictures::loom_host_page_image_source(Some(host_image));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut NativeHost::default()).unwrap();
+        let mut native = NativePage::default();
+        let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        media::named_pictures::loom_host_page_image_source(None);
+        capture.expose().unwrap()
+    };
+    let turn = r#".rotation3D(30, axis: "y")"#;
+    let stars = r#", pattern: "stars""#;
+    let absent = r#", pattern: "missing""#;
+    let missing = paint(absent, turn, "", 0);
+    let shown = paint(stars, turn, "", 255);
+    assert!(shown != missing);
+    for image in [&shown, &missing] {
+        let background = image.get_pixel(0, 60);
+        let width = (0..160).filter(|&x| image.get_pixel(x, 60) != background).count();
+        assert!((103..=105).contains(&width), "{width}");
+    }
+    assert!(missing != paint("", turn, "", 0));
+    let rotated = ".rotation(20)";
+    assert!(paint(absent, turn, rotated, 0) == paint("", turn, rotated, 0));
 }
 
 #[test]

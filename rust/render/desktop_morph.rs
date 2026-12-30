@@ -74,7 +74,7 @@ struct Run {
     splits: bool,
     streams: bool,
     starts: bool,
-    has_marks: bool,
+    fades_as_whole: bool,
     outset: f64,
     clip: Option<Frame>,
     host: Option<Host>,
@@ -136,7 +136,7 @@ impl Run {
             splits: true,
             streams: next.streams,
             starts: next.starts,
-            has_marks: false,
+            fades_as_whole: false,
             outset: next.outset,
             clip: Some(Frame::default()),
             host: None,
@@ -155,6 +155,10 @@ impl Run {
         self.decorations.shift(by);
         self.frame = moved(self.frame, by);
         self.clip = self.clip.map(|clip| moved(clip, by));
+    }
+
+    fn has_host_fills(&self) -> bool {
+        self.host.is_some() && self.decorations.has_backgrounds()
     }
 
     fn draws_letters(&self) -> bool {
@@ -399,7 +403,12 @@ impl Moving {
             curve: sample.curve,
             recolors: source.tint != target.tint,
         };
-        let done = |source, morph, drawn| Ok(Self { source, morph, drawn, start: sample.start });
+        let done = |mut source: Run, morph, drawn| {
+            if source.has_host_fills() && matches!(drawn, Drawn::Letters { .. }) {
+                source.decorations.shift(change.shift);
+            }
+            Ok(Self { source, morph, drawn, start: sample.start })
+        };
         let splits = !sample.only_fades && source.draws_letters() && target.draws_letters();
         if splits && let Some((a, b)) = letters(&source.value).zip(letters(&target.value)) {
             let (old, new) = (source.side(a)?, target.side(b)?);
@@ -436,7 +445,7 @@ impl Moving {
             }
         }
         let all = [0..source.lines.len(), 0..target.lines.len()];
-        if sample.only_fades || [&source, target].iter().any(|run| run.has_marks || run.value.is_empty()) {
+        if sample.only_fades || [&source, target].iter().any(|run| run.fades_as_whole || run.has_host_fills() || run.value.is_empty()) {
             return done(source, Morph::crossfade(), Drawn::Whole);
         }
         let changed = if keeps { changed_lines(&source.rows(), &target.rows(), [&edit.old, &edit.new]) } else { all };
@@ -497,13 +506,21 @@ impl Moving {
         Ok(())
     }
 
-    fn draw(&self, target: &Run, elapsed: f64, output: &mut TextOutput<'_>) -> Result<(), Error> {
+    fn draw(&self, target: &Run, sample: TextMorph, output: &mut TextOutput<'_>) -> Result<(), Error> {
+        let elapsed = sample.elapsed;
         let source = &self.source;
         let moved = self.moved(target);
         if let Drawn::Whole = self.drawn {
             output.dissolve(self.morph.steps(elapsed).next().map_or(0., |step| step.pose.opacity) as f32);
             source.write_all(moved, output)?;
             return target.write_all([0.; 2], output);
+        }
+        if (source.has_host_fills() || target.has_host_fills()) && matches!(self.drawn, Drawn::Letters { .. }) {
+            use loom_render::motion::{Curve, letter_morph::fills};
+            let [out, delay, enter] = fills(sample.curve);
+            let fade = |duration, start| Curve::named("easeOut", duration, start).progress(elapsed);
+            output.fade_backgrounds(&source.decorations, moved, 1. - fade(out, 0.))?;
+            output.fade_backgrounds(&target.decorations, [0.; 2], fade(enter, delay))?;
         }
         let has_parts = self.has_parts(target);
         for step in self.morph.steps(elapsed) {
@@ -557,7 +574,7 @@ impl Label {
         self.moving = self.moving.take().filter(|moving| sample.is_some_and(|sample| sample.elapsed < moving.morph.duration()));
         if let Some((moving, sample)) = self.moving.as_ref().zip(sample) {
             output.set_clip(self.target.host.as_ref().map(|host| host.view).or_else(|| moving.clip(&self.target)));
-            return moving.draw(&self.target, sample.elapsed, output);
+            return moving.draw(&self.target, sample, output);
         }
         self.stream = self.stream.take().filter(|stream| sample.is_some_and(|sample| sample.elapsed < stream.lasts()));
         if let Some((stream, sample)) = self.stream.as_ref().zip(sample) {
@@ -642,8 +659,10 @@ impl Labels {
         output: &mut TextOutput<'_>,
     ) -> Result<Option<f64>, Error> {
         let key = request.identity.0;
-        let has_marks = !output.written_spoilers().is_empty() || !output.written_pictures().is_empty();
-        let is_plain = !has_marks && output.written_backgrounds().is_empty() && output.written_quotes().is_empty();
+        let fades_as_whole = !output.written_spoilers().is_empty()
+            || !output.written_pictures().is_empty()
+            || host.is_none() && super::desktop_range::is_on(request);
+        let is_plain = !fades_as_whole && (host.is_some() || output.written_backgrounds().is_empty()) && output.written_quotes().is_empty();
         let laid = laid.filter(|_| output.written_pictures().is_empty() && output.current_reveal_bands().is_none());
         let kept = self.env.zip(laid).map(|(env, (fast, key))| Kept {
             env,
@@ -660,7 +679,7 @@ impl Labels {
         let (lines, headers) = output.take_lines().into_iter().partition(|line| line.block == block.handle());
         let streams = sample.map_or_else(|| request.content_transition() == "stream", |sample| sample.streams);
         let only_letters = spans.iter().all(|span| span.attachment.is_none());
-        let is_streamed = only_letters && !has_marks && output.written_quotes().is_empty() && property(request, 79) == Value::Null;
+        let is_streamed = only_letters && !fades_as_whole && output.written_quotes().is_empty() && property(request, 79) == Value::Null;
         let target = Run {
             value: request.text.clone(),
             _titles: titles,
@@ -679,7 +698,7 @@ impl Labels {
             block,
             frame,
             local,
-            has_marks,
+            fades_as_whole,
             outset: output.outset(),
             clip: output.current_clip(),
         };
@@ -805,7 +824,7 @@ mod tests {
             splits: true,
             streams: false,
             starts: true,
-            has_marks: false,
+            fades_as_whole: false,
             frame: Frame::default(),
             local: Frame::default(),
             outset: 0.,

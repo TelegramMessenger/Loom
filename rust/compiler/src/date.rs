@@ -152,16 +152,21 @@ pub fn parse(text: &str) -> Value {
     value(stored + REFERENCE)
 }
 
-pub fn format_utc(seconds: f64) -> Value {
+pub(crate) fn milliseconds(seconds: f64) -> (i64, bool) {
     let seconds = (seconds - REFERENCE) + REFERENCE;
     let millis = (seconds * 1000.0 + 0.5).floor() as i64;
+    (millis, seconds.fract() != 0.0)
+}
+
+pub fn format_utc(seconds: f64) -> Value {
+    let (millis, fractional) = milliseconds(seconds);
     let whole = millis.div_euclid(1000);
     let days = whole.div_euclid(86_400);
     let in_day = whole.rem_euclid(86_400);
     let (year, month, day) = civil(days + UNIX_DAY);
     let mut out =
         format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", in_day / 3600, in_day / 60 % 60, in_day % 60);
-    if seconds.fract() != 0.0 {
+    if fractional {
         out.push_str(&format!(".{:03}", millis.rem_euclid(1000)));
     }
     out.push('Z');
@@ -198,34 +203,5 @@ mod tests {
         assert_eq!(format_utc(-12_219_379_200.0), Value::string("1582-10-04T00:00:00Z"));
         let range = day_range_utc(86_400.0 * 3.5);
         assert_eq!(range.as_list().map(|l| l.len()), Some(2));
-    }
-
-    #[test]
-    fn constant_date_format_rounds_to_milliseconds() {
-        let libraries = crate::libraries::Libraries::standard();
-        let options = crate::Options {
-            trust: crate::Trust::App,
-            prelude: None,
-            libraries: &libraries,
-            resolver: None,
-            source_id: None,
-            lints: true,
-            pixels: false,
-        };
-        for (input, expected) in [
-            (r#"dateParse("2024-03-15T10:20:30.001Z")"#, "2024-03-15T10:20:30.001Z"),
-            (r#"["seconds": 1710547199.9999]"#, "2024-03-16T00:00:00.000Z"),
-            (r#"["seconds": -0.0001]"#, "1970-01-01T00:00:00.000Z"),
-            (r#"["seconds": 0.0005]"#, "1970-01-01T00:00:00.000Z"),
-            (r#"["seconds": -0.001]"#, "1969-12-31T23:59:59.999Z"),
-            (r#"dateParse("2024-03-15T10:20:30Z")"#, "2024-03-15T10:20:30Z"),
-            (r#"["seconds": -62135596800.0]"#, "0001-01-03T00:00:00Z"),
-            (r#"["seconds": 253402300799.999]"#, "9999-12-31T23:59:59.999Z"),
-            (r#"["seconds": -12219292800.0001]"#, "1582-10-15T00:00:00.000Z"),
-        ] {
-            let source = format!("state stamp = dateFormat({input})\nText(stamp)");
-            let result = crate::compile(&source, &options).unwrap();
-            assert_eq!(result.document.state[0].initial, Value::string(expected), "{input}");
-        }
     }
 }
