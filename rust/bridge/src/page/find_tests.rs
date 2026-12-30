@@ -570,7 +570,7 @@ fn kept_rows_have_a_limit() {
 }
 
 fn search(count: u32, glyphs: usize, found: usize) -> Search {
-    let place = |_| Found { row: 0, spot: Spot { key: Vec::new(), path: Vec::new() }, units: 0..1, string: String::new() };
+    let place = |_| Found { row: 0, spot: Spot { list: InstanceId(0), key: Vec::new(), path: Vec::new() }, units: 0..1, string: String::new() };
     Search {
         id: 1,
         node: 0,
@@ -660,6 +660,28 @@ fn a_match_leads_to_the_same_text_on_the_screen() {
     assert_eq!(shown(119), Some(None));
     assert_eq!(shown(120), None);
     assert!(page.ask("findShown", &[Int(id), Int(0), Int(generation - 1)]).is_none());
+}
+
+#[test]
+fn equal_rows_of_two_lists_keep_their_matches_apart() {
+    let list = r#"ScrollView { List { for i in range(0, 1) key i { Text("needle") } } }.frame(height: 60)"#;
+    let page = TestPage::new(&format!("VStack {{ {list} {list} }}"));
+    let lists: Vec<i64> = with_page_snapshot(page.0, |s| {
+        s.session.instances().iter().filter(|i| s.session.lazy_rows(i.identity).is_some()).map(|i| i.node.0.into()).collect()
+    })
+    .unwrap();
+    assert_eq!(lists.len(), 2);
+    let ids: Vec<i64> = lists.iter().map(|&node| {
+        let mut reply = page.ask("findOpen", &[Int(node), word("needle"), Null, Bool(true)]).unwrap();
+        reply.count() as i64
+    }).collect();
+    for &id in &ids {
+        page.finish(id, |_| typed("needle"));
+    }
+    let (generation, _, segments) = page.shown(&[], &[typed("needle"), typed("needle")]);
+    assert_eq!(segments.len(), 2);
+    let found: Vec<_> = ids.iter().map(|&id| page.ask("findShown", &[Int(id), Int(0), Int(generation)]).unwrap().count()).collect();
+    assert_eq!(found, [0, 1]);
 }
 
 #[test]

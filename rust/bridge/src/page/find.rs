@@ -47,6 +47,7 @@ struct Piece {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Spot {
+    list: InstanceId,
     key: Vec<u8>,
     path: Vec<u32>,
 }
@@ -376,10 +377,10 @@ fn mounted_row(session: &Session<'_>, list: u32, mut at: u32) -> Option<u32> {
 fn name_rows(snapshot: &Snapshot<'_, '_>, searches: &[Search], leaves: &mut [Leaf]) -> Option<()> {
     let session = snapshot.session;
     for search in searches {
-        let Some((list, ..)) = queries::search_list(snapshot, search.node) else { continue };
+        let Some((list, identity, _)) = queries::search_list(snapshot, search.node) else { continue };
         for leaf in leaves.iter_mut().filter(|leaf| leaf.spot.is_none()) {
             if let Some(row) = mounted_row(session, list, leaf.instance) {
-                leaf.spot = Some(Spot { key: key(session, row)?, path: steps(session, row, leaf.instance)? });
+                leaf.spot = Some(Spot { list: identity, key: key(session, row)?, path: steps(session, row, leaf.instance)? });
             }
         }
     }
@@ -633,7 +634,7 @@ impl Search {
                     }
                     self.found.push(Found {
                         row,
-                        spot: Spot { key: read.key.clone(), path: text.path.clone() },
+                        spot: Spot { list: self.scope.list, key: read.key.clone(), path: text.path.clone() },
                         string: String::from_utf16_lossy(&units[found.clone()]),
                         units: piece.start + found.start..piece.start + found.end,
                     });
@@ -805,7 +806,7 @@ impl LivePage {
                         }
                         let mut walk = leaves(row, &layout, 1, has_trees, &[])?;
                         for leaf in &mut walk.leaves {
-                            leaf.spot = Some(Spot { key: Vec::new(), path: steps(row, 1, leaf.instance)? });
+                            leaf.spot = Some(Spot { list, key: Vec::new(), path: steps(row, 1, leaf.instance)? });
                         }
                         if has_trees {
                             trees.u32(index)?;
