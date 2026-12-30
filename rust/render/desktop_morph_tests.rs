@@ -217,8 +217,10 @@ fn a_new_width_ends_the_morph() {
     open(&source, false, |screen| {
         screen.frame(1., &[PageEvent::Set(SlotId(1), StateInput::Text("Following"))]);
         screen.morph();
+        assert_eq!(screen.label().target.frame.width, 200.);
         screen.frame(1.1, &[PageEvent::Set(SlotId(0), StateInput::Bool(true))]);
         assert!(screen.label().moving.is_none());
+        assert_eq!(screen.label().target.frame.width, 260.);
     });
 }
 
@@ -332,6 +334,8 @@ fn quotes_backgrounds_and_shortened_texts_keep_their_lines() {
             let Drawn::Lines { new, kept, .. } = &morph.drawn else { panic!("expected lines") };
             let Shown::Kept(i) = steps[1].shown else { panic!("expected a kept line") };
             let target = &screen.label().target;
+            assert_eq!(target.lines.len(), 2, "{body}");
+            assert_eq!(target.row(0), 0..9, "{body}");
             assert_eq!(line_bytes(target, &kept[i]), 0..9, "{body}");
             assert_eq!(steps[1].pose, Pose::REST, "{body}");
             let line = target.bands.frame(&new[0]).unwrap();
@@ -341,6 +345,8 @@ fn quotes_backgrounds_and_shortened_texts_keep_their_lines() {
     }
     open(&label("A long title", ".lineLimit(1).frame(width: 60)"), false, |screen| {
         screen.change("Another long title", 1.);
+        screen.frame(1.12, &[]);
+        assert!(screen.label().target.block.truncated);
         assert!(screen.morph().at(1.12).iter().map(is_new).eq([false, true]));
     });
 }
