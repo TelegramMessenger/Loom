@@ -25,6 +25,11 @@ struct PageText {
 }
 
 final class TextMorphTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        TextLayer.reducesMotion = { false }
+    }
+
     override func tearDown() {
         TextLayer.reducesMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         LoomHostText.shared.removeAll()
