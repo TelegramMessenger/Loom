@@ -1,5 +1,4 @@
 import Foundation
-import LoomCore
 
 struct LayerPart {
     var picture: UInt32?

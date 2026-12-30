@@ -1,4 +1,3 @@
-import Foundation
 import LoomCore
 
 struct Spark: Equatable {
