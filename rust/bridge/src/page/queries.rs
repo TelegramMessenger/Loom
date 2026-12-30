@@ -2103,15 +2103,34 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 }
             }
         }
-        [Input::Text("hostTargets"), x, y, handler, Input::List(missed)] => {
+        [Input::Text("hostTargets"), x, y, handler, Input::List(missed), ref capture @ ..] => {
             let handler = match handler {
                 Input::Null => None,
                 Input::Int(id) => Some(loom_runtime::identity::InstanceId(id as u64)),
                 _ => return None,
             };
-            let targets = super::pointer::targets(page, Point { x: number(x)?, y: number(y)? }, handler, &super::interaction::missed_layers(missed)?)?;
+            let point = Point { x: number(x)?, y: number(y)? };
+            let (captured, only) = match capture {
+                [] => (&[][..], false),
+                &[Input::List(ids), Input::Bool(only)] => (ids, only),
+                _ => return None,
+            };
+            let targets = if only { super::pointer::Targets::default() } else {
+                super::pointer::targets(page, point, handler, &super::interaction::missed_layers(missed)?)?
+            };
             w.u64(targets.bar.map_or(u64::MAX, |id| id.0))?;
             w.u32(targets.planes)?;
+            for &id in captured {
+                let Input::Int(id) = id else { return None };
+                let view = page.snapshot().ok()?;
+                let Some(at) = view.layout.mounted_instance(loom_runtime::identity::InstanceId(id as u64)) else { continue };
+                if view.session.instances()[at as usize].kind != Kind::Media as u8 { continue }
+                if let Some(local) = page.text_point(point, at) {
+                    w.u64(id as u64)?;
+                    w.byte(8 | 16)?;
+                    w.floats(&[local.x, local.y])?;
+                }
+            }
             for child in targets.children {
                 let pinned = page.pin_scroll().is_some_and(|pins| {
                     let items = page.session().instances();

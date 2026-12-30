@@ -754,17 +754,18 @@ final class RowPinsTests: XCTestCase {
         XCTAssertTrue(child.wheelPath.taker === inner)
         XCTAssertGreaterThan(probes, 0)
         probes = 0
-        pair.frame()
+        pair.scroll(to: 310)
         XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
         XCTAssertEqual(probes, 0)
-        XCTAssertEqual(points, Array(repeating: CGPoint(x: 50, y: 10), count: 2))
+        XCTAssertEqual(points, [CGPoint(x: 50, y: 10), CGPoint(x: 50, y: 20)])
         XCTAssertEqual(above, points)
         pair.frame()
         XCTAssertEqual(inner.shownOffset(of: try XCTUnwrap(inner.runtime.lazyForEaches.first?.verticalListPlace?.scroll)).y, 20)
         pair.page.scrollingByTouch = false
         _ = pair.pins.scroll(CGPoint(x: 50, y: 245), dx: 0, dy: -10, precise: true)
         XCTAssertTrue(pair.pins.wheelPath.taker === child)
-        XCTAssertEqual(points.last, CGPoint(x: 50, y: 45))
+        XCTAssertEqual(points.last, CGPoint(x: 50, y: 55))
+        XCTAssertEqual(above, points)
     }
 
     func testTheListUnderThePinsScrollsAndTakesClicks() throws {

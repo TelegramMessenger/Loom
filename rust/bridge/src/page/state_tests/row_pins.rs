@@ -212,6 +212,16 @@ fn a_pinned_media_hit_returns_the_existing_local_point() {
         assert_eq!(&reply[21..29], &50_f64.to_le_bytes());
         assert_eq!(&reply[29..], &10_f64.to_le_bytes());
     }
+    let id = i64::from_le_bytes(target(pair.overlay, 160.)[12..20].try_into().unwrap());
+    assert_eq!(pair.at(310.).len(), 21);
+    for (y, local, captured) in [(210., 20_f64, true), (245., 55., true), (245., 55., false)] {
+        let reply = crate::page::queries::query(pair.overlay, &[Input::Text("hostTargets"), Input::Double(50.),
+            Input::Double(y), Input::Null, Input::List(&[]), Input::List(&[Input::Int(id)]), Input::Bool(captured)]).unwrap();
+        assert_eq!(reply.len(), 37);
+        assert_eq!(&reply[12..20], &id.to_le_bytes());
+        assert_eq!(reply[20], 8 | 16);
+        assert_eq!(&reply[29..], &local.to_le_bytes());
+    }
     pair.source = None;
     pair.follow(false, 0.);
     assert_eq!(target(pair.overlay, 10.).len(), 21);
