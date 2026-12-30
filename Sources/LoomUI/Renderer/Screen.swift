@@ -188,7 +188,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let next = takeFocusReveal() { hostedPage?.revealFocus(next) }
         guard hostedPage?.framesCurrent == true || hostedPage?.wheelFrames == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
         if let held = bar.held, !fieldIsVisible(held) { bar.letGo() }
-        if documentLiveScroll != nil { if liveScrollRests { endLiveScroll() } else { followLiveScroll() } }
+        if liveScrollRests { endLiveScroll() }
         let left = leaving != nil && takeWantedFocus()
         if painter.flights?.update(self) == true || left || runtime.hasPendingChanges {
             if let reason = updateHostedPage(size, scale: scale, time: time) { _ = decline(reason); return nil }
@@ -408,8 +408,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if answer.moved {
             rowsChanged?()
             if let place = hostedPage?.turnedList, let list = place.element, list.kind == .scroll {
-                if followsLiveScroll { scrollLive(place.offset.y, on: list, precise: precise) }
-                else { userScrolled() }
+                userScrolled()
+                if observesLiveScroll { scrollLive(on: list, precise: precise) }
             }
         }
         if begins { glideOwner = .page }
@@ -461,6 +461,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return rolls
     }
 
+    func cancelRustScroll() { if drawsRustPage { _ = inputRustPage(at: .zero, events: [[.int(27)]]) } }
+
     private var wheelIsPulled: Bool { hostedPage?.isPulled == true }
 
     private func dropRustSwipe() {
@@ -503,6 +505,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func followCursor(_ p: CGPoint, scrolling: Bool = false) {}
     var usesWheelFrames: Bool { false }
     @discardableResult func rollRustWheel(stopping: Bool = false) -> Bool { false }
+    func cancelRustScroll() {}
     private var wheelIsPulled: Bool { false }
     func stretchRustPage(_ p: CGPoint, by delta: Double, vertical: Bool) -> Bool { false }
     #endif
@@ -1483,15 +1486,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
         if !held { heldCursor = nil; releaseBar() }
+        if gestures.scrollPoint != p {
+            endWindowScroll(.ended)
+            if cancelScrollEnd != nil { endScrollRoute(.ended) }
+        }
         if hostedMove(p, held: held, modifiers: modifiers) { return }
         let hole = held ? rustRowHole : nil
         if !rustMovesList || hole == nil || hole == reorder?.drag.hole { wakeHostedPage() }
         let rests = !held && restsUnderPointer
         if wheelPath.taker != nil, wheelPath.last?.point != p { wheelPath = WheelPath() }
-        if gestures.scrollPoint != p {
-            endWindowScroll(.ended)
-            if cancelScrollEnd != nil { endScrollRoute(.ended) }
-        }
         if !held {
             cancelReorder()
             cancelTextDrag()
