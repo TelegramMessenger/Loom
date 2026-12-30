@@ -485,7 +485,7 @@ impl PageLayout {
         }
         *wake = self.entrances.active.iter().filter_map(|(&e, moving)| {
             if self.entrances.interval(e).is_some() {
-                return (!self.native_loops && moving.pose(stage.time).opacity == 0. && self.is_near_view(e, size)).then_some(FRAME);
+                return (moving.fade_in(stage.time).is_some() && self.is_near_view(e, size)).then_some(FRAME);
             }
             if self.is_near_view(e, size) { moving.travels().then_some(FRAME) } else { Some((moving.end() - stage.time).max(FRAME)) }
         }).chain(*wake).reduce(f64::min);
