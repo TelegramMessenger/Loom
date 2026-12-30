@@ -128,6 +128,19 @@ pub(super) fn family(weight: f32) -> &'static str {
 }
 
 impl NativePage {
+    fn can_refill(&self, handle: u64) -> bool {
+        use loom_render::Kind;
+        if self.presentation.is_some() || !self.projections.is_empty() || self.redacting { return false; }
+        loom_bridge::with_page_snapshot(handle, |s| {
+            self.resources.text.revision() == Some(Revision::from(&s)) ||
+                s.session.document().tree.nodes.iter().all(|node| matches!(Kind::from_code(node.kind), Some(
+                    Kind::VStack | Kind::HStack | Kind::ZStack | Kind::Text | Kind::Spacer | Kind::Divider |
+                    Kind::Scroll | Kind::List | Kind::Grid | Kind::Conditional | Kind::ForEach | Kind::Rect |
+                    Kind::Circle | Kind::Group | Kind::Wrap | Kind::Fits | Kind::Bind | Kind::HScroll | Kind::HList
+                )))
+        }) == Some(true)
+    }
+
     fn set_attached(&mut self, ready: &std::collections::HashSet<u64>) -> bool {
         if self.attached == *ready { return false; }
         self.attached.clone_from(ready);
@@ -702,8 +715,9 @@ impl NativePage {
                         && let Some(cache) = request.host_text_layouts.filter(|cache| !cache.is_empty())
                         && let id = snapshot.layout.id(snapshot.session, layer.element)
                         && !id.is_empty()
-                        && let Some(loom_render::page_text::host_text::HostTextEntry::Ready(layout)) = cache.get(&format!("ink:{id}"), 0)
+                        && let Some(entry) = cache.get(&format!("ink:{id}"), 0)
                     {
+                        let loom_render::page_text::host_text::HostTextEntry::Ready(layout) = entry else { return Err(Error::Resource); };
                         let origin = [layer.frame.x, layer.frame.y];
                         desktop_text::shape_host_text(origin, layout, &request, output, &mut self.blocks)?;
                         return Ok(());
@@ -1085,6 +1099,7 @@ pub(crate) struct DesktopPages {
     rejected: Option<(u64, Revision)>,
     attempts: usize,
     placed: usize,
+    refill: Option<(u64, Surface, Placing)>,
     asked: DesktopPage,
     words: usize,
     time: f64,
@@ -1125,6 +1140,7 @@ impl DesktopPages {
     }
 
     fn begin_requests(&mut self) {
+        self.refill = None;
         for (_, _, child) in &mut self.asked.children[..self.asked.used] {
             child.attached.clear();
             child.presentation = None;
@@ -1412,6 +1428,9 @@ impl DesktopPages {
         if matches!(shown, Ok(true)) && self.attempts == 1 && before == 0 && self.clips.is_empty()
             && placing.x == 0. && placing.y == 0. && placing.zoom == 1. && placing.opacity == 1. {
             self.placed = super::stage(|stage| stage.frame.items.len());
+            if split.part == 0 && split.holds == 0 && self.asked.empty_used == 0 {
+                self.refill = Some((handle, surface, placing));
+            }
         }
         shown
     }
@@ -1580,11 +1599,32 @@ impl DesktopPages {
         self.last().is_some_and(DesktopPage::is_guarded)
     }
 
+    pub(crate) fn cancel_refill(&mut self) {
+        self.refill = None;
+    }
+
+    pub(crate) fn refill(&mut self, surface: Surface, time: f64) -> Option<(u64, Placing)> {
+        let (handle, prior, placing) = self.refill.take()?;
+        let page = self.last()?;
+        if surface != prior || page.is_guarded() || page.root.public.is_some() || page.ready.is_none()
+            || !page.dust.is_empty() || !page.blinks.is_empty() || !self.asked.dust.is_empty() || !self.asked.blinks.is_empty()
+            || !page.root.can_refill(handle) || !page.children.iter().all(|(_, id, child)| child.can_refill(*id)) {
+            return None;
+        }
+        self.attempts = 0;
+        self.placed = 0;
+        self.time = time;
+        Some((handle, placing))
+    }
+
     pub(crate) fn finish_frame(
         &mut self,
         stage: Scene,
         prior: impl FnOnce((u64, Revision)) -> Option<Scene>,
     ) -> (Scene, Option<(u64, Revision)>) {
+        if self.attempts != 1 || self.placed == 0 || self.placed != stage.len() as usize {
+            self.refill = None;
+        }
         let accepted = self.last.and_then(|index| {
             let (handle, _, page) = self.pages.get(index)?;
             let stamp = page.ready?;
