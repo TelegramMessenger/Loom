@@ -630,6 +630,36 @@ fn a_hold_stops_an_active_hop_and_does_not_keep_requesting_frames() {
 }
 
 #[test]
+fn a_due_scroll_bar_and_the_next_wheel_step_move_the_header_once() {
+    for (x, y) in [(100., 8.), (220., 20.)] {
+        let mut pair = Pair::new(r#"Rect().frame(height: 20).fillWidth().rowPin(from: 2, until: nil, line: 8).id("pin")"#, false);
+        let source = pair.source.as_ref().unwrap();
+        let render = |now| ask(source.0, &[text("render"), surface(now, 1., 4096 | 8), list(&[])]).unwrap();
+        let wheel = |now, x, dy| source.send_at(3, [x, 100.], &[int(0), num(dy), int(4), int(0), vec![2], int(0), vec![1]], now);
+        let revision = || with_page_snapshot(source.0, |s| s.revision).unwrap();
+        render(2.);
+        wheel(2., 100., -80.);
+        pair.now = 3.1;
+        render(pair.now);
+        pair.follow(false, 0.);
+        assert_eq!(pair.y("pin"), 20.);
+        assert_eq!(crate::page::page_wait(source.0, pair.now, false), Some(0.));
+        let before = revision();
+        pair.now += 0.02;
+        wheel(pair.now, x, -15.);
+        assert_eq!(revision(), before + 1);
+        pair.follow(false, 0.);
+        assert_eq!(pair.y("pin"), y);
+        pair.now += 2.;
+        render(pair.now);
+        pair.follow(false, 0.);
+        for id in [source.0, pair.overlay] {
+            assert_eq!(crate::page::page_wait(id, pair.now, false), Some(f64::INFINITY));
+        }
+    }
+}
+
+#[test]
 fn header_tracks_a_drag_of_the_source_scroll_thumb() {
     for scale in [1., 2.] {
         let mut pair = Pair::over(&fixture!("source-list").replace("__rows__", "40"), fixture!("bottom-level"), false);
