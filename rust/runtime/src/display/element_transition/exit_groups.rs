@@ -195,6 +195,7 @@ impl Sample {
 
 struct Active {
     concealed: bool,
+    lifted_from: Option<u64>,
     element: u32,
     frame: Frame,
     anchor: [f64; 2],
@@ -543,6 +544,10 @@ impl PageLayout {
         if motion.travels() { return None; }
         let time = self.entrances.time;
         Some((motion.fade_in(time)?, time, motion.end()))
+    }
+
+    pub fn transition_pose(&self, element: u32) -> Option<loom_motion::element_transition::Pose> {
+        self.entrances.pose(element)
     }
 
     pub fn entering(&self, element: u32, [x, y]: [f64; 2]) -> Option<(f64, f64, Affine)> {
@@ -898,6 +903,12 @@ impl ExitGroups {
         !self.active.is_empty()
     }
 
+    pub fn lift_keeps(&self, parent: u64) -> bool {
+        self.active.iter().any(|entry| entry.exit.moving().is_some_and(|(_, active)| {
+            !active.concealed && active.lifted_from == Some(parent)
+        }))
+    }
+
     #[inline]
     pub fn leaves_from(&self, element: u32) -> bool {
         let found = if self.leaving_hosts.len() <= 8 {
@@ -1059,8 +1070,10 @@ impl ExitGroups {
                 Some(moved) => departure.fading(moved.curve),
                 None => departure.during(page),
             };
-            let (lifts, is_lifted) = (departure.lifts, lifted.contains(&source.id));
+            let lifted_from = lifted.iter().find_map(|&(child, parent)| (child == source.id).then_some(parent));
+            let (lifts, is_lifted) = (departure.lifts, lifted_from.is_some());
             let data = Active {
+                lifted_from,
                 concealed: page.concealed.sources.iter().any(|id| id.0 == source.id),
                 element: source.element,
                 frame: source.frame,
@@ -1577,7 +1590,7 @@ impl ExitGroups {
         }
     }
 
-    fn lift(&mut self, page: &PageLayout) -> Vec<u64> {
+    fn lift(&mut self, page: &PageLayout) -> Vec<(u64, u64)> {
         let (former, mut lifted) = (&mut self.memory.former, Vec::new());
         let concealed: Vec<_> = if page.concealed.sources.is_empty() {
             Vec::new()
@@ -1589,7 +1602,7 @@ impl ExitGroups {
             let block = &former[index];
             let is_drawn = |parent: Host| parent.is_none_or(|(parent, id)| page.present(parent, id));
             if block.lifted.is_empty()
-                || lifted.contains(&block.id)
+                || lifted.iter().any(|&(child, _)| child == block.id)
                 || !block.departure.has_side()
                 || page.present(block.element, block.id)
                 || page.row_moves.leaving(block.id).is_some()
@@ -1608,7 +1621,7 @@ impl ExitGroups {
                 }
                 (view.host, view.parent, view.carrier, view.carrier_origin) = (host, parent, carrier, origin);
                 view.lift_zoom = lift.zoom;
-                lifted.push(view.id);
+                lifted.push((view.id, id));
                 self.taken_parts.push((id, view.element, None));
             }
         }
