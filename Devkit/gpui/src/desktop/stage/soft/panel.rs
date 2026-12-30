@@ -515,27 +515,31 @@ mod tests {
             Media("dust").frame(width: 200, height: 100).id("word")
             Rect().fill("#00ff00").frame(width: 20, height: 10).preventsCapture()
         }.frame(width: 200, height: 100)"##;
-        let page = picture_page(source, &page_config(1., 0, &[]));
-        let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
-        assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
-        let mut pages = DesktopPages::default();
-        pages.frame();
-        pages.begin_at(11.);
-        let word = HostedWord { rect: [60., 40., 80., 20.], births: 100., stream: 1, from: 0., until: 1. };
-        assert!(pages.dust("dust", [200., 100.], 0xff0000ff, 0.75, true, word));
-        let surface = Surface { width: 200., height: 100., scale: 1., effects: false };
-        pages.draw(page, surface).unwrap();
-        let id = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "word").unwrap()).0).unwrap();
-        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: true, background: 0 };
-        for element in [0, id] {
+        let isolated = r#"ZStack { Media("dust").frame(width: 200, height: 100).id("word") }.frame(width: 200, height: 100)"#;
+        for (document, whole) in [(source, true), (isolated, false)] {
+            let page = picture_page(document, &page_config(1., 0, &[]));
+            let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
+            assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+            let mut pages = DesktopPages::default();
+            pages.frame();
+            pages.begin_at(11.);
+            let word = HostedWord { rect: [60., 40., 80., 20.], births: 100., stream: 1, from: 0., until: 1. };
+            assert!(pages.dust("dust", [200., 100.], 0xff0000ff, 0.75, true, word));
+            let surface = Surface { width: 200., height: 100., scale: 1., effects: false };
+            pages.draw(page, surface).unwrap();
+            pages.take().unwrap();
+            let element = if whole { 0 } else {
+                loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "word").unwrap()).0).unwrap()
+            };
+            let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: true, background: 0 };
             loom_panel_begin(200., 100.);
             assert!(pages.public_picture(page, element, surface, placing).unwrap());
             let drawn = pixels(1, loom_panel_end(1, 1.)).unwrap();
             assert!(drawn.iter().all(|p| p[1] == 0));
             assert!(drawn.iter().any(|p| p[0] > 0));
             loom_panel_close(1);
+            assert!(loom_bridge::loom_bridge_free(page));
         }
-        assert!(loom_bridge::loom_bridge_free(page));
         reset();
     }
 
