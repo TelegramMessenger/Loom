@@ -423,7 +423,9 @@ pub(crate) fn render_preview(request: PreviewRequest<'_>) -> Result<PreviewRende
             ));
         }
         let (layers, image) = if let Some(host_paint) = host_paint {
-            rasterize_screen(screen, HostedShot::BACKING, None, host_paint)?
+            rasterize_screen(screen, HostedShot::BACKING, None, |surface, snapshot| {
+                host_paint(surface, snapshot, None)
+            })?
         } else {
             let size = screen.viewport.size;
             let frame = Frame {
@@ -679,7 +681,7 @@ impl<'a> HostedShot<'a> {
     }
 }
 
-pub type Paint<'a> = dyn Fn(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String> + 'a;
+pub type Paint<'a> = dyn Fn(Surface, PageSnapshot<'_, '_>, Option<[f32; 4]>) -> Result<PictureLayer, String> + 'a;
 
 pub(super) fn rasterize_screen(
     screen: &mut Screen<'_>,

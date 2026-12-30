@@ -714,7 +714,7 @@ impl<'a> Desktop<'a> {
             return Ok(());
         };
         let png = if let Some(paint) = self.paint {
-            let (_, image) = shot::rasterize_screen(screen, 1., None, paint)?;
+            let (_, image) = shot::rasterize_screen(screen, 1., None, |surface, snapshot| paint(surface, snapshot, None))?;
             shot::encode_picture(&image).ok_or("could not encode screenshot PNG")?
         } else {
             shot::capture_screen(screen, 1., None)

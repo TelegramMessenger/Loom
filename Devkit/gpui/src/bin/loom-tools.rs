@@ -30,8 +30,8 @@ fn run() -> ExitCode {
                 let page = RefCell::new(NativePage::default());
                 command(
                     Fonts::Host(fonts),
-                    Some(&|surface, snapshot| {
-                        paint_page(&mut page.borrow_mut(), surface, snapshot, glyphs, None)
+                    Some(&|surface, snapshot, background| {
+                        paint_page(&mut page.borrow_mut(), surface, snapshot, glyphs, background)
                     }),
                 )
             })

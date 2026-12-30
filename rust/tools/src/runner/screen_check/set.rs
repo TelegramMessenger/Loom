@@ -139,7 +139,7 @@ impl Folder {
                         return Ok(None);
                     }
                 }
-                let (_, image) = shot::rasterize_screen(screen, 1., None, check.paint)?;
+                let image = check.picture(screen)?;
                 Ok(Some((image, rows)))
             })
         };
