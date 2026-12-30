@@ -76,7 +76,7 @@ public final class HostedText {
     let shapedLines: Zip2Sequence<[LoomShapedLine], [CGPoint]>
     let splitsLetters: Bool
     let steps: [Step]
-    let tiles: (() -> Tiles)?
+    let tiles: Tiles?
     let links: [(text: String, target: String, range: Range<Int>, frames: [CGRect])]
     let actions: [Action]
     let spoilers: [CGRect]
@@ -120,7 +120,7 @@ public final class HostedText {
             return { visible, scale, ink in
                 tiles.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a))
             }
-        }
+        }()
         links = layout.links.compactMap { link in
             guard let range = string.bytes(link.range) else { return nil }
             return (layout.string.substring(with: link.range), link.target, range, layout.frames(of: link.range))
@@ -196,15 +196,14 @@ extension HostedText {
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         let ink = palette.ink(e.effectiveForeground, "text")
-        func paint(_ text: HostedText) -> (Canvas) -> Void { { self.draw(text, at: origin, ink: ink, $0, tiles: self.tiles(of: text, look, at: origin, ink: ink, c, visible)) } }
+        func paint(_ text: HostedText) -> (Canvas) -> Void { { self.draw(text, at: origin, ink: ink, $0, tiles: self.tiles(of: text, at: origin, ink: ink, c, visible)) } }
         guard let (old, since) = text.before, time < since + Spoilers.duration else { return paint(text)(c) }
         cross(.fade, max(0, time - since) / Spoilers.duration, by: .zero, on: c, from: paint(old), to: paint(text))
         again(1.0 / 60)
     }
 
-    private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
-        if look.tiles?.text !== text { look.tiles = text.tiles.map { (text, $0()) } }
-        guard let draw = look.tiles?.draw, let back = c.t.inverse else { return nil }
+    private func tiles(of text: HostedText, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
+        guard let draw = text.tiles, let back = c.t.inverse else { return nil }
         var place = origin
         if c.t.isStraight {
             let corner = c.t.apply(origin)

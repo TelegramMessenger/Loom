@@ -66,7 +66,7 @@ pub struct NativePage {
     media_changes: u64,
     empty_secret_host: bool,
     redacting: bool,
-    detached: bool,
+    detached: Option<f64>,
     shielded: bool,
     attached: std::collections::HashSet<u64>,
     coverage: protection::Coverage,
@@ -683,7 +683,21 @@ impl NativePage {
                     },
                     |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
                     let kind = snapshot.layout.layout.tree.n(layer.element).kind;
-                    if self.detached && kind == loom_render::Kind::Text
+                    if let Some(scale) = self.detached
+                        && kind == loom_render::Kind::Text
+                        && let Some((name, generation)) = loom_render::page_text::host_text::host_text_ref(request.properties, request.values)
+                        && let Ok(id) = u64::try_from(generation)
+                    {
+                        let clip = cache_key.and_then(|key| loom_render::scene_content::visible_clip(snapshot.display, key.fast.command as usize)).unwrap_or(layer.frame);
+                        let visible = loom_render::Frame { x: clip.x - request.inner.x, y: clip.y - request.inner.y, ..clip };
+                        if let Some(images) = self.host_images.get(name, id, visible, scale, request.color)
+                            && !images.tiles.is_empty()
+                        {
+                            let origin = desktop_text::host_origin(images.size, &request).map(|v| (v * scale).round() / scale);
+                            return images.draw(origin, output);
+                        }
+                    }
+                    if self.detached.is_some() && kind == loom_render::Kind::Text
                         && let Some(cache) = request.host_text_layouts.filter(|cache| !cache.is_empty())
                         && let id = snapshot.layout.id(snapshot.session, layer.element)
                         && !id.is_empty()
@@ -1414,7 +1428,7 @@ impl DesktopPages {
             if self.pages.iter().any(|(_, _, page)| page.children.iter().any(|child| child.1 == handle)) {
                 return Err(Error::Resource);
             }
-            picture.root.detached = true;
+            picture.root.detached = Some(f64::from(surface.scale));
             return picture.place(handle, surface, placing, &[], Split::default());
         };
         let confirmed = |id, page: &NativePage| {
@@ -1868,10 +1882,17 @@ impl DesktopPage {
                 Ok(())
             })
         };
-        if detached {
+        if detached.is_some() {
             loom_bridge::with_detached_page(handle, draw)
         } else if redacting {
-            loom_bridge::with_page_snapshot(handle, draw)
+            loom_bridge::with_page_snapshot(handle, |snapshot| {
+                if snapshot.display.needs_picture(snapshot.layout) {
+                    let display = loom_render::runtime::Display::picture(snapshot.layout, snapshot.viewport, snapshot.session_id).ok_or(Error::Resource)?;
+                    draw(Snapshot { display: &display, ..snapshot })
+                } else {
+                    draw(snapshot)
+                }
+            })
         } else {
             loom_bridge::with_painted_page(handle, draw)
         }.ok_or(Error::Resource)?

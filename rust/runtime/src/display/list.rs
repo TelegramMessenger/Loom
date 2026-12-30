@@ -200,6 +200,10 @@ pub struct Display {
 }
 
 impl Display {
+    pub fn needs_picture(&self, layout: &PageLayout) -> bool {
+        self.drawing().is_none_or(|scene| scene.is_behind(layout))
+    }
+
     pub fn picture(layout: &PageLayout, size: Size, session_id: u64) -> Option<Self> {
         layout.element(0)?;
         let factor = layout.layout.interface_scale;
