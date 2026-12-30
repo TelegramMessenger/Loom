@@ -4158,12 +4158,14 @@ fn a_changed_text_that_the_app_has_laid_out_moves_its_letters() {
         steps
     };
     let ink = |picture: &image::RgbaImage| picture.pixels().map(|p| u32::from(p[0].saturating_sub(p[1]))).sum::<u32>();
-    let [_, before, start, middle, _, end] = show(marked(old()), new(), true, false);
+    let [_, before, start, middle, gone, end] = show(marked(old()), new(), true, false);
     assert!(ink(&before) > 80 * 255);
     assert_eq!(ink(&start), ink(&before));
     assert!(0 < ink(&middle) && ink(&middle) < ink(&start));
+    assert!(gone == second);
     assert_eq!(ink(&end), 0);
-    let [_, _, start, _, middle, end] = show(old(), marked(new()), true, false);
+    let [_, _, start, waiting, middle, end] = show(old(), marked(new()), true, false);
+    assert!(waiting == first);
     assert_eq!(ink(&start), 0);
     assert!(0 < ink(&middle) && ink(&middle) < ink(&end));
     assert_eq!(ink(&end), ink(&before));

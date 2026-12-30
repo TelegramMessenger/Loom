@@ -403,7 +403,12 @@ impl Moving {
             curve: sample.curve,
             recolors: source.tint != target.tint,
         };
-        let done = |source, morph, drawn| Ok(Self { source, morph, drawn, start: sample.start });
+        let done = |mut source: Run, morph, drawn| {
+            if source.has_host_fills() && matches!(drawn, Drawn::Letters { .. }) {
+                source.decorations.shift(change.shift);
+            }
+            Ok(Self { source, morph, drawn, start: sample.start })
+        };
         let splits = !sample.only_fades && source.draws_letters() && target.draws_letters();
         if splits && let Some((a, b)) = letters(&source.value).zip(letters(&target.value)) {
             let (old, new) = (source.side(a)?, target.side(b)?);
