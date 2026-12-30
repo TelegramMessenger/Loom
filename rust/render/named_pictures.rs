@@ -1935,6 +1935,25 @@ mod tests {
     }
 
     #[test]
+    fn a_template_checkmark_that_takes_ink_still_uses_the_frame() {
+        let _guard = super::super::tests::exclusive();
+        thread_local! { static SEEN: Cell<[f64; 2]> = const { Cell::new([-1.; 2]) }; }
+        extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+            SEEN.set([width, height]);
+            HostPicture { id: 9, width: 16., height: 20., template: true, ..Default::default() }
+        }
+        let previous = RESOLVE.replace(Some(supply));
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        for (original_colors, expected) in [(true, [0.; 2]), (false, [24.; 2])] {
+            let mut req = ImageRequest { original_colors, asked: Some([0.; 2]), ..request() };
+            images.resolve(&mut req, 1., None).unwrap().unwrap();
+            assert_eq!(SEEN.get(), expected);
+        }
+        RESOLVE.set(previous);
+    }
+
+    #[test]
     fn grayscale_grays_current_color_and_template_tint_unless_explicit_tint() {
         let _guard = super::super::tests::exclusive();
         thread_local! { static SEEN_CURRENT: Cell<u32> = const { Cell::new(0) }; }
