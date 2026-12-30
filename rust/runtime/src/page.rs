@@ -1195,6 +1195,12 @@ impl<'doc> Page<'doc> {
         Some((row, self.layout.id(&self.session, row.element())))
     }
 
+    pub fn lies_on_open_row(&mut self, point: Point, slide: Option<Scroll>) -> Result<bool> {
+        let row = self.layout.active_row().and_then(|(element, size)| Some((self.layout.instance(element)?, size)));
+        let Some((instance, size)) = row else { return Ok(false) };
+        self.after_slide(slide, |controls, scene, _| controls.lies_on_row(scene, instance, size, point))
+    }
+
     pub fn held_swipe(&self) -> Option<crate::controls::swipe::Held> {
         self.interaction.as_ref()?.controls.held_swipe()
     }

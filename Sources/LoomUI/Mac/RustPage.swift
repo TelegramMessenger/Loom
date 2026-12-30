@@ -1536,6 +1536,13 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         guard !isWorking, let session = view.runtime.pageSession, session.handle === page, session.accept(command) != nil else { return }
         surface = nil; view.updateIfPending(); sync(.update); noteRows()
     }
+    /// A press on the open row or its buttons is the page's to take, also while a field has the focus.
+    func liesOnOpenRow(_ p: CGPoint) -> Bool {
+        guard view.pageRow?.isActive == true else { return false }
+        let point = view.projectedPoint(fromView: p), slide = liveSlide()
+        var reply = answer([.string("onOpenRow"), .double(Double(point.x)), .double(Double(point.y)), slide.scroll, .double(slide.distance)], allowsPending: true, awake: true)
+        return reply?.byte() == 1
+    }
     private func noteRows() {
         var reply = observe([.string("openRow")])
         guard let flags = reply?.byte(), flags & 1 != 0, let id = reply?.text() else { view.pageRow = nil; return }

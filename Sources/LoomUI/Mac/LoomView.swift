@@ -2656,7 +2656,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func pagePointer(_ kind: Int, event: NSEvent, extra: [Value]) -> (focus: Bool, cursor: String, handled: Bool, selectable: Bool, editor: Bool)? {
         let loc = event.locationInWindow, point = convert(loc, from: nil)
-        guard kind != 0 && rustPress || rustDeferredLayout && focused == nil && pointerLockState == nil && !runtime.lookHandlers &&
+        guard kind != 0 && rustPress || rustDeferredLayout && (focused == nil || kind == 0 && rustPage?.liesOnOpenRow(point) == true) && pointerLockState == nil && !runtime.lookHandlers &&
               (kind == 2 || hitTestDepthContainerID == nil || trust == .app) &&
               reorder == nil && pressed == nil && (kind == 2 || !event.modifierFlags.contains(.control)
                   || rustPage?.pressHit(point).map { $0.1.kind == .segments && $0.1.style.overlapping } == true) else { return nil }

@@ -385,6 +385,18 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_button_of_the_open_row_runs_it() {
+        let mut row = Row::open();
+        row.swipe(-130.);
+        row.0.time += 2.;
+        row.0.draw(row.0.time, &[]);
+        let on = |x, y| query(row.0.id, &[Text("onOpenRow"), Double(x), Double(y), Null, Double(0.)]).unwrap()[0];
+        assert_eq!([on(110., 31.), on(110., 150.)], [1, 0]);
+        let emitted: Vec<_> = [row.0.press([110., 31.]), row.0.release([110., 31.])].concat();
+        assert_eq!(emitted, ["reveal pin"]);
+    }
+
+    #[test]
     fn closing_from_the_host_ends_the_row() {
         let mut row = Row::open();
         row.swipe(-130.);

@@ -551,6 +551,10 @@ impl PageLayout {
         self.row_flights.iter().any(|r| r.active && r.row.run.motion.wants_open())
     }
 
+    pub(crate) fn active_row(&self) -> Option<(u32, Size)> {
+        self.row_flights.iter().find(|r| r.active).map(|r| (r.element, r.size))
+    }
+
     pub(crate) fn open_row(&mut self) -> Option<OpenRow> {
         let is_active = self.row_flights.iter().any(|r| r.active);
         let at = self.row_flights.iter().rposition(|r| r.active || !is_active)?;

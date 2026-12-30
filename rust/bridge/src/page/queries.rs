@@ -1166,6 +1166,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let slide = super::interaction::slide(scroll, distance)?;
             w.byte(super::swipes::wheel(page, event, slide)?)?;
         }
+        [Input::Text("onOpenRow"), x, y, scroll, distance] => {
+            let slide = super::interaction::slide(scroll, distance)?.map(|(instance, distance)| loom_runtime::page::Scroll { instance, distance });
+            let point = loom_runtime::controls::Point { x: number(x)?, y: number(y)? };
+            w.byte(page.lies_on_open_row(point, slide).ok()?.into())?;
+        }
         [Input::Text("openRow")] => {
             if let Some((row, name)) = page.open_row() {
                 w.byte(1 | u8::from(row.is_active) << 1 | u8::from(row.is_open) << 2 | u8::from(row.is_tracked) << 3 | u8::from(row.clicks) << 4)?;
