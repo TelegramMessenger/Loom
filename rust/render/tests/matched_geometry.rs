@@ -42,6 +42,7 @@ fn check(page: &mut Page<'_>, time: f64, expected: [f64; 4]) {
     let rest = snap.layout.presentation(layer.element).0.frame;
     let group = snap.display.flight_groups().iter().find(|g| (g.start..g.start + g.count).contains(&(index as u32)));
     assert_eq!(group.is_some(), time < 2.);
+    assert_eq!(snap.moves_on, time < 2.);
     let shown = group.map_or(layer.frame, |g| g.transform.bounds(layer.frame));
     let local = [
         rest.x + shown.x - layer.frame.x, rest.y + shown.y - layer.frame.y,
