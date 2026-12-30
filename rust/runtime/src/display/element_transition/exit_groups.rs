@@ -329,7 +329,12 @@ impl PageLayout {
         let mut scale = 1.;
         let mut at = tree.n(view.element).parent;
         let stop = tree.n(block).parent;
-        while at != stop && at != NIL {
+        let mut leaving = true;
+        while at != NIL {
+            if at == stop {
+                if scale == 1. { return None; }
+                leaving = false;
+            }
             let turn = self.turn(at);
             if turn.angle != 0. || turn.scale[0] != turn.scale[1] || turn.scale[0] <= 0. {
                 return None;
@@ -340,11 +345,12 @@ impl PageLayout {
                 let [u, v] = self.pivot(at, frame);
                 let factor = turn.scale[0];
                 center = [u + (center[0] - u) * factor, v + (center[1] - v) * factor];
-                scale *= factor;
+                if leaving { scale *= factor; }
             }
             at = tree.n(at).parent;
         }
-        (scale != 1. && scale.is_finite() && scale.recip().is_finite()).then_some((scale.recip(), center))
+        (scale != 1. && scale.is_finite() && scale.recip().is_finite() && center.iter().all(|v| v.is_finite()))
+            .then_some((scale.recip(), center))
     }
 
     pub(crate) fn has_exit_styles(&self) -> bool {
