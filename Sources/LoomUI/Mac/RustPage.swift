@@ -559,15 +559,15 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 let o = TextLayer.origin(box, bounds: hit, inset: Insets(), align: style.textAlign)
                 let p = CGPoint(x: hit.minX - o.x, y: hit.minY - o.y), hidden = box.spoiler(at: p)
                 if kind == 17 { return [hidden ? 1 : 0] }
-                let action = box.actionHit(at: p).map { index, rect -> Value in
-                    let a = box.actions[index]
-                    return .list([.int(index), .string(a.id), a.payload, .string(a.cursor), .double(rect.minX + o.x), .double(rect.minY + o.y), .double(rect.width), .double(rect.height)])
+                let actions = box.actions.enumerated().map { index, action -> Value in
+                    let frames = box.actionRects(index).map { Value.list([.double($0.minX), .double($0.minY), .double($0.width), .double($0.height)]) }
+                    return .list([.bool(action.range == nil), .string(action.id), action.payload, .string(action.cursor), .list(frames)])
                 }
-                return LoomRustPacket(.list([.bool(hidden), box.link(at: p).map(Value.string) ?? .null, action ?? .null])).bytes
+                return LoomRustPacket(.list([.bool(hidden), box.link(at: p).map(Value.string) ?? .null, .list([.double(o.x), .double(o.y), .list(actions)])])).bytes
             }
             guard let line = box.lines.first, let origin = box.origins.first else { return nil }
-            let offsets = (0 ..< box.string.length).map { Value.double(Double(origin.x + line.caret(at: $0).primary)) }
-            return LoomRustPacket(.list([.double(Double(box.size.width)), .double(Double(box.size.height))] + offsets)).bytes
+            let offsets = (0 ..< box.string.length).map { Value.double(Double(line.caret(at: $0).primary)) }
+            return LoomRustPacket(.list([.double(box.size.width), .double(box.size.height), .double(origin.x), .list(offsets)])).bytes
         case 5:
             guard let width = request.double(), let height = request.double(), let id = request.integer(8), let leaf = request.hostedLeaf() else { return nil }
             let offered = CGSize(width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
@@ -636,7 +636,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             let entry = page?.isLive != false || s.pushesContent || s.keepsShownText ? nil : page?.openingText(text.key(s, font: font, foreground: foreground))
             func paint(_ image: CGImage?, _ gravity: CALayerContentsGravity) -> Any { LoomMacPaintImage(image, scale, gravity, false, ImageLayer.fullCenter, true) }
             if textFlags & 16 == 0, let hit = entry?.raster, hit.size == size, hit.scale == scale, hit.color == color, hit.image.colorSpace == space, (!TextLayer.drawsIntoStores || pipeline.renderer.prefersSharedTextRasters), !LoomRasterSpace.isChromatic(color) { return paint(hit.image, hit.gravity) }
-            let box = entry.flatMap { text.reuse($0.boxes, maxWidth: size.width) } ?? text.box(s, font: font, foreground: foreground, maxWidth: size.width)
+            let box = entry.flatMap { text.cachedBox($0.key, width: size.width) ?? text.reuse($0.boxes, maxWidth: size.width) } ?? text.box(s, font: font, foreground: foreground, maxWidth: size.width)
             entry?.keep(box)
             guard TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) == nil else { return nil }
             let keepsText = s.keepsShownText, morphs = s.morphsText, slides = morphs && slides(), align = s.textAlign, curve = s.motionCurve
