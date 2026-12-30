@@ -383,10 +383,6 @@ final class LoomMetalGlassGroup {
         MetalGlassPlan(scene: scene, pad: pad).map(Plan.init)
     }
 
-    static func plan(_ scene: MetalGlassScene, sharing base: Plan) -> Plan {
-        Plan(base.core.sharing(scene))
-    }
-
     func hash(root: CALayer, plan: Plan, skipped: Set<ObjectIdentifier>, into h: inout Hasher) -> Bool {
         guard let owner else { return false }
         return LoomMetalGlassGroup.hashBackdrop(root: root, stop: owner, plan: plan, skipped: skipped, into: &h)
@@ -506,8 +502,8 @@ final class LoomMetalGlassGroup {
             for (st, local, radius) in pressed {
                 let frame = local.offsetBy(dx: plan.canvas.minX, dy: plan.canvas.minY)
                 let map: (CGPoint) -> CGPoint = { CGPoint(x: frame.minX + $0.x * CGFloat(st.scale), y: frame.minY + $0.y * CGFloat(st.scale)) }
-                if !pipelines.glows(st, shape: frame, map: map, scale: st.scale, cb: cb, out: out, canvas: canvas,
-                                                     s: s, gamma: gamma, radius: radius, dark: self.current.first?.look.dark ?? false) { return false }
+                if !pipelines.glows(st, shape: frame, map: map, scale: st.scale, into: out, commandBuffer: cb, canvas: canvas,
+                                    displayScale: s, gamma: gamma, radius: radius, dark: self.current.first?.look.dark ?? false) { return false }
             }
             return true
         }
@@ -1801,8 +1797,8 @@ final class LoomMetalGlassPipelines {
     }
 
     private func buildPyramid(_ glass: LoomMetalGlassGroup.Plan, source frame: MTLTexture, commandBuffer cb: MTLCommandBuffer) -> MTLTexture? {
-        let plan = glass.pyramid, ro = glass.scene.renderOptions, stored = plan.storedSize
-        let packsCapture = compresses && plan.compressesCapture(ro), packsLevels = compresses && plan.compressesLevels(ro) && !plan.skipsPyramid
+        let plan = glass.pyramid, ro = glass.scene.renderOptions, packing = plan.packing(ro), stored = packing.stored
+        let packsCapture = compresses && packing.capture, packsLevels = compresses && packing.levels && !packing.skips
         var open: MTLComputeCommandEncoder?
         defer { open?.endEncoding() }
         func encoder() -> MTLComputeCommandEncoder? {
@@ -1831,7 +1827,7 @@ final class LoomMetalGlassPipelines {
             } else if !run("lg_capture", from: frame, into: whole, (plan.capSize[0], plan.capSize[1]), values: captured) { return nil }
             cap = whole
         }
-        if plan.skipsPyramid { return cap }
+        if packing.skips { return cap }
         guard let pyr = cached("pyramid8", stored[0], stored[1], .rgba8Unorm, mips: plan.mips, writable: true) else { return nil }
         func view(_ texture: MTLTexture, _ l: Int) -> MTLTexture? {
             texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D, levels: l..<(l + 1), slices: 0..<1)
@@ -2191,10 +2187,10 @@ extension LoomMetalGlassPipelines {
         return finish(cb, out, completion)
     }
 
-    func glows(_ g: MetalGlassPress.State, shape pr: CGRect, map: (CGPoint) -> CGPoint, scale fs: Double,
-               cb: MTLCommandBuffer, out: MTLTexture, canvas: CGSize, s: Double, gamma: Double, radius: Double? = nil, dark: Bool = false) -> Bool {
-        MetalGlassVibrant.glows(g, shape: pr, map: map, scale: fs, radius: radius, dark: dark).allSatisfy {
-            vibrant(cb, out, $0, canvas: canvas, scale: s, gamma: gamma)
+    func glows(_ state: MetalGlassPress.State, shape: CGRect, map: (CGPoint) -> CGPoint, scale: Double, into out: MTLTexture, commandBuffer: MTLCommandBuffer,
+               canvas: CGSize, displayScale: Double, gamma: Double, radius: Double? = nil, dark: Bool = false) -> Bool {
+        MetalGlassVibrant.glows(state, shape: shape, map: map, scale: scale, radius: radius, dark: dark).allSatisfy {
+            vibrant(commandBuffer, out, $0, canvas: canvas, scale: displayScale, gamma: gamma)
         }
     }
 }

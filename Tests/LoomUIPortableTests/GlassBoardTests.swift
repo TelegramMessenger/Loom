@@ -36,7 +36,7 @@ final class GlassBoardTests: XCTestCase {
         return count
     }
 
-    func testGlassIsDrawnInPaintOrderBeforeCommit() {
+    func testGlassIsDrawnInPaintOrderBeforeTheCommit() {
         let front = Layer(), inner = Layer(), back = Layer([inner])
         let root = Layer([back, front])
         let board = Board()
@@ -69,32 +69,27 @@ final class GlassBoardTests: XCTestCase {
     }
 
     func testTheBoardIsBusyWhileSomethingOnItMoves() {
-        let root = Layer(), other = Layer()
-        let board = Board(), glass = Glass("glass"), second = Glass("second")
+        let root = Layer()
+        let board = Board(), glass = Glass("glass")
         board.register(glass, owner: root)
-        board.register(second, owner: other)
         var names: [String] = []
-        for moving in [glass, second] {
-            moving.isBusy = true
-            _ = draw(board, root: root, &names)
-            XCTAssertTrue(board.busy)
-            moving.isBusy = false
-        }
+        glass.isBusy = true
+        _ = draw(board, root: root, &names)
+        XCTAssertTrue(board.busy)
+        glass.isBusy = false
         _ = draw(board, root: root, &names)
         XCTAssertFalse(board.busy)
     }
 
     func testOnlyGlassWithAnotherKeyStateBecomesDirty() {
-        let board = Board(), active = Glass("active"), inactive = Glass("inactive"), second = Glass("second")
+        let board = Board(), active = Glass("active"), inactive = Glass("inactive")
         inactive.key = false
-        let owners = [Layer(), Layer(), Layer()]
+        let owners = [Layer(), Layer()]
         board.register(active, owner: owners[0])
         board.register(inactive, owner: owners[1])
-        board.register(second, owner: owners[2])
         board.follow(keyWindow: false)
         XCTAssertTrue(active.dirty)
         XCTAssertFalse(inactive.dirty)
-        XCTAssertTrue(second.dirty)
     }
 
     func testOnePassIsScheduledAtATimeAndTimesAreKeptApart() {

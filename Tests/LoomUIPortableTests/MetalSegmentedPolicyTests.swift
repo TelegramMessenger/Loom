@@ -1,5 +1,6 @@
 import XCTest
 import LoomCore
+@testable import LoomUI
 
 final class MetalSegmentedPolicyTests: XCTestCase {
     func testEveryPlatterComesFromTheSharedControlScenes() throws {

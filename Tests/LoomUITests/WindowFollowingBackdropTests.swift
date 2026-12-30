@@ -139,11 +139,9 @@ final class WindowFollowingBackdropTests: LoomUITestCase {
 
     func testGlassFollowsTheCurrentWindowAndStopsWatchingThePreviousOne() throws {
         let (view, window) = try makeView("")
-        let owner = LoomLayer()
-        let glass = LoomMetalGlass(layer: owner)
-        let group = LoomMetalGlassGroup(spacing: 0)
+        let group = LoomMetalGlassGroup(spacing: -1), glass = LoomMetalGlass(layer: LoomLayer())
         group.add(glass)
-        group.mount(on: owner)
+        let owner = CALayer()
         let renderer = view.renderer
         renderer.metalGlass.register(group, owner: owner)
         renderer.scheduleMetalGlass()
@@ -176,11 +174,9 @@ final class WindowFollowingBackdropTests: LoomUITestCase {
 
     func testGlassKeepsTheSnapshotKeyWhenTheHostDetaches() throws {
         let (view, window) = try makeView("")
-        let owner = LoomLayer()
-        let glass = LoomMetalGlass(layer: owner)
-        let group = LoomMetalGlassGroup(spacing: 0)
+        let group = LoomMetalGlassGroup(spacing: -1), glass = LoomMetalGlass(layer: LoomLayer())
         group.add(glass)
-        group.mount(on: owner)
+        let owner = CALayer()
         view.renderer.metalGlass.register(group, owner: owner)
         defer { view.renderer.metalGlass.drop(owner: owner) }
         hold(LoomMetalGlass.stillKey, false) { LoomMetalGlass.stillKey = $0 }
