@@ -1,7 +1,7 @@
 use super::super::super::swap;
 use crate::desktop::{media::runtime_samples::{copy, dimensions}, shader_fill};
 use super::super::{Batch, DisplayList, Stage, runtime_batch, soft::panel};
-use super::{Error, NativePage, Prepared, resources::{DecodedPicture, Face, NamedPictures, ShapedText}};
+use super::{Error, NativePage, PageResources, Prepared, TextureHosts, resources::{DecodedPicture, Face, NamedPictures, ShapedText}};
 use crate::desktop::media::named_pictures::StandIns;
 use loom_render::{
     Kind,
@@ -149,6 +149,20 @@ impl DesktopScenes {
         });
     }
 
+    pub(super) fn invalidate_textures(&mut self) {
+        if !self.elements.held.is_empty() { self.frames.await_sprite(); }
+    }
+
+    pub(super) fn prepare_hosted(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        pictures: &mut NamedPictures,
+        resources: &mut PageResources,
+        hosts: TextureHosts<'_>,
+    ) -> Result<(), Error> {
+        self.prepare(false, snapshot, pictures, &mut resources.scene_pictures, &mut resources.shader_text, &mut resources.effects, &mut None, hosts)
+    }
+
     pub fn prepare(
         &mut self,
         capture: bool,
@@ -158,10 +172,12 @@ impl DesktopScenes {
         shader_text: &mut Vec<(u32, Vec<TextLine>)>,
         effects: &mut Vec<SceneEffect>,
         missing: &mut Option<String>,
+        hosts: TextureHosts<'_>,
     ) -> Result<(), Error> {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.density();
         #[cfg(feature = "capture")]
         { self.frames.draw_seconds = crate::desktop::window::SCENE_DRAW_SECONDS.get(); }
+        if hosts.changed { self.invalidate_textures(); }
         if self.assets_changed() { self.frames.await_sprite(); }
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
@@ -194,7 +210,7 @@ impl DesktopScenes {
                             let image = pictures.borrow_mut().texture(asked.id, size, scale, accent);
                             return Ok(Some(app_picture(assets, asked, image, turn)));
                         }
-                        match elements.texture(snapshot, asked, scale, capture, stands_in.clone()) {
+                        match elements.texture(snapshot, asked, scale, capture, stands_in.clone(), hosts) {
                             Err((name, error)) if capture => {
                                 **missing.borrow_mut() = Some(name);
                                 Err(error)
@@ -363,7 +379,9 @@ impl HeldTexture {
         capture: bool,
         stands_in: Option<StandIns>,
         depth: usize,
+        hosts: TextureHosts<'_>,
     ) -> Result<Option<panel::PanelPicture>, (String, Error)> {
+        if hosts.guarded { return Ok(None); }
         let failed = |error| ("element texture".to_owned(), error);
         let Some(size) = self.display.show_texture(snapshot.layout, element, Grid { factor: 1., backing: scale }) else {
             return Err(failed(Error::Limit));
@@ -381,8 +399,12 @@ impl HeldTexture {
         self.page.scenes.elements.depth = depth + 1;
         self.page.pictures.stands_in = stands_in;
         let inner = Snapshot { display: &self.display, ..*snapshot };
-        self.page.prepare_resources(&inner, capture)?;
-        let prepared = self.page.resources.scene(&inner, Prepared::default());
+        self.page.prepare_resources(&inner, capture, Some(hosts))?;
+        let prepared = self.page.resources.scene(&inner, Prepared {
+            hosted: hosts.pages,
+            hosted_parts: hosts.parts,
+            ..Default::default()
+        });
         let mut stage = PanelStage(Stage { scale: scale as f32, ..Stage::default() });
         swap(&mut stage.0);
         self.panel.begin((width / scale) as f32, (height / scale) as f32);
@@ -400,6 +422,7 @@ impl ElementTextures {
         scale: f64,
         capture: bool,
         stands_in: Option<StandIns>,
+        hosts: TextureHosts<'_>,
     ) -> Result<Option<ShownTexture>, (String, Error)> {
         let Some(element) = loom_render::runtime::texture_source(snapshot, asked.consumer, asked.id).filter(|_| self.depth < MOST_NESTED_TEXTURES)
         else {
@@ -424,7 +447,7 @@ impl ElementTextures {
         let mut is_moving = false;
         if held.turn != self.turn {
             held.turn = self.turn;
-            match held.draw(snapshot, element, scale, capture, stands_in, self.depth) {
+            match held.draw(snapshot, element, scale, capture, stands_in, self.depth, hosts) {
                 Ok(Some(panel::PanelPicture::Unchanged)) => {}
                 Ok(Some(panel::PanelPicture::Drawn(width, height, rgba))) => {
                     held.picture = FillPicture::new(width, height, &rgba, asked.is_reduced);
@@ -508,7 +531,7 @@ fn texture(
     };
     let mut page = NativePage::default();
     page.pictures.stands_in = stands_in;
-    page.prepare_resources(&inner, capture)
+    page.prepare_resources(&inner, capture, Some(TextureHosts::default()))
         .map_err(|(name, error)| {
             *missing = Some(name);
             error
@@ -894,7 +917,7 @@ mod tests {
         let mut pictures = super::super::resources::NamedPictures::default();
         let (mut handles, mut shader_text, mut effects) = (Vec::new(), Vec::new(), Vec::new());
         scenes
-            .prepare(true, &snapshot, &mut pictures, &mut handles, &mut shader_text, &mut effects, &mut missing)
+            .prepare(true, &snapshot, &mut pictures, &mut handles, &mut shader_text, &mut effects, &mut missing, TextureHosts::default())
             .unwrap();
         assert_eq!(handles.len(), 1);
         let prepared = scenes.frames.images()[0].pixels.clone();

@@ -25,7 +25,7 @@ public final class FlightPicture {
         let picture = FlightPicture(loom_image_create()), layer = e.layerFrame, bounds = withPadding ? e.frame : layer
         guard picture.id > 0 else { return nil }
         loom_snapshot_begin()
-        let drawn = loom_host_page_element_picture(handle, UInt64(truncatingIfNeeded: element), Float(layer.width), Float(layer.height), Float(screen.scale), Float(layer.minX - bounds.minX), Float(layer.minY - bounds.minY))
+        let drawn = loom_host_page_element_picture(handle, UInt64(truncatingIfNeeded: element), Float(layer.width), Float(layer.height), Float(screen.scale), Float(layer.minX - bounds.minX), Float(layer.minY - bounds.minY), true)
         return loom_snapshot_end(picture.id, 0, 0, Float(bounds.width), Float(bounds.height)) && drawn ? picture : nil
     }
 }
