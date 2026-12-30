@@ -27,6 +27,7 @@ final class PortableContextPaintTests: XCTestCase {
 
         func image(of text: LoomHostTextLayout, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
             texts += 1
+            regions.append(frame)
             let width = Int((frame.width * scale).rounded()), height = Int((frame.height * scale).rounded())
             var pixels = [UInt8](repeating: 0, count: width * height * 4)
             let area = CGRect(origin: .zero, size: text.size)
@@ -300,6 +301,25 @@ final class PortableContextPaintTests: XCTestCase {
         let turned = shot(.transformed(LoomTransform(rotationAngle: 0.4), [.text(LoomContextText(label, at: CGPoint(x: 6, y: 3)))]))
         XCTAssertGreaterThan(turned.painted, 100)
         XCTAssertEqual(turned.alpha(39, 0), 0)
+    }
+
+    func testLaidOutTextIsAskedOnlyForTheDirtyPart() throws {
+        LoomTextShapers.current = PlainShaper()
+        let backend = Backend(), tiles = LoomContextPaintTiles()
+        LoomPictureBackends.current = backend
+        defer {
+            LoomTextShapers.reset()
+            LoomPictureBackends.current = nil
+        }
+        let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
+        let layout = try XCTUnwrap(label.layout(width: .greatestFiniteMagnitude))
+        for scale in [1.5, 1] as [CGFloat] {
+            tiles.plan = .text(LoomContextText(layout, pictures: [], at: CGPoint(x: 2, y: 3)))
+            let whole = shot(tiles, scale: scale)
+            tiles.invalidate(CGRect(x: 10, y: 5, width: 4, height: 2))
+            XCTAssertEqual(shot(tiles, scale: scale).bytes, whole.bytes)
+        }
+        XCTAssertEqual(backend.regions.last, CGRect(x: 7, y: 1, width: 6, height: 4))
     }
 
     func testPreparedInkIsAskedOnlyForTheDirtyPart() throws {

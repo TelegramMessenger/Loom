@@ -118,7 +118,8 @@ public struct LoomContextCanvas: LoomPaintCanvas {
             restore()
         case let .native(.lines(layout, pictures, point)):
             if let layout, CGRect(origin: point, size: layout.size).insetBy(dx: -2, dy: -2).intersects(dirtyRect) {
-                show(LoomContextTexts.picture(of: layout, scale: unit), at: point)
+                let place = LoomContextTexts.settled(point, scale: unit)
+                show(LoomContextTexts.picture(of: layout, scale: unit, within: dirtyRect.offsetBy(dx: -place.x, dy: -place.y)), at: place)
             }
             for picture in pictures { show(picture, at: point) }
         }
