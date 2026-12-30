@@ -1,7 +1,7 @@
 use super::{Kind, Machine, Programs, pictures::{FillPicture, FillPictures, sample, sample_layer, sample_rgba}};
 use loom_pixels::{share, workers};
 use loom_runtime::{
-    display::{SceneShader, ShaderInstance, ShaderPlacement},
+    display::{FillBlur, SceneShader, ShaderInstance, ShaderPlacement},
     identity::InstanceId,
     session::Session,
 };
@@ -425,9 +425,14 @@ struct CompiledFill {
     machine: Arc<Machine<16>>,
 }
 
+enum ChainPass {
+    Shader(Arc<Machine<16>>),
+    Blur(FillBlur),
+}
+
 struct ChainStep {
     cost: u64,
-    machine: Arc<Machine<16>>,
+    pass: ChainPass,
     arguments: [[f32; 4]; 8],
     scale: [f32; 2],
 }
@@ -651,12 +656,55 @@ impl DocumentFills {
         shader
             .passes
             .iter()
-            .filter_map(|pass| Some((pass, pass.name.as_deref()?)))
-            .map(|(pass, name)| {
-                let (cost, machine) = self.compiled_fill(session, name, &STEPS)?;
-                Some(ChainStep { cost, machine, arguments: pass.arguments, scale: pass.scale })
+            .map(|step| {
+                let (cost, pass) = if let Some(blur) = step.blur {
+                    let taps = blur.radius.map(|r| (r * 3.).ceil().min(48.) as u64);
+                    (16 * (1 + taps[0] + taps[1]), ChainPass::Blur(blur))
+                } else {
+                    let (cost, machine) = self.compiled_fill(session, step.name.as_deref()?, &STEPS)?;
+                    (cost, ChainPass::Shader(machine))
+                };
+                Some(ChainStep { cost, pass, arguments: step.arguments, scale: step.scale })
             })
             .collect()
+    }
+
+    fn blur_step(&mut self, before: &FillImage, blur: FillBlur, [width, height]: [usize; 2], size: [f64; 2]) -> Option<FillImage> {
+        self.remaining = self.remaining.checked_sub(width * height)?;
+        let [w, h] = size.map(|n| n as f32);
+        let density = [width as f32 / w, height as f32 / h];
+        if density.iter().any(|d| !d.is_finite() || *d <= 0.) {
+            return None;
+        }
+        let mut pixels = if [width, height] == [before.width, before.height] {
+            loom_pixels::floats(&before.pixels, width, height, width * 4)?
+        } else {
+            let mut scaled = Vec::with_capacity(width * height * 4);
+            for y in 0..height {
+                for x in 0..width {
+                    let uv = [(x as f32 + 0.5) / width as f32, (y as f32 + 0.5) / height as f32];
+                    scaled.extend(sample_rgba(before.width, before.height, &before.pixels, uv));
+                }
+            }
+            scaled
+        };
+        let [x, y, a, b] = blur.within;
+        let within = (blur.flags & 4 != 0 && x.max(0.) < (x + a).min(w) && y.max(0.) < (y + b).min(h))
+            .then_some([x / w, y / h, (x + a) / w, (y + b) / h]);
+        let look = loom_pixels::Blur {
+            radius: (blur.radius[0] * density[0]).min(16.),
+            radius_y: (blur.radius[1] * density[1]).min(16.),
+            within,
+            extends_edges: blur.flags & 1 != 0,
+            linear_light: blur.flags & 2 != 0,
+            size: [width as f64, height as f64],
+            scale: 1.,
+        };
+        loom_pixels::blur(&mut pixels, width, height, &look).then(|| FillImage {
+            width,
+            height,
+            pixels: loom_pixels::bytes(&pixels).into(),
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -672,20 +720,25 @@ impl DocumentFills {
     ) -> Option<(FillImage, f64)> {
         let mut done = 0.;
         for (at, step) in steps.iter().enumerate() {
-            let machine = (*step.machine).clone();
-            let covers = at + 1 == steps.len();
-            let (image, work) = self.run_step(
-                machine,
-                step.cost,
-                busy,
-                &step.arguments,
-                shader,
-                step.sides(whole),
-                size,
-                pictures,
-                before.as_ref(),
-                covers,
-            )?;
+            let sides = step.sides(whole);
+            let (image, work) = match &step.pass {
+                ChainPass::Shader(machine) => self.run_step(
+                    (**machine).clone(),
+                    step.cost,
+                    busy,
+                    &step.arguments,
+                    shader,
+                    sides,
+                    size,
+                    pictures,
+                    before.as_ref(),
+                    at + 1 == steps.len(),
+                )?,
+                ChainPass::Blur(blur) => {
+                    let image = self.blur_step(before.as_ref()?, *blur, sides, size)?;
+                    (image, step.work() * (sides[0] * sides[1]) as f64)
+                }
+            };
             before = Some(image);
             done += work;
         }
@@ -702,7 +755,7 @@ impl DocumentFills {
         pictures: &FillPictures,
     ) -> Option<FillImage> {
         let (cost, machine) = self.compiled_fill(session, &shader.name, &[Kind::Fill])?;
-        let mut steps = vec![ChainStep { cost, machine, arguments: shader.arguments, scale: [1.; 2] }];
+        let mut steps = vec![ChainStep { cost, pass: ChainPass::Shader(machine), arguments: shader.arguments, scale: [1.; 2] }];
         steps.extend(self.chain_steps(session, shader)?);
         let is_moving = shader.moving || pictures.is_moving;
         let whole = self.sides((chain_cost(&steps) * 16.).round() as u64, is_moving, size, scale)?;
