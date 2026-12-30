@@ -133,6 +133,10 @@ fn unknown_names_and_options_are_refused() {
         assert_eq!(check("grows", options), (2, String::new(), message.into()));
     }
     assert_eq!(check("grows", &["--shot", "a.png"]).0, 2);
+    for option in ["--data", "--pictures"] {
+        let window = Command::new(env!("CARGO_BIN_EXE_loom-tools")).arg(screen("grows")).args([option, "none"]).output().unwrap();
+        assert!(!window.status.success() && window.stdout.is_empty(), "{option}");
+    }
 }
 
 fn read(file: &str) -> Value {
@@ -245,6 +249,9 @@ ZStack(alignment: .topLeading) {
     assert!(list(&report, "pictures").iter().all(|picture| {
         number(picture, "rows") == 0 && text(picture, "step") == "open" && number(picture, "frame") == 44
     }));
+    assert_eq!(fs::read_dir(&pictures).unwrap().count(), 16);
+    let again = run(&file, &["--pictures", &pictures]);
+    assert_eq!((again.0, again.1.as_str()), (2, ""));
     let image = image::open(Path::new(&pictures).join("dark-wide-long-ltr-none.png")).unwrap().to_rgba8();
     assert_eq!(image.dimensions(), (1080, 720));
     assert_eq!(image.get_pixel(540, 360).0, [212, 31, 56, 255]);
