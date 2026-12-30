@@ -1493,11 +1493,6 @@ extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordin
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ca_hold(handle: u64, identity: u64, holds: bool) -> u64 {
-    guard(0, || crate::mac_display::hold(handle, identity, holds).unwrap_or(0))
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_ca_letters(handle: u64, page: u64, node: u32, ordinal: u32) -> u64 {
     guard(0, || crate::mac_display::letters(handle, page, node, ordinal).unwrap_or(0))
 }
@@ -5600,18 +5595,6 @@ mod search_field {
     }
 
     #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
-    pub(super) struct Slide { target: f64, from: f64, start: f64, offset: f64, known: bool, focused: bool }
-
-    impl Slide {
-        fn moved(self, x: f64, focused: bool, still: bool, time: f64) -> Self {
-            let mut slide = loom_render::search_slide::Slide::resumed(self.known.then_some(self.target), self.focused, self.from, self.start);
-            let offset = slide.offset(x, focused, still, time);
-            Self { target: x, from: slide.from, start: slide.start, offset, known: true, focused }
-        }
-    }
-
-    #[repr(C)]
     #[derive(Default)]
     struct Frames {
         holder: ControlRect, icon: ControlRect, prompt: ControlRect,
@@ -5669,28 +5652,10 @@ mod search_field {
                 input: layout.input().into(), spinner: layout.spinner().into(), inset: layout.inset(),
             }
         };
-        fn loom_search_slide(slide:Slide,x:f64,focused:bool,still:bool,time:f64) -> Slide = Slide { offset: 0., ..slide }, slide.moved(x, focused, still, time);
         fn loom_search_clear(metrics:Metrics,scale:f64,zone:bool) -> ControlRect = ControlRect::default(), {
             let layout = metrics.layout();
             if zone { layout.clear_zone(scale).into() } else { layout.clear(scale).into() }
         };
-    }
-
-    #[test]
-    fn the_prompt_slides_from_where_it_was_only_when_the_focus_changes() {
-        let step = |slide, x, focused, still, time| loom_search_slide(slide, x, focused, still, time);
-        let first = step(Slide::default(), 110., false, false, 0.);
-        assert_eq!(first, Slide { target: 110., known: true, ..Slide::default() });
-        let moved = step(first, 90., false, false, 1.);
-        assert_eq!((moved.offset, moved.target), (0., 90.));
-        let opened = step(moved, 10., true, false, 2.);
-        assert_eq!(opened, Slide { target: 10., from: 80., start: 2., offset: 80., known: true, focused: true });
-        let middle = step(opened, 10., true, false, 2.1);
-        assert!(middle.offset > 1. && middle.offset < 40., "{}", middle.offset);
-        let back = step(middle, 90., false, false, 2.1);
-        assert_eq!((back.offset, back.start), (middle.offset - 80., 2.1));
-        assert_eq!(step(back, 90., false, false, 2.3).offset, 0.);
-        assert_eq!(step(back, 10., true, true, 3.), Slide { target: 10., start: 2.1, known: true, focused: true, ..Slide::default() });
     }
 }
 
@@ -6024,8 +5989,6 @@ use crate::access;
 use loom_runtime::access::Role;
 
 control_calls! {
-    fn loom_access_role(kind:u8,traits:access::Traits) -> u8 = 255, access::role(kind,traits);
-    fn loom_access_text(actions:bool,parent:bool,press:bool,links:bool,single:bool) -> u8 = 255, Role::text(actions,parent,press,links,single).map_or(255,|r|r as u8);
     fn loom_access_distance(start:f64,end:f64,low:f64,high:f64) -> f64 = f64::NAN, access::distance(start,end,low,high);
 }
 
@@ -6218,10 +6181,7 @@ control_calls! {
     fn loom_shown_extend(start:isize,end:isize,index:isize) -> ShownRange = NO_RANGE, if index < 0 {ShownRange{start,end}} else {ShownRange{start:start.min(index),end:end.max(index)}};
 }
 
-use loom_runtime::access as spoken;
-
 control_calls! {
-    fn loom_access_chevron(point:u32) -> bool = false, char::from_u32(point).is_some_and(spoken::is_chevron);
     fn loom_access_shown_frame(clipped:bool,offscreen:bool,trusted:bool,visible:bool) -> u8 = 0, if trusted && !clipped && (offscreen || visible) {1} else if visible {2} else {0};
 }
 
@@ -6239,21 +6199,6 @@ extern "C" fn loom_access_flags(name:*const u8,length:usize) -> u8 {
     })
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_access_trim(text:*const u8,length:usize,chevrons:bool) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER,|| crate::bytes(|| shown_string(text,length,|s| {
-        Some(if chevrons {spoken::trimmed(s)} else {spoken::trim_text(s.to_owned())}.into_bytes())
-    })))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_access_single_link(text:*const u8,length:usize,start:isize,count:isize) -> bool {
-    guard(false, || shown_string(text,length,|s|{
-        let from=usize::try_from(start).ok()?;
-        let end=from.checked_add(usize::try_from(count).ok()?)?;
-        Some(spoken::is_single_link(s,from..end))
-    }).unwrap_or(false))
-}
 use crate::flight;
 
 use loom_render::word_dust::{HostedWord as DustWord, native as dust_native};
@@ -6305,8 +6250,8 @@ control_calls! {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_access_tree(id: u64, sensitive: bool, surface: crate::page::SpokenSurface, x: f64, y: f64, focus: u64, recited: *const u32, count: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(recited, count, |recited| crate::page::recited_tree(id, sensitive, surface, x, y, focus, recited.unwrap_or_default())))
+extern "C" fn loom_access_tree(id: u64, sensitive: bool, surface: crate::page::SpokenSurface, x: f64, y: f64, focus: u64, recited: *const u32, count: usize, shown: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(recited, count, |recited| lend(shown, length, |shown| crate::page::recited_tree(id, sensitive, surface, x, y, focus, recited.unwrap_or_default(), shown.unwrap_or_default()))))
 }
 
 control_calls! {
@@ -6330,31 +6275,6 @@ control_calls! {
     fn loom_span_place(bounds:scroll::PinBounds,offset:f64,scale:f64,viewport:f64,leaders:*const scroll::PinBounds,count:usize,path:*const f64,length:usize,relative:bool,spot:f64)
         -> scroll::PinPlacement = scroll::PinPlacement { leader: -1, ..Default::default() },
         lend(leaders, count, |values| lend(path, length, |steps| bounds.along(offset, scale, viewport, values.unwrap_or_default().iter().copied(), steps.unwrap_or_default(), relative, spot)));
-    fn loom_span_layer(start:f64,end:f64,height:f64,origin:f64,viewport:f64,
-        first:isize,target:isize,before:bool,lower:bool,level:isize,rule:scroll::PinBounds) -> scroll::PinLayer = scroll::PinLayer::default(), {
-        scroll::PinLayer::resolve(start, end, height, origin, viewport, first, target,
-            before, lower, level, rule).unwrap_or_default()
-    };
-    fn loom_span_leaders(layers:*const scroll::PinLayer,count:usize,index:usize,out:*mut usize) -> usize = 0, {
-        let mut size = 0;
-        let result = fill(layers, count, out, count, |layers, output| {
-            let Some(layer) = layers.get(index) else { return false };
-            size = layer.leaders(layers, output);
-            true
-        });
-        if result == DONE { size } else { 0 }
-    };
-    fn loom_span_moved(from:f64,old_end:f64,offset:f64,end:f64,handler:bool) -> bool = false,
-        scroll::PinLayer::moved(from, old_end, offset, end, handler);
-    fn loom_span_keeps(origin:f64,at:f64,old:f64,previous:f64,distance:f64) -> bool = false,
-        scroll::PinLayer::keeps(origin, at, old, previous, distance);
-    fn loom_span_range(offsets:*const f64,heights:*const f64,count:usize,origin:f64,top:f64,bottom:f64,window:bool,previous:usize,old:scroll::PinRange)
-        -> scroll::PinRange = scroll::PinRange::default(), {
-            lend(offsets, count, |ys| lend(heights, count, |hs| {
-                let range = scroll::PinBounds::rows(ys.unwrap_or_default(), hs.unwrap_or_default(), origin, top, bottom, window.then_some((previous, old.first..old.end)));
-                scroll::PinRange { first: range.start, end: range.end }
-            }))
-        };
     fn loom_span_turns(bounds:scroll::PinBounds,leaders:*const scroll::PinBounds,count:usize,out:*mut f64,length:usize) -> usize = 0, {
         let mut n = 0;
         let result = fill(leaders, count, out, length, |input, output| {
@@ -6365,20 +6285,6 @@ control_calls! {
             true
         });
         if result == DONE { n } else { 0 }
-    };
-    fn loom_span_motion(bounds:scroll::PinBounds,old:scroll::PinBounds,from:f64,known:bool,end:f64,release:bool,out:*mut f64,length:usize) -> usize = 0, {
-        if length != 10 { 0 } else {
-            lend_mut(out, length, |output| {
-                let Some(v) = output else { return 0 };
-                let mut n = 0;
-                bounds.motion(old, known.then_some(from), release.then_some(end), |t, y| {
-                    v[n] = t;
-                    v[n + 5] = y;
-                    n += 1;
-                });
-                n
-            })
-        }
     };
 }
 
@@ -6702,10 +6608,6 @@ control_calls! {
     fn loom_segment_turn(page:u64,x:f64,y:f64,slide:crate::page::Slide,phase:u64,momentum:u64,dx:f64,dy:f64,shift:bool,continuing:bool) -> crate::page::SegmentStep = Default::default(), crate::page::turn_segments(page,x,y,slide,phase,momentum,dx,dy,shift,continuing).unwrap_or_default();
 }
 
-control_calls! {
-    fn loom_reveal_probe(event:scroll::RevealInput) -> scroll::RevealDecision = Default::default(), scroll::probe_reveal(event);
-    fn loom_reveal_turn(event:scroll::RevealInput,present:bool,rtl:bool,same:bool,active:bool,open:bool) -> scroll::RevealDecision = Default::default(), scroll::reveal_turn(event,present,rtl,same,active,open);
-}
 
 control_calls! {
     fn loom_paging_open(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::paging_open(id);
@@ -6724,7 +6626,6 @@ control_calls! {
 
 impl Number for scroll::SwipeLabel {}
 impl Number for scroll::PinBounds {}
-impl Number for scroll::PinLayer {}
 #[unsafe(no_mangle)]
 extern "C" fn loom_swipe_layout(p:scroll::SwipePlacement,labels:*const scroll::SwipeLabel,count:usize)->LoomBridgeAnswer{
     guard(FAILED_ANSWER, || {

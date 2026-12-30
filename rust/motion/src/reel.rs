@@ -2,7 +2,7 @@ use super::{
     batch_capacity, end_frame, frame_key, is_over, Batch, Clock, ClockId, Element, FrameAsk, FrameKey, FrameStore, Source, SourceState,
     MAX_BATCH_STEP, MAX_FRAME_SIDE, MAX_KEY_BYTES, SHOWN_RATE, STORE_BYTES,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use crate::media_clock::{MediaEvent, MediaShown, MediaSource};
 
 const REEL_BYTES: usize = STORE_BYTES / 4;
@@ -16,6 +16,7 @@ struct Held {
 }
 
 pub(super) struct Playing {
+    at: (u64, u64),
     held: Held,
     clock: ClockId,
     piece: usize,
@@ -29,6 +30,7 @@ const WHOLE_BYTES: usize = STORE_BYTES / 4 * 3;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reel {
     pub frames: Vec<usize>,
+    pub preview: Option<usize>,
     pub piece: usize,
     pub number: u64,
     pub length: usize,
@@ -55,23 +57,39 @@ fn frames_in(ranges: &[&Held]) -> usize {
     marked.iter().map(|word| word.count_ones() as usize).sum()
 }
 
-fn sharers(playing: &HashMap<(u64, u64), Playing>, held: &Held, clock: &ClockId) -> (usize, usize, usize, bool) {
-    let whole: HashMap<&Held, usize> =
-        playing.values().filter(|one| one.is_settled && one.piece == 0).map(|one| (&one.held, one.bytes)).collect();
-    let mut ranges: HashMap<&FrameKey, Vec<&Held>> = HashMap::new();
-    for held in whole.keys() {
-        ranges.entry(&held.frame).or_default().push(held);
+#[derive(Default)]
+pub(super) struct Budget {
+    whole: usize,
+    windows: usize,
+    streaming: usize,
+    stills: usize,
+}
+
+impl Budget {
+    fn count(&mut self, players: &[Playing], add: bool) {
+        let adjust = |value: &mut usize, bytes| if add { *value += bytes } else { *value -= bytes };
+        let full = |p: &Playing| p.is_settled && p.piece == 0;
+        match players {
+            [] => return,
+            [one] if full(one) => adjust(&mut self.whole, one.bytes),
+            [one] => {
+                adjust(&mut self.windows, one.window);
+                adjust(&mut self.streaming, 1);
+            }
+            _ => {
+                let ranges: Vec<_> = players.iter().filter(|one| full(one)).map(|one| &one.held).collect();
+                let frame = &players[0].held.frame;
+                adjust(&mut self.whole, frames_in(&ranges) * frame.width as usize * frame.height as usize * 4);
+                for (i, one) in players.iter().enumerate() {
+                    if ranges.contains(&&one.held) || players[..i].iter().any(|p| p.held == one.held && p.clock == one.clock) {
+                        continue;
+                    }
+                    adjust(&mut self.windows, one.window);
+                    adjust(&mut self.streaming, 1);
+                }
+            }
+        }
     }
-    let bytes = ranges.iter().map(|(frame, ranges)| frames_in(ranges) * frame.width as usize * 4 * frame.height as usize).sum();
-    let mut others: HashSet<(&Held, &ClockId)> = playing.values().map(|one| (&one.held, &one.clock)).collect();
-    others.insert((held, clock));
-    let count = others.iter().filter(|(other, _)| !whole.contains_key(*other)).count();
-    let windows: HashMap<(&Held, &ClockId), usize> = playing
-        .values()
-        .filter(|one| !whole.contains_key(&one.held) && (&one.held, &one.clock) != (held, clock))
-        .map(|one| ((&one.held, &one.clock), one.window))
-        .collect();
-    (count.max(1), bytes, windows.values().sum(), whole.contains_key(held))
 }
 
 fn position_at(seconds: f64, pass: f64, step: f64, length: usize) -> usize {
@@ -92,22 +110,36 @@ impl<P> FrameStore<P> {
         if self.bytes + needed <= STORE_BYTES {
             return true;
         }
-        self.swept = false;
-        let mut held: HashSet<(&FrameKey, usize)> = HashSet::new();
-        for element in self.elements.values() {
-            held.extend(element.ahead.iter().map(|&index| (&element.frame, index)));
-        }
-        let mut oldest: Vec<_> = self.pictures.iter_mut().collect();
-        oldest.sort_by(|a, b| a.1.used.total_cmp(&b.1.used));
-        for (frame, pictures) in oldest {
-            let bytes = &mut self.bytes;
-            pictures.frames.retain(|&index, (_, size)| {
-                let keeps = *bytes + needed <= STORE_BYTES || held.contains(&(frame, index));
-                if !keeps {
-                    *bytes -= *size;
+        let mut held: HashMap<&FrameKey, Vec<u64>> = HashMap::new();
+        for element in self.elements.values().filter(|element| !element.ahead.is_empty()) {
+            let marked = held.entry(&element.frame).or_default();
+            for &index in &element.ahead {
+                if marked.len() <= index / 64 {
+                    marked.resize(index / 64 + 1, 0);
                 }
-                keeps
-            });
+                marked[index / 64] |= 1 << (index % 64);
+            }
+        }
+        let mut oldest: Vec<_> = self.pictures.iter_mut().filter(|(_, pictures)| !pictures.frames.is_empty()).collect();
+        oldest.sort_by(|a, b| a.1.used.total_cmp(&b.1.used));
+        for keep_preview in [true, false] {
+            let limit = if keep_preview { STORE_BYTES - STORE_BYTES / 16 } else { STORE_BYTES };
+            for (frame, pictures) in &mut oldest {
+                if self.bytes + needed <= limit {
+                    return true;
+                }
+                let preview = pictures.on_screen.or(pictures.latest);
+                let marked = held.get(*frame);
+                let is_held = |index: usize| marked.and_then(|words| words.get(index / 64)).is_some_and(|word| word >> (index % 64) & 1 == 1);
+                let bytes = &mut self.bytes;
+                pictures.frames.retain(|&index, (_, size)| {
+                    let keeps = *bytes + needed <= limit || keep_preview && preview == Some(index) || is_held(index);
+                    if !keeps {
+                        *bytes -= *size;
+                    }
+                    keeps
+                });
+            }
         }
         self.bytes + needed <= STORE_BYTES
     }
@@ -126,7 +158,6 @@ impl<P> FrameStore<P> {
             return reel;
         };
         let refused = self.refused.remove(&at);
-        let before = self.playing.remove(&at);
         if !(1..=MAX_FRAME_SIDE).contains(&width)
             || !(1..=MAX_FRAME_SIDE).contains(&height)
             || width as usize * 4 * height as usize > STORE_BYTES
@@ -138,6 +169,7 @@ impl<P> FrameStore<P> {
             self.refused.insert(at, shown);
             return reel;
         }
+        let before = self.unplay(at);
         let frame = FrameKey { key: key.to_owned(), width, height };
         let now = self.now;
         let id = if source.repeats() { ClockId::Shared(name.to_owned()) } else { ClockId::Own(owner, element) };
@@ -145,10 +177,9 @@ impl<P> FrameStore<P> {
             self.clocks.remove(&id);
         }
         let is_new = self.elements.get(&at).is_none_or(|known| known.clock != id || known.frame != frame);
-        let changes = is_new && (self.elements.contains_key(&at) || !self.refresh_shared_loop(&id, &frame));
-        if changes {
+        if is_new {
             self.leaving(at);
-            self.sweep();
+            self.reels_changed = true;
         }
         let asks = &mut self.asks;
         let opened = self.sources.entry(frame.key.clone()).or_insert_with(|| {
@@ -163,18 +194,25 @@ impl<P> FrameStore<P> {
         let mut ahead = Vec::new();
         let mut ask = None;
         let mut events = Vec::new();
+        let mut moving = false;
         if let SourceState::Ready(info, timeline) = &opened.state
             && let Some(range @ (first, last)) = source.range(info.frames)
         {
             (pictures.tintable, pictures.total) = (info.tintable, info.frames);
             reel.tintable = info.tintable;
             pictures.loops |= source.repeats();
-            let every = info.rate.div_ceil(source.rate().map_or(SHOWN_RATE, |rate| rate.clamp(1, SHOWN_RATE))).max(1) as usize;
+            let mut every = info.rate.div_ceil(source.rate().map_or(SHOWN_RATE, |rate| rate.clamp(1, SHOWN_RATE))).max(1) as usize;
             let holds = self.is_reduced && source.repeats();
             let plays = !holds && source.resting(range).is_none() && !source.has("paused") && last > first;
+            let bytes = width as usize * 4 * height as usize;
+            if source.repeats() && info.frames <= super::CLIP_FRAMES && source.rate().is_none() && every == 1 && first == 0 && last + 1 == info.frames {
+                let demand = (info.frames * bytes).saturating_mul(self.elements.len().max(1));
+                if demand > WHOLE_BYTES && info.frames.div_ceil(2) * bytes <= WHOLE_BYTES {
+                    every = 2;
+                }
+            }
             let length = (last - first) / every + 1;
             let step_seconds = every as f64 / f64::from(info.rate);
-            let bytes = width as usize * 4 * height as usize;
             let held = (STORE_BYTES / bytes).min(room);
             let per_second = (f64::from(info.rate) / every as f64).ceil() as usize;
             let total = length.saturating_mul(bytes);
@@ -204,24 +242,19 @@ impl<P> FrameStore<P> {
                 let stands = source.resting(range).unwrap_or(if is_done { end_frame(&source, range) } else { first + position * every });
                 (false, stands)
             };
-            let whole = || settled == Some(0) || self.playing.values().any(|one| one.is_settled && one.piece == 0 && one.held == mine);
+            let whole = || settled == Some(0) || pictures.players.iter().any(|one| one.is_settled && one.piece == 0 && one.held == mine);
             let (piece, spare) = if !moves || length <= room && total <= WHOLE_BYTES && whole() {
                 (0, 0)
             } else {
-                let (sharers, whole_bytes, taken, is_held_whole) = sharers(&self.playing, &mine, &id);
-                let standing: usize = self
-                    .elements
-                    .iter()
-                    .filter(|(element, _)| **element != at && !self.playing.contains_key(element))
-                    .map(|(_, one)| one.frame.width as usize * 4 * one.frame.height as usize)
-                    .sum();
+                let shared = pictures.players.iter().any(|p| p.held == mine && p.clock == id);
+                let sharers = (self.budget.streaming + usize::from(!shared)).max(1);
+                let whole_bytes = self.budget.whole;
                 let free = (STORE_BYTES / 8 * 7).saturating_sub(whole_bytes);
                 let share = (free / sharers).min(REEL_BYTES);
                 let window = ((share / 2) / bytes).max((free / sharers / 2 / bytes).min(4));
-                let spare = free.saturating_sub(taken + standing);
+                let spare = free.saturating_sub(self.budget.windows + self.budget.stills);
                 let part = per_second.min(window).min(held / 2).min(spare / 2 / bytes).max(1);
                 let piece = match settled {
-                    _ if is_held_whole => 0,
                     Some(0) => 0,
                     Some(before) => before.min(part),
                     None if length <= room && total <= share.min(spare) && whole_bytes + total <= WHOLE_BYTES => 0,
@@ -248,14 +281,19 @@ impl<P> FrameStore<P> {
             events.retain(|event| matches!(event, MediaEvent::Ended { .. }));
             reel.events = events;
             let is_complete = wanted.iter().all(|index| pictures.frames.contains_key(index));
-            ahead = wanted.clone();
+            ahead = wanted;
+            let wanted_count = ahead.len();
             let end = end_frame(&source, range);
             if moves && !source.repeats() && !ahead.contains(&end) {
                 ahead.push(end);
             }
             if moves {
                 let is_settled = is_complete || settled.is_some();
-                self.playing.insert(at, Playing { held: mine, clock: id.clone(), piece, bytes: total, window: wanted.len().min(length) * bytes, is_settled });
+                let window = wanted_count.min(length) * bytes;
+                moving = true;
+                self.budget.count(&pictures.players, false);
+                pictures.players.push(Playing { at, held: mine, clock: id.clone(), piece, bytes: total, window, is_settled });
+                self.budget.count(&pictures.players, true);
             }
             if is_complete && is_shown && (source.resting(range).is_none() || pictures.frames.contains_key(&first)) {
                 clock.shown.get_or_insert_with(|| MediaShown { frame: first, moves: true, events: Vec::new() });
@@ -264,8 +302,7 @@ impl<P> FrameStore<P> {
                 reel.events.retain(|event| !matches!(event, MediaEvent::Ended { .. }));
             }
             if is_complete {
-                reel.frames = wanted.clone();
-                reel.key = Some(frame.clone());
+                reel.frames = ahead[..wanted_count].to_vec();
                 (reel.seconds, reel.step) = if moves { (pass_seconds, step_seconds) } else { (0., 0.) };
                 reel.elapsed = clock.clock.elapsed(now);
                 reel.passes = if source.repeats() { 0 } else { source.passes() };
@@ -274,6 +311,10 @@ impl<P> FrameStore<P> {
                     reel.events.insert(0, MediaEvent::Loaded { frames: info.frames });
                     told = Some(frame.key.clone());
                 }
+            } else {
+                reel.preview = Some(stands).filter(|at| pictures.frames.contains_key(at)).or_else(|| {
+                    pictures.on_screen.filter(|at| source.repeats() && (first..=last).contains(at) && pictures.frames.contains_key(at))
+                });
             }
             if !pictures.failed
                 && pictures.asked.is_none()
@@ -289,6 +330,13 @@ impl<P> FrameStore<P> {
                 };
                 ask = Some((start, step, count));
             }
+        } else if source.repeats() {
+            reel.preview = pictures.on_screen.filter(|at| pictures.frames.contains_key(at));
+            reel.tintable = pictures.tintable;
+        }
+        if let Some(index) = reel.preview.or_else(|| reel.frames.first().copied()) {
+            pictures.on_screen = Some(index);
+            reel.key = Some(frame.clone());
         }
         let is_broken = matches!(opened.state, SourceState::Failed) || pictures.failed;
         if is_broken && !has_failed {
@@ -299,16 +347,13 @@ impl<P> FrameStore<P> {
             reel.events.retain(|event| !matches!(event, MediaEvent::Ended { .. }));
         }
         let turn = self.turns.get(&owner).copied().unwrap_or(0);
-        self.swept &= matches!(id, ClockId::Shared(_));
+        if !moving { self.budget.stills += width as usize * 4 * height as usize; }
         self.elements.insert(at, Element { clock: id, frame: frame.clone(), picture: None, index: None, ahead, turn, told, has_failed });
-        if changes {
-            self.sweep();
-        }
         if let Some((first, step, mut count)) = ask {
             let size = frame.width as usize * 4 * frame.height as usize;
             let flight = self.in_flight();
-            while count > 0 && !self.room_for(flight + count * size) {
-                count -= 1;
+            if !self.room_for(flight + count * size) {
+                count = STORE_BYTES.saturating_sub(self.bytes + flight) / size;
             }
             if count == 0 {
                 reel.is_held_back = true;
@@ -325,22 +370,24 @@ impl<P> FrameStore<P> {
         self.pictures.get(frame)?.frames.get(&index).map(|(pixels, _)| pixels)
     }
 
-    fn refresh_shared_loop(&mut self, id: &ClockId, frame: &FrameKey) -> bool {
-        if !self.swept
-            || !matches!(id, ClockId::Shared(_))
-            || !self.pictures.get(frame).is_some_and(|pictures| pictures.visible)
-            || self.sources.values().any(|source| !source.visible && self.now - source.used > super::KEEP_SECONDS)
-            || !self.elements.values().any(|other| other.clock == *id && other.frame == *frame)
-        {
-            return false;
+    fn unplay(&mut self, at: (u64, u64)) -> Option<Playing> {
+        let frame = &self.elements.get(&at)?.frame;
+        let players = &mut self.pictures.get_mut(frame)?.players;
+        if let Some(i) = players.iter().position(|p| p.at == at) {
+            self.budget.count(players, false);
+            let old = players.swap_remove(i);
+            self.budget.count(players, true);
+            Some(old)
+        } else {
+            self.budget.stills = self.budget.stills.saturating_sub(frame.width as usize * 4 * frame.height as usize);
+            None
         }
-        for source in self.sources.values_mut().filter(|source| source.visible) {
-            source.used = self.now;
-        }
-        for pictures in self.pictures.values_mut().filter(|pictures| pictures.visible) {
-            pictures.used = self.now;
-        }
-        true
+    }
+
+    pub(super) fn release_reels(&mut self, owner: u64) {
+        if self.budget.stills + self.budget.windows + self.budget.whole == 0 { return; }
+        let removed: Vec<_> = self.elements.keys().copied().filter(|at| at.0 == owner).collect();
+        for at in removed { self.unplay(at); }
     }
 
     fn leaving(&mut self, at: (u64, u64)) {
@@ -361,11 +408,9 @@ impl<P> FrameStore<P> {
     pub fn forget(&mut self, owner: u64, element: u64) {
         self.leaving((owner, element));
         self.refused.remove(&(owner, element));
-        self.playing.remove(&(owner, element));
-        let removed = self.elements.remove(&(owner, element));
-        if removed.is_none_or(|old| old.picture.is_some() || !self.refresh_shared_loop(&old.clock, &old.frame)) {
-            self.sweep();
-        }
+        self.unplay((owner, element));
+        self.reels_changed |= self.elements.remove(&(owner, element)).is_some();
+        if self.elements.is_empty() { self.sweep(); }
     }
 
     pub fn clock_at(&mut self, now: f64, is_active: bool, is_reduced: bool) {
@@ -375,6 +420,7 @@ impl<P> FrameStore<P> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use super::super::FrameInfo;
     use super::*;
 
@@ -484,6 +530,86 @@ mod tests {
         store.clock_at(1., true, false);
         assert_eq!(store.reel(0, 1, "frames:a:loop", 1536, 1536, true, 0), Reel::default());
         assert!(store.take_ask().is_none());
+    }
+
+    #[test]
+    fn scrolling_packs_show_the_first_batch_while_the_rest_is_late() {
+        let mut mac = FrameStore::default();
+        let mut desktop = FrameStore::default();
+        let mut replies = [Vec::new(), Vec::new()];
+        let names: Vec<_> = (0..576).map(|id| format!("frames:k{id}:loop:tint")).collect();
+        let mut previous = 0..0;
+        let (mut available, mut missing) = (0, 0);
+        for (tick, row) in (0..=64).chain((0..64).rev()).enumerate() {
+            let now = 1. + tick as f64 / 60.;
+            let visible = row * 8..row * 8 + 64;
+            for id in previous.clone().filter(|id| !visible.contains(id)) {
+                mac.forget_at(now, 0, id as u64);
+                desktop.forget_at(now, 0, id as u64);
+            }
+            mac.clock_at(now, true, false);
+            desktop.begin(0, now, true, false);
+            for (store, pending) in [&mut mac, &mut desktop].into_iter().zip(&mut replies) {
+                for batch in pending.drain(..) {
+                    give(store, batch, 0);
+                }
+            }
+            for id in visible.clone() {
+                let name = &names[id];
+                let reel = mac.reel(0, id as u64, name, 60, 60, true, 1024);
+                let shown = desktop.show(0, id as u64, name, 60, 60);
+                if shown.index.is_some() {
+                    available += 1;
+                    if let Some(key) = &reel.key {
+                        let at = reel.frames.first().copied().or(reel.preview).unwrap();
+                        assert!(mac.picture(key, at).is_some());
+                    } else {
+                        missing += 1;
+                    }
+                }
+            }
+            desktop.end(0);
+            for (store, pending) in [&mut mac, &mut desktop].into_iter().zip(&mut replies) {
+                *pending = drain(store, 24);
+                assert!(pending.len() <= visible.len());
+                assert!(pending.iter().all(|(_, key, _)| names[visible.clone()].iter().any(|name| frame_key(name) == Some(&key.key))));
+            }
+            previous = visible;
+        }
+        assert!(available > 6000);
+        assert_eq!(missing, 0);
+    }
+
+    #[test]
+    fn a_full_panel_finishes_asking_for_loops() {
+        let mut store = FrameStore::default();
+        let names: Vec<_> = (0..80).map(|id| format!("frames:k{id}:loop:tint")).collect();
+        let mut wake = [0.; 80];
+        let mut batches = [0; 6];
+        for tick in 0..180 {
+            let now = 1. + tick as f64 / 30.;
+            store.clock_at(now, true, false);
+            for _ in 0..65 {
+                for (at, name) in names.iter().enumerate() {
+                    if wake[at] > now + 1e-6 { continue; }
+                    let reel = store.reel(0, at as u64, name, 68, 68, true, 1024);
+                    if !reel.frames.is_empty() {
+                        assert_eq!(reel.seconds, 2.);
+                        assert!(reel.step <= 1. / 15.);
+                        wake[at] = if reel.piece == 0 { f64::INFINITY } else {
+                            now + (reel.number + 1) as f64 * reel.piece as f64 * reel.step - reel.elapsed
+                        };
+                    }
+                }
+                let pending = drain(&mut store, 60);
+                if pending.is_empty() && wake.iter().all(|at| *at > now + 1e-6) { break; }
+                batches[tick / 30] += pending.len();
+                for batch in pending { give(&mut store, batch, 0); }
+                assert!(store.bytes() <= STORE_BYTES);
+            }
+        }
+        assert!(wake.iter().all(|at| *at > 0.));
+        assert_eq!(&batches[1..], &[0; 5], "{batches:?}");
     }
 
     #[test]

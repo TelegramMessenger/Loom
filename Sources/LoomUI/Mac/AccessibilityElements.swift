@@ -93,7 +93,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
             return view.accessibilityElements[ObjectIdentifier(element)] === self ? rustInfo : nil
         }
         if let label = textAction?.label ?? link?.text { return LoomAccessibilityInfo(role: .link, label: label, enabled: !element.style.disabled) }
-        return view.accessibilityInfo(for: element, prefix: "")
+        return nil
     }
 
     override func accessibilityRole() -> NSAccessibility.Role? {
@@ -156,14 +156,13 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     private func linkRect(in view: LoomView, element: Element) -> CGRect? {
         if let textAction { return view.textActionRect(element, index: textAction.index) }
         guard view.usesAccessibilityLinkFrames, let box = view.textBox(element),
-              let range = link?.range ?? (view.singleLink(element) != nil ? box.links.first?.range : nil) else { return nil }
+              let range = link?.range ?? (rustItem?.rights.link == true ? box.links.first?.range : nil) else { return nil }
         return view.elementRect(box.rects(for: [range]).reduce(CGRect.null) { $0.union($1) }, box: box, in: element)
     }
 
     override func accessibilityChildren() -> [Any]? {
         if scrollArea || isDetachedVisibleRowProxy { return groupChildren }
         guard !isVirtualRowProxy, mountedRowProxy != false, link == nil, let view, let element else { return nil }
-        if rustInfo == nil, !LoomAccessibilityRole.exposesChildren(named: element.style.accessibilityRole) { return view.linkChildren(of: element, parent: self) }
         view.refreshAccessibilityGroupsIfNeeded()
         return view.accessibilityElements[ObjectIdentifier(element)] === self ? groupChildren : []
     }
@@ -182,7 +181,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     private var isActionlessGroupRowProxy: Bool {
         guard hasRowProxyModel, mountedRowProxy == true, let view, let element, element.style.accessibilityRole == "groupWithChildren" else { return false }
         return !view.isInteractive(element) && view.accessibilityPressAction(for: element) == nil
-            && element.menuOwner == nil && view.singleLink(element) == nil
+            && element.menuOwner == nil && rustItem?.rights.link != true
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -327,15 +326,6 @@ extension LoomView {
         routesKeys && sequence(first: e, next: \.parent).contains { $0.style.accessibilityRole == "menu" }
     }
 
-    func linkChildren(of e: Element, parent: LoomAccessibilityElement) -> [Any]? {
-        let actions = textActionAccessibilityChildren(of: e, parent: parent)
-        guard let text = accessibilityTextLinks(e), !text.links.isEmpty, e.singleLink(in: text) == nil else { return actions.isEmpty ? nil : actions }
-        let host = (e.textLayout as? TextBox)?.key.host
-        return actions + text.links.map { link in
-            LoomAccessibilityElement().adopted(by: self, e, parent: parent, link: (text.string.substring(with: link.range), link.target, link.range), host: host)
-        }
-    }
-
     func screenFrame(_ e: Element, clipped: Bool, includesOffscreen: Bool = false, relativeRect: CGRect? = nil) -> NSRect {
         guard let window = window else { return .zero }
         let elementFrame = rect(of: e); guard !elementFrame.isEmpty else { return .zero }
@@ -433,18 +423,17 @@ extension LoomView {
                 group.groupChildren = (group.groupChildren ?? []) + makeTabs(tabs, of: element, item: item, owner: group)
             } else {
                 if !tabs.isEmpty, native == nil { ax.groupChildren = makeTabs(tabs, of: element, item: item, owner: ax) }
-                if element.kind == .text, LoomHostText.id(element.style.spans) != nil {
-                    ax.groupChildren = linkChildren(of: element, parent: ax)
-                    if ax.groupChildren != nil { ax.rustInfo = accessibilityInfo(for: element, prefix: "") }
-                } else if !links.isEmpty || element.style.onTextAction != nil {
-                    let actions = element.style.onTextAction == nil ? [] : textActionAccessibilityChildren(of: element, parent: ax)
-                    ax.groupChildren = actions + links.enumerated().map { index, link in
+                let host = hostBox(element)
+                if !links.isEmpty || element.style.onTextAction != nil || host != nil {
+                    let actions = element.style.onTextAction == nil && host == nil ? [] : textActionAccessibilityChildren(of: element, parent: ax)
+                    let children = actions + links.enumerated().map { index, link in
                         let slot = actions.count + index
                         let old = previous.indices.contains(slot) ? previous[slot] as? LoomAccessibilityElement : nil
                         let child = old.flatMap { $0.spokenLink?.item.identity == (live ? item.identity : nil) && $0.link?.target == link.target ? $0 : nil } ?? LoomAccessibilityElement()
-                        child.spokenLink = live ? (item, UInt32(index + 1)) : nil
-                        return child.adopted(by: self, element, parent: ax, link: link)
+                        child.spokenLink = live && host == nil ? (item, UInt32(index + 1)) : nil
+                        return child.adopted(by: self, element, parent: ax, link: link, host: host?.key.host)
                     }
+                    if !children.isEmpty || host == nil { ax.groupChildren = children }
                 }
                 (held[id], ax.scrollArea) = (ax.adopted(by: self, element, parent: group ?? self), info.role == .scrollArea)
                 var parts = own.isEmpty ? [native ?? ax] : own

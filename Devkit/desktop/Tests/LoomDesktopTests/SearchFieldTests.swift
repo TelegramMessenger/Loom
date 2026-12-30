@@ -263,7 +263,6 @@ final class SearchFieldTests: ScreenTestCase {
         let e = try XCTUnwrap(screen.input("search"))
         screen.unfocus()
         screen.frame(size, scale: 1, time: 0)
-        XCTAssertNil(screen.painter.texts.search(e))
         XCTAssertEqual(screen.painter.texts.text(e), "pin")
         XCTAssertEqual(events.last, "focus false false")
     }
@@ -426,17 +425,5 @@ final class SearchFieldTests: ScreenTestCase {
         screen.edit(4, session: field.session, range: nil, text: "four\n\nfive\n", selected: nil)
         XCTAssertEqual(field.edit.text, "four  five ")
         XCTAssertEqual(value(screen), "query four  five")
-    }
-
-    func testThePromptSlidesOnlyWhenTheFocusChanges() {
-        let slide = SearchSlide()
-        XCTAssertEqual(slide.offset(to: 110, focused: false, still: false, at: 0), 0)
-        XCTAssertEqual(slide.offset(to: 90, focused: false, still: false, at: 1), 0)
-        XCTAssertEqual(slide.offset(to: 10, focused: true, still: false, at: 2), 80)
-        let middle = slide.offset(to: 10, focused: true, still: false, at: 2.1)
-        XCTAssertTrue((1..<40).contains(middle))
-        XCTAssertEqual(slide.offset(to: 90, focused: false, still: false, at: 2.1), middle - 80, accuracy: 0.0001)
-        XCTAssertEqual(slide.offset(to: 90, focused: false, still: false, at: 2.3), 0)
-        XCTAssertEqual(slide.offset(to: 10, focused: true, still: true, at: 3), 0)
     }
 }

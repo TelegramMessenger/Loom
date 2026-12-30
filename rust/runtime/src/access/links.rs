@@ -1,5 +1,5 @@
-use super::{AccessNode, items, key, named};
-use super::actions::{last, properties};
+use super::{AccessNode, is_single_link, items, key, named};
+use super::actions::{acts, last, properties};
 use crate::controls::actions::answers_link;
 use crate::layout::page::{PageLayout, plain_text};
 use crate::layout::tree::Kind;
@@ -122,6 +122,32 @@ pub fn text_links(session: &Session<'_>, page: &PageLayout, node: &AccessNode) -
         return Ok(Vec::new());
     }
     Ok(linked_text(session, page, node)?.1)
+}
+
+pub fn is_shown_link(
+    session: &Session<'_>,
+    instance: u32,
+    text: &str,
+    links: &[(Range<usize>, String)],
+) -> Result<bool> {
+    let [(range, _)] = links else { return Ok(false) };
+    Ok(!acts(session, instance, key::ON_TAP)? && is_single_link(text, range.clone()))
+}
+
+pub fn shown_rows(
+    session: &Session<'_>,
+    instance: u32,
+    text: &str,
+    links: &[(Range<usize>, String)],
+) -> Result<Vec<(String, String, Range<usize>)>> {
+    if is_shown_link(session, instance, text, links)? {
+        return Ok(Vec::new());
+    }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let titled = |(range, target): &(Range<usize>, String)| {
+        Some((String::from_utf16_lossy(units.get(range.clone())?), target.clone(), range.clone()))
+    };
+    Ok(links.iter().filter_map(titled).collect())
 }
 
 pub(super) fn linked_text(

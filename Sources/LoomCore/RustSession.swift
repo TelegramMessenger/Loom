@@ -354,7 +354,7 @@ public final class LoomRustSession {
         guard let new, let current = libraries, !document.functions.isEmpty else { libraries = new; return }
         let hasAsync = document.hasAsyncActions
         let a = current.resolve(document, trust: trust), b = new.resolve(document, trust: trust)
-        let same = a.pure.map { $0 != nil } == b.pure.map { $0 != nil } && a.actions.map { $0 != nil } == b.actions.map { $0 != nil } && a.sources.map { $0 != nil } == b.sources.map { $0 != nil } && (!hasAsync || (a.asyncActions.map { $0 != nil } == b.asyncActions.map { $0 != nil } && a.asyncAllowed == b.asyncAllowed))
+        let same = current.documentScope === new.documentScope && a.pure.map { $0 != nil } == b.pure.map { $0 != nil } && a.actions.map { $0 != nil } == b.actions.map { $0 != nil } && a.sources.map { $0 != nil } == b.sources.map { $0 != nil } && (!hasAsync || (a.asyncActions.map { $0 != nil } == b.asyncActions.map { $0 != nil } && a.asyncAllowed == b.asyncAllowed))
         if !same { libraries = new }
     }
 
@@ -426,7 +426,10 @@ public final class LoomRustSession {
         let resolved = bindings
         #endif
         self.bindings = resolved
-        if handle != nil { _ = request([.string("bindings"), Self.bindings(document, trust, libraries)]) }
+        if handle != nil {
+            let scope = libraries?.documentScope?.handle
+            _ = withExtendedLifetime(scope) { request([.string("bindings"), Self.bindings(document, trust, libraries), scope.map { .int(Int(truncatingIfNeeded: $0.id)) } ?? .null]) }
+        }
         if sourcesStarted { pageSession?.activateSources() }
     }
     public var profiler: LoomProfiler?
@@ -672,18 +675,6 @@ public final class LoomRustSession {
         #endif
         perform(action: h.action, on: nil, arguments: h.arguments(arguments), directInput: directInput)
         return true
-    }
-
-    func handle(_ name: String, together calls: [[Value]]) {
-        #if !DEBUG && !LOOM_DIAGNOSTICS
-        if calls.count > 1, traceInput == nil, !pageRefused, !isPreparingLazyRowResource, askedCurve == nil,
-           let h = document.handlers.first(where: { $0.name == name }), let pageSession {
-            pageSession.send(calls.map { .list([.int(9), .int(Int(h.action)), .list(h.arguments($0))]) })
-            lastActionError = pageSession.actionError
-            return
-        }
-        #endif
-        for args in calls { handle(name, args) }
     }
 
     public var isHandlingDirectInput: Bool { pageSession?.directInput == true }
@@ -1295,6 +1286,7 @@ public final class LoomRustSession {
     private func openHost() {
         let platform = opening == .platform
         pageRefused = false
+        if let scope = documentScope, libraries?.documentScope !== scope { scope.detach(self) }
         guard permitsPageSession, open(nil, [:]) else {
             handle = nil
             pageRefused = true
@@ -1302,6 +1294,7 @@ public final class LoomRustSession {
             return
         }
         projectsChanges = !platform && hasWatches && request([.string("projectChanges"), .list([])]) != nil
+        if let scope = documentScope?.handle { _ = scope.use { request([.string("attachScope"), .int(Int(truncatingIfNeeded: $0))]) } }
         releaseOpeningSlots()
         treeRevision = nil
         if platform, lazyAllowed, !hasGeometryBindings, readPlatformNodes() {
@@ -1322,13 +1315,15 @@ public final class LoomRustSession {
             if let count = Self.streamedRows(value) { return .list([.int(slot), .null, .int(count)]) }
             return .list([.int(slot), value])
         } ?? initialState.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
+        let scope = (libraries?.documentScope ?? documentScope)?.handle
         var mode: [Value] = [.bool(true), .string(drawsPins ? "drawsPins" : "rawInputs")]
         if let pageRules { mode += [.string("rules"), .string(pageRules)] }
         if trust < .app, maximumElements < LoomRuntimeLimits.elements { mode += [.string("elementLimit"), .int(maximumElements)] }
         if !lazyAllowed { mode.append(.string("eagerRows")) }
+        if let scope { mode += [.string("documentScope"), .int(Int(truncatingIfNeeded: scope.id))] }
         if profiler != nil { mode.append(.string("profile")) }
         let config = LoomRustPacket(.list([settings, Self.bindings(document, trust, libraries), .list(initial), .record([:]), .null] + mode), compact: true)
-        let answered = loom_page_open_hosted(bytes, bytes.count, UInt32(trust.rawValue), config.bytes, config.bytes.count, id, Self.ask)
+        let answered = withExtendedLifetime(scope) { loom_page_open_hosted(bytes, bytes.count, UInt32(trust.rawValue), config.bytes, config.bytes.count, id, Self.ask) }
         chunks = []; chunkShapes = []; rowsAhead = nil
         if answered.refusal.length > 0 { runtime?.exceeded = (try? answered.refusal.bytes()).map { String(decoding: $0, as: UTF8.self) } }
         do { handle = try LoomBridgeObject(answered.answer) }
@@ -1566,7 +1561,7 @@ public final class LoomRustSession {
         return items.map { item in hint(list, item).flatMap { $0.isFinite && $0 >= 0 ? LoomRowGeometry.stored($0) : nil } ?? 0 }
     }
 
-    package func render(_ settings: [Value], _ scrolls: [Value], theme: (Value, Value)? = nil) -> Bool {
+    package func render(_ settings: [Value], _ scrolls: [Value], theme: (Value, Value)? = nil, pins: LoomPinLayers? = nil) -> Bool {
         if let owner, !leasePageRows(owner.leasedLists) { return false }
         if let runtime, usesHeightHints != (runtime.rowHeightHint != nil) || dirty && usesHeightHints {
             let hints = runtime.lazyForEaches.compactMap { list -> Value? in
@@ -1581,6 +1576,12 @@ public final class LoomRustSession {
         var command: [Value] = [.string("render"), .list(settings), .list(scrolls)]
         if let theme { command.append(.list([theme.0, theme.1])) }
         if let rowMotion { command.append(.double(rowMotion)); self.rowMotion = nil }
+        if let pins {
+            command.append(pins.settings)
+            var read = false
+            guard accept(command, reply: { read = pins.read(&$0) }) != nil, read else { dirty = true; return false }
+            return true
+        }
         guard accept(command) != nil else { dirty = true; return false }
         return true
     }
@@ -1839,6 +1840,7 @@ extension LoomRustSession {
             body(args, LoomCall(id: request, origin: origin, trust: trust, token: token, send: sender(token)))
             if token.waivesTimeout, accepts(pageID) { _ = self.request([.string("waive"), .int(Int(request))]) }
         case 2:
+            if name == "events.send", let scope = libraries?.documentScope ?? documentScope { scope.scheduleDelivery(); return }
             guard let index = document.functions.firstIndex(of: name), let body = currentBindings?.actions[index] else { return }
             body(args, LoomCall(origin: origin, trust: trust, send: sender()))
         case 4:
@@ -1866,6 +1868,13 @@ extension LoomRustSession {
             if kind == 3 { rule?.onEmit?(name, args) }
             runtime?.pageEvent(kind, name, args)
         }
+    }
+
+    func deliverScopeMessage(_ batch: LoomBridgeObject, index: Int) {
+        guard !pageRefused, !isPreparingLazyRowResource, hasHandler("message") else { return }
+        lastActionError = nil
+        _ = batch.use { deliver([.int(13), .int(Int(truncatingIfNeeded: $0)), .int(index)]) }
+        if let error = actionError { lastActionError = error }
     }
 
     private func live(_ index: Int, _ request: UInt64, _ pageID: UInt64?) -> Bool {

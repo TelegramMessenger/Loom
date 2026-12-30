@@ -1,6 +1,8 @@
-use super::{Clipboard, report, wayland, window, x11};
+use super::{Clipboard, Contents, report, wayland, window, x11};
 use safer_ffi::prelude::*;
 use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
     fs::File,
     io::{ErrorKind, Read, Write},
     os::unix::net::UnixStream,
@@ -11,10 +13,134 @@ use std::{
 
 pub(super) const PATIENCE: Duration = Duration::from_secs(2);
 pub(super) const TRANSFER_TIME: Duration = Duration::from_secs(30);
+const SILENCE_LIMIT: usize = 2;
 const SEND_PATIENCE: Duration = Duration::from_secs(30);
 pub(super) const FORMAT_LIMIT: usize = 256;
 
-static CLIPBOARD: OnceLock<Box<dyn Clipboard>> = OnceLock::new();
+static CLIPBOARD: OnceLock<Bounded> = OnceLock::new();
+
+thread_local! {
+    static SILENCES: Cell<Option<usize>> = const { Cell::new(None) };
+    static KEYS: RefCell<HashMap<String, usize>> = RefCell::default();
+    static BUTTONS: Cell<[usize; 5]> = const { Cell::new([0; 5]) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::desktop) static BEGUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+enum Input<'a> {
+    Action,
+    Key(&'a str),
+    MouseDown(usize),
+    MouseUp,
+}
+
+#[must_use]
+pub(in crate::desktop) struct Action<'a> {
+    input: Input<'a>,
+    previous: Option<usize>,
+}
+
+impl<'a> Action<'a> {
+    fn start(input: Input<'a>, silences: usize, _fresh: bool) -> Self {
+        #[cfg(test)]
+        if _fresh {
+            BEGUN.set(BEGUN.get() + 1);
+        }
+        Self { input, previous: SILENCES.replace(Some(silences)) }
+    }
+
+    pub(in crate::desktop) fn begin() -> Self {
+        Self::start(Input::Action, 0, true)
+    }
+
+    pub(in crate::desktop) fn key(key: &'a str, held: bool) -> Self {
+        let silences = if held {
+            KEYS.with_borrow(|keys| keys.get(key).copied().unwrap_or_default())
+        } else {
+            Self::release_key(key);
+            0
+        };
+        Self::start(Input::Key(key), silences, !held)
+    }
+
+    pub(in crate::desktop) fn release_key(key: &str) {
+        KEYS.with_borrow_mut(|keys| keys.remove(key));
+    }
+
+    pub(in crate::desktop) fn mouse(button: u32, released: bool) -> Self {
+        let button = button as usize;
+        let mut buttons = BUTTONS.get();
+        let silences = std::mem::take(&mut buttons[button]);
+        BUTTONS.set(buttons);
+        if released {
+            Self::start(Input::MouseUp, silences, false)
+        } else {
+            Self::start(Input::MouseDown(button), 0, true)
+        }
+    }
+}
+
+impl Drop for Action<'_> {
+    fn drop(&mut self) {
+        let silences = SILENCES.replace(self.previous).unwrap_or_default();
+        if silences == 0 {
+            return;
+        }
+        match self.input {
+            Input::Key(key) => {
+                KEYS.with_borrow_mut(|keys| keys.insert(key.into(), silences));
+            }
+            Input::MouseDown(button) => {
+                let mut buttons = BUTTONS.get();
+                buttons[button] = silences;
+                BUTTONS.set(buttons);
+            }
+            Input::Action | Input::MouseUp => {}
+        }
+    }
+}
+
+struct Bounded {
+    clipboard: Box<dyn Clipboard>,
+}
+
+impl Bounded {
+    fn new(clipboard: Box<dyn Clipboard>) -> Self {
+        Self { clipboard }
+    }
+}
+
+impl Clipboard for Bounded {
+    fn formats(&self) -> Vec<String> {
+        self.clipboard.formats()
+    }
+
+    fn read(&self, format: &str, limit: usize) -> Option<Vec<u8>> {
+        let Some(silences) = SILENCES.get() else {
+            return self.clipboard.read(format, limit);
+        };
+        if silences >= SILENCE_LIMIT {
+            return None;
+        }
+        let asked = Instant::now();
+        let found = self.clipboard.read(format, limit);
+        if found.is_none() && asked.elapsed() >= PATIENCE && let Some(count) = SILENCES.get() {
+            SILENCES.set(Some(count + 1));
+        }
+        found
+    }
+
+    fn offer(&self, contents: Contents) -> bool {
+        self.clipboard.offer(contents)
+    }
+
+    fn keep(&self) {
+        self.clipboard.keep();
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Changes(pub(super) extern "C" fn(char_p::Raw));
@@ -26,7 +152,7 @@ impl Changes {
 }
 
 pub(super) fn clipboard() -> Option<&'static dyn Clipboard> {
-    CLIPBOARD.get().map(AsRef::as_ref)
+    CLIPBOARD.get().map(|clipboard| clipboard as _)
 }
 
 fn fits_within(current: usize, added: usize, limit: usize) -> bool {
@@ -88,18 +214,124 @@ pub(in crate::desktop) fn png(width: u32, height: u32, premultiplied: &[u8]) -> 
 
 pub(super) fn connect(changes: Changes) -> bool {
     let found = || wayland::connect(changes).or_else(|| x11::connect(changes)).or_else(|| window::connect(changes));
-    CLIPBOARD.get().is_some() || found().is_some_and(|clipboard| CLIPBOARD.set(clipboard).is_ok())
+    CLIPBOARD.get().is_some() || found().is_some_and(|clipboard| CLIPBOARD.set(Bounded::new(clipboard)).is_ok())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{fits_within, png, receive, send};
+    use super::{Action, Bounded, Clipboard, Contents, PATIENCE, SILENCES, TRANSFER_TIME, fits_within, png, receive, send};
     use std::{
         fs::File,
         io::{Read, Write},
         os::{fd::OwnedFd, unix::net::UnixStream},
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         thread,
     };
+
+    struct Owner(fn() -> Option<Vec<u8>>);
+
+    impl Clipboard for Owner {
+        fn formats(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn read(&self, _: &str, _: usize) -> Option<Vec<u8>> {
+            (self.0)()
+        }
+
+        fn offer(&self, _: Contents) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn one_action_waits_for_a_hung_program_twice_and_the_next_one_asks_again() {
+        static HANGS: AtomicBool = AtomicBool::new(true);
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        let clipboard = Bounded::new(Box::new(Owner(|| {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            let hangs = HANGS.load(Ordering::Relaxed);
+            if hangs {
+                thread::sleep(PATIENCE);
+            }
+            (!hangs).then(Vec::new)
+        })));
+        let paste = |formats| ((0..formats).filter(|_| clipboard.read("text/plain", 1).is_some()).count(), ASKED.load(Ordering::Relaxed));
+
+        {
+            let _action = Action::key("v", false);
+            assert_eq!(paste(13), (0, 2));
+            HANGS.store(false, Ordering::Relaxed);
+            assert_eq!(paste(1), (0, 2), "the rest of this action doesn't wait again");
+        }
+        {
+            let _other_key = Action::key("enter", false);
+            assert_eq!(paste(1), (1, 3), "another key has its own budget");
+        }
+        {
+            let _repeat = Action::key("v", true);
+            assert_eq!(paste(1), (0, 3), "a held key keeps its budget");
+        }
+        assert_eq!(paste(1), (1, 4), "a clipboard read outside an action can still succeed");
+        {
+            let _next = Action::key("v", false);
+            assert_eq!(paste(1), (1, 5), "a second press pastes as soon as the program is back");
+            HANGS.store(true, Ordering::Relaxed);
+            assert_eq!(paste(1), (0, 6));
+            HANGS.store(false, Ordering::Relaxed);
+            assert_eq!(paste(2), (2, 8), "a program that was busy for a moment is heard");
+        }
+    }
+
+    #[test]
+    fn releasing_a_button_keeps_its_budget_and_nested_actions_restore_it() {
+        let clipboard = Bounded::new(Box::new(Owner(|| Some(Vec::new()))));
+        {
+            let _press = Action::mouse(0, false);
+            SILENCES.set(Some(2));
+            {
+                let _accessibility = Action::begin();
+                assert!(clipboard.read("text/plain", 1).is_some());
+            }
+            assert!(clipboard.read("text/plain", 1).is_none());
+        }
+        assert!(clipboard.read("text/plain", 1).is_some());
+        {
+            let _release = Action::mouse(0, true);
+            assert!(clipboard.read("text/plain", 1).is_none());
+        }
+        let _next = Action::mouse(0, false);
+        assert!(clipboard.read("text/plain", 1).is_some());
+    }
+
+    #[test]
+    fn a_transfer_that_goes_on_is_finished_after_the_limit_of_a_silent_one() {
+        let clipboard = Bounded::new(Box::new(Owner(|| {
+            let (reader, mut writer) = UnixStream::pair().unwrap();
+            let peer = writer.try_clone().unwrap();
+            thread::spawn(move || {
+                for piece in [b"one ", b"two ", b"last"] {
+                    thread::sleep(PATIENCE * 3 / 4);
+                    writer.write_all(piece).unwrap();
+                }
+                writer.shutdown(std::net::Shutdown::Write).unwrap();
+            });
+            let result = receive(reader, 64, TRANSFER_TIME);
+            drop(peer);
+            result
+        })));
+        let _action = Action::begin();
+        assert_eq!(clipboard.read("text/plain", 64).as_deref(), Some(&b"one two last"[..]));
+        assert_eq!(SILENCES.get(), Some(0));
+    }
+
+    #[test]
+    fn a_program_that_refuses_a_format_at_once_is_asked_for_the_others() {
+        let clipboard = Bounded::new(Box::new(Owner(|| None)));
+        let _action = Action::begin();
+        assert_eq!(clipboard.read("text/html", 1), None);
+        assert_eq!(SILENCES.get(), Some(0));
+    }
 
     #[test]
     fn data_arrives_whole_or_not_at_all() {

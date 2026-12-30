@@ -152,6 +152,28 @@ fn blend(
     *pixels = array::from_fn(|i| mixed[i].to_le_bytes());
 }
 
+pub(super) fn put_over(out: &mut [[u8; 4]], sources: &[[u8; 4]], filled: u8) {
+    let count = if cfg!(target_arch = "aarch64") { 0 } else { out.len() / 4 * 4 };
+    let ((blocks, out), (levels, sources)) = (out.split_at_mut(count), sources.split_at(count));
+    for (out, levels) in blocks.as_chunks_mut::<4>().0.iter_mut().zip(levels.as_chunks::<4>().0) {
+        let rests = levels.map(|level| [255 - u16::from(level[3]); 4]);
+        let pairs = levels.as_flattened().iter().zip(rests.as_flattened());
+        out.as_flattened_mut().iter_mut().zip(pairs).for_each(|(out, (&level, &rest))| *out = put(level, *out, rest));
+        out.iter_mut().for_each(|out| out[3] |= filled);
+    }
+    for (out, source) in out.iter_mut().zip(sources) {
+        let rest = 255 - u16::from(source[3]);
+        out.iter_mut().zip(source).for_each(|(out, &level)| *out = put(level, *out, rest));
+        out[3] |= filled;
+    }
+}
+
+#[inline(always)]
+fn put(level: u8, under: u8, rest: u16) -> u8 {
+    let product = u16::from(under) * rest + 128;
+    level.saturating_add(((product + (product >> 8)) >> 8) as u8)
+}
+
 pub(super) struct Bilinear {
     direct: Option<usize>,
     columns: Vec<[usize; 2]>,
@@ -188,6 +210,19 @@ impl Bilinear {
         Self { direct, columns: across.cells, weights, top, down }
     }
 
+    pub(super) fn crop_source(&mut self) -> [Range<usize>; 2] {
+        let span = |cells: &[[usize; 2]]| cells[0][0]..cells[cells.len() - 1][1] + 1;
+        let columns = span(&self.columns);
+        let left = columns.start;
+        if left != 0 {
+            for cell in self.columns.as_flattened_mut() {
+                *cell -= left;
+            }
+            self.direct = self.direct.map(|x| x - left);
+        }
+        [columns, span(&self.down.cells)]
+    }
+
     pub(super) fn paint<'a>(
         &self,
         lines: &mut Lines,
@@ -209,7 +244,7 @@ impl Bilinear {
             if pixels.iter().all(|pixel| pixel[3] == 255) {
                 target.copy_from_slice(pixels);
             } else {
-                crate::blocks::put_over(target, pixels, 0);
+                put_over(target, pixels, 0);
             }
             return;
         }
@@ -262,6 +297,18 @@ impl Bilinear {
 #[cfg(test)]
 mod tests {
     use super::{Bilinear, Lines};
+
+    #[test]
+    fn clipped_texture_keeps_both_filter_taps_at_the_edges() {
+        let mut plan = Bilinear::new(0..780, 0..96, [1024; 2], [0.5; 2], [300., 976.]);
+        assert_eq!(plan.crop_source(), [299..691, 975..1024]);
+        assert_eq!(plan.columns[0], [0, 1]);
+        assert_eq!(plan.columns[779], [390, 391]);
+        assert_eq!(plan.down.cells[95], [1023, 1023]);
+        let mut aligned = Bilinear::new(4..13, 8..11, [20; 2], [1.; 2], [0.; 2]);
+        assert_eq!(aligned.crop_source(), [4..14, 8..12]);
+        assert_eq!(aligned.direct, Some(0));
+    }
 
     #[test]
     fn aligned_crop_reads_only_the_requested_rows() {

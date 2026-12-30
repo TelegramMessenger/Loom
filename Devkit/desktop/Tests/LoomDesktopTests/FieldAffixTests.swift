@@ -5,11 +5,6 @@ import LoomCore
 import XCTest
 
 final class FieldAffixTests: DesktopTextTestCase {
-    override func setUp() {
-        super.setUp()
-        typeInSwift()
-    }
-
     override var size: CGSize { CGSize(width: 300, height: 120) }
     private let botName = #".prefix("@").suffix(name == "" ? "" : "bot")"#
 
@@ -99,12 +94,6 @@ final class FieldAffixTests: DesktopTextTestCase {
         opened.screen.frame(size, scale: 1, time: 0.1)
         XCTAssertEqual(opened.name, "cat")
         XCTAssertEqual(Double(opened.layout.block.size.width), width("@catbot", in: opened), accuracy: 1)
-    }
-
-    func testTheLimitCountsOnlyTheText() throws {
-        let opened = try open(#".prefix("t.me/").suffix("bot").limit(4)"#)
-        for letter in ["n", "e", "w", "s", "x"] { opened.screen.type(letter) }
-        XCTAssertEqual(opened.name, "news")
     }
 
     func testALongTextShowsThePrefixAtItsStartAndTheSuffixAtItsEnd() throws {

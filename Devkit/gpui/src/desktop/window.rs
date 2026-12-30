@@ -1189,8 +1189,10 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
         NEXT.set(Some(Shown { scene, source, steps, ..shown }));
         return;
     }
+    let covered = shown.paint == PaintState::Current && !private_scene && shown.private_page.is_none()
+        && !shown.is_marked && scene.same_cover(&shown.scene, shown.scale);
     let unchanged = match shown.paint {
-        PaintState::Current => scene.looks_like(&shown.scene)
+        PaintState::Current => covered || scene.looks_like(&shown.scene)
             || PENDING.with_borrow(|p| p.feedback) && scene.same_overlay_frame(&shown.scene),
         PaintState::Faded(end) => scene.matches_underlay(&shown.scene, end),
         PaintState::Required => false,
@@ -1204,7 +1206,7 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
             refresh_cursor(window, cx);
         }
         scene.reuse_overlay_layers(&shown.scene);
-        let steps = shown.steps.filter(|_| scene.len() == shown.scene.len());
+        let steps = shown.steps.filter(|_| !covered && scene.len() == shown.scene.len());
         SHOWN.set(Some(Shown { scene, source, steps, paint: PaintState::Current, ..shown }));
         surface::unchanged();
         frame_log::shown(None);
@@ -1894,6 +1896,8 @@ impl Render for Screen {
             .pb(covered(window))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
+                #[cfg(target_os = "linux")]
+                let _paste = super::pasteboard::PasteAction::key(&event.keystroke.key, event.is_held);
                 let stopped = stop_fling(true);
                 if drag_out::ends_with(&event.keystroke.key) || wheel_press::stop() && event.keystroke.key == "escape" {
                     if stopped {
@@ -1944,6 +1948,8 @@ impl Render for Screen {
             }))
             .on_key_up(cx.listener(|_, event: &KeyUpEvent, window, cx| {
                 panes::enter(window);
+                #[cfg(target_os = "linux")]
+                super::pasteboard::PasteAction::release_key(&event.keystroke.key);
                 if held_keys::release(&event.keystroke.key) {
                     settle(window, cx);
                 }
@@ -2133,6 +2139,8 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            #[cfg(target_os = "linux")]
+            let _paste = super::pasteboard::PasteAction::mouse(button(e.button), false);
             contact::finish();
             stop_fling(true);
             if wheel_press::stop() {
@@ -2173,6 +2181,8 @@ fn listen(window: &mut Window) {
             wheel_press::released(e.button);
         }
         if phase.bubble() && (!cx.has_active_drag() || carries_text) {
+            #[cfg(target_os = "linux")]
+            let _paste = super::pasteboard::PasteAction::mouse(button(e.button), true);
             if e.button == MouseButton::Left
                 && (frame::release(e.position, window, cx)
                     || carry::released(e.position, window, cx))
@@ -3638,6 +3648,34 @@ pub(crate) mod tests {
             .collect()
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_press_begins_an_action_and_a_held_key_or_a_moved_mouse_goes_on_with_it() {
+        let begun = || crate::desktop::pasteboard::BEGUN.take();
+        begun();
+        for stroke in ["ctrl-v", "shift-insert", "enter", "v->v"] {
+            pressed(&[stroke], false);
+            assert_eq!(begun(), 1, "{stroke}");
+            pressed(&[stroke], true);
+            assert_eq!(begun(), 0, "{stroke}");
+        }
+        let _guard = media::tests::exclusive();
+        let position = gpui::point(px(20.), px(20.));
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        let mut dispatched = |input| {
+            cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(input, cx)).unwrap();
+            begun()
+        };
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            assert_eq!(dispatched(gpui::PlatformInput::MouseDown(MouseDownEvent { button, position, click_count: 1, ..Default::default() })), 1);
+            assert_eq!(dispatched(gpui::PlatformInput::MouseUp(MouseUpEvent { button, position, click_count: 1, ..Default::default() })), 0);
+        }
+        assert_eq!(dispatched(gpui::PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })), 0);
+        assert_eq!(dispatched(gpui::PlatformInput::Scroll(ScrollEvent { position, ..Default::default() })), 0);
+    }
+
     #[test]
     fn a_held_letter_reaches_the_screen_as_repeated_text() {
         thread_local! {
@@ -3721,6 +3759,7 @@ pub(crate) mod tests {
     thread_local! {
         static PREPARED: Cell<u32> = const { Cell::new(0) };
         static FRAME_REDRAWS: Cell<bool> = const { Cell::new(false) };
+        static COVERED: Cell<bool> = const { Cell::new(false) };
         static MOUSE_REDRAWS: Cell<bool> = const { Cell::new(false) };
         static PACES: Cell<bool> = const { Cell::new(false) };
         static SOFTWARE: Cell<bool> = const { Cell::new(false) };
@@ -3733,7 +3772,17 @@ pub(crate) mod tests {
             loom_host_redraw();
             loom_host_drawing();
         }
+        if COVERED.get() { stage::loom_part_begin(); }
         stage::loom_quad(PREPARED.get() as f32, 0., 10., 10., 0., 0., 0., 0., 0xff00_00ff, 0., 0);
+        if COVERED.get() {
+            extern "C" fn done(_: u32, _: f64) -> f64 { -1. }
+            stage::loom_part_end(1., done);
+            let tick = ((now() - 10.) * 120.).round() as u32;
+            if tick < 6 {
+                let color = match tick { 0..=2 => 0x203040ff, 3..=4 => 0x405060ff, _ => 0x405060fe };
+                stage::loom_quad(0., 0., 480., 320., 0., 0., 0., 0., color, 0., 0);
+            }
+        }
         if FRAME_REDRAWS.get() {
             loom_host_redraw();
         }
@@ -3879,6 +3928,14 @@ pub(crate) mod tests {
         picture_expired();
         assert_eq!(ANSWERS.take(), vec![(1, 0), (2, 0)]);
         PICTURE.set(None);
+    }
+
+    #[test]
+    fn a_changing_page_under_the_same_opaque_cover_is_not_presented_again() {
+        COVERED.set(true);
+        let counts = prepared_and_shown(Animated { frame_redraws: false, mouse_redraws: None, is_described: false });
+        COVERED.set(false);
+        assert_eq!(counts, [(1, 0), (1, 0), (1, 1), (1, 0), (1, 1), (1, 1)]);
     }
 
     #[test]

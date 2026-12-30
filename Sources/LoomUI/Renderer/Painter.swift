@@ -80,7 +80,6 @@ public final class Painter {
 
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
-    var effectClocks: [ObjectIdentifier: EffectClock] = [:]
     var themePattern: (image: LoomPixelImage, picture: OwnedDerivedImage, turn: Int)?
     private(set) var screen = CGSize.zero
     var below: CGFloat = 0
@@ -102,8 +101,6 @@ public final class Painter {
     weak var carriedRow: Element?
     public var field: Field?
     var selection: TextSelection?
-    var textDrag: TextDrag?
-    var fieldDrop: (field: Field, spot: FieldSpot)?
     var selectionInk: ((Element) -> Ink?)?
     var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> [InlineEmoji.Picture?])?
     var found: [ObjectIdentifier: [FoundMark]] = [:]

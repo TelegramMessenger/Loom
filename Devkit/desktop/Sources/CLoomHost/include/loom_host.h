@@ -291,28 +291,6 @@ bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, flo
 
 typedef struct { const uint32_t *_Nonnull data; size_t length; } LoomProgramWords;
 
-typedef struct LoomGlyphAtlases LoomGlyphAtlases;
-typedef struct { uint64_t slot, evicted; size_t width, height, count; } LoomGlyphImage;
-typedef struct { size_t index; float x, y, w, h, width, height, dx, dy; } LoomHostGlyphCell;
-typedef struct { LoomHostGlyphCell *_Nonnull data; size_t length; } LoomHostGlyphCells;
-LoomGlyphAtlases *_Nullable loom_atlases_open(size_t limit);
-void loom_atlases_close(LoomGlyphAtlases *_Nonnull cache);
-size_t loom_atlases_made(const LoomGlyphAtlases *_Nonnull cache);
-size_t loom_atlases_pixels(const LoomGlyphAtlases *_Nonnull cache);
-bool loom_atlases_request(LoomGlyphAtlases *_Nonnull cache, uint64_t slot, int64_t turn);
-LoomGlyphImage loom_atlases_render(LoomGlyphAtlases *_Nonnull cache, uint64_t slot, int64_t turn,
-    const char *_Nonnull text, LoomProgramWords lengths, const char *_Nonnull family, float size, float weight, uint32_t flags,
-    double ascent, double descent, double scale, bool outline);
-bool loom_atlases_read(LoomGlyphAtlases *_Nonnull cache, LoomHostGlyphCells cells, LoomMaskBuffer bgra);
-static inline LoomGlyphImage loom_atlases_make(LoomGlyphAtlases *_Nonnull cache, uint64_t slot, int64_t turn,
-    const char *_Nonnull text, const uint32_t *_Nonnull lengths, size_t count, const char *_Nonnull family, float size, float weight, uint32_t flags,
-    double ascent, double descent, double scale, bool outline) {
-    return loom_atlases_render(cache, slot, turn, text, (LoomProgramWords){lengths, count}, family, size, weight, flags, ascent, descent, scale, outline);
-}
-static inline bool loom_atlases_copy(LoomGlyphAtlases *_Nonnull cache, LoomHostGlyphCell *_Nonnull cells, size_t count, uint8_t *_Nonnull bgra, size_t length) {
-    return loom_atlases_read(cache, (LoomHostGlyphCells){cells, count}, (LoomMaskBuffer){bgra, length});
-}
-
 uint32_t loom_program_open(LoomProgramWords words);
 static inline uint32_t loom_program_load(const uint32_t *_Nonnull words, size_t count) {
     return loom_program_open((LoomProgramWords){words, count});
@@ -1170,11 +1148,16 @@ typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomSearchBytes;
 void loom_search_connect(const char *_Nonnull name, const char *_Nonnull path, uint64_t token,
                          void (*_Nonnull call)(uint64_t token, uint32_t kind, LoomSearchBytes ids, LoomSearchBytes terms));
 void loom_search_disconnect(void);
-void loom_search_result(const char *_Nonnull id);
-void loom_search_meta(const char *_Nonnull id, const char *_Nonnull name, const char *_Nonnull description);
-void loom_search_icon(int32_t width, int32_t height, int32_t stride, bool alpha, int32_t bits, int32_t channels, LoomSearchBytes pixels);
-static inline void loom_search_pixels(int32_t width, int32_t height, int32_t stride, bool alpha, int32_t bits, int32_t channels, const uint8_t *_Nonnull pixels, size_t length) {
-    loom_search_icon(width, height, stride, alpha, bits, channels, (LoomSearchBytes){pixels, length});
+typedef struct { size_t offset, length; } LoomSearchRange;
+typedef struct {
+    LoomSearchRange id, name, detail, pixels;
+    int32_t width, height, stride, bits, channels;
+    bool alpha, hasIcon;
+} LoomSearchRow;
+typedef struct { const LoomSearchRow *_Nonnull data; size_t length; } LoomSearchRows;
+void loom_search_reply(LoomSearchRows rows, LoomSearchBytes bytes);
+static inline void loom_search_send(const LoomSearchRow *_Nonnull rows, size_t count, const uint8_t *_Nonnull bytes, size_t length) {
+    loom_search_reply((LoomSearchRows){rows, count}, (LoomSearchBytes){bytes, length});
 }
 typedef enum : uint32_t {
     LoomPlayerPlay, LoomPlayerPause, LoomPlayerPlayPause, LoomPlayerStop, LoomPlayerNext, LoomPlayerPrevious, LoomPlayerSeek, LoomPlayerSetPosition, LoomPlayerLost,
