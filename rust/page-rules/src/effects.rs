@@ -2,7 +2,7 @@ use loom_compiler::PropKey;
 use loom_runtime::model::{Node, PropertyValue, Value};
 
 use crate::{
-    page::{Fields, Page, Place, Refusal, Verdict},
+    page::{Page, Place, Refusal, Verdict},
     particles::{self, NUMBERS, STRINGS, SYMBOLS, Words, listed},
 };
 
@@ -29,9 +29,35 @@ fn containers<'a>(page: &'a Page<'a>) -> impl Iterator<Item = (usize, &'a Node)>
     page.nodes().filter(|(_, node)| page.prop(node, PropKey::Physics).is_some())
 }
 
-fn options<'a>(page: &'a Page<'a>, node: &Node) -> Option<Fields<'a>> {
+fn expression_fields<'a>(
+    page: &'a Page<'a>,
+    expr: loom_runtime::model::ExprId,
+) -> Option<Vec<(&'a str, Option<Value>)>> {
+    let keys: Vec<_> = page.built_keys(expr)?.collect();
+    let code = page.code(expr)?;
+    if !matches!(code.last(), Some(loom_runtime::document::Instruction::Record(_))) {
+        return None;
+    }
+    let mut values = vec![None; keys.len()];
+    let mut at = code.len().saturating_sub(1);
+    for value in values.iter_mut().rev() {
+        if at == 0 {
+            break;
+        }
+        at -= 1;
+        if let loom_runtime::document::Instruction::Push(literal) = code[at] {
+            *value = Some(literal);
+        }
+    }
+    Some(keys.into_iter().zip(values).collect())
+}
+
+fn literal_options<'a>(page: &'a Page<'a>, node: &Node) -> Option<Vec<(&'a str, Option<Value>)>> {
     match page.prop(node, PropKey::Physics)? {
-        PropertyValue::Constant(value) => page.record(value),
+        PropertyValue::Constant(value) => {
+            page.record(value).map(|fields| fields.iter().map(|(key, value)| (key, Some(value))).collect())
+        }
+        PropertyValue::Expression(expr) => expression_fields(page, expr),
         _ => None,
     }
 }
@@ -47,17 +73,32 @@ fn keys<'a>(page: &'a Page<'a>, node: &Node) -> Vec<&'a str> {
 }
 
 fn is_continuous<'a>(page: &'a Page<'a>, node: &Node) -> bool {
-    match options(page, node) {
-        Some(fields) => fields.get("continuous").is_some_and(|flag| page.truthy(flag)),
+    match literal_options(page, node) {
+        Some(fields) => fields
+            .iter()
+            .find(|(key, _)| loom_strings::equal(key, "continuous"))
+            .and_then(|(_, flag)| *flag)
+            .is_some_and(|flag| page.truthy(flag)),
         None => listed(&keys(page, node), "continuous"),
     }
 }
 
 fn dynamic_physics_option(page: &Page, node: &Node) -> Option<String> {
     let PropertyValue::Expression(expr) = page.prop(node, PropKey::Physics)? else { return None };
-    let Some(mut keys) = page.built_keys(expr) else { return Some("dynamic".to_owned()) };
+    let Some(keys) = page.built_keys(expr) else { return Some("dynamic".to_owned()) };
     let limited = ["continuous", "maxBodies", "hz", "substeps", "camera", "world", "timeScale", "tickHz"];
-    keys.find(|key| listed(&limited, key)).map(str::to_owned)
+    let Some(fields) = literal_options(page, node) else { return Some("dynamic".to_owned()) };
+    for key in keys {
+        if listed(&limited, key)
+            && fields
+                .iter()
+                .find(|(field, _)| loom_strings::equal(field, key))
+                .is_some_and(|(_, value)| value.is_none())
+        {
+            return Some(key.to_owned());
+        }
+    }
+    None
 }
 
 fn physics(page: &Page) -> Verdict {
@@ -86,12 +127,20 @@ fn physics(page: &Page) -> Verdict {
             ));
         }
         let continuous = is_continuous(page, node);
-        if let Some(fields) = options(page, node) {
-            if fields.get("continuous").is_some_and(|flag| !matches!(flag, Value::Bool(_))) {
+        if let Some(fields) = literal_options(page, node) {
+            if fields
+                .iter()
+                .find(|(key, _)| loom_strings::equal(key, "continuous"))
+                .and_then(|(_, flag)| *flag)
+                .is_some_and(|flag| !matches!(flag, Value::Bool(_)))
+            {
                 return refused("Physics(continuous:) takes true or false".into());
             }
             let above = |name, limit: u32| {
-                let number = fields.get(name).and_then(|value| page.double(value));
+                let number = fields
+                    .iter()
+                    .find(|(key, _)| loom_strings::equal(key, name))
+                    .and_then(|(_, value)| value.and_then(|value| page.double(value)));
                 number.is_some_and(|n| !(n.is_finite() && n <= f64::from(limit)))
             };
             let bodies = if continuous { CONTINUOUS_BODIES } else { BODIES };

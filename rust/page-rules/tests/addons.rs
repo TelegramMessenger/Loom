@@ -315,6 +315,57 @@ fn expression_physics_options_cannot_bypass_limits() {
 }
 
 #[test]
+fn mixed_physics_options_keep_literal_limits_and_game_checks() {
+    let mut terminal = one(Node::new(NodeKind::Zstack, vec![Prop::new(PropKey::Physics, PropValue::Expr(0))], vec![]));
+    terminal.exprs = vec![Expr::new(vec![
+        Instr::Push(Value::Int(1)),
+        Instr::Push(Value::Int(2)),
+        Instr::MakeList(2),
+        Instr::Push(Value::Bool(false)),
+        Instr::Push(Value::Int(60)),
+        Instr::Push(Value::Int(2)),
+        Instr::MakeRecord(["gravity", "bounds", "hz", "substeps"].into()),
+    ])];
+    passes("plugin", &terminal);
+
+    let mut over_limit = terminal.clone();
+    over_limit.exprs[0] = Expr::new(vec![
+        Instr::Push(Value::Int(1)),
+        Instr::Push(Value::Int(2)),
+        Instr::MakeList(2),
+        Instr::Push(Value::Bool(false)),
+        Instr::Push(Value::Int(121)),
+        Instr::Push(Value::Int(2)),
+        Instr::MakeRecord(["gravity", "bounds", "hz", "substeps"].into()),
+    ]);
+    starts("plugin", &over_limit, "Add-on Physics steps at most 120");
+
+    let mut computed = terminal.clone();
+    computed.exprs[0] = Expr::new(vec![
+        Instr::Push(Value::Int(1)),
+        Instr::Push(Value::Int(2)),
+        Instr::MakeList(2),
+        Instr::Push(Value::Bool(false)),
+        Instr::Push(Value::Int(60)),
+        Instr::Push(Value::Int(1)),
+        Instr::Push(Value::Int(1)),
+        Instr::Binary(loom_compiler::BinaryOp::Add),
+        Instr::MakeRecord(["gravity", "bounds", "hz", "substeps"].into()),
+    ]);
+    starts("plugin", &computed, "Add-on Physics option substeps must be a literal value");
+
+    let mut game = terminal;
+    game.exprs[0] = Expr::new(vec![
+        Instr::Push(Value::Int(1)),
+        Instr::Push(Value::Int(2)),
+        Instr::MakeList(2),
+        Instr::Push(Value::Int(1)),
+        Instr::MakeRecord(["gravity", "world"].into()),
+    ]);
+    starts("plugin", &game, "Physics(world:) belongs to games");
+}
+
+#[test]
 fn a_sheet_without_a_wrapper_is_read() {
     let sheet = |w| {
         let pixels = record(&[("w", Value::Int(w)), ("h", Value::Int(1))]);
