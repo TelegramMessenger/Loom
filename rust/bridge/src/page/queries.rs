@@ -313,6 +313,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     {
         return found;
     }
+    if let Some(answer) = super::text_menu::answer(request) {
+        return answer;
+    }
     if let [Input::Text("glideOwner")] = request {
         let mut w = Writer(Vec::new());
         if let Some((owner, at)) = live.page.glide_owner() {

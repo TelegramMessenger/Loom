@@ -100,7 +100,7 @@ final class CoreTextBackendTests: XCTestCase {
 
     func testReadersOfAStreamedTextSeeTheSamePlacesAsInAFreshLayout() throws {
         func reads(_ box: TextBox) throws -> [(name: String, result: String)] {
-            let length = box.string.length, lines = Array(box.lines.indices)
+            let length = box.string.length, lines = Array(box.lines.indices), page = try pageForSelection()
             let ranges = stride(from: 0, to: length, by: 29).map { NSRange(location: $0, length: min(37, length - $0)) }
             let points = lines.flatMap { line in stride(from: CGFloat(-7), to: box.width + 20, by: 53).map { CGPoint(x: $0, y: box.origins[line].y - 4) } }
             let words = LoomRichText(string: box.string as String, runs: ranges.map { range in
@@ -113,7 +113,7 @@ final class CoreTextBackendTests: XCTestCase {
                 ("lines", "\(lines.map(box.lineRange))"),
                 ("hits", "\(points.map { box.findCharacterIndex($0) }) \(points.map { box.findCharacterIndex($0, underPoint: true) })"),
                 ("words", "\(points.map { box.wordRange(at: $0) })"),
-                ("drags", "\(zip(points, points.dropFirst(9)).map { box.selectedRange(start: $0, current: $1, byWord: true) })"),
+                ("drags", "\(zip(points, points.dropFirst(9)).map { box.selectedRange(start: $0, current: $1, byWord: true, page: page) })"),
                 ("links", "\(points.map { box.linkHit(at: $0) })"),
                 ("selection", "\(ranges.map { box.selectionRects($0) })"),
                 ("spoilers", "\(box.spoilerRects())"),

@@ -1,5 +1,5 @@
 use crate::scroll::ControlRect;
-use loom_render::{Frame, selection_shape};
+use loom_render::selection_shape;
 
 pub fn unit(clicks: isize, whole: bool) -> u8 {
     if clicks < 2 {
@@ -17,29 +17,6 @@ pub fn pressed(x: f64, y: f64, px: f64, py: f64) -> bool {
     (x.ceil() - px.ceil()).abs() <= 1. && (y.ceil() - py.round()).abs() <= 1.
 }
 
-pub fn origin(
-    content: ControlRect,
-    width: f64,
-    height: f64,
-    center: bool,
-    end: bool,
-) -> ControlRect {
-    let free = content.width - width;
-    let dx = if center {
-        (free / 2.).round()
-    } else if end {
-        free
-    } else {
-        0.
-    };
-    ControlRect {
-        x: content.x + dx.max(0.),
-        y: content.y + ((content.height - height) / 2.).round().max(0.),
-        width,
-        height,
-    }
-}
-
 pub fn supports(code: u8, pager: bool, width: f64, height: f64) -> bool {
     use loom_runtime::layout::tree::Kind::{self, *};
     match Kind::from_code(code) {
@@ -50,38 +27,6 @@ pub fn supports(code: u8, pager: bool, width: f64, height: f64) -> bool {
         Some(HScroll) => !pager,
         Some(Image | Media) => width.is_finite() && height.is_finite(),
         _ => false,
-    }
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub struct SelectionPress {
-    clear: bool,
-    enabled: bool,
-    respond: bool,
-    anchor: bool,
-    whole: bool,
-    words: bool,
-    multiple: bool,
-    extend: bool,
-}
-
-pub fn selection(
-    clicks: isize,
-    shift: bool,
-    native: bool,
-    disabled: bool,
-    whole: bool,
-) -> SelectionPress {
-    SelectionPress {
-        clear: !shift,
-        enabled: !native || !disabled,
-        respond: !native || !shift,
-        anchor: !shift,
-        whole: clicks == 2 && whole,
-        words: clicks == 2,
-        multiple: clicks >= 2,
-        extend: shift && clicks == 1,
     }
 }
 
@@ -131,50 +76,11 @@ pub struct Mark {
     pub(crate) radius: f64,
     pub(crate) kind: u64,
 }
-fn shaped(rects: &[ControlRect], shape: impl FnOnce(&[Frame]) -> Vec<selection_shape::Mark>) -> Vec<Mark> {
-    let rects: Vec<Frame> = rects.iter().map(|&r| r.into()).collect();
-    shape(&rects)
-        .into_iter()
-        .map(|m| Mark { rect: m.rect.into(), radius: m.radius, kind: m.kind })
-        .collect()
-}
-pub fn marks(kind: u8, rects: &[ControlRect], a: f64, b: f64) -> Vec<Mark> {
-    match kind {
-        0 => shaped(rects, |rects| selection_shape::groups(rects, a)),
-        1 => shaped(rects, selection_shape::outline),
-        2 => shaped(rects, |rects| selection_shape::segments(rects, a, b)),
-        3 => block_corners(rects, a, b),
-        _ => Vec::new(),
-    }
-}
 pub fn selection_band(baseline: f64, height: f64, descent: f64, leading: f64) -> ControlRect {
     let (y, height) = selection_shape::band(baseline, height, descent - leading);
     ControlRect { y, height, ..ControlRect::default() }
 }
 
-use loom_runtime::controls::shown_text;
-pub fn set_selection(
-    element: bool,
-    permitted: bool,
-    start: isize,
-    length: isize,
-    limit: isize,
-) -> u8 {
-    if !element {
-        return 1;
-    }
-    if !permitted {
-        return 0;
-    }
-    if start == isize::MAX {
-        return 1;
-    }
-    if shown_text::holds(start, length, limit) {
-        2
-    } else {
-        0
-    }
-}
 pub fn menu_kind(text: bool, hidden: bool, local: bool, parent: bool, selectable: bool) -> u8 {
     if !text || hidden {
         0
@@ -186,145 +92,6 @@ pub fn menu_kind(text: bool, hidden: bool, local: bool, parent: bool, selectable
         0
     }
 }
-#[repr(C)]
-#[derive(Default)]
-pub struct CopyPlan {
-    source: u8,
-    all: bool,
-    attributed: bool,
-}
-pub fn copy_plan(
-    anywhere: bool,
-    start: isize,
-    length: isize,
-    limit: isize,
-    link: bool,
-    header: bool,
-    selection: bool,
-    native: bool,
-) -> CopyPlan {
-    let source = if length > 0 && shown_text::holds(start, length, limit) {
-        1
-    } else if link {
-        2
-    } else if anywhere {
-        3
-    } else {
-        0
-    };
-    CopyPlan {
-        source,
-        all: !selection && !header,
-        attributed: !native && !header,
-    }
-}
-#[cfg(test)]
-mod copy_tests {
-    use super::*;
-    #[test]
-    fn selection_precedes_a_link_and_a_word() {
-        let plan = |start, link| copy_plan(true, start, 2, 4, link, false, false, false);
-        assert_eq!(plan(1, true).source, 1);
-        assert_eq!(plan(3, true).source, 2);
-        assert_eq!(plan(isize::MAX, false).source, 3);
-        let no = copy_plan(false, 0, 0, 4, false, true, false, false);
-        assert!(!no.attributed && !no.all && no.source == 0);
-        assert_eq!(set_selection(true, false, 0, 4, 4), 0);
-        assert_eq!(set_selection(false, false, 0, 4, 4), 1);
-        assert_eq!(set_selection(true, true, 3, 2, 4), 0);
-        assert_eq!(set_selection(true, true, 0, 4, 4), 2);
-    }
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub struct Release {
-    pub multiple: bool,
-    pub compare: bool,
-    pub extend: bool,
-    pub seek: bool,
-    pub handled: bool,
-}
-pub fn release(
-    clicks: isize,
-    shift: bool,
-    native: bool,
-    anchored: bool,
-    pressed: bool,
-    same: bool,
-    length: isize,
-    selected: bool,
-) -> Release {
-    let press = selection(clicks, shift, native, false, false);
-    Release {
-        multiple: press.multiple,
-        compare: press.words && pressed && same && length > 0,
-        extend: press.extend && selected,
-        seek: native && !anchored,
-        handled: selected || anchored,
-    }
-}
-pub fn copy_source(hosted: bool, paragraph: bool, original: bool, matching: bool) -> u8 {
-    if original && matching {
-        1
-    } else if hosted && paragraph {
-        2
-    } else {
-        0
-    }
-}
-pub fn copy_links(library: bool, markdown: bool) -> u8 {
-    if library {
-        1
-    } else if markdown {
-        2
-    } else {
-        0
-    }
-}
-pub fn menu_passive(text: bool, selectable: bool, disabled: bool, direct: bool) -> bool {
-    text && !selectable && !disabled && direct
-}
-#[cfg(test)]
-mod copying_tests {
-    use super::*;
-    #[test]
-    fn original_formatting_requires_the_exact_displayed_text() {
-        assert_eq!(copy_source(true, true, true, true), 1);
-        assert_eq!(copy_source(true, true, true, false), 2);
-        assert_eq!(copy_source(false, true, true, false), 0);
-        assert_eq!(copy_links(false, true), 2);
-        assert_eq!(copy_links(true, true), 1);
-    }
-    #[test]
-    fn release_distinguishes_dragged_words_from_extension() {
-        let words = release(2, false, true, true, true, true, 4, true);
-        assert!(words.compare && words.handled && !words.extend);
-        let shift = release(1, true, true, false, false, true, 2, true);
-        assert!(shift.extend && shift.seek && !shift.compare);
-        assert!(!release(1, true, false, false, false, false, 0, false).handled);
-    }
-}
-
-pub fn copier(after: u8, rich: bool, plain: bool) -> u8 {
-    if after == 0 && rich {
-        1
-    } else if after <= 1 && plain {
-        2
-    } else {
-        0
-    }
-}
-
-#[test]
-fn copying_tries_the_rich_handler_before_plain_text_and_then_the_host() {
-    assert_eq!(copier(0, true, true), 1);
-    assert_eq!(copier(0, false, true), 2);
-    assert_eq!(copier(1, true, true), 2);
-    assert_eq!(copier(1, true, false), 0);
-    assert_eq!(copier(2, true, true), 0);
-}
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Line {
@@ -374,7 +141,7 @@ pub fn line_rects(
     }
 }
 
-fn block_corners(rects: &[ControlRect], outer: f64, inner: f64) -> Vec<Mark> {
+pub fn block_corners(rects: &[ControlRect], outer: f64, inner: f64) -> Vec<Mark> {
     let mut result = Vec::new();
     for (i, r) in rects.iter().enumerate() {
         let before = rects.get(i.wrapping_sub(1));
@@ -488,38 +255,6 @@ fn selection_block_uses_neighbor_for_the_inside_turn() {
         (left.rect.x, left.rect.y, left.rect.width, left.rect.height),
         (10., 20., 6., 24.)
     );
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct SelectionContext {
-    pub enabled: bool,
-    pub reset: bool,
-    pub inactive: bool,
-    pub use_host: bool,
-}
-
-pub fn selection_context(
-    permission: i8,
-    key: i8,
-    hosted: bool,
-    selected: bool,
-) -> SelectionContext {
-    SelectionContext {
-        enabled: permission != 0,
-        reset: selected && permission == 0,
-        inactive: key == 0,
-        use_host: hosted,
-    }
-}
-
-#[test]
-fn selection_uses_the_window_and_keeps_an_absent_permission_provider_enabled() {
-    let active = selection_context(-1, -1, false, true);
-    assert!(active.enabled && !active.inactive && !active.reset && !active.use_host);
-    let hidden = selection_context(0, 0, true, true);
-    assert!(!hidden.enabled && hidden.inactive && hidden.reset && hidden.use_host);
-    assert!(!selection_context(0, 1, false, false).reset);
 }
 
 #[cfg(test)]
