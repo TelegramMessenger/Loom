@@ -891,10 +891,10 @@ pub struct LoomHostEditMenus<'a> {
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_page_place(
+pub fn loom_host_page_place<'a>(
     handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f64,
     is_flat: bool, background: u32, tooltip: char_p::Ref<'_>, tip_x: f64, tip_y: f64,
-    tip_text: u32, tip_fill: u32, tip_border: u32, edits: Option<&LoomHostEditMenus<'_>>,
+    tip_text: u32, tip_fill: u32, tip_border: u32, edits: Option<&'a LoomHostEditMenus<'a>>,
 ) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
     frame_log::count(frame_log::Work::Placed);

@@ -2084,7 +2084,7 @@ mod tests {
             accent: 0x334455ff, count: 1, rtl: false, still: false,
         };
         let row = || LoomHostEditRow { x: 15., y: 15., width: 150., height: 26., length: 4, enabled: true, selected: false, group: false };
-        let menus = [panel(0., 0.95, 0x112233ff), panel(0.95, f64::NAN, 0x334455ff)];
+        let menus = [panel(0., 0.95, 0x112233ff), panel(1., f64::NAN, 0x334455ff)];
         let rows = [row(), row()];
         let edits = LoomHostEditMenus { menus: (&menus[..]).into(), rows: (&rows[..]).into(), titles: (&b"CopyUndo"[..]).into() };
         let place = || {
