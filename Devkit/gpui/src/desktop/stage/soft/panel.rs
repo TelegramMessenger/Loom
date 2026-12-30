@@ -605,10 +605,11 @@ mod tests {
         let before = state();
         let root = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.root()).0).unwrap();
         assert_ne!(root, 0);
-        let take = |element| loom_host_page_element_picture(page, element, 200., 100., 1., 0., 0., element != 0);
+        let take = |element, isolated| loom_host_page_element_picture(page, element, 200., 100., 1., 0., 0., isolated);
         let drawn = panel(1, 1., || {
-            assert!(!take(root));
-            assert!(take(0));
+            assert!(!take(root, true));
+            assert!(!take(root, false));
+            assert!(take(0, false));
         });
         assert_eq!(pixels(1, drawn).unwrap(), vec![[0, 255, 0, 255]; 200]);
         assert_eq!(state(), before);
