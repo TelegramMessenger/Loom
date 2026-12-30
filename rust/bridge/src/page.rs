@@ -107,6 +107,7 @@ struct LivePage {
     metrics: Measurements,
     library: std::sync::Arc<library::Library>,
     page: Page<'static>,
+    split: u64,
     surface: Surface,
     shown: (f64, f64),
 }
@@ -190,6 +191,7 @@ impl LivePage {
             library,
             page: *page,
             surface,
+            split: 0,
             shown: (f64::NAN, 0.),
         })
     }
@@ -2171,6 +2173,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let live = guard.as_mut()?;
         let slides = live.page.slide_targets();
         let (moving, due) = live.page.host_motion_schedule();
+        let moving = moving || crate::split::moves(live.split);
         let is_busy = live.page.shows_busy().ok()?;
         let rows = u8::from(live.page.is_reordering()) << 5;
         let snapshot = live.page.snapshot().ok()?;
@@ -2519,6 +2522,15 @@ pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
     }))
 }
 
+pub(crate) fn follow_split(id: u64, split: u64) {
+    if let Some(handle) = find::<PageHandle>(id)
+        && let Ok(mut guard) = handle.try_lock()
+        && let Some(live) = guard.as_mut()
+    {
+        live.split = split;
+    }
+}
+
 fn host_clock(live: &mut LivePage, host_time: f64) -> f64 {
     let now = live.surface.now;
     if live.shown.0 != now {
@@ -2549,7 +2561,7 @@ pub fn page_wait(id: u64, host_time: f64, turns: bool) -> Option<f64> {
         return Some(0.);
     }
     let (moving, due) = live.page.schedule_without(turns);
-    Some(if moving { 0. } else { (due + clock - host_time).max(0.) })
+    Some(if moving || crate::split::moves(live.split) { 0. } else { (due + clock - host_time).max(0.) })
 }
 
 #[cfg(test)]
@@ -4308,6 +4320,8 @@ mod animated_updates;
 mod structural_updates;
 #[cfg(test)]
 mod sliding_rows;
+#[cfg(test)]
+mod split_frames;
 #[cfg(test)]
 mod row_transitions;
 #[cfg(test)]

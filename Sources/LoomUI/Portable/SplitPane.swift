@@ -9,8 +9,6 @@ public enum LoomSplitState: Int {
     case minimisize = 3
 }
 
-public typealias SplitViewState = LoomSplitState
-
 public enum LoomSplitSidebarSide: String {
     case leading
     case trailing
