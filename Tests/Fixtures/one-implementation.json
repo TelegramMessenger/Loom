@@ -191,7 +191,6 @@
     "ScreenTimers.swift",
     "ScrollActions.swift",
     "ScrollBar.swift",
-    "ScrollBend.swift",
     "ScrollPaths.swift",
     "ScrollRouter.swift",
     "Search.swift",
