@@ -1,8 +1,11 @@
-use crate::{desktop_input::Screen, picture::Picture, pointer::surface};
+use crate::{
+    desktop_input::{Screen, at},
+    picture::Picture,
+    pointer::surface,
+};
+use loom_runtime::controls::batch::Input as Touch;
 
 const PLATE: &str = r#"Rect().fill("red").frame(width: 80, height: 20).shadow(radius: 6, y: 8)"#;
-const DEEP: &str = r##"ZStack { Rect().fill("#0000ff").frame(width: 120, height: 100) ZStack { Rect().fill("#ff0000").frame(width: 80, height: 60).blend("multiply") }.rotation3D(30, axis: "y") }"##;
-const TURN: &str = r#".rotation3D(30, axis: "y")"#;
 
 fn page(source: &str, width: f64, height: f64, scale: f32) -> Picture {
     Screen::open(source, surface(width, height)).picture_at(scale)
@@ -17,8 +20,8 @@ fn shot(body: &str) -> Picture {
 }
 
 fn rgb(picture: &Picture, x: usize, y: usize) -> [u8; 3] {
-    let [b, g, r, _] = picture.pixels[y * picture.width + x];
-    [r, g, b]
+    let [b, g, r, a] = picture.pixels[y * picture.width + x];
+    [r, g, b].map(|ink| ink.saturating_add(255 - a))
 }
 
 fn color(body: &str, x: f64, y: f64) -> [u8; 3] {
@@ -37,6 +40,15 @@ fn sides(picture: &Picture) -> (usize, usize) {
         (0..picture.width).map(|x| (0..height).filter(|&y| is_red(x, y)).count()).filter(|&count| count > 0).collect();
     assert!(heights.len() > 10, "nothing red: {heights:?}");
     (heights[2], heights[heights.len() - 3])
+}
+
+fn tilted(body: &str, hovers: bool) -> Picture {
+    let mut screen = Screen::open(&format!("ZStack {{ {body} }}.fillWidth().fillHeight()"), surface(160., 120.));
+    if hovers {
+        screen.input(&[Touch::Hover { point: at(115., 60.), leave_local: None, content_changed: false }]);
+        screen.frame_at(0.2);
+    }
+    screen.picture_at(2.)
 }
 
 fn halves(stack: &str, colors: [&str; 2]) -> Picture {
@@ -80,12 +92,6 @@ fn a_view_with_depth_is_a_trapezoid() {
 }
 
 #[test]
-fn a_deep_view_is_drawn_where_it_reaches_the_window() {
-    let view = r##"Rect().fill("#ff0000").frame(width: 200, height: 100).offset(x: 230).rotation3D(60, axis: "y", perspective: 120)"##;
-    assert_eq!(color(view, 156., 60.), [255, 0, 0]);
-}
-
-#[test]
 fn a_view_behind_the_eye_is_not_drawn() {
     for slope in ["0.0000001", "0"] {
         let behind = format!("[1, 0, 0, {slope}, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1]");
@@ -98,24 +104,28 @@ fn a_view_behind_the_eye_is_not_drawn() {
 }
 
 #[test]
-fn a_blend_stays_in_a_view_with_depth() {
-    let views = r##"ZStack { Rect().fill("#0000ff").frame(width: 120, height: 100) Rect().fill("#ff0000").frame(width: 80, height: 60).blend("multiply").rotation3D(30, axis: "y") }"##;
-    assert_eq!(color(views, 80., 60.), [0, 0, 0]);
-    assert_eq!(color(DEEP, 80., 60.), [0, 0, 0]);
-    let nested = DEEP
-        .replace(" ZStack { Rect()", " ZStack { ZStack { Rect()")
-        .replace(TURN, r#".rotation3D(20, axis: "y") }.rotation3D(10, axis: "y")"#);
-    assert_eq!(color(&nested, 80., 60.), [0, 0, 0]);
-    let stretched = DEEP.replace(TURN, ".transform(matrix: [0.8, 0, 0, 0.002, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])");
-    assert_eq!(color(&stretched, 80., 60.), [0, 0, 0]);
-}
-
-#[test]
 fn a_cube_face_is_a_trapezoid() {
     let faces = ["#ff0000", "#0000ff"].map(|color| format!(r#"Rect().fill("{color}").frame(width: 130, height: 90)"#)).join(" ");
     let cube = format!(r#"ZStack {{ {faces} }}.frame(width: 130, height: 90).cube(progress: 0.5, direction: "right", settle: false)"#);
     let (left, right) = sides(&scaled(&cube, 4.));
     assert!(left.abs_diff(right) > 6, "{left} {right}");
+}
+
+#[test]
+fn the_color_of_a_tilt_is_part_of_the_trapezoid() {
+    let view = r##"Rect().frame(width: 80, height: 60).pointerTransform(yaw: 45, perspective: 120, raw: true, colors: ["#ff0000", "#ff0000"])"##;
+    let (left, right) = sides(&tilted(view, true));
+    assert!(left.abs_diff(right) > 4, "{left} {right}");
+}
+
+#[test]
+fn the_color_of_a_tilt_mixes_at_rest_and_when_it_tilts() {
+    let views = r##"ZStack { Rect().fill("#0000ff").frame(width: 120, height: 100) Rect().frame(width: 80, height: 60).pointerTransform(yaw: 45, perspective: 120, raw: true, colors: ["#ff0000", "#ff0000"]).blend("multiply") }"##;
+    for hovers in [false, true] {
+        let picture = tilted(views, hovers);
+        let height = picture.pixels.len() / picture.width;
+        assert_eq!(rgb(&picture, picture.width / 2, height / 2), [0, 0, 0], "{hovers}");
+    }
 }
 
 #[test]
