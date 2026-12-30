@@ -537,6 +537,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
             LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform, spring: .pressScale)
         }
         display.resourceContent = { [weak self] kind, identity, instance, frame, textFlags in self?.resource(kind, identity, instance, frame, textFlags) }
+        display.resourceLayer = { [weak self] _, _, _, name, _ in name.hasPrefix("swipe:") ? self?.view.rowIcons[name]?.holder ?? CALayer() : nil }
         display.mediaOpacity = { [weak self] layer, own, shown, sampled in
             guard let self, let field = layer as? FieldLayer, field.hosted == nil, let element = field.owner,
                   field.mediaLevel != shown || element.style.opacity != own || sampled != own else { return }
@@ -1534,7 +1535,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
     }
     private func changeRows(_ command: [Value]) {
         guard !isWorking, let session = view.runtime.pageSession, session.handle === page, session.accept(command) != nil else { return }
-        surface = nil; view.updateIfPending(); sync(.update); noteRows()
+        surface = nil; _ = giveRowIcons(); view.updateIfPending(); sync(.update); noteRows()
     }
     /// A press on the open row or its buttons is the page's to take, also while a field has the focus.
     func liesOnOpenRow(_ p: CGPoint) -> Bool {
@@ -1544,11 +1545,58 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         return reply?.byte() == 1
     }
     private func noteRows() {
+        defer { settleRowMedia() }
         var reply = observe([.string("openRow")])
-        guard let flags = reply?.byte(), flags & 1 != 0, let id = reply?.text() else { view.pageRow = nil; return }
+        guard let flags = reply?.byte(), flags & 1 != 0, let id = reply?.text() else { view.pageRow = nil; view.dropRowIcons(); return }
         if flags & 16 != 0 { LoomSystemHapticPerformer().perform(.alignment, timing: .now) }
         view.pageRow = (flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, id)
     }
+    /// Asks the app for its own icons of the buttons that were just shown, and lays the row out around them.
+    private func giveRowIcons() -> Bool {
+        guard let make = view.makeRevealIcon, var reply = observe([.string("rowButtons")]), !reply.isAtEnd,
+              let space = CGColorSpace(name: CGColorSpace.sRGB), let session = view.runtime.pageSession, session.handle === page else { return false }
+        var icons: [Value] = []
+        while !reply.isAtEnd {
+            guard let id = reply.text(), let red = reply.double(), let green = reply.double(), let blue = reply.double(), let alpha = reply.double(), let side = reply.double(),
+                  let color = CGColor(colorSpace: space, components: [CGFloat(red), CGFloat(green), CGFloat(blue), CGFloat(alpha)]) else { return false }
+            guard let icon = make(id, color, CGFloat(side), view.window?.loomRasterScale ?? 2) else { icons.append(.null); continue }
+            view.rowIconSerial += 1
+            let name = "swipe:\(view.rowIconSerial):\(id)", holder = CALayer()
+            icon.layer.frame = CGRect(origin: .zero, size: icon.size)
+            holder.addSublayer(icon.layer)
+            view.rowIcons[name] = (holder, icon)
+            icon.setPlaying(true)
+            icons.append(.list([.string(name), .double(Double(icon.size.width)), .double(Double(icon.size.height)), .double(Double(icon.verticalOffset)), .bool(false)]))
+        }
+        return session.accept([.string("rowIcons"), .list(icons)]) != nil
+    }
+    /// The live views of a row follow its way to rest, which the page gives once, on the clock of its tracks.
+    private func settleRowMedia() {
+        var moving: [CALayer] = []
+        if var reply = observe([.string("rowSettles")]) {
+            while !reply.isAtEnd {
+                guard let start = reply.double(), let duration = reply.double(), let count = reply.count() else { break }
+                let offsets = (0..<count).compactMap { _ in reply.double() }
+                guard offsets.count == count, let media = reply.count() else { break }
+                for _ in 0..<media {
+                    guard let key = reply.integer(8), let slot = mediaSlot(key), let layer = view.nativeView(for: slot)?.layer else { continue }
+                    moving.append(layer)
+                    if layer.animation(forKey: Self.settleKey)?.value(forKey: "loomStart") as? Double == start { continue }
+                    let animation = CAKeyframeAnimation(keyPath: "position.x")
+                    animation.values = offsets
+                    animation.isAdditive = true
+                    animation.duration = duration
+                    animation.beginTime = layer.convertTime(CACurrentMediaTime() + start - Date().timeIntervalSince1970, from: nil)
+                    animation.setValue(start, forKey: "loomStart")
+                    layer.add(animation, forKey: Self.settleKey)
+                }
+            }
+        }
+        for layer in settlingMedia where !moving.contains(where: { $0 === layer }) { layer.removeAnimation(forKey: Self.settleKey) }
+        settlingMedia = moving
+    }
+    private static let settleKey = "loom.reveal.nativePosition"
+    private var settlingMedia: [CALayer] = []
     func heldLayer(of row: Element, starts: Bool = false) -> CALayer? {
         guard isLive, let identity = lentIdentity(row) else { return nil }
         if starts, heldRows.updateValue(row, forKey: identity) == nil { display.hold(row: identity, isHeld: true); surface = nil; sync(.update) }
@@ -1953,7 +2001,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         placeFields(inRust: false)
         pageAudio?.endPageAudio()
         moveLayers.removeAll(); capturedMoves = false
-        page = nil; isLive = false; view.scrollIndex.live = nil; view.pageRow = nil; view.heldRowWheel = nil
+        page = nil; isLive = false; view.scrollIndex.live = nil; view.pageRow = nil; view.heldRowWheel = nil; view.dropRowIcons()
         root.removeFromSuperlayer(); display.lowerRoot.removeFromSuperlayer(); display.upperRoot.removeFromSuperlayer()
         LoomLayerTransaction.still { hosted.indices.forEach(detachRoute); paintSwift(opacity: 1) }; hosted = []
         if observing, let commitObserver { observing = false; CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
@@ -2127,7 +2175,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
                 view.schedulePendingReveal()
             }
             if isLive { view.syncReveal() }
-            if isLive, view.pageRow != nil { noteRows() }
+            if isLive, view.pageRow != nil { if giveRowIcons() { surface = nil; sync(.update) }; noteRows() }
             if contentResized { contentResized = false; if isLive, view.rustDeferredLayout, reason != .open { view.onUpdate?(view.metrics) } }
             if !afterWork.isEmpty { let after = afterWork; afterWork = []; after.forEach { $0() } }
             if isLive, view.tokenFieldControls > 0, reason != .scroll, reason != .motion { view.syncTokenFields() }

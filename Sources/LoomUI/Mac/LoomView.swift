@@ -626,6 +626,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     /// The row that the Rust page holds open, and the event it waits with until the wheel shows a direction.
     var pageRow: (isActive: Bool, isOpen: Bool, isTracked: Bool, id: String)? { didSet { noteRevealChange() } }
     var heldRowWheel: LoomSwipeHeldEvent?
+    /// The app's icons on the buttons of swiped rows, by the names under which the page draws them.
+    var rowIcons: [String: (holder: CALayer, icon: LoomRevealIcon)] = [:]
+    var rowIconSerial = 0
+
+    func dropRowIcons() {
+        for (_, entry) in rowIcons { entry.icon.setPlaying(false) }
+        rowIcons = [:]
+    }
     weak var revealWheelCandidate: Element?
     public var allowsRevealDirection: ((CGFloat) -> Bool)?, requiresHorizontalRevealStart = false
     public var onClaimedRevealScroll: ((NSEvent) -> Void)?, revealScrollInverted: (() -> Bool)?
