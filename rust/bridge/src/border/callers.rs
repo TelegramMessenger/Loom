@@ -136,17 +136,16 @@ fn dictionary_open_check_and_free_cross_the_border_cleanly() {
     let affixes = "SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n".as_bytes();
     let list = "2\nhello\nworld/S\n".as_bytes();
     let opened = loom_spelling_open(affixes.as_ptr(), affixes.len(), list.as_ptr(), list.len());
-    assert_eq!((opened.length, opened.state, opened.reason), (2, DONE, 0));
+    assert_eq!((opened.length, opened.state, opened.reason), (0, DONE, 0));
     let bad = "SET KLINGON\n".as_bytes();
     assert!(is_refused(loom_spelling_open(bad.as_ptr(), bad.len(), list.as_ptr(), list.len())));
-    let (ids, scripts) = ([opened.id], [0u8]);
-    assert_eq!(checked(&ids, &scripts, "hello worlds wrold world-wrold привет").1, [13, 18, 25, 30]);
-    let text = "hello".encode_utf16().collect::<Vec<u16>>();
-    assert!(is_refused(check(&ids, &[99], &text)));
+    let text = "hello worlds wrold world-wrold привет";
+    assert_eq!(checked(opened.id, text), [1, 0, 0, 37, u32::MAX, u32::MAX, 13, 18, 25, 30]);
     let wrold = "wrold".encode_utf16().collect::<Vec<u16>>();
-    let none = NonNull::<u16>::dangling().as_ptr();
-    let found = read(loom_spelling_suggestions(ids.as_ptr(), 1, wrold.as_ptr(), wrold.len(), wrold.as_ptr(), wrold.len(), none, 0, 4));
-    assert_eq!(&found[..18], [5, 0, 0, 0, b'w', b'o', b'r', b'l', b'd', 5, 0, 0, 0, b'w', b'o', b'r', b'l', b'd']);
+    let found = numbers(loom_spelling_suggestions(opened.id, wrold.as_ptr(), wrold.len(), 1));
+    assert_eq!(found, "world\nworld\n".encode_utf16().map(u32::from).collect::<Vec<u32>>());
+    assert_eq!(numbers(loom_spelling_accept(opened.id, wrold.as_ptr(), wrold.len(), false)), [2]);
+    assert_eq!(checked(opened.id, text)[6..], [19, 30]);
     assert!(loom_bridge_free(opened.id));
 }
 
