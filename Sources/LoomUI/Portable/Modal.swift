@@ -226,13 +226,17 @@ struct ModalTraits: Equatable {
     private(set) var monitorsKeys = false
     private(set) var monitorsPresses = false
     private(set) var bindsEscape = false
+    private(set) var morphs = false
+    private(set) var grows = false
 
-    mutating func normalize() -> Bool {
-        let normalized = loom_modal_presentation(visualEffect, contentBelow, redirectsMouse, passive, fullScreen, sheet != nil)
+    mutating func normalize(_ entrance: LoomModalEntrance) -> Bool {
+        let normalized = loom_modal_presentation(visualEffect, contentBelow, redirectsMouse, passive, fullScreen, sheet != nil, entrance)
         repositions = normalized.repositions
         monitorsKeys = normalized.monitorsKeys
         monitorsPresses = normalized.monitorsPresses
         bindsEscape = normalized.bindsEscape
+        morphs = normalized.morphs
+        grows = normalized.grows
         blocksScroll = normalized.blocksScroll
         acceptsChrome = normalized.acceptsChrome
         acceptsContent = normalized.acceptsContent
@@ -334,11 +338,6 @@ struct ModalPresentation<View: ModalSurface> {
     var key: String?
     var source: (() -> View?)?
     var snapshot: (image: View.Picture, screenRect: CGRect)?
-
-    func growsFromSnapshot(reducesMotion: @autoclosure () -> Bool) -> Bool {
-        ModalOpening.growsFromSnapshot(rises: appear == .bottomToCenter, animated: animated, fullScreen: traits.fullScreen,
-                                       contentBelow: traits.contentBelow, reducesMotion: reducesMotion())
-    }
 }
 
 struct ModalState<View: ModalSurface> {
@@ -353,7 +352,6 @@ struct ModalState<View: ModalSurface> {
     fileprivate var source: (() -> View?)?
     fileprivate weak var preparedSource: View?
     fileprivate var preparedPicture: View.Picture?
-    fileprivate var animated = false
     fileprivate var releaseInput: (() -> Void)?
     fileprivate var releaseWindow: (() -> Void)?
 
@@ -414,7 +412,7 @@ extension ModalHost {
 
     static func present(_ presentation: ModalPresentation<View>, in parent: View, overlay: Overlay?, make: (ModalTraits) -> Self) -> Self {
         var presentation = presentation
-        if presentation.traits.normalize() { releasePointerLock() }
+        if presentation.traits.normalize(.init(animated: presentation.animated, rises: presentation.appear == .bottomToCenter, reduced: reduceMotion() || reduceMorph())) { releasePointerLock() }
         for modal in stack.replaced(by: presentation.key, in: parent.window, overlay: overlay) { modal.dismiss() }
         let traits = presentation.traits
         let start = ModalMorphStart(
@@ -423,24 +421,23 @@ extension ModalHost {
             searches: !traits.passive,
             current: currentSource,
             owner: takeOwner().map { owner in { [weak owner] in owner } },
-            pending: presentation.growsFromSnapshot(reducesMotion: reduceMotion() || reduceMorph()) ? takeSnapshot() : nil
+            pending: traits.grows ? takeSnapshot() : nil
         )
         presentation.source = start.source
         presentation.snapshot = start.snapshot
-        let prepared = traits.contentBelow ? nil : start.source.flatMap { preparePicture($0, for: presentation, in: parent.window) }
+        let prepared = start.source.flatMap { preparePicture($0, for: presentation, in: parent.window) }
         let modal = make(traits)
         modal.state.key = presentation.key
         modal.overlayPresentation = overlay
         modal.state.source = start.source
         modal.state.preparedSource = prepared?.source
         modal.state.preparedPicture = prepared?.picture
-        modal.state.animated = presentation.animated
         modal.show(presentation, in: parent)
         return modal
     }
 
     private static func preparePicture(_ source: () -> View?, for presentation: ModalPresentation<View>, in window: Window?) -> (source: View, picture: View.Picture)? {
-        guard presentation.animated, !reduceMotion(), !reduceMorph(), !presentation.traits.fullScreen, let window else { return nil }
+        guard presentation.traits.morphs, !reduceMotion(), !reduceMorph(), let window else { return nil }
         guard let view = source(), view.offersMorph(in: window) else { return nil }
         commit()
         return view.picture.map { (view, $0) }
@@ -461,7 +458,7 @@ extension ModalHost {
         let source = morphCandidate()
         if let source {
             openMorph(from: source)
-        } else if let snapshot = presentation.snapshot, presentation.growsFromSnapshot(reducesMotion: Self.reduceMotion() || Self.reduceMorph()), let window {
+        } else if let snapshot = presentation.snapshot, traits.grows, let window {
             fly(.init(direction: .opening, image: snapshot.image,
                       control: .init(rect: surfaces.view.convert(screen: snapshot.screenRect, in: window), radius: 0, corners: Self.allCorners), live: nil))
         } else if animated, !Self.reduceMotion() {
@@ -564,7 +561,7 @@ extension ModalHost {
     }
 
     private func morphCandidate() -> View? {
-        guard state.animated, let source = state.source, !traits.contentBelow, !Self.reduceMotion(), !Self.reduceMorph(), !traits.fullScreen else { return nil }
+        guard traits.morphs, let source = state.source, !Self.reduceMotion(), !Self.reduceMorph() else { return nil }
         guard let view = source(), view.offersMorph(in: window, isHeld: view === state.hold.source) else { return nil }
         return view
     }

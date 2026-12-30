@@ -248,8 +248,8 @@ impl From<Option<modal::Finish>> for Ending {
 use modal::{order, presentation};
 
 control_calls! {
-    fn loom_modal_presentation(effect:bool,below:bool,redirects:bool,passive:bool,full:bool,sheet:bool) -> presentation::Presentation = Default::default(),
-        presentation::presentation(effect, below, redirects, passive, full, sheet);
+    fn loom_modal_presentation(effect:bool,below:bool,redirects:bool,passive:bool,full:bool,sheet:bool,entrance:presentation::Entrance) -> presentation::Presentation = Default::default(),
+        presentation::presentation(effect, below, redirects, passive, full, sheet, entrance);
     fn loom_modal_flight(started:bool,view:bool,region:bool,live:bool) -> presentation::Flight = Default::default(),
         presentation::flight(started, view, region, live);
     fn loom_modal_order(members:*mut order::Member, count:usize, changing:isize, closing:bool) -> order::Order = order::Order::NONE,

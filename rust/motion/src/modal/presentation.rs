@@ -13,9 +13,20 @@ pub struct Presentation {
     pub monitors_keys: bool,
     pub monitors_presses: bool,
     pub binds_escape: bool,
+    pub morphs: bool,
+    pub grows: bool,
 }
 
-pub fn presentation(effect: bool, below: bool, redirects: bool, passive: bool, full: bool, sheet: bool) -> Presentation {
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Entrance {
+    pub animated: bool,
+    pub rises: bool,
+    pub reduced: bool,
+}
+
+pub fn presentation(effect: bool, below: bool, redirects: bool, passive: bool, full: bool, sheet: bool, entrance: Entrance) -> Presentation {
+    let morphs = entrance.animated && !full && (!below || passive);
     let redirects_mouse = redirects && !passive;
     Presentation {
         visual_effect: effect && !passive,
@@ -30,6 +41,8 @@ pub fn presentation(effect: bool, below: bool, redirects: bool, passive: bool, f
         monitors_keys: !passive,
         monitors_presses: redirects_mouse,
         binds_escape: !passive && !redirects,
+        morphs,
+        grows: morphs && entrance.rises && !entrance.reduced,
     }
 }
 
