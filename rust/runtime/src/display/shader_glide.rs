@@ -109,10 +109,11 @@ impl Blended for Instances {
 fn spring(curve: Curve) -> Option<(Spring, f64)> {
     let CurveKind::Spring { mass, stiffness, damping, spring_duration } = curve.kind else { return None };
     if !(mass > 0. && stiffness > 0. && damping >= 0. && curve.duration > 0.) { return None; }
+    let mass = mass.max(0.001);
     let scale = if spring_duration > 0. { spring_duration / curve.duration } else { 1. };
     let spring = Spring {
         response: std::f64::consts::TAU / (stiffness / mass).sqrt(),
-        damping: damping / (2. * (mass * stiffness).sqrt()),
+        damping: (damping / (2. * (mass * stiffness).max(0.0001).sqrt())).min(1.),
     };
     (spring.response.is_finite() && spring.damping.is_finite() && scale.is_finite()).then_some((spring, scale))
 }
@@ -143,11 +144,14 @@ impl ShaderGlide {
         }
     }
 
-    fn sample_instances(&self, now: f64, outgoing: Option<&mut Vec<[f32; 11]>>) -> Instances {
-        let mut shown = self.instances.value(now);
+    fn sample_instances(&self, mut shown: Instances, now: f64, outgoing: Option<&mut Vec<[f32; 11]>>) -> Instances {
         if self.speeds.is_empty() && outgoing.is_none() { return shown; }
         let Some((from, curve, start)) = self.instances.origin() else { return shown };
         let elapsed = now - start - curve.delay;
+        if elapsed < 0. {
+            if let Some(outgoing) = outgoing { outgoing.extend_from_slice(&self.speeds); }
+            return shown;
+        }
         if !(elapsed >= 0. && elapsed < curve.duration) { return shown; }
         let Some((spring, scale)) = spring(curve) else { return shown };
         let (Some(from), Some(target), Some(items)) = (&from.0, &self.instances.target().0, &mut shown.0) else { return shown };
@@ -183,13 +187,13 @@ impl ShaderGlide {
         let retargeted = pace.is_some() && self.instances.target() != &target;
         if retargeted {
             let mut speeds = Vec::new();
-            let current = self.sample_instances(now, Some(&mut speeds));
+            let current = self.sample_instances(self.instances.value(now), now, Some(&mut speeds));
             self.instances = Track::new(current.aligned(&target, &mut speeds));
             self.speeds = speeds;
         }
         let mut instances = self.instances.aim_after(target, pace, false, now, tail);
         if !self.instances.runs() { self.speeds = Vec::new(); }
-        if !retargeted && !self.speeds.is_empty() { instances = self.sample_instances(now, None); }
+        if !retargeted && !self.speeds.is_empty() { instances = self.sample_instances(instances, now, None); }
         self.shown = (
             self.arguments.aim_after(shader.arguments, pace.filter(|_| shader.animates_arguments), false, now, tail),
             self.passes.aim_after(Passes::of(shader), turns, false, now, tail),
@@ -198,7 +202,8 @@ impl ShaderGlide {
     }
 
     pub fn look(&mut self, now: f64) {
-        self.shown = (self.arguments.value(now), self.passes.value(now), self.sample_instances(now, None));
+        let instances = self.sample_instances(self.instances.value(now), now, None);
+        self.shown = (self.arguments.value(now), self.passes.value(now), instances);
     }
 
     pub fn runs(&self) -> bool {
@@ -239,10 +244,12 @@ fn reordered_shader_instances_keep_their_spring_velocity() {
     let mut shader = Shader::read(&fields, record, Kind::Rect, &mut Theme::standard(false), &MotionLimits::TRUSTED)
         .unwrap().unwrap();
     let mut glide = ShaderGlide::new(&shader);
+    let mut delayed = ShaderGlide::new(&shader);
     let curve = loom_motion::Curve::spring(0.3, 0.2, 0.);
     assert!(!glide.runs());
     Arc::make_mut(shader.instances.as_mut().unwrap())[0].values[0] = 100.;
     glide.aim(&shader, Some(Pace::new(curve, 0.)), false, 0., 0.);
+    delayed.aim(&shader, Some(Pace::new(curve, 0.)), false, 0., 0.);
     assert!(glide.runs());
     let frame = 1. / 60.;
     for step in 1..=6 {
@@ -257,6 +264,14 @@ fn reordered_shader_instances_keep_their_spring_velocity() {
     next[0].values[0] = 40.;
     next[1].values[0] = 20.;
     let now = 6. * frame;
+    let waiting = loom_motion::Curve::spring(0.3, 0.2, 0.5);
+    delayed.aim(&shader, Some(Pace::new(waiting, now)), false, now, 0.);
+    delayed.look(now + frame);
+    assert_eq!(delayed.shown.2.0.as_ref().unwrap()[1].values[0], mid);
+    let mut revised = shader.clone();
+    Arc::make_mut(revised.instances.as_mut().unwrap())[0].values[0] = 45.;
+    delayed.aim(&revised, Some(Pace::new(curve, now + frame)), false, now + frame, 0.);
+    delayed.look(now + 2. * frame);
     glide.aim(&shader, Some(Pace::new(curve, now)), false, now, 0.);
     let reordered = glide.shown.2.0.as_ref().unwrap();
     assert_eq!(reordered[1].values[0], mid);
@@ -264,12 +279,20 @@ fn reordered_shader_instances_keep_their_spring_velocity() {
     glide.look(now + frame);
     let moved = glide.shown.2.0.as_ref().unwrap()[1].values[0];
     assert!(moved > mid, "the next frame should still move forward: {mid} -> {moved}");
+    assert_eq!(delayed.shown.2.0.as_ref().unwrap()[1].values[0], moved);
+    let spring = Spring { response: 0.3, damping: 0.8 };
+    let (_, velocity) = spring.step(now).apply(-100., 0.);
+    let (offset, _) = spring.step(frame).apply(f64::from(mid) - 20., velocity);
+    assert!((f64::from(moved) - (20. + offset)).abs() < 0.0001);
     glide.aim(&shader, Some(Pace::new(curve, now + frame)), false, now + frame, 0.);
     assert_eq!(glide.shown.2.0.as_ref().unwrap()[1].values[0], moved);
     assert!(glide.shown.2.0.as_ref().unwrap()[0].values[0] < 50.);
     glide.look(now + 241. * frame);
     let settled = glide.shown.2.0.as_ref().unwrap();
     assert_eq!((settled[0].values[0], settled[1].values[0]), (40., 20.));
+    glide.aim(&shader, Some(Pace::new(curve, now + 241. * frame)), false, now + 241. * frame, 0.);
+    assert!(!glide.runs());
+    assert!(glide.speeds.is_empty());
 }
 
 #[test]
