@@ -2591,7 +2591,7 @@ mod tests {
 
             fn present_paper(&self) {
                 let path = loom_bridge::with_page_snapshot(self.0, |s| {
-                    let steps = s.session.instances().iter().flat_map(|row| [int(i64::from(row.node.0)), int(0), vec![0]]).collect::<Vec<_>>();
+                    let steps = s.session.instances().iter().take(2).flat_map(|row| [int(i64::from(row.node.0)), int(0), vec![0]]).collect::<Vec<_>>();
                     list(&steps)
                 }).unwrap();
                 let packet = [b"LPI1".to_vec(), list(&[text("raiseInScrolls"), list(&[list(&[path])])])].concat();
@@ -2654,7 +2654,10 @@ mod tests {
                 Media("base").fillWidth().fillHeight()
                 Media("moving").frame(width: 80, height: 40)
             }.fillWidth().fillHeight()"##);
-            let child = Hosted::open(r##"ZStack { Rect().fill("#ffffff").frame(width: 80, height: 40) }.fillWidth().fillHeight()"##);
+            let child = Hosted::open(r##"ZStack {
+                Rect().fill("#ffffff").frame(width: 80, height: 40)
+                Rect().fill("#0000ff").frame(width: 10, height: 10)
+            }.fillWidth().fillHeight()"##);
             child.present_paper();
             let root = loom_bridge::with_page_snapshot(child.0, |s| s.session.instances()[1].identity.0).unwrap();
             let mut pages = DesktopPages::default();
@@ -2672,6 +2675,7 @@ mod tests {
                     _ => None,
                 }).collect::<Vec<_>>();
                 assert!(colors.contains(&super::super::super::rgba(0x00ff00ff).into()));
+                assert!(colors.contains(&super::super::super::rgba(0x0000ffff).into()));
                 assert_eq!(colors.iter().filter(|&&color| color == super::super::super::rgba(0xffffffff).into()).count(), usize::from(visible));
             }
         }
