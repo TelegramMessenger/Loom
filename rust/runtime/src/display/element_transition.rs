@@ -487,11 +487,13 @@ impl PageLayout {
             self.entrances.paths.insert_way(&self.layout.tree, e);
         }
         *wake = self.entrances.active.iter().filter_map(|(&e, moving)| {
-            if self.is_near_view(e, size) && moving.fade_in(stage.time).is_some() && moving.pose(stage.time).opacity == 0. {
-                return Some(FRAME);
+            let first = moving.fade_in(stage.time).and_then(|fade| fade.first_frame_delay());
+            if first.is_none() && self.entrances.interval(e).is_some() { return None; }
+            if !self.is_near_view(e, size) {
+                return Some((moving.end() - stage.time).max(FRAME));
             }
-            if self.entrances.interval(e).is_some() { return None; }
-            if self.is_near_view(e, size) { moving.travels().then_some(FRAME) } else { Some((moving.end() - stage.time).max(FRAME)) }
+            if moving.travels() { return Some(FRAME); }
+            first.map(|delay| delay.max(FRAME))
         }).chain(*wake).reduce(f64::min);
     }
 }
