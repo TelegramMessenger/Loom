@@ -4516,6 +4516,36 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual((view.surface as? Screen)?.overlayEffects.count, 0)
     }
 
+    func testAnEffectUsesTheCurrentFactoryWhenItChangesBeforeTheAction() throws {
+        let source = """
+        import effects
+        on go() { effects.play("burst", "row", ["size": 20]) }
+        Rect().frame(width: 40, height: 40).id("row")
+        """
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 100, height: 100), context: LoomUIContext(theme: burstTheme(), localize: { $0 }))
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        var calls: [String] = []
+        let factory: LoomOverlayEffectFactory = { name, _ in
+            calls.append(name)
+            return Sticker()
+        }
+        view.overlayEffects = factory
+        XCTAssertTrue(view.handle("go"))
+        draw()
+        XCTAssertEqual(calls, ["burst"])
+        XCTAssertEqual(screen.overlayEffects.count, 0)
+        view.overlayEffects = nil
+        XCTAssertTrue(view.handle("go"))
+        draw()
+        XCTAssertEqual(calls, ["burst"])
+        XCTAssertEqual(screen.overlayEffects.count, 1)
+        view.overlayEffects = factory
+        XCTAssertTrue(view.handle("go"))
+        draw()
+        XCTAssertEqual(calls, ["burst", "burst"])
+        XCTAssertEqual(screen.overlayEffects.count, 1)
+    }
+
     func testAnEffectOfTheHostIsDrawnOverItsDocument() throws {
         let source = """
         import effects

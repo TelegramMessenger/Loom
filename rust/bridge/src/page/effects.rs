@@ -370,6 +370,36 @@ mod tests {
     }
 
     #[test]
+    fn a_named_effect_sent_without_a_state_change_wakes_its_idle_page() {
+        use super::super::{stage::packet, step};
+        use loom_runtime::session::Input;
+        let id = motion_tests::test_page(r#"import effects
+            on go() { effects.play("burst", "row", ["size": 20]) }
+            Rect().frame(width: 40, height: 40).id("row")"#);
+        bind_effects(id);
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            live.surface.renders_frames = true;
+            live.surface.draws_named_effects = true;
+        }
+        let first = at(id, 1., None, false);
+        assert!(first.running.is_empty());
+        let command = [Input::Int(1), Input::Text("go"), Input::List(&[])];
+        let request = packet(b"LPS1LPI1", &[Input::Text("send"), Input::Double(1.), Input::List(&command)]);
+        let answer = step(id, Some(&request), Output::Advance);
+        assert_eq!(answer.state, crate::DONE);
+        assert!(crate::free(answer.id));
+        assert_eq!(super::super::page_wait(id, 1., false), Some(0.));
+        let next = at(id, 1., None, false);
+        assert_eq!(next.running.len(), 1);
+        assert_eq!(next.running[0].1, "burst");
+        assert!(next.hosted.is_empty());
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_desktop_page_takes_named_effects_and_waits_for_the_picture_before_starting() {
         let id = page();
         {
