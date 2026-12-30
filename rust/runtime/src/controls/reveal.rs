@@ -143,8 +143,8 @@ impl Offer {
                 "drag" => offer.drag = values.truth(value)?,
                 "trailingInset" => offer.trailing_inset = values.double(value).unwrap_or(0.).max(0.),
                 "surface" => offer.surface.color = value,
-                "surfaceInset" => offer.surface.inset = values.double(value).unwrap_or(3.),
-                "surfaceRadius" => offer.surface.radius = values.double(value).unwrap_or(14.),
+                "surfaceInset" => offer.surface.inset = values.double(value).filter(|v| v.is_finite()).unwrap_or(3.),
+                "surfaceRadius" => offer.surface.radius = values.double(value).filter(|v| v.is_finite()).unwrap_or(14.),
                 _ => (),
             }
         }

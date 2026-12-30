@@ -358,6 +358,35 @@ mod tests {
     }
 
     #[test]
+    fn a_swipe_of_another_row_closes_the_open_one() {
+        let two = PAGE.replace("ZStack(alignment: .topLeading) {", "ZStack(alignment: .topLeading) { VStack(alignment: .leading, spacing: 0) {")
+            .replace(r#".id("row")"#, r#".id("row")
+            Rect().fill(.card).frame(width: 200, height: 62).reveal(trailing: [["id": "pin"]]) { emit("reveal", action) } }"#);
+        let mut row = Row(Stage::ready(&two));
+        let rows = |row: &Row| row.0.page(|live| live.page.swiped_rows().iter().map(|r| r.motion.body().target).collect::<Vec<_>>());
+        let swipe = |row: &mut Row, y: f64, step: f64| {
+            for (dx, phase) in [(0., BEGAN), (step, CHANGED), (step, CHANGED), (step, CHANGED), (0., ENDED)] {
+                row.0.time += 0.05;
+                let flags = query(row.0.id, &[Text("rowWheel"), Double(100.), Double(y), Double(dx), Double(0.), Int(phase), Int(0), Bool(false), Bool(true), Bool(false), Bool(false), Null, Double(0.)]).unwrap()[0];
+                if flags & 2 != 0 {
+                    row.0.ask(&[Text("stepRows"), Double(row.0.time)]);
+                }
+            }
+        };
+        swipe(&mut row, 31., -36.);
+        assert_eq!(rows(&row).len(), 1);
+        assert!(rows(&row)[0] != 0.);
+        swipe(&mut row, 93., -20.);
+        let targets = rows(&row);
+        assert_eq!(targets.len(), 2, "the open row closes with its way instead of being dropped: {targets:?}");
+        assert_eq!(targets.iter().filter(|&&target| target == 0.).count(), 1, "{targets:?}");
+        row.0.time += 5.;
+        row.0.ask(&[Text("stepRows"), Double(row.0.time)]);
+        row.0.draw(row.0.time, &[]);
+        assert_eq!(rows(&row).len(), 1);
+    }
+
+    #[test]
     fn a_wheel_swipe_opens_the_row_and_its_momentum_is_swallowed() {
         let mut row = Row::open();
         assert_eq!(row.shown(), 0);
