@@ -212,7 +212,7 @@ pub fn symbol(raw: &str) -> Option<String> {
         ));
     }
     with(|c| {
-        let found: Vec<_> = c
+        let mut found: Vec<_> = c
             .entries
             .iter()
             .filter(|e| {
@@ -226,8 +226,18 @@ pub fn symbol(raw: &str) -> Option<String> {
                 text
             })
             .collect();
+        found.extend(stdlib_lines(name));
         (!found.is_empty()).then(|| sections::clip(&found.join("\n\n"), 4000))
     })
+}
+
+fn stdlib_lines(name: &str) -> impl Iterator<Item = String> {
+    let quoted = [format!("`{name}`"), format!("`{name}(")];
+    super::page("stdlib")
+        .into_iter()
+        .flat_map(super::lines)
+        .filter(move |line| quoted.iter().any(|form| line.contains(form.as_str())))
+        .map(|line| format!("stdlib topic: {}", line.trim()))
 }
 
 fn swiftui(name: &str) -> Option<String> {
