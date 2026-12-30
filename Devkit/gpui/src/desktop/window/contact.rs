@@ -357,9 +357,6 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         flush();
         assert_eq!(MOVES.get(), (1, -15.));
         assert_eq!(WHEEL_KIND.take(), Some(true));
-        // A ready strip in either direction must not convert a wheel notch
-        // into one immediate precise movement. Flush any frame-coalesced input
-        // and observe the actual host callback.
         for dy in [-0.25, 0.25, -3., 3.] {
             SHOWN.set(original.clone());
             MOVES.set((0, 0.));
