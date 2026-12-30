@@ -29,13 +29,24 @@ package final class LoomFollowTargets {
 
     package func contains(_ layer: CALayer) -> Bool { tracked.contains(layer) }
 
-    package func apply(_ animation: CAAnimation?, key: String, to layer: CALayer, ownsFilters: Bool) {
-        LoomNativeFollow.apply(animation.map { [key: $0] } ?? [:], to: layer, tracked: tracked, ownsFilters: ownsFilters)
+    package func apply(_ animation: CAAnimation?, key: String, to layer: CALayer) {
+        guard let animation else {
+            release(layer)
+            return
+        }
+        tracked.add(layer)
+        for old in layer.animationKeys() ?? [] where old.hasPrefix(LoomNativeFollow.keyPrefix) && old != key {
+            layer.removeAnimation(forKey: old)
+        }
+        if layer.animation(forKey: key) == nil { layer.add(animation, forKey: key) }
     }
 
-    package func release(_ layer: CALayer, ownsFilters: Bool) {
-        apply(nil, key: "", to: layer, ownsFilters: ownsFilters)
+    package func release(_ layer: CALayer) {
+        guard tracked.contains(layer) else { return }
         tracked.remove(layer)
+        for key in layer.animationKeys() ?? [] where key.hasPrefix(LoomNativeFollow.keyPrefix) {
+            layer.removeAnimation(forKey: key)
+        }
     }
 }
 
@@ -151,41 +162,6 @@ package enum LoomNativeFollow {
     }
 
     package static let clipMaskName = "loom.clip"
-
-    package static func animates(_ animation: CAAnimation, _ keyPath: String) -> Bool {
-        if let group = animation as? CAAnimationGroup { return group.animations?.contains { animates($0, keyPath) } ?? false }
-        return (animation as? CAPropertyAnimation)?.keyPath == keyPath
-    }
-
-    private static let followedBlurName = "loom.follow.blur"
-
-    private static func followBlur(_ desired: [String: CAAnimation], on target: CALayer) {
-        let wants = desired.values.contains { animates($0, LoomBlur.keyPath) }
-        let installed = target.filters?.contains { ($0 as? NSObject)?.value(forKey: "name") as? String == "gaussianBlur" } ?? false
-        if wants, !installed {
-            target.filters = (target.filters ?? []) + [LoomBlur.filter(0)]
-            target.setValue(true, forKey: followedBlurName)
-        } else if !wants, installed, target.value(forKey: followedBlurName) as? Bool == true {
-            target.filters = target.filters?.filter { ($0 as? NSObject)?.value(forKey: "name") as? String != "gaussianBlur" }
-            target.setValue(nil, forKey: followedBlurName)
-        }
-    }
-
-    fileprivate static func apply(_ desired: [String: CAAnimation], to target: CALayer, tracked: NSHashTable<CALayer>, ownsFilters: Bool) {
-        if !ownsFilters, desired.isEmpty ? target.value(forKey: followedBlurName) != nil : true { followBlur(desired, on: target) }
-        if desired.isEmpty {
-            guard tracked.contains(target) else { return }
-            tracked.remove(target)
-        } else {
-            tracked.add(target)
-        }
-        for key in target.animationKeys() ?? [] where key.hasPrefix(keyPrefix) && desired[key] == nil {
-            target.removeAnimation(forKey: key)
-        }
-        for (key, animation) in desired where target.animation(forKey: key) == nil {
-            target.add(animation, forKey: key)
-        }
-    }
 
     package static func followPress(_ key: String, from source: CALayer, on target: LoomFollowTarget, mirrorKey: String) {
         guard let basic = source.animation(forKey: key) as? CABasicAnimation, basic.keyPath == "transform.scale",

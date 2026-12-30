@@ -351,12 +351,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             parent = layer.superlayer
         }
         guard let (source, track) = fade else {
-            if view.followedTargets.contains(target) { view.followedTargets.release(target, ownsFilters: target is LoomLayer) }
+            if view.followedTargets.contains(target) { view.followedTargets.release(target) }
             return
         }
         view.followedOpacity.apply(levels.rest, to: control.view)
         let animation = LoomNativeFollow.opacityMirror(track, from: source, to: target, factor: levels.still)
-        view.followedTargets.apply(animation, key: LoomNativeFollow.keyPrefix + "opacity.\(levels.still)", to: target, ownsFilters: target is LoomLayer)
+        view.followedTargets.apply(animation, key: LoomNativeFollow.keyPrefix + "opacity.\(levels.still)", to: target)
     }
 
     private typealias MediaTracks = (control: LoomNativeControl, pose: LoomTransform3D?, tracks: [LoomSlotTrack])
