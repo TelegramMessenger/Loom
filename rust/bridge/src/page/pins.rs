@@ -40,10 +40,7 @@ fn write(pins: &mut Pins, page: &loom_runtime::page::Page<'_>, native: bool, scr
         for (index, &(at, id, origin)) in tracks.layers.iter().enumerate() {
             w.u64(id.0)?;
             w.u32(crate::mac_display::name(items, at as usize))?;
-            if let Some(&was) = kept.get(&id)
-                && origin == old.layers[was].2 && tracks.scale == old.scale && tracks.viewport == old.viewport
-                && tracks.rules.get(index) == old.rules.get(was)
-                && tracks.leaders(index).eq(old.leaders(was)) {
+            if let Some(&was) = kept.get(&id) && tracks.retains(index, &old, was) {
                 w.u32(u32::MAX)?;
                 continue;
             }

@@ -25,17 +25,18 @@ fn none() -> std::iter::Empty<PinBounds> {
 #[test]
 fn native_tracks_match_both_sides_of_clip_and_leader_changes() {
     let leaders = [0., 100., 200.].map(|start| PinBounds { start, end: start + 100., height: 20., line: 8. });
-    for pin in [
-        PinBounds { start: 2., end: 300., height: 20., line: 8. },
-        PinBounds { start: 20.25, end: 232.75, height: 15.5, line: 56.25 },
-        PinBounds { start: 50., end: 220., height: 31., line: 0. },
+    for (pin, above) in [
+        (PinBounds { start: 2., end: 300., height: 20., line: 8. }, &leaders[..]),
+        (PinBounds { start: 20.25, end: 232.75, height: 15.5, line: 56.25 }, &leaders[..]),
+        (PinBounds { start: 50., end: 220., height: 31., line: 0. }, &leaders[..]),
+        (PinBounds { start: 520.5, end: 700., height: 31., line: 0.25 }, &[][..]),
+        (PinBounds { start: 100., end: 500., height: 20., line: 8.5 }, &[][..]),
     ] {
         for scale in [1., 1.5, 2.] {
             let mut steps = Vec::new();
-            pin.native_track(80., scale, &leaders, |at, y, fixed, clip| steps.push((at, y, fixed, clip)));
-            for i in -160..=2480 {
-                let offset = f64::from(i) / 8.;
-                let placement = pin.placement(offset, scale, 80., leaders.into_iter());
+            pin.native_track(80., scale, above, |at, y, fixed, clip| steps.push((at, y, fixed, clip)));
+            for offset in (-160..=2480).map(|i| f64::from(i) / 8.).chain([91.499, 91.5, 91.505, 91.51, 91.511, 520.249, 520.25, 520.251, 520.26, 520.261]) {
+                let placement = pin.placement(offset, scale, 80., above.iter().copied());
                 let &(_, y, fixed, clip) = steps.iter().rev().find(|&&(at, ..)| at <= offset).unwrap();
                 let snap = |v: f64| (v * scale).round() / scale;
                 let shown = if fixed { y } else if clip { snap(y - offset) } else { y - snap(offset) };

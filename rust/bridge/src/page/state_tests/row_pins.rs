@@ -167,6 +167,28 @@ fn scrolling_frames_do_not_report_individual_pin_coordinates() {
 }
 
 #[test]
+fn a_pinned_media_hit_returns_the_existing_local_point() {
+    let mut pair = Pair::new(r#"
+        ZStack(alignment: .topLeading) {
+            ZStack { Media("nested").fillWidth().fillHeight() }.frame(height: 30).fillWidth().rowPin(from: 10, until: nil, line: 8)
+        }.fillWidth().fillHeight()
+    "#, false);
+    let target = |id, y| crate::page::queries::query(id, &[Input::Text("hostTargets"), Input::Double(50.),
+        Input::Double(y), Input::Null, Input::List(&[])]).unwrap();
+    for (offset, y) in [(300., 210.), (500., 18.), (350., 160.)] {
+        pair.at(offset);
+        let reply = target(pair.overlay, y);
+        assert_eq!(reply.len(), 37);
+        assert_eq!(reply[20] & 8, 8);
+        assert_eq!(&reply[21..29], &50_f64.to_le_bytes());
+        assert_eq!(&reply[29..], &10_f64.to_le_bytes());
+    }
+    pair.source = None;
+    pair.follow(false, 0.);
+    assert_eq!(target(pair.overlay, 10.).len(), 21);
+}
+
+#[test]
 fn a_recycled_window_binds_only_new_pins() {
     let mut pair = Pair::new(fixture!("window"), true);
     let mut ids = std::collections::HashSet::new();
@@ -207,11 +229,14 @@ fn a_recycled_window_binds_only_new_pins() {
 
 #[test]
 fn an_uninterrupted_native_glide_is_installed_just_once() {
-    let mut pair = Pair::new(fixture!("bottom-level"), true);
+    let mut pair = Pair::new(r#"
+        state key = 2
+        ZStack { Rect().frame(width: 40, height: 20).rowPin(from: key, until: nil, line: 8).id("pin") }.fillWidth().fillHeight()
+    "#, true);
     pair.at(400.);
     let glide = |begin: f64, end: f64| {
         let native = list(&[int(pair.scroll), num(pair.offset), vec![2], vec![1],
-            list(&[num(begin), num(end)]), list(&[num(-400.), num(0.)])]);
+            list(&[num(begin), num(end)]), list(&[num((begin - end) * 800.), num(0.)])]);
         let pins = list(&[int(pair.source.as_ref().unwrap().0 as usize), vec![1], vec![0], native]);
         ask(pair.overlay, &[text("render"), surface(begin, pair.scale, 0), list(&[]), pins]).unwrap()
     };
@@ -220,6 +245,19 @@ fn an_uninterrupted_native_glide_is_installed_just_once() {
         assert_eq!(glide(2. + f64::from(i) / 60., 2.5).len(), 29);
     }
     assert_eq!(glide(2.5, 3.)[20] & 129, 128);
+    ask(pair.overlay, &[text("send"), num(2.75), list(&[int(0), int(0), int(10)])]).unwrap();
+    let updated = glide(2.75, 3.);
+    assert_eq!(pair.y("pin"), 100.);
+    assert_eq!(updated[20] & 129, 129);
+    let mut motion = &updated[29..];
+    assert_eq!(u32::from_le_bytes(take(&mut motion)), 1);
+    take::<8>(&mut motion);
+    assert_eq!(f64::from_le_bytes(take(&mut motion)), 0.);
+    assert_eq!(u32::from_le_bytes(take(&mut motion)), 0);
+    assert_eq!(u32::from_le_bytes(take(&mut motion)), 2);
+    assert_eq!(f64::from_le_bytes(take(&mut motion)), 2.75);
+    assert_eq!(pair.y("pin") + f64::from_le_bytes(take(&mut motion)), 300.);
+    assert_eq!(glide(2.8, 3.).len(), 29);
 }
 
 #[test]

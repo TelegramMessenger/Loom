@@ -679,7 +679,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public private(set) var flights: Flights?
     public weak var parent: Screen?
     private(set) weak var hostElement: Element?
-    private var layoutOriginAtPaint = CGPoint.zero
+    private var layoutOriginAtPaint: CGPoint? = .zero
     var lastInputPath: [Screen]?
     var hoveredChild: Screen?
     var hoveredHolders: [Screen] = []
@@ -1330,7 +1330,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
               let targets = hostTargets(p, handler: handler), !painter.bar.canShow || targets.bar == .max else { return nil }
         var hits = targets.children
         while let id = hits.integer(8), let flags = hits.byte() {
-            guard let e = runtime.projectedElement(instance: id) else { continue }
+            let element = runtime.projectedElement(instance: id)
+            if flags & 8 != 0 {
+                guard let x = hits.double(), let y = hits.double() else { return nil }
+                if let e = element, let child = nested[Painter.source(e)], child.hostElement === e {
+                    let inner = Painter.inner(CGRect(origin: .zero, size: e.frame.size), e.style.padding)
+                    let at = child.placement.apply(x - inner.minX, y - inner.minY), point = placement.apply(p)
+                    child.placement.tx += point.x - at.x
+                    child.placement.ty += point.y - at.y
+                    child.layoutOriginAtPaint = nil
+                }
+            }
+            guard let e = element else { continue }
             let takes = screen(in: e, takes: p, under: passed)
             if !takes, flags & 2 == 0 { continue }
             let source = Painter.source(e)
@@ -1371,7 +1382,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func local(_ p: CGPoint) -> CGPoint {
         var point = p
-        if let parent, let hostElement {
+        if let parent, let hostElement, let layoutOriginAtPaint {
             let origin = parent.window(hostElement).apply(.zero)
             point = CGPoint(x: p.x + (layoutOriginAtPaint.x - origin.x), y: p.y + (layoutOriginAtPaint.y - origin.y))
         }

@@ -334,6 +334,11 @@ pub struct NativeTracks {
 }
 
 impl NativeTracks {
+    pub fn retains(&self, index: usize, old: &Self, was: usize) -> bool {
+        self.layers[index].2 == old.layers[was].2 && self.scale == old.scale && self.viewport == old.viewport
+            && self.rules.get(index) == old.rules.get(was) && self.leaders(index).eq(old.leaders(was))
+    }
+
     pub fn leaders(&self, at: usize) -> impl Iterator<Item = PinBounds> + '_ {
         self.rules.get(at).filter(|p| p.level != 0).into_iter().flat_map(|pin| {
             self.rules.iter().filter(move |other| pin.follows(other)).map(|l| l.bounds)
@@ -542,7 +547,11 @@ impl RowPins {
                 self.position(page, &spans, 0.)?;
                 return Ok(Vec::new());
             }
-            let layers: Vec<_> = entries.iter().map(|e| e.rule.layer(list).unwrap_or_default()).collect();
+            let mut tracks = NativeTracks {
+                rules: entries.iter().map(|e| e.rule.layer(list).unwrap_or_default()).collect(),
+                layers: if native { entries.iter().map(|e| (e.at, e.id, list.y - e.y)).collect() } else { Vec::new() },
+                scale, viewport: list.height,
+            };
             let mut leaders = vec![0; entries.len()];
             let mut placed = HashMap::with_capacity(entries.len());
             let new_flight = follow.flight_end.zip(self.flight_end).is_none_or(|(end, old)| (end - old).abs() > 1e-7);
@@ -550,7 +559,7 @@ impl RowPins {
             let spot = if native { offset } else { follow.path.last().copied().unwrap_or(offset) };
             let can_hop = !surface.reduces_motion && self.frozen.is_none() && follow.path.is_empty()
                 && !follow.suppress_hop && (0.0..=list.limit).contains(&offset);
-            for (entry, layer) in entries.iter().zip(&layers) {
+            for (index, (entry, layer)) in entries.iter().zip(&tracks.rules).enumerate() {
                 let id = entry.id;
                 if layer.edge == 0 {
                     self.moves.remove(&id);
@@ -561,13 +570,14 @@ impl RowPins {
                         shift = if plan.fixed.contains(&id) { local } else { local - plan.offset };
                         placed.insert(id, old.clone());
                     }
+                    if native { tracks.layers[index].2 = shift; }
                     spans.push((id, shift, PinSpan::default()));
                     continue;
                 }
-                let count = layer.leaders(&layers, &mut leaders);
+                let count = layer.leaders(&tracks.rules, &mut leaders);
                 let leading = &leaders[..count];
                 let bounds = layer.bounds;
-                let above = leading.iter().map(|&i| layers[i].bounds);
+                let above = leading.iter().map(|&i| tracks.rules[i].bounds);
                 let pin = bounds.along(offset, scale, list.height, above.clone(), &follow.path, native || follow.path.is_empty(), spot);
                 let rule = &entry.rule;
                 if pin.held {
@@ -596,7 +606,13 @@ impl RowPins {
                         for (time, _) in &mut motion.release { *time -= elapsed; }
                     }
                 }
-                if native && !follow.path.is_empty() && (new_flight || !self.placed.contains_key(&id)) {
+                let keeps_glide = || {
+                    let old = &self.tracks;
+                    let was = if old.layers.get(index).is_some_and(|layer| layer.1 == id) { Some(index) }
+                        else { old.layers.iter().position(|layer| layer.1 == id) };
+                    was.is_some_and(|was| tracks.retains(index, old, was))
+                };
+                if native && !follow.path.is_empty() && (new_flight || !keeps_glide()) {
                     let mut turns = Vec::new();
                     bounds.turns(above.clone(), |y| turns.push(y));
                     motion.glide = glide(&turns);
@@ -618,10 +634,7 @@ impl RowPins {
             self.frozen = follow.holding.then(|| Frozen { list: list.clone(), pins: self.placed.clone() });
             self.slides = !self.departing && !follow.holding && self.moves.is_empty() && follow.path.is_empty();
             if native {
-                let mounts = entries.iter().zip(&layers).zip(&spans).map(|((e, layer), &(_, shift, _))| {
-                    (e.at, e.id, if layer.edge == 0 { shift } else { list.y - e.y })
-                }).collect();
-                self.bind(NativeTracks { layers: mounts, rules: layers, scale, viewport: list.height });
+                self.bind(tracks);
                 self.native_offset = offset;
             }
             self.position(page, &spans, offset)?;

@@ -2113,8 +2113,18 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.u64(targets.bar.map_or(u64::MAX, |id| id.0))?;
             w.u32(targets.planes)?;
             for child in targets.children {
+                let pinned = page.pin_scroll().is_some_and(|pins| {
+                    let items = page.session().instances();
+                    let mut at = Some(child.hit.instance);
+                    while let Some(item) = at.and_then(|i| items.get(i as usize)) {
+                        if pins.local.contains_key(&item.identity) { return true }
+                        at = item.parent;
+                    }
+                    false
+                });
                 w.u64(child.id.0)?;
-                w.byte(u8::from(child.wheel) | u8::from(child.blocks) << 1 | u8::from(child.busy) << 2)?;
+                w.byte(u8::from(child.wheel) | u8::from(child.blocks) << 1 | u8::from(child.busy) << 2 | u8::from(pinned) << 3)?;
+                if pinned { w.floats(&[child.hit.point.x, child.hit.point.y])?; }
             }
         }
         [Input::Text(kind @ ("hitIDs" | "hitRows" | "hitTargets")), x, y, ref rest @ ..] => {

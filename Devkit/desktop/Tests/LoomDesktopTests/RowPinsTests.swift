@@ -707,6 +707,26 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual(pair.pins.hit(CGPoint(x: 50, y: 210), Screen.interactive)?.element.style.id, "day")
     }
 
+    func testWheelOverAMediaInsideAPinUsesItsHitPoint() throws {
+        let pair = try Pair("""
+        ZStack(alignment: .topLeading) {
+            ZStack { Media("nested").fillWidth().fillHeight() }.frame(height: 30).fillWidth().rowPin(from: 10, until: nil, line: 8)
+        }.fillWidth().fillHeight()
+        """)
+        let child = try Screen(document: LoomCompiler.compile("Rect().fillWidth().fillHeight()"), title: "", size: Self.size, state: [:])
+        var points: [CGPoint] = []
+        child.hostTakesWheel = { point, _ in points.append(point); return true }
+        pair.pins.embedded = { $0 == "nested" ? child : nil }
+        for (offset, y) in [(300, 210), (500, 18), (350, 160)] {
+            pair.scroll(to: CGFloat(offset))
+            let point = CGPoint(x: 50, y: y)
+            XCTAssertTrue(pair.pins.child(point) === child)
+            XCTAssertEqual(child.local(point), CGPoint(x: 50, y: 10))
+            XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
+        }
+        XCTAssertEqual(points, Array(repeating: CGPoint(x: 50, y: 10), count: 3))
+    }
+
     func testTheListUnderThePinsScrollsAndTakesClicks() throws {
         let pair = try Pair(Self.days, over: Self.rows.replacingOccurrences(of: ".fillWidth() }.rowHeight", with: ".fillWidth().onTap { emit(\"row\", row) } }.rowHeight"))
         pair.pins.passesThroughNonInteractive = true
