@@ -38,21 +38,31 @@ final class SceneListTests: XCTestCase {
         }
     }
 
-    private func frame(of source: String) throws -> Frame {
+    private func frame(of source: String, painted: ((LoomView) -> Void)? = nil) throws -> Frame {
         Loom3D.install()
+        let ready = try XCTUnwrap(class_getClassMethod(LoomSceneLayer.self, #selector(LoomSceneLayer.hasPipelines(_:text:length:display:))))
+        let isReady = method_getImplementation(ready)
+        var display: LoomMacDisplay?
+        let never: @convention(block) (AnyObject, UInt64, UnsafePointer<UInt8>, Int, LoomMacDisplay?) -> Bool = { _, _, _, _, asking in
+            display = asking
+            return false
+        }
+        if painted != nil { method_setImplementation(ready, imp_implementationWithBlock(never)) }
+        defer { method_setImplementation(ready, isReady) }
         let selector = #selector(LoomSceneLayer.draw(_:count:bytes:length:store:))
         let method = try XCTUnwrap(class_getInstanceMethod(LoomSceneLayer.self, selector))
         let original = method_getImplementation(method), call = unsafeBitCast(original, to: Call.self)
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 200, height: 160), rendersInitially: false)
         let spark = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         spark?.setFillColor(CGColor(srgbRed: 1, green: 160 / 255, blue: 40 / 255, alpha: 1))
         spark?.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
         let picture = spark?.makeImage()
-        view.theme.images = { $0 == "spark" ? picture : nil }
+        var theme = LoomTheme.light
+        theme.images = { $0 == "spark" ? picture : nil }
+        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: CGRect(x: 0, y: 0, width: 200, height: 160), trust: .app, rendersInitially: false)
         var frame: Frame?, first = Date.distantFuture, last = Date.distantFuture
         let record: Draw = { layer, words, count, bytes, length, store in
             let isShown = call(layer, selector, words, count, bytes, length, store)
-            if isShown {
+            if isShown, painted == nil || frame == nil {
                 last = Date()
                 first = min(first, last)
                 frame = Frame(layer: layer, store: store, view: view, words: Array(UnsafeBufferPointer(start: words, count: count)), bytes: Array(UnsafeBufferPointer(start: bytes, count: length)))
@@ -66,6 +76,16 @@ final class SceneListTests: XCTestCase {
         window.contentView = view
         window.orderFrontRegardless()
         addTeardownBlock { window.close() }
+        if let painted {
+            let end = Date(timeIntervalSinceNow: 1)
+            while end.timeIntervalSinceNow > 0 {
+                view.updateNow()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            }
+            painted(view)
+            method_setImplementation(ready, isReady)
+            display?.sceneChanged?()
+        }
         let end = Date(timeIntervalSinceNow: 30)
         while last.timeIntervalSinceNow > -0.3, first.timeIntervalSinceNow > -2, end.timeIntervalSinceNow > 0 {
             view.updateNow()
@@ -109,9 +129,11 @@ final class SceneListTests: XCTestCase {
         defer { Loom3D.modelLoader = loader }
         for file in files {
             let name = file.lastPathComponent
-            let frame = try frame(of: String(contentsOf: file, encoding: .utf8))
+            var painting: CGImage?
+            let frame = try frame(of: String(contentsOf: file, encoding: .utf8)) { painting = $0.snapshotImage(scale: $0.window?.backingScaleFactor ?? 1) }
             let card = try pixels(of: frame)
-            let image = try XCTUnwrap(frame.view.snapshotImage(scale: CGFloat(card.width) / 200), name)
+            frame.view.removeFromSuperview()
+            let image = try XCTUnwrap(painting, name)
             XCTAssertEqual([image.width, image.height], [card.width, card.height], name)
             let data = try XCTUnwrap(image.dataProvider?.data) as Data
             var sum = 0, far = 0, painted = 0
@@ -168,7 +190,10 @@ final class SceneListTests: XCTestCase {
         for isCovered in [true, false] {
             if isCovered { window.orderOut(nil) } else { window.orderFrontRegardless() }
             let end = Date(timeIntervalSinceNow: 10)
-            while frame.layer.isCovered != isCovered, end.timeIntervalSinceNow > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            while frame.layer.isCovered != isCovered, end.timeIntervalSinceNow > 0 {
+                let event = NSApplication.shared.nextEvent(matching: .any, until: Date(timeIntervalSinceNow: 0.02), inMode: .default, dequeue: true)
+                if let event { NSApplication.shared.sendEvent(event) }
+            }
             XCTAssertEqual(frame.layer.isCovered, isCovered)
         }
     }

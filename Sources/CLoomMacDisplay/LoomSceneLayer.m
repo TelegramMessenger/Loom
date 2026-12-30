@@ -412,7 +412,7 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
     [self windowChanged:nil];
     if (!_isAwaited) return;
     _isAwaited = NO;
-    if (self.display.sceneChanged) self.display.sceneChanged();
+    if (self.owner.sceneChanged) self.owner.sceneChanged();
 }
 
 - (void)watch {

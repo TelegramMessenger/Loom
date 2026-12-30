@@ -2484,7 +2484,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.anchorPoint = CGPointZero;
         } else if (s->kind == sceneSurface) {
             LoomSceneLayer *scene = LoomSceneLayer.layer;
-            scene.display = display;
+            scene.owner = display;
             layer = scene;
         } else if (s->kind == captureGroup) {
             LoomProtectedLayer *protected = LoomProtectedLayer.layer;
