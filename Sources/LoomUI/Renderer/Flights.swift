@@ -91,7 +91,7 @@ public final class Flights {
         launch.conceals?.isHidden = true
         if source != nil && !screen.top.drawing { _ = screen.hostedPage?.conceal(in: screen, flights: self, onLaunch: true) }
         if launch.parks, let picture { parked.append(Parked(record, picture)) }
-        if picture == nil, let capture, screen.top.drawing {
+        if picture == nil, let capture {
             record.capture = { [weak screen, weak capture] in
                 guard let screen, let capture, screen.isInWindow, screen.isShown(capture) else { return nil }
                 return FlightPicture.taken(of: capture, in: screen)
