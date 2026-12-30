@@ -2618,7 +2618,7 @@ mod tests {
             panel::loom_panel_begin(200., 100.);
             let surface = Surface { width: 200., height: 100., scale, effects: false };
             let placing = Placing { x: 0., y: 0., opacity: 1., zoom: 1., is_flat: true, background: 0 };
-            assert!(pages.public_picture(handle, 0, surface, placing).unwrap());
+            assert!(pages.public_picture(handle, 0, surface, placing, false).unwrap());
             let shown = panel::loom_panel_end(1, scale);
             panel::loom_panel_close(1);
             assert_eq!(shown.width, 200 * scale as u32);
