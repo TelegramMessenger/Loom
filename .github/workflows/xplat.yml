@@ -122,6 +122,22 @@ jobs:
             Devkit/media/target/release/loom_media.dll
             Devkit/media/target/release/loom_media.dll.lib
 
+  rust-regressions:
+    name: Rust regression targets on Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust workspace dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+      - name: Test the targets from #6597
+        working-directory: rust
+        run: |
+          cargo test --locked -p loom-runtime --test scroll_path
+          cargo test --locked -p loom-charts --test recorded
+          cargo test --locked -p loom-tools --test runner
+
   loom-desktop:
     name: LoomDesktop on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
