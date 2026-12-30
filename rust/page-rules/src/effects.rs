@@ -2,7 +2,7 @@ use loom_compiler::PropKey;
 use loom_runtime::model::{Node, PropertyValue, Value};
 
 use crate::{
-    page::{Page, Place, Refusal, Verdict},
+    page::{Fields, Page, Place, Refusal, Verdict},
     particles::{self, NUMBERS, STRINGS, SYMBOLS, Words, listed},
 };
 
@@ -38,18 +38,57 @@ fn expression_fields<'a>(
     if !matches!(code.last(), Some(loom_runtime::document::Instruction::Record(_))) {
         return None;
     }
-    let mut values = vec![None; keys.len()];
-    let mut at = code.len().saturating_sub(1);
-    for value in values.iter_mut().rev() {
-        if at == 0 {
-            break;
-        }
-        at -= 1;
-        if let loom_runtime::document::Instruction::Push(literal) = code[at] {
-            *value = Some(literal);
+    use loom_runtime::document::Instruction;
+    let mut stack = Vec::new();
+    for instruction in &code[..code.len() - 1] {
+        let pop = |stack: &mut Vec<Option<Value>>, count: usize| {
+            if stack.len() < count {
+                stack.clear();
+            } else {
+                stack.truncate(stack.len() - count);
+            }
+        };
+        match instruction {
+            Instruction::Push(value) => stack.push(Some(*value)),
+            Instruction::Slot(_) | Instruction::Local(_) => stack.push(None),
+            Instruction::Field(_) => {
+                pop(&mut stack, 1);
+                stack.push(None);
+            }
+            Instruction::Index | Instruction::Binary(_) => {
+                pop(&mut stack, 2);
+                stack.push(None);
+            }
+            Instruction::Unary(_) => {
+                pop(&mut stack, 1);
+                stack.push(None);
+            }
+            Instruction::Call(_, count)
+            | Instruction::Concat(count)
+            | Instruction::List(count)
+            | Instruction::Host(_, count)
+            | Instruction::Apply(_, count) => {
+                pop(&mut stack, usize::from(*count));
+                stack.push(None);
+            }
+            Instruction::Record(range) => {
+                pop(&mut stack, range.count as usize);
+                stack.push(None);
+            }
+            Instruction::Store(_) => pop(&mut stack, 1),
+            Instruction::Frame(_) => stack.push(None),
+            Instruction::Jump(_)
+            | Instruction::JumpIfFalse(_)
+            | Instruction::ShortCircuit(_, _)
+            | Instruction::Each(_, _, _) => {
+                stack.clear();
+                stack.resize(keys.len(), None);
+                break;
+            }
         }
     }
-    Some(keys.into_iter().zip(values).collect())
+    let start = stack.len().saturating_sub(keys.len());
+    Some(keys.into_iter().enumerate().map(|(index, key)| (key, stack.get(start + index).copied().flatten())).collect())
 }
 
 fn literal_options<'a>(page: &'a Page<'a>, node: &Node) -> Option<Vec<(&'a str, Option<Value>)>> {

@@ -363,6 +363,27 @@ fn mixed_physics_options_keep_literal_limits_and_game_checks() {
         Instr::MakeRecord(["gravity", "world"].into()),
     ]);
     starts("plugin", &game, "Physics(world:) belongs to games");
+
+    let mut computed_after =
+        one(Node::new(NodeKind::Zstack, vec![Prop::new(PropKey::Physics, PropValue::Expr(0))], vec![]));
+    computed_after.exprs = vec![Expr::new(vec![
+        Instr::Push(Value::Int(100_000)),
+        Instr::Push(Value::Int(60)),
+        Instr::Push(Value::Int(1)),
+        Instr::Binary(loom_compiler::BinaryOp::Add),
+        Instr::MakeRecord(["hz", "gravity"].into()),
+    ])];
+    starts("plugin", &computed_after, "Add-on Physics steps at most 120");
+
+    let mut computed_before = computed_after.clone();
+    computed_before.exprs[0] = Expr::new(vec![
+        Instr::Push(Value::Int(60)),
+        Instr::Push(Value::Int(1)),
+        Instr::Binary(loom_compiler::BinaryOp::Add),
+        Instr::Push(Value::Int(100_000)),
+        Instr::MakeRecord(["gravity", "hz"].into()),
+    ]);
+    starts("plugin", &computed_before, "Add-on Physics steps at most 120");
 }
 
 #[test]
