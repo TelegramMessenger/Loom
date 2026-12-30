@@ -33,6 +33,10 @@ enum {
     LOOM_NODE_TIMED = 1u << 6,
     LOOM_NODE_CUBE = 1u << 7,
     LOOM_NODE_TILTS = 1u << 8,
+    LOOM_NODE_HOLDS_SCROLLS = 1u << 9,
+    LOOM_NODE_ROWS_SIZED = 1u << 10,
+    LOOM_NODE_ROW_KEY_IS_LOCAL = 1u << 11,
+    LOOM_NODE_LIVE_SCROLL_STYLE = 1u << 12,
 };
 typedef struct { uint32_t instructions, actions; uint8_t builtin, each, high; } LoomBinaryUses;
 typedef struct { size_t take, pad; } LoomHandlerArguments;

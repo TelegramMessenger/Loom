@@ -876,10 +876,14 @@ public struct Document: Hashable {
 
     public var usesFractionalFrames: Bool { meta["pixelSnap"] != nil }
 
-    package func handlesAppearance(under list: Int32) -> Bool {
+    func word(ofNode node: Int32) -> UInt32 {
         let flags = nodeFacts.flags
-        return flags.indices.contains(Int(list)) && flags[Int(list)] & UInt32(LOOM_NODE_HOLDS_APPEARANCE) != 0
+        return flags.indices.contains(Int(node)) ? flags[Int(node)] : 0
     }
+
+    func node(_ node: Int32, is fact: Int) -> Bool { word(ofNode: node) & UInt32(fact) != 0 }
+
+    package func handlesAppearance(under list: Int32) -> Bool { node(list, is: LOOM_NODE_HOLDS_APPEARANCE) }
 
     public func slot(named name: String) -> Int? {
         if let names = slotIndex.names { return names[name] }
