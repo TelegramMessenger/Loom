@@ -8,7 +8,7 @@ protocol LoomPageRows {
 }
 public enum LoomLazyTextFindStatus: Equatable, Sendable { case searching, complete, incomplete, invalidated, cancelled }
 public struct LoomTextFindLocation: Hashable { fileprivate let place: Value }
-public struct LoomLazyTextMatch: Hashable { fileprivate let search: UUID, index: Int }
+public struct LoomLazyTextMatch: Hashable { fileprivate let search: UUID, id: Int }
 
 private struct LoomTextFindFacts: Equatable {
     let theme: Int, revealed: UInt64, size: CGSize
@@ -26,7 +26,11 @@ final class LoomLazyTextFindRows {
 
 public final class LoomLazyTextSearch {
     public typealias Status = LoomLazyTextFindStatus
-    public private(set) var matches: [LoomLazyTextMatch] = [], status = Status.searching, processedRows = 0
+    /// In the order of the list. The count can grow after the search ended, when a row with a line limit is built.
+    public var matches: [LoomLazyTextMatch] { refresh(); return found }
+    private var found: [LoomLazyTextMatch] = []
+    public private(set) var status = Status.searching, processedRows = 0
+    private(set) var readRows = 0
     public let totalRows: Int
     public var isCurrent: Bool { precondition(Thread.isMainThread); return validate() }
     private weak var view: LoomView?, list: Element?
@@ -42,7 +46,9 @@ public final class LoomLazyTextSearch {
                                           .string(environment?.loomLocale.identifier ?? ""), .string(environment?.loomTimeZone.identifier ?? "")]) : .null
         var selected = view.activeTextSelection?.element
         while let row = selected, let parent = row.parent, parent !== list { selected = parent }
-        guard var reply = page.observe([.string("findOpen"), .int(Int(list.node)), .string(query), basis, .bool(LoomView.typesetsElements), selected.flatMap { $0.parent === list ? $0.key : nil } ?? .null]),
+        var opened: [Value] = []
+        list.forEachInSubtree { if $0.kind == .text, view.hasOpenedSpoiler($0), let name = view.runtime.pageSession?.projectedInstance(of: $0) { opened.append(.int(Int(truncatingIfNeeded: name))) } }
+        guard var reply = page.observe([.string("findOpen"), .int(Int(list.node)), .string(query), basis, .bool(LoomView.typesetsElements), selected.flatMap { $0.parent === list ? $0.key : nil } ?? .null, .list(opened)]),
               let id = reply.count(), let count = reply.count() else { return nil }
         (self.view, self.list, self.page, self.id, self.facts, self.projection, totalRows) = (view, list, page, id, facts, projection, count)
         if query.isEmpty { status = .complete }
@@ -61,7 +67,7 @@ public final class LoomLazyTextSearch {
 
     private func end(_ status: Status) {
         self.status = status
-        matches.removeAll()
+        found.removeAll()
         guard retainsSelection, status != .incomplete else { return }
         retainsSelection = false
         view?.activeTextSearches -= 1
@@ -83,10 +89,20 @@ public final class LoomLazyTextSearch {
     }
 
     private func take(_ reply: inout LoomRustReader) -> Bool {
-        guard let code = reply.byte(), let processed = reply.count(), let count = reply.count() else { return false }
-        (status, processedRows) = (code == 0 ? .searching : code == 1 ? .complete : .incomplete, processed)
-        matches += (matches.count..<max(count, matches.count)).map { LoomLazyTextMatch(search: key, index: $0) }
+        guard let code = reply.byte(), let processed = reply.count(), let count = reply.count(), let read = reply.count() else { return false }
+        (status, processedRows, readRows) = (code == 0 ? .searching : code == 1 ? .complete : .incomplete, processed, read)
+        if count != found.count { order() }
         return true
+    }
+
+    private func order() {
+        guard var reply = ask("findOrder"), let count = reply.count() else { return }
+        found = (0..<count).compactMap { _ in reply.count().map { LoomLazyTextMatch(search: key, id: $0) } }
+    }
+
+    private func refresh() {
+        guard status != .cancelled, status != .invalidated, var reply = ask("findRows", .int(0)), reply.byte() != nil, reply.count() != nil, reply.count() != found.count else { return }
+        order()
     }
 
     public func advance(maximumRows: Int = 8) {
@@ -96,37 +112,52 @@ public final class LoomLazyTextSearch {
         guard let text = view.searchMeasurer(projection) else { return end(.incomplete) }
         guard var reply = view.runtime.pageSession?.searchRows([.string("findRows"), .int(id), .int(max(1, maximumRows))], environment: environment, text: text),
               holdsFacts(), take(&reply) else { return end(.invalidated) }
-        guard !reply.isAtEnd else { return }
-        guard let glyphs = view.readFoundRows(&reply, of: list, projection, by: text), holdsFacts(),
-              var answer = ask("findGlyphs", .list(glyphs)), take(&answer) else { return end(.invalidated) }
     }
 
     public func cancel() { precondition(Thread.isMainThread); end(.cancelled) }
 
     public func location(of match: LoomLazyTextMatch) -> LoomTextFindLocation? {
         precondition(Thread.isMainThread)
-        guard match.search == key, matches.indices.contains(match.index), var reply = ask("findPlace", .int(match.index)) else { return nil }
+        guard matches.contains(match), var reply = ask("findPlace", .int(match.id)) else { return nil }
         return reply.value().map(LoomTextFindLocation.init)
     }
 
     public func match(at location: LoomTextFindLocation) -> LoomLazyTextMatch? {
         precondition(Thread.isMainThread)
-        guard validate(), var reply = ask("findPlace", location.place), let index = reply.count(), matches.indices.contains(index) else { return nil }
-        return matches[index]
+        guard validate(), var reply = ask("findPlace", location.place), let id = reply.count() else { return nil }
+        return matches.first { $0.id == id }
+    }
+
+    /// The match after or before `current`. A row that isn't built and would be passed over is built first,
+    /// so that its matches are part of the way. The matches that were known keep their values.
+    public func match(after current: LoomLazyTextMatch?, forward: Bool = true) -> LoomLazyTextMatch? {
+        precondition(Thread.isMainThread)
+        var built: Int?
+        while validate(), let view, let list {
+            let all = matches
+            guard !all.isEmpty else { return nil }
+            let at = current.flatMap { all.firstIndex(of: $0) }
+            let next = all[at.map { ($0 + (forward ? 1 : all.count - 1)) % all.count } ?? (forward ? 0 : all.count - 1)]
+            guard var reply = ask("findStep", at == nil ? .null : .int(current?.id ?? 0), .int(next.id), .bool(forward)), let row = reply.count(), row != built,
+                  var target = ask("findPendingTarget", .int(row)), view.showFoundRow(&target, of: list) else { return next }
+            built = row
+            _ = view.renderedTextSnapshot()
+        }
+        return nil
     }
 
     @discardableResult
     public func reveal(_ match: LoomLazyTextMatch) -> LoomRenderedTextMatch? {
         precondition(Thread.isMainThread)
-        guard validate(), match.search == key, matches.indices.contains(match.index), let view, let list, var target = ask("findTarget", .int(match.index)),
+        guard validate(), matches.contains(match), let view, let list, var target = ask("findTarget", .int(match.id)),
               view.showFoundRow(&target, of: list), let shown = renderedMatch(match, in: view.renderedTextSnapshot()), view.reveal(shown) else { return nil }
         return renderedMatch(match, in: view.renderedTextSnapshot())
     }
 
     public func renderedMatch(_ match: LoomLazyTextMatch, in snapshot: LoomRenderedTextSnapshot) -> LoomRenderedTextMatch? {
         precondition(Thread.isMainThread)
-        guard validate(), match.search == key, matches.indices.contains(match.index), let view, view.isCurrent(snapshot), let texts = snapshot.texts,
-              var reply = ask("findShown", .int(match.index), .int(texts.generation)) else { return nil }
+        guard validate(), matches.contains(match), let view, view.isCurrent(snapshot), let texts = snapshot.texts,
+              var reply = ask("findShown", .int(match.id), .int(texts.generation)) else { return nil }
         return LoomRenderedTextMatch(&reply, in: snapshot)
     }
 }

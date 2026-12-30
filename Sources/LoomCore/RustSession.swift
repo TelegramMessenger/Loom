@@ -812,6 +812,7 @@ public final class LoomRustSession {
     private var treeRevision: UInt64?
     private var instances: [UInt64: Element] = [:]
     package func projectedElement(instance id: UInt64) -> Element? { instances[id] }
+    package func projectedInstance(of element: Element) -> UInt64? { instances.first { $0.value === element }?.key }
     package private(set) var projectedMedia: [Element] = []
     private var needsTree = false
     package private(set) var usesPlatformNodes = false

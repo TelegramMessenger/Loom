@@ -71,27 +71,7 @@ extension LoomView {
         return glyphs
     }
 
-    func readFoundRows(_ reply: inout LoomRustReader, of list: Element, _ projection: LoomTextFindProjection, by measurer: TextMeasurer) -> [Value]? {
-        var glyphs: [Value] = []
-        while !reply.isAtEnd {
-            guard let index = reply.count(), let size = reply.size(), let texts = reply.counts(), let length = reply.count(), var tree = reply.slice(length), let row = tree.readTree(runtime.document) else { return nil }
-            row.place(size)
-            var parts: [Element] = [], revealed: Set<ObjectIdentifier> = []
-            row.forEachInSubtree { parts.append($0) }
-            if let live = list.lazyRows?[index] { matchTexts(live, row) { if surface.revealsText(of: $0) { revealed.insert(ObjectIdentifier($1)) } } }
-            for text in texts {
-                guard parts.indices.contains(text) else { return nil }
-                glyphs.append(self.glyphs(of: parts[text], revealed: revealed.contains(ObjectIdentifier(parts[text])), by: measurer) { projection.image?($0) != nil })
-            }
-        }
-        return glyphs
-    }
-
-    private func matchTexts(_ live: Element, _ read: Element, _ visit: (Element, Element) -> Void) {
-        if live.kind == .text, live.textRuns == read.textRuns { visit(live, read) }
-        guard live.children.count == read.children.count else { return }
-        for (live, read) in zip(live.children, read.children) where live.node == read.node { matchTexts(live, read, visit) }
-    }
+    func hasOpenedSpoiler(_ element: Element) -> Bool { surface.revealsText(of: element) }
 
     func showFoundRow(_ target: inout LoomRustReader, of list: Element) -> Bool {
         guard target.count() != nil, let at = target.count(), let y = target.double(), let owner = sequence(first: list, next: { $0.parent }).first(where: { $0.kind == .scroll }) else { return false }

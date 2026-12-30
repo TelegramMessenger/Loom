@@ -147,37 +147,24 @@ impl TestPage {
     }
 
     fn told(reply: &mut Reply) -> Told {
-        Told { status: reply.bytes(1)[0], processed: reply.count(), found: reply.count() }
+        let told = Told { status: reply.bytes(1)[0], processed: reply.count(), found: reply.count() };
+        reply.count();
+        told
     }
 
-    fn rows(&self, id: i64, most: i64) -> Option<(Told, Vec<(usize, Vec<usize>)>)> {
+    fn rows(&self, id: i64, most: i64) -> Option<(Told, Vec<usize>)> {
+        self.live(|live| live.find.read.clear());
         let mut reply = self.ask("findRows", &[Int(id), Int(most)])?;
         let told = Self::told(&mut reply);
-        let mut rows = Vec::new();
-        while !reply.is_at_end() {
-            let row = reply.count();
-            assert!(reply.number() > 0. && reply.number() > 0.);
-            let texts = (0..reply.count()).map(|_| reply.count()).collect();
-            let length = reply.count();
-            reply.bytes(length);
-            rows.push((row, texts));
-        }
-        Some((told, rows))
+        assert!(reply.is_at_end());
+        Some((told, self.live(|live| live.find.read.iter().map(|&row| row as usize).collect())))
     }
 
-    fn answer(&self, id: i64, texts: Vec<V>) -> Option<Told> {
-        self.ask("findGlyphs", &[Int(id), List(texts)]).map(|mut reply| Self::told(&mut reply))
-    }
-
-    fn finish(&self, id: i64, text: impl Fn(usize) -> V) -> (Told, Vec<usize>) {
+    fn finish(&self, id: i64) -> (Told, Vec<usize>) {
         let mut read = Vec::new();
         loop {
-            let (mut told, rows) = self.rows(id, 64).unwrap();
-            if !rows.is_empty() {
-                read.extend(rows.iter().map(|(row, _)| *row));
-                let texts = rows.iter().flat_map(|(row, texts)| texts.iter().map(|_| text(*row)));
-                told = self.answer(id, texts.collect()).unwrap();
-            }
+            let (told, rows) = self.rows(id, 64).unwrap();
+            read.extend(rows);
             if told.status != 0 {
                 return (told, read);
             }
@@ -331,10 +318,7 @@ fn a_search_reads_rows_that_were_never_built() {
     let before = built();
     let (id, count) = page.open("needle", Null).unwrap();
     assert_eq!(count, 100);
-    let (told, rows) = page.rows(id, 1).unwrap();
-    assert_eq!((told, rows.as_slice()), (Told { status: 0, processed: 0, found: 0 }, [(0, vec![2])].as_slice()));
-    assert_eq!(page.answer(id, vec![row("old")(0)]), Some(Told { status: 0, processed: 1, found: 1 }));
-    assert_eq!(page.finish(id, row("old")), (Told { status: 1, processed: 100, found: 100 }, (1..100).collect()));
+    assert_eq!(page.finish(id), (Told { status: 1, processed: 100, found: 100 }, (0..100).collect()));
     assert_eq!(built(), before);
     let mut target = page.ask("findTarget", &[Int(id), Int(99)]).unwrap();
     assert_eq!(target.count(), 99);
@@ -400,9 +384,7 @@ fn rows_are_as_wide_as_their_list_without_its_padding() {
     let page = TestPage::new(ROWS);
     page.resize(200.);
     let (id, _) = page.open("needle", Null).unwrap();
-    let mut reply = page.ask("findRows", &[Int(id), Int(1)]).unwrap();
-    TestPage::told(&mut reply);
-    assert_eq!((reply.count(), reply.number(), reply.number()), (0, 176., 32.));
+    assert_eq!(page.live(|live| live.find.searches.iter().find(|search| i64::from(search.id) == id).unwrap().scope.width), 176.);
 }
 
 #[test]
@@ -434,7 +416,7 @@ fn a_row_is_read_only_when_every_view_in_it_can_be_read() {
     let status = |row: &str| {
         let page = TestPage::new(&format!("ScrollView {{ List {{ for i in [1] key i {{ {row} }} }} }}"));
         let (id, _) = page.open("x", Null).unwrap();
-        page.finish(id, |_| typed("text")).0.status
+        page.finish(id).0.status
     };
     for row in [
         r#"HStack { Image("a").frame(width: 20, height: 20)  VStack { Text("name")  Text("message") } }"#,
@@ -465,7 +447,7 @@ fn a_row_with_words_that_the_search_does_not_know_is_left_out() {
     } } }"#;
     let page = TestPage::new(source);
     let (id, _) = page.open("row", Null).unwrap();
-    let (told, read) = page.finish(id, |i| typed(&format!("row {i}")));
+    let (told, read) = page.finish(id);
     assert_eq!(told, Told { status: 2, processed: 100, found: 98 });
     assert_eq!(read, (0..97).chain([99]).collect::<Vec<_>>());
 }
@@ -476,13 +458,12 @@ fn the_next_query_reads_only_the_rows_that_are_missing() {
     let basis = || List(vec![Int(7), word("en")]);
     let (first, _) = page.open("n", basis()).unwrap();
     for i in 0..10 {
-        assert_eq!(page.rows(first, 1).unwrap().1.len(), 1);
-        page.answer(first, vec![row("old")(i)]).unwrap();
+        assert_eq!(page.rows(first, 1).unwrap().1, [i]);
     }
     page.ask("findEnd", &[Int(first)]).unwrap();
     let read = |query: &str, basis: V| {
         let (id, _) = page.open(query, basis).unwrap();
-        let (told, read) = page.finish(id, row("old"));
+        let (told, read) = page.finish(id);
         (told.status, told.found, read.len())
     };
     assert_eq!(read("needle", basis()), (1, 100, 90));
@@ -509,7 +490,7 @@ fn a_row_that_asked_for_a_word_is_read_again() {
     let page = TestPage::answered_by(17, r#"ScrollView { List { for i in range(0, 100) key i { if i == 97 { Text(l10n("title")) } else { Text("row") } } } }"#);
     let read = || {
         let (id, _) = page.open("word", Int(1)).unwrap();
-        let (told, read) = page.finish(id, |i| typed(if i == 97 { "word" } else { "row" }));
+        let (told, read) = page.finish(id);
         assert_eq!((told.status, told.found), (1, 1));
         read
     };
@@ -522,8 +503,8 @@ fn rows_that_ask_the_app_are_read_again_after_every_step_of_the_page() {
         ScrollView { List { for i in range(0, 100) key i { if i == 97 { Text("\(time.media())") } else { Text("row") } } } }"#);
     let read = || {
         let (id, _) = page.open("row", Int(1)).unwrap();
-        let (told, read) = page.finish(id, |_| typed("row"));
-        assert_eq!((told.status, told.found), (1, 100));
+        let (told, read) = page.finish(id);
+        assert_eq!((told.status, told.found), (1, 99));
         read.len()
     };
     assert_eq!([read(), read()], [100, 0]);
@@ -532,22 +513,11 @@ fn rows_that_ask_the_app_are_read_again_after_every_step_of_the_page() {
 }
 
 #[test]
-fn a_row_with_an_open_spoiler_is_read_again() {
-    let page = TestPage::new(ROWS);
-    let read = |is_open: bool| {
-        let (id, _) = page.open("needle", Int(1)).unwrap();
-        page.finish(id, |i| letters("needle", is_open && i == 1, &[])).1
-    };
-    assert_eq!(read(true).len(), 100);
-    assert_eq!(read(false), [1]);
-    assert!(read(false).is_empty());
-}
-
-#[test]
 fn kept_rows_have_a_limit() {
     let row = |length, is_whole| Row {
         key: Vec::new(),
         texts: vec![RowText { path: Vec::new(), pieces: vec![Piece { start: 0, string: String::new(), length, glyphs: Vec::new() }] }],
+        limited: Vec::new(),
         cost: length,
         is_whole,
     };
@@ -570,8 +540,10 @@ fn kept_rows_have_a_limit() {
 }
 
 fn search(count: u32, glyphs: usize, found: usize) -> Search {
-    let place = |_| Found { row: 0, spot: Spot { list: InstanceId(0), key: Vec::new(), path: Vec::new() }, units: 0..1, string: String::new() };
+    let place = |id| Found { id: id as u32, row: 0, spot: Spot { list: InstanceId(0), key: Vec::new(), path: Vec::new() }, units: 0..1, string: String::new() };
     Search {
+        open: Vec::new(),
+        read: 0,
         kept: None,
         id: 1,
         node: 0,
@@ -585,28 +557,31 @@ fn search(count: u32, glyphs: usize, found: usize) -> Search {
         glyphs,
         omitted: false,
         found: (0..found).map(place).collect(),
-        waiting: Vec::new(),
+        pending: Vec::new(),
+        next: found as u32,
     }
 }
 
-fn kept_row(text: &str, cost: usize, is_whole: bool) -> Read {
-    let string: Vec<u16> = text.encode_utf16().collect();
-    let glyphs = (0..string.len()).map(|i| glyph(i, 0., 1., 0)).collect();
-    Read::Kept(Row { key: vec![1], texts: vec![RowText { path: vec![2], pieces: pieces(&string, glyphs) }], cost, is_whole })
+fn kept_row(text: &str, cost: usize, is_whole: bool) -> Option<Row> {
+    let texts = vec![RowText { path: vec![2], pieces: shown_pieces(text, &[]) }];
+    Some(Row { key: vec![1], texts, limited: Vec::new(), cost, is_whole })
 }
 
 #[test]
 fn the_glyph_and_match_limits_end_a_search_early() {
-    let run = |mut search: Search, rows: Vec<Read>| {
-        search.waiting = rows;
-        search.take(&[], &mut Kept::default()).unwrap();
+    let run = |mut search: Search, rows: Vec<Option<Row>>| {
+        for row in rows {
+            if !search.take(row.as_ref()) {
+                break;
+            }
+        }
         (search.status as u8, search.processed, search.found.len())
     };
     let rows = |costs: [usize; 3]| costs.map(|cost| kept_row("xaaAA", cost, true)).into_iter().collect::<Vec<_>>();
     assert_eq!(run(search(3, 10, 0), rows([5, 5, 0])), (2, 3, 4));
     assert_eq!(run(search(3, 11, 0), rows([5, 5, 0])), (1, 3, 6));
     assert_eq!(run(search(4, 11, 0), rows([5, 5, 0])), (0, 3, 6));
-    assert_eq!(run(search(3, 100, 0), vec![kept_row("aa", 2, true), Read::Missing, kept_row("aa", 2, true)]), (2, 3, 2));
+    assert_eq!(run(search(3, 100, 0), vec![kept_row("aa", 2, true), None, kept_row("aa", 2, true)]), (2, 3, 2));
     assert_eq!(run(search(1, 100, 0), vec![kept_row("aa", 2, false)]), (2, 1, 1));
     assert_eq!(run(search(3, 100, MOST_MATCHES - 1), rows([1, 1, 1])), (2, 2, MOST_MATCHES));
 }
@@ -616,17 +591,17 @@ fn a_place_is_found_again_in_the_next_search() {
     let page = TestPage::new(ROWS);
     let place = |id, index| V::Raw(page.ask("findPlace", &[Int(id), Int(index)]).unwrap().0);
     let (first, _) = page.open("needle", Null).unwrap();
-    page.finish(first, row("old"));
+    page.finish(first);
     let (kept, last) = (place(first, 41), place(first, 99));
     page.set(0, List((3..90).map(Int).collect()));
     assert!(page.rows(first, 0).is_none());
     let (next, _) = page.open("NEEDLE", Null).unwrap();
-    page.finish(next, |i| row("old")(i + 3));
+    page.finish(next);
     let at = |place: V| page.ask("findPlace", &[Int(next), place]).map(|mut reply| reply.count());
     assert_eq!(at(kept), Some(38));
     assert_eq!(at(last), None);
     let (other, _) = page.open("old", Null).unwrap();
-    page.finish(other, |i| row("old")(i + 3));
+    page.finish(other);
     assert_eq!(page.ask("findPlace", &[Int(next), place(other, 38)]).map(|mut reply| reply.count()), None);
 }
 
@@ -640,14 +615,7 @@ fn a_match_leads_to_the_same_text_on_the_screen() {
     } } }"#);
     let texts = |i: usize| [format!("title {i}"), format!("cell {i} 0"), format!("cell {i} 1"), format!("cell {i} 2")];
     let (id, _) = page.open("cell", Null).unwrap();
-    loop {
-        let (told, rows) = page.rows(id, 8).unwrap();
-        if told.status != 0 {
-            break;
-        }
-        let answers = rows.iter().flat_map(|(row, _)| texts(*row).map(|text| typed(&text))).collect();
-        page.answer(id, answers).unwrap();
-    }
+    page.finish(id);
     let mounted = page.ask("findTexts", &[List(Vec::new())]).unwrap().0.len() / 8;
     let answers: Vec<_> = (0..mounted / 4).flat_map(|i| texts(i).map(|text| typed(&text))).collect();
     let (generation, _, segments) = page.read(&answers, 100_000);
@@ -677,7 +645,7 @@ fn equal_rows_of_two_lists_keep_their_matches_apart() {
         reply.count() as i64
     }).collect();
     for &id in &ids {
-        page.finish(id, |_| typed("needle"));
+        page.finish(id);
     }
     let (generation, _, segments) = page.shown(&[], &[typed("needle"), typed("needle")]);
     assert_eq!(segments.len(), 2);
@@ -705,7 +673,7 @@ fn a_search_keeps_the_row_it_was_told_to_keep() {
 fn a_changed_text_no_longer_holds_its_match() {
     let page = TestPage::new(ROWS);
     let (id, _) = page.open("needle", Null).unwrap();
-    page.finish(id, row("old"));
+    page.finish(id);
     let mounted = page.ask("findTexts", &[List(Vec::new())]).unwrap().0.len() / 8;
     let shown = |text: &str| {
         let answers: Vec<_> = (0..mounted).map(|_| typed(text)).collect();
@@ -761,8 +729,8 @@ fn a_match_in_a_strip_is_found_after_the_strip_was_scrolled() {
     } } }"#);
     let cells: Vec<_> = (0..60).map(|j| typed(&format!("cell {j}"))).collect();
     let (id, _) = page.open("cell", Null).unwrap();
-    page.rows(id, 1).unwrap();
-    page.answer(id, cells).unwrap();
+    let _ = cells;
+    page.finish(id);
     let scroll = with_page_snapshot(page.0, |s| s.session.instances().iter().position(|i| i.kind == Kind::HScroll as u8).unwrap()).unwrap() as u32;
     page.live(|live| bridge::perform(live, live.surface, &[], &[bridge::Scroll { instance: scroll, distance: 2000. }], Output::Advance).unwrap());
     page.ask("findTexts", &[List(Vec::new())]).unwrap();
@@ -892,13 +860,7 @@ fn a_host_can_name_the_texts_it_shows() {
     .unwrap();
     let mut reply = page.ask("findOpen", &[Int(page.list()), word("row"), Null, Bool(false)]).unwrap();
     let id = reply.count() as i64;
-    let mut rows = page.ask("findRows", &[Int(id), Int(1)]).unwrap();
-    TestPage::told(&mut rows);
-    assert_eq!((rows.number(), rows.number()), (40., 16.));
-    let length = rows.count();
-    assert!(rows.bytes(length).windows(12).any(|part| part == b"row 0 Needle"));
-    assert!(rows.is_at_end());
-    page.answer(id, vec![row("old")(0)]).unwrap();
+    page.finish(id);
     page.ask("findTexts", &[List(names), Int(3)]).unwrap();
     let (generation, omitted, _) = page.read(&[row("old")(0), row("old")(1)], 100);
     assert_eq!(omitted, 3);
@@ -928,4 +890,69 @@ impl TestPageRef {
         });
         written.unwrap()
     }
+}
+#[test]
+fn a_secret_or_a_covered_text_gives_neither_a_match_nor_a_count() {
+    let page = TestPage::new(r#"ScrollView { List { for i in range(0, 100) key i {
+        VStack { Text("||needle||").markdown("rich") Text(spans: [["text": "needle", "spoiler": true]]) Text("needle").foreground("\#00000000") Text("needle \(i)") }
+    } } }"#);
+    let (id, _) = page.open("needle", Null).unwrap();
+    assert_eq!(page.finish(id).0.found, 100);
+    let secret = TestPage::new(r#"ScrollView { List { for i in range(0, 100) key i { Text("needle").secretText("x") } } }"#);
+    let (id, _) = secret.open("needle", Null).unwrap();
+    assert_eq!(secret.finish(id).0.found, 0);
+}
+
+#[test]
+fn a_text_with_a_line_limit_counts_once_its_row_is_built() {
+    let page = TestPage::new(r#"ScrollView { List(spacing: 0) { for i in range(0, 100) key i {
+        VStack { if i == 0 || i == 99 { Text("needle \(i)") } else { if i == 50 { Text("needle far").lineLimit(1) } else { Text("row \(i)") } } }.frame(height: 30)
+    } } }"#);
+    let (id, _) = page.open("needle", Null).unwrap();
+    assert_eq!(page.finish(id).0, Told { status: 1, processed: 100, found: 2 });
+    let order = || {
+        let mut reply = page.ask("findOrder", &[Int(id)]).unwrap();
+        (0..reply.count()).map(|_| reply.count() as i64).collect::<Vec<_>>()
+    };
+    let step = |from: V, to: i64, forward: bool| {
+        let mut reply = page.ask("findStep", &[Int(id), from, Int(to), Bool(forward)]).unwrap();
+        (!reply.is_at_end()).then(|| reply.count())
+    };
+    let first = order();
+    assert_eq!(first.len(), 2);
+    assert_eq!(step(Null, first[0], true), None);
+    assert_eq!(step(Int(first[0]), first[1], true), Some(50));
+    assert_eq!(step(Int(first[1]), first[0], false), Some(50));
+    assert_eq!(step(Int(first[1]), first[0], true), None, "from the last row to the first nothing is passed");
+    let mut target = page.ask("findPendingTarget", &[Int(id), Int(50)]).unwrap();
+    assert_eq!(target.count(), 50);
+    let scroll = with_page_snapshot(page.0, |s| s.session.instances().iter().position(|i| i.kind == Kind::Scroll as u8).unwrap()).unwrap() as u32;
+    page.live(|live| bridge::perform(live, live.surface, &[], &[bridge::Scroll { instance: scroll, distance: 1450. }], Output::Advance).unwrap());
+    let mounted = page.ask("findTexts", &[List(Vec::new())]).unwrap().0.len() / 8;
+    let texts: Vec<String> = with_page_snapshot(page.0, |s| {
+        let items = s.session.instances();
+        let layout = s.layout;
+        items.iter().enumerate().filter(|(_, item)| item.kind == Kind::Text as u8).map(|(at, _)| layout.searched_text(s.session, at as u32).unwrap().unwrap().text).collect()
+    })
+    .unwrap();
+    assert_eq!(texts.len(), mounted);
+    page.read(&texts.iter().map(|text| typed(text)).collect::<Vec<_>>(), 100_000);
+    let grown = order();
+    assert_eq!(grown.len(), 3);
+    assert_eq!((grown[0], grown[2]), (first[0], first[1]), "the matches that were known keep their names and order");
+    assert_eq!(step(Int(first[0]), grown[1], true), None);
+}
+
+#[test]
+fn a_spoiler_that_the_host_names_as_open_is_read() {
+    let page = TestPage::new(r#"ScrollView { List(spacing: 0) { for i in range(0, 3) key i { Text(spans: [["text": "before "], ["text": "secret", "spoiler": true]]) } } }"#);
+    let name = with_page_snapshot(page.0, |s| s.session.instances().iter().filter(|item| item.kind == Kind::Text as u8).nth(1).unwrap().identity.0).unwrap();
+    let node = page.list();
+    let found = |open: Vec<V>| {
+        let mut reply = page.ask("findOpen", &[Int(node), word("secret"), Null, Bool(true), Null, List(open)]).unwrap();
+        let id = reply.count() as i64;
+        page.finish(id).0.found
+    };
+    assert_eq!(found(Vec::new()), 0);
+    assert_eq!(found(vec![Int(name as i64)]), 1);
 }

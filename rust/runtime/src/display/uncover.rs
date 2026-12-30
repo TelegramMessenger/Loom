@@ -45,6 +45,9 @@ impl Hidden {
         })?
     }
 
+    pub(crate) fn into_parts(self) -> (String, Vec<Range<u32>>) {
+        (self.text, self.ranges)
+    }
     fn add(&mut self, values: Values<'_>, range: Range<u32>, attributes: Value) -> Result<()> {
         if !matches!(attributes, Value::Record(_)) || !values.truth(values.lookup(attributes, "spoiler")?)? {
             return Ok(());

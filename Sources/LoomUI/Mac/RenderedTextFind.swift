@@ -48,20 +48,7 @@ extension LoomView {
         return texts.map { .list([.string($0.entry.text.map { $0 as String } ?? ""), .bool($0.entry.revealed), .list($0.glyphs)]) }
     }
 
-    func readFoundRows(_ reply: inout LoomRustReader, of list: Element, _ projection: LoomTextFindProjection, by measurer: TextMeasurer) -> [Value]? {
-        var texts: [Value] = []
-        while !reply.isAtEnd {
-            guard let size = reply.size(), let length = reply.count(), var bytes = reply.slice(length) else { return nil }
-            var style = Style(), budget = 1 << 21, glyphs: [Value] = []
-            guard let leaf = bytes.readLeaf(into: &style) else { return nil }
-            let key = textSystem.key(style, font: leaf.font, foreground: leaf.foreground)
-            guard !key.secret, key.host == nil, let box = textSystem.cachedBox(key, width: size.width) else { texts.append(.int(key.secret ? 0 : key.host == nil ? 1 : 2)); continue }
-            let origin = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: style.textAlign)
-            box.forEachFindGlyph(revealed: false, color: theme.color(leaf.foreground, default: "text"), budget: &budget) { glyphs += $0.numbers(at: origin) }
-            texts.append(.list([.string(box.string as String), .bool(false), .list(glyphs)]))
-        }
-        return texts
-    }
+    func hasOpenedSpoiler(_ element: Element) -> Bool { (element.renderObject as? TextLayer)?.revealed == true }
 
     func showFoundRow(_ target: inout LoomRustReader, of list: Element) -> Bool { target.count().map { rustPage?.showRow(list, $0) == true } ?? false }
 

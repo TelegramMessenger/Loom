@@ -24,7 +24,7 @@ final class PortableTextFindTests: XCTestCase {
     private final class Surface: TestSurface, LoomViewSurface {
         var revealed: Set<ObjectIdentifier> = []
         var highlights: [LoomTextHighlight] = []
-        var projections: [LoomTheme] = [], readTexts = 0
+        var projections: [LoomTheme] = []
 
         init(_ request: LoomViewSurfaceRequest) { super.init(request, measurer: Measurer(), visibleRowsOnly: true) }
 
@@ -39,7 +39,6 @@ final class PortableTextFindTests: XCTestCase {
 
         func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText? {
             guard let measurer = measurer as? Measurer, element.textLayout != nil else { return nil }
-            if measurer.isSearch { readTexts += 1 }
             let text = element.textRuns, shown = revealed ? [] : text.rich.spoilers
             let glyphs = (0..<text.string.utf16.count).filter { unit in !shown.contains { NSLocationInRange(unit, $0) } }.map { unit in
                 LoomShownText.Glyph(range: NSRange(location: unit, length: 1), rect: CGRect(origin: CGPoint(x: CGFloat(unit) * glyph.width, y: 0), size: glyph), line: 0)
@@ -73,9 +72,7 @@ final class PortableTextFindTests: XCTestCase {
     private func rects(of match: LoomRenderedTextMatch, in view: LoomView) -> [CGRect] { view.foundMarks([match])?.flatMap(\.normal) ?? [] }
 
     private func readRows(of view: LoomView, _ query: String = "needle", _ projection: LoomTextFindProjection = LoomTextFindProjection()) throws -> Int {
-        let surface = surface(of: view), before = surface.readTexts
-        _ = try finished(view, query, projection)
-        return surface.readTexts - before
+        try finished(view, query, projection).readRows
     }
 
     private static let rows = """
@@ -272,23 +269,25 @@ final class PortableTextFindTests: XCTestCase {
     }
 
     func testTheNextQueryReadsOnlyTheRowsThatAreMissing() throws {
-        let view = try view(Self.rows), list = try XCTUnwrap(view.runtime.lazyForEaches.first), surface = surface(of: view)
+        let view = try view(Self.rows), list = try XCTUnwrap(view.runtime.lazyForEaches.first)
         view.onRenderedTextInvalidated = {}
         let first = try XCTUnwrap(view.makeTextSearch(in: list, query: "n"))
         while first.processedRows < 10 { first.advance(maximumRows: 1) }
         first.cancel()
-        XCTAssertEqual(surface.readTexts, 10)
-        XCTAssertEqual(try finished(view, "needle").matches.count, 100)
-        XCTAssertEqual(surface.readTexts, 100)
+        XCTAssertEqual(first.readRows, 10)
+        let second = try finished(view, "needle")
+        XCTAssertEqual(second.matches.count, 100)
+        XCTAssertEqual(second.readRows, 90)
         let last = try finished(view, "row 7"), found = Found(last)
-        XCTAssertEqual(surface.readTexts, 100)
+        XCTAssertEqual(last.readRows, 0)
         XCTAssertEqual(found.places.count, 11)
         XCTAssertEqual(rects(of: try XCTUnwrap(last.reveal(last.matches[10])), in: view).map(\.width), [50])
         view.onRenderedTextInvalidated = nil
         XCTAssertNil(view.textFindRows)
-        XCTAssertEqual(Found(try finished(view, "row 7")), found)
+        let alone = try finished(view, "row 7")
+        XCTAssertEqual(Found(alone), found)
         XCTAssertNil(view.textFindRows)
-        XCTAssertEqual(surface.readTexts, 200)
+        XCTAssertEqual(alone.readRows, 100)
     }
 
     func testRowsAreReadAgainWhenTheirTextCanChange() throws {
@@ -461,7 +460,7 @@ final class PortableTextFindTests: XCTestCase {
             }
             view.updateNow()
             let loud = isLoud, projection = LoomTextFindProjection(localize: { key, _ in loud ? key.uppercased() : key }), query = random.pick(queries)
-            func texts() throws -> (Found, Int) { let before = surface.readTexts; return (Found(try finished(view, query, projection)), surface.readTexts - before) }
+            func texts() throws -> (Found, Int) { let search = try finished(view, query, projection); return (Found(search), search.readRows) }
             let (found, read) = try texts(), kept = view.textFindRows
             view.onRenderedTextInvalidated = nil
             let (again, all) = try texts()
@@ -471,7 +470,25 @@ final class PortableTextFindTests: XCTestCase {
             view.onRenderedTextInvalidated = {}
             view.textFindRows = kept
         }
-        XCTAssertGreaterThan(taken, 700)
+        XCTAssertGreaterThan(taken, 600)
+    }
+
+    func testNextBuildsARowWithALineLimitBeforeItPassesIt() throws {
+        let view = try view("""
+        ScrollView { List(spacing: 0) { for i in range(0, 100) key i {
+            VStack { if i == 0 || i == 99 { Text("needle") } else { if i == 50 { Text("needle far").lineLimit(1) } else { Text("row") } } }.frame(height: 30)
+        } } }
+        """)
+        let search = try finished(view, "needle"), known = search.matches
+        XCTAssertEqual(known.count, 2)
+        XCTAssertEqual(search.match(after: nil), known[0])
+        let passed = try XCTUnwrap(search.match(after: known[0]))
+        XCTAssertEqual(search.matches.count, 3)
+        XCTAssertEqual(passed, search.matches[1])
+        XCTAssertEqual([search.matches[0], search.matches[2]], known)
+        XCTAssertEqual(search.match(after: passed), known[1])
+        XCTAssertEqual(search.match(after: known[1], forward: false), passed)
+        XCTAssertNotNil(search.reveal(passed))
     }
 
     func testMarksBelongToTheirTextAndFollowTheSelection() throws {

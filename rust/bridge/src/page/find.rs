@@ -90,21 +90,25 @@ struct RowText {
 struct Row {
     key: Vec<u8>,
     texts: Vec<RowText>,
+    /// The texts with a line limit, counted once their row is built.
+    limited: Vec<RowText>,
     cost: usize,
     is_whole: bool,
 }
 
-enum Read {
-    Missing,
-    Kept(Row),
-    Asked { key: Vec<u8>, leaves: Vec<Leaf>, omitted: u8, can_keep: bool },
-}
-
 struct Found {
+    id: u32,
     row: u32,
     spot: Spot,
     units: Range<usize>,
     string: String,
+}
+
+/// A row with a match in a text of which only the host's lines can tell what is shown.
+struct Pending {
+    row: u32,
+    key: Vec<u8>,
+    paths: Vec<Vec<u32>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -128,7 +132,12 @@ struct Search {
     glyphs: usize,
     omitted: bool,
     found: Vec<Found>,
-    waiting: Vec<Read>,
+    pending: Vec<Pending>,
+    next: u32,
+    /// How many rows of the list this search read itself.
+    read: u32,
+    /// The texts whose spoiler the user has opened.
+    open: Vec<Spot>,
 }
 
 #[derive(Default)]
@@ -145,11 +154,13 @@ pub(super) struct Find {
     searches: Vec<Search>,
     last: u32,
     kept: Kept,
+    #[cfg(test)]
+    read: Vec<u32>,
 }
 
 impl Row {
     fn bytes(&self) -> usize {
-        let pieces = self.texts.iter().flat_map(|text| &text.pieces);
+        let pieces = self.texts.iter().chain(&self.limited).flat_map(|text| &text.pieces);
         pieces.fold(64, |sum, piece| sum + piece.length + 64)
     }
 }
@@ -278,6 +289,51 @@ fn reading(answer: Input<'_>, clip: Option<Frame>, room: usize) -> Option<Readin
     }
     reading.pieces = pieces(&units, seen);
     Some(reading)
+}
+
+fn shown_pieces(text: &str, covered: &[Range<u32>]) -> Vec<Piece> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let piece = |range: Range<usize>| Piece { start: range.start, string: String::from_utf16_lossy(&units[range.clone()]), length: range.len(), glyphs: Vec::new() };
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    for hidden in covered {
+        let start = (hidden.start as usize).min(units.len());
+        if start > from {
+            pieces.push(piece(from..start));
+        }
+        from = from.max((hidden.end as usize).min(units.len()));
+    }
+    if units.len() > from {
+        pieces.push(piece(from..units.len()));
+    }
+    pieces
+}
+
+fn read_row(row: &Session<'_>, layout: &PageLayout, has_trees: bool, open: &[Vec<u32>]) -> Option<Row> {
+    if has_trees && !is_readable(row) {
+        return None;
+    }
+    let walk = leaves(row, layout, 1, has_trees, &[])?;
+    let mut read = Row { key: key(row, 1)?, texts: Vec::new(), limited: Vec::new(), cost: 0, is_whole: false };
+    let mut omitted = walk.omitted;
+    for leaf in walk.leaves {
+        let Some(text) = layout.searched_text(row, leaf.instance).ok()? else {
+            omitted |= UNSUPPORTED;
+            continue;
+        };
+        let length = text.text.encode_utf16().count();
+        if read.cost + length > MOST_GLYPHS {
+            omitted |= LIMIT;
+            break;
+        }
+        read.cost += length;
+        let path = steps(row, 1, leaf.instance)?;
+        let covered = if open.contains(&path) { &[][..] } else { &text.covered[..] };
+        let found = RowText { pieces: shown_pieces(&text.text, covered), path };
+        if text.limited { read.limited.push(found) } else { read.texts.push(found) }
+    }
+    read.is_whole = omitted == 0;
+    Some(read)
 }
 
 fn is_chosen(layout: &PageLayout, element: u32) -> bool {
@@ -428,15 +484,6 @@ fn is_readable(session: &Session<'_>) -> bool {
     })
 }
 
-fn sized(w: &mut Writer, write: impl FnOnce(&mut Writer) -> Option<()>) -> Option<()> {
-    let start = w.0.len();
-    w.u32(0)?;
-    write(w)?;
-    let length = u32::try_from(w.0.len() - start - 4).ok()?;
-    w.0[start..start + 4].copy_from_slice(&length.to_le_bytes());
-    Some(())
-}
-
 fn rectangles(w: &mut Writer, rects: &[Frame]) -> Option<()> {
     w.count(rects.len())?;
     rects.iter().try_for_each(|rect| w.floats(&[rect.x, rect.y, rect.width, rect.height]))
@@ -509,6 +556,9 @@ impl Find {
             segments.extend(found.pieces.into_iter().map(|piece| Segment { text, piece }));
         }
         self.texts.segments = segments;
+        for search in &mut self.searches {
+            search.resolve(&self.texts);
+        }
         let mut w = Writer(Vec::new());
         w.u32(self.generation)?;
         w.byte(self.texts.omitted)?;
@@ -531,6 +581,26 @@ impl Find {
         Some(w.0)
     }
 
+    /// The names of the matches of a search, in the order of the list.
+    fn order(&mut self, id: Input<'_>) -> Option<Vec<u8>> {
+        let search = self.search(id)?;
+        let mut w = Writer(Vec::new());
+        w.count(search.found.len())?;
+        search.found.iter().try_for_each(|found| w.u32(found.id))?;
+        Some(w.0)
+    }
+
+    fn step(&mut self, id: Input<'_>, from: Input<'_>, to: Input<'_>, forward: bool) -> Option<Vec<u8>> {
+        let search = self.search(id)?;
+        let to = search.position(to)?;
+        let from = match from { Input::Null => None, from => search.position(from) };
+        let mut w = Writer(Vec::new());
+        if let Some(row) = search.passed(from, to, forward) {
+            w.u32(row)?;
+        }
+        Some(w.0)
+    }
+
     fn search(&mut self, id: Input<'_>) -> Option<&mut Search> {
         let id = integer(id)?;
         self.searches.iter_mut().find(|search| search.id == id)
@@ -538,7 +608,8 @@ impl Find {
 
     fn shown(&mut self, id: Input<'_>, index: Input<'_>, generation: Input<'_>) -> Option<Vec<u8>> {
         integer(generation).filter(|&generation: &u32| generation == self.generation)?;
-        let found = self.searches.iter().find(|search| integer(id) == Some(search.id))?.found.get(integer::<usize>(index)?)?;
+        let search = self.searches.iter().find(|search| integer(id) == Some(search.id))?;
+        let found = &search.found[search.position(index)?];
         let mut w = Writer(Vec::new());
         for (index, Segment { text, piece }) in self.texts.segments.iter().enumerate() {
             let inside = found.units.start.checked_sub(piece.start).filter(|at| at + found.units.len() <= piece.length);
@@ -572,12 +643,12 @@ impl Find {
             Some(w.0)
         };
         if let Input::Int(_) = place {
-            return describe(search.found.get(integer::<usize>(place)?)?);
+            return describe(&search.found[search.position(place)?]);
         }
         let mut wanted = Writer(Vec::new());
         library::input(&mut wanted, place)?;
-        let at = search.found.iter().position(|found| describe(found).as_ref() == Some(&wanted.0))?;
-        Some((at as u32).to_le_bytes().to_vec())
+        let id = search.found.iter().find(|found| describe(found).as_ref() == Some(&wanted.0))?.id;
+        Some(id.to_le_bytes().to_vec())
     }
 }
 
@@ -587,67 +658,112 @@ impl Search {
         w.byte(self.status as u8)?;
         w.u32(self.processed)?;
         w.count(self.found.len())?;
+        w.u32(self.read)?;
         Some(w)
     }
 
-    fn take(&mut self, answers: &[Input<'_>], kept: &mut Kept) -> Option<()> {
-        let mut answers = answers.iter();
-        for read in std::mem::take(&mut self.waiting) {
-            let index = self.processed;
-            self.processed += 1;
-            if self.glyphs == 0 || self.found.len() >= MOST_MATCHES {
-                (self.omitted, self.status) = (true, Status::Incomplete);
-                return Some(());
-            }
-            let row = match read {
-                Read::Missing => {
-                    self.omitted = true;
-                    continue;
-                }
-                Read::Kept(row) => row,
-                Read::Asked { key, leaves, mut omitted, mut can_keep } => {
-                    let mut row = Row { key, texts: Vec::new(), cost: 0, is_whole: false };
-                    for leaf in leaves {
-                        let found = reading(*answers.next()?, leaf.clip, self.glyphs - row.cost)?;
-                        row.cost += found.cost;
-                        omitted |= found.omitted;
-                        can_keep &= !found.is_open;
-                        row.texts.push(RowText { path: leaf.spot?.path, pieces: found.pieces });
-                    }
-                    row.is_whole = omitted == 0;
-                    if can_keep {
-                        kept.keep(index, &row);
-                    }
-                    row
-                }
-            };
-            self.omitted |= !row.is_whole;
-            self.glyphs -= row.cost.min(self.glyphs);
-            self.look(index, &row);
+    /// Takes the next row of the list. False ends the search early.
+    fn take(&mut self, row: Option<&Row>) -> bool {
+        let index = self.processed;
+        self.processed += 1;
+        if self.glyphs == 0 || self.found.len() >= MOST_MATCHES {
+            (self.omitted, self.status) = (true, Status::Incomplete);
+            return false;
         }
-        if self.processed == self.scope.count {
+        match row {
+            None => self.omitted = true,
+            Some(row) => {
+                self.omitted |= !row.is_whole;
+                self.glyphs -= row.cost.min(self.glyphs);
+                self.look(index, row);
+            }
+        }
+        self.settle();
+        true
+    }
+
+    fn settle(&mut self) {
+        if self.status == Status::Searching && self.processed == self.scope.count {
             self.status = if self.omitted { Status::Incomplete } else { Status::Complete };
         }
-        Some(())
     }
 
     fn look(&mut self, row: u32, read: &Row) {
         for text in &read.texts {
             for piece in &text.pieces {
-                let units: Vec<u16> = piece.string.encode_utf16().collect();
-                shown_text::matches(&piece.string, &self.query, |found| {
-                    if self.found.len() == MOST_MATCHES {
-                        self.omitted = true;
-                        return;
-                    }
-                    self.found.push(Found {
-                        row,
-                        spot: Spot { list: self.scope.list, key: read.key.clone(), path: text.path.clone() },
-                        string: String::from_utf16_lossy(&units[found.clone()]),
-                        units: piece.start + found.start..piece.start + found.end,
-                    });
+                self.matches_in(piece, |units, string| (units, string)).into_iter().for_each(|(units, string)| {
+                    let at = self.found.len();
+                    self.insert(at, row, &read.key, &text.path, units, string);
                 });
             }
+        }
+        let holds = |text: &&RowText| text.pieces.iter().any(|piece| !self.matches_in(piece, |_, _| ()).is_empty());
+        let paths: Vec<_> = read.limited.iter().filter(holds).map(|text| text.path.clone()).collect();
+        if !paths.is_empty() {
+            self.pending.push(Pending { row, key: read.key.clone(), paths });
+        }
+    }
+
+    fn matches_in<T>(&self, piece: &Piece, each: impl Fn(Range<usize>, String) -> T) -> Vec<T> {
+        let units: Vec<u16> = piece.string.encode_utf16().collect();
+        let mut found = Vec::new();
+        shown_text::matches(&piece.string, &self.query, |at| {
+            found.push(each(piece.start + at.start..piece.start + at.end, String::from_utf16_lossy(&units[at])));
+        });
+        found
+    }
+
+    fn insert(&mut self, at: usize, row: u32, key: &[u8], path: &[u32], units: Range<usize>, string: String) {
+        if self.found.len() >= MOST_MATCHES {
+            self.omitted = true;
+            return;
+        }
+        let spot = Spot { list: self.scope.list, key: key.to_vec(), path: path.to_vec() };
+        self.found.insert(at, Found { id: self.next, row, spot, units, string });
+        self.next += 1;
+    }
+
+    /// Counts the matches of the pending rows that are built now, by the letters that are shown.
+    fn resolve(&mut self, texts: &Texts) {
+        let pending = std::mem::take(&mut self.pending);
+        let list = self.scope.list;
+        for wanted in pending {
+            let is_of_row = |spot: &Spot| spot.list == list && spot.key == wanted.key;
+            if !texts.leaves.iter().any(|leaf| leaf.spot.as_ref().is_some_and(is_of_row)) {
+                self.pending.push(wanted);
+                continue;
+            }
+            for Segment { text, piece } in &texts.segments {
+                let Some(spot) = texts.leaves[*text].spot.as_ref().filter(|spot| is_of_row(spot) && wanted.paths.contains(&spot.path)) else { continue };
+                for (units, string) in self.matches_in(piece, |units, string| (units, string)) {
+                    let place = (wanted.row, &spot.path, units.start);
+                    let at = self.found.partition_point(|found| (found.row, &found.spot.path, found.units.start) < place);
+                    self.insert(at, wanted.row, &wanted.key, &spot.path, units, string);
+                }
+            }
+        }
+    }
+
+    fn position(&self, id: Input<'_>) -> Option<usize> {
+        let id: u32 = integer(id)?;
+        self.found.iter().position(|found| found.id == id)
+    }
+
+    /// The pending row that a step from one match to another would pass over.
+    fn passed(&self, from: Option<usize>, to: usize, forward: bool) -> Option<u32> {
+        let row = |at: usize| self.found[at].row;
+        let (from, to) = (from.map(row), row(to));
+        let mut rows = self.pending.iter().map(|pending| pending.row);
+        let is_between = |at: u32| match (from, forward) {
+            (None, true) => at < to,
+            (None, false) => at > to,
+            (Some(from), true) => if from < to { from < at && at < to } else { at > from || at < to },
+            (Some(from), false) => if from > to { to < at && at < from } else { at < from || at > to },
+        };
+        if forward {
+            rows.filter(|&at| is_between(at)).min_by_key(|&at| at.wrapping_sub(from.map_or(0, |from| from + 1)))
+        } else {
+            rows.rfind(|&at| is_between(at))
         }
     }
 }
@@ -658,16 +774,19 @@ impl LivePage {
             ("findTexts", &[Input::List(hidden)]) => self.find_texts(hidden),
             ("findTexts", &[Input::List(names), omitted]) => self.find_named_texts(names, omitted),
             ("findGlyphs", &[Input::Null, limit, Input::List(answers)]) => self.find.read(integer(limit).unwrap_or(0), answers),
-            ("findGlyphs", &[id, Input::List(answers)]) => self.find_glyphs(id, answers),
+            ("findOrder", &[id]) => self.find.order(id),
+            ("findStep", &[id, from, to, Input::Bool(forward)]) => self.find.step(id, from, to, forward),
             ("findMatches", &[generation, Input::Text(query)]) => self.find.matches(generation, query),
             ("findMarks", &[generation, Input::List(matches), chosen]) => self.find.marks(generation, matches, chosen),
-            ("findOpen", &[node, Input::Text(query), basis, Input::Bool(has_trees), ref kept @ ..]) => {
-                self.find_open(node, query, basis, has_trees, kept.first().copied())
+            ("findOpen", &[node, Input::Text(query), basis, Input::Bool(has_trees), ref rest @ ..]) => {
+                let open = match rest.get(1) { Some(&Input::List(open)) => open, _ => &[] };
+                self.find_open(node, query, basis, has_trees, rest.first().copied(), open)
             }
             ("findRows", &[id, most]) => self.find_rows(id, most),
             ("findShown", &[id, index, generation]) => self.find.shown(id, index, generation),
             ("findPlace", &[id, place]) => self.find.place(id, place),
             ("findTarget", &[id, index]) => self.find_target(id, index),
+            ("findPendingTarget", &[id, row]) => self.find_row_of(id, row),
             ("findReveal", &[generation, Input::List(place), scale]) => self.find_reveal(generation, place, scale),
             ("findEnd", &[id]) => self.find_end(id),
             _ => return None,
@@ -706,7 +825,7 @@ impl LivePage {
         Some(Vec::new())
     }
 
-    fn find_open(&mut self, node: Input<'_>, query: &str, basis: Input<'_>, has_trees: bool, kept: Option<Input<'_>>) -> Option<Vec<u8>> {
+    fn find_open(&mut self, node: Input<'_>, query: &str, basis: Input<'_>, has_trees: bool, kept: Option<Input<'_>>, open: &[Input<'_>]) -> Option<Vec<u8>> {
         let node = integer(node)?;
         let snapshot = self.page.snapshot().ok()?;
         let (scope, environment) = scope(&snapshot, node)?;
@@ -737,6 +856,15 @@ impl LivePage {
                 Some(w.0)
             }
         };
+        let open = open.iter().filter_map(|&name| {
+            let session = snapshot.session;
+            let name: u64 = integer(name)?;
+            let at = session.instances().iter().position(|item| item.identity.0 == name)? as u32;
+            let (list, identity, _) = queries::search_list(&snapshot, node)?;
+            let row = mounted_row(session, list, at)?;
+            Some(Spot { list: identity, key: key(session, row)?, path: steps(session, row, at)? })
+        });
+        let open = open.collect();
         let status = if query.is_empty() { Status::Complete } else { Status::Searching };
         self.find.last = self.find.last.wrapping_add(1);
         let id = self.find.last;
@@ -756,7 +884,10 @@ impl LivePage {
             glyphs: MOST_GLYPHS,
             omitted: false,
             found: Vec::new(),
-            waiting: Vec::new(),
+            pending: Vec::new(),
+            next: 0,
+            open,
+            read: 0,
             kept,
         });
         self.keep_found_rows();
@@ -788,27 +919,27 @@ impl LivePage {
         }
         let (list, count, width, has_trees) = (search.scope.list, search.scope.count, search.scope.width, search.has_trees);
         let end = search.processed.saturating_add(most.min(MOST_ROWS)).min(count);
-        let (range, basis, mut glyphs) = (search.processed..end, search.basis.clone(), search.glyphs);
+        let (range, basis) = (search.processed..end, search.basis.clone());
         if let Some(basis) = &basis {
             self.find.kept.begin(basis);
         }
         let asker = self.metrics.hosted.as_ref()?.asker;
         let library = std::sync::Arc::new(library::Library::hosted(asker, true));
         let mut measures = super::Hosted::new(asker, true);
-        let (mut trees, mut waiting) = (Writer(Vec::new()), Vec::new());
         let started = Instant::now();
-        for index in range {
-            if !waiting.is_empty() && started.elapsed() >= BATCH {
+        for (done, index) in range.enumerate() {
+            if done > 0 && started.elapsed() >= BATCH {
                 break;
             }
-            let kept = basis.as_ref().and_then(|_| self.find.kept.row(index, glyphs));
-            if let Some(row) = kept {
-                glyphs -= row.cost;
-                waiting.push(Read::Kept(row.clone()));
+            let Find { searches, kept, .. } = &mut self.find;
+            if let Some(row) = basis.as_ref().and_then(|_| kept.row(index, searches[at].glyphs)) {
+                if !searches[at].take(Some(row)) {
+                    break;
+                }
                 continue;
             }
-            let start = trees.0.len();
             library.begin_row();
+            let open = &self.find.searches[at].open;
             let read = self.page.with_session(|session| {
                 session.project_search_row(list, index, Some(library.environment()), MOST_NODES, |row| {
                     let mut layout = PageLayout::default();
@@ -818,67 +949,45 @@ impl LivePage {
                         return Ok(None);
                     }
                     layout.layout(row, &mut host, Size { width, height: size.height })?;
-                    Ok((|| {
-                        if has_trees && !is_readable(row) {
-                            return None;
-                        }
-                        let mut walk = leaves(row, &layout, 1, has_trees, &[])?;
-                        for leaf in &mut walk.leaves {
-                            leaf.spot = Some(Spot { list, key: Vec::new(), path: steps(row, 1, leaf.instance)? });
-                        }
-                        if has_trees {
-                            trees.u32(index)?;
-                            trees.floats(&[width, size.height])?;
-                            trees.count(walk.leaves.len())?;
-                            walk.leaves.iter().try_for_each(|leaf| trees.u32(leaf.instance - 1))?;
-                            sized(&mut trees, |w| queries::write_row_tree(row, &layout, 1, w))?;
-                        } else {
-                            for leaf in &walk.leaves {
-                                let (_, content, _) = layout.text_document_clip(layout.element(leaf.instance as usize)?, false);
-                                trees.floats(&[content.width, content.height])?;
-                                sized(&mut trees, |w| super::host::append_element(row, leaf.instance, &mut w.0))?;
-                            }
-                        }
-                        Some((key(row, 1)?, walk))
-                    })())
+                    let key = key(row, 1);
+                    let open: Vec<_> = open.iter().filter(|spot| spot.list == list && Some(&spot.key) == key.as_ref()).map(|spot| spot.path.clone()).collect();
+                    Ok(read_row(row, &layout, has_trees, &open))
                 })
             });
             let (was_asked, was_refused) = library.row_asked();
-            waiting.push(match read.ok().flatten().filter(|_| !was_refused) {
-                Some((key, walk)) => Read::Asked {
-                    key,
-                    leaves: walk.leaves,
-                    omitted: walk.omitted,
-                    can_keep: basis.is_some() && !was_asked,
-                },
-                None => {
-                    trees.0.truncate(start);
-                    Read::Missing
-                }
-            });
+            let row = read.ok().flatten().filter(|_| !was_refused);
+            #[cfg(test)]
+            if row.is_some() {
+                self.find.read.push(index);
+            }
+            let Find { searches, kept, .. } = &mut self.find;
+            searches[at].read += u32::from(row.is_some());
+            let is_open = |row: &Row| searches[at].open.iter().any(|spot| spot.list == list && spot.key == row.key);
+            if let Some(row) = row.as_ref().filter(|row| basis.is_some() && !was_asked && !is_open(row)) {
+                kept.keep(index, row);
+            }
+            if !searches[at].take(row.as_ref()) {
+                break;
+            }
         }
-        let Find { searches, kept, .. } = &mut self.find;
-        let search = &mut searches[at];
-        search.waiting = waiting;
-        if trees.0.is_empty() {
-            search.take(&[], kept)?;
-        }
-        let mut w = search.header()?;
-        w.put(&trees.0)?;
-        Some(w.0)
+        let search = &mut self.find.searches[at];
+        search.settle();
+        Some(search.header()?.0)
     }
 
-    fn find_glyphs(&mut self, id: Input<'_>, answers: &[Input<'_>]) -> Option<Vec<u8>> {
+    fn find_row_of(&mut self, id: Input<'_>, row: Input<'_>) -> Option<Vec<u8>> {
         let at = self.find_holds(id)?;
-        let Find { searches, kept, .. } = &mut self.find;
-        searches[at].take(answers, kept)?;
-        Some(searches[at].header()?.0)
+        let row: u32 = integer(row)?;
+        let mut w = Writer(Vec::new());
+        w.u32(row)?;
+        queries::write_row_target(&self.page.snapshot().ok()?, self.find.searches[at].node, row, &mut w)?;
+        Some(w.0)
     }
 
     fn find_target(&mut self, id: Input<'_>, index: Input<'_>) -> Option<Vec<u8>> {
         let at = self.find_holds(id)?;
         let search = &self.find.searches[at];
-        let row = search.found.get(integer::<usize>(index)?)?.row;
+        let row = search.found.get(search.position(index)?)?.row;
         let mut w = Writer(Vec::new());
         w.u32(row)?;
         queries::write_row_target(&self.page.snapshot().ok()?, search.node, row, &mut w)?;
