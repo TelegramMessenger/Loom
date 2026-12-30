@@ -72,64 +72,30 @@ extension LoomView {
         followedOpacity.apply(product, to: view)
     }
 
-    private func touches(_ e: Element, _ dirty: Set<ObjectIdentifier>) -> Bool {
-        var x: Element? = e
-        while let y = x {
-            if let layer = y.renderObject as? LoomLayer, dirty.contains(ObjectIdentifier(layer)) { return true }
-            x = y.parent
-        }
-        return false
-    }
-
     func syncNativeMotion() {
         let hub = renderer.followHub
         guard !natives.isEmpty else {
             hub.deactivate()
             return
         }
-        if !renderer.raised.isEmpty { hub.active = true }
         guard hub.hasWork else { return }
         hub.walks += 1
-        var dirty = Set<ObjectIdentifier>(), pending = Set<ObjectIdentifier>()
-        swap(&dirty, &hub.dirty)
-        swap(&pending, &hub.pending)
-        let now = LoomNativeFollow.now()
-        var processed: [ObjectIdentifier: Int] = [:]
+        hub.dirty.removeAll()
+        let pending = hub.pending
+        hub.pending.removeAll()
+        var processed = Set<ObjectIdentifier>()
         for (id, control) in natives where rustPage?.slotFollowers.contains(id) != true {
             guard let e = controlElements[id], e.kind == .media, let superview = control.view.superview else { continue }
             let document = superview as? LoomMediaScrollContainer.Document
             guard superview === self || document != nil else { continue }
             if !pending.contains(id) {
-                let mirrored = control.view.layer.map { followedTargets.contains($0) } ?? false
-                    || (document?.superview?.layer).map { followedTargets.contains($0) } ?? false
-                guard mirrored || (!dirty.isEmpty && touches(e, dirty)) else { continue }
+                guard let layer = control.view.layer, followedTargets.contains(layer) else { continue }
                 hub.dirtyWalks += 1
             }
             let opacity = control.followsAncestorOpacity
             let motion = control.followsAncestorMotion
-            let framed = control is LoomHostFramedControl
-            guard motion || opacity || !framed else { continue }
-            let pressed = pressedGlass[id] != nil
-            var transforms = motion && !pressed
-            var ownOnly = false
-            if let until = followSuppressed[id] {
-                if until > now {
-                    ownOnly = transforms
-                    transforms = false
-                } else {
-                    followSuppressed[id] = nil
-                }
-            }
-            let paths = transforms ? (opacity ? LoomNativeFollow.layerPaths : LoomNativeFollow.nativeMotionPaths) : (opacity ? LoomNativeFollow.opacityPaths : LoomNativeFollow.none)
-            var appearing: Element?
-            if runtime.hasTransitions, document == nil || (opacity && LoomView.drawsAppear(e)) {
-                var x: Element? = e
-                while let y = x, appearing == nil {
-                    let transition = y.style.transition
-                    if !transition.isEmpty && transition.contains("|") { appearing = y }
-                    x = y.parent
-                }
-            }
+            guard motion || opacity || !(control is LoomHostFramedControl) else { continue }
+            if let until = followSuppressed[id], until <= LoomNativeFollow.now() { followSuppressed[id] = nil }
             var stop: ObjectIdentifier?
             if let container = document?.superview as? LoomMediaScrollContainer {
                 var x = e.parent
@@ -141,114 +107,30 @@ extension LoomView {
                     x = y.parent
                 }
                 guard let stop, let scroll = x else { continue }
-                let want = (transforms ? 1 : 0) | (opacity ? 2 : 0)
-                let seen = processed[stop] ?? 0
-                if seen & want != want, let containerLayer = container.layer, let space = containerLayer.superlayer ?? container.superview?.layer {
-                    let union = seen | want
-                    processed[stop] = union
-                    let unionTransforms = union & 1 != 0, unionOpacity = union & 2 != 0
-                    let unionPaths = unionTransforms ? (unionOpacity ? LoomNativeFollow.layerPaths : LoomNativeFollow.nativeMotionPaths) : (unionOpacity ? LoomNativeFollow.opacityPaths : LoomNativeFollow.none)
-                    let outer = followedMotion(from: scroll, until: nil, target: LoomFollowTarget(layer: containerLayer, space: space), own: nil, appearing: nil, paths: unionPaths, opacity: unionOpacity)
-                    followedTargets.apply(outer.animations, to: containerLayer, ownsFilters: containerLayer is LoomLayer)
-                    if unionOpacity {
-                        var previous = container.followedOpacity
-                        LoomFollowedOpacity.apply(outer.opacity, to: containerLayer, previous: &previous)
-                        container.followedOpacity = previous
-                    }
+                if opacity, processed.insert(stop).inserted, let containerLayer = container.layer,
+                   containerLayer.superlayer != nil || container.superview?.layer != nil {
+                    var previous = container.followedOpacity
+                    LoomFollowedOpacity.apply(staticLevel(from: scroll, until: nil), to: containerLayer, previous: &previous)
+                    container.followedOpacity = previous
                 }
             }
             if control.view.layer == nil, motion || opacity { control.view.wantsLayer = true }
-            guard let layer = control.view.layer, let space = layer.superlayer ?? superview.layer else { continue }
-            let target = LoomFollowTarget(layer: layer, space: space)
-            let followed = followedMotion(from: e, until: stop, target: target, own: e, appearing: appearing, paths: pressed ? LoomNativeFollow.none : paths, opacity: opacity)
-            var animations = followed.animations
-            if ownOnly, let parent = e.parent {
-                let own = followedMotion(from: e, until: ObjectIdentifier(parent), target: target, own: e, appearing: appearing, paths: LoomNativeFollow.nativeMotionPaths, opacity: false)
-                animations.merge(own.animations)
-            }
-            followedTargets.apply(animations, to: layer, ownsFilters: layer is LoomLayer)
-            if opacity { followedOpacity.apply(followed.opacity, to: control.view) }
-        }
-        if !renderer.raised.isEmpty { syncRaisedMotion(dirty: dirty) }
-    }
-
-    private func syncRaisedMotion(dirty: Set<ObjectIdentifier>) {
-        for anchor in renderer.raised.values {
-            guard let e = anchor.element, e.rendered, let parent = e.parent else { continue }
-            let target: LoomFollowTarget
-            var stop: ObjectIdentifier?
-            if anchor.inScroll {
-                guard let scrollSpace = anchor.space else { continue }
-                target = LoomFollowTarget(layer: anchor.layer, space: scrollSpace)
-                var x: Element? = parent
-                while let y = x {
-                    if let scroll = y.renderObject as? ScrollLayer, scroll.content === scrollSpace {
-                        stop = ObjectIdentifier(y)
-                        break
-                    }
-                    x = y.parent
-                }
-                guard stop != nil else { continue }
-            } else {
-                target = LoomFollowTarget(layer: anchor.layer, space: content)
-            }
-            guard followedTargets.contains(anchor.layer) || touches(parent, dirty) else { continue }
-            let followed = followedMotion(from: parent, until: stop, target: target, own: nil, appearing: nil,
-                                          paths: LoomNativeFollow.transformPaths, opacity: false)
-            followedTargets.apply(followed.animations, to: anchor.layer, ownsFilters: anchor.layer is LoomLayer)
+            guard let layer = control.view.layer, layer.superlayer != nil || superview.layer != nil else { continue }
+            if followedTargets.contains(layer) { followedTargets.release(layer, ownsFilters: layer is LoomLayer) }
+            if opacity { followedOpacity.apply(staticLevel(from: e, until: stop), to: control.view) }
         }
     }
 
-    private func skipsAppear(_ key: String, _ element: Element, _ own: Element?, _ appearing: Element?) -> Bool {
-        (key == "appear" || key == "appearOpacity") && (element === own || element === appearing)
-    }
-
-    private func followedMotion(from start: Element, until stop: ObjectIdentifier?, target: LoomFollowTarget, own: Element?, appearing: Element?, paths: Set<String>, opacity: Bool) -> (animations: LoomFollowedAnimations, opacity: Float) {
-        let readsOpacity = opacity && runtime.hasOpacity
-        var levels = LoomFollowedLevels()
-        var animatedLayer: ObjectIdentifier?
-        var hasStamps = false
+    private func staticLevel(from start: Element, until stop: ObjectIdentifier?) -> Float {
+        guard runtime.hasOpacity else { return 1 }
+        var product: Float = 1
         var x: Element? = start
         while let element = x {
             if let stop, ObjectIdentifier(element) == stop { break }
+            product *= (element.renderObject as? FieldLayer)?.mediaLevel ?? Float(element.style.opacity)
             x = element.parent
-            let level = readsOpacity ? (element.renderObject as? FieldLayer)?.mediaLevel ?? Float(element.style.opacity) : 1
-            guard let source = element.renderObject as? LoomLayer else {
-                levels.add(level)
-                continue
-            }
-            if !source.followStamps.isEmpty { hasStamps = true }
-            if levels.add(level, moves: opacity && !source.followStamps.isEmpty && animatesOpacity(source, element, own, appearing)) {
-                animatedLayer = ObjectIdentifier(source)
-            }
         }
-        guard hasStamps, !paths.isEmpty else { return (LoomFollowedAnimations(), levels.rest) }
-        var desired = LoomFollowedAnimations()
-        x = start
-        while let element = x {
-            if let stop, ObjectIdentifier(element) == stop { break }
-            x = element.parent
-            guard let source = element.renderObject as? LoomLayer else { continue }
-            var tag: String?
-            for (key, stamp) in source.followStamps where !skipsAppear(key, element, own, appearing) {
-                guard let animation = source.animation(forKey: key), LoomNativeFollow.isFollowable(animation, paths: LoomNativeFollow.layerPaths, repeating: element === own) else { continue }
-                if LoomNativeFollow.animates(animation, "opacity"), animatedLayer != ObjectIdentifier(source) { continue }
-                let mirrors = LoomNativeFollow.mirrors(of: animation, from: source, to: target, stamp: stamp, paths: paths, opacityFactor: levels.still, repeating: element === own)
-                guard !mirrors.isEmpty else { continue }
-                let name = tag ?? String(UInt(bitPattern: ObjectIdentifier(source).hashValue), radix: 36)
-                tag = name
-                let prefix = "\(LoomNativeFollow.keyPrefix)\(name).\(key).\(stamp.serial)"
-                desired.merge(mirrors.prefixed(prefix))
-            }
-        }
-        return (desired, levels.rest)
-    }
-
-    private func animatesOpacity(_ source: LoomLayer, _ element: Element, _ own: Element?, _ appearing: Element?) -> Bool {
-        for (key, _) in source.followStamps where !skipsAppear(key, element, own, appearing) {
-            if let animation = source.animation(forKey: key), LoomNativeFollow.isFollowable(animation, paths: LoomNativeFollow.layerPaths, repeating: element === own), LoomNativeFollow.animates(animation, "opacity") { return true }
-        }
-        return false
+        return product
     }
 }
 
