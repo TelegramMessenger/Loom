@@ -7598,8 +7598,6 @@ control_calls! {
         loom_glass::group::update(present.then_some(existing), spacing, factory, host);
     fn loom_glass_image_rect(rect:fields::Bounds,dark:bool) -> fields::Bounds = Default::default(),
         glass_sdf::image_rect(rect.into(), dark).into();
-    fn loom_glass_group_image_rect(rect:fields::Bounds,side:f64,spacing:f64,dark:bool) -> fields::Bounds = Default::default(),
-        glass_sdf::group_image_rect(rect.into(), side, spacing, dark).into();
     fn loom_glass_field_plan(width:f64,height:f64,scale:f64,side:f64,dark:bool) -> fields::Plan = Default::default(),
         fields::plan(width, height, scale, side, dark);
     fn loom_glass_fillable(words:*const u64,count:usize,scale:f64) -> bool = false,
@@ -7803,7 +7801,7 @@ mod glass_touch {
 use loom_glass::{
     Point as GlassPoint, Rect as GlassRect, Size as GlassSize,
     press::{Press as GlassPress, PressDisplay, PressMotion, PressState, PressTiming},
-    segments::{SegmentPill, SegmentSize},
+    segments::{SegmentSize, SegmentedLayout},
 };
 
 control_calls! {
@@ -7834,51 +7832,25 @@ control_calls! {
     fn loom_glass_lens_source(r:GlassRect, scale:f64) -> GlassSize = GlassSize::default(), GlassPress::lens_source_size(r, scale);
 }
 
-#[derive(Default)]
-#[repr(C)]
-struct SegmentMetrics {
-    height: f64,
-    inset: f64,
-    padding: f64,
-    gap: f64,
-    pill_height: f64,
-    lift_x: f64,
-    lift_y: f64,
-    displacement: f64,
-}
-
-fn segment_size(kind: u8) -> SegmentSize {
-    match kind {
-        1 => SegmentSize::ExtraLarge,
-        2 => SegmentSize::Large,
-        _ => SegmentSize::Regular,
-    }
+fn segment_named(bytes: &[u8]) -> Option<SegmentSize> {
+    std::str::from_utf8(bytes).ok().and_then(SegmentSize::from_name)
 }
 
 control_calls! {
     fn loom_glass_segment_name(bytes:*const u8, count:usize) -> u8 = 0, lend(bytes, count, |text| {
-        match text.and_then(|b| std::str::from_utf8(b).ok()).and_then(SegmentSize::from_name) {
+        match text.and_then(segment_named) {
             Some(SegmentSize::ExtraLarge) => 1,
             Some(SegmentSize::Large) => 2,
             Some(SegmentSize::Regular) => 3,
             None => 0,
         }
     });
-    fn loom_glass_segment_metrics(kind:u8) -> SegmentMetrics = SegmentMetrics::default(), {
-        let size = segment_size(kind);
-        SegmentMetrics {
-            height: size.height(),
-            inset: size.pill_inset(),
-            padding: size.label_padding(),
-            gap: size.pill_gap(),
-            pill_height: size.pill_height(),
-            lift_x: size.lift_outset_x(),
-            lift_y: size.lift_outset_y(),
-            displacement: size.displacement_height(),
+    fn loom_glass_segment_control(name:*const u8, length:usize, advances:*const f64, count:usize) -> GlassSize = GlassSize::default(), lend(name, length, |name| lend_optional(advances, count, |advances| {
+        match (name.and_then(segment_named), advances) {
+            (Some(size), Some(advances)) => SegmentedLayout::new(advances, size).control_size,
+            _ => GlassSize::default(),
         }
-    };
-    fn loom_glass_segment_pill(kind:u8, x:f64, advance:f64) -> SegmentPill = SegmentPill::default(), segment_size(kind).pill(x, advance);
-    fn loom_glass_segment_width(kind:u8, next:f64, empty:bool) -> f64 = 0.0, segment_size(kind).control_width(next, empty);
+    }));
 }
 
 use crate::scroll::{ControlRect, JumpPlan};
@@ -9694,28 +9666,13 @@ control_calls! {
 }
 
 use crate::step_slider::{self, Change, Edges, State, Track};
-use loom_runtime::controls::step_slider::{Geometry, StepSlider};
+use loom_runtime::controls::step_slider::StepSlider;
 
 control_calls! {
     fn loom_step_track(size:LoomVectorPoint,count:isize,edges:Edges,titled:bool,markers:*const f64,length:usize,scale:f64) -> Track = Default::default(),
         lend(markers, length, |markers| Track::new(size,count,edges,titled,markers.unwrap_or_default(),scale));
     fn loom_step_index(value:f64,count:isize) -> isize = 0, StepSlider::index(value,step_slider::step(count)) as isize;
-    fn loom_step_passed(index:isize,position:f64) -> bool = false, Geometry::passed(step_slider::step(index),position);
-    fn loom_step_marks(track:Track) -> isize = 0, track.geometry().marks().end as isize;
-    fn loom_step_stride(track:Track) -> isize = 1, track.geometry().stride() as isize;
-    fn loom_step_center(track:Track,index:isize) -> f64 = 0., track.geometry().center(step_slider::step(index));
-    fn loom_step_line(track:Track) -> ControlRect = Default::default(), track.geometry().line().into();
-    fn loom_step_square(track:Track,index:isize) -> ControlRect = Default::default(), track.geometry().square(step_slider::step(index)).into();
-    fn loom_step_dot(track:Track,index:isize) -> ControlRect = Default::default(), track.geometry().dot(step_slider::step(index)).into();
-    fn loom_step_marker(track:Track,index:isize,size:LoomVectorPoint) -> ControlRect = Default::default(), track.marker(index,size);
-    fn loom_step_caption(track:Track,size:LoomVectorPoint) -> ControlRect = Default::default(), track.caption(size);
-    fn loom_step_title_room(previous:ControlRect,title:ControlRect,image:ControlRect,has_image:bool) -> LoomVectorPoint = Default::default(),
-        step_slider::title_room(previous,title,has_image.then_some(image));
-    fn loom_step_title(track:Track,index:isize,title:LoomVectorPoint,image:LoomVectorPoint,has_image:bool,room:LoomVectorPoint,has_room:bool) -> step_slider::Title = Default::default(),
-        track.title(index,title,has_image.then_some(image),has_room.then_some(room));
-    fn loom_step_thumb(track:Track,position:f64) -> ControlRect = Default::default(), track.geometry().thumb(position).into();
     fn loom_step_rect(track:Track,index:isize) -> ControlRect = Default::default(), track.step_rect(index);
-    fn loom_step_place(state:State,time:f64) -> f64 = 0., state.slider().position(time);
     fn loom_step_show(state:State,value:f64,count:isize,changed:bool,time:f64) -> Change = state.rejected(), state.show(value,count,changed,time);
     fn loom_step_nudge(state:State,delta:isize) -> Change = state.rejected(), state.nudge(delta);
 }
