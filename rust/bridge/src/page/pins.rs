@@ -1,62 +1,76 @@
 use super::{LivePage, PageHandle, Surface, find, frame::Writer, input::number};
 use loom_motion::TimingCurve;
-use loom_runtime::{identity::InstanceId, page::row_pins::{Follow, RowPins, Transition}, session::Input};
-use std::collections::HashMap;
+use loom_runtime::{page::row_pins::{Follow, Transition}, session::Input};
+pub(super) use loom_runtime::page::row_pins::RowPins as Pins;
 
-#[derive(Default)]
-pub(super) struct Pins {
-    pins: RowPins,
-    sent: HashMap<InstanceId, (u32, f64, bool, f64)>,
-}
-
-impl Pins {
-    pub(super) fn schedule(&self) -> (bool, f64) { self.pins.schedule() }
-
-    fn write(&mut self, page: &loom_runtime::page::Page<'_>, scroll_changed: bool, w: &mut Writer) -> Option<()> {
-        let plan = page.pin_scroll()?;
-        let items = page.session().instances();
-        let reset = self.sent.len() != plan.local.len() || self.pins.layers.iter().any(|&(at, id)| {
-            self.sent.get(&id).is_none_or(|old| old.0 != at)
-        });
-        if reset { self.sent.clear(); }
-        w.floats(&[plan.offset])?;
-        let due = self.schedule().1;
-        w.byte(u8::from(reset) | u8::from(self.pins.departing) << 1 | u8::from(due.is_finite()) << 2
-            | u8::from(scroll_changed) << 3 | u8::from(self.pins.pending_release()) << 4)?;
-        if scroll_changed { w.u32(self.pins.scroll.unwrap_or(u32::MAX))?; }
-        if due.is_finite() { w.floats(&[due])?; }
-        let size = w.0.len();
-        w.u32(0)?;
-        let mut count = 0_u32;
-        for &(at, id) in &self.pins.layers {
-            let Some(&shift) = plan.local.get(&id) else { continue };
-            let fixed = plan.fixed.contains(&id);
-            let motion = self.pins.motions.get(&id);
-            let residual = motion.map_or(0., |m| m.residual);
-            let layer = (at, shift, fixed, residual);
-            if motion.is_none() && self.sent.get(&id) == Some(&layer) { continue }
-            self.sent.insert(id, layer);
-            w.u64(id.0)?;
-            if reset {
-                w.u32(items.get(at as usize)?.node.0)?;
-                w.u32(crate::mac_display::name(items, at as usize))?;
-            }
-            w.floats(&[shift - residual])?;
-            w.byte(u8::from(fixed))?;
-            if let Some((distance, duration)) = motion.and_then(|m| m.hop) {
-                w.floats(&[residual, distance, duration])?;
-            } else {
-                w.floats(&[residual, 0.])?;
-            }
-            for path in [motion.map(|m| &m.release), motion.map(|m| &m.glide)] {
-                w.count(path.map_or(0, Vec::len))?;
-                for &(time, y) in path.into_iter().flatten() { w.floats(&[time, y])?; }
-            }
-            count += 1;
-        }
-        w.0[size..size + 4].copy_from_slice(&count.to_le_bytes());
-        Some(())
+fn write(pins: &mut Pins, page: &loom_runtime::page::Page<'_>, native: bool, scroll_changed: bool, w: &mut Writer) -> Option<()> {
+    let previous = pins.previous_tracks.take().filter(|old| old != &pins.tracks);
+    let due = pins.schedule().1;
+    let motions = native && !pins.motions.is_empty();
+    w.byte(u8::from(previous.is_some()) | u8::from(pins.departing) << 1 | u8::from(due.is_finite()) << 2
+        | u8::from(scroll_changed) << 3 | u8::from(pins.pending_release()) << 4 | u8::from(pins.moved) << 5
+        | u8::from(native && pins.regroup) << 6 | u8::from(motions) << 7)?;
+    if scroll_changed { w.u32(pins.scroll.unwrap_or(u32::MAX))?; }
+    if due.is_finite() { w.floats(&[due])?; }
+    if native {
+        w.floats(&[pins.native_offset])?;
     }
+    if motions {
+        w.count(pins.motions.len())?;
+        for (id, motion) in &pins.motions {
+            w.u64(id.0)?;
+            if let Some((distance, duration)) = motion.hop {
+                w.floats(&[distance, duration])?;
+            } else {
+                w.floats(&[0.])?;
+            }
+            for path in [&motion.release, &motion.glide] {
+                w.count(path.len())?;
+                for &(time, y) in path { w.floats(&[time, y])?; }
+            }
+        }
+    }
+    if let Some(old) = previous {
+        let tracks = &pins.tracks;
+        let kept: std::collections::HashMap<_, _> = old.layers.iter().enumerate().map(|(index, &(_, id, _))| (id, index)).collect();
+        let items = page.session().instances();
+        w.floats(&[tracks.scale])?;
+        w.count(tracks.layers.len())?;
+        let mut stops = Vec::new();
+        for (index, &(at, id, origin)) in tracks.layers.iter().enumerate() {
+            w.u64(id.0)?;
+            w.u32(crate::mac_display::name(items, at as usize))?;
+            if let Some(&was) = kept.get(&id)
+                && origin == old.layers[was].2 && tracks.scale == old.scale && tracks.viewport == old.viewport
+                && tracks.rules.get(index) == old.rules.get(was)
+                && tracks.leaders(index).eq(old.leaders(was)) {
+                w.u32(u32::MAX)?;
+                continue;
+            }
+            w.u32(items.get(at as usize)?.node.0)?;
+            w.floats(&[origin])?;
+            stops.clear();
+            if let Some(rule) = tracks.rules.get(index).filter(|l| l.edge != 0) {
+                let above: Vec<_> = tracks.leaders(index).collect();
+                rule.bounds.native_track(tracks.viewport, tracks.scale, &above, |start, value, fixed, snap| {
+                    stops.push((start, value, u8::from(fixed) | u8::from(snap) << 1));
+                });
+            }
+            w.count(stops.len())?;
+            for &(start, value, flags) in &stops {
+                w.floats(&[start])?;
+                w.byte(flags)?;
+                if flags & 2 == 0 {
+                    w.floats(&[origin + value])?;
+                } else {
+                    let unit = (value * tracks.scale).floor();
+                    w.floats(&[origin + unit / tracks.scale, origin + (unit + 1.) / tracks.scale,
+                        value - (unit + 0.5) / tracks.scale, value])?;
+                }
+            }
+        }
+    }
+    Some(())
 }
 
 fn finite(value: Input<'_>) -> Option<f64> {
@@ -74,8 +88,8 @@ pub(super) fn render(live: &mut LivePage, surface: Surface, settings: &[Input<'_
         _ => return None,
     };
     let mut follow = Follow {
-        source: source as u64, holding, release, native_offset: None,
-        suppress_hop: false, keep_departing: false, path: Vec::new(),
+        source: source as u64, holding, release, native: matches!(presentation, Input::List(_)), native_offset: None,
+        suppress_hop: false, keep_departing: false, path: Vec::new(), flight_end: None,
     };
     let mut times = Vec::new();
     if let Input::List(&[Input::Int(instance), offset, Input::Bool(suppress_hop), Input::Bool(keep), Input::List(glide_times), Input::List(glide_offsets)]) = presentation {
@@ -84,20 +98,22 @@ pub(super) fn render(live: &mut LivePage, surface: Surface, settings: &[Input<'_
         follow.suppress_hop = suppress_hop;
         follow.keep_departing = keep;
         times = glide_times.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
+        follow.flight_end = times.last().copied();
         follow.path = glide_offsets.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
-    } else if !matches!(presentation, Input::Null) { return None }
+    } else if !matches!(presentation, Input::Null | Input::List(&[])) { return None }
     let pins = live.pins.get_or_insert_default();
-    let previous = pins.pins.scroll;
+    let previous = pins.scroll;
     let notices = {
         let handle = find::<PageHandle>(follow.source);
         let mut locked = match &handle { Some(h) => Some(h.try_lock().ok()?), None => None };
         let source = locked.as_deref_mut().and_then(Option::as_mut).map(|live| &mut live.page);
-        pins.pins.read(&live.page, source, &mut follow, surface).ok()?
+        pins.read(&live.page, source, &mut follow, surface).ok()?
     };
-    pins.pins.render(&mut live.page, &follow, surface, &mut live.metrics, notices, |turns| {
+    pins.render(&mut live.page, &follow, surface, &mut live.metrics, notices, |turns| {
         let Some(path) = crate::scroll::crossed(&times, &follow.path, follow.native_offset.map_or(0., |(_, y)| y), turns) else { return Vec::new() };
         path.times.into_iter().zip(path.offsets).collect()
     }).ok()?;
     super::effects::sync(&mut live.page);
-    pins.write(&live.page, previous != pins.pins.scroll, w)
+    let scroll_changed = previous != pins.scroll;
+    write(pins, &live.page, follow.native, scroll_changed, w)
 }

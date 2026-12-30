@@ -7,11 +7,9 @@ final class RowPins {
     private weak var source: Screen?
     private let changes = LoomPinLayers()
     private weak var runtime: LoomRustSession?
-    private var elements: [ObjectIdentifier: UInt64] = [:]
-    private var generation = -1, rendering = false
+    private var rendering = false
     private(set) var moved = false
 
-    var isFollowing: Bool { source != nil }
     private struct Revision: Equatable {
         let scroll, state, layout, rows: Int
         let source: UInt64
@@ -52,10 +50,9 @@ final class RowPins {
         #if LOOM_PORTABLE
         self.source?.hostedPage?.pinScroll = nil
         #endif
-        (self.source, seen, generation) = (source, nil, -1)
+        (self.source, seen) = (source, nil)
         changes.holding = false
         changes.release = nil
-        elements.removeAll()
     }
 
     func hold() {
@@ -90,29 +87,19 @@ final class RowPins {
         if previous != changes.sourceScroll { observeScroll() }
         #endif
         moved = changes.changed
-        if changes.reset { generation = -1 }
         changes.presented()
         return true
     }
 
-    private func layer(_ e: Element) -> UInt64? {
-        guard let runtime else { return nil }
-        if generation != runtime.childGeneration {
-            generation = runtime.childGeneration
-            elements.removeAll(keepingCapacity: true)
-            for id in changes.layers.keys {
-                if let element = runtime.projectedElement(instance: id) { elements[ObjectIdentifier(element)] = id }
-            }
-        }
-        return elements[ObjectIdentifier(e)]
-    }
+    var awaitingPlacement: Bool { source != nil && changes.source != source?.runtime.handle?.id }
 
-    func awaitingPlacement(_ e: Element) -> Bool { shift(of: e) == Self.parked }
-
-    func shift(of e: Element, includingMotion: Bool = false) -> CGFloat? {
-        guard isFollowing, e.style.rowPin != .null else { return nil }
-        guard let id = layer(e), let model = changes.shift(id) else { return Self.parked }
-        return includingMotion ? model + (changes.layers[id]?.motion ?? 0) : model
+    func shift(of e: Element) -> CGFloat? {
+        guard source != nil, e.style.rowPin != .null, !rendering, let runtime,
+              (runtime.delegate as? Screen)?.frameRoot?.drawing != true else { return nil }
+        guard !awaitingPlacement, let id = runtime.projectedInstance(of: e),
+              var reply = runtime.request([.string("presentation"), .int(Int(truncatingIfNeeded: id)), .int(0)], observing: true),
+              let frame = reply.rect() else { return Self.parked }
+        return frame.minY - e.frame.minY
     }
 }
 

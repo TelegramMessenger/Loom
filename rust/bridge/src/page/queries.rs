@@ -646,15 +646,24 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             if loom_runtime::controls::field_capture::protected_ancestor(snapshot.session, at as usize) { return None; }
             w.floats(&snapshot.layout.pointer_target(snapshot.layout.element(at as usize)?)?)?;
         }
-        [Input::Text("presentation"), Input::Text(name), Input::Int(total)] => {
-            let at = page.named_instance(name)?;
+        [Input::Text("presentation"), target, Input::Int(total)] => {
+            let at = match target {
+                Input::Text(name) => page.named_instance(name)?,
+                Input::Int(id) => page.snapshot().ok()?.layout.mounted_instance(loom_runtime::identity::InstanceId(id as u64))?,
+                _ => return None,
+            };
+            let id = page.session().instances().get(at as usize)?.identity;
+            let shift = page.pin_scroll().and_then(|plan| {
+                plan.local.get(&id).map(|y| if plan.fixed.contains(&id) { *y } else { y - plan.offset })
+            });
+            let motion = live.pins.as_ref().map_or(0., |p| p.residual(id));
             let snapshot = page.snapshot().ok()?;
             if loom_runtime::controls::field_capture::protected_ancestor(snapshot.session, at as usize) { return None; }
             let layout = snapshot.layout;
             let (shown, covers, moves, side, path, mask) = layout.presentation(layout.element(at as usize)?);
             let f = shown.frame;
-            w.floats(&[f.x, f.y, f.width, f.height, shown.opacity])?;
-            w.floats(&shown.turn.offset)?;
+            w.floats(&[f.x, f.y + shift.unwrap_or(0.) - motion, f.width, f.height, shown.opacity])?;
+            w.floats(&[shown.turn.offset[0], shown.turn.offset[1] + motion])?;
             w.floats(&shown.fill.color.unwrap_or([0.; 4]))?;
             w.byte(covers.into())?;
             w.byte(moves.into())?;

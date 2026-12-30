@@ -25,7 +25,7 @@ pub struct PinBounds {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct PinLayer {
     pub bounds: PinBounds,
     pub level: isize,
@@ -65,13 +65,17 @@ impl PinLayer {
         Some(Self { bounds, level, edge: if lower { 2 } else { 1 } })
     }
 
+    pub fn follows(&self, layer: &Self) -> bool {
+        self.edge != 0 && self.level != 0 && layer.edge == self.edge && layer.level < self.level
+    }
+
     pub fn leaders(&self, layers: &[Self], out: &mut [usize]) -> usize {
         if self.edge == 0 || self.level == 0 || out.len() < layers.len() {
             return 0;
         }
         let mut count = 0;
         for (index, layer) in layers.iter().enumerate() {
-            if layer.edge == self.edge && layer.level < self.level {
+            if self.follows(layer) {
                 out[count] = index;
                 count += 1;
             }
@@ -125,6 +129,46 @@ impl PinBounds {
             leader = Some(index);
         }
         (y, leader)
+    }
+
+    pub fn native_track(self, viewport: f64, scale: f64, leaders: &[Self], mut bind: impl FnMut(f64, f64, bool, bool)) {
+        let mut fixed = vec![self.line];
+        let mut moving = vec![self.start, self.end - self.height];
+        let mut turns = Vec::new();
+        for leader in leaders {
+            fixed.push(leader.line + leader.height);
+            moving.extend([leader.start - self.height, leader.start + leader.height, leader.end]);
+            turns.extend([leader.start - viewport, leader.end, leader.start - leader.line, leader.end - leader.height - leader.line]);
+        }
+        for &line in &fixed {
+            turns.extend(moving.iter().map(|y| y - line));
+            for leader in leaders {
+                turns.extend([leader.start - self.height - line, leader.end - leader.height - self.height - line]);
+            }
+        }
+        for leader in leaders {
+            turns.extend(moving.iter().map(|y| y + self.height - leader.line));
+        }
+        turns.retain(|v| v.is_finite());
+        turns.sort_unstable_by(f64::total_cmp);
+        turns.dedup();
+        let mut previous = None;
+        let mut sample = |start, offset| {
+            let edge = self.place(offset, viewport, leaders.iter().copied(), &mut Interval::default()).0;
+            let difference = edge.content && (edge.y - self.start).abs() >= 0.01;
+            let y = if edge.content { edge.y } else { edge.y - offset };
+            let value = if difference { y } else { (y * scale).round() / scale };
+            if previous != Some((value, edge.content, difference)) {
+                bind(start, value, !edge.content, difference);
+                previous = Some((value, edge.content, difference));
+            }
+        };
+        sample(f64::MIN, turns.first().copied().unwrap_or(0.) - 1.);
+        for (i, &at) in turns.iter().enumerate() {
+            sample(at, at);
+            let next = turns.get(i + 1).map_or(at + 1., |&end| at * 0.5 + end * 0.5);
+            if next > at { sample(at.next_up(), next); }
+        }
     }
 
     pub fn placement(self, offset: f64, scale: f64, viewport: f64, leading: impl Iterator<Item = Self>) -> PinPlacement {

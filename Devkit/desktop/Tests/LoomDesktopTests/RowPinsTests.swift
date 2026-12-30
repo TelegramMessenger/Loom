@@ -112,8 +112,8 @@ final class RowPinsTests: XCTestCase {
             for fraction in [0, 0.25, 0.5, 0.75, 1] {
                 if fraction > 0 { frame(after: start + duration * fraction - time) }
                 for (index, id) in ids.enumerated() {
-                    guard let e = pin(id), let rowPins = pins.painter.rowPins, let rest = rowPins.shift(of: e) else { continue }
-                    result[index].append((rowPins.shift(of: e, includingMotion: true) ?? .nan) - rest)
+                    guard pin(id) != nil, let shown = pins.hostedPage?.presentation(id) else { continue }
+                    result[index].append(CGFloat(shown.y))
                 }
             }
             return result
@@ -403,7 +403,8 @@ final class RowPinsTests: XCTestCase {
         pair.frame()
         func position() throws -> CGFloat {
             let pin = try XCTUnwrap(pair.pin("d1"))
-            return try XCTUnwrap(pair.pins.painter.rowPins?.shift(of: pin, includingMotion: true))
+            let shown = try XCTUnwrap(pair.pins.hostedPage?.presentation(pin.style.id))
+            return shown.frame.minY + CGFloat(shown.y) - pin.frame.minY
         }
         check(pair.tops(["d1"]), [300])
         check(try [position()], [350])
@@ -449,7 +450,8 @@ final class RowPinsTests: XCTestCase {
         check(pair.tops(["d1"]), [500])
         pair.frame(after: 0.1)
         let pin = try XCTUnwrap(pair.pin("d1"))
-        check(try [XCTUnwrap(pair.pins.painter.rowPins?.shift(of: pin, includingMotion: true))], [525])
+        let shown = try XCTUnwrap(pair.pins.hostedPage?.presentation(pin.style.id))
+        check([shown.frame.minY + CGFloat(shown.y) - pin.frame.minY], [525])
         pair.frame(after: 0.11)
         check(pair.tops(["d1"]), [550])
         XCTAssertNil(pair.page.painter.wake)
@@ -624,7 +626,8 @@ final class RowPinsTests: XCTestCase {
         let row = try XCTUnwrap(rows.first { pair.list.runtime.rowKey(of: $0) == .int(16) }?.children.first)
         var seen: Set<Int> = []
         for _ in 0..<12 {
-            let shown = try XCTUnwrap(pair.pins.painter.rowPins?.shift(of: next, includingMotion: true))
+            let pose = try XCTUnwrap(pair.pins.hostedPage?.presentation(next.style.id))
+            let shown = pose.frame.minY + CGFloat(pose.y) - next.frame.minY
             let place = try XCTUnwrap(pair.list.hostedPage?.presentation(row.style.id)).frame.minY - pair.list.shownOffset(of: pair.scroll).y
             XCTAssertEqual(shown, place, accuracy: 0.51)
             seen.insert(Int(shown))

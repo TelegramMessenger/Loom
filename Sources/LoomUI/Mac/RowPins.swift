@@ -53,7 +53,7 @@ final class LoomRowPins: LoomViewPlugin {
                                          .list((glide?.offsets ?? []).map { .double(Double($0)) })])
         } else {
             glide = nil
-            changes.presentation = .null
+            changes.presentation = .list([])
         }
         return changes
     }

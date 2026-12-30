@@ -171,10 +171,28 @@ extension Element {
 }
 
 package final class LoomPinLayers {
+    fileprivate struct Stop {
+        let start: Double, local: CGFloat, fixed: Bool
+        let pixel: (upper: CGFloat, threshold: Double, anchor: Double)?
+    }
+
     package struct Layer {
-        package let node, ordinal: UInt32
-        package let local, motion: CGFloat
-        package let fixed: Bool
+        package let node: UInt32
+        package fileprivate(set) var ordinal: UInt32
+        fileprivate let stops: [Stop]
+        package fileprivate(set) var local: CGFloat, fixed = true
+
+        fileprivate mutating func bind(_ raw: Double, offset: CGFloat) -> Bool {
+            guard let stop = stops.last(where: { raw >= $0.start }) else { return false }
+            var next = stop.local
+            if let pixel = stop.pixel {
+                let phase = raw - Double(offset)
+                if phase < pixel.threshold || phase == pixel.threshold && raw < pixel.anchor { next = pixel.upper }
+            }
+            guard local != next || fixed != stop.fixed else { return false }
+            (local, fixed) = (next, stop.fixed)
+            return true
+        }
     }
 
     package typealias Path = [(time: Double, value: CGFloat)]
@@ -190,6 +208,7 @@ package final class LoomPinLayers {
     package var release: (duration: Double, timing: LoomTiming)?
     package var presentation = Value.null
     package private(set) var offset: CGFloat = 0, changed = false, reset = false, departing = false, pendingRelease = false
+    private var scale = 1.0
     package private(set) var deadline = Double.infinity
     package private(set) var layers: [UInt64: Layer] = [:], movements: [UInt64: Movement] = [:]
 
@@ -209,37 +228,73 @@ package final class LoomPinLayers {
                 return (time, CGFloat(value))
             }
         }
-        guard let y = data.double(), let flags = data.byte() else { return false }
+        guard let flags = data.byte() else { return false }
         if flags & 8 != 0 {
             guard let instance = data.count() else { return false }
             sourceScroll = instance == UInt32.max ? nil : instance
         }
-        guard let due = flags & 4 == 0 ? Double.infinity : data.double(), let count = data.count() else { return false }
+        guard let due = flags & 4 == 0 ? Double.infinity : data.double() else { return false }
         deadline = due
-        reset = reset || flags & 1 != 0
+        let rebuilding = flags & 1 != 0
+        reset = reset || rebuilding
         departing = flags & 2 != 0
         pendingRelease = flags & 16 != 0
-        changed = changed || reset || offset != CGFloat(y) || count != 0
-        offset = CGFloat(y)
-        let rebuilding = flags & 1 != 0
-        if rebuilding {
-            movements.removeAll(keepingCapacity: true)
-            layers.removeAll(keepingCapacity: true)
+        changed = changed || reset || flags & (32 | 128) != 0
+        if rebuilding { movements.removeAll(keepingCapacity: true) }
+        var raw = 0.0
+        if case .list = presentation {
+            guard let y = data.double() else { return false }
+            raw = y
         }
-        for _ in 0..<count {
-            guard let id = data.integer(8) else { return false }
-            let node = rebuilding ? data.integer(4).map(UInt32.init) : layers[id]?.node
-            let ordinal = rebuilding ? data.integer(4).map(UInt32.init) : layers[id]?.ordinal
-            guard let node, let ordinal, let local = data.double(), let fixed = data.byte(), let motion = data.double(),
-                  let distance = data.double() else { return false }
-            var hop: (CGFloat, Double)?
-            if distance != 0 {
-                guard let duration = data.double() else { return false }
-                hop = (CGFloat(distance), duration)
+        if flags & 128 != 0 {
+            guard let count = data.count() else { return false }
+            for _ in 0..<count {
+                guard let id = data.integer(8), let distance = data.double() else { return false }
+                var hop: (CGFloat, Double)?
+                if distance != 0 {
+                    guard let duration = data.double() else { return false }
+                    hop = (CGFloat(distance), duration)
+                }
+                guard let release = path(&data), let glide = path(&data) else { return false }
+                movements[id] = Movement(hop: hop, release: release, glide: glide)
             }
-            guard let release = path(&data), let glide = path(&data) else { return false }
-            layers[id] = Layer(node: node, ordinal: ordinal, local: CGFloat(local), motion: CGFloat(motion), fixed: fixed != 0)
-            movements[id] = Movement(hop: hop, release: release, glide: glide)
+        }
+        if rebuilding {
+            guard let density = data.double(), let count = data.count() else { return false }
+            scale = max(1, density)
+            let previous = layers
+            layers = [:]
+            layers.reserveCapacity(count)
+            for _ in 0..<count {
+                guard let id = data.integer(8), let ordinal = data.integer(4), let node = data.integer(4) else { return false }
+                if node == UInt32.max {
+                    guard var kept = previous[id] else { return false }
+                    kept.ordinal = UInt32(ordinal)
+                    layers[id] = kept
+                    continue
+                }
+                guard let origin = data.double(), let stops: [Stop] = data.items(minimum: 17, { reader in
+                          guard let start = reader.double(), let flags = reader.byte(), let local = reader.double() else { return nil }
+                          var pixel: (CGFloat, Double, Double)?
+                          if flags & 2 != 0 {
+                              guard let upper = reader.double(), let threshold = reader.double(), let anchor = reader.double() else { return nil }
+                              pixel = (CGFloat(upper), threshold, anchor)
+                          }
+                          return Stop(start: start, local: CGFloat(local), fixed: flags & 1 != 0, pixel: pixel)
+                      }) else { return false }
+                layers[id] = Layer(node: UInt32(node), ordinal: UInt32(ordinal), stops: stops, local: CGFloat(origin))
+                if movements[id] == nil { movements[id] = Movement(hop: nil, release: [], glide: []) }
+            }
+        }
+        if !layers.isEmpty {
+            offset = CGFloat((raw * scale).rounded() / scale)
+            if rebuilding || flags & 64 != 0 {
+                for id in layers.keys {
+                    if layers[id]?.bind(raw, offset: offset) == true && movements[id] == nil {
+                        movements[id] = Movement(hop: nil, release: [], glide: [])
+                    }
+                }
+            }
         }
         release = nil
         return data.isAtEnd

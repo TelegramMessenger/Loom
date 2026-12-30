@@ -6,6 +6,12 @@ macro_rules! fixture {
     ($id:literal) => { include_str!(concat!("../../../../../Tests/Fixtures/row-pin-", $id, ".loom")) };
 }
 
+fn take<const N: usize>(input: &mut &[u8]) -> [u8; N] {
+    let (bytes, rest) = input.split_first_chunk().unwrap();
+    *input = rest;
+    *bytes
+}
+
 fn surface(now: f64, scale: f64, flags: usize) -> Vec<u8> {
     list(&[int(200), int(300), num(now), num(scale), int(1), int(flags), vec![0], int(0)])
 }
@@ -98,22 +104,17 @@ impl Pair {
     }
 
     fn native_motion(&self, bytes: &[u8], name: &str) -> (Option<(f64, f64)>, Vec<(f64, f64)>) {
-        fn take<const N: usize>(input: &mut &[u8]) -> [u8; N] {
-            let (bytes, rest) = input.split_first_chunk().unwrap();
-            *input = rest;
-            *bytes
-        }
         let handle = crate::find::<PageHandle>(self.overlay).unwrap();
         let guard = handle.lock().unwrap();
         let page = &guard.as_ref().unwrap().page;
         let id = page.session().instances()[page.named_instance(name).unwrap() as usize].identity.0;
-        let mut data = &bytes[28..];
-        assert_eq!(take::<1>(&mut data), [0]);
+        let mut data = &bytes[20..];
+        let [flags] = take::<1>(&mut data);
+        assert_eq!(flags & 12, 0);
+        let _offset = take::<8>(&mut data);
+        if flags & 128 == 0 { return (None, vec![]) }
         for _ in 0..u32::from_le_bytes(take(&mut data)) {
             let layer = u64::from_le_bytes(take(&mut data));
-            let _shift = f64::from_le_bytes(take(&mut data));
-            let _fixed = take::<1>(&mut data);
-            let _residual = f64::from_le_bytes(take(&mut data));
             let distance = f64::from_le_bytes(take(&mut data));
             let hop = (distance != 0.).then(|| (distance, f64::from_le_bytes(take(&mut data))));
             let release = (0..u32::from_le_bytes(take(&mut data))).map(|_| {
@@ -133,20 +134,111 @@ impl Pair {
 }
 
 #[test]
+fn scrolling_frames_do_not_report_individual_pin_coordinates() {
+    for native in [false, true] {
+        let size = if native { 29 } else { 21 };
+        let mut pair = Pair::new(fixture!("bottom-level"), native);
+        pair.at(0.);
+        for i in 1..=80 { assert_eq!(pair.at(f64::from(i) * 8.).len(), size); }
+        let mut leaders = Pair::new(fixture!("leader-switch"), native);
+        leaders.at(440.);
+        let frames = |pair: &mut Pair| {
+            for _ in 0..24 {
+                pair.now += 1. / 60.;
+                assert_eq!(pair.follow(false, 0.).len(), size);
+            }
+        };
+        let hop = leaders.at(460.);
+        assert_eq!(hop[20] & 129, if native { 128 } else { 0 });
+        frames(&mut leaders);
+        assert_eq!(leaders.follow(true, 0.).len(), size);
+        leaders.scroll(520.);
+        assert_eq!(leaders.follow(true, 0.).len(), size);
+        let release = leaders.follow(false, 0.2);
+        assert_eq!(release[20] & 129, if native { 128 } else { 0 });
+        frames(&mut leaders);
+        let mut rows = Pair::new(fixture!("window"), native);
+        rows.at(0.);
+        let replaced = rows.at(10_000.);
+        if native { assert_eq!(replaced[24] & 129, 1); } else { assert_eq!(replaced.len(), 25); }
+        assert_eq!(rows.at(10_001.).len(), size);
+        assert_eq!(leaders.motion(), (false, f64::INFINITY));
+    }
+}
+
+#[test]
+fn a_recycled_window_binds_only_new_pins() {
+    let mut pair = Pair::new(fixture!("window"), true);
+    let mut ids = std::collections::HashSet::new();
+    let mut partial = 0;
+    for step in (0..120).chain((0..120).rev()) {
+        let bytes = pair.at(step as f64 * 75.);
+        if bytes.len() == 29 { continue }
+        let mut data = &bytes[24..];
+        let [flags] = take::<1>(&mut data);
+        assert_eq!(flags & 129, 1);
+        if flags & 8 != 0 { take::<4>(&mut data); }
+        take::<16>(&mut data);
+        let mut current = std::collections::HashSet::new();
+        let mut created = 0;
+        for _ in 0..u32::from_le_bytes(take(&mut data)) {
+            let id = u64::from_le_bytes(take(&mut data));
+            assert!(current.insert(id));
+            take::<4>(&mut data);
+            let kept = u32::from_le_bytes(take(&mut data)) == u32::MAX;
+            assert_eq!(kept, ids.contains(&id));
+            if kept { continue }
+            created += 1;
+            take::<8>(&mut data);
+            for _ in 0..u32::from_le_bytes(take(&mut data)) {
+                take::<8>(&mut data);
+                let [kind] = take::<1>(&mut data);
+                take::<8>(&mut data);
+                if kind & 2 != 0 { take::<24>(&mut data); }
+            }
+        }
+        assert!(data.is_empty());
+        assert_eq!(current.len(), pair.count());
+        if current.len() > 1 && created == 1 && current.len() == ids.len() { partial += 1; }
+        ids = current;
+    }
+    assert!(partial > 10);
+}
+
+#[test]
+fn an_uninterrupted_native_glide_is_installed_just_once() {
+    let mut pair = Pair::new(fixture!("bottom-level"), true);
+    pair.at(400.);
+    let glide = |begin: f64, end: f64| {
+        let native = list(&[int(pair.scroll), num(pair.offset), vec![2], vec![1],
+            list(&[num(begin), num(end)]), list(&[num(-400.), num(0.)])]);
+        let pins = list(&[int(pair.source.as_ref().unwrap().0 as usize), vec![1], vec![0], native]);
+        ask(pair.overlay, &[text("render"), surface(begin, pair.scale, 0), list(&[]), pins]).unwrap()
+    };
+    assert_eq!(glide(2., 2.5)[20] & 129, 128);
+    for i in 1..30 {
+        assert_eq!(glide(2. + f64::from(i) / 60., 2.5).len(), 29);
+    }
+    assert_eq!(glide(2.5, 3.)[20] & 129, 128);
+}
+
+#[test]
 fn scrolls_source_and_reports_only_changed_layers() {
     for native in [false, true] {
         let mut pair = Pair::new(fixture!("bottom-level"), native);
         let first = pair.at(0.);
         assert_eq!([pair.y("photo"), pair.y("topic")], [254., 50.]);
-        assert_eq!(first[28], 9);
-        assert_eq!(&first[29..33], &(pair.scroll as u32).to_le_bytes());
-        assert_eq!(&first[33..37], &3_u32.to_le_bytes());
+        assert_eq!(first[20] & 9, if native { 9 } else { 8 });
+        assert_eq!(&first[21..25], &(pair.scroll as u32).to_le_bytes());
+        if native { assert_eq!(&first[41..45], &3_u32.to_le_bytes()); }
+        else { assert_eq!(first.len(), 25); }
         pair.at(400.);
         assert_eq!([pair.y("photo"), pair.y("date"), pair.y("topic")], [207., 0., 30.]);
         let slid = pair.at(401.);
         assert_eq!(pair.y("photo"), 206.);
-        assert_eq!(&slid[20..28], &401_f64.to_le_bytes());
-        assert_eq!(&slid[28..], &[0; 5]);
+        assert_eq!(slid[20], 32);
+        if native { assert_eq!(&slid[21..], &401_f64.to_le_bytes()); }
+        else { assert_eq!(slid.len(), 21); }
         pair.source = None;
         pair.follow(false, 0.);
         assert_eq!(pair.y("photo"), 0.);
@@ -257,6 +349,17 @@ fn switches_leaders_holds_and_releases_at_the_actual_positions() {
             pair.now += 0.1;
             pair.follow(false, 0.);
             assert!((pair.y("topic") - 44.).abs() < 0.01);
+            let identity = {
+                let handle = crate::find::<PageHandle>(pair.overlay).unwrap();
+                let guard = handle.lock().unwrap();
+                let page = &guard.as_ref().unwrap().page;
+                page.session().instances()[page.named_instance("topic").unwrap() as usize].identity
+            };
+            let query = |key| crate::page::queries::query(pair.overlay, &[Input::Text("presentation"), key, Input::Int(0)]).unwrap();
+            let named = query(Input::Text("topic"));
+            assert!((f64::from_le_bytes(named[8..16].try_into().unwrap()) - 60.).abs() < 1e-12);
+            assert!((f64::from_le_bytes(named[48..56].try_into().unwrap()) + 16.).abs() < 0.01);
+            assert_eq!(query(Input::Int(identity.0 as i64)), named);
         }
         pair.now += if native { 0.2 } else { 0.1 };
         pair.follow(false, 0.);
@@ -409,7 +512,7 @@ fn a_native_release_waits_for_the_changed_rows_and_delivers_one_path() {
         pair.scroll(0.);
         pair.now = started + delay;
         let reply = pair.follow(false, 0.);
-        assert_eq!(reply[28] & 16, 0);
+        assert_eq!(reply[20] & 16, 0);
         assert_eq!(pair.y("d1"), 550.);
         let (hop, path) = pair.native_motion(&reply, "d1");
         assert_eq!(hop, None);
@@ -422,10 +525,11 @@ fn a_native_release_waits_for_the_changed_rows_and_delivers_one_path() {
         } else {
             assert!(path.is_empty());
         }
-        assert_eq!(first[28] & 16, 16);
-        assert_eq!(waiting[28] & 16, 16);
+        assert_eq!(first[20] & 16, 16);
+        assert_eq!(waiting[20] & 16, 16);
         assert_eq!(pair.motion(), (false, f64::INFINITY));
-        assert_eq!(&pair.follow(false, 0.)[28..], &[0; 5]);
+        let next = pair.follow(false, 0.);
+        assert_eq!((next[20], next.len()), (0, 29));
     }
 }
 
@@ -709,11 +813,11 @@ fn an_unobserved_held_pin_stays_for_its_slide_and_is_forgotten_afterwards() {
     pair.at(10.);
     pair.at(10.);
     pair.keep_departing = true;
-    for y in [510., 520.] { assert_eq!(pair.at(y)[28] & 2, 2); }
+    for y in [510., 520.] { assert_eq!(pair.at(y)[20] & 2, 2); }
     pair.keep_departing = false;
-    assert_eq!(pair.at(520.)[28] & 2, 0);
+    assert_eq!(pair.at(520.)[20] & 2, 0);
     pair.keep_departing = true;
-    assert_eq!(pair.at(540.)[28] & 2, 0);
+    assert_eq!(pair.at(540.)[20] & 2, 0);
 }
 
 #[test]
@@ -815,9 +919,9 @@ fn a_stale_native_scroll_cannot_move_or_animate_the_chosen_list() {
     assert_eq!(pair.y("pin"), 95.);
     pair.scroll = chosen;
     pair.offset = 25.;
-    assert_eq!(first[28] & 8, 8);
-    assert_eq!(&first[29..33], &(pair.scroll as u32).to_le_bytes());
-    assert_eq!(pair.at(0.)[28] & 8, 0);
+    assert_eq!(first[20] & 8, 8);
+    assert_eq!(&first[21..25], &(pair.scroll as u32).to_le_bytes());
+    assert_eq!(pair.at(0.)[20] & 8, 0);
     assert_eq!(pair.y("pin"), 120.);
     pair.offset = 30.;
     pair.follow(false, 0.);
