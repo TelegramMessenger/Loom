@@ -20,12 +20,13 @@ extension TextSystem: LoomRustMeasurer {
                 guard let rows = fallback.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
                 (size, broke, baseline) = withExtendedLifetime(made.ancestors) { (measureText(made.element, maxWidth: maxWidth), textBrokeLines(made.element), firstBaseline(made.element)) }
             }
-            if let baseline, (0...1e7).contains(baseline), !width.isFinite || broke == false && size.width < maxWidth {
-                return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height)), broke.map(Value.bool) ?? .null, .double(Double(baseline))])).bytes
-            }
             var out = LoomRustPacket.size(size)
             out[5] = 3
             out.append(broke == true ? 2 : broke == false ? 1 : 0)
+            guard let baseline, (0...1e7).contains(baseline), !width.isFinite || broke == false && size.width < maxWidth else { return out }
+            out[5] = 4
+            out.append(4)
+            for shift in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: Double(baseline).bitPattern &>> shift)) }
             return out
         case 1: var style = Style(); return request.readLeaf(into: &style).map { LoomRustPacket.size(self.imageSize(style, font: $0.font)) }
         case 10:

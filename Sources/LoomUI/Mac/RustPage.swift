@@ -529,13 +529,10 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             for _ in 0 ..< count {
                 guard let wc = request.byte(), wc <= 1, let ideal = request.byte() else { return nil }
                 let width = wc == 1 ? request.double().map { $0.isFinite ? max(0, CGFloat($0).rounded(.down)) : .greatestFiniteMagnitude } : nil
-                guard wc == 0 || width != nil else { return nil }
-                guard let len = request.count(), var sub = request.slice(len) else { return nil }
-                var style = Style(), key: TextKey?
-                if let leaf = sub.readLeaf(into: &style), !style.hasCounter {
-                    let k = ts.key(style, font: leaf.font, foreground: leaf.foreground)
-                    if !mainOnly || (k.host == nil && LoomHostText.id(k.spans) == nil) { key = k }
-                }
+                guard wc == 0 || width != nil, let len = request.count(), var sub = request.slice(len) else { return nil }
+                var style = Style()
+                var key = sub.readLeaf(into: &style).flatMap { style.hasCounter ? nil : ts.key(style, font: $0.font, foreground: $0.foreground) }
+                if mainOnly, let k = key, k.host != nil || LoomHostText.id(k.spans) != nil { key = nil }
                 let entry = isLive ? nil : key.flatMap(openingText)
                 if ideal != 0 { results.append((key, entry, .greatestFiniteMagnitude)) }
                 if let width { results.append((key, entry, width)) }
