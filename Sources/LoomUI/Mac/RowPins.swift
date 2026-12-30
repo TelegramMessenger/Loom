@@ -60,6 +60,7 @@ final class LoomRowPins: LoomViewPlugin {
 
     func hold() {
         guard !changes.holding else { return }
+        transition = nil
         rowSlide = nil
         heldOrigin = view?.rowPinSource?.rustPage?.pinScroll(changes.sourceScroll)?.element?.rowMotionOrigin
         place()
@@ -83,6 +84,7 @@ final class LoomRowPins: LoomViewPlugin {
     }
 
     func finish() {
+        guard !changes.pendingRelease else { return }
         transition = nil
         guard changes.departing, let slide = rowSlide, let track = releaseTrack else {
             rowSlide = nil

@@ -21,7 +21,8 @@ impl Pins {
         if reset { self.sent.clear(); }
         w.floats(&[plan.offset])?;
         let due = self.schedule().1;
-        w.byte(u8::from(reset) | u8::from(self.pins.departing) << 1 | u8::from(due.is_finite()) << 2 | u8::from(scroll_changed) << 3)?;
+        w.byte(u8::from(reset) | u8::from(self.pins.departing) << 1 | u8::from(due.is_finite()) << 2
+            | u8::from(scroll_changed) << 3 | u8::from(self.pins.pending_release()) << 4)?;
         if scroll_changed { w.u32(self.pins.scroll.unwrap_or(u32::MAX))?; }
         if due.is_finite() { w.floats(&[due])?; }
         let size = w.0.len();

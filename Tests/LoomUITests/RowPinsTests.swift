@@ -429,6 +429,29 @@ final class RowPinsTests: LoomUITestCase {
         XCTAssertEqual(track.duration, 0.2)
     }
 
+    func testAReleaseBeforeListLayoutKeepsItsNativeTransition() throws {
+        let (list, pins, scroll) = try pair(Self.fixture("row-pin-held-headers"))
+        self.scroll(list, scroll, to: 300)
+        let plugin = try XCTUnwrap(pins.plugin(LoomRowPins.self))
+        XCTAssertEqual(try y("d1", in: pins), 200)
+        pins.holdRowPins()
+        var rows = Array(0..<40)
+        rows.swapAt(10, 11)
+        list.runtime.set("rows", .list(rows.map(Value.int)))
+        pins.releaseRowPins(duration: 0.2, timing: CAMediaTimingFunction(name: .linear))
+        XCTAssertTrue(plugin.changes.pendingRelease)
+        XCTAssertNotNil(plugin.transition)
+        list.updateNow()
+        XCTAssertFalse(plugin.changes.pendingRelease)
+        XCTAssertNil(plugin.transition)
+        XCTAssertEqual(try y("d1", in: pins), 250)
+        let layer = try XCTUnwrap(pins.rustPage?.pinnedLayer(of: XCTUnwrap(pins.element(withId: "d1"))))
+        let key = try XCTUnwrap(layer.animationKeys()?.first { $0.hasPrefix("loom.rowPin.move") })
+        let track = try XCTUnwrap(layer.animation(forKey: key) as? CAKeyframeAnimation)
+        XCTAssertEqual(track.values?.compactMap { ($0 as? NSValue)?.pointValue.y }, [-50, 0])
+        XCTAssertEqual(track.duration, 0.2)
+    }
+
     func testAViewSlidesWhenItPassesFromOneLeaderToTheNext() throws {
         let (list, pins, scroll) = try pair(Self.fixture("row-pin-leader-switch"))
         self.scroll(list, scroll, to: 440)

@@ -189,7 +189,7 @@ package final class LoomPinLayers {
     package private(set) var sourceScroll: Int?
     package var release: (duration: Double, timing: LoomTiming)?
     package var presentation = Value.null
-    package private(set) var offset: CGFloat = 0, changed = false, reset = false, departing = false
+    package private(set) var offset: CGFloat = 0, changed = false, reset = false, departing = false, pendingRelease = false
     package private(set) var deadline = Double.infinity
     package private(set) var layers: [UInt64: Layer] = [:], movements: [UInt64: Movement] = [:]
 
@@ -218,6 +218,7 @@ package final class LoomPinLayers {
         deadline = due
         reset = reset || flags & 1 != 0
         departing = flags & 2 != 0
+        pendingRelease = flags & 16 != 0
         changed = changed || reset || offset != CGFloat(y) || count != 0
         offset = CGFloat(y)
         let rebuilding = flags & 1 != 0

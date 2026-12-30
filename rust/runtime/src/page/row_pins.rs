@@ -132,9 +132,9 @@ impl Page<'_> {
         }).collect()
     }
 
-    fn wait_for_rows(&mut self, scroll: Option<u32>, list: &Option<List>) -> Arc<Mutex<Published>> {
+    fn wait_for_rows(&mut self) -> Arc<Mutex<Published>> {
         if let Some(shared) = self.pin_readers.as_ref().and_then(Weak::upgrade) { return shared }
-        let shared = Arc::new(Mutex::new(Published { scroll, list: Ok(list.clone()), turn: 0 }));
+        let shared = Arc::new(Mutex::new(Published { scroll: None, list: Ok(None), turn: 0 }));
         self.pin_readers = Some(Arc::downgrade(&shared));
         shared
     }
@@ -337,6 +337,8 @@ fn relative(bounds: PinBounds, offset: f64) -> PinBounds {
 }
 
 impl RowPins {
+    pub fn pending_release(&self) -> bool { self.release.is_some() }
+
     pub fn schedule(&self) -> (bool, f64) {
         (!self.moves.is_empty(), self.rest.unwrap_or(f64::INFINITY))
     }
@@ -359,12 +361,13 @@ impl RowPins {
             return Ok(None)
         };
         if page.host_changed {
-            let readers = self.waiting.get_or_insert_with(|| page.wait_for_rows(self.scroll, &self.list));
+            let readers = self.waiting.get_or_insert_with(|| page.wait_for_rows());
             let rows = readers.lock().map_err(|_| Error::PageFault)?;
-            if follow.native_offset.is_none() && let Some(release) = follow.release.take() {
+            if let Some(release) = follow.release.take() {
                 self.release = Some((rows.turn, release));
             }
             if self.release.as_ref().is_some_and(|(turn, _)| *turn == rows.turn) { follow.holding = true; }
+            if rows.turn == 0 { return Ok(self.list.clone()) }
             self.scroll = rows.scroll;
             return rows.list.clone()
         }
@@ -397,7 +400,9 @@ impl RowPins {
         }
         self.motions.clear();
         let list = self.read_list(source, follow, surface.now)?;
-        if !follow.holding && let Some((_, release)) = self.release.take() { follow.release = Some(release); }
+        if !follow.holding && let Some((_, release)) = self.release.take() && surface.now < release.start + release.duration {
+            follow.release = Some(release);
+        }
         if let Some(list) = &list {
             if page.session.has_handler("rowPinScroll") && self.list.as_ref().is_some_and(|old| list.moved(old)) {
                 if self.rest.is_none() { notices.push(Notice::Scrolling(true)); }

@@ -332,6 +332,48 @@ fn two_overlays_share_a_source_until_one_detaches_and_the_other_release_expires(
 }
 
 #[test]
+fn the_first_overlay_waiting_for_a_layout_cannot_park_another_overlays_held_pin() {
+    let mut pair = edited_list();
+    let other = edited_list();
+    pair.at(0.);
+    pair.follow(true, 0.);
+    edit_source(&pair, 40);
+    pair.show(other.overlay, false, 0.);
+    pair.follow(false, 0.2);
+    assert_eq!(pair.y("pin"), 500.);
+    pair.scroll(0.);
+    pair.now += 0.09;
+    pair.follow(false, 0.);
+    pair.show(other.overlay, false, 0.);
+    assert!((pair.y("pin") - 525.).abs() < 0.01);
+    assert_eq!(other.y("pin"), 550.);
+}
+
+#[test]
+fn a_native_release_waits_for_the_changed_rows_and_delivers_one_path() {
+    for expired in [false, true] {
+        let mut pair = Pair::new(fixture!("held-headers"), true);
+        pair.at(0.);
+        pair.follow(true, 0.);
+        edit_source(&pair, 40);
+        let first = pair.follow(false, 0.2);
+        assert_eq!(pair.y("d1"), 500.);
+        let waiting = pair.follow(false, 0.);
+        pair.scroll(0.);
+        if expired { pair.now += 0.3; }
+        let reply = pair.follow(false, 0.);
+        assert_eq!(reply[28] & 16, 0);
+        assert_eq!(pair.y("d1"), 550.);
+        let path = if expired { Vec::new() } else { vec![(0., -50.), (1., 0.)] };
+        assert_eq!(pair.native_motion(&reply, "d1"), (None, path));
+        assert_eq!(first[28] & 16, 16);
+        assert_eq!(waiting[28] & 16, 16);
+        assert_eq!(pair.motion(), (false, f64::INFINITY));
+        assert_eq!(&pair.follow(false, 0.)[28..], &[0; 5]);
+    }
+}
+
+#[test]
 fn detaching_during_a_scroll_ends_the_notice_and_clears_the_wake() {
     for native in [false, true] {
         let mut pair = Pair::new(fixture!("motion-notices"), native);
