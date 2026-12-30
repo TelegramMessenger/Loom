@@ -3751,19 +3751,22 @@ fn a_glyph_range_fades_between_only_the_visible_parts() {
         let change = PageEvent::Set(SlotId(0), StateInput::Text(value));
         let snapshot = page.step(&[change], &[], surface, &mut measure).unwrap();
         let scene = native.proof_scene(&snapshot).unwrap();
+        let fade = snapshot.display.layers.iter().find_map(|layer| scene.frame().resources.text_parts(layer).ok()?.dissolved);
         capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
-        capture.expose().unwrap()
+        (capture.expose().unwrap(), fade)
     };
-    let before = show(1., "AAA111");
-    let start = show(2., "BBB222");
-    let middle = show(2.06, "BBB222");
-    let after = show(3., "BBB222");
+    let before = show(1., "AAA111").0;
+    let start = show(2., "BBB222").0;
+    let (middle, fade) = show(2.06, "BBB222");
+    let after = show(3., "BBB222").0;
     assert!(start == before);
+    assert!(fade.is_some_and(|p| p > 0. && p < 1.));
     assert!(middle != before && middle != after && before != after);
-    for image in [before, middle, after] {
-        let last = image.enumerate_pixels().filter(|(_, _, pixel)| pixel[0] > 0).map(|(x, _, _)| x).max().unwrap();
-        assert!(last < 48, "{last}");
-    }
+    show(4., "AAA");
+    assert!(show(5., "AAA").0 == before);
+    show(6., "BBB");
+    assert!(show(6.06, "BBB").0 == middle);
+    assert!(show(7., "BBB").0 == after);
 }
 
 #[test]
