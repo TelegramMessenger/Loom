@@ -1142,14 +1142,15 @@ final class DesktopStageTests: LayerWindowTestCase {
     }.frame(width: bw, height: bh)
     """
 
-    private func grow(protected: Bool = false) throws -> (modal: LoomDocumentModal, control: LoomView, pixel: (CGFloat, CGFloat) throws -> [UInt8]) {
+    private func grow(protected: Bool = false, filled: Bool = false) throws -> (modal: LoomDocumentModal, control: LoomView, pixel: (CGFloat, CGFloat) throws -> [UInt8]) {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         func solid(_ color: String, _ frame: CGRect) throws -> LoomView { try hosted("Rect().fill(\"\(color)\").fillWidth().fillHeight()", frame) }
         let page = try solid("#00ff00", CGRect(origin: .zero, size: size)), control = try solid("#ff0000", CGRect(x: 20, y: 500, width: 60, height: 40))
         control.preventsCapture = protected
         page.addSubview(control)
         try show(page)
-        let modal = LoomDocumentModal(content: Card(try solid("#0000ff", .zero), try LoomCompiler.compile(Self.growing)), window: window, morphSource: { control })
+        let chrome = filled ? Self.growing.replacingOccurrences(of: ".id(\"modal.container\")", with: ".background(\"#ffffff\").cornerRadius(12, curve: \"continuous\").id(\"modal.container\")") : Self.growing
+        let modal = LoomDocumentModal(content: Card(try solid("#0000ff", .zero), try LoomCompiler.compile(chrome)), window: window, morphSource: { control })
         modal.show()
         stageFrames(size, step: 0)
         return (modal, control, { [unowned self] x, y in
@@ -1174,6 +1175,29 @@ final class DesktopStageTests: LayerWindowTestCase {
         settle()
         XCTAssertEqual([try pixel(200, 320), try pixel(50, 520)], [green, red])
         XCTAssertEqual(control.alphaValue, 1)
+        XCTAssertNil(modal.rootView.window)
+    }
+
+    func testFilledModalDoesNotFlashAnEmptyPanelOutsideItsMovingContent() throws {
+        let (modal, _, pixel) = try grow(filled: true)
+        let green: [UInt8] = [0, 255, 0, 255], blue: [UInt8] = [255, 0, 0, 255]
+        let white: [UInt8] = [255, 255, 255, 255]
+        XCTAssertEqual(try pixel(200, 320), green)
+        for step in 1...35 {
+            stageFrames(size, step: 0.02)
+            XCTAssertNotEqual(try pixel(200, 320), white, "open \(step)")
+        }
+        settle()
+        XCTAssertEqual(try pixel(200, 320), blue)
+        modal.dismiss()
+        stageFrames(size, step: 0)
+        XCTAssertEqual(try pixel(200, 320), blue)
+        for step in 1...50 {
+            stageFrames(size, step: 0.02)
+            XCTAssertNotEqual(try pixel(200, 320), white, "close \(step)")
+        }
+        settle()
+        XCTAssertEqual(try pixel(200, 320), green)
         XCTAssertNil(modal.rootView.window)
     }
 
