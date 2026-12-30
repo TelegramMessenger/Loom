@@ -3,23 +3,6 @@ import Foundation
 import LoomCore
 @_spi(LoomDesktop) import LoomRenderer
 
-protocol CheckKind: AnyObject {
-    static var name: String { get }
-    init()
-    func start(_ screen: Screen)
-    func see(_ frame: CheckFrame) -> [CheckFinding]
-    func finish() -> [CheckFinding]
-}
-
-extension CheckKind {
-    func start(_: Screen) {}
-    func finish() -> [CheckFinding] { [] }
-}
-
-enum CheckKinds {
-    static let all: [any CheckKind.Type] = [RowsJump.self, PictureFlashes.self, NeedlessDrawing.self]
-}
-
 struct CheckItem {
     let element: Element
     let name: String
@@ -57,7 +40,7 @@ struct CheckFrame {
     }
 }
 
-struct CheckFinding: Encodable {
+struct CheckFinding {
     let kind: String
     let line: Int
     let element: String

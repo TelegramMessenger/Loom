@@ -3,7 +3,7 @@ import Foundation
 import LoomCore
 import LoomRenderer
 
-final class PictureFlashes: CheckKind {
+final class PictureFlashes {
     static let name = "flashes"
 
     private struct Sample {
@@ -49,6 +49,8 @@ final class PictureFlashes: CheckKind {
         missing = waiting
         return findings.sorted { ($0.line, $0.element) < ($1.line, $1.element) }
     }
+
+    func finish() -> [CheckFinding] { [] }
 
     private static func different(_ pixels: [SIMD4<UInt8>], _ background: SIMD4<UInt8>) -> Bool {
         pixels.filter { pixel in
