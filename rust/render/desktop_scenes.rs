@@ -1114,8 +1114,8 @@ ZStack {
             r#"ZStack { Media("child").frame(width: 20, height: 20) }"#
         } else {
             r##"HStack(spacing: 0) {
-                Rect().fill("#FF0000").frame(width: 10, height: 20)
-                Rect().fill("#0000FF").frame(width: 10, height: 20)
+                Rect().fill("#FF0000").frame(width: 10, height: 20).id("red")
+                Rect().fill("#0000FF").frame(width: 10, height: 20).id("blue")
             }"##
         };
         let source = format!(r##"
@@ -1184,6 +1184,16 @@ HStack(spacing: 0) {{
             let reader = format!(r##"Rect().fill("#FFFFFF").frame(width: 20, height: 20).{effect}, textures: [["element": "art"]])"##);
             assert_eq!(sampled_element(&reader, None), expected, "{effect}");
         }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn two_layers_with_the_same_shader_use_their_own_picture() {
+        let reader = r##"HStack(spacing: 0) {
+            Rect().fill("#FFFFFF").frame(width: 10, height: 20).layerEffect("over", textures: [["element": "blue"]])
+            Rect().fill("#FFFFFF").frame(width: 10, height: 20).layerEffect("over", textures: [["element": "red"]])
+        }"##;
+        assert_eq!(sampled_element(reader, None), [[0, 0, 255, 255], [255, 0, 0, 255]]);
     }
 
     #[cfg(feature = "capture")]

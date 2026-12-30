@@ -338,14 +338,14 @@ impl ScenePictures {
     fn named_pictures(
         &mut self,
         consumer: u32,
-        program: &loom_runtime::display::SceneShader,
+        textures: &[Option<ShaderTexture>; 2],
         size: [f64; 2],
         magnitude: f64,
         named_texture: &mut impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
     ) -> Result<(FillPictures, bool), Error> {
         let mut pictures = FillPictures::default();
         let mut shows_element = false;
-        for (shown, texture) in pictures.shown.iter_mut().zip(&program.textures) {
+        for (shown, texture) in pictures.shown.iter_mut().zip(textures) {
             let Some(ShaderTexture { source, filter, .. }) = texture else { continue };
             let (id, asset) = match source {
                 TextureSource::Element(id) => (id, None),
@@ -517,7 +517,7 @@ impl ScenePictures {
                     let inputs = if program.textures.iter().any(Option::is_some) {
                         let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                         let size = [shell.frame.width, shell.frame.height];
-                        let (pictures, _) = self.named_pictures(cmd.element, program, size, magnitude, &mut named_texture)?;
+                        let (pictures, _) = self.named_pictures(cmd.element, &program.textures, size, magnitude, &mut named_texture)?;
                         Some(std::array::from_fn(|i| {
                             crate::shader_texture::Texture::from_input(program.textures[i].as_ref()?, pictures.shown[i].as_ref())
                         }))
@@ -550,7 +550,7 @@ impl ScenePictures {
                         .as_ref()
                         .and_then(|spec| self.atlas(spec, scale));
                     let element = snapshot.session.instances().get(cmd.instance as usize).map(|v| v.identity);
-                    let (mut pictures, shows_element) = self.named_pictures(cmd.element, program, size, magnitude, &mut named_texture)?;
+                    let (mut pictures, shows_element) = self.named_pictures(cmd.element, &program.textures, size, magnitude, &mut named_texture)?;
                     if shows_element && self.fills.changes(element, program, size, magnitude, &pictures) {
                         pictures.is_moving = true;
                     }
