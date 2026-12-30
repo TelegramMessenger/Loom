@@ -11,7 +11,11 @@ final class FlightTests: XCTestCase {
     private var reduceMotion: Bool?
     private var origin = 0.0
 
+    private var retainedResources: String?
+
     override func setUp() {
+        retainedResources = ProcessInfo.processInfo.environment["LOOM_CAPTURE_RETAIN_RESOURCES"]
+        setenv("LOOM_CAPTURE_RETAIN_RESOURCES", "1", 1)
         reduceMotion = LoomStandardLibrary.reduceMotionOverride
         origin = HeldClock.start
         LoomStandardLibrary.reduceMotionOverride = false
@@ -21,6 +25,11 @@ final class FlightTests: XCTestCase {
         LoomStandardLibrary.reduceMotionOverride = reduceMotion
         closeWindow()
         HeldClock.letGo()
+        if let retainedResources {
+            setenv("LOOM_CAPTURE_RETAIN_RESOURCES", retainedResources, 1)
+        } else {
+            unsetenv("LOOM_CAPTURE_RETAIN_RESOURCES")
+        }
     }
 
     private func closeWindow() { Desktop.endDocuments(); origin = HeldClock.start }
