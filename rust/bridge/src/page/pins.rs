@@ -12,7 +12,7 @@ pub(super) struct Pins {
 impl Pins {
     pub(super) fn schedule(&self) -> (bool, f64) { self.pins.schedule() }
 
-    fn write(&mut self, page: &loom_runtime::page::Page<'_>, w: &mut Writer) -> Option<()> {
+    fn write(&mut self, page: &loom_runtime::page::Page<'_>, scroll_changed: bool, w: &mut Writer) -> Option<()> {
         let plan = page.pin_scroll()?;
         let items = page.session().instances();
         let reset = self.sent.len() != plan.local.len() || self.pins.layers.iter().any(|&(at, id)| {
@@ -21,7 +21,8 @@ impl Pins {
         if reset { self.sent.clear(); }
         w.floats(&[plan.offset])?;
         let due = self.schedule().1;
-        w.byte(u8::from(reset) | u8::from(self.pins.departing) << 1 | u8::from(due.is_finite()) << 2)?;
+        w.byte(u8::from(reset) | u8::from(self.pins.departing) << 1 | u8::from(due.is_finite()) << 2 | u8::from(scroll_changed) << 3)?;
+        if scroll_changed { w.u32(self.pins.scroll.unwrap_or(u32::MAX))?; }
         if due.is_finite() { w.floats(&[due])?; }
         let size = w.0.len();
         w.u32(0)?;
@@ -73,18 +74,19 @@ pub(super) fn render(live: &mut LivePage, surface: Surface, settings: &[Input<'_
     };
     let mut follow = Follow {
         source: source as u64, holding, release, native_offset: None,
-        gliding: false, keep_departing: false, path: Vec::new(),
+        suppress_hop: false, keep_departing: false, path: Vec::new(),
     };
     let mut times = Vec::new();
-    if let Input::List(&[offset, Input::Bool(gliding), Input::Bool(keep), Input::List(glide_times), Input::List(glide_offsets)]) = presentation {
+    if let Input::List(&[Input::Int(instance), offset, Input::Bool(suppress_hop), Input::Bool(keep), Input::List(glide_times), Input::List(glide_offsets)]) = presentation {
         if glide_times.len() != glide_offsets.len() || glide_offsets.len() > 4096 { return None }
-        follow.native_offset = Some(finite(offset)?);
-        follow.gliding = gliding;
+        follow.native_offset = Some((u32::try_from(instance).ok()?, finite(offset)?));
+        follow.suppress_hop = suppress_hop;
         follow.keep_departing = keep;
         times = glide_times.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
         follow.path = glide_offsets.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
     } else if !matches!(presentation, Input::Null) { return None }
     let pins = live.pins.get_or_insert_default();
+    let previous = pins.pins.scroll;
     let notices = {
         let handle = find::<PageHandle>(follow.source);
         let mut locked = match &handle { Some(h) => Some(h.try_lock().ok()?), None => None };
@@ -92,9 +94,9 @@ pub(super) fn render(live: &mut LivePage, surface: Surface, settings: &[Input<'_
         pins.pins.read(&live.page, source, &mut follow, surface).ok()?
     };
     pins.pins.render(&mut live.page, &follow, surface, &mut live.metrics, notices, |turns| {
-        let Some(path) = crate::scroll::crossed(&times, &follow.path, follow.native_offset.unwrap_or_default(), turns) else { return Vec::new() };
+        let Some(path) = crate::scroll::crossed(&times, &follow.path, follow.native_offset.map_or(0., |(_, y)| y), turns) else { return Vec::new() };
         path.times.into_iter().zip(path.offsets).collect()
     }).ok()?;
     super::effects::sync(&mut live.page);
-    pins.write(&live.page, w)
+    pins.write(&live.page, previous != pins.pins.scroll, w)
 }

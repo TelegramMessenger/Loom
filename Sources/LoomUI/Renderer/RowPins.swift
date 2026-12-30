@@ -32,11 +32,16 @@ final class RowPins {
     private var seen: Revision?
     var lags: Bool { source.map(Revision.init) != seen }
     #if LOOM_PORTABLE
+    private func observeScroll() {
+        guard let source, !source.runtime.dirty, let page = source.hostedPage, let instance = changes.sourceScroll,
+              let id = page.scrolls.first(where: { $0.instance == instance })?.identity,
+              let scroll = source.runtime.projectedElement(instance: id) else { return }
+        if let (previous, old) = page.pinScroll, previous == id, scroll.scrollOffset != old { _ = page.settle() }
+        page.pinScroll = (id, scroll.scrollOffset)
+    }
+
     func beginFrame() -> Bool {
-        if let page = source?.hostedPage, let id = page.scrolls.first(where: { $0.row != nil })?.identity, let scroll = source?.runtime.projectedElement(instance: id) {
-            if let (previous, old) = page.pinScroll, previous == id, scroll.scrollOffset != old { _ = page.settle() }
-            page.pinScroll = (id, scroll.scrollOffset)
-        }
+        observeScroll()
         moved = false
         return lags || source == nil && changes.source != 0 || changes.release != nil
     }
@@ -68,12 +73,21 @@ final class RowPins {
         guard !rendering else { return draw(nil) }
         runtime = session
         moved = false
+        if let source, source.runtime.dirty, let root = (session.delegate as? Screen)?.frameRoot,
+           source.frameRoot === root, source.frameNumber &+ 1 == root.frameNumber {
+            seen = nil
+            return draw(nil)
+        }
         seen = source.map(Revision.init)
         guard source != nil || changes.source != 0 else { return draw(nil) }
+        let previous = changes.sourceScroll
         changes.source = seen?.source ?? 0
         rendering = true
         defer { rendering = false }
         guard draw(changes) else { return false }
+        #if LOOM_PORTABLE
+        if previous != changes.sourceScroll { observeScroll() }
+        #endif
         moved = changes.changed
         if changes.reset { generation = -1 }
         changes.presented()

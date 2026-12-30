@@ -383,6 +383,41 @@ final class RowPinsTests: XCTestCase {
         try rests()
     }
 
+    func testAnOverlayDrawnFirstKeepsItsHoldAndScrollNoticeAcrossAPrepend() throws {
+        let pair = try Pair(Self.days, pinsFirst: true)
+        pair.frame()
+        pair.scroll(to: 150)
+        pair.frame()
+        check(pair.tops(["d1"]), [350])
+        XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, ["scroll true"])
+        pair.pins.holdRowPins()
+        pair.set(rows: Array(-2..<40))
+        pair.frame()
+        check(pair.tops(["d1"]), [350])
+        pair.frame()
+        XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, [])
+        pair.scroll(to: 300)
+        pair.frame()
+        check(pair.tops(["d1"]), [350])
+        pair.pins.releaseRowPins(duration: 0.2, timing: .named("linear"))
+        pair.frame()
+        func position() throws -> CGFloat {
+            let pin = try XCTUnwrap(pair.pin("d1"))
+            return try XCTUnwrap(pair.pins.painter.rowPins?.pose(of: pin)).shift
+        }
+        check(pair.tops(["d1"]), [300])
+        check(try [position()], [350])
+        pair.frame(after: 0.15)
+        check(try [position()], [312.5])
+        XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, [])
+        pair.frame(after: 0.06)
+        check(try [position()], [300])
+        check(pair.tops(["d1"]), [300])
+        XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, ["scroll false"])
+        pair.frame()
+        XCTAssertNil(pair.page.painter.wake)
+    }
+
     func testADirectScrollFollowsTheListInTheChosenAlternative() throws {
         let strip = """
         ZStack(alignment: .topLeading) {
@@ -390,15 +425,24 @@ final class RowPinsTests: XCTestCase {
             ScrollView { List(spacing: 0) { for row in range(40) key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50) } }.fillWidth().fillHeight()
         }.fillWidth().fillHeight()
         """
-        for source in [Self.fits, strip] {
+        let header = """
+        ZStack(alignment: .topLeading) {
+            ScrollView { VStack(spacing: 0) {
+                Rect().frame(height: 500).fillWidth()
+                List(spacing: 0) { for row in range(40) key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50) }
+            } }.fillWidth().fillHeight()
+            ScrollView { List(spacing: 0) { for row in range(20) key row { Rect().frame(height: 30).fillWidth() }.rowHeight(30) } }.frame(width: 50, height: 100)
+        }.fillWidth().fillHeight()
+        """
+        for (source, offset, top) in [(Self.fits, 160, 340), (strip, 160, 340), (header, 600, 400)] as [(String, CGFloat, CGFloat)] {
             let pair = try Pair(Self.days, over: source)
             pair.list.wakeForReading()
             let scroll = try XCTUnwrap(pair.list.runtime.root.firstScrollDescendant)
             pair.frame()
-            scroll.settleScroll(at: 160)
+            scroll.settleScroll(at: offset)
             pair.frame()
-            XCTAssertEqual(pair.list.shownOffset(of: scroll).y, 160)
-            check(pair.tops(["d1"]), [340])
+            XCTAssertEqual(pair.list.shownOffset(of: scroll).y, offset)
+            check(pair.tops(["d1"]), [top])
         }
     }
 

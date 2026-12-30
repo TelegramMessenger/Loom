@@ -120,20 +120,31 @@ impl Page<'_> {
         }).collect()
     }
 
-    fn pin_list(&mut self, previous: Option<&List>, offset: Option<f64>, path: &mut Vec<f64>, now: f64) -> Result<Option<List>> {
+    fn pin_list(&mut self, instance: u32, previous: Option<&List>, follow: &mut Follow, now: f64) -> Result<Option<List>> {
         let layout = &self.layout;
-        let Some(scroll) = self.scroll_instance(None).and_then(|i| layout.element(i as usize)) else { return Ok(None) };
+        let Some(scroll) = layout.element(instance as usize) else { return Ok(None) };
         let Some((list, origin, rows)) = layout.pin_rows(scroll) else { return Ok(None) };
         let tree = &layout.layout.tree;
         let y = layout.frame_after(scroll, None).y;
         let height = tree.n(scroll).frame.height;
         let limit = tree.max_offset(scroll);
-        if offset.is_none() && let Some(flight) = layout.scroll_flight(scroll) {
-            let steps = ((flight.end() - now) * 60.).ceil().clamp(0., 4096.) as usize;
-            path.extend((0..steps).map(|n| flight.place(now + n as f64 / 60.)));
-            path.push(flight.to);
-        }
-        let offset = offset.unwrap_or_else(|| tree.offset(scroll).y);
+        let offset = match follow.native_offset {
+            Some((at, offset)) if at == instance => offset,
+            Some(_) => {
+                follow.path.clear();
+                follow.suppress_hop = true;
+                follow.keep_departing = false;
+                tree.offset(scroll).y
+            }
+            None => {
+                if let Some(flight) = layout.scroll_flight(scroll) {
+                    let steps = ((flight.end() - now) * 60.).ceil().clamp(0., 4096.) as usize;
+                    follow.path.extend((0..steps).map(|n| flight.place(now + n as f64 / 60.)));
+                    follow.path.push(flight.to);
+                }
+                tree.offset(scroll).y
+            }
+        };
         let stamp = (layout.shape(), layout.row_generation, self.session.revision());
         if let Some(old) = previous && old.stamp == stamp && old.rows.list == list && old.rows.origin == origin {
             return Ok(Some(List { rows: old.rows.clone(), stamp, y, height, limit, offset }));
@@ -226,8 +237,8 @@ pub struct Follow {
     pub source: u64,
     pub holding: bool,
     pub release: Option<Transition>,
-    pub native_offset: Option<f64>,
-    pub gliding: bool,
+    pub native_offset: Option<(u32, f64)>,
+    pub suppress_hop: bool,
     pub keep_departing: bool,
     pub path: Vec<f64>,
 }
@@ -267,6 +278,7 @@ impl Motion {
 #[derive(Default)]
 pub struct RowPins {
     source: u64,
+    pub scroll: Option<u32>,
     list: Option<List>,
     anchor: f64,
     previous: f64,
@@ -321,7 +333,11 @@ impl RowPins {
             self.frozen = Some(Frozen { list: list.clone(), pins });
         }
         self.motions.clear();
-        let list = source.map(|source| source.pin_list(self.list.as_ref(), follow.native_offset, &mut follow.path, surface.now)).transpose()?.flatten();
+        self.scroll = source.as_deref().and_then(|page| page.scroll_instance(None));
+        let list = match source.zip(self.scroll) {
+            Some((page, at)) => page.pin_list(at, self.list.as_ref(), follow, surface.now)?,
+            None => None,
+        };
         if let Some(list) = &list {
             if page.session.has_handler("rowPinScroll") && self.list.as_ref().is_some_and(|old| list.moved(old)) {
                 if self.rest.is_none() { notices.push(Notice::Scrolling(true)); }
@@ -401,7 +417,7 @@ impl RowPins {
             let native = follow.native_offset.is_some();
             let spot = if native { offset } else { follow.path.last().copied().unwrap_or(offset) };
             let can_hop = !surface.reduces_motion && self.frozen.is_none() && follow.path.is_empty()
-                && !follow.gliding && (0.0..=list.limit).contains(&offset);
+                && !follow.suppress_hop && (0.0..=list.limit).contains(&offset);
             for (entry, layer) in entries.iter().zip(&layers) {
                 let id = entry.id;
                 if layer.edge == 0 {

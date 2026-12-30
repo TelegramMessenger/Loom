@@ -11,7 +11,9 @@ final class LoomRowPins: LoomViewPlugin {
     var releaseTrack: (layer: CALayer, key: String)?
     private var reducesMotion: Bool { LoomStandardLibrary.reduceMotionOverride ?? LoomMotionPreferences.reduceMotion }
     private(set) var glide: LoomGlidePath?
-    private(set) var rowSlide: (animation: CABasicAnimation, distance: CGFloat)?
+    private(set) var rowSlide: (animation: CABasicAnimation, distance: CGFloat)? {
+        didSet { releaseTrack = nil }
+    }
     private(set) var transition: (duration: Double, timing: CAMediaTimingFunction)?
 
     init(view: LoomView) { self.view = view }
@@ -19,7 +21,7 @@ final class LoomRowPins: LoomViewPlugin {
     var needs: LoomPluginNeeds { [.transforms, .hitMapping] }
     var blocksScrollFastPath: Bool { false }
 
-    func detach(_ view: LoomView) { follower.stopAll() }
+    func detach(_ view: LoomView) { rowSlide = nil; follower.stopAll() }
 
     func shift(for element: Element) -> CGFloat? {
         guard let view, view.rowPinSource != nil, element.style.rowPin != .null else { return nil }
@@ -33,7 +35,6 @@ final class LoomRowPins: LoomViewPlugin {
         heldOrigin = nil
         rowSlide = nil
         transition = nil
-        releaseTrack = nil
         changes.holding = false
         changes.release = nil
         place()
@@ -42,10 +43,12 @@ final class LoomRowPins: LoomViewPlugin {
     func prepare() -> LoomPinLayers? {
         let source = view?.rowPinSource
         guard source != nil || changes.source != 0 else { return nil }
-        changes.source = source?.runtime.pageSession?.handle?.id ?? 0
-        if let source, let scroll = source.rustPage?.pinScroll {
+        let id = source?.runtime.pageSession?.handle?.id ?? 0
+        let selected = changes.source == id ? changes.sourceScroll : nil
+        changes.source = id
+        if let source, let place = source.rustPage?.pinScroll(selected), let scroll = place.element {
             glide = Self.flightPath(of: scroll, page: source.rustPage)
-            changes.presentation = .list([.double(Double(scroll.scrollPosition)), .bool(view?.window == nil || reducesMotion || source.isGliding(scroll)),
+            changes.presentation = .list([.int(place.instance), .double(Double(scroll.scrollPosition)), .bool(view?.window == nil || reducesMotion || source.isGliding(scroll)),
                                          .bool(rowSlide != nil), .list((glide?.times ?? []).map(Value.double)),
                                          .list((glide?.offsets ?? []).map { .double(Double($0)) })])
         } else {
@@ -58,7 +61,7 @@ final class LoomRowPins: LoomViewPlugin {
     func hold() {
         guard !changes.holding else { return }
         rowSlide = nil
-        heldOrigin = view?.rowPinSource?.rustPage?.pinScroll?.rowMotionOrigin
+        heldOrigin = view?.rowPinSource?.rustPage?.pinScroll(changes.sourceScroll)?.element?.rowMotionOrigin
         place()
         changes.holding = true
     }
@@ -81,7 +84,6 @@ final class LoomRowPins: LoomViewPlugin {
 
     func finish() {
         transition = nil
-        defer { releaseTrack = nil }
         guard changes.departing, let slide = rowSlide, let track = releaseTrack else {
             rowSlide = nil
             if changes.departing { place() }

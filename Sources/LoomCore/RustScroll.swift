@@ -186,6 +186,7 @@ package final class LoomPinLayers {
     package init() {}
 
     package var source: UInt64 = 0, holding = false
+    package private(set) var sourceScroll: Int?
     package var release: (duration: Double, timing: LoomTiming)?
     package var presentation = Value.null
     package private(set) var offset: CGFloat = 0, changed = false, reset = false, departing = false
@@ -209,6 +210,10 @@ package final class LoomPinLayers {
             }
         }
         guard let y = data.double(), let flags = data.byte() else { return false }
+        if flags & 8 != 0 {
+            guard let instance = data.count() else { return false }
+            sourceScroll = instance == UInt32.max ? nil : instance
+        }
         guard let due = flags & 4 == 0 ? Double.infinity : data.double(), let count = data.count() else { return false }
         deadline = due
         reset = reset || flags & 1 != 0

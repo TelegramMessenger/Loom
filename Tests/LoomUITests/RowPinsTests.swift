@@ -407,7 +407,8 @@ final class RowPinsTests: LoomUITestCase {
         List(spacing: 0) { for row in range(40) key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50) }
         """)
         let (list, pins, scroll) = try pair(Self.fixture("row-pin-held-headers"), source: source, width: 400)
-        XCTAssertTrue(list.rustPage?.pinScroll === scroll)
+        let selected = try XCTUnwrap(pins.plugin(LoomRowPins.self)?.changes.sourceScroll)
+        XCTAssertTrue(list.rustPage?.pinScroll(selected)?.element === scroll)
         let top = try y("d1", in: pins)
         self.scroll(list, scroll, to: 160)
         XCTAssertEqual(try y("d1", in: pins), top - 160)

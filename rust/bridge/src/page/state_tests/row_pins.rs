@@ -56,7 +56,7 @@ impl Pair {
 
     fn follow(&self, holding: bool, duration: f64) -> Vec<u8> {
         let release = if duration > 0. { list(&[num(duration), int(0), int(0), int(1), int(1)]) } else { vec![0] };
-        let native = if self.native { list(&[num(self.offset), vec![1], vec![if self.keep_departing { 2 } else { 1 }], list(&[]), list(&[])]) } else { vec![0] };
+        let native = if self.native { list(&[int(self.scroll), num(self.offset), vec![1], vec![if self.keep_departing { 2 } else { 1 }], list(&[]), list(&[])]) } else { vec![0] };
         let pins = list(&[int(self.source.as_ref().map_or(0, |p| p.0 as usize)), vec![if holding { 2 } else { 1 }], release, native]);
         ask(self.overlay, &[text("render"), surface(self.now, self.scale, self.flags), list(&[]), pins]).unwrap()
     }
@@ -134,8 +134,9 @@ fn scrolls_source_and_reports_only_changed_layers() {
         let mut pair = Pair::new(fixture!("bottom-level"), native);
         let first = pair.at(0.);
         assert_eq!([pair.y("photo"), pair.y("topic")], [254., 50.]);
-        assert_eq!(first[28], 1);
-        assert_eq!(&first[29..33], &3_u32.to_le_bytes());
+        assert_eq!(first[28], 9);
+        assert_eq!(&first[29..33], &(pair.scroll as u32).to_le_bytes());
+        assert_eq!(&first[33..37], &3_u32.to_le_bytes());
         pair.at(400.);
         assert_eq!([pair.y("photo"), pair.y("date"), pair.y("topic")], [207., 0., 30.]);
         let slid = pair.at(401.);
@@ -550,8 +551,7 @@ fn an_earlier_document_timer_runs_before_the_list_rests() {
     assert_eq!(crate::page::page_wait(pair.overlay, 50.21, false), Some(f64::INFINITY));
 }
 
-#[test]
-fn pins_follow_the_vertical_list_of_the_chosen_alternative() {
+fn alternative_lists(native: bool) -> (Pair, usize) {
     let mut pair = Pair::over(r#"
         ViewThatFits {
             HStack { ScrollView { List(spacing: 0) {
@@ -566,15 +566,50 @@ fn pins_follow_the_vertical_list_of_the_chosen_alternative() {
         }
     "#, r#"
         ZStack(alignment: .topLeading) { Rect().frame(height: 10).fillWidth().rowPin(from: 2).id("pin") }.fillWidth().fillHeight()
-    "#, false);
+    "#, native);
     let source = pair.source.as_ref().unwrap().0;
+    let inactive = pair.scroll;
     pair.scroll = {
         let handle = crate::find::<PageHandle>(source).unwrap();
         let guard = handle.lock().unwrap();
         guard.as_ref().unwrap().page.named_instance("narrow").unwrap() as usize
     };
+    assert_ne!(inactive, pair.scroll);
+    (pair, inactive)
+}
+
+#[test]
+fn pins_follow_the_vertical_list_of_the_chosen_alternative() {
+    let (mut pair, _) = alternative_lists(false);
     pair.at(0.);
     assert_eq!(pair.y("pin"), 120.);
     pair.at(25.);
     assert_eq!(pair.y("pin"), 95.);
+}
+
+#[test]
+fn a_stale_native_scroll_cannot_move_or_animate_the_chosen_list() {
+    let (mut pair, inactive) = alternative_lists(true);
+    let chosen = pair.scroll;
+    pair.scroll(25.);
+    pair.scroll = inactive;
+    pair.offset = 0.;
+    let first = pair.follow(false, 0.);
+    assert_eq!(pair.y("pin"), 95.);
+    pair.scroll = chosen;
+    pair.offset = 25.;
+    assert_eq!(first[28] & 8, 8);
+    assert_eq!(&first[29..33], &(pair.scroll as u32).to_le_bytes());
+    assert_eq!(pair.at(0.)[28] & 8, 0);
+    assert_eq!(pair.y("pin"), 120.);
+    pair.offset = 30.;
+    pair.follow(false, 0.);
+    assert_eq!(pair.y("pin"), 90.);
+    pair.follow(true, 0.);
+    pair.scroll = inactive;
+    pair.offset = 0.;
+    let release = pair.follow(false, 0.2);
+    assert_eq!(pair.y("pin"), 120.);
+    assert!(!pair.motion().0);
+    assert_eq!(pair.native_motion(&release, "pin"), (None, vec![(0., -30.), (1., 0.)]));
 }
