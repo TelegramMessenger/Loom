@@ -21,7 +21,7 @@ public final class FlightPicture {
     deinit { if session == loom_image_session() { loom_image_close(id) } }
 
     public static func taken(of e: Element, in screen: Screen, withPadding: Bool = true) -> FlightPicture? {
-        guard screen.canCapture(e), screen.drawsRustPage, let page = screen.hostedPage, let handle = page.handle, let element = page.handles([e]).first?.id else { return nil }
+        guard screen.canCapture(e), screen.top.drawsRustPage, let page = screen.hostedPage, let handle = page.handle, let element = page.handles([e]).first?.id else { return nil }
         let picture = FlightPicture(loom_image_create()), layer = e.layerFrame, bounds = withPadding ? e.frame : layer
         guard picture.id > 0 else { return nil }
         loom_snapshot_begin()
