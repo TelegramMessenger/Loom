@@ -173,14 +173,14 @@ final class MetalGlassTests: XCTestCase {
         let surface = layer.surfaceIfNeeded()
         surface.metalGlass = metal
         surface.baked = baked
-        view.renderer.applyGlass(layer, LoomBackdropStyle(element.style))
+        element.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0)) }
         XCTAssertNil(surface.metalGlass)
         XCTAssertNil(metal.own.output.superlayer)
         XCTAssertNil(surface.baked)
         XCTAssertNil(baked.superlayer)
         let legacy = try XCTUnwrap(surface.glass)
         XCTAssertTrue(legacy.root.superlayer === layer)
-        view.renderer.applyGlass(layer, LoomBackdropStyle(view.runtime.root.style))
+        view.runtime.root.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0)) }
         XCTAssertNil(surface.glass)
         XCTAssertNil(legacy.root.superlayer)
     }
@@ -550,7 +550,7 @@ extension MetalGlassTests {
         try requireGPU()
         let control = GlassSegmentedInput(layout: LoomGlassSegmentedText.layout(["One", "Two", "Three"], size: .extraLarge), selected: 0)
         func move(_ index: Int?) -> Int {
-            control.hover(at: index.map { CGPoint(x: control.model.layout.pillFrames[$0].midX, y: 18) })
+            _ = control.hover(at: index.map { CGPoint(x: control.model.layout.pillFrames[$0].midX, y: 18) })
             return control.model.state(at: CACurrentMediaTime() + 1).pillLayers
         }
         XCTAssertEqual(move(0), 2)
@@ -583,6 +583,11 @@ extension MetalGlassTests {
         XCTAssertEqual(try move(centers[0]), .bool(true))
         XCTAssertEqual(try move(CGPoint(x: 20, y: 140)), .bool(false))
         let native = GlassSegmentedInput(layout: LoomGlassSegmentedText.layout(["One", "Two", "Three"], size: .extraLarge), selected: 0)
+        let bounds = CGRect(x: 0, y: 0, width: 151.5, height: 36)
+        XCTAssertEqual(native.model.layout.controlSize.height, bounds.height)
+        XCTAssertEqual(native.model.layout.controlSize.width, bounds.width, accuracy: 0.5)
+        native.origin = native.origin(in: bounds)
+        XCTAssertEqual(native.pillFrames(), native.model.layout.pillFrames)
         let target = native.model.layout.pillFrames[2]
         let point = CGPoint(x: target.midX, y: 18)
         native.press(at: point)

@@ -12,6 +12,10 @@ final class SegmentedControlInputTests: XCTestCase {
     private final class Input: GlassSegmentedInput {
         var time: () -> Double = { 0 }
         override func receiptTime() -> Double { time() }
+
+        override func move(to index: Int, animated: Bool) {
+            model.setSelected(index, animated: animated, time: receiptTime(), frames: model.frameGrid == nil ? nil : model.latency.animatedSelectionFrames)
+        }
     }
 
     private func input(selected: Int = 0) -> Input {
@@ -91,6 +95,7 @@ final class SegmentedControlInputTests: XCTestCase {
         frames.deliver(timestamp: 10, target: 10.1, refresh: 0.1)
         let input = input()
         input.model.frameGrid = frames.frameGrid
+        input.time = frames.hostTime
         XCTAssertTrue(input.configure(labels: ["Day", "Week"], size: .large, selected: 1) { layout(["Day", "Week"], .large) })
         XCTAssertEqual(input.model.state(at: 10.05).rect, input.model.layout.pillFrames[0])
         XCTAssertEqual(input.model.state(at: 15).rect, input.model.layout.pillFrames[1])
