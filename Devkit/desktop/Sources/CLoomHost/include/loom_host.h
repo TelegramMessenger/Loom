@@ -545,7 +545,7 @@ void loom_access_action(const char *_Nonnull name);
 void loom_access_run(LoomAccessRun run);
 void loom_access_character(uint8_t bytes, bool starts_word, float x, float width);
 void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
-void loom_host_redraw(void);
+void loom_host_redraw(uint32_t reason);
 void loom_host_drawing(void);
 typedef struct LoomTokens LoomTokens;
 typedef struct {
@@ -625,7 +625,10 @@ typedef struct { uint32_t rows, count, id, tint, stamp; } LoomKeptPicture;
 LoomKeptPicture loom_host_page_kept_picture(uint64_t handle, uint32_t index);
 void loom_host_page_begin_at(double time);
 void loom_host_page_part(uint32_t part, uint32_t holds);
-bool loom_host_page_public_picture(uint64_t handle, float width, float height, float scale, float x, float y);
+bool loom_host_page_element_picture(uint64_t handle, uint64_t element, float width, float height, float scale, float x, float y);
+static inline bool loom_host_page_public_picture(uint64_t handle, float width, float height, float scale, float x, float y) {
+    return loom_host_page_element_picture(handle, 0, width, height, scale, x, y);
+}
 bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, double opacity, bool is_flat, uint32_t background);
 void loom_host_page_child_ready(uint64_t owner, uint64_t occurrence);
 size_t loom_host_word_specks(double time, double x, double y, double w, double h, double births, uint64_t stream, double from, double until, LoomSeconds output);
@@ -674,7 +677,7 @@ typedef struct {
     double extent, distance, speed, depth, active_x, previous_x;
     bool active, full, rtl, inverted;
 } LoomPageTrack;
-bool loom_host_redraw_window(uint32_t id, LoomPageTrack track);
+bool loom_host_redraw_window(uint32_t id, LoomPageTrack track, uint32_t reason);
 void loom_show_damage(bool on);
 bool loom_host_active(void);
 bool loom_app_active(void);
@@ -690,7 +693,7 @@ void loom_host_stay_in_tray(bool wanted);
 void loom_host_start_hidden(bool wanted);
 bool loom_host_hide_in_tray(void);
 void loom_host_attention(void);
-void loom_host_wake(double seconds);
+void loom_host_wake(double seconds, uint32_t reason);
 void loom_host_pace(double seconds);
 double loom_host_page_pace(void);
 void loom_host_link(double seconds);

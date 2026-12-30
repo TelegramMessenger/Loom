@@ -309,11 +309,11 @@ final class LoomPlainSurface: LoomViewSurface {
     let session: LoomLayoutSession
     var inputCaptureHint: String?
     var nativeControls: Set<NodeKind> = []
-    private let measurer = LoomLabelMeasurer()
+    private let measurer = TextSystem(theme: .light)
 
-    var measuresControls: LoomNativeControlMeasure? { get { measurer.measuresControls } set { measurer.measuresControls = newValue } }
+    var measuresControls: LoomNativeControlMeasure? { get { measurer.measureNativeControl } set { measurer.measureNativeControl = newValue } }
 
-    var measuresMedia: LoomNativeControlMeasure? { get { measurer.measuresMedia } set { measurer.measuresMedia = newValue } }
+    var measuresMedia: LoomNativeControlMeasure? { get { measurer.measureMedia } set { measurer.measureMedia = newValue } }
 
     init(_ request: LoomViewSurfaceRequest) {
         session = LoomLayoutSession(document: request.document, state: request.state, measurer: measurer, environment: request.environment,
@@ -322,7 +322,9 @@ final class LoomPlainSurface: LoomViewSurface {
     }
 
     func wear(_ theme: LoomTheme) {
+        let refonts = !measurer.theme.sameFonts(theme)
         measurer.theme = theme
+        if refonts { measurer.reset() }
         session.runtime.root.invalidateSubtreeLayout()
     }
 }
@@ -720,7 +722,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         dropRenderedText()
         if !theme.sameFonts(previous) { contextEnvironment.theme = theme; runtime.refreshEnvironment() }
         syncThemeSources(themeChanged: previous.identity != theme.identity || previous.isDark != theme.isDark)
-        LoomHostMotion.requestFrame(in: window)
+        LoomHostMotion.requestFrame(in: window, reason: 57)
         if committed { updateNow() }
         if previous.isDark != theme.isDark { onHostAppearanceChange?() }
     }
@@ -818,7 +820,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         dropRenderedText()
         isUpdating = false
         renderPasses += 1
-        LoomHostMotion.requestFrame(in: window)
+        LoomHostMotion.requestFrame(in: window, reason: 71)
         layOutHost()
         plugins.forEach { $0.didRender(self) }
         guard retireRemovedRows() else { return }
@@ -896,11 +898,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
-    private func enqueue() {
+    private func enqueue(_ reason: UInt32 = 72) {
         guard committed, !queued else { return }
         queued = true
         Self.waiting.append(Waiting(view: self))
-        LoomHostMotion.requestFrame(in: window)
+        LoomHostMotion.requestFrame(in: window, reason: reason)
         if Self.waiting.count == 1 { DispatchQueue.main.async { Self.updateWaiting() } }
     }
 
@@ -1672,7 +1674,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return policy == .view && !slots.hitPolicy(for: target).passes(isHitItself: target === hit, isClipped: false)
     }
 
-    public func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { enqueue() }
+    public func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { enqueue(107) }
 }
 
 extension LoomHostView {

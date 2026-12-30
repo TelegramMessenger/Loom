@@ -5,6 +5,22 @@ import LoomBridge
 import LoomCore
 import LoomCoreAnimation
 
+struct LoomSpokenRights {
+    var press: UInt8 = 0, adjust = false, menu = false, focus = false, reveal = false, unclipped = false
+    var selected: Bool? = false
+}
+
+struct LoomSpokenSegment {
+    var title = "", frame = CGRect.zero, present = false, hit = false, selected = false, press = false, menu = false
+}
+
+struct LoomSpokenItem {
+    let place: LoomSpokenPlace, focused: Bool, sensitive: Bool, rights: LoomSpokenRights, commands: [(kind: UInt8, name: String)]
+    var page: UInt64 { place.page }
+    var identity: UInt64 { place.identity }
+    var revision: UInt64 { place.revision }
+}
+
 typealias LoomDustLayer = CAEmitterLayer
 
 typealias LoomRustHandle = LoomBridgeObject
@@ -318,6 +334,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if keepingDetached { return }
         for control in movedMedia.values { view.applyNativePose(.identity, to: control) }
         movedMedia.removeAll()
+        playTracks([:])
         for slot in media.mounts.values { retireSlot(slot.element) }
         mediaStale = true
         media = LoomPageSlots()
@@ -344,6 +361,55 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             animations = LoomNativeFollow.mirrors(of: track, from: source, to: destination, stamp: stamp, paths: LoomNativeFollow.opacityPaths, opacityFactor: levels.still, repeating: true).prefixed(LoomNativeFollow.keyPrefix + "opacity.\(stamp.serial).\(levels.still)")
         }
         view.followedTargets.apply(animations, to: target, ownsFilters: target is LoomLayer)
+    }
+
+    private typealias MediaTracks = (control: LoomNativeControl, tracks: [LoomSlotTrack])
+    private var mediaTracks: [ObjectIdentifier: MediaTracks] = [:]
+    private static let trackKeys = ["transform", "position", "bounds", "path"].map { "loom.slot." + $0 }
+
+    private func playTracks(_ next: [ObjectIdentifier: MediaTracks]) {
+        for (key, old) in mediaTracks where next[key]?.tracks != old.tracks {
+            let layer = old.control.view.layer, mask = (view.scenePlane(of: old.control) ?? layer)?.mask
+            for name in Self.trackKeys { layer?.removeAnimation(forKey: name); mask?.removeAnimation(forKey: name) }
+            mask?.masksToBounds = false
+        }
+        for item in next.values { play(item) }
+        mediaTracks = next
+    }
+
+    private func play(_ item: MediaTracks) {
+        guard let layer = item.control.view.layer else { return }
+        let mask = (view.scenePlane(of: item.control) ?? layer).mask
+        let flips = item.control.view.isFlipped != view.isFlipped, height = item.control.view.bounds.height
+        for track in item.tracks {
+            var played: [(CALayer?, String, [Any])] = []
+            switch track.kind {
+            case 6:
+                played = [(layer, "transform", track.values.map { LoomTransform3D(loom: .list($0.map(Value.double))) ?? .identity }.map { NSValue(caTransform3D: .init(view.nativeLayerTransform($0, for: item.control))) })]
+            case 7:
+                let rects = track.values.map { CGRect(x: $0[0], y: flips ? height - $0[1] - $0[3] : $0[1], width: $0[2], height: $0[3]) }
+                played = [(mask, "position", rects.map { NSValue(point: CGPoint(x: $0.midX, y: $0.midY)) }), (mask, "bounds", rects.map { NSValue(rect: $0) })]
+                mask?.masksToBounds = true
+            default:
+                played = [(mask, "path", track.values.map { values in
+                    let path = CGMutablePath()
+                    path.addLines(between: stride(from: 0, to: values.count, by: 2).map { CGPoint(x: values[$0], y: flips ? height - values[$0 + 1] : values[$0 + 1]) })
+                    path.closeSubpath()
+                    return path
+                })]
+            }
+            for case let (target?, path, values) in played where target.animation(forKey: "loom.slot." + path) == nil {
+                let animation = CAKeyframeAnimation(path, values: values, times: track.times.map(NSNumber.init(value:)), seconds: track.span[1])
+                animation.autoreverses = track.span[2] != 0
+                animation.repeatCount = Float(track.span[3])
+                animation.isRemovedOnCompletion = target === layer
+                animation.fillMode = target === layer ? .backwards : .both
+                let (began, media) = (CACurrentMediaTime() + track.span[0] - Date().timeIntervalSince1970, track.span[4])
+                let isRunning = mediaTracks[ObjectIdentifier(item.control.view)]?.tracks.first?.span == track.span
+                animation.beginTime = media == 0 && !isRunning ? 0 : layer.convertTime(media > 0 ? media : began, from: nil)
+                target.add(animation, forKey: "loom.slot." + path)
+            }
+        }
     }
 
     private func retireSlot(_ element: Element) {
@@ -379,7 +445,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if !mediaRaised.isEmpty, view.raisedView == nil { raisePlane() }
         view.leaveCubes(media)
         view.syncFields(reordered: previousOrder != mediaOrder)
-        var moving: [ObjectIdentifier: LoomNativeControl] = [:]
+        var moving: [ObjectIdentifier: LoomNativeControl] = [:], playing: [ObjectIdentifier: MediaTracks] = [:]
         let updateFades = !fades.isEmpty || fadesChanged
         fadesChanged = false
         for (id, slot) in media.mounts where slot.cube == nil {
@@ -389,6 +455,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 if updateFades { followFade(control, id) }
             } else if let opacity = slot.pathOpacity { view.followedOpacity.apply(Float(opacity), to: control.view) }
             else { view.followedOpacity.reset(control.view) }
+            if !slot.tracks.isEmpty, control.followsAncestorMotion || control.followsAncestorTransforms { playing[ObjectIdentifier(control.view)] = (control, slot.tracks) }
             guard let pose = slot.pose, control.followsAncestorMotion || control.followsAncestorTransforms else { continue }
             let key = ObjectIdentifier(control.view)
             view.applyNativePose(pose, to: control)
@@ -396,6 +463,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
         for (key, control) in movedMedia where moving[key] == nil { view.applyNativePose(.identity, to: control) }
         movedMedia = moving
+        playTracks(playing)
         return !media.mounts.values.contains { $0.flags & 1 != 0 && view.nativeControl(for: $0.element).map { $0.followsAncestorMotion || $0.followsAncestorOpacity || $0.followsAncestorTransforms } == true }
     }
 
@@ -1662,9 +1730,13 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
 
     private var spokenSurface: LoomSpokenSurface { .init(bounds: .init(view.visibleRect), shown: shown, slide: slid.map(UInt32.init) ?? .max) }
     func ownsSpoken(_ item: LoomSpokenItem) -> Bool { isLive && item.page == page?.id && (!item.sensitive || view.readsSensitive) }
+    func isCurrent(_ item: LoomSpokenItem) -> Bool {
+        guard item.page == page?.id, var reply = observe([.string("revision")]) else { return false }
+        return reply.integer(8) == item.revision
+    }
     func spokenRect(_ item: LoomSpokenItem, clipped: Bool) -> CGRect? {
         guard ownsSpoken(item) else { return nil }
-        let r = loom_access_bounds(item, spokenSurface, clipped)
+        let r = loom_access_bounds(item.place, spokenSurface, clipped)
         return r.width > 0 && r.height > 0 ? CGRect(x: r.x, y: r.y, width: r.width, height: r.height) : nil
     }
     func spokenBounds(_ item: LoomSpokenItem, clipped: Bool) -> CGRect {
@@ -1701,7 +1773,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
     }
 
-    typealias SpokenRow = (Element, Int, LoomAccessibilityInfo, LoomSpokenItem, [(String, Bool)], [LoomAccessibilityElement.Link])
+    typealias SpokenRow = (Element, Int, LoomAccessibilityInfo, LoomSpokenItem, [LoomSpokenSegment], [LoomAccessibilityElement.Link])
     func spokenRows(at point: CGPoint?) -> (rows: [SpokenRow], hit: Int)? {
         flushPendingSync()
         let sensitive = view.readsSensitive
@@ -1711,7 +1783,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         for _ in 0..<count {
             guard let node = reader.integer(4),
                   let identity = reader.integer(8), let index = reader.count(), let parent = reader.count(), let role = reader.byte().flatMap(LoomAccessibilityRole.init(rawValue:)),
-                  let enabled = reader.byte(), let focused = reader.byte(), let linked = reader.byte(), let help = reader.text(), let label = reader.text(), let type = reader.byte() else { return nil }
+                  let enabled = reader.byte(), let focused = reader.byte(), reader.byte() != nil, let help = reader.text(), let label = reader.text(), let type = reader.byte() else { return nil }
             let placed = media.mounts[identity]?.element ?? drawn[identity << 8 | UInt64(LoomMacResource.media.rawValue)]?.elements.first ?? fieldOwner(identity) ?? places.first { $0.instance == index }?.element
             guard let item = placed ?? inputTarget(node: Int(node), index: index, identity: identity, keeping: spokenItems[identity]) else { return nil }
             let needsBox = item.kind == .text && (item.style.onTextAction != nil || view.usesAccessibilityLinkFrames || LoomHostText.id(item.style.spans) != nil)
@@ -1726,16 +1798,26 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             default: return nil
             }
             let info = LoomAccessibilityInfo(role: role, label: label, value: value, help: help.isEmpty ? nil : help, enabled: enabled != 0)
-            guard let count = reader.count() else { return nil }
-            var tabs: [(String, Bool)] = [], links: [LoomAccessibilityElement.Link] = []
+            guard let press = reader.byte(), let flags = reader.byte(),
+                  let commands = reader.items(minimum: 5, { entry -> (kind: UInt8, name: String)? in
+                      guard let kind = entry.byte(), let name = entry.text() else { return nil }
+                      return (kind, name)
+                  }),
+                  let count = reader.count() else { return nil }
+            let rights = LoomSpokenRights(press: press, adjust: flags & 1 != 0, menu: flags & 2 != 0, focus: flags & 4 != 0, reveal: flags & 8 != 0,
+                                          unclipped: flags & 16 != 0, selected: flags & 32 != 0 ? flags & 64 != 0 : nil)
+            var tabs: [LoomSpokenSegment] = [], links: [LoomAccessibilityElement.Link] = []
             for _ in 0..<count {
                 guard let title = reader.text() else { return nil }
                 if element.kind == .text {
                     guard let target = reader.text(), let start = reader.count(), let length = reader.count() else { return nil }
                     links.append((title, target, NSRange(location: start, length: length)))
-                } else if let hit = reader.byte() { tabs.append((title, hit != 0)) } else { return nil }
+                } else if let state = reader.byte(), let frame = reader.rect() {
+                    tabs.append(.init(title: title, frame: frame, present: true, hit: state & 1 != 0, selected: state & 2 != 0, press: state & 4 != 0, menu: state & 8 != 0))
+                } else { return nil }
             }
-            rows.append((element, parent, info, .init(page: page.id, identity: identity, revision: revision, instance: UInt32(index), focused: focused != 0, linked: linked != 0, sensitive: sensitive), tabs, links))
+            let place = LoomSpokenPlace(page: page.id, identity: identity, revision: revision, instance: UInt32(index))
+            rows.append((element, parent, info, .init(place: place, focused: focused != 0, sensitive: sensitive, rights: rights, commands: commands), tabs, links))
         }
         guard reader.isAtEnd else { return nil }
         spokenItems = lent
