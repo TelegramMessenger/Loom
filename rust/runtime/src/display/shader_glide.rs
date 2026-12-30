@@ -167,6 +167,54 @@ impl ShaderGlide {
 }
 
 #[test]
+fn reordered_shader_instances_keep_their_spring_velocity() {
+    use super::{effects::Fields, theme::Theme, timing::MotionLimits};
+    use crate::{binary::Constants, layout::tree::Kind, session::Input, values::{Arena, Values}};
+
+    let constants = Constants::default();
+    let mut arena = Arena::default();
+    let record = Input::Record(&[
+        ("value", Input::Text("quad")), ("fill", Input::Bool(true)),
+        ("instances", Input::List(&[
+            Input::Record(&[("key", Input::Text("a")), ("x", Input::Int(0))]),
+            Input::Record(&[("key", Input::Text("b")), ("x", Input::Int(50))]),
+        ])),
+    ]).value(&constants, &mut arena).unwrap();
+    let fields = Fields { values: Values { constants: &constants, arena: &arena }, record };
+    let mut shader = Shader::read(&fields, record, Kind::Rect, &mut Theme::standard(false), &MotionLimits::TRUSTED)
+        .unwrap().unwrap();
+    let mut glide = ShaderGlide::new(&shader);
+    let curve = loom_motion::Curve::spring(0.3, 0.2, 0.);
+    assert!(!glide.runs());
+    Arc::make_mut(shader.instances.as_mut().unwrap())[0].values[0] = 100.;
+    glide.aim(&shader, Some(Pace::new(curve, 0.)), false, 0., 0.);
+    assert!(glide.runs());
+    let frame = 1. / 60.;
+    for step in 1..=6 {
+        glide.look(f64::from(step) * frame);
+    }
+    let shown = glide.shown.2.0.as_ref().unwrap();
+    let mid = shown[0].values[0];
+    assert!(mid > 5. && mid < 100.);
+    assert_eq!(shown[1].values[0], 50.);
+    let next = Arc::make_mut(shader.instances.as_mut().unwrap());
+    next.swap(0, 1);
+    next[0].values[0] = 40.;
+    next[1].values[0] = 20.;
+    let now = 6. * frame;
+    glide.aim(&shader, Some(Pace::new(curve, now)), false, now, 0.);
+    let reordered = glide.shown.2.0.as_ref().unwrap();
+    assert_eq!(reordered[1].values[0], mid);
+    assert_eq!(reordered[0].values[0], 50.);
+    glide.look(now + frame);
+    let moved = glide.shown.2.0.as_ref().unwrap()[1].values[0];
+    assert!(moved > mid, "the next frame should still move forward: {mid} -> {moved}");
+    glide.look(now + 241. * frame);
+    let settled = glide.shown.2.0.as_ref().unwrap();
+    assert_eq!((settled[0].values[0], settled[1].values[0]), (40., 20.));
+}
+
+#[test]
 fn retargeted_shader_instances_follow_keys_and_keep_the_new_glyph_and_cell() {
     let item = |key: &str, position, cell| ShaderInstance {
         key: Some(Arc::from(key)), values: [position; 11], cell, glyph: Some(Arc::from(format!("glyph{cell}"))),
