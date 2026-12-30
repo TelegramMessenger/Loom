@@ -28,18 +28,25 @@ final class TextFindProjectionTests: XCTestCase {
         (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
     }
 
-    private func texts(ofRow index: Int, in source: String, _ projection: LoomTextFindProjection) throws -> (texts: [String], unsupported: Bool, asked: Int) {
-        let document = try LoomCompiler.compile(source)
-        let live = Live()
-        let runtime = LoomTestPage(document: document, environment: live, trust: .app)
-        runtime.flush()
-        let list = try XCTUnwrap(runtime.lists.first?.element)
-        let asked = live.asked
-        let environment = environment(projection, functions: document.functions, live: live)
-        var reply = try XCTUnwrap(runtime.pageSession?.searchRow(list, index, width: nil, limit: 64, environment: environment, text: nil))
-        XCTAssertEqual(reply.value(), .int(index))
-        let row = try XCTUnwrap(reply.readTree(document))
-        return (texts(row), environment.unsupported, live.asked - asked)
+    private func texts(ofRow index: Int, in source: String, _ projection: LoomTextFindProjection) throws -> (texts: [String]?, asked: Int) {
+        let document = try LoomCompiler.compile(source), live = Live()
+        let session = LoomLayoutSession(document: document, measurer: FixedTextMeasurer(), environment: live, trust: .app, visibleRowsOnly: true), runtime = session.runtime
+        _ = runtime.flush()
+        _ = session.engine.placePage(runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
+        let list = try XCTUnwrap(runtime.lazyForEaches.first), page = try XCTUnwrap(runtime.pageSession), asked = live.asked, text = FixedTextMeasurer()
+        var opened = try XCTUnwrap(page.handle?.observe([.string("findOpen"), .int(Int(list.node)), .string("a"), .null, .bool(true)]))
+        let id = try XCTUnwrap(opened.count())
+        var reply = try XCTUnwrap(page.searchRows([.string("findRows"), .int(id), .int(64)], environment: environment(projection, functions: document.functions, live: live), text: text)), found: [String]?
+        XCTAssertNotNil(reply.slice(9))
+        while !reply.isAtEnd {
+            let row = reply.count()
+            XCTAssertNotNil(reply.size())
+            XCTAssertNotNil(reply.counts())
+            var tree = try XCTUnwrap(reply.count().flatMap { reply.slice($0) })
+            let root = try XCTUnwrap(tree.readTree(document))
+            if row == index { found = texts(root) }
+        }
+        return (found, live.asked - asked)
     }
 
     func testRowsAreReadWithTheWordsOfTheSearch() throws {
@@ -51,19 +58,16 @@ final class TextFindProjectionTests: XCTestCase {
         }))
         XCTAssertEqual(row.texts, ["Title", "3 items"])
         XCTAssertEqual(Set(keys), ["title", "count"])
-        XCTAssertFalse(row.unsupported)
         XCTAssertEqual(row.asked, 0)
     }
 
-    func testWordsTheSearchDoesNotKnowMakeTheRowUnsupported() throws {
+    func testARowWithWordsTheSearchDoesNotKnowIsLeftOut() throws {
         let row = try texts(ofRow: 1, in: "ScrollView { List { for i in range(0, 5) key i { Text(l10n(\"title\")) } } }", LoomTextFindProjection())
-        XCTAssertEqual(row.texts, ["title"])
-        XCTAssertTrue(row.unsupported)
+        XCTAssertNil(row.texts)
         XCTAssertEqual(row.asked, 0)
 
         let plain = try texts(ofRow: 1, in: "ScrollView { List { for i in range(0, 5) key i { Text(\"row \\(i)\") } } }", LoomTextFindProjection())
         XCTAssertEqual(plain.texts, ["row 1"])
-        XCTAssertFalse(plain.unsupported)
     }
 
     func testTranslationsKeepTheirArguments() {

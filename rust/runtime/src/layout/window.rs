@@ -167,7 +167,7 @@ fn list_place(tree: &Tree, rows: u32) -> Option<(u32, f64)> {
     }
 }
 
-fn is_grid(tree: &Tree, rows: u32) -> bool {
+pub(super) fn is_grid(tree: &Tree, rows: u32) -> bool {
     tree.host(rows).is_some_and(|list| tree.style(list).has(flag::GRID))
 }
 
