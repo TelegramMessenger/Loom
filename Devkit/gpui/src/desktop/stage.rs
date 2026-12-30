@@ -284,6 +284,7 @@ struct WindowPage {
 struct Frame {
     pictures: std::cell::OnceCell<std::collections::HashMap<gpui::ImageId, Option<usize>>>,
     strip: Option<scroll::Strip>,
+    software_reads: Vec<scroll::SoftwareRead>,
     #[cfg(feature = "desktop")]
     pages: Vec<WindowPage>,
     #[cfg(feature = "desktop")]
@@ -311,6 +312,7 @@ impl Frame {
         #[cfg(feature = "desktop")]
         self.pages.clear();
         self.strip = None;
+        self.software_reads.clear();
         self.pictures.take();
         self.snapshot = 0;
         self.items.clear();
@@ -1256,9 +1258,12 @@ impl Scene {
                     let mut paint = |window: &mut Window| match item.curve {
                         _ if let Shape::Glass(glass) = &item.shape => {
                             let timing = window.initial_effect_frame_time();
-                            let panel = self.scroll.as_ref().filter(|s| !s.sample.finished && !glass.opening() && GlassPanel::needed(timing))
+                            let panel = self.scroll.as_ref().filter(|s| !s.sample.finished && !glass.opening())
                                 .and_then(|s| s.panels.iter().find(|panel| panel.item == at));
-                            let moving = panel.and_then(|p| p.paint(&glass.effect, self.time, window, cx));
+                            let moving = panel.and_then(|p| {
+                                if GlassPanel::needed(timing) { p.paint(&glass.effect, self.time, window, cx) }
+                                else { p.full(&glass.effect, false, window, cx).cloned() }
+                            });
                             if let Some(effect) = moving { window.paint_backdrop_effect(effect); } else { glass.paint(window, cx); }
                         }
                         _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(Point::default(), &Fill::Solid(color), stops, window),

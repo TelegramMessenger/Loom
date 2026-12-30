@@ -247,6 +247,7 @@ impl Recovery {
 
 #[derive(Default)]
 pub struct Presenter {
+    page_cuts: Option<Box<super::navigation::PageCuts>>,
     recovery: Recovery,
     pose: Pose,
     clips: Vec<RoundedRect>,
@@ -437,7 +438,7 @@ impl Presenter {
         self.grouped_images = batch.grouped_images.into_inner();
         let mut effect_frames = batch.effect_frames;
         let (sources, swapped, is_refused) = (batch.sources, batch.swapped, batch.is_refused.get());
-        let spins = batch.spins;
+        let window_tracks = batch.window_tracks;
         let turns = stage(|s| s.take_turns(is_refused));
         self.reads_below = stage(|s| s.layers.reads_below());
         media::runtime_samples::swap(&mut self.samples);
@@ -445,7 +446,7 @@ impl Presenter {
         self.rows.swap(0, 1);
         let committed = compiled.map(|()| {
             let next = super::end();
-            self.turns = !is_refused && spins.is_some_and(|n| n == 0 || n == next.spin_count())
+            self.turns = !is_refused && window_tracks.is_some_and(|n| n == 0 || n == next.window_track_count())
                 && (!turns || next.frame.as_ref().is_some_and(|f| !f.arcs.is_empty() || !f.cycles.is_empty()));
             self.exits.commit(list, &next, sources);
             self.swaps.commit(next.frame.clone(), swapped);
@@ -470,6 +471,7 @@ impl Presenter {
             effect_frames.sort_unstable_by_key(Arc::as_ptr);
             effect_frames.dedup_by(|a, b| Arc::ptr_eq(a, b));
             self.effect_frames = effect_frames;
+            self.page_cuts = stage(|s| s.navigation.page_cuts());
             self.scene = Some(next);
             self.awaits = AWAITS_PICTURE.get();
             self.last = (!self.awaits).then_some((surface, revision));
@@ -654,7 +656,7 @@ struct Batch<'a> {
     turn: std::cell::Cell<Option<Turn>>,
     arc: std::cell::Cell<Option<(loom_render::drawing::Endless, [f64; 2])>>,
     is_refused: std::cell::Cell<bool>,
-    spins: Option<usize>,
+    window_tracks: Option<usize>,
     recovery: Option<Recovery>,
     hosted_depth: usize,
     host_path: Vec<u32>,
@@ -722,7 +724,7 @@ impl<'a> Batch<'a> {
             turn: Default::default(),
             arc: Default::default(),
             is_refused: Default::default(),
-            spins: Some(0),
+            window_tracks: Some(0),
             recovery: None,
             hosted_depth: 0,
             host_path: Vec::new(),
@@ -1472,7 +1474,7 @@ impl<'a> Batch<'a> {
                 result
             }
             Layer::Shader { bounds, shader } => {
-                let effect = self.list.shaders[shader as usize];
+                let effect = &self.list.shaders[shader as usize];
                 let starts = effect.starts.slice(self.list.shader_floats).ok_or(Error::Index)?;
                 let passes = effect.passes.slice(self.list.shader_floats).ok_or(Error::Index)?;
                 let (code, temporary) = match effect.kind {
@@ -1505,6 +1507,7 @@ impl<'a> Batch<'a> {
                 for pass in passes.chunks_exact(loom_render::passes::VALUES) {
                     soft::loom_effect_pass(pass[0], pass[1], pass[2] as u32, pass[3], pass[4], pass[5], pass[6]);
                 }
+                crate::desktop::shader_texture::bind(&effect.inputs);
                 let _ = soft::loom_effect_end(
                     code,
                     effect.time,

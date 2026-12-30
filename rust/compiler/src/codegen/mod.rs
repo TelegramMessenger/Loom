@@ -81,6 +81,7 @@ pub(crate) struct ScopeData {
     locals: RefCell<BTreeMap<String, i32>>,
     local_types: RefCell<BTreeMap<String, LoomType>>,
     params: RefCell<BTreeMap<String, (Rc<Ast>, Scope)>>,
+    stored: RefCell<Option<(String, i32)>>,
     value_numbers: RefCell<BTreeMap<String, i32>>,
     component_slots: RefCell<Option<Rc<ComponentSlots>>>,
     caller: RefCell<Option<Scope>>,
@@ -101,6 +102,7 @@ impl Scope {
             locals: RefCell::default(),
             local_types: RefCell::default(),
             params: RefCell::default(),
+            stored: RefCell::default(),
             value_numbers: RefCell::default(),
             component_slots: RefCell::default(),
             caller: RefCell::default(),
@@ -272,6 +274,30 @@ impl Scope {
         param
     }
 
+    pub(crate) fn storing(&self, name: &str) -> Scope {
+        let inner = self.child();
+        let name = loom_strings::canonical(name).into_owned();
+        *inner.0.stored.borrow_mut() = Some((name, self.local_count()));
+        inner.set_local_count(self.local_count() + 1);
+        inner
+    }
+
+    pub(crate) fn lookup_stored(&self, name: &str) -> Option<i32> {
+        let name = &*loom_strings::canonical(name);
+        let mut scope = self;
+        loop {
+            if let Some((stored, local)) = &*scope.0.stored.borrow()
+                && stored == name
+            {
+                return Some(*local);
+            }
+            if scope.0.locals.borrow().contains_key(name) || scope.0.params.borrow().contains_key(name) {
+                return None;
+            }
+            scope = scope.0.parent.as_ref()?;
+        }
+    }
+
     pub(crate) fn slots_in_scope(&self) -> Option<Rc<ComponentSlots>> {
         if let Some(slots) = self.0.component_slots.borrow().as_ref() {
             return Some(slots.clone());
@@ -410,6 +436,8 @@ pub(crate) struct Codegen<'a> {
     expr_index: HashMap<Vec<Instr>, i32>,
     lifted_loops: i32,
     unrolling: usize,
+    list_binds: HashSet<i32>,
+    in_action: bool,
     uses_focus: bool,
     actions: Vec<Action>,
     action_indices: HashMap<Action, i32>,
@@ -693,17 +721,26 @@ pub(crate) fn compile<'a>(
         *steps = codegen.work.get().saturating_add(codegen.expansions);
     }
     codegen.spend(0, None)?;
-    let document = result.map_err(|mut e| {
-        if codegen.source_is_module && e.line == 0 && e.message == "no views" && e.file.is_none() {
-            codegen.warnings.truncate(before_codegen);
-            e.module_warnings = Some(std::mem::take(&mut codegen.warnings).into_boxed_slice());
+    let document = match result {
+        Ok(document) => {
+            if scans {
+                let found = scans::warnings(original.as_ref().unwrap_or(&codegen.file), source, &codegen);
+                codegen.warnings.extend(found);
+            }
+            document
         }
-        codegen.placed(e)
-    })?;
-    if scans {
-        let found = scans::warnings(original.as_ref().unwrap_or(&codegen.file), source, &codegen);
-        codegen.warnings.extend(found);
-    }
+        Err(mut e) => {
+            if codegen.source_is_module && e.line == 0 && e.message == "no views" && e.file.is_none() {
+                codegen.warnings.truncate(before_codegen);
+                if scans {
+                    let found = scans::warnings(original.as_ref().unwrap_or(&codegen.file), source, &codegen);
+                    codegen.warnings.extend(found);
+                }
+                e.set_module_warnings(std::mem::take(&mut codegen.warnings));
+            }
+            return Err(codegen.placed(e));
+        }
+    };
     let mut document_functions = BTreeMap::new();
     let mut symbols = None;
     if let Some(sites) = codegen.view_sites.take().filter(|_| codegen.retain_expressions) {
@@ -880,6 +917,8 @@ impl<'a> Codegen<'a> {
             expr_index: HashMap::new(),
             lifted_loops: 0,
             unrolling: 0,
+            list_binds: HashSet::new(),
+            in_action: false,
             uses_focus: false,
             actions: Vec::new(),
             action_indices: HashMap::new(),
@@ -1185,7 +1224,7 @@ impl<'a> Codegen<'a> {
             return Err(error("no views", None));
         }
         let root_views = self.views(&file.roots, &global)?;
-        let root = if root_views.len() == 1 {
+        let root = if self.is_one_view(&root_views) {
             root_views[0]
         } else {
             self.add(Node::new(NodeKind::Vstack, vec![], root_views))

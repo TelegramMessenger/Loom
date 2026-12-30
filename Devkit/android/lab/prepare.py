@@ -35,10 +35,11 @@ def link(file, target):
 def timed_bridge():
     src = android.parents[1] / "rust/bridge"
     dest = work / "bridge"
-    for crate in ["motion", "runtime", "tools"]:
+    for crate in ["compiler", "motion", "runtime", "tools"]:
         link(work / crate, src.parent / crate)
     link(work.parent / "Tests", src.parents[1] / "Tests")
     (dest / "src").mkdir(parents=True, exist_ok=True)
+    link(dest / "build.rs", src / "build.rs")
     link(dest / "tests", src / "tests")
     link(dest / "include", src / "include")
     write(dest / "Cargo.toml", (src / "Cargo.toml").read_text().replace('path = "../', f'path = "{src.parent}/' if app else 'path = "../../../rust/'))
@@ -149,8 +150,8 @@ for crate in ["host", "platform"]:
                            "let mut all = input::read(activity::app()); all.extend(crate::lab_input());")
             text = replace(text, "self.pass(self.timeout(has_tasks))", "self.pass(crate::lab_timeout(self.timeout(has_tasks)))")
         if path.name == "window.rs" and crate == "platform":
-            text = replace(text, "Ok(Self { inner: Rc::new(inner), display })",
-                           "let inner = Rc::new(inner); LAB_WINDOW.replace(Rc::downgrade(&inner)); Ok(Self { inner, display })")
+            text = replace(text, "inner: Rc::new(inner)",
+                           "inner: { let window = Rc::new(inner); LAB_WINDOW.replace(Rc::downgrade(&window)); window }")
             text += """
 thread_local! {
     static LAB_WINDOW: RefCell<std::rc::Weak<WindowInner>> = const { RefCell::new(std::rc::Weak::new()) };

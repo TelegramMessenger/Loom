@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod audio;
+mod code;
 pub(crate) mod color;
 pub(crate) mod merge;
 pub(crate) mod document;
@@ -8,6 +9,7 @@ pub(crate) mod style;
 pub(crate) mod expression;
 pub(crate) mod spans;
 mod effects;
+mod facts;
 pub use effects::{effect_seen, picture_shown};
 mod frame;
 pub(crate) mod fonts;
@@ -17,6 +19,8 @@ mod state;
 mod text_hit;
 #[cfg(test)]
 mod app_tests;
+#[cfg(test)]
+mod code_tests;
 #[cfg(test)]
 mod disabled_tests;
 #[cfg(test)]
@@ -38,13 +42,15 @@ mod media_slots;
 pub(crate) use media_slots::lifted;
 mod projection;
 mod queries;
+mod find;
 mod pointer;
 mod row_ways;
 mod offscreen;
 mod scene_keys;
 mod swipes;
 pub(crate) mod selection;
-use super::{LoomBridgeAnswer, bytes, find, keep};
+mod text_menu;
+use super::{LoomBridgeAnswer, LoomPageOpening, bytes, find, keep};
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
     access::{AccessHost, TextLink},
@@ -84,6 +90,7 @@ struct ScrollPlaces {
 }
 
 struct LivePage {
+    code: Option<Box<loom_code_editor::CodeEditor>>,
     art: queries::Art,
     presented: Option<u64>,
     shown_rects: Vec<queries::ShownRect>,
@@ -93,6 +100,7 @@ struct LivePage {
     drag_revision: Option<u64>,
     editing: (Option<loom_runtime::identity::InstanceId>, u64),
     pressed_search: Option<loom_runtime::identity::InstanceId>,
+    find: find::Find,
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
@@ -107,6 +115,7 @@ struct LivePage {
     metrics: Measurements,
     library: std::sync::Arc<library::Library>,
     page: Page<'static>,
+    split: u64,
     surface: Surface,
     shown: (f64, f64),
 }
@@ -163,9 +172,17 @@ fn answer(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) ->
 }
 
 impl LivePage {
+    fn register_host_texts(&mut self, names: &[&str]) {
+        let affected = self.page.set_host_texts(names);
+        if !affected.is_empty() {
+            self.metrics.forget_hosted_texts(self.page.session(), &affected);
+        }
+    }
+
     #[inline(never)]
     fn boxed(page: Box<Page<'static>>, surface: Surface, metrics: Measurements, library: std::sync::Arc<library::Library>) -> Box<Self> {
         Box::new(Self {
+            code: code::editor(page.session()),
             art: queries::Art::default(),
             presented: None,
             shown_rects: Vec::new(),
@@ -175,6 +192,7 @@ impl LivePage {
             drag_revision: None,
             editing: (None, 0),
             pressed_search: None,
+            find: Default::default(),
             scrolls: ScrollPlaces::default(),
             moves: Default::default(),
             swipe_calls: Vec::new(),
@@ -190,6 +208,7 @@ impl LivePage {
             library,
             page: *page,
             surface,
+            split: 0,
             shown: (f64::NAN, 0.),
         })
     }
@@ -899,7 +918,7 @@ impl Hosted {
         self.reset_scratch();
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
-        host::append_title(title, size, weight, design, None, false, &mut self.scratch)?;
+        host::append_title(title, size, weight, design, None, false, false, &mut self.scratch)?;
         let body = &self.scratch[8..];
         if let Some(cache) = self.texts.get(body)
             && let Some((known, _)) = cache.find(f64::INFINITY, f64::INFINITY)
@@ -1534,17 +1553,23 @@ fn wallpaper(value: Input<'_>) -> Option<(loom_runtime::display::HostWallpaper, 
     Some((look, integer(phase)?))
 }
 
-pub(crate) fn open_hosted(
+#[cfg(test)]
+pub(crate) fn open_hosted(document: Option<&[u8]>, access: u32, config: Option<&[u8]>, asker: host::Asker) -> LoomBridgeAnswer {
+    open_with_facts(document, access, config, asker).answer
+}
+
+pub(crate) fn open_with_facts(
     document: Option<&[u8]>,
     access: u32,
     config: Option<&[u8]>,
     asker: host::Asker,
-) -> LoomBridgeAnswer {
+) -> LoomPageOpening {
     let refuse = |reason: String| {
         asker.refuse(reason);
         None
     };
     let mut reason = None;
+    let facts = std::cell::Cell::new(0);
     let answer = keep(
         |_| 0,
         || {
@@ -1692,11 +1717,14 @@ pub(crate) fn open_hosted(
                 Some(Ok(live)) if live.metrics.missing => {
                     refuse("a text or a picture was not measured".into())
                 }
-                Some(Ok(live)) => Some(Mutex::new(Some(live))),
+                Some(Ok(live)) => {
+                    facts.set(facts::of(live.page.session()));
+                    Some(Mutex::new(Some(live)))
+                }
             }
         },
     );
-    reason.map_or(answer, Reason::refused)
+    LoomPageOpening { answer: reason.map_or(answer, Reason::refused), facts: facts.get() }
 }
 
 pub(crate) struct ControlResources<'a> {
@@ -1738,9 +1766,9 @@ impl ControlResources<'_> {
         Some((self.keep(bytes)?, key.finish()))
     }
 
-    pub(crate) fn store(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: u32, smooth: bool) -> Option<u32> {
+    pub(crate) fn store(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: u32, smooth: bool, centers: bool) -> Option<u32> {
         let mut bytes = Vec::new();
-        host::append_title(text, size, weight, design, Some(color), smooth, &mut bytes)?;
+        host::append_title(text, size, weight, design, Some(color), smooth, centers, &mut bytes)?;
         self.keep(bytes)
     }
 
@@ -2172,6 +2200,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let live = guard.as_mut()?;
         let slides = live.page.slide_targets();
         let (moving, due) = live.page.host_motion_schedule();
+        let moving = moving || crate::split::moves(live.split);
         let is_busy = live.page.shows_busy().ok()?;
         let rows = u8::from(live.page.is_reordering()) << 5;
         let snapshot = live.page.snapshot().ok()?;
@@ -2520,6 +2549,15 @@ pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
     }))
 }
 
+pub(crate) fn follow_split(id: u64, split: u64) {
+    if let Some(handle) = find::<PageHandle>(id)
+        && let Ok(mut guard) = handle.try_lock()
+        && let Some(live) = guard.as_mut()
+    {
+        live.split = split;
+    }
+}
+
 fn host_clock(live: &mut LivePage, host_time: f64) -> f64 {
     let now = live.surface.now;
     if live.shown.0 != now {
@@ -2550,7 +2588,7 @@ pub fn page_wait(id: u64, host_time: f64, turns: bool) -> Option<f64> {
         return Some(0.);
     }
     let (moving, due) = live.page.schedule_without(turns);
-    Some(if moving { 0. } else { (due + clock - host_time).max(0.) })
+    Some(if moving || crate::split::moves(live.split) { 0. } else { (due + clock - host_time).max(0.) })
 }
 
 #[cfg(test)]
@@ -3081,10 +3119,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 live.page.set_host_insets(edges).ok()?;
                 live.page.set_host_rows(rows);
                 if let Some(names) = names {
-                    let affected = live.page.set_host_texts(&names);
-                    if !affected.is_empty() {
-                        live.metrics.forget_hosted_texts(live.page.session(), &affected);
-                    }
+                    live.register_host_texts(&names);
                 }
                 live.page.set_looks_ahead(looks_ahead(*settings));
                 live.page.set_loop_pause(pause);
@@ -3181,36 +3216,44 @@ fn page_fill_keeps_empty_fields_and_embedded_nuls() {
     assert_eq!(fill(0, &vec![b'x'; loom_runtime::values::STRING_BYTES + 1]), crate::REFUSED_ANSWER);
 }
 
+const LAYOUT_PLANS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/layout_plans.rs"));
+
 pub(crate) fn compile_plan(name_length: u64, input: &[u8]) -> LoomBridgeAnswer {
-    use loom_compiler::{Options, libraries::Libraries};
     bytes(|| {
-        let (name, source) = str::from_utf8(input).ok()?.split_at_checked(name_length.try_into().ok()?)?;
-        let options = Options {
-            trust: loom_compiler::Trust::App,
-            prelude: None,
-            libraries: &Libraries::standard(),
-            resolver: None,
-            source_id: Some(name),
-            lints: false,
-            pixels: false,
-        };
-        let (plan, _) = loom_compiler::compile_with_source_map(source, &options, None, false)
-            .inspect_err(|error| eprintln!("{name}: {error}"))
-            .ok()?;
-        plan.document.encoded().ok()
+        if name_length != input.len() as u64 {
+            return None;
+        }
+        let (_, document) = LAYOUT_PLANS
+            .iter()
+            .find(|(name, _)| name.as_bytes() == input)?;
+        Some(document.to_vec())
     })
 }
 
 #[test]
 fn compile_plan_returns_a_page_document() {
-    let answer = compile_plan(4, b"teststate plan = nil\non change() { plan = true }\nSpacer()");
-    let bytes = find::<Vec<u8>>(answer.id).unwrap();
-    assert!(crate::free(answer.id));
-    let opened = open(Some(&bytes), 2, Some(&motion_tests::packet(None, None)));
-    assert_eq!(opened.state, crate::DONE);
-    assert!(crate::free(opened.id));
+    let id = motion_tests::test_page("state plan = nil\non change() { plan = true }\nSpacer()");
+    assert!(crate::free(id));
     assert_eq!(compile_plan(5, b"test"), crate::REFUSED_ANSWER);
     assert_eq!(compile_plan(4, b"teststate ="), crate::REFUSED_ANSWER);
+    assert_eq!(compile_plan(4, b"test"), crate::REFUSED_ANSWER);
+}
+
+#[test]
+fn bundled_layout_plans_open_as_pages() {
+    assert_eq!(LAYOUT_PLANS.len(), 10);
+    for &(name, expected) in LAYOUT_PLANS {
+        let length = name.len() as u64;
+        let refused = compile_plan(length - 1, name.as_bytes());
+        assert_eq!(refused, crate::REFUSED_ANSWER);
+        let answer = compile_plan(length, name.as_bytes());
+        let bytes = find::<Vec<u8>>(answer.id).unwrap();
+        assert!(crate::free(answer.id));
+        assert_eq!(bytes.as_slice(), expected, "{name}");
+        let opened = open(Some(&bytes), 2, Some(&motion_tests::packet(None, None)));
+        assert_eq!(opened.state, crate::DONE, "{name}");
+        assert!(crate::free(opened.id));
+    }
 }
 
 #[cfg(test)]
@@ -4309,6 +4352,8 @@ mod animated_updates;
 mod structural_updates;
 #[cfg(test)]
 mod sliding_rows;
+#[cfg(test)]
+mod split_frames;
 #[cfg(test)]
 mod row_transitions;
 #[cfg(test)]

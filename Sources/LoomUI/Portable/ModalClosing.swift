@@ -1,9 +1,10 @@
-import CLoomBridge
 import Foundation
 import LoomCore
 
 protocol ModalDismissing: ModalStackMember {
     associatedtype Overlay: AnyObject
+    var window: Window? { get }
+    var isClosing: Bool { get }
     var key: String? { get }
     var isClosable: Bool { get }
     var overlayPresentation: Overlay? { get }
@@ -22,10 +23,6 @@ extension ModalStack where Modal: ModalDismissing {
 
     func presented(over overlay: Modal.Overlay) -> LazyFilterSequence<[Modal]> {
         presented.lazy.filter { $0.overlayPresentation === overlay }
-    }
-
-    func blocksInput(in window: Modal.Window) -> Bool {
-        contains { $0.blocksInput && $0.isPresented(in: window) }
     }
 }
 
@@ -49,7 +46,7 @@ enum ModalClosing: Equatable {
     init(_ request: Request, hasLayer: Bool) {
         switch request {
         case let .after(delay):
-            self = loom_modal_delays_close(delay) ? .later(delay) : .now
+            self = delay > 0 ? .later(delay) : .now
         case .common, .withoutMorph:
             self = hasLayer ? .fade(flight: nil) : .now
         case let .flight(target):
@@ -59,46 +56,5 @@ enum ModalClosing: Equatable {
 
     static func dropsContent(preservesFocus: Bool, isInside: Bool) -> Bool {
         preservesFocus && isInside
-    }
-}
-
-struct ModalMorphClosing: Equatable {
-    let dimDuration: Double?
-    let startsWhereOpeningIs: Bool
-    let fadeDuration: Double?
-
-    init(landsLive: Bool) {
-        dimDuration = landsLive ? nil : 0.4
-        startsWhereOpeningIs = landsLive
-        fadeDuration = landsLive ? nil : 0.15
-    }
-}
-
-struct ModalResize: Equatable {
-    enum Place: Equatable {
-        case sheet(edge: String)
-        case centered
-    }
-
-    enum Outcome: Equatable {
-        case keep
-        case move(ModalContainerLayout, duration: Double?)
-    }
-
-    let content: CGSize
-    let bordered: Bool
-    let place: Place
-
-    func outcome(from current: CGRect, in bounds: CGSize, animated: Bool, morphing: Bool) -> Outcome {
-        let size = ModalContainerLayout.containerSize(content, bordered: bordered)
-        let target: CGRect
-        switch place {
-        case let .sheet(edge):
-            target = ModalContainerLayout.sheet(size, in: bounds, edge: edge)
-        case .centered:
-            target = ModalContainerLayout.centered(size, in: bounds)
-        }
-        guard target != current else { return .keep }
-        return .move(ModalContainerLayout(container: target, bordered: bordered), duration: animated && !morphing ? 0.2 : nil)
     }
 }

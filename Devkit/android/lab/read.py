@@ -10,6 +10,8 @@ failed = False
 print("scene   Hz    shown miss   first   main p50/p90/p99     CPU    layout record prepare submit vsync_age acquire stage encode finish queue present poll swift GPU     layouts records uploads(B) draws passes allocs placements swiftCalls points scroll_mode RSS(MiB) graphics(MiB) backend mid MHz")
 for path in sys.argv[1:]:
     doc = json.loads(Path(path).read_text())
+    if doc.get("error"):
+        raise SystemExit(f"{path} {doc['error']} {doc.get('reason', '')}".strip())
     if doc.get("done") is not True:
         raise SystemExit(f"{path} incomplete")
     print(path, doc["variant"])
@@ -55,7 +57,7 @@ for path in sys.argv[1:]:
                       "/".join(str(round(khz / 1000)) for khz in run.get("mid_cpu_khz", run.get("cpu_khz", [])) if khz), run["error"] or "")
                 if long_fling:
                     print("  main CPU p50/p90/p99", *(fmt((run["cpu_ms"]["main"] or {}).get(k)) for k in ("p50", "p90", "p99")),
-                          "GPU p90", duration("gpu", "p90"), "Swift first cause", run.get("swift_first"),
+                          "GPU p90", duration("gpu", "p90"), "Swift first cause", run.get("swift_draw_first", run.get("swift_first")),
                           "moved strokes", run.get("moved_strokes"), "row keys", run.get("row_key_range", run.get("message_range")))
                     for gap in run.get("gaps", []):
                         print(f"  frame {gap['frame']:4}", "gap", fmt(gap["gap_ms"]), "CPU", fmt(gap["cpu_ms"]),

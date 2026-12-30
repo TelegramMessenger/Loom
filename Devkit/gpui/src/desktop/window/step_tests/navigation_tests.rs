@@ -1,7 +1,9 @@
 use super::*;
+use media::frame_pictures as frames;
 use crate::desktop::stage::navigation::{self, LoomPageTrack};
 
 thread_local! {
+    static ARRIVING_PICTURE: u64 = frames::owner();
     static PAGES: Cell<[u64; 3]> = const { Cell::new([0; 3]) };
     static PUSH: Cell<bool> = const { Cell::new(true) };
     static DARK: Cell<bool> = const { Cell::new(false) };
@@ -19,7 +21,7 @@ fn page_slide(i: usize, time: f64) -> LoomPageTrack {
 
 extern "C" fn navigation_frame(_: f32, _: f32, scale: f32, time: f64) {
     STAGED.set(STAGED.get() + 1);
-    let [root, a, b] = PAGES.get();
+    let root = PAGES.get()[0];
     for i in 0..2 {
         let track = page_slide(i, time);
         let offset = [40., 120.][i] * if PUSH.get() { 1. } else { -1. };
@@ -32,6 +34,11 @@ extern "C" fn navigation_frame(_: f32, _: f32, scale: f32, time: f64) {
         }
         return;
     }
+    place_pages(scale, time);
+}
+
+fn place_pages(scale: f32, time: f64) {
+    let [root, a, b] = PAGES.get();
     let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
     for page in [root, a, b] {
         assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
@@ -65,16 +72,8 @@ fn advance(stand: &mut Stand, time: f64) {
     stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
 }
 
-#[test]
-fn navigation_keeps_hosted_pages() {
-    let _guard = exclusive();
-    let pages = [
-        r##"ZStack(alignment: .topLeading) { for id in ["one", "two"] key id { ZStack { Media(id).frame(width: 120, height: 90) }.frame(width: 120, height: 90).clip() } }.fillWidth().fillHeight()"##,
-        r##"ZStack { Rect().fill("#ff0000")
-}.fillWidth().fillHeight()"##,
-        r##"ZStack { Rect().fill("#007aff")
-}.fillWidth().fillHeight()"##,
-    ].map(|s| {
+fn open_pages(sources: [&str; 3]) {
+    let pages = sources.map(|s| {
         use loom_compiler::{Options, Trust, libraries::Libraries};
         let options = Options { trust: Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
         let bytes = loom_compiler::compile(s, &options).unwrap().document.encoded().unwrap();
@@ -84,6 +83,84 @@ fn navigation_keeps_hosted_pages() {
         page.id
     });
     PAGES.set(pages);
+}
+
+#[test]
+fn a_hosted_fade_keeps_its_layers_until_the_last_frame_or_an_interruption() {
+    let _guard = exclusive();
+    extern "C" fn draw(_: f32, _: f32, scale: f32, time: f64) {
+        STAGED.set(STAGED.get() + 1);
+        place_pages(scale, time);
+        navigation::test_glass(0., DARK.get(), 1.);
+    }
+    fn toggle(time: f64, showing: bool) {
+        let int = |n: i64| [vec![3], n.to_le_bytes().to_vec()].concat();
+        let list = |a: &[Vec<u8>]| [vec![6], (a.len() as u32).to_le_bytes().to_vec(), a.concat()].concat();
+        let event = list(&[int(0), int(0), vec![1 + u8::from(showing)]]);
+        let now = [vec![4], time.to_le_bytes().to_vec()].concat();
+        let command = list(&[b"\x05\x04\0\0\0send".to_vec(), now, event, vec![1]]);
+        let packet = [b"LPS1LPI1".to_vec(), command].concat();
+        let reply = loom_bridge::loom_page_advance(PAGES.get()[0], packet.as_ptr(), packet.len());
+        assert_eq!(reply.state, 0);
+        loom_bridge::loom_bridge_free(reply.id);
+    }
+    let run = |reference: bool, close: u32, layer: &str, animation: &str| {
+        let pane = r#"state showing = false
+ZStack {
+    Media("one").fillWidth().fillHeight()
+    LAYER.fillWidth().fillHeight().opacity(showing ? 1 : 0)ANIMATION
+}.fillWidth().fillHeight()"#.replace("LAYER", layer).replace("ANIMATION", animation);
+        open_pages([&pane, r##"Rect().fill("#125388").fillWidth().fillHeight()"##,
+            r##"VStack { for row in range(12) key row { Rect().fill("#f4b020").frame(width: 100, height: 5) } }.fillWidth().fillHeight()"##]);
+        let mut stand = stand_for(draw, 1.);
+        let mut shots = Vec::new();
+        let mut callbacks = 0;
+        for tick in 1..=close + 18 {
+            let time = 10. + f64::from(tick) / 60.;
+            let changes = tick == 20 || tick == close;
+            if changes { toggle(time, tick == 20); }
+            if changes || reference && tick > 20 {
+                stand.cx.update_window(stand.window, |_, window, cx| { loom_host_redraw(); settle(window, cx); }).unwrap();
+            }
+            let old = stand.painted();
+            advance(&mut stand, time);
+            if tick >= 20 {
+                callbacks += stand.painted().0 - old.0;
+                shots.push(stand.pixels());
+            }
+            if !reference && tick > close + 16 { assert_eq!(stand.painted(), old); }
+        }
+        assert!(shots[0] != shots[5]);
+        assert!(shots.first() == shots.last());
+        drop(stand);
+        for page in PAGES.take() { assert!(loom_bridge::loom_bridge_free(page)); }
+        (shots, callbacks)
+    };
+    for dark in [false, true] {
+        DARK.set(dark);
+        let pane = r#"Media("two").playback(nil)"#;
+        let stack = r#"VStack(spacing: 0) { Media("two").fillWidth().fillHeight() }"#;
+        let ease = r#".animation(duration: 0.2, curve: "easeOut")"#;
+        let keys = ".keyframes(opacity: showing ? [0,0.7,1] : [1,0.3,0], duration: 0.24)";
+        for (close, layer, animation) in [(36, pane, ease), (36, stack, ease), (27, stack, keys)] {
+            let (expected, full) = run(true, close, layer, animation);
+            let (actual, calls) = run(false, close, layer, animation);
+            assert!(calls < full / 2, "{calls} of {full} host frames");
+            for (i, (a, b)) in actual.iter().zip(expected).enumerate() { assert!(a == &b, "frame {i} dark {dark} close {close}"); }
+        }
+    }
+}
+
+#[test]
+fn navigation_keeps_hosted_pages() {
+    let _guard = exclusive();
+    open_pages([
+        r##"ZStack(alignment: .topLeading) { for id in ["one", "two"] key id { ZStack { Media(id).frame(width: 120, height: 90) }.frame(width: 120, height: 90).clip() } }.fillWidth().fillHeight()"##,
+        r##"ZStack { Rect().fill("#ff0000")
+}.fillWidth().fillHeight()"##,
+        r##"ZStack { Rect().fill("#007aff")
+}.fillWidth().fillHeight()"##,
+    ]);
     let mut stand = stand_for(navigation_frame, 1.);
     let before = stand.painted();
     let paints = painted_items();
@@ -315,6 +392,7 @@ fn page_updates_wait_for_the_slide_and_reach_the_destination() {
                 CHANGED.set(true);
                 stand.cx.update_window(stand.window, |_, window, cx| {
                     for reason in [52, 59, 64, 71, 75, 107, 109] { redraw_from_host(reason); }
+                    assert!(panes::loom_host_redraw_window(panes::current(), Default::default(), 58));
                     settle(window, cx);
                 }).unwrap();
                 advance(&mut stand, 10. + i as f64 / 4.);
@@ -330,6 +408,94 @@ fn page_updates_wait_for_the_slide_and_reach_the_destination() {
     }
 }
 
+fn arriving_picture() -> u32 {
+    ARRIVING_PICTURE.with(|&owner| {
+        frames::begin(owner, true);
+        let image = frames::show(owner, 1, "frames:arrive:still", 16, 16).0;
+        frames::end(owner);
+        image.id
+    })
+}
+
+fn paint_arrival() {
+    let id = arriving_picture();
+    if id != 0 {
+        assert!(loom_image_paint(id, 0., 4., 4., 16., 16., 4., 4., 16., 16., 0., 0., 0., 0., 0, 1., 1., None));
+    }
+}
+
+#[test]
+fn an_arriving_picture_reaches_the_page_when_the_slide_finishes() {
+    let _guard = exclusive();
+    extern "C" fn draw(w: f32, h: f32, scale: f32, time: f64) {
+        if time < 11. {
+            navigation_frame(w, h, scale, time);
+        } else {
+            STAGED.set(STAGED.get() + 1);
+            page(1, 0., time);
+        }
+        paint_arrival();
+    }
+    PUSH.set(true);
+    GLASS.set(true);
+    assert_eq!(arriving_picture(), 0);
+    frames::answer_frames(1, 30);
+    let mut stand = stand_for(draw, 2.);
+    let before = stand.painted();
+    stand.cx.update_window(stand.window, |_, window, cx| {
+        frames::answer_frames(1, 30);
+        settle(window, cx);
+    }).unwrap();
+    assert_ne!(arriving_picture(), 0);
+    for i in 1..=4 {
+        advance(&mut stand, 10. + f64::from(i) / 4.);
+        assert_eq!(stand.painted(), (before.0, before.1 + i));
+    }
+    let last = stand.pixels();
+    advance(&mut stand, 11.02);
+    assert_eq!(stand.painted().0, before.0 + 1);
+    let arrived = stand.pixels();
+    assert!(last != arrived);
+    stand.repaint();
+    assert!(arrived == stand.pixels());
+    ARRIVING_PICTURE.with(|&owner| frames::close(owner));
+}
+
+#[test]
+fn a_picture_delivery_waits_for_a_pause_in_the_page_drag() {
+    let _guard = exclusive();
+    extern "C" fn draw(w: f32, h: f32, scale: f32, time: f64) {
+        dragging(w, h, scale, time);
+        paint_arrival();
+    }
+    assert_eq!(arriving_picture(), 0);
+    frames::answer_frames(1, 30);
+    let mut stand = stand_for(draw, 2.);
+    let before = stand.painted();
+    for tick in 1..=4 {
+        stand.cx.update_window(stand.window, |_, window, cx| {
+            if tick == 2 {
+                frames::answer_frames(1, 30);
+                settle(window, cx);
+            }
+            assert!(drag_page(6., window, cx));
+        }).unwrap();
+        advance(&mut stand, 10. + f64::from(tick) / 120.);
+        assert_eq!(stand.painted(), (before.0, before.1 + tick));
+        assert_eq!(loom_host_scroll_modifiers().distance, 6. * f64::from(tick));
+    }
+    assert_ne!(arriving_picture(), 0);
+    let old = stand.pixels();
+    advance(&mut stand, 10.05);
+    assert_eq!(stand.painted().0, before.0 + 1);
+    assert_eq!(loom_host_scroll_modifiers().distance, 24.);
+    let arrived = stand.pixels();
+    assert!(old != arrived);
+    stand.repaint();
+    assert!(arrived == stand.pixels());
+    ARRIVING_PICTURE.with(|&owner| frames::close(owner));
+}
+
 #[test]
 fn a_swipe_carries_the_batch_to_the_first_pause() {
     let _guard = exclusive();
@@ -342,6 +508,10 @@ fn a_swipe_carries_the_batch_to_the_first_pause() {
     }).unwrap();
     for tick in 1..=4 {
         stand.cx.update_window(stand.window, |_, window, cx| {
+            if tick == 2 {
+                assert!(panes::loom_host_redraw_window(panes::current(), Default::default(), 58));
+                settle(window, cx);
+            }
             assert!(drag_page(4., window, cx));
         }).unwrap();
         advance(&mut stand, 10. + f64::from(tick) / 90.);
@@ -376,7 +546,10 @@ fn a_redraw_interrupts_the_slide_even_if_page_updates_are_pending() {
 #[test]
 fn animations_on_a_moving_page_do_not_recapture_the_page() {
     let _guard = exclusive();
-    thread_local! { static WHOLE: Cell<bool> = const { Cell::new(false) }; }
+    thread_local! {
+        static LATE_BORDER: Cell<bool> = const { Cell::new(false) };
+        static LATE_FOOTER: Cell<bool> = const { Cell::new(false) };
+    }
     extern "C" fn sheets(_: f32, _: f32, scale: f32, time: f64) {
         STAGED.set(STAGED.get() + 1);
         for i in 0..2 {
@@ -387,14 +560,17 @@ fn animations_on_a_moving_page_do_not_recapture_the_page() {
             block(6., 3. + row as f32 * 5., 92., 3., 0x446b8d63);
         }
         let footer = || block(6., 83., 100., 4., 0x446b8d63);
-        if !WHOLE.get() { footer(); }
+        let border = || loom_quad(0., 0., 120., 90., 0., 0., 0., 0., 0, 1., 0x4582ffff);
+        if !LATE_BORDER.get() { border(); }
+        if !LATE_FOOTER.get() { footer(); }
         for (i, id) in PAGES.get().into_iter().enumerate() {
             let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
             assert_eq!(loom_bridge::loom_page_advance(id, tick.as_ptr(), tick.len()).state, 0);
             loom_host_page_begin();
             assert!(loom_host_page_place(id, 200., 100., scale, 4. + i as f32 * 23., 9., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
         }
-        if WHOLE.get() { footer(); }
+        if LATE_FOOTER.get() { footer(); }
+        if LATE_BORDER.get() { border(); }
         navigation::first_page();
         navigation::test_glass(0., DARK.get(), 1.);
         navigation::mark(2);
@@ -404,8 +580,9 @@ fn animations_on_a_moving_page_do_not_recapture_the_page() {
     for dark in [false, true] {
         DARK.set(dark);
         for scale in [2., 1.875] {
-            let render = |whole| {
-                WHOLE.set(whole);
+            let render = |border, footer| {
+                LATE_BORDER.set(border);
+                LATE_FOOTER.set(footer);
                 PAGES.set([ARC, SMALL_DOTS, SMALL_DOTS].map(|d| (PAGE.open)(d, scale, 0)));
                 let mut stand = stand_for(sheets, scale as f32);
                 let mut pixels = vec![stand.pixels()];
@@ -425,14 +602,64 @@ fn animations_on_a_moving_page_do_not_recapture_the_page() {
                 for id in PAGES.take() { assert!(loom_bridge::loom_bridge_free(id)); }
                 (pixels, captures, painted)
             };
-            let (expected, full, all_items) = render(true);
-            let (actual, kept, live_items) = render(false);
-            assert!(kept > 0 && kept * 2 <= full);
-            assert!(live_items * 2 < all_items);
-            for (tick, (a, b)) in expected.iter().zip(actual).enumerate() {
-                let wrong = a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a, b)| a != b).count();
-                assert_eq!(wrong, 0, "night {dark}, scale {scale}, step {tick}");
+            let (expected, full, all_items) = render(true, true);
+            for late in [false, true] {
+                let (actual, kept, live_items) = render(false, late);
+                assert!(kept > 0 && kept * 2 <= full);
+                assert!(live_items * 2 < all_items);
+                for (tick, (a, b)) in expected.iter().zip(actual).enumerate() {
+                    let wrong = a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a, b)| a != b).count();
+                    assert_eq!(wrong, 0, "night {dark}, scale {scale}, step {tick}");
+                }
             }
+        }
+    }
+}
+
+#[test]
+fn changing_a_gradient_on_one_page_keeps_the_other_layers() {
+    let _guard = exclusive();
+    thread_local! { static MIDDLE: Cell<Option<u32>> = const { Cell::new(None) }; }
+    extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
+        STAGED.set(STAGED.get() + 1);
+        for i in 0..2 {
+            if !navigation::test_track(page_slide(i, time), [40., 120.][i], 0., 1.) { break; }
+        }
+        for i in 0..2 {
+            navigation::mark(1 << i);
+            block(0., 0., 120., 90., if DARK.get() { 0x102438ff } else { 0xf6fbffff });
+            let mid = if i == 0 { MIDDLE.get() } else { Some(0x5adcd2ff) };
+            show(&Part::Gradient([6., 8., 102., 67.], 90., 0xbf4622ff, 0x0055ffff, mid), time);
+            navigation::test_glass(0., DARK.get(), 1.);
+            show(&Part::Gradient([24., 38., 72., 12.], 0., 0xffffff77, 0x00000077, None), time);
+        }
+    }
+    PUSH.set(true);
+    for dark in [false, true] {
+        DARK.set(dark);
+        let changes = [Some(0x884499ff), Some(0xffee11ff), None];
+        let expected = changes.into_iter().enumerate().map(|(i, mid)| {
+            MIDDLE.set(mid);
+            let mut fresh = stand_for(draw, 2.);
+            let _ = fresh.pixels();
+            advance(&mut fresh, 10.25 + i as f64 * 0.25);
+            fresh.pixels()
+        }).collect::<Vec<_>>();
+        MIDDLE.set(None);
+        let mut stand = stand_for(draw, 2.);
+        let _ = stand.pixels();
+        let (bytes, count) = retained();
+        assert_eq!(count, 4);
+        for (i, mid) in changes.into_iter().enumerate() {
+            MIDDLE.set(mid);
+            stand.cx.update_window(stand.window, |_, window, cx| {
+                loom_host_redraw();
+                settle(window, cx);
+            }).unwrap();
+            advance(&mut stand, 10.25 + i as f64 * 0.25);
+            assert_eq!(retained(), (bytes, 1));
+            let different = stand.pixels().chunks_exact(4).zip(expected[i].chunks_exact(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(different, 0, "gradient change {i} dark {dark}");
         }
     }
 }

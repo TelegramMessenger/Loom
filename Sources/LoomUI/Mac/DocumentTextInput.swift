@@ -483,11 +483,10 @@ extension LoomSplit.Host {
         for entry in views { entry.view?.viewWillStartLiveResize() }
     }
 
-    static let leftCursor = NSCursor.resizeLeft, rightCursor = NSCursor.resizeRight
+    static let leftCursor = NSCursor.resizeLeft, rightCursor = NSCursor.resizeRight, laysOutAfterFrame = false
     static var reducesMotion: Bool { LoomAccessibilityDisplay.reduceMotion() }
 
     static func isShowing(_ window: NSWindow) -> Bool { window.occlusionState.contains(.visible) }
-    func roundTrailing(_ radius: CGFloat) { trailingContainer.layer?.cornerRadius = radius }
 }
 
 extension LoomSplit {

@@ -1477,7 +1477,9 @@ impl<'doc> Page<'doc> {
             self.tips().and_then(|tips| tips.next_due()),
             self.layout.row_drag.as_ref().and_then(|drag| drag.due()),
             self.interaction.as_ref().and_then(|i| i.controls.step_wake(self.surface.now)).map(|wait| self.surface.now + wait),
+            self.interaction.as_ref().and_then(|i| i.controls.bar_page_due()),
             self.interaction.as_ref().and_then(|i| i.typing.as_ref()?.drag.scrolls_at()),
+            self.interaction.as_ref().and_then(|i| i.drops.due()),
             self.effects.due(),
         ]
         .into_iter()
@@ -1654,10 +1656,15 @@ impl<'doc> Page<'doc> {
         self.effects.expire(surface.now);
         let thens = self.effects.take_thens();
         let result = if thens.is_empty() {
-            self.step_events(events, scrolls, surface, host)
+            self.step_events(events, scrolls, surface, host, false)
         } else {
             let all: Vec<_> = events.iter().cloned().chain(thens.iter().map(|then| Event::Handler(then, &[]))).collect();
-            self.step_events(&all, scrolls, surface, host)
+            self.step_events(&all, scrolls, surface, host, false)
+        };
+        let result = if surface.layout_only {
+            result
+        } else {
+            result.and_then(|()| self.time_drop_scroll(surface, host))
         };
         self.layout.draws_frame = false;
         let result = result.and_then(|()| self.look_again(surface, host));
@@ -1671,7 +1678,7 @@ impl<'doc> Page<'doc> {
     }
 
     fn catch_up(&mut self, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
-        self.step_events(&[], &[], surface, host)?;
+        self.step_events(&[], &[], surface, host, false)?;
         self.look_again(surface, host)
     }
 
@@ -1681,6 +1688,7 @@ impl<'doc> Page<'doc> {
         scrolls: &[Scroll],
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
+        defer_bar_page: bool,
     ) -> Result<()> {
         if self.failed {
             if !std::mem::take(&mut self.retries) {
@@ -1708,7 +1716,14 @@ impl<'doc> Page<'doc> {
                 time: surface.now,
                 event: crate::controls::batch::Input::ReportSteps,
             };
-            self.control(&[report], surface, host, |_, _, _| Tap::default())?;
+            if defer_bar_page && let Some(state) = &mut self.interaction {
+                state.controls.defer_bar_page = true;
+            }
+            let reported = self.control(&[report], surface, host, |_, _, _| Tap::default());
+            if let Some(state) = &mut self.interaction {
+                state.controls.defer_bar_page = false;
+            }
+            reported?;
         }
         if surface.layout_only { Ok(()) } else { self.time_row(surface, host) }
     }
@@ -2037,7 +2052,7 @@ impl<'doc> Page<'doc> {
         if let Some(state) = &mut self.interaction { state.activation = None; }
         self.layout.answers.is_paused = true;
         let stepped = self
-            .step_events(events, &[], surface, host)
+            .step_events(events, &[], surface, host, true)
             .and_then(|()| {
                 if self.takes_rows(inputs) {
                     self.control_rows(inputs, surface, host, tap)
@@ -2551,6 +2566,11 @@ impl<'doc> Page<'doc> {
     pub fn host_row_facts(&mut self, id: InstanceId) -> Result<&crate::session::RowFacts> {
         self.layout.learn(&mut self.session)?;
         self.layout.row_facts(id, self.session.revision()).ok_or(Error::InvalidReference)
+    }
+
+    /// The rows that stay built for as long as a search of their list runs.
+    pub fn keep_for_search(&mut self, rows: Vec<(InstanceId, u32)>) {
+        self.layout.keep_for_search(rows.into_iter().map(|(list, row)| (list.0, row)).collect());
     }
 
     pub fn prepare_host_rows(&mut self) -> Result<()> {
@@ -3916,15 +3936,97 @@ impl<'doc> Page<'doc> {
     ) -> Result<bool> {
         self.catch_up(surface, host)?;
         if contents.kinds.is_empty() {
+            if let Some(state) = &mut self.interaction {
+                state.drops.rest();
+            }
             return Ok(false);
         }
-        if self.move_drag(Some(point), contents, surface, host)? {
-            self.move_drag(Some(point), contents, surface, host)?;
-        }
+        self.drag_over_live(point, contents, surface, host)?;
         Ok(self
             .interaction
             .as_ref()
             .is_some_and(|state| !state.drops.is_empty()))
+    }
+
+    fn drag_over_live(
+        &mut self,
+        point: Point,
+        contents: &DropContents,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<()> {
+        if self.move_drag(Some(point), contents, surface, host)? {
+            self.move_drag(Some(point), contents, surface, host)?;
+        }
+        self.scroll_drag(point, contents, surface)
+    }
+
+    fn scroll_drag(
+        &mut self,
+        point: Point,
+        contents: &DropContents,
+        surface: Surface,
+    ) -> Result<()> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let instances = self.session.instances();
+        let view = &state.view;
+        state.drops.scroll(
+            view.nodes(),
+            view.targets(),
+            instances,
+            point,
+            contents,
+            surface.now,
+            |instance| view.drawn_frame(instance),
+        );
+        Ok(())
+    }
+
+    fn time_drop_scroll(
+        &mut self,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<()> {
+        if !self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.drops.is_due(surface.now))
+        {
+            return Ok(());
+        }
+        self.safely(|page| {
+            let Some(pending) = page
+                .interaction
+                .as_mut()
+                .and_then(|state| state.drops.take_due(surface.now))
+            else {
+                return Ok(());
+            };
+            let moved = if let Some(e) = page.layout.live(pending.list) {
+                page.layout.cancel_scroll(e);
+                page.slides.stop(pending.list);
+                let moved = page.layout.follow_scroll(e, pending.step);
+                if moved
+                    && page.layout.layout.tree.n(e).kind == Kind::Scroll
+                    && let Some(state) = &mut page.interaction
+                {
+                    state.controls.bars.scrolled = Some((pending.list, surface.now));
+                }
+                moved
+            } else {
+                false
+            };
+            if moved {
+                let captured = page
+                    .interaction
+                    .as_ref()
+                    .map(|state| state.controls.capture(&mut page.session));
+                page.present_with_field(surface, host, false, None, captured)?;
+                page.leave_unseen_focus(host)?;
+            }
+            page.drag_over_live(pending.point, &pending.contents, surface, host)
+        })
     }
 
     pub fn drag_left(
@@ -3933,6 +4035,9 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<()> {
+        if let Some(state) = &mut self.interaction {
+            state.drops.rest();
+        }
         self.catch_up(surface, host)?;
         self.move_drag(None, contents, surface, host)?;
         Ok(())
@@ -3945,6 +4050,9 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<bool> {
+        if let Some(state) = &mut self.interaction {
+            state.drops.rest();
+        }
         self.catch_up(surface, host)?;
         self.sync_controls()?;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
@@ -4360,7 +4468,14 @@ impl<'doc> Page<'doc> {
             && self.pointer_route_with_platform(point, true, false, false, |_, _| false)? == crate::controls::page::PointerRoute::Page;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = state.view.scene().filter(|_| is_free);
-        Ok((scene.and_then(|scene| scene.field_near(self.session.instances(), point)), false))
+        Ok((
+            scene.and_then(|scene| {
+                scene.field_near(self.session.instances(), point, |id| {
+                    self.layout.element(id as usize).is_some_and(|e| self.layout.is_selected(e))
+                })
+            }),
+            false,
+        ))
     }
 
     pub fn set_typing_system(&mut self, system: crate::controls::input_keys::System) {
@@ -4439,10 +4554,15 @@ impl<'doc> Page<'doc> {
             if let (None, Some(press)) = (place, press) && self.search_clear_press(press.point, surface.grid.factor)?.is_some() {
                 return Ok(Outcome { left: was.is_none(), ..Outcome::default() });
             }
-            if press.is_some() && self.layout.holds_token() {
-                return Ok(Outcome::default());
-            }
             let (next, is_under) = self.field_to_focus(place, press)?;
+            if press.is_some() && self.layout.holds_token() {
+                if !is_under || self.layout.token_keeps_focus() {
+                    return Ok(Outcome::default());
+                }
+                if was.is_some() && was != next {
+                    return Ok(Outcome { handled: true, ..Outcome::default() });
+                }
+            }
             takes_press = press.map(|_| is_under);
             if let Some(instance) = next.filter(|&instance| is_under && self.is_time(instance)) {
                 part = press.map_or(Ok(Some(0)), |press| self.time_part(instance, press.point, host))?;
@@ -5045,6 +5165,7 @@ impl<'doc> Page<'doc> {
     }
 
     fn move_focus(&mut self, next: Option<u32>, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        self.layout.leave_held_token(next);
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| {
             let state = self.interaction.as_mut().ok_or(Error::PageFault)?;

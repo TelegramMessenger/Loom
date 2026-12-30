@@ -1728,6 +1728,55 @@ fn a_block_that_left_is_marked_once_beside_a_turning_wheel() {
 }
 
 #[test]
+fn still_drawings_between_two_spinners_stay_out_of_each_turn() {
+    let _guard = exclusive();
+    let still = [
+        Part::Block([2., 38., 116., 50.], 0., 0x203040ff),
+        Part::Block([5., 40., 110., 45.], 2., 0x4070a0ff),
+        Part::Text(0, [8., 58., 0.8], 1., 0xffffffff),
+    ];
+    for gap in 1..=still.len() {
+        let mut parts = vec![Part::Wheel(10., 8.)];
+        parts.extend_from_slice(&still[..gap]);
+        parts.push(Part::Wheel(74., 8.));
+        for scale in [1., 1.5, 2.] {
+            let plain = [2, 3, 4].map(|step| whole_at(&parts, scale, moment(step)));
+            assert!(plain.windows(2).all(|pair| pair[0] != pair[1]));
+            PARTS.set(parts.clone());
+            for show in [true, false] {
+                SHOWS_DAMAGE.set(show);
+                let mut stand = Stand::new(Content::Parts, scale);
+                stand.pass(moment(1));
+                let builds = STAGED.get();
+                for (step, expected) in (2..).zip(&plain) {
+                    let before = painted_items();
+                    stand.pass(moment(step));
+                    let drawn = painted_items() - before;
+                    let image = stand.pixels();
+                    if show {
+                        let area = image
+                            .chunks_exact(4)
+                            .zip(expected.chunks_exact(4))
+                            .filter(|(a, b)| a != b)
+                            .count();
+                        let panel = (120. * scale) as usize * (38. * scale) as usize * 4;
+                        assert!(
+                            area > 0 && area <= (120. * 38. * scale * scale) as usize,
+                            "marked {area} pixels at {scale}"
+                        );
+                        assert!(image[panel..] == expected[panel..]);
+                    } else {
+                        assert!(image == *expected, "step {step} at {scale}");
+                    }
+                    assert_eq!(drawn, 2 * COLORS.len());
+                }
+                assert_eq!(STAGED.get(), builds);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_moving_part_is_marked_where_it_is_now() {
     let _guard = exclusive();
     WAIT.set(Some(EVERY));
@@ -3969,6 +4018,97 @@ fn one_release_presents_the_same_pixels_without_staging_another_page() {
 }
 
 #[test]
+fn software_backdrops_do_not_reuse_pixels_from_before_a_scroll() {
+    use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
+    let _guard = exclusive();
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Frost { Above, Apart, Behind, None }
+    let edges = Edges { furthest: 100., length: 66., bounces_at_start: true, bounces_at_end: true };
+    let motion = Motion::fling(10., 0., 190., edges, 2., FlingCurve::Android).unwrap();
+    let times = [10. + 1. / 120., 10. + 2. / 120., 10. + 3. / 120., 10.125, motion.end_time()];
+    let width = 100.;
+    let viewport = [0., 8., width, 66.];
+    let parts = |shift: f32, clips, frost| {
+        let mut parts = vec![Part::Block([0., 0., 120., 90.], 0., 0x0a162aff)];
+        let header = Part::Frost([0., 6., width, 12.], 0., 1.);
+        if frost == Frost::Behind { parts.push(header); }
+        if clips { parts.push(Part::ClipOpen(viewport)); }
+        for row in 0..6 {
+            let y = row as f32 * 15. - shift;
+            parts.push(Part::Block([3., y + 1., 12., 12.], 6., COLORS[row % COLORS.len()]));
+            parts.push(Part::Text(2 + row % 2, [17., y + 11., 1.], 1., 0));
+        }
+        if clips { parts.push(Part::ClipClose); }
+        match frost {
+            Frost::Above => parts.push(header),
+            Frost::Apart => parts.push(Part::Frost([104., 6., 16., 12.], 0., 1.)),
+            Frost::Behind | Frost::None => {}
+        }
+        parts
+    };
+    let cpu = || Ok(Some(Box::new(gpui_renderer_cpu::CpuHeadlessRenderer::new()) as Box<dyn gpui::PlatformHeadlessRenderer>));
+    let open = |parts| {
+        CONTENT.set(Content::Parts);
+        PARTS.set(parts);
+    };
+    for scale in [1., 1.5, 2.] {
+        for frost in [Frost::Above, Frost::Apart, Frost::Behind, Frost::None] {
+            let fresh = if frost == Frost::Above {
+                // Compare the scroll's normal restages with a separate host
+                // which builds a whole frame from the same starting scene.
+                // A cold first render need not have the same glyph caches.
+                open(parts(0., false, frost));
+                let mut whole = Stand::using(draw, scale, cpu);
+                times.map(|time| {
+                    TEST_TIME.set(Some(time));
+                    PARTS.set(parts(motion.sample(time).position as f32, true, frost));
+                    whole.repaint();
+                    whole.pixels()
+                })
+            } else {
+                times.map(|time| {
+                    open(parts(motion.sample(time).position as f32, true, frost));
+                    Stand::using(draw, scale, cpu).pixels()
+                })
+            };
+            assert!(fresh.windows(2).any(|pair| pair[0] != pair[1]));
+            if frost == Frost::Above {
+                let stride = (120. * scale) as usize * 4;
+                let from = (6. * scale).round() as usize * stride;
+                let to = (18. * scale).round() as usize * stride;
+                assert!(fresh[0][from..to] != fresh[4][from..to], "the backdrop samples moving rows at {scale}");
+            }
+            open(parts(0., false, frost));
+            let mut stand = Stand::using(draw, scale, cpu);
+            assert!(!glass::loom_glass_supported());
+            let first = 3 + usize::from(frost == Frost::Behind);
+            let band = ScrollBand {
+                generation: 5, items: first..first + 12, viewport: rect(viewport[0], viewport[1], viewport[2], viewport[3]),
+                prepared: 0. ..=16., origin: 0., motion,
+            };
+            let retained = release_scroll(band);
+            assert_eq!(retained, frost != Frost::Above, "{frost:?} at {scale}");
+            stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+            let before = stand.painted().0;
+            for (time, pixels) in times.into_iter().zip(fresh) {
+                if retained {
+                    play_tick(&mut stand, time);
+                    assert_eq!(scroll_sample(5), Some(motion.sample(time)));
+                } else {
+                    // The rejected band follows the normal scroll path, which
+                    // redraws the rows and samples the software backdrop anew.
+                    TEST_TIME.set(Some(time));
+                    stand.change(&parts(motion.sample(time).position as f32, true, frost));
+                    assert!(scroll_sample(5).is_none());
+                }
+                assert!(stand.pixels() == pixels, "{frost:?} at {time} scale {scale}");
+            }
+            assert_eq!(stand.painted().0 - before, if retained { 0 } else { times.len() as u32 });
+        }
+    }
+}
+
+#[test]
 fn a_replacement_strip_reuses_the_lines_of_its_moving_rows() {
     use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
     let _guard = exclusive();
@@ -4137,6 +4277,7 @@ fn a_reason_stays_with_its_window_and_ends_with_the_log() {
     frame_log::system::open(false);
 }
 
+mod inline_tests;
 mod navigation_tests;
 
 #[test]

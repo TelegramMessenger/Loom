@@ -1687,8 +1687,7 @@ extern "C" fn loom_morph_apply(
     )
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn loom_page_open(
+pub fn loom_page_open(
     document: *const u8,
     length: usize,
     trust: u32,
@@ -1713,15 +1712,15 @@ pub extern "C" fn loom_page_open_hosted(
     config_length: usize,
     host: u64,
     call: Option<extern "C" fn(u64, u32, u64, usize)>,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
+) -> crate::LoomPageOpening {
+    guard(crate::LoomPageOpening::without_page(FAILED_ANSWER), || {
         let Some(call) = call else {
-            return REFUSED_ANSWER;
+            return crate::LoomPageOpening::without_page(REFUSED_ANSWER);
         };
         let asker = crate::page::host::Asker::new(host, call);
         lend(document, length, |doc| {
             lend(config, config_length, |settings| {
-                crate::page::open_hosted(doc, trust, settings, asker)
+                crate::page::open_with_facts(doc, trust, settings, asker)
             })
         })
     })
@@ -5133,6 +5132,7 @@ mod page_tests {
     mod code_field;
     mod key_entry;
     mod search_focus;
+    mod time_picker;
 
     #[test]
     fn glass_press_answers_include_the_pressed_pane_and_its_frame() {
@@ -6978,7 +6978,6 @@ control_calls! {
         SheetGrid::fits(loom_code_editor::Size::new(width, height), scale, used);
 }
 
-numbers!(code::Span code::Piece code::Frame code::MapBar);
 
 fn code_text<R>(text: *const u8, length: usize, failed: R, work: impl FnOnce(&str) -> R) -> R {
     lend(text, length, |text| match text.map(str::from_utf8) {
@@ -7021,30 +7020,6 @@ control_calls! {
         };
     fn loom_code_lines_locate(starts:*const usize,count:usize,length:usize,offset:usize) -> usize = 1,
         lend(starts, count, |a| loom_code_editor::LineOffsetIndex::locate(a.unwrap_or_default(), length, offset));
-    fn loom_code_map_width() -> f64 = 0., loom_code_editor::DEFAULT_WIDTH;
-    fn loom_code_map_info(text:*const u8,length:usize,width:f64) -> code::MapInfo = Default::default(),
-        code_text(text, length, Default::default(), |text| code::map_info(text, width));
-    fn loom_code_map_rows(text:*const u8,length:usize,width:f64,bars:*mut code::MapBar,count:usize) -> usize = 0,
-        if overlaps(text, length, bars, count) { Default::default() } else {
-            code_text(text, length, 0, |text| lend_mut(bars, count, |rows| code::map_rows(text, width, rows.unwrap_or_default())))
-        };
-    fn loom_code_map_layout(lines:usize,width:f64,height:f64) -> code::MapLayout = Default::default(), code::MapLayout::new(lines, width, height);
-    fn loom_code_map_diagnostic(layout:code::MapLayout,line:usize) -> code::Frame = Default::default(), layout.diagnostic(line);
-    fn loom_code_map_slider(layout:code::MapLayout,height:f64,visible:code::Frame) -> code::Frame = Default::default(), layout.slider(height, visible);
-    fn loom_code_map_offset(layout:code::MapLayout,y:f64,height:f64,visible:f64) -> f64 = 0., layout.offset(y, height, visible);
-    fn loom_code_copy(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, code::copy(id);
-    fn loom_code_buffer_new(syntax:u8,text:*const u8,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
-        code_text(text, length, REFUSED_ANSWER, |text| code::buffer(syntax, text));
-    fn loom_code_buffer_act(id:u64,action:u8,first:isize,second:isize,extending:bool,text:*const u8,length:usize) -> code::State = code::State::default(),
-        code_text(text, length, code::State::default(), |text| code::act(id, action, first, second, extending, text));
-    fn loom_code_buffer_text(id:u64,start:usize,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER, code::text(id, start, length);
-    fn loom_code_buffer_change(id:u64) -> code::Change = code::Change::default(), code::change(id);
-    fn loom_code_buffer_characters(id:u64) -> code::Span = code::Span::default(), code::characters(id);
-    fn loom_code_buffer_unit(id:u64,clicks:usize,offset:isize) -> code::Span = code::Span::default(), code::unit(id, clicks, offset);
-    fn loom_code_buffer_content(id:u64,offset:isize) -> code::Span = code::Span::default(), code::content(id, offset);
-    fn loom_code_buffer_line(id:u64,offset:isize) -> usize = 0, code::line(id, offset);
-    fn loom_code_buffer_line_start(id:u64,line:isize) -> usize = 0, code::line_start(id, line);
-    fn loom_code_buffer_brackets(id:u64,search:code::Brackets,ignored:bool) -> code::Brackets = code::NO_BRACKETS, code::brackets(id, search, ignored);
     fn loom_code_typing(syntax:u8,action:u8,text:*const u16,count:usize,location:isize,length:isize,typed:*const u8,size:usize) -> code::Edit = code::NO_EDIT,
         code_text(typed, size, code::NO_EDIT, |typed| lend(text, count, |text| {
             text.map_or(code::NO_EDIT, |text| code::typing(syntax, action, text, (location, length), typed))
@@ -7053,67 +7028,23 @@ control_calls! {
         lend(text, count, |text| code::text_brackets(text.unwrap_or_default(), caret, search, ignored));
     fn loom_code_snippet_caret(snippet:*const u8,length:usize) -> isize = -1,
         code_text(snippet, length, -1, |snippet| loom_code_editor::CodeTyping::caret_in_inserted(snippet).map_or(-1, |caret| caret as isize));
-    fn loom_code_layout_new(buffer:u64,width:f64,advance:f64) -> LoomBridgeAnswer = FAILED_ANSWER, code::layout(buffer, width, advance);
-    fn loom_code_layout_replace(id:u64,buffer:u64,change:code::Change) -> usize = 0, code::relayout(id, buffer, change);
-    fn loom_code_layout_row(id:u64,row:usize) -> code::Row = code::Row::default(), code::row(id, row);
-    fn loom_code_layout_row_at(id:u64,offset:isize,line:isize) -> usize = 0, code::row_at(id, offset, line);
-    fn loom_code_layout_x(id:u64,offset:isize,row:usize) -> f64 = 0., code::x(id, offset, row);
-    fn loom_code_layout_offset(id:u64,row:usize,x:f64) -> usize = 0, code::offset_in_row(id, row, x);
-    fn loom_code_layout_character(id:u64,x:f64,y:f64) -> isize = -1, code::character(id, x, y);
-    fn loom_code_layout_pieces(id:u64,row:usize,pieces:*mut code::Piece,count:usize) -> usize = 0,
-        lend_mut(pieces, count, |pieces| code::pieces(id, row, pieces.unwrap_or_default()));
-    fn loom_code_layout_frames(id:u64,location:isize,length:isize,first:usize,last:usize,breaks:bool,frames:*mut code::Frame,count:usize) -> usize = 0,
-        lend_mut(frames, count, |frames| code::frames(id, (location, length), (first, last), breaks, frames.unwrap_or_default()));
-    fn loom_code_layout_string(id:u64,start:usize,end:usize,text:*mut u8,length:usize) -> usize = 0,
-        lend_mut(text, length, |text| code::string(id, start, end, text.unwrap_or_default()));
-    fn loom_code_matches_new(buffer:u64,query:*const u8,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
-        code_text(query, length, REFUSED_ANSWER, |query| code::matches(buffer, query));
-    fn loom_code_matches_replace(id:u64,buffer:u64,change:code::Change) -> usize = 0, code::rematch(id, buffer, change);
-    fn loom_code_matches_ranges(id:u64,ranges:*mut code::Span,count:usize) -> usize = 0,
-        lend_mut(ranges, count, |ranges| code::ranges(id, ranges.unwrap_or_default()));
 }
 
 control_calls! {
-    fn loom_document_valid_name(name:*const u8,count:usize,limit:usize,dotted:bool) -> bool = false, code_text(name,count,false,|name|loom_runtime::binary::valid_name(name,limit,dotted));
     fn loom_binary_limits() -> loom_runtime::binary::DecodeLimits = loom_runtime::binary::LIMITS, loom_runtime::binary::LIMITS;
-    fn loom_binary_prefix(input:*const u8,len:usize) -> crate::page::document::Read = crate::page::document::INVALID,
-        lend(input,len,|data|data.map_or(crate::page::document::INVALID,|d|crate::page::document::read(loom_runtime::binary::prefix(d))));
-    fn loom_binary_long(input:*const u8,len:usize,start:usize) -> crate::page::document::Read = crate::page::document::INVALID,
-        lend(input,len,|data|data.map_or(crate::page::document::INVALID,|d|crate::page::document::read(loom_runtime::binary::long_varint(d,start))));
-    fn loom_binary_children(input:*const u8,len:usize,start:usize,nodes:u32,count:usize,output:*mut i32,slots:usize) -> crate::page::document::Read = crate::page::document::INVALID, {
-        if overlaps(input,len,output,slots) { return crate::page::document::INVALID; }
-        lend(input,len,|d|lend_written(output,slots,|o| Some(crate::page::document::read(loom_runtime::binary::child_indices(d?,start,nodes,count,o?))))).unwrap_or(crate::page::document::INVALID)
-    };
-    fn loom_document_fingerprint(input:*const u8,count:usize,start:usize,end:usize) -> u64 = 0,
-        lend(input,count,|d|d.and_then(|s|s.get(start..end)).map_or(0,crate::page::document::fingerprint));
-    fn loom_document_equal(input:*const u8,count:usize,a:usize,b:usize,length:usize) -> bool = false, lend(input,count,|d|{
-        let data = d?;
-        Some(data.get(a..)?.get(..length)? == data.get(b..)?.get(..length)?)
-    }).unwrap_or_default();
-    fn loom_prop_plan(nodes:usize,used:usize) -> crate::page::document::PoolPlan = Default::default(), crate::page::document::pool_plan(nodes,used);
-    fn loom_prop_list(input:*const u8,count:usize,state:*mut u32,len:usize,start:usize,end:usize,properties:usize,budget:usize,node:usize) -> crate::page::document::Reuse = crate::page::document::MISS, {
-        if overlaps(input,count,state,len) { return crate::page::document::MISS; }
-        lend(input,count,|data|lend_written(state,len,|storage| crate::page::document::reuse(data?,storage?,start,end,properties,budget,node))).unwrap_or(crate::page::document::MISS)
-    };
+    fn loom_binary_prefix(input:*const u8,len:usize,limits:loom_runtime::binary::ReadLimits) -> crate::page::document::tables::Read = crate::page::document::tables::INVALID,
+        lend(input,len,|data|data.map_or(crate::page::document::tables::INVALID,|d|crate::page::document::tables::prefix(d,limits)));
+    fn loom_document_validate(input:*const u8,len:usize,limits:loom_runtime::binary::ReadLimits,vectors:LoomVectorLimits) -> crate::page::document::tables::Read = crate::page::document::tables::INVALID,
+        lend(input,len,|data|data.map_or(crate::page::document::tables::INVALID,|d|crate::page::document::tables::validate(d,limits,vectors)));
     fn loom_handler_arguments(parameters:usize,supplied:usize) -> crate::page::document::Arguments = crate::page::document::arguments(0,0), crate::page::document::arguments(parameters,supplied);
     fn loom_document_async(exclusive:bool,actions:u32) -> bool = true, crate::page::document::asynchronous(exclusive,actions);
     fn loom_document_run(children:*const i32,count:usize) -> u16 = 0, lend(children,count,|d|d.map_or(0,crate::page::document::run));
     fn loom_binary_version(requested:u16,uses:crate::page::document::Uses,asynchronous:bool,shapes:bool,vectors:bool) -> u16 = requested, crate::page::document::version(requested,uses,asynchronous,shapes,vectors);
-    fn loom_binary_instruction(version:u16,tag:u8,operand:u8) -> bool = false, version >= loom_runtime::document::instruction_version(tag,operand);
-    fn loom_binary_action(version:u16,tag:u8) -> bool = false, version >= loom_runtime::document::action_version(tag);
-    fn loom_binary_timer(kind:u8,keyed:bool) -> bool = false, loom_runtime::document::valid_timer(kind,keyed);
-    fn loom_document_matching(fields:*const u16,count:usize,keys:*const u16,len:usize,output:*mut i32,capacity:usize) -> usize = 0, {
-        if overlaps(fields,count,output,capacity) || overlaps(keys,len,output,capacity) { return 0; }
-        lend(fields,count,|p|lend(keys,len,|k|lend_written(output,capacity,|o|crate::page::document::matching(p?,k?,o?)))).unwrap_or_default()
-    };
     fn loom_host_blur_limit(trust:u8) -> f64 = 0.0, crate::page::library::blur_limit(trust);
     fn loom_host_reason(code:u8) -> LoomBridgeAnswer = FAILED_ANSWER, crate::page::library::sensitive_reason(code);
     fn loom_host_allows(trust:u8,access:u8) -> bool = false, crate::page::library::allows(trust,access);
     fn loom_host_restricted(access:u8) -> bool = true, crate::page::library::restricted(access);
     fn loom_host_grants(kind:u8,access:u8,sensitive:bool) -> u64 = u64::MAX, crate::page::library::grants(kind,access,sensitive);
-    fn loom_document_validate(input:*const i32,count:usize,root:i32,limit:usize) -> i64 = 1, lend(input,count,|data| data.map_or(1,|d|crate::page::document::validate(d,root,limit)));
-    fn loom_document_branches(input:*const i32,count:usize,output:*mut u8,capacity:usize) -> u32 = FAILED, fill(input,count,output,capacity,crate::page::document::branches);
-    fn loom_document_secrets(input:*const i32,count:usize,output:*mut u8,capacity:usize) -> u32 = FAILED, fill(input,count,output,capacity,crate::page::document::secrets);
     fn loom_shape_policy() -> crate::page::merge::ShapePolicy = Default::default(), crate::page::merge::shape_policy();
     fn loom_shape_plan(count:usize,size:usize,next:u32) -> crate::page::merge::ShapePlan = Default::default(), crate::page::merge::shape_plan(count,size,next);
     fn loom_shape_recent(count:usize) -> usize = 0, crate::page::merge::recent_slot(count);
@@ -7598,8 +7529,6 @@ control_calls! {
         loom_glass::group::update(present.then_some(existing), spacing, factory, host);
     fn loom_glass_image_rect(rect:fields::Bounds,dark:bool) -> fields::Bounds = Default::default(),
         glass_sdf::image_rect(rect.into(), dark).into();
-    fn loom_glass_group_image_rect(rect:fields::Bounds,side:f64,spacing:f64,dark:bool) -> fields::Bounds = Default::default(),
-        glass_sdf::group_image_rect(rect.into(), side, spacing, dark).into();
     fn loom_glass_field_plan(width:f64,height:f64,scale:f64,side:f64,dark:bool) -> fields::Plan = Default::default(),
         fields::plan(width, height, scale, side, dark);
     fn loom_glass_fillable(words:*const u64,count:usize,scale:f64) -> bool = false,
@@ -7680,7 +7609,6 @@ control_calls! {
     fn loom_glide_offset(id:u64,time:f64) -> f64 = 0., crate::with::<GlidePlan,_>(id,|p|p.offset(time)).unwrap_or_default();
     fn loom_glide_speed(id:u64,time:f64) -> f64 = 0., crate::with::<GlidePlan,_>(id,|p|p.speed(time)).unwrap_or_default();
     fn loom_glide_momentum_end(id:u64,time:f64) -> f64 = time, crate::with::<GlidePlan,_>(id,|p|p.momentum_end_sample_time(time)).unwrap_or(time);
-    fn loom_glide_samples(id:u64,start:f64,limit:f64) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::samples(id,start,limit);
     fn loom_scroll_bend_length() -> usize = 0, 4 + 2 * loom_motion::scroll_bend::profile().points.len();
     fn loom_scroll_bend(view:scroll::BendView,clips:*const f64,count:usize,geometry:*mut f32,length:usize) -> scroll::BendPlan = Default::default(), {
         let mut plan = scroll::BendPlan::default();
@@ -7803,14 +7731,28 @@ mod glass_touch {
 use loom_glass::{
     Point as GlassPoint, Rect as GlassRect, Size as GlassSize,
     press::{Press as GlassPress, PressDisplay, PressMotion, PressState, PressTiming},
-    segments::{SegmentPill, SegmentSize},
+    segments::{SegmentSize, SegmentedLayout},
 };
+
+#[repr(C)]
+struct PressSizes {
+    scale: f64,
+    little: f64,
+    big: f64,
+    side: f64,
+}
+
+impl Default for PressSizes {
+    fn default() -> Self {
+        Self { scale: 1.0, little: 0.0, big: 0.0, side: 0.0 }
+    }
+}
 
 control_calls! {
     fn loom_glass_press_initial() -> PressMotion = PressMotion::default(), PressMotion::default();
-    fn loom_glass_press_begin(m:PressMotion, p:GlassPoint, t:f64, timing:PressTiming, lead:f64, instant:bool) -> PressMotion = m, {
+    fn loom_glass_press_begin(m:PressMotion, p:GlassPoint, t:f64, timing:PressTiming, lead:f64) -> PressMotion = m, {
         let mut next = m;
-        next.press(p, t, timing, lead, instant);
+        next.press(p, t, timing, lead, false);
         next
     };
     fn loom_glass_press_drag(m:PressMotion, p:GlassPoint, t:f64, distance:f64) -> PressMotion = m, {
@@ -7818,67 +7760,38 @@ control_calls! {
         next.drag(p, t, distance);
         next
     };
-    fn loom_glass_press_end(m:PressMotion, p:GlassPoint, t:f64, timing:PressTiming, cutoff:f64) -> PressMotion = m, {
+    fn loom_glass_press_end(m:PressMotion, p:GlassPoint, t:f64, timing:PressTiming) -> PressMotion = m, {
         let mut next = m;
-        next.release(p, t, timing, (!cutoff.is_nan()).then_some(cutoff));
+        next.release(p, t, timing, None);
         next
     };
     fn loom_glass_press_state(m:PressMotion, t:f64, d:PressDisplay) -> PressState = PressState::REST, m.state(t, d);
-    fn loom_glass_press_cutoff(w:f64) -> f64 = f64::NAN, GlassPress::release_cutoff_for(w).unwrap_or(f64::NAN);
-    fn loom_glass_press_side(w:f64, h:f64) -> f64 = 0.0, GlassPress::glow_side(w, h);
-    fn loom_glass_press_scale(w:f64, h:f64) -> f64 = 1.0, GlassPress::pressed_scale_for(w, h);
-    fn loom_glass_press_levels(w:f64) -> GlassPoint = GlassPoint::default(), {
+    fn loom_glass_press_sizes(w:f64, h:f64) -> PressSizes = PressSizes::default(), {
         let (little, big) = GlassPress::glow_levels(w);
-        GlassPoint::new(little, big)
+        PressSizes { scale: GlassPress::pressed_scale_for(w, h), little, big, side: GlassPress::glow_side(w, h) }
     };
     fn loom_glass_lens_source(r:GlassRect, scale:f64) -> GlassSize = GlassSize::default(), GlassPress::lens_source_size(r, scale);
 }
 
-#[derive(Default)]
-#[repr(C)]
-struct SegmentMetrics {
-    height: f64,
-    inset: f64,
-    padding: f64,
-    gap: f64,
-    pill_height: f64,
-    lift_x: f64,
-    lift_y: f64,
-    displacement: f64,
-}
-
-fn segment_size(kind: u8) -> SegmentSize {
-    match kind {
-        1 => SegmentSize::ExtraLarge,
-        2 => SegmentSize::Large,
-        _ => SegmentSize::Regular,
-    }
+fn segment_named(bytes: &[u8]) -> Option<SegmentSize> {
+    std::str::from_utf8(bytes).ok().and_then(SegmentSize::from_name)
 }
 
 control_calls! {
     fn loom_glass_segment_name(bytes:*const u8, count:usize) -> u8 = 0, lend(bytes, count, |text| {
-        match text.and_then(|b| std::str::from_utf8(b).ok()).and_then(SegmentSize::from_name) {
+        match text.and_then(segment_named) {
             Some(SegmentSize::ExtraLarge) => 1,
             Some(SegmentSize::Large) => 2,
             Some(SegmentSize::Regular) => 3,
             None => 0,
         }
     });
-    fn loom_glass_segment_metrics(kind:u8) -> SegmentMetrics = SegmentMetrics::default(), {
-        let size = segment_size(kind);
-        SegmentMetrics {
-            height: size.height(),
-            inset: size.pill_inset(),
-            padding: size.label_padding(),
-            gap: size.pill_gap(),
-            pill_height: size.pill_height(),
-            lift_x: size.lift_outset_x(),
-            lift_y: size.lift_outset_y(),
-            displacement: size.displacement_height(),
+    fn loom_glass_segment_control(name:*const u8, length:usize, advances:*const f64, count:usize) -> GlassSize = GlassSize::default(), lend(name, length, |name| lend_optional(advances, count, |advances| {
+        match (name.and_then(segment_named), advances) {
+            (Some(size), Some(advances)) => SegmentedLayout::new(advances, size).control_size,
+            _ => GlassSize::default(),
         }
-    };
-    fn loom_glass_segment_pill(kind:u8, x:f64, advance:f64) -> SegmentPill = SegmentPill::default(), segment_size(kind).pill(x, advance);
-    fn loom_glass_segment_width(kind:u8, next:f64, empty:bool) -> f64 = 0.0, segment_size(kind).control_width(next, empty);
+    }));
 }
 
 use crate::scroll::{ControlRect, JumpPlan};
@@ -8508,11 +8421,6 @@ fn shown_string<T>(text: *const u8, length: usize, work: impl FnOnce(&str) -> Op
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_shown_holds(start: isize, length: isize, limit: isize) -> bool {
-    guard(false, || shown_text::holds(start, length, limit))
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_shown_range(text: *const u8, count: usize, offset: isize, utf16: bool, paragraph: bool) -> ShownRange {
     guard(NO_RANGE, || code_text(text, count, None, |s| {
         let range = if paragraph {
@@ -8530,20 +8438,6 @@ extern "C" fn loom_shown_copy(text: *const u8, count: usize, start: isize, end: 
     guard(FAILED_ANSWER, || crate::bytes(|| shown_string(text, count, |s| {
         let range = usize::try_from(start).ok()?..usize::try_from(end).ok()?;
         Some(shown_text::copy(s, range, utf16)?.as_bytes().to_vec())
-    })))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_shown_matches(text: *const u8, count: usize, query: *const u8, length: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || crate::bytes(|| shown_string(text, count, |s| {
-        shown_string(query, length, |q| {
-            let mut bytes = Vec::new();
-            shown_text::matches(s, q, |range| {
-                bytes.extend_from_slice(&(range.start as u32).to_le_bytes());
-                bytes.extend_from_slice(&(range.len() as u32).to_le_bytes());
-            });
-            Some(bytes)
-        })
     })))
 }
 
@@ -8889,39 +8783,9 @@ mod cluster_tests {
 
 use crate::find_text;
 
-numbers!(find_text::Glyph);
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_find_segments(glyphs: *const find_text::Glyph, count: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        if count>1_048_576 { return REFUSED_ANSWER; }
-        crate::bytes(|| lend(glyphs,count,|gs| find_text::segments(gs?)))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_find_glyphs(glyphs: *const find_text::Glyph,count:usize, start:isize, length:isize, join:bool, result:*mut find_text::Glyph, capacity:usize) -> usize {
-    guard(0, || {
-        if count>1_048_576 || capacity!=count || overlaps(glyphs,count,result,capacity) {return 0;}
-        lend(glyphs,count,|gs| {
-            let Some(gs)=gs else {return 0;};
-            let found=find_text::visible(gs,start,length,join);
-            lend_written(result,capacity,|output| {
-                let Some(target)=output.and_then(|o|o.get_mut(..found.len())) else {return 0;};
-                target.copy_from_slice(&found);
-                found.len()
-            })
-        })
-    })
-}
-
 control_calls! {
     fn loom_shown_unit(clicks:isize,whole:bool) -> u8 = 0, find_text::unit(clicks,whole);
     fn loom_shown_extend(start:isize,end:isize,index:isize) -> ShownRange = NO_RANGE, if index < 0 {ShownRange{start,end}} else {ShownRange{start:start.min(index),end:end.max(index)}};
-    fn loom_shown_pressed(x:f64,y:f64,px:f64,py:f64) -> bool = false, find_text::pressed(x,y,px,py);
-    fn loom_shown_origin(content:ControlRect,width:f64,height:f64,center:bool,end:bool) -> ControlRect = ControlRect::default(), find_text::origin(content,width,height,center,end);
-    fn loom_find_omission(laid:bool,secret:bool,empty:bool,displayed:bool,plain:bool) -> u8 = 0, find_text::omission(laid,secret,empty,displayed,plain);
-    fn loom_find_entry(current:bool,index:isize,count:isize,start:isize,length:isize,limit:isize) -> bool = false, current && index>=0 && index<count && length>0 && shown_text::holds(start,length,limit);
 }
 
 use loom_runtime::access as spoken;
@@ -8987,8 +8851,6 @@ control_calls! {
         lend(frames, count, |frames| lend(numbers, length, |numbers| lend(format, format_length, |format|
             request.planned(frames.unwrap_or_default(), glass::plan::inputs(numbers.unwrap_or_default(), low, high), format.and_then(|t| str::from_utf8(t).ok()).unwrap_or_default()))));
     fn loom_glass_geometry(plan:loom_glass::PyramidPlan) -> glass::plan::Derived = glass::plan::Derived::default(), glass::plan::Derived::from(&plan);
-    fn loom_glass_model(words:*const u64,count:usize,pixels:*const u8,length:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
-        lend(words, count, |input| lend(pixels, length, |pixels| glass::code::read(input, pixels)));
     fn loom_glass_recipe(input:*const f64,count:usize,values:*mut f64,length:usize) -> u32 = FAILED, {
         if length > glass::recipe::SCENE { REFUSED }
         else { fill(input, count, values, length, glass::recipe::write) }
@@ -9009,22 +8871,9 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_find_scan(total:isize,processed:isize,rows:isize,glyphs:isize,results:isize,omitted:bool) -> find_text::Scan = find_text::Scan::default(), find_text::scan(total,processed,rows,glyphs,results,omitted);
-    fn loom_find_style(plain:bool,counter_empty:bool,roll_null:bool,effects:bool,frames:bool,above:bool,below:bool) -> bool = false, plain && counter_empty && roll_null && !effects && !frames && !above && !below;
-    fn loom_find_keep(complete:bool,size:isize,room:isize) -> bool = false, complete && size<=room;
-    fn loom_find_notify(observed:bool,notifying:bool) -> bool = false, observed && !notifying;
 }
 
 control_calls! {
-    fn loom_selection_press(clicks:isize,shift:bool,native:bool,disabled:bool,whole:bool) -> find_text::SelectionPress = find_text::SelectionPress::default(), find_text::selection(clicks,shift,native,disabled,whole);
-    fn loom_selection_hit(x:f64,y:f64,width:f64,height:f64) -> bool = false, crate::page::selection::hit(x,y,width,height);
-    fn loom_selection_word(index:isize,lower:isize,upper:isize,length:isize) -> isize = -1, index.min(upper.saturating_sub(1)).max(lower).min(length.saturating_sub(1));
-    fn loom_selection_union(a:isize,b:isize,c:isize,d:isize) -> ShownRange = NO_RANGE, {
-        let range = crate::page::selection::union(a..b,c..d);
-        ShownRange { start: range.start, end: range.end }
-    };
-    fn loom_selection_piece(previous:ShownRange,line:isize,lower:isize,upper:isize,a:isize,i:isize,b:isize,j:isize) -> ShownRange = NO_RANGE, find_text::select_piece((previous.start,previous.end),line,(lower,upper),(a,i),(b,j)).map_or(NO_RANGE,|(start,end)|ShownRange{start,end});
-    fn loom_selection_stale(has_box:bool,unchanged:bool) -> bool = false, has_box && !unchanged;
 }
 control_calls! {
     fn loom_scroll_fraction(view:scroll::Viewport) -> f64 = 0., view.position().scrolled_percent();
@@ -9190,25 +9039,9 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_find_clip(plain:bool,root:bool,clips:bool,scroll:bool,scrolled:bool,viewport:bool,radius:f64) -> find_text::Clip = find_text::Clip::default(), find_text::clip(plain,root,clips,scroll,scrolled,viewport,radius);
-    fn loom_find_cut(rect:ControlRect,clip:ControlRect,x:f64,y:f64,glyph:bool) -> ControlRect = ControlRect::default(), find_text::clipped(rect,clip,x,y,glyph);
-    fn loom_find_upright(x:f64,y:f64,xy:f64,yx:f64) -> bool = false, (xy-y).abs()<0.0001 && (yx-x).abs()<0.0001;
-    fn loom_find_visit(budget:isize,hidden:bool,opacity:f64,lazy:bool,children:isize,rows:isize,text:bool) -> find_text::Visit = find_text::Visit::default(), find_text::visit(budget,hidden,opacity,lazy,children,rows,text);
-    fn loom_find_budget(maximum:isize) -> isize = 0, maximum.clamp(0,1_048_576);
-    fn loom_find_current(pending:bool,same:bool) -> bool = false, !pending && same;
-    fn loom_find_access(trusted:bool,pending:bool,hidden:bool,blocked:bool) -> bool = false, trusted && !pending && !hidden && !blocked;
-    fn loom_find_valid(same:bool,theme:isize,previous:isize,generation:u64,initial:u64,width:f64,height:f64,w:f64,h:f64) -> bool = false, same && theme==previous && generation==initial && width==w && height==h;
-    fn loom_find_first_line(height:f64,viewport:f64,bottom:f64) -> bool = false, height>viewport-bottom;
-    fn loom_find_center(mid:f64,view:f64,content:f64,offset:f64) -> f64 = 0., find_text::center(mid,view,content,offset);
-    fn loom_find_record(i:isize,n:isize) -> bool = false, i>=0 && i<n;
 }
 
 control_calls! {
-    fn loom_find_scope(lazy:bool,inactive:bool,list:bool,grid:bool,resources:bool) -> bool = false, lazy && !inactive && list && !grid && !resources;
-    fn loom_find_visible(hidden:bool,opacity:f64,pager:bool) -> bool = false, !hidden && opacity>0. && !pager;
-    fn loom_find_moving(effects:bool,scale:f64,x:f64,y:f64,angle:f64) -> bool = true, effects || scale!=1. || x!=1. || y!=1. || angle!=0.;
-    fn loom_find_static(moves:bool,clip:bool,scroll:bool) -> bool = false, !moves && (!clip || scroll);
-    fn loom_find_cache(observed:bool,evaluate:bool,image:bool) -> bool = false, observed && !evaluate && !image;
 }
 
 control_calls! {
@@ -9291,12 +9124,12 @@ control_calls! {
 numbers!(find_text::Mark);
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_selection_marks(kind:u8,rects:*const ControlRect,count:usize,a:f64,b:f64,output:*mut find_text::Mark,capacity:usize)->usize{
+extern "C" fn loom_selection_marks(rects:*const ControlRect,count:usize,outer:f64,inner:f64,output:*mut find_text::Mark,capacity:usize)->usize{
     guard(0,||{
         if count>1_048_576 || capacity>4_194_304 || overlaps(rects,count,output,capacity) {return 0;}
         lend(rects,count,|input|lend_written(output,capacity,|out|{
             let (Some(input),Some(out))=(input,out) else{return 0;};
-            let marks=find_text::marks(kind,input,a,b);
+            let marks=find_text::block_corners(input,outer,inner);
             let Some(to)=out.get_mut(..marks.len()) else{return 0;};
             to.copy_from_slice(&marks);
             marks.len()
@@ -9364,17 +9197,7 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_selection_context(permission:i8,key:i8,hosted:bool,selected:bool) -> find_text::SelectionContext = find_text::SelectionContext::default(), find_text::selection_context(permission,key,hosted,selected);
-    fn loom_selection_set(element:bool,permitted:bool,start:isize,length:isize,limit:isize) -> u8 = 0, find_text::set_selection(element,permitted,start,length,limit);
-    fn loom_selection_active(element:bool,start:isize) -> bool = false, element && start!=isize::MAX;
-    fn loom_selection_clear(same:bool,anchor:bool) -> bool = false, same || anchor;
-    fn loom_selection_selected(permitted:bool,length:isize,same:bool) -> bool = false, permitted && length>0 && same;
-    fn loom_selection_copy(permitted:bool,hosted:bool) -> u8 = 0, if !permitted {0} else if hosted {1} else {2};
-    fn loom_selection_attributed(start:isize,length:isize,limit:isize) -> bool = false, length>0 && shown_text::holds(start,length,limit);
     fn loom_text_menu_kind(text:bool,hidden:bool,local:bool,parent:bool,selectable:bool) -> u8 = 0, find_text::menu_kind(text,hidden,local,parent,selectable);
-    fn loom_text_menu_plan(anywhere:bool,start:isize,length:isize,limit:isize,link:bool,header:bool,selection:bool,native:bool) -> find_text::CopyPlan = find_text::CopyPlan::default(), find_text::copy_plan(anywhere,start,length,limit,link,header,selection,native);
-    fn loom_text_menu_present(paragraph:bool,selection:bool,disabled:bool) -> u8 = 0, if !paragraph && !selection {1} else if disabled {0} else {2};
-    fn loom_text_menu_select(selectable:bool,same:bool) -> bool = false, selectable && !same;
 }
 
 control_calls! {
@@ -9404,11 +9227,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_find_walk(processed:isize,total:isize,first:isize,rows:isize,glyphs:isize,results:isize,now:f64,deadline:f64) -> isize = -2, find_text::walk(processed,total,first,rows,glyphs,results,now,deadline);
-    fn loom_find_within(start:isize,count:isize,offset:isize,length:isize,total:isize) -> isize = -1, find_text::within(start,count,offset,length,total);
-    fn loom_find_balance(glyphs:isize,spent:isize) -> isize = 0, glyphs.saturating_sub(spent);
-    fn loom_find_reuse(cost:isize,glyphs:isize) -> bool = false, cost<=glyphs;
-    fn loom_find_retain(cached:bool,spoiler:bool) -> bool = false, !cached && !spoiler;
 }
 
 control_calls! {
@@ -9450,25 +9268,10 @@ control_calls! {
     fn loom_menu_delay(kind:u8) -> f64 = 0., menu::delay(kind);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_selection_matches(source:*const u8,n:usize,shown:*const u8,count:usize)->bool{
-    guard(false, || n==count && shown_string(source,n,|a|shown_string(shown,count,|b|Some(a==b))).unwrap_or(false))
-}
 control_calls! {
-    fn loom_selection_release(clicks:isize,shift:bool,native:bool,anchored:bool,pressed:bool,same:bool,length:isize,selected:bool) -> find_text::Release = find_text::Release::default(), find_text::release(clicks,shift,native,anchored,pressed,same,length,selected);
-    fn loom_selection_source(hosted:bool,paragraph:bool,original:bool,matching:bool) -> u8 = 0, find_text::copy_source(hosted,paragraph,original,matching);
-    fn loom_selection_links(library:bool,markdown:bool) -> u8 = 0, find_text::copy_links(library,markdown);
-    fn loom_selection_box(text:bool,hidden:bool) -> bool = false, text && !hidden;
-    fn loom_selection_spans(host:bool,empty:bool) -> bool = false, !host && !empty;
-    fn loom_selection_local(x:f64,y:f64,left:f64,top:f64) -> scroll::ControlRect = scroll::ControlRect::default(), scroll::ControlRect{x:x-left,y:y-top,..Default::default()};
-    fn loom_text_menu_passive(text:bool,selectable:bool,disabled:bool,direct:bool) -> bool = false, find_text::menu_passive(text,selectable,disabled,direct);
-    fn loom_text_menu_yields(opens:bool,yields:bool) -> bool = false, opens && yields;
 }
 
 control_calls! {
-    fn loom_find_plane(hidden:bool,opacity:f64,mask:bool,shader:bool,filters:bool,affine:bool,identity:bool) -> bool = false, find_text::plane(hidden,opacity,mask,shader,filters,affine,identity);
-    fn loom_find_node(count:usize,kind:u8,pager:bool,width:f64,height:f64,plain:bool,runs:bool) -> u8 = 0, find_text::supported_node(count,kind,pager,width,height,plain,runs);
-    fn loom_find_runs(images:bool,host:bool) -> bool = false, images && !host;
 }
 
 #[unsafe(no_mangle)]
@@ -9540,23 +9343,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_selection_copier(after:u8,rich:bool,plain:bool) -> u8 = 0, find_text::copier(after,rich,plain);
-}
-
-numbers!(find_text::Match);
-#[unsafe(no_mangle)]
-extern "C" fn loom_find_groups(hits:*const find_text::Match,count:usize,ends:*mut i64,capacity:usize)->usize{
-    guard(0, || {
-        if count>1_048_576 || capacity!=count || overlaps(hits,count,ends,capacity) {return 0;}
-        lend(hits,count,|data|lend_mut(ends,capacity,|out|data.zip(out).map_or(0,|(hits,ends)|find_text::runs(hits,ends))))
-    })
-}
-#[unsafe(no_mangle)]
-extern "C" fn loom_find_validate(hits:*const find_text::Match,count:usize,selection:find_text::Match,lengths:*const i64,size:usize)->bool{
-    guard(false, || {
-        if count>1_048_576 || size>1_048_576 {return false;}
-        lend(hits,count,|data|lend(lengths,size,|limits|data.zip(limits).is_some_and(|(hits,lengths)|find_text::accepts(hits,selection,lengths))))
-    })
 }
 
 control_calls! {
@@ -9645,20 +9431,6 @@ extern "C" fn loom_selection_lines(input:*const find_text::Line,count:usize,widt
     })
 }
 
-numbers!(find_text::Ink find_text::Run find_text::Exclusion);
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_find_ink(text:*const u16,units:usize,hidden:*const find_text::Exclusion,exclusions:usize,runs:*const find_text::Run,lines:usize,ink:*const find_text::Ink,count:usize,output:*mut find_text::Glyph,capacity:usize)->usize {
-    guard(0, || {
-        if units > 16*1024*1024 || exclusions > 1_048_576 || count > 1_048_576 || lines > count || capacity != count
-            || overlaps(text,units,output,capacity) || overlaps(hidden,exclusions,output,capacity)
-            || overlaps(runs,lines,output,capacity) || overlaps(ink,count,output,capacity) {return 0;}
-        lend(text,units,|text| lend(hidden,exclusions,|hidden| lend(runs,lines,|runs| lend(ink,count,|ink| {
-            lend_written(output,capacity,|output| find_text::ink(text?,hidden?,runs?,ink?,output?))
-        })))).unwrap_or(0)
-    })
-}
-
 control_calls! {
     fn loom_menu_slider(low:f64,high:f64,value:f64,has_mid:bool,mid:f64) -> menu::SliderBounds = menu::SliderBounds::default(), menu::slider(low,high,value,has_mid,mid);
     fn loom_menu_tile_size(size:f64) -> f64 = 26., if size.is_finite() && size > 0. { size } else { 26. };
@@ -9687,35 +9459,20 @@ control_calls! {
     fn loom_split_new() -> LoomBridgeAnswer = FAILED_ANSWER, split::new();
     fn loom_split_tokens(id:u64,names:*const u8,length:usize,sizes:*const usize,values:*const f64,count:usize) -> () = (),
         lend(names, length, |names| lend(sizes, count, |sizes| lend(values, count, |values| split::set_tokens(id, names, sizes, values))));
-    fn loom_split_tell(id:u64,host:split::LoomSplitHost,ask:split::LoomSplitAsk,panes:*const split::LoomSplitInsets,count:usize) -> split::LoomSplitPlan = Default::default(),
-        lend(panes, count, |panes| split::tell(id, host, ask, panes));
+    fn loom_split_tell(id:u64,page:u64,host:split::LoomSplitHost,ask:split::LoomSplitAsk,panes:*const split::LoomSplitInsets,count:usize) -> split::LoomSplitPlan = Default::default(),
+        lend(panes, count, |panes| split::tell(id, page, host, ask, panes));
     fn loom_split_acts(id:u64,acts:*mut split::LoomSplitAct,count:usize) -> bool = false, lend_written(acts, count, |acts| split::take_acts(id, acts));
     fn loom_split_can_show(id:u64,width:f64,minimum:f64) -> bool = false, split::with(id, |split| split.can_show_trailing(width,minimum));
 }
 
 use crate::step_slider::{self, Change, Edges, State, Track};
-use loom_runtime::controls::step_slider::{Geometry, StepSlider};
+use loom_runtime::controls::step_slider::StepSlider;
 
 control_calls! {
     fn loom_step_track(size:LoomVectorPoint,count:isize,edges:Edges,titled:bool,markers:*const f64,length:usize,scale:f64) -> Track = Default::default(),
         lend(markers, length, |markers| Track::new(size,count,edges,titled,markers.unwrap_or_default(),scale));
     fn loom_step_index(value:f64,count:isize) -> isize = 0, StepSlider::index(value,step_slider::step(count)) as isize;
-    fn loom_step_passed(index:isize,position:f64) -> bool = false, Geometry::passed(step_slider::step(index),position);
-    fn loom_step_marks(track:Track) -> isize = 0, track.geometry().marks().end as isize;
-    fn loom_step_stride(track:Track) -> isize = 1, track.geometry().stride() as isize;
-    fn loom_step_center(track:Track,index:isize) -> f64 = 0., track.geometry().center(step_slider::step(index));
-    fn loom_step_line(track:Track) -> ControlRect = Default::default(), track.geometry().line().into();
-    fn loom_step_square(track:Track,index:isize) -> ControlRect = Default::default(), track.geometry().square(step_slider::step(index)).into();
-    fn loom_step_dot(track:Track,index:isize) -> ControlRect = Default::default(), track.geometry().dot(step_slider::step(index)).into();
-    fn loom_step_marker(track:Track,index:isize,size:LoomVectorPoint) -> ControlRect = Default::default(), track.marker(index,size);
-    fn loom_step_caption(track:Track,size:LoomVectorPoint) -> ControlRect = Default::default(), track.caption(size);
-    fn loom_step_title_room(previous:ControlRect,title:ControlRect,image:ControlRect,has_image:bool) -> LoomVectorPoint = Default::default(),
-        step_slider::title_room(previous,title,has_image.then_some(image));
-    fn loom_step_title(track:Track,index:isize,title:LoomVectorPoint,image:LoomVectorPoint,has_image:bool,room:LoomVectorPoint,has_room:bool) -> step_slider::Title = Default::default(),
-        track.title(index,title,has_image.then_some(image),has_room.then_some(room));
-    fn loom_step_thumb(track:Track,position:f64) -> ControlRect = Default::default(), track.geometry().thumb(position).into();
     fn loom_step_rect(track:Track,index:isize) -> ControlRect = Default::default(), track.step_rect(index);
-    fn loom_step_place(state:State,time:f64) -> f64 = 0., state.slider().position(time);
     fn loom_step_show(state:State,value:f64,count:isize,changed:bool,time:f64) -> Change = state.rejected(), state.show(value,count,changed,time);
     fn loom_step_nudge(state:State,delta:isize) -> Change = state.rejected(), state.nudge(delta);
 }
@@ -9733,12 +9490,6 @@ control_calls! {
     };
     fn loom_segments_hit(look:Look,x:f64,slots:*const ControlRect,count:usize) -> isize = -1,
         lend(slots, count, |slots| look.hit(x, slots.unwrap_or_default()));
-    fn loom_segments_label(look:Look,size:LoomVectorPoint,slot:ControlRect,scale:f64) -> ControlRect = Default::default(),
-        look.label(size, slot, scale);
-    fn loom_segments_text(look:Look,size:LoomVectorPoint,label:LoomVectorPoint,scale:f64) -> ControlRect = Default::default(),
-        look.text(size, label, scale);
-    fn loom_segments_icon(look:Look,index:isize,text_width:f64,label:LoomVectorPoint,scale:f64) -> ControlRect = Default::default(),
-        look.icon(index, text_width, label, scale);
     fn loom_segments_selection(position:f64,slots:*const ControlRect,count:usize) -> ControlRect = Default::default(),
         lend(slots, count, |slots| segments::selection(position, slots.unwrap_or_default()));
 }
@@ -9752,8 +9503,6 @@ control_calls! {
         lend(labels, count, |labels| state.apply(look, labels.unwrap_or_default(), whole(index, has_index), has_position.then_some(position), titles, resets, clears));
     fn loom_segments_reveal(state:Record,look:Look,labels:*const f64,count:usize,position:f64) -> Step = state.rejected(),
         lend(labels, count, |labels| state.reveal(look, labels.unwrap_or_default(), position));
-    fn loom_segments_scroll(state:Record,look:Look,labels:*const f64,count:usize,offset:f64) -> Step = state.rejected(),
-        lend(labels, count, |labels| state.scroll(look, labels.unwrap_or_default(), offset));
     fn loom_segments_viewport(state:Record,look:Look,labels:*const f64,count:usize) -> Step = state.rejected(),
         lend(labels, count, |labels| state.viewport(look, labels.unwrap_or_default()));
     fn loom_segments_select(state:Record,look:Look,spring:f64,position:f64,animated:bool,now:f64,reduce_motion:bool) -> Step = state.rejected(),
@@ -9785,13 +9534,10 @@ control_calls! {
         time_picker::frames(size,colon,[hours,minutes,seconds],has_seconds);
     fn loom_time_contains(field:ControlRect,x:f64,y:f64) -> bool = false, time_picker::contains(field,x,y);
     fn loom_time_limit(field:isize) -> isize = 0, pickers::TimeValue::limit(field as usize) as isize;
-    fn loom_time_press(state:PickerEdit,code:u16,shift:bool,busy:bool,enabled:bool) -> time_picker::Press = state.ignored(),
-        state.press(pickers::time_key(code,shift,busy,enabled));
     fn loom_time_press_name(state:PickerEdit,name:*const u8,count:usize,shift:bool,busy:bool,enabled:bool) -> time_picker::Press = state.ignored(),
         shown_string(name,count,|s| Some(state.press(pickers::time_key_name(s,shift,busy,enabled)))).unwrap_or_else(|| state.ignored());
     fn loom_time_begin(state:PickerEdit,field:isize,enabled:bool) -> PickerEdit = state.rejected(),
         state.begin(field, enabled);
-    fn loom_time_end(state:PickerEdit) -> PickerEdit = state.rejected(), state.update(|p| { p.end(); true });
     fn loom_time_select(state:PickerEdit,field:isize) -> PickerEdit = state.rejected(), state.update(|p| p.select(field as usize));
     fn loom_time_show(state:PickerEdit,time:ClockFields) -> PickerEdit = state.rejected(), state.update(|p| p.show(time.into()));
     fn loom_time_tabs_out(state:PickerEdit,forward:bool) -> bool = false, state.picker().tabs_out(forward);

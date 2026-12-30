@@ -205,7 +205,33 @@ impl Stage {
     }
 }
 
+pub(super) struct PageCuts {
+    ranges: [[usize; 3]; 2],
+    marks: Box<[(usize, u16)]>,
+}
+
 impl Draft {
+    fn page_ranges(&self) -> Option<[[usize; 3]; 2]> {
+        let [a, b] = self.tracks.as_slice() else { return None };
+        let ranges = [a.spec, b.spec];
+        if ranges.iter().any(|spec| spec.property != 0)
+            || a.spec.first < b.spec.end && b.spec.first < a.spec.end { return None; }
+        Some(ranges.map(|s| [s.views, s.first, s.end]))
+    }
+
+    pub(super) fn page_cuts(&self) -> Option<Box<PageCuts>> {
+        if self.marks.is_empty() { return None; }
+        Some(Box::new(PageCuts { ranges: self.page_ranges()?, marks: self.marks.as_slice().into() }))
+    }
+
+    pub(super) fn restore_cuts(&mut self, cuts: Option<&PageCuts>) -> bool {
+        let Some(cuts) = cuts else { return false };
+        if self.page_ranges() != Some(cuts.ranges) { return false; }
+        self.marks.clear();
+        self.marks.extend_from_slice(&cuts.marks);
+        true
+    }
+
     fn mask(&self, index: usize) -> u16 {
         self.tracks.iter().enumerate().fold(0, |mask, (i, track)| {
             if (track.spec.first..track.spec.end).contains(&index) { mask | (1 << i) } else { mask }
@@ -264,6 +290,7 @@ pub(in crate::desktop) fn mark(mask: u16) {
 #[derive(Clone, Default)]
 struct Span {
     patch: Option<Bounds<ScaledPixels>>,
+    tail: Range<usize>,
     items: Range<usize>,
     tracks: u16,
     fixed: Vec<(gpui::ContentMask<gpui::Pixels>, gpui::CornerCurve, gpui::PaintQuad)>,
@@ -516,6 +543,7 @@ impl Scene {
                 let span = &mut spans[i];
                 if span.tracks == 0 || !self.items()[span.items.start].covers_viewport(centers(screen), scale) { continue; }
                 let Some(patch) = self.page_patch(span, scale, screen, &mut room) else { continue };
+                span.tail = patch.items.end..span.items.end;
                 span.items.end = patch.items.start;
                 spans.insert(i + 1, patch);
             }
@@ -531,6 +559,7 @@ impl Scene {
             Some(area)
         } else { None };
         let plan = Plan { tracks: draft.tracks, spans, opaque, front_cover, size: draft.size, scale, end };
+        let old = old.map(|(n, scene)| (n, scene, cycle::matching_items(scene, self)));
         let mut layers = Vec::new();
         let mut fresh = 0;
         let mut changed = Vec::new();
@@ -588,12 +617,12 @@ impl Scene {
                     .map(|b| b.intersect(&screen)).filter(|b| !b.is_empty()).unwrap_or(screen)
             };
             let size = [area.size.width, area.size.height].map(|v| v.as_f32() as u32);
-            let reused = old.and_then(|(n, scene)| {
+            let reused = old.and_then(|(n, scene, equal)| {
                 let before = n.plan.spans.get(i)?;
                 if n.changed.contains(&i) { return None; }
                 if scene.has_animation_in(&before.items) || self.has_animation_in(&span.items)
-                    || scene.stops() != self.stops()
-                    || !super::retained::same_layer(&scene.items()[before.items.clone()], &self.items()[span.items.clone()]) { return None; }
+                    || !super::retained::same_layer(&scene.items()[before.items.clone()], &self.items()[span.items.clone()], equal)
+                    || !super::retained::same_layer(&scene.items()[before.tail.clone()], &self.items()[span.tail.clone()], equal) { return None; }
                 matches!(n.layers[i], Layer::Texture(_, bounds) if bounds == area).then(|| n.layers[i].clone())
             });
             if let Some(layer) = reused {
@@ -615,20 +644,25 @@ impl Scene {
     fn page_patch(&self, span: &Span, scale: f32, screen: Bounds<ScaledPixels>, room: &mut u64) -> Option<Span> {
         if !self.cycles_in(&span.items).is_empty() { return None; }
         let mut area = None;
-        let mut start = span.items.end;
-        for part in self.parts.iter().rev() {
-            if !span.items.contains(&part.items.start) { continue; }
+        let mut parts = self.parts.iter().rev().filter(|part| span.items.contains(&part.items.start)).peekable();
+        let end = parts.peek()?.items.end;
+        let mut start = end;
+        for part in parts {
             if part.items.end != start || part.items.is_empty() { return None; }
             let reach = part.overlay_area()?;
             area = Some(area.map_or(reach, |bounds: Bounds<gpui::Pixels>| bounds.union(&reach)));
             start = part.items.start;
         }
         let bounds = group::area(area?.dilate(gpui::px(2.)), scale)?.intersect(&screen);
+        let patch = bounds.map(|v| gpui::px(v.as_f32() / scale));
+        for item in self.items().get(end..span.items.end)? {
+            if super::layer::drawn(item)?.dilate(gpui::px(2.)).intersects(&patch) { return None; }
+        }
         let pixels = |area: Bounds<ScaledPixels>| area.size.width.as_f32() * area.size.height.as_f32();
         if bounds.is_empty() || start == span.items.start || pixels(bounds) * 2. > pixels(screen) { return None; }
         let size = [bounds.size.width, bounds.size.height].map(|side| side.as_f32() as u32);
         *room = room.checked_sub(bytes(size, 1)?)?;
-        Some(Span { items: start..span.items.end, tracks: span.tracks, patch: Some(bounds), ..Default::default() })
+        Some(Span { items: start..end, tracks: span.tracks, patch: Some(bounds), ..Default::default() })
     }
 
     fn has_animation_in(&self, items: &Range<usize>) -> bool {
@@ -707,6 +741,7 @@ impl Scene {
                     window.paint_backdrop_effect(Rc::new(group::page_effect(image.clone(), offset, 1., area, true)));
                 }
                 self.paint_items(span.items.clone(), &mut letters, window, cx);
+                if !span.tail.is_empty() { self.paint_items(span.tail.clone(), &mut letters, window, cx); }
                 if let Layer::Texture(image, area) = &navigation.layers[i] { group::capture(image.clone(), *area, window); }
             }
         }
@@ -787,7 +822,15 @@ impl Navigation {
                     && let Some(placed) = super::replay::translate_glass(effect, offset.scale(1.)) {
                     return Some(Rc::new(placed));
                 }
-                let mut placed = super::replay::place_glass(glass, offset, 1.)?;
+                let mut placed = if time < self.plan.end && by.iter().all(|v| v.fract() == 0.)
+                    && let Some(effect) = panel.full(&glass.effect, true, window, cx)
+                    && let Some(placed) = super::replay::translate_glass(effect, offset.scale(1.)) {
+                    let mut lens = glass.clone();
+                    lens.replace_effect(Rc::new(placed), 1.);
+                    lens
+                } else {
+                    super::replay::place_glass(glass, offset, 1.)?
+                };
                 super::replay::fade_glass(&mut placed, opacity.into()).then_some(placed.effect)
             };
             if !clip.is_empty() && opacity > 0. && let Some(placed) = place() {

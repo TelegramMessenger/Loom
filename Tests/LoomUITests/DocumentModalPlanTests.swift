@@ -15,15 +15,6 @@ final class DocumentModalPlanTests: XCTestCase {
         (record[field]?.asList ?? []).compactMap { if case let .record(entry) = $0 { return entry } else { return nil } }
     }
 
-    func testResizeClampsAndSkipsAnimationWhileMorphing() {
-        let open = plan("modalResize", [.double(340), .double(300), .bool(true), .bool(false)])
-        XCTAssertEqual(open.frame("size"), CGRect(x: 0, y: 0, width: 340, height: 300))
-        XCTAssertEqual(open["animate"], .bool(true))
-        let morphing = plan("modalResize", [.double(-10), .double(0), .bool(true), .bool(true)])
-        XCTAssertEqual(morphing.frame("size"), CGRect(x: 0, y: 0, width: 2, height: 2))
-        XCTAssertEqual(morphing["animate"], .bool(false))
-    }
-
     func testSheetMotionKeepsFullScreenFillsSeparateFromLiftedAndScaledSheets() {
         let lifted = plan("enterSheet", [.string("bottom"), .bool(false), .bool(true), .bool(false), .null, rect([20, 40, 300, 180]),
             style(["startAlpha": 0.1, "dismiss": 0.25, "lift": 100, "liftTime": 0.2])])
@@ -150,26 +141,5 @@ final class DocumentModalPlanTests: XCTestCase {
         XCTAssertEqual(landing(true, false)["region"], .bool(false))
         XCTAssertEqual(landing(true, true)["stored"], .bool(false))
         XCTAssertEqual(landing(false, false)["stored"], .bool(false))
-    }
-
-    func testANewModalTakesThePreviousDimAndOnlyTheTopBlurStaysVisible() {
-        func item(_ fields: [String: Value]) -> Value { .record(fields) }
-        let opened = plan("modalStack", [.list([item(["attached": .bool(true), "alpha": .double(0.6)]), item(["blur": .bool(true)]),
-            item(["attached": .bool(true), "alpha": .double(0.5)]), item(["blur": .bool(true)])]), .int(2), .bool(false), .bool(true), style(["fade": 0.15])])
-        XCTAssertEqual(opened["target"]?.asInt, 0)
-        XCTAssertEqual(opened["handover"], .list([.bool(false), .double(0.5), .double(0.15)]))
-        XCTAssertEqual(opened["blur"], .list([.record(["index": .int(1), "visible": .bool(false)]), .record(["index": .int(3), "visible": .bool(true)])]))
-        let closed = plan("modalStack", [.list([item(["attached": .bool(true), "alpha": .double(0.6)]), item(["attached": .bool(true), "alpha": .double(1)]),
-            item(["attached": .bool(true), "alpha": .double(0.3)])]), .int(2), .bool(true), .bool(true), style(["dismiss": 0.25])])
-        XCTAssertEqual(closed["target"]?.asInt, 0)
-        XCTAssertEqual(closed["handover"], .list([.bool(true), .double(0.3), .double(0.25)]))
-        let blurs = plan("modalStack", [.list([item(["blur": .bool(true)]), item(["blur": .bool(true)])]), .int(1), .bool(true), .bool(false), .null])
-        XCTAssertEqual(blurs["blur"], .list([.record(["index": .int(0), "visible": .bool(true)])]))
-        XCTAssertEqual(blurs["target"], .null)
-        let bottom = plan("modalStack", [.list([item(["alpha": .double(0.5), "attached": .bool(true)]), item(["alpha": .double(0.5), "attached": .bool(true)])]), .int(0), .bool(true), .bool(false), .null])
-        XCTAssertEqual(bottom["target"], .null)
-        let empty = plan("modalStack", [.list([]), .null, .bool(false), .bool(false), .null])
-        XCTAssertEqual(empty["handover"], .list([]))
-        XCTAssertEqual(empty["blur"], .list([]))
     }
 }
