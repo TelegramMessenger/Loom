@@ -20,15 +20,18 @@ extension TextSystem: LoomRustMeasurer {
                 guard let rows = fallback.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
                 (size, broke, baseline) = withExtendedLifetime(made.ancestors) { (measureText(made.element, maxWidth: maxWidth), textBrokeLines(made.element), firstBaseline(made.element)) }
             }
-            return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height)), broke.map(Value.bool) ?? .null, baseline.map { .double(Double($0)) } ?? .null])).bytes
+            if !width.isFinite, let baseline, (0...1e7).contains(baseline) {
+                return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height)), broke.map(Value.bool) ?? .null, .double(Double(baseline))])).bytes
+            }
+            var out = LoomRustPacket.size(size)
+            out[5] = 3
+            out.append(broke == true ? 2 : broke == false ? 1 : 0)
+            return out
         case 1: var style = Style(); return request.readLeaf(into: &style).map { LoomRustPacket.size(self.imageSize(style, font: $0.font)) }
         case 10:
             guard let height = request.double(), let leaf = request.hostedLeaf() else { return nil }
-            if leaf.kind == .textField {
-                return fieldBaseline(leaf, height: height).map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
-            }
-            _ = measureText(leaf, maxWidth: .greatestFiniteMagnitude)
-            return firstBaseline(leaf).map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
+            if leaf.kind != .textField { _ = measureText(leaf, maxWidth: .greatestFiniteMagnitude) }
+            return (leaf.kind == .textField ? fieldBaseline(leaf, height: height) : firstBaseline(leaf)).map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
         case 25:
             var style = Style()
             guard let area = request.rect(), let bytes = request.counts(), bytes.count.isMultiple(of: 2),
