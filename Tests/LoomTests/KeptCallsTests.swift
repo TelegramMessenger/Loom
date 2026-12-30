@@ -20,6 +20,19 @@ final class KeptCallsTests: XCTestCase {
         XCTAssertNil(index.search("zzquokka", kinds: ["view"]) { $0 })
         XCTAssertNil(index.search("zzquokka", maxHits: 0) { $0 })
 
+        var asked: [String] = []
+        func link(_ id: String) -> String {
+            asked.append(id)
+            return "link\(asked.count)(\(id))"
+        }
+        let small = LoomDocIndex([long, LoomDocSection(id: "quokka", title: "Quokka", kind: "example", names: "quokka", text: "A short quokka.")])
+        XCTAssertNil(small.search("zzmissing", read: link))
+        XCTAssertEqual(asked, [])
+        XCTAssertEqual(small.search("quokka", read: link)?.contains("Read one with link1(<id>);"), true)
+        XCTAssertEqual(asked, ["<id>"])
+        XCTAssertEqual(small.search("zzquokka", read: link)?.hasSuffix("\n… continues: link3(example/long)"), true)
+        XCTAssertEqual(asked, ["<id>", "<id>", "example/long"])
+
         XCTAssertEqual(LoomDocIndex.clip("short", 8000), "short")
         XCTAssertEqual(LoomDocIndex.clip("é🙂\nшар\nend", 9), "é🙂")
         XCTAssertEqual(LoomDocIndex.clip("é🙂", 3), "")

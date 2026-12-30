@@ -24,8 +24,12 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         page = "## Sample\nzzfixture zzmissing"
         XCTAssertTrue(try XCTUnwrap(LoomDocs.lookup("grep zzfixture zzmissing")).contains("example › Sample: zzfixture zzmissing"))
         XCTAssertEqual(reads, 2)
-        XCTAssertEqual(LoomDocs.text("example"), page)
+        XCTAssertTrue(LoomDocs.noMatches("zzabsent").hasSuffix(", example."))
+        XCTAssertEqual(reads, 2)
+        XCTAssertTrue(LoomDocs.noMatches("zzabsent zzfixture").contains("\n- zzfixture: 1 lines;"))
         XCTAssertEqual(reads, 3)
+        XCTAssertEqual(LoomDocs.text("example"), page)
+        XCTAssertEqual(reads, 4)
     }
 
     func testAHostWithoutAGuideIsNotAMissingProfile() throws {

@@ -1,7 +1,7 @@
 use super::vocabulary::{STOP, related};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::OnceLock,
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,7 +177,10 @@ struct Word {
 pub struct Index {
     pub sections: Vec<Section>,
     tables: OnceLock<Tables>,
+    last: Mutex<Option<(Wanted, Option<Arc<Summary>>)>>,
 }
+
+type Wanted = (String, Option<Vec<String>>, usize);
 
 struct Tables {
     words: Vec<Word>,
@@ -203,7 +206,7 @@ impl Index {
             .into_iter()
             .filter(|s| seen.insert(s.id.clone()))
             .collect();
-        Self { sections, tables: OnceLock::new() }
+        Self { sections, tables: OnceLock::new(), last: Mutex::new(None) }
     }
 
     fn tables(&self) -> &Tables {
@@ -533,6 +536,28 @@ mod tests {
     }
 
     #[test]
+    fn a_search_asks_for_its_links_in_their_order_and_ranks_once() {
+        let long = Section { text: "zzquokka line\n".repeat(700), ..section("long") };
+        let index = Index::new(vec![long, section("short")]);
+        let shown = |query: &str, links: &[&str]| {
+            let mut links = links.iter();
+            index.shown(query, None, 8, 6000, |_| links.next().map(|&link| link.to_owned()))
+        };
+        assert_eq!(shown("zzmissing", &[]), None);
+        assert_eq!(shown("short", &[]).unwrap().1.as_deref(), Some("<id>"));
+        let (text, wanted) = shown("short", &["one"]).unwrap();
+        assert!(text.contains("Read one with one;") && text.ends_with("--- short\nshort") && wanted.is_none());
+        assert_eq!(shown("zzquokka", &[]).unwrap().1.as_deref(), Some("<id>"));
+        let ranked = index.summary("zzquokka", None, 8).unwrap();
+        assert_eq!(shown("zzquokka", &["one"]).unwrap().1.as_deref(), Some("long"));
+        let (text, wanted) = shown("zzquokka", &["one", "two"]).unwrap();
+        assert!(text.contains("Read one with one;") && text.ends_with("… continues: two") && wanted.is_none());
+        assert!(Arc::ptr_eq(&ranked, &index.summary("zzquokka", None, 8).unwrap()));
+        assert!(index.summary("zzquokka", Some(&[]), 8).is_none());
+        assert!(index.summary("zzquokka", None, 0).is_none());
+    }
+
+    #[test]
     fn a_word_weighs_by_its_count_and_its_places_in_every_section() {
         let pieces = [
             "animate", "animated", "Animating", "list", "lists", "TextField", "on-tap", "é", "e\u{301}", "crème",
@@ -822,24 +847,57 @@ pub fn contents(text: &str, title: &str, part: usize, limit: usize) -> (String, 
 
 impl Index {
     pub fn search(&self, query: &str, budget: usize) -> Option<String> {
-        self.shown(query, &self.rank(query, None, 8), budget, |id| format!("`loom docs {id}`"))
+        self.shown(query, None, 8, budget, |id| Some(format!("`loom docs {id}`"))).map(|(text, _)| text)
     }
 
-    pub fn shown(&self, query: &str, hits: &[Hit<'_>], budget: usize, link: impl Fn(&str) -> String) -> Option<String> {
-        let result = summary(query, hits)?;
-        let mut out = format!("{}{}{}", result.prefix, link("<id>"), result.suffix);
+    pub fn ranked(&self, query: &str, kinds: Option<&[String]>, count: usize) -> Vec<Hit<'_>> {
+        let mut hits = self.rank(query, None, if kinds.is_some() { usize::MAX } else { count });
+        hits.retain(|hit| kinds.is_none_or(|kinds| kinds.contains(&hit.section.kind)));
+        hits.truncate(count);
+        hits
+    }
+
+    fn summary(&self, query: &str, kinds: Option<&[String]>, count: usize) -> Option<Arc<Summary>> {
+        let wanted = (query.to_owned(), kinds.map(<[_]>::to_vec), count);
+        let last = || self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = last().as_ref().filter(|(known, _)| *known == wanted).map(|(_, summary)| summary.clone());
+        known.unwrap_or_else(|| {
+            let summary = summary(query, &self.ranked(query, kinds, count)).map(Arc::new);
+            *last() = Some((wanted, summary.clone()));
+            summary
+        })
+    }
+
+    pub fn shown(
+        &self,
+        query: &str,
+        kinds: Option<&[String]>,
+        count: usize,
+        budget: usize,
+        mut link: impl FnMut(&str) -> Option<String>,
+    ) -> Option<(String, Option<String>)> {
+        let result = self.summary(query, kinds, count)?;
+        let mut out = result.prefix.clone();
+        let Some(first) = link("<id>") else {
+            return Some((out, Some("<id>".into())));
+        };
+        out.push_str(&first);
+        out.push_str(&result.suffix);
         let mut shown = false;
-        for position in result.previews {
+        for &position in &result.previews {
             let section = &self.sections[position];
             if let Some((text, continued)) = preview(section, out.len(), budget, shown) {
                 out.push_str(&text);
                 if continued {
-                    out.push_str(&link(&section.id));
+                    let Some(more) = link(&section.id) else {
+                        return Some((out, Some(section.id.clone())));
+                    };
+                    out.push_str(&more);
                 }
                 shown = true;
             }
         }
-        Some(out)
+        Some((out, None))
     }
 
     pub fn page(&self, id: &str, part: usize, limit: usize) -> Option<(String, usize)> {

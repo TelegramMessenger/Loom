@@ -9,7 +9,7 @@ struct DocAnswer {
     var hits: [(position: Int, score: Double, parts: [Double], matched: [String])] = []
     var topics: [String] = [], sections: [LoomDocSection] = []
 
-    init(_ query: String?, in text: String? = nil, matching words: Set<String>? = nil, part: Int = 0, limit: Int? = nil, hits count: Int? = nil,
+    init(_ query: String?, in text: String? = nil, matching words: [String]? = nil, part: Int = 0, limit: Int? = nil, hits count: Int? = nil,
          links: [String] = [], of documents: LoomBridgeObject? = nil) {
         let question = LoomRustPacket(.list([query.map(Value.string) ?? .null, text.map(Value.string) ?? .null, words.map { .list($0.map(Value.string)) } ?? .null,
                                              .int(part), limit.map(Value.int) ?? .null, count.map(Value.int) ?? .null, .list(links.map(Value.string))])).bytes
@@ -45,7 +45,7 @@ public enum LoomDocText {
 
     public static func words(_ text: String) -> [String] { DocAnswer(text).words }
     public static func queryTerms(_ query: String) -> [QueryTerm] { DocAnswer(query).terms }
-    public static func excerpt(_ text: String, matching terms: Set<String>) -> String { DocAnswer(nil, in: text, matching: terms).line }
+    public static func excerpt(_ text: String, matching terms: Set<String>) -> String { DocAnswer(nil, in: text, matching: Array(terms)).line }
 }
 
 public final class LoomDocIndex {
@@ -88,20 +88,29 @@ public final class LoomDocIndex {
 
     func text(_ query: String, part: Int = 0, limit: Int? = nil) -> String? { DocAnswer(query, part: part, limit: limit, of: kept).text }
 
-    func missed(_ query: String) -> String { DocAnswer(query, hits: 0, of: kept).line }
+    func missed(_ query: String, topics: [String]) -> String { DocAnswer(query, matching: topics, hits: 0, of: kept).line }
 
     public func section(_ id: String) -> LoomDocSection? {
         sections.first { $0.id == id } ?? sections.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }
     }
 
     public func search(_ query: String, kinds: Set<String>? = nil, budget: Int = 6000, maxHits: Int = 8, read: (String) -> String) -> String? {
-        DocAnswer(query, matching: kinds, limit: budget, hits: maxHits, links: (["<id>"] + rank(query, kinds: kinds, limit: maxHits).map(\.section.id)).map(read), of: kept).text
+        found(query, kinds.map(Array.init), budget, maxHits, read)
+    }
+
+    private func found(_ query: String, _ kinds: [String]?, _ budget: Int, _ count: Int, _ read: (String) -> String) -> String? {
+        var links: [String] = []
+        while true {
+            let answer = DocAnswer(query, matching: kinds, limit: budget, hits: count, links: links, of: kept)
+            guard answer.next != 0 else { return answer.text }
+            links.append(read(answer.line))
+        }
     }
 
     public static func clip(_ text: String, _ limit: Int) -> String { DocAnswer(nil, in: text, limit: limit).text ?? "" }
 
     public func rank(_ query: String, kinds: Set<String>? = nil, limit: Int = 10) -> [Hit] {
-        DocAnswer(query, matching: kinds, hits: limit, of: kept).hits.compactMap { hit in
+        DocAnswer(query, matching: kinds.map(Array.init), hits: limit, of: kept).hits.compactMap { hit in
             guard sections.indices.contains(hit.position) else { return nil }
             return Hit(section: sections[hit.position], score: hit.score, parts: hit.parts, matched: Set(hit.matched))
         }

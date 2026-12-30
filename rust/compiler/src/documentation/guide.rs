@@ -82,8 +82,8 @@ impl Guide {
         self.limited(query, whole, None, reference)
     }
 
-    pub fn missed(&self, query: &str) -> String {
-        self.grep(query, 0, Miss::Only).unwrap_or_default()
+    pub fn missed(&self, query: &str, topics: &[&str]) -> String {
+        lookup::grep(query, topics, &self.texts(), 0, 0, Miss::Only).unwrap_or_default()
     }
 
     pub fn limited(
@@ -143,11 +143,15 @@ impl Guide {
         limited_symbol(&query, size).map(Cow::Owned)
     }
 
-    fn grep(&self, query: &str, limit: usize, miss: Miss) -> Option<String> {
+    fn texts(&self) -> Vec<(&str, &str)> {
         let mut search: Vec<(&str, &str)> = written().collect();
         search.push(("libraries", &self.libraries.0));
         search.extend(self.host.pages.iter().map(|(topic, text)| (topic.as_str(), text.as_str())));
-        lookup::grep(query, &self.topics(), &search, limit, 40, miss)
+        search
+    }
+
+    fn grep(&self, query: &str, limit: usize, miss: Miss) -> Option<String> {
+        lookup::grep(query, &self.topics(), &self.texts(), limit, 40, miss)
     }
 }
 
@@ -288,8 +292,8 @@ mod tests {
             assert!(cut.len() <= 200 && cut.contains("… cut at 200 bytes"), "{cut}");
         }
         assert_eq!(limited("layout", 200).as_deref(), page("layout"));
-        assert_eq!(limited("search zzqxv", 4000), Some(guide.missed("zzqxv")));
-        assert!(guide.missed("zzqxv button").contains("\n- zzqxv: no lines\n- button: "));
+        assert_eq!(limited("search zzqxv", 4000), Some(guide.missed("zzqxv", &guide.topics())));
+        assert!(guide.missed("zzqxv button", &guide.topics()).contains("\n- zzqxv: no lines\n- button: "));
         assert_ne!(limited("libraries", 4000), Some(asked(&guide, "libraries")));
         assert_eq!(limited("prelude 1", 4000), None);
     }

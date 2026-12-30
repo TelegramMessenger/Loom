@@ -66,7 +66,12 @@ public enum LoomDocs {
 
     public static func lookup(_ query: String, limit: Int = 4000) -> String? { searchIndex.text(query, limit: limit) }
 
-    public static func noMatches(_ text: String) -> String { searchIndex.missed(text) }
+    public static func noMatches(_ text: String) -> String { missed(text, topics) }
+
+    private static func missed(_ text: String, _ topics: [String]) -> String {
+        let answer = DocAnswer(text, matching: topics, hits: 0).line
+        return answer.isEmpty ? searchIndex.missed(text, topics: topics) : answer
+    }
 
     package static func answer(_ query: String, profile: LoomHostProfile = .current, root: URL? = repositoryRoot, prelude: String?, components: String?,
                                host: HostVocabulary, libraries: LoomLibraries) -> String? {

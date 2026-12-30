@@ -5,7 +5,7 @@ use loom_compiler::{
     documentation::{
         catalog,
         guide::{Guide, Host},
-        index_sources,
+        index_sources, lookup,
         reference::{HostVocabulary, reference},
         search::{self, Index, Section},
         topics,
@@ -222,10 +222,18 @@ impl Documents {
         }
     }
 
-    fn missed(&self, query: &str) -> String {
-        match self {
-            Self::Sections(_) => String::new(),
-            Self::Host { guide, .. } => guide.missed(query),
+    fn missed(documents: Option<&Self>, query: &str, topics: &[String]) -> String {
+        let topics: Vec<_> = topics.iter().map(String::as_str).collect();
+        let is_long = || {
+            let query = query.replace("\r\n", "\n");
+            lookup::query_words(&query).nth(1).is_some()
+        };
+        match documents {
+            Some(Self::Host { guide, .. }) => guide.missed(query, &topics),
+            None if !is_long() => {
+                lookup::grep(query, &topics, &[], 0, 0, lookup::Miss::Only).unwrap_or_default()
+            }
+            _ => String::new(),
         }
     }
 
@@ -268,17 +276,8 @@ fn answer(documents: Option<&Documents>, question: Input<'_>) -> Option<Vec<u8>>
         None
     };
     let mut out = Output::default();
+    let kinds = words.as_deref();
     let mut hits = Vec::new();
-    if let (Some(documents), Some(query), Some(count @ 1..)) = (documents, query, count) {
-        let all = if words.is_some() { usize::MAX } else { count };
-        hits = documents.index().rank(query, None, all);
-        hits.retain(|hit| {
-            words
-                .as_ref()
-                .is_none_or(|kinds| kinds.contains(&hit.section.kind))
-        });
-        hits.truncate(count);
-    }
     let (mut found, mut line) = (None, String::new());
     if let Text(text) = text {
         found = match (query, limit) {
@@ -288,24 +287,25 @@ fn answer(documents: Option<&Documents>, question: Input<'_>) -> Option<Vec<u8>>
         };
         let matched = words.iter().flatten().map(String::as_str).collect();
         line = search::excerpt(text, &matched, 180);
-    } else if let Some((documents, query)) = documents.zip(query) {
-        if count == Some(0) {
-            line = documents.missed(query);
-        } else if count.is_none() {
-            found = documents.answer(query, part, limit);
-        } else if let Some(limit) = limit {
-            let links = texts(List(links))?;
-            let link = |id: &str| {
-                let at = hits
-                    .iter()
-                    .position(|hit| hit.section.id == id)
-                    .map_or(0, |at| at + 1);
-                links.get(at).cloned().unwrap_or_default()
-            };
-            found = documents
-                .index()
-                .shown(query, &hits, limit, link)
-                .map(|text| (text, 0));
+    } else if let Some(query) = query {
+        match (documents, limit, count) {
+            (_, None, Some(0)) => {
+                line = Documents::missed(documents, query, kinds.unwrap_or_default());
+            }
+            (Some(documents), _, None) => found = documents.answer(query, part, limit),
+            (Some(documents), None, Some(count)) => {
+                hits = documents.index().ranked(query, kinds, count);
+            }
+            (Some(documents), Some(budget), Some(count)) => {
+                let mut links = texts(List(links))?.into_iter();
+                let index = documents.index();
+                let shown = index.shown(query, kinds, count, budget, |_| links.next());
+                if let Some((text, wanted)) = shown {
+                    found = Some((text, wanted.is_some().into()));
+                    line = wanted.unwrap_or_default();
+                }
+            }
+            _ => {}
         }
     }
     out.list(&found, |out, (text, next)| {
