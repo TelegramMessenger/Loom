@@ -302,3 +302,6 @@ impl<'a> Edit<'a> {
 pub fn change(fields: &Record) -> Result<Record, String> {
     Edit { fields }.reply().map_err(|error| error.0)
 }
+
+#[cfg(test)]
+mod tests;

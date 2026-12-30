@@ -137,15 +137,15 @@ impl Folder {
         match signature {
             Some(signature) => write_atomically(&sidecar, &signing::encode(&signature))?,
             None => {
-                let _ = fs::remove_file(&sidecar);
+                remove_file(&sidecar);
             }
         }
         Ok(())
     }
 
     fn remove(&self, path: &Path) {
-        let _ = fs::remove_file(path);
-        let _ = fs::remove_file(signature_path(path));
+        remove_file(path);
+        remove_file(&signature_path(path));
     }
 
     /// Writes a screen's override with its record (when versions are tracked); a request joins the earlier ones.
@@ -301,8 +301,52 @@ pub(super) fn regular_size(path: &Path) -> Option<u64> {
     fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file).map(|info| info.len())
 }
 
+fn remove_file(path: &Path) {
+    #[cfg(test)]
+    if path.exists() && faults::step(path).is_err() {
+        return;
+    }
+    let _ = fs::remove_file(path);
+}
+
+/// Stops the writing and removing of files after a number of them, as a process that dies would.
+#[cfg(test)]
+pub(super) mod faults {
+    use std::{
+        cell::{Cell, RefCell},
+        io,
+        path::Path,
+    };
+
+    thread_local! {
+        static LEFT: Cell<usize> = const { Cell::new(usize::MAX) };
+        static DONE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn step(path: &Path) -> io::Result<()> {
+        let left = LEFT.get();
+        if left == 0 {
+            return Err(io::Error::other("interrupted"));
+        }
+        LEFT.set(left - 1);
+        DONE.with_borrow_mut(|done| done.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned()));
+        Ok(())
+    }
+
+    /// Runs `work`, which dies after `files` of them; returns the names of those that were done.
+    pub fn after(files: usize, work: impl FnOnce()) -> Vec<String> {
+        LEFT.set(files);
+        DONE.take();
+        work();
+        LEFT.set(usize::MAX);
+        DONE.take()
+    }
+}
+
 /// Writes a file beside the old one and puts it in its place, with the permissions of the old one.
 pub(super) fn write_atomically(path: &Path, data: &[u8]) -> Result<()> {
+    #[cfg(test)]
+    faults::step(path).map_err(io)?;
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let number = WRITES.fetch_add(1, Ordering::Relaxed);
     let temporary = path.with_file_name(format!(".{}.{}-{number}.tmp", file_name_of(path), std::process::id()));
@@ -436,7 +480,7 @@ impl HistoryStore {
         match signature {
             Some(signature) => write_atomically(&sidecar, &signing::encode(&signature))?,
             None => {
-                let _ = fs::remove_file(&sidecar);
+                remove_file(&sidecar);
             }
         }
         Ok(())
