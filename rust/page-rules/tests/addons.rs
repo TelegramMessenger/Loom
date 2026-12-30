@@ -324,7 +324,7 @@ fn mixed_physics_options_keep_literal_limits_and_game_checks() {
         Instr::Push(Value::Bool(false)),
         Instr::Push(Value::Int(60)),
         Instr::Push(Value::Int(2)),
-        Instr::MakeRecord(["gravity", "bounds", "hz", "substeps"].into()),
+        Instr::MakeRecord(["gravity".into(), "bounds".into(), "hz".into(), "substeps".into()].into()),
     ])];
     passes("plugin", &terminal);
 
@@ -336,7 +336,7 @@ fn mixed_physics_options_keep_literal_limits_and_game_checks() {
         Instr::Push(Value::Bool(false)),
         Instr::Push(Value::Int(121)),
         Instr::Push(Value::Int(2)),
-        Instr::MakeRecord(["gravity", "bounds", "hz", "substeps"].into()),
+        Instr::MakeRecord(["gravity".into(), "bounds".into(), "hz".into(), "substeps".into()].into()),
     ]);
     starts("plugin", &over_limit, "Add-on Physics steps at most 120");
 
@@ -350,7 +350,7 @@ fn mixed_physics_options_keep_literal_limits_and_game_checks() {
         Instr::Push(Value::Int(1)),
         Instr::Push(Value::Int(1)),
         Instr::Binary(loom_compiler::BinaryOp::Add),
-        Instr::MakeRecord(["gravity", "bounds", "hz", "substeps"].into()),
+        Instr::MakeRecord(["gravity".into(), "bounds".into(), "hz".into(), "substeps".into()].into()),
     ]);
     starts("plugin", &computed, "Add-on Physics option substeps must be a literal value");
 
@@ -360,7 +360,7 @@ fn mixed_physics_options_keep_literal_limits_and_game_checks() {
         Instr::Push(Value::Int(2)),
         Instr::MakeList(2),
         Instr::Push(Value::Int(1)),
-        Instr::MakeRecord(["gravity", "world"].into()),
+        Instr::MakeRecord(["gravity".into(), "world".into()].into()),
     ]);
     starts("plugin", &game, "Physics(world:) belongs to games");
 
@@ -371,7 +371,7 @@ fn mixed_physics_options_keep_literal_limits_and_game_checks() {
         Instr::Push(Value::Int(60)),
         Instr::Push(Value::Int(1)),
         Instr::Binary(loom_compiler::BinaryOp::Add),
-        Instr::MakeRecord(["hz", "gravity"].into()),
+        Instr::MakeRecord(["hz".into(), "gravity".into()].into()),
     ])];
     starts("plugin", &computed_after, "Add-on Physics steps at most 120");
 
@@ -381,7 +381,7 @@ fn mixed_physics_options_keep_literal_limits_and_game_checks() {
         Instr::Push(Value::Int(1)),
         Instr::Binary(loom_compiler::BinaryOp::Add),
         Instr::Push(Value::Int(100_000)),
-        Instr::MakeRecord(["gravity", "hz"].into()),
+        Instr::MakeRecord(["gravity".into(), "hz".into()].into()),
     ]);
     starts("plugin", &computed_before, "Add-on Physics steps at most 120");
 }
