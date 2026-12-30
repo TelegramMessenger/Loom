@@ -249,11 +249,12 @@ final class InteractionTests: LoomUITestCase {
         }
         let slider = try XCTUnwrap(view.element(id: "bar"))
         let frame = view.renderedFrame(slider)
-        let start = CGPoint(x: frame.midX, y: frame.midY)
+        let start = CGPoint(x: frame.minX + frame.width / 4, y: frame.midY)
         let end = CGPoint(x: frame.maxX - 8, y: frame.midY)
         view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
         view.updateNow()
         XCTAssertEqual(events, ["start", "move"])
+        XCTAssertEqual(try linearBarState(view, id: "bar").progress, 0.25, accuracy: 0.01)
         view.runtime.set("locked", .bool(true))
         view.updateNow()
         view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))

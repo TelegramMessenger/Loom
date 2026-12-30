@@ -203,6 +203,56 @@ fn the_scrubber_stays_inside_the_bar_except_while_it_plays() {
 }
 
 #[test]
+fn the_scrubber_follows_the_image_name_including_an_empty_one() {
+    use loom_render::{geometry::Affine, page_images::{ImageAsset, PageImages}};
+
+    let mut screen = open_in(&bar(r#"["scrubber": icon]"#, ""), r#"state icon = "dot""#, surface(200., 40.));
+    let mut images = PageImages::default();
+    for icon in ["dot", "next", "", "missing", "dot"] {
+        screen.set("icon", Input::Text(icon));
+        screen.settle();
+        let page = screen.page.snapshot().unwrap();
+        let mut names = Vec::new();
+        images.prepare(&page, Affine::IDENTITY, |request| {
+            names.push(request.name.to_string());
+            let asset = ImageAsset { handle: 1, size: DOT, tint: request.tint_rgba, time: 0., grows: 1., viewport: None };
+            Ok((request.name != "missing").then_some(asset))
+        }).unwrap();
+        let mut pictures = images.placed_pictures().flatten();
+        if icon.is_empty() {
+            assert!(names.is_empty());
+        } else {
+            assert_eq!(names, [icon]);
+            if icon != "missing" {
+                assert_eq!(pictures.next().unwrap().shape.frame, at(44., 14., 12., 12.));
+            }
+        }
+        assert!(pictures.next().is_none());
+    }
+}
+
+#[test]
+fn changing_the_paint_alone_updates_all_four_parts_of_the_bar() {
+    let options = r#"["fetching": 0.9, "preview": 0.6, "fetchingColor": fetched, "previewColor": preview]"#;
+    let state = r##"state ink = "#ff0000"
+        state track = "#00ff00"
+        state fetched = "#0000ff"
+        state preview = "#ffffff""##;
+    let mut screen = open_in(&bar(options, ".tint(ink).background(track)"), state, surface(200., 40.));
+    let colors = |screen: &Screen| screen.fills().into_iter().map(|(_, color)| color).collect::<Vec<_>>();
+    let red = [1., 0., 0., 1.];
+    let green = [0., 1., 0., 1.];
+    let blue = [0., 0., 1., 1.];
+    let white = [1.; 4];
+    assert_eq!(colors(&screen), [green, blue, white, red]);
+    screen.set("track", Input::Text("#ff0000"));
+    screen.set("fetched", Input::Text("#00ff00"));
+    screen.set("preview", Input::Text("#0000ff"));
+    screen.set("ink", Input::Text("#ffffff"));
+    assert_eq!(colors(&screen), [red, green, blue, white]);
+}
+
+#[test]
 fn right_to_left_the_bar_is_mirrored() {
     let colored = bar(r#"["align": "center"]"#, ".tint(.red).background(.blue)");
     let mut screen = open_in(&colored, "", Surface { right_to_left: true, ..surface(200., 40.) });

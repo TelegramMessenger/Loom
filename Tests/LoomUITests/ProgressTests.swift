@@ -39,19 +39,36 @@ func linearBarState(_ view: LoomView, id: String) throws -> (progress: CGFloat, 
 final class RustPageProgressTests: RustPageTestCase {
     func testLinearPlaybackResumesWhenTheViewReturnsToAWindow() throws {
         _ = try playPage("""
-        Slider(0.8, lineWidth: 4).linear(["round": true]).playback(["duration": 1000, "offset": 100]).frame(width: 200, height: 20).id("s")
-        """, size: CGSize(width: 200, height: 20)) { hand in
+        VStack(spacing: 0) {
+            Slider(0.8, lineWidth: 4).linear([:]).playback(["duration": 100, "offset": 10]).frame(width: 200, height: 20).id("playing")
+            Slider(0.8, lineWidth: 4).linear([:]).playback(["duration": 100, "offset": 10, "speed": 0]).frame(width: 200, height: 20).id("paused")
+        }
+        """, size: CGSize(width: 200, height: 40)) { hand in
+            func checkPaused() throws {
+                let paused = try linearBarState(hand.view, id: "paused")
+                XCTAssertEqual(paused.progress, 0.1, accuracy: 0.001)
+                XCTAssertEqual(paused.wait, -1)
+            }
             let window = try XCTUnwrap(hand.view.window)
-            let before = try linearBarState(hand.view, id: "s")
-            XCTAssertEqual(before.progress, 0.1, accuracy: 0.01)
+            let before = try linearBarState(hand.view, id: "playing")
+            XCTAssertEqual(before.progress, 0.1, accuracy: 0.03)
             XCTAssertGreaterThan(before.wait, 0)
+            try checkPaused()
             window.contentView = nil
             hand.showFrame()
             window.contentView = hand.view
             hand.showFrame()
-            let back = try linearBarState(hand.view, id: "s")
-            XCTAssertEqual(back.progress, before.progress, accuracy: 0.01)
+            let back = try linearBarState(hand.view, id: "playing")
+            XCTAssertGreaterThanOrEqual(back.progress, before.progress)
             XCTAssertGreaterThan(back.wait, 0)
+            let deadline = Date().addingTimeInterval(3)
+            var progress = back.progress
+            while progress == back.progress && Date() < deadline {
+                hand.showFrame()
+                progress = try linearBarState(hand.view, id: "playing").progress
+            }
+            XCTAssertGreaterThan(progress, back.progress)
+            try checkPaused()
         }
     }
 
