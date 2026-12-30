@@ -67,18 +67,19 @@ final class HostSearchBus: GnomeSearchBus {
     }
 
     private static func reply(_ values: some Sequence<(String, GnomeSearchMeta?)>) {
-        var bytes = [UInt8]()
-        func append<C: Collection>(_ data: C) -> Int where C.Element == UInt8 { bytes.append(contentsOf: data); return data.count }
+        var storage = [NSData]()
+        func borrow(_ data: NSData) -> LoomSearchBytes { storage.append(data); return loom_search_bytes(data.bytes, data.length) }
+        let empty = loom_search_bytes(nil, 0)
         let rows = values.prefix(100).map { id, meta in
             let icon = meta?.icon.flatMap { $0.pixels.count <= 64 * 64 * 4 ? $0 : nil }
-            return LoomSearchRow(id: append(id.utf8.prefix(1025)),
-                                 name: meta.map { append(String($0.name.unicodeScalars.prefix(4096)).utf8) } ?? 0,
-                                 detail: meta.map { append(String($0.description.unicodeScalars.prefix(4096)).utf8) } ?? 0,
-                                 pixels: icon.map { append($0.pixels) } ?? 0, width: icon?.width ?? 0, height: icon?.height ?? 0,
+            return LoomSearchRow(id: borrow(Data(id.utf8.prefix(1025)) as NSData),
+                                 name: meta.map { borrow(Data(String($0.name.unicodeScalars.prefix(4096)).utf8) as NSData) } ?? empty,
+                                 detail: meta.map { borrow(Data(String($0.description.unicodeScalars.prefix(4096)).utf8) as NSData) } ?? empty,
+                                 pixels: icon.map { borrow($0.pixels as NSData) } ?? empty, width: icon?.width ?? 0, height: icon?.height ?? 0,
                                  stride: icon?.rowStride ?? 0, bits: icon?.bitsPerSample ?? 0, channels: icon?.channels ?? 0,
                                  alpha: icon?.hasAlpha ?? false, hasIcon: icon != nil)
         }
-        loom_search_send(rows, rows.count, bytes, bytes.count)
+        withExtendedLifetime(storage) { loom_search_send(rows, rows.count) }
     }
 }
 

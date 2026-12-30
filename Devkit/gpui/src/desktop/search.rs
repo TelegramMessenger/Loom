@@ -156,11 +156,11 @@ pub fn loom_search_disconnect() {
 #[derive_ReprC]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub struct LoomSearchRow {
-    id: usize,
-    name: usize,
-    detail: usize,
-    pixels: usize,
+pub struct LoomSearchRow<'a> {
+    id: c_slice::Ref<'a, u8>,
+    name: c_slice::Ref<'a, u8>,
+    detail: c_slice::Ref<'a, u8>,
+    pixels: c_slice::Ref<'a, u8>,
     width: i32,
     height: i32,
     stride: i32,
@@ -191,95 +191,95 @@ fn result_metas() -> Vec<Meta> {
     }).collect()
 }
 
-fn decode(rows: &[LoomSearchRow], mut bytes: &[u8]) -> Option<Vec<Item>> {
-    let text = |data: &[u8]| {
-        let value = std::str::from_utf8(data).ok()?;
-        Some(value.chars().take(4096).take_while(|&c| c != '\0').collect())
-    };
+fn display_text(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    Some(text.chars().take(4096).take_while(|&c| c != '\0').collect())
+}
+
+fn items(rows: &[LoomSearchRow<'_>]) -> Option<Vec<Item>> {
     let mut items = Vec::with_capacity(rows.len().min(100));
     for row in rows.iter().take(100) {
-        let id = bytes.split_off(..row.id)?;
-        let name = bytes.split_off(..row.name)?;
-        let detail = bytes.split_off(..row.detail)?;
-        let pixels = bytes.split_off(..row.pixels)?;
-        if id.len() > 1024 || id.contains(&0) {
+        if row.id.len() > 1024 || row.id.contains(&0) {
             continue;
         }
-        let icon = (row.has_icon && pixels.len() <= 64 * 64 * 4)
-            .then(|| Value::from((row.width, row.height, row.stride, row.alpha, row.bits, row.channels, pixels.to_vec())));
-        items.push(Item { id: std::str::from_utf8(id).ok()?.to_owned(), name: text(name)?, detail: text(detail)?, icon });
+        let icon = (row.has_icon && row.pixels.len() <= 64 * 64 * 4)
+            .then(|| Value::from((row.width, row.height, row.stride, row.alpha, row.bits, row.channels, row.pixels.to_vec())));
+        items.push(Item {
+            id: std::str::from_utf8(&row.id).ok()?.to_owned(),
+            name: display_text(&row.name)?,
+            detail: display_text(&row.detail)?,
+            icon,
+        });
     }
     Some(items)
 }
 
 #[ffi_export]
-pub fn loom_search_reply(rows: c_slice::Ref<'_, LoomSearchRow>, bytes: c_slice::Ref<'_, u8>) {
-    REPLY.set(decode(&rows, &bytes).unwrap_or_default());
+pub fn loom_search_reply(rows: c_slice::Ref<'_, LoomSearchRow<'_>>) {
+    REPLY.set(items(&rows).unwrap_or_default());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn reply(rows: &[LoomSearchRow], bytes: &[u8]) {
-        loom_search_reply(rows.into(), bytes.into());
+    fn row(id: &[u8]) -> LoomSearchRow<'_> {
+        LoomSearchRow { id: id.into(), ..Default::default() }
     }
 
     #[test]
-    fn ids_keep_order_and_apply_the_count_limit_before_filtering() {
-        let mut rows = [LoomSearchRow { id: 1, ..Default::default() }; 101];
-        rows[0].id = 1024;
-        rows[1].id = 1025;
-        rows[2].id = 0;
-        let id = "😀".repeat(256);
-        let mut bytes = id.as_bytes().to_vec();
-        bytes.extend_from_slice(id.as_bytes());
-        bytes.extend_from_slice(b"x\0");
-        bytes.extend([b'a'; 96]);
-        bytes.push(b'z');
-        reply(&rows, &bytes);
-        let mut expected = vec![id, String::new()];
+    fn ids_keep_order_and_apply_count_before_validation() {
+        let max = "😀".repeat(256);
+        let long = format!("{max}x");
+        let mut rows = [row(b"a"); 101];
+        rows[0] = row(max.as_bytes());
+        rows[1] = row(long.as_bytes());
+        rows[2] = row(b"");
+        rows[3] = row(b"x\0y");
+        rows[100] = row(b"z");
+        loom_search_reply(rows.as_slice().into());
+        let mut expected = vec![max.clone(), String::new()];
         expected.extend(vec!["a".to_owned(); 96]);
         assert_eq!(result_ids(), expected);
         assert!(result_ids().is_empty());
     }
 
     #[test]
-    fn metadata_preserves_scalar_boundaries_and_icon_ownership() {
+    fn reply_owns_independent_fields_and_icons_after_return() {
         let text = "😀".repeat(4096);
-        let row = LoomSearchRow {
-            id: 1, name: 3, detail: text.len() + 1, pixels: 16384,
-            width: 64, height: 64, stride: 256, bits: 8, channels: 4, alpha: true, has_icon: true,
-        };
-        let mut bytes = format!("1a\0b{text}x").into_bytes();
-        bytes.extend([42; 16384]);
-        bytes.push(b'2');
-        bytes.extend([7; 16385]);
-        bytes.push(b'3');
-        let plain = LoomSearchRow { id: 1, ..Default::default() };
-        reply(&[row, LoomSearchRow { name: 0, detail: 0, pixels: 16385, ..row }, plain], &bytes);
+        {
+            let pixels = vec![42; 16385];
+            let detail = format!("{text}x");
+            let name = String::from("first\0hidden");
+            let id = String::from("1");
+            let first = LoomSearchRow {
+                name: name.as_bytes().into(), detail: detail.as_bytes().into(), pixels: pixels[..16384].into(),
+                width: 64, height: 64, stride: 256, bits: 8, channels: 4, alpha: true, has_icon: true,
+                ..row(id.as_bytes())
+            };
+            let second = LoomSearchRow { id: b"2".as_slice().into(), pixels: pixels.as_slice().into(), ..first };
+            loom_search_reply([second, first, row(b"3")].as_slice().into());
+        }
         let metas = result_metas();
         assert_eq!(metas.len(), 3);
-        assert_eq!(metas[0]["name"], Value::from("a"));
-        assert_eq!(metas[0]["description"], Value::from(text));
-        assert_eq!(metas[0]["icon-data"], Value::from((64, 64, 256, true, 8, 4, vec![42u8; 16384])));
-        assert_eq!(metas[1]["id"], Value::from("2"));
-        assert_eq!(metas[2]["id"], Value::from("3"));
-        assert!(!metas[1].contains_key("icon-data"));
+        assert_eq!(metas[0]["id"], Value::from("2"));
+        assert!(!metas[0].contains_key("icon-data"));
+        assert_eq!(metas[1]["id"], Value::from("1"));
+        assert_eq!(metas[1]["name"], Value::from("first"));
+        assert_eq!(metas[1]["description"], Value::from(text));
+        assert_eq!(metas[1]["icon-data"], Value::from((64, 64, 256, true, 8, 4, vec![42u8; 16384])));
         assert!(!metas[2].contains_key("icon-data"));
     }
 
     #[test]
-    fn malformed_batches_never_publish_a_partial_or_previous_reply() {
-        let row = LoomSearchRow { id: 1, ..Default::default() };
-        reply(&[row], b"x");
-        reply(&[row, row], b"a");
+    fn empty_or_invalid_utf8_replies_leave_no_previous_or_partial_results() {
+        for bad in [row(b"\xff"), LoomSearchRow { name: b"\xff".as_slice().into(), ..row(b"b") }] {
+            loom_search_reply([row(b"old")].as_slice().into());
+            loom_search_reply([row(b"a"), bad].as_slice().into());
+            assert!(result_metas().is_empty());
+        }
+        loom_search_reply([row(b"x")].as_slice().into());
+        loom_search_reply(Default::default());
         assert!(result_ids().is_empty());
-        reply(&[row, row], b"a\xff");
-        assert!(result_ids().is_empty());
-        reply(&[LoomSearchRow { pixels: usize::MAX, ..row }], b"x");
-        assert!(result_metas().is_empty());
-        reply(&[], &[]);
-        assert!(result_metas().is_empty());
     }
 }
