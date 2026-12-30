@@ -239,6 +239,8 @@ pub struct SearchedText {
     pub text: String,
     /// The UTF-16 ranges under a closed spoiler.
     pub covered: Vec<std::ops::Range<u32>>,
+    /// The UTF-16 ranges that show a picture instead of their letters.
+    pub replaced: Vec<std::ops::Range<u32>>,
     /// Only the lines of the host tell what of this text is shown.
     pub limited: bool,
 }
@@ -1415,12 +1417,12 @@ impl PageLayout {
         let ink = self.paint(e).foreground;
         let ink = if ink.is_none() { self.inherited_ink(e, NIL, ink) } else { ink };
         if self.theme.color(ink, "text")[3] <= 0. {
-            return Ok(Some(SearchedText { text: String::new(), covered: Vec::new(), limited: false }));
+            return Ok(Some(SearchedText { text: String::new(), covered: Vec::new(), replaced: Vec::new(), limited: false }));
         }
         let (text, spans) = content(values, Kind::Text, props)?;
-        let (text, covered) = crate::display::Hidden::read(values, last(props, &[MARKDOWN]).unwrap_or(Value::Null), text, spans)?.into_parts();
+        let (text, covered, replaced) = crate::display::Hidden::read(values, last(props, &[MARKDOWN]).unwrap_or(Value::Null), text, spans)?.into_parts();
         let limited = last(props, &[LINE_LIMIT]).and_then(|n| values.double(n)).is_some_and(|lines| lines >= 1.);
-        Ok(Some(SearchedText { text, covered, limited }))
+        Ok(Some(SearchedText { text, covered, replaced, limited }))
     }
 
     pub fn text_size<H: TextHost>(

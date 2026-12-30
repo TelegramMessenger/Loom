@@ -328,8 +328,12 @@ fn read_row(row: &Session<'_>, layout: &PageLayout, has_trees: bool, open: &[Vec
         }
         read.cost += length;
         let path = steps(row, 1, leaf.instance)?;
-        let covered = if open.contains(&path) { &[][..] } else { &text.covered[..] };
-        let found = RowText { pieces: shown_pieces(&text.text, covered), path };
+        let mut hidden = text.replaced;
+        if !open.contains(&path) {
+            hidden.extend(text.covered);
+            hidden.sort_by_key(|range| range.start);
+        }
+        let found = RowText { pieces: shown_pieces(&text.text, &hidden), path };
         if text.limited { read.limited.push(found) } else { read.texts.push(found) }
     }
     read.is_whole = omitted == 0;

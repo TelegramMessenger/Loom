@@ -241,7 +241,11 @@ final class FoundTextTests: DesktopTextTestCase {
         XCTAssertEqual(search.status, .complete)
         XCTAssertEqual(search.matches.count, 60)
         XCTAssertEqual(images.asked, asked)
-        XCTAssertEqual(try finished(view, "needle").status, .incomplete)
+        let alone = try finished(view, "needle")
+        XCTAssertEqual(alone.status, .complete)
+        XCTAssertEqual(alone.matches.count, 60)
+        XCTAssertTrue(try finished(view, "x").matches.isEmpty)
+        XCTAssertEqual(images.asked, asked)
     }
 
     func testASearchEndsWhenAnOpenSpoilerIsCoveredAgain() throws {

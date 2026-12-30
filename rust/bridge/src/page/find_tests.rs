@@ -956,3 +956,12 @@ fn a_spoiler_that_the_host_names_as_open_is_read() {
     assert_eq!(found(Vec::new()), 0);
     assert_eq!(found(vec![Int(name as i64)]), 1);
 }
+
+#[test]
+fn letters_that_a_picture_replaces_are_not_read() {
+    let page = TestPage::new(r#"ScrollView { List(spacing: 0) { for i in range(0, 3) key i { Text(spans: [["text": "x", "image": "photo"], ["text": "y", "emoji": "1"], ["text": " needle"]]) } } }"#);
+    for (query, found) in [("x", 0), ("y", 0), ("needle", 3)] {
+        let (id, _) = page.open(query, Null).unwrap();
+        assert_eq!(page.finish(id).0.found, found, "{query}");
+    }
+}
