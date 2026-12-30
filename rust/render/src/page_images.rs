@@ -587,7 +587,13 @@ impl PageImages {
                 return Ok(());
             }
             let mark = page.checkmark(layer)?;
-            if matches!(mark, Some((_, true, _))) && matches!(request.symbol, loom_runtime::model::Value::Null) {
+            let overlay = mark.and_then(|(name, selected, _)| {
+                let [opacity, scale] = snapshot.display.drawing()
+                    .and_then(|scene| scene.checkmark_pose(request.identity))
+                    .unwrap_or([if selected { 1. } else { 0. }, 1.]);
+                (opacity > 0.).then_some((name, opacity, scale))
+            });
+            if overlay.is_some() && matches!(request.symbol, loom_runtime::model::Value::Null) {
                 request.asked.get_or_insert([0.; 2]);
             }
             if let Some((asset, hold)) = resolve(source, &mut request, Some(layer.instance))? {
@@ -639,12 +645,7 @@ impl PageImages {
                     }
                     drawing.sample(request.sampling, request.placement);
                 }
-                if let Some((name, selected, _)) = mark
-                    && let [opacity, scale] = snapshot.display.drawing()
-                        .and_then(|scene| scene.checkmark_pose(request.identity))
-                        .unwrap_or([if selected { 1. } else { 0. }, 1.])
-                    && opacity > 0.
-                {
+                if let Some((name, opacity, scale)) = overlay {
                     request.name = name.into();
                     request.first = request.first.map(|_| First::Leaving);
                     request.shape = crate::list::BoxShape { frame, ..Default::default() };
