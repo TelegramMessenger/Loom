@@ -432,6 +432,13 @@ pub enum Input<'a> {
         vertical: bool,
     },
     DropSwipe,
+    /// What `Page::wheel_rows` decided, for hosts that scroll their lists themselves.
+    StepRow(super::row_wheel::RowStep),
+    CloseRows {
+        animated: bool,
+        /// Whether the rows leave at once, as with their window.
+        drops: bool,
+    },
     SwipeRules {
         late: bool,
         refused: [bool; 2],
@@ -714,8 +721,10 @@ pub struct Controls {
     row_swipe: Option<super::reveal::Gesture>,
     pub(super) open_rows: Vec<(crate::identity::InstanceId, bool, [super::swipe::Resume; 2])>,
     pub(super) passed_row: Option<super::reveal::Gesture>,
-    streaming_row: bool,
-    row_stream: super::swipe::Stream,
+    pub(super) streaming_row: bool,
+    pub(super) streamed_turn: Option<super::row_wheel::RowTurn>,
+    pub(super) row_stream: super::swipe::Stream,
+    pub(super) row_wheel: super::row_wheel::RowWheel,
     scroll_point: Point,
     pinch_point: Point,
     pinches: [PinchTarget; 2],
@@ -2080,6 +2089,12 @@ impl Controls {
                     }
                 }
                 Input::HoldShift | Input::KeepPage | Input::RepeatsKey => {}
+                Input::StepRow(super::row_wheel::RowStep::Turn(turn)) => self.turn_row(scene, turn, input.time),
+                Input::StepRow(super::row_wheel::RowStep::Pass(turn)) => self.pass_row(scene, turn, input.time),
+                Input::StepRow(super::row_wheel::RowStep::Close) | Input::CloseRows { .. } => {
+                    self.cancel_row_turn(scene, input.time);
+                    intercept(&mut self.walk, scene, input, &mut self.links, &mut self.changes, keeps_focus);
+                }
                 Input::DropSwipe => {
                     let router = std::mem::take(&mut self.wheel_router);
                     self.drops_swipe = self.row_swipe.is_some() || self.view_swipe.is_some();

@@ -1162,6 +1162,18 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let calls = std::mem::take(&mut live.swipe_calls);
             super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
         }
+        [Input::Text("rowWheel"), ref event @ .., scroll, distance] => {
+            let slide = super::interaction::slide(scroll, distance)?;
+            w.byte(super::swipes::wheel(page, event, slide)?)?;
+        }
+        [Input::Text("openRow")] => {
+            if let Some((row, name)) = page.open_row() {
+                w.byte(1 | u8::from(row.is_active) << 1 | u8::from(row.is_open) << 2 | u8::from(row.is_tracked) << 3 | u8::from(row.clicks) << 4)?;
+                w.string(&name)?;
+            } else {
+                w.byte(0)?;
+            }
+        }
         [Input::Text("cleared")] => super::swipes::write_keys(&mut w, page.take_cleared_tokens().into_iter().map(super::swipes::without_argument).collect())?,
         [Input::Text("effectCount")] => {
             let snapshot = page.snapshot().ok()?;

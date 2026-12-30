@@ -531,11 +531,11 @@ extension LoomView {
         s.finish(translation: translation, velocity: velocity, cancelled: cancelled, at: revealSampleClock(), perform: performSwipeDrag)
     }
 
-    public var isRevealActive: Bool { revealSession != nil }
+    public var isRevealActive: Bool { pageRow?.isActive ?? (revealSession != nil) }
 
-    public var isRevealOpen: Bool { revealSession?.motion.wantsOpen ?? false }
+    public var isRevealOpen: Bool { pageRow?.isOpen ?? revealSession?.motion.wantsOpen ?? false }
 
-    public var isTrackingReveal: Bool { revealSession?.tracking == true }
+    public var isTrackingReveal: Bool { pageRow?.isTracked ?? (revealSession?.tracking == true) }
 
     @discardableResult public func beginReveal(at p: CGPoint, direction: CGFloat) -> Bool {
         guard let e = revealElement(at: p) else { return false }
@@ -622,12 +622,14 @@ extension LoomView {
 
     func finishAllReveals() {
         revealWheel.reset(); revealWheelCandidate = nil; finishSwipeDrag(cancelled: true)
+        heldRowWheel = nil; rustPage?.closeRows(animated: false, drops: true)
         if let s = revealSession { finishReveal(s) }
         for s in closingReveals { finishReveal(s) }
     }
 
     public func closeReveal(animated: Bool = true) {
         if swipeDrag != nil { finishSwipeDrag(cancelled: true) }
+        if pageRow != nil { rustPage?.closeRows(animated: animated) }
         guard let s = revealSession, s.motion.state != .filling else { return }
         let now = CACurrentMediaTime()
         s.close(at: now, animated: animated && !LoomMotionPreferences.reduceMotion)
@@ -728,7 +730,10 @@ extension LoomView {
         LoomLayerTransaction.commit()
     }
 
-    public func handleRevealScrollWheel(_ event: LoomInputEvent, at point: CGPoint?) -> Bool { revealScrollWheel(event, phase: event.eventPhase, momentum: event.eventMomentum, at: point) }
+    public func handleRevealScrollWheel(_ event: LoomInputEvent, at point: CGPoint?) -> Bool {
+        if let page = rustPage, page.isLive { return page.wheelRows(event, at: point) }
+        return revealScrollWheel(event, phase: event.eventPhase, momentum: event.eventMomentum, at: point)
+    }
 
     func revealScrollDelta(_ event: LoomInputEvent) -> CGPoint { CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY) }
 

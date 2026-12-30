@@ -617,12 +617,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func noteRevealChange() {
         guard let onRevealChange else { return }
-        let id = (revealSession ?? closingReveals.last)?.element?.style.id
+        let id = pageRow?.id ?? (revealSession ?? closingReveals.last)?.element?.style.id
         guard id != revealedId else { return }
         revealedId = id
         onRevealChange(id)
     }
     var revealWheel = LoomSwipeWheel<LoomSwipeHeldEvent>(), swipeDrag: LoomSwipeDragSession?
+    /// The row that the Rust page holds open, and the event it waits with until the wheel shows a direction.
+    var pageRow: (isActive: Bool, isOpen: Bool, isTracked: Bool, id: String)? { didSet { noteRevealChange() } }
+    var heldRowWheel: LoomSwipeHeldEvent?
     weak var revealWheelCandidate: Element?
     public var allowsRevealDirection: ((CGFloat) -> Bool)?, requiresHorizontalRevealStart = false
     public var onClaimedRevealScroll: ((NSEvent) -> Void)?, revealScrollInverted: (() -> Bool)?

@@ -1509,6 +1509,39 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         recentRows = (recentRows.filter { $0 !== row } + [row]).suffix(3)
         return row
     }
+    /// The page decides whom a wheel event belongs to and moves the row; what it can't know stays here.
+    func wheelRows(_ event: LoomInputEvent, at p: CGPoint?) -> Bool {
+        guard isLive, !isWorking, view.runtime.document.uses(.reveal) else { return false }
+        flushPendingSync()
+        let point = p.map { view.projectedPoint(fromView: $0) }, slide = liveSlide()
+        let dx = Double(event.scrollingDeltaX), dy = Double(event.scrollingDeltaY), sideways = abs(dx) > abs(dy)
+        func refused(_ side: CGFloat) -> Value { .bool(sideways && view.allowsRevealDirection?(side) == false) }
+        let query: [Value] = [.string("rowWheel"), point.map { Value.double(Double($0.x)) } ?? .null, point.map { Value.double(Double($0.y)) } ?? .null,
+            .double(dx), .double(dy), .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)),
+            .bool(view.requiresHorizontalRevealStart), .bool(view.isRevealScrollInverted), refused(-1), refused(1), slide.scroll, .double(slide.distance)]
+        guard var reply = observe(query), let flags = reply.byte() else { return false }
+        func has(_ bit: Int) -> Bool { flags & (1 << bit) != 0 }
+        if has(3) { view.revealScrollStarted() }
+        if has(4), let p { view.heldRowWheel = LoomSwipeHeldEvent(event: event, point: p) }
+        if has(5), let held = view.heldRowWheel { view.heldRowWheel = nil; view.replayRevealScroll(held) }
+        if has(1) { changeRows([.string("stepRows"), .double(frameTime)]) }
+        if has(2) { view.claimRevealScroll(event) }
+        return has(0)
+    }
+    func closeRows(animated: Bool, drops: Bool = false) {
+        guard view.runtime.document.uses(.reveal) else { return }
+        changeRows([.string("closeRows"), .double(frameTime), .bool(animated && !reducesMotion), .bool(drops)])
+    }
+    private func changeRows(_ command: [Value]) {
+        guard !isWorking, let session = view.runtime.pageSession, session.handle === page, session.accept(command) != nil else { return }
+        surface = nil; view.updateIfPending(); sync(.update); noteRows()
+    }
+    private func noteRows() {
+        var reply = observe([.string("openRow")])
+        guard let flags = reply?.byte(), flags & 1 != 0, let id = reply?.text() else { view.pageRow = nil; return }
+        if flags & 16 != 0 { LoomSystemHapticPerformer().perform(.alignment, timing: .now) }
+        view.pageRow = (flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, id)
+    }
     func heldLayer(of row: Element, starts: Bool = false) -> CALayer? {
         guard isLive, let identity = lentIdentity(row) else { return nil }
         if starts, heldRows.updateValue(row, forKey: identity) == nil { display.hold(row: identity, isHeld: true); surface = nil; sync(.update) }
@@ -1913,7 +1946,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         placeFields(inRust: false)
         pageAudio?.endPageAudio()
         moveLayers.removeAll(); capturedMoves = false
-        page = nil; isLive = false; view.scrollIndex.live = nil
+        page = nil; isLive = false; view.scrollIndex.live = nil; view.pageRow = nil; view.heldRowWheel = nil
         root.removeFromSuperlayer(); display.lowerRoot.removeFromSuperlayer(); display.upperRoot.removeFromSuperlayer()
         LoomLayerTransaction.still { hosted.indices.forEach(detachRoute); paintSwift(opacity: 1) }; hosted = []
         if observing, let commitObserver { observing = false; CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
@@ -2087,6 +2120,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
                 view.schedulePendingReveal()
             }
             if isLive { view.syncReveal() }
+            if isLive, view.pageRow != nil { noteRows() }
             if contentResized { contentResized = false; if isLive, view.rustDeferredLayout, reason != .open { view.onUpdate?(view.metrics) } }
             if !afterWork.isEmpty { let after = afterWork; afterWork = []; after.forEach { $0() } }
             if isLive, view.tokenFieldControls > 0, reason != .scroll, reason != .motion { view.syncTokenFields() }

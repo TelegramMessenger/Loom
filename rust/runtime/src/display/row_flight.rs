@@ -25,6 +25,23 @@ pub struct RowLabel {
     pub flipped: bool,
 }
 
+/// The row that a swipe holds open, or the last one that still closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenRow {
+    element: u32,
+    pub is_active: bool,
+    pub is_open: bool,
+    pub is_tracked: bool,
+    /// Whether the drag has crossed the point from which a lift runs the first action, since it was asked last.
+    pub clicks: bool,
+}
+
+impl OpenRow {
+    pub(crate) fn element(self) -> u32 {
+        self.element
+    }
+}
+
 struct Look {
     color: Rgba,
     title: RowLabel,
@@ -514,6 +531,34 @@ impl PageLayout {
         };
         flight.row.track(gesture, reduces);
         true
+    }
+
+    pub(crate) fn close_open_row(&mut self, now: f64, animated: bool) -> bool {
+        let Some(flight) = self.row_flights.iter_mut().find(|r| r.active && !r.row.run.motion.filling()) else {
+            return false;
+        };
+        flight.row.close(now, animated);
+        true
+    }
+
+    pub(crate) fn drop_rows(&mut self) -> bool {
+        let shows = !self.row_flights.is_empty();
+        self.row_flights.clear();
+        shows
+    }
+
+    pub(crate) fn wants_open_row(&self) -> bool {
+        self.row_flights.iter().any(|r| r.active && r.row.run.motion.wants_open())
+    }
+
+    pub(crate) fn open_row(&mut self) -> Option<OpenRow> {
+        let is_active = self.row_flights.iter().any(|r| r.active);
+        let at = self.row_flights.iter().rposition(|r| r.active || !is_active)?;
+        let flight = &mut self.row_flights[at];
+        let clicks = std::mem::take(&mut flight.row.clicked);
+        let is_tracked = is_active && flight.row.buttons.tracking;
+        let element = flight.element;
+        Some(OpenRow { element, is_active, is_open: self.wants_open_row(), is_tracked, clicks })
     }
 
     pub(crate) fn follow_rows(

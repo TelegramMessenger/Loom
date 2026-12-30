@@ -56,6 +56,7 @@ mod pose;
 pub use pose::named_anchor;
 pub mod reveal;
 mod row_press;
+pub mod row_wheel;
 pub mod scroll;
 pub(crate) mod scroll_bar;
 pub mod search;

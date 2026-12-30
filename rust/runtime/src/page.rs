@@ -1167,6 +1167,34 @@ impl<'doc> Page<'doc> {
         self.host_changed = true;
     }
 
+    pub fn wheel_rows(
+        &mut self,
+        event: crate::controls::row_wheel::RowWheelEvent,
+        slide: Option<Scroll>,
+    ) -> Result<crate::controls::row_wheel::RowWheelAnswer> {
+        if !self.session.document().facts().has_reveal {
+            return Ok(crate::controls::row_wheel::RowWheelAnswer { rests: true, ..Default::default() });
+        }
+        let rows: Vec<_> = self.layout.swiped_rows().collect();
+        let is_open = self.layout.wants_open_row();
+        self.after_slide(slide, |controls, scene, _| controls.wheel_rows(scene, event, &rows, is_open))
+    }
+
+    pub fn take_row_steps(&mut self) -> Vec<crate::controls::row_wheel::RowStep> {
+        self.interaction.as_mut().map_or_else(Vec::new, |state| state.controls.take_row_steps())
+    }
+
+    pub fn drop_row_wheel(&mut self) {
+        if let Some(state) = &mut self.interaction {
+            state.controls.drop_row_wheel();
+        }
+    }
+
+    pub fn open_row(&mut self) -> Option<(crate::display::OpenRow, String)> {
+        let row = self.layout.open_row()?;
+        Some((row, self.layout.id(&self.session, row.element())))
+    }
+
     pub fn held_swipe(&self) -> Option<crate::controls::swipe::Held> {
         self.interaction.as_ref()?.controls.held_swipe()
     }

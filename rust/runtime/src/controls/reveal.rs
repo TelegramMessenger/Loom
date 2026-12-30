@@ -563,6 +563,8 @@ pub struct Row<M> {
     pub(crate) highlighted: Option<usize>,
     close_deadline: Option<f64>,
     animated_close: bool,
+    /// Whether a drag took the row across the point from which a lift runs its first action.
+    pub(crate) clicked: bool,
     pub options: Vec<Item>,
     pub run: Run<M>,
     pub delivered: bool,
@@ -580,6 +582,7 @@ impl<M: Motion> Row<M> {
             highlighted: None,
             close_deadline: None,
             animated_close: false,
+            clicked: false,
             buttons: Buttons {
                 active: true,
                 count,
@@ -637,7 +640,7 @@ impl<M: Motion> Row<M> {
                 self.run.samples.add(0., gesture.time);
             }
             Phase::Changed if self.buttons.tracking => {
-                self.run.drag(
+                self.clicked |= self.run.drag(
                     gesture.translation,
                     None,
                     gesture.time,

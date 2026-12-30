@@ -2,11 +2,16 @@ use super::{find, frame::Writer, input::*, interaction::scalar};
 use crate::scroll::SwipeMotionObject;
 use loom_runtime::{
     controls::{
-        batch::Change,
+        Point,
+        actions::Tap,
+        batch::{Change, Input as Control, TimedInput},
         reveal::{RowIcon, RowState},
+        row_wheel::RowWheelEvent,
         swipe::{Held, HeldKind, Report},
+        swipe_wheel::EventPhase,
     },
     identity::InstanceId,
+    page::{Page, Scroll},
     session::{Input, Session},
 };
 
@@ -228,4 +233,154 @@ fn icon(row: Input<'_>) -> Option<Option<RowIcon>> {
     };
     let size = loom_motion::Size { width: scalar(width)?, height: scalar(height)? };
     Some(Some(RowIcon { name: name.into(), size, offset: scalar(offset)?, flipped }))
+}
+
+pub(super) fn wheel(page: &mut Page<'_>, event: &[Input<'_>], slide: Option<(u32, f64)>) -> Option<u8> {
+    let &[
+        x,
+        y,
+        dx,
+        dy,
+        phase,
+        momentum,
+        Input::Bool(horizontal_start),
+        Input::Bool(inverted),
+        Input::Bool(trailing),
+        Input::Bool(leading),
+    ] = event
+    else {
+        return None;
+    };
+    let point = match x {
+        Input::Null => None,
+        x => Some(Point { x: scalar(x)?, y: scalar(y)? }),
+    };
+    let answer = page.wheel_rows(RowWheelEvent {
+        point,
+        delta: Point { x: scalar(dx)?, y: scalar(dy)? },
+        phase: EventPhase(integer(phase)?),
+        momentum: EventPhase(integer(momentum)?),
+        horizontal_start,
+        inverted,
+        refused: [trailing, leading],
+    }, slide.map(|(instance, distance)| Scroll { instance, distance })).ok()?;
+    let flags = [answer.used, answer.turns, answer.claims, answer.starts, answer.holds, answer.replays, answer.rests];
+    Some(flags.into_iter().enumerate().fold(0, |bits, (at, on)| bits | u8::from(on) << at))
+}
+
+pub(super) fn step_rows(live: &mut super::LivePage, now: f64) -> Option<()> {
+    let steps = live.page.take_row_steps();
+    let inputs: Vec<_> = steps.into_iter().map(|step| TimedInput { time: now, event: Control::StepRow(step) }).collect();
+    step(live, now, &inputs)
+}
+
+pub(super) fn close_rows(live: &mut super::LivePage, now: f64, animated: bool, drops: bool) -> Option<()> {
+    step(live, now, &[TimedInput { time: now, event: Control::CloseRows { animated, drops } }])?;
+    if drops {
+        live.page.drop_row_wheel();
+    }
+    Some(())
+}
+
+fn step(live: &mut super::LivePage, now: f64, inputs: &[TimedInput<'_>]) -> Option<()> {
+    let surface = super::Surface { now, ..live.surface };
+    live.page.step_inputs(&[], inputs, surface, &mut live.metrics, |_, _, _| Tap::default()).ok()?;
+    live.surface = surface;
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{queries::query, stage::{Reply, Stage}};
+    use loom_runtime::session::Input::*;
+
+    const PAGE: &str = r##"
+        ZStack(alignment: .topLeading) {
+            Rect().fill(.card).frame(width: 200, height: 62)
+                .reveal(leading: [["id": "read", "title": "Read"]], trailing: [["id": "pin", "title": "Pin"], ["id": "archive", "title": "Archive", "fill": true]]) { emit("reveal", action) }.id("row")
+        }.fillWidth().fillHeight()
+    "##;
+    const BEGAN: i64 = 1;
+    const CHANGED: i64 = 4;
+    const ENDED: i64 = 8;
+
+    struct Row(Stage);
+
+    impl Row {
+        fn open() -> Self {
+            Self(Stage::ready(PAGE))
+        }
+
+        fn wheel(&mut self, dx: f64, dy: f64, phase: i64, momentum: i64) -> (u8, Vec<String>) {
+            self.0.time += 0.016;
+            let [x, y] = [100., 31.].map(Double);
+            let flags = query(self.0.id, &[Text("rowWheel"), x, y, Double(dx), Double(dy), Int(phase), Int(momentum), Bool(false), Bool(true), Bool(false), Bool(false), Null, Double(0.)]).unwrap()[0];
+            let emitted = if flags & 2 != 0 { Reply(&self.0.ask(&[Text("stepRows"), Double(self.0.time)])).emitted() } else { Vec::new() };
+            (flags, emitted)
+        }
+
+        fn shown(&self) -> u8 {
+            query(self.0.id, &[Text("openRow")]).unwrap()[0]
+        }
+
+        fn swipe(&mut self, distance: f64) -> Vec<String> {
+            self.wheel(0., 0., BEGAN, 0);
+            for _ in 0..10 {
+                self.wheel(distance / 10., 0., CHANGED, 0);
+                self.0.time += 0.05;
+            }
+            self.wheel(0., 0., ENDED, 0).1
+        }
+    }
+
+    #[test]
+    fn a_wheel_swipe_opens_the_row_and_its_momentum_is_swallowed() {
+        let mut row = Row::open();
+        assert_eq!(row.shown(), 0);
+        assert_eq!(row.wheel(0., 0., BEGAN, 0).0, 1 | 16);
+        assert_eq!(row.wheel(-30., 0., CHANGED, 0).0, 1 | 2 | 4 | 8);
+        assert_eq!(row.shown() & 15, 1 | 2 | 4 | 8);
+        for _ in 0..4 {
+            row.0.time += 0.05;
+            row.wheel(-25., 0., CHANGED, 0);
+        }
+        row.0.time += 0.2;
+        assert!(row.wheel(0., 0., ENDED, 0).1.is_empty());
+        assert_eq!(row.shown() & 15, 1 | 2 | 4);
+        assert_eq!(row.wheel(-20., 0., 0, BEGAN).0 & 3, 1);
+    }
+
+    #[test]
+    fn a_vertical_swipe_is_left_to_the_list_and_closes_the_open_row() {
+        let mut row = Row::open();
+        assert_eq!(row.wheel(0., -12., BEGAN, 0).0 & 3, 0);
+        row.swipe(-130.);
+        assert_eq!(row.shown() & 7, 1 | 2 | 4);
+        row.0.time += 1.;
+        assert_eq!(row.wheel(0., -12., BEGAN, 0).0, 2);
+        assert_eq!(row.shown() & 4, 0);
+    }
+
+    #[test]
+    fn a_full_swipe_runs_the_first_action_and_clicks() {
+        let mut row = Row::open();
+        row.wheel(0., 0., BEGAN, 0);
+        for _ in 0..8 {
+            row.0.time += 0.05;
+            row.wheel(-30., 0., CHANGED, 0);
+        }
+        assert_eq!(row.shown() & 16, 16);
+        row.0.time += 0.2;
+        assert_eq!(row.wheel(0., 0., ENDED, 0).1, ["reveal archive"]);
+    }
+
+    #[test]
+    fn closing_from_the_host_ends_the_row() {
+        let mut row = Row::open();
+        row.swipe(-130.);
+        row.0.ask(&[Text("closeRows"), Double(row.0.time), Bool(true), Bool(false)]);
+        assert_eq!(row.shown() & 7, 1 | 2);
+        row.0.ask(&[Text("closeRows"), Double(row.0.time), Bool(false), Bool(true)]);
+        assert_eq!(row.shown(), 0);
+    }
 }
