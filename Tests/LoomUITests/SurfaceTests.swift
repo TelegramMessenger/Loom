@@ -643,7 +643,7 @@ final class SurfaceTests: XCTestCase {
     }
 
     /// The glass a page draws by default, in day and night: the layers under each glass node and the colours of a picture.
-    /// A change of the glass code can be held against this output. `LOOM_GLASS_SHOT_DIR` keeps the pictures.
+    /// A change of the glass code can be held against this output.
     func testDefaultGlassOfAScrolledPageInDayAndNight() throws {
         let source = """
         ZStack(alignment: .topLeading) {
@@ -698,28 +698,26 @@ final class SurfaceTests: XCTestCase {
             return [line] + (layer.sublayers ?? []).flatMap { tree($0, depth + 1) }
         }
         var bars: [String] = []
-        for (name, theme) in [("day", LoomTheme.light), ("night", LoomTheme.dark)] {
-            let view = try loomView(source, width: 360, height: 480, theme: theme, encoded: true)
-            let window = makeWindow(view)
-            defer { window.close() }
-            view.updateNow()
-            func first(_ element: Element) -> Element? { element.kind.isScroll ? element : element.children.lazy.compactMap(first).first }
-            view.scroll(try XCTUnwrap(first(view.runtime.root)), toOffset: 200, animated: false)
-            view.rustPage?.flushPendingSync()
-            CATransaction.flush()
-            for id in ["bar", "left", "right", "send"] {
-                let node = try layer(view, id)
-                XCTAssertNotNil(node.surface?.glass, "\(name) \(id)")
-                print("default glass \(name) \(id):\n" + tree(node, 1).joined(separator: "\n"))
+        try LoomView.withSoftwareSnapshot {
+            for (name, theme) in [("day", LoomTheme.light), ("night", LoomTheme.dark)] {
+                let view = try loomView(source, width: 360, height: 480, theme: theme, encoded: true)
+                let window = makeWindow(view)
+                defer { window.close() }
+                view.updateNow()
+                func first(_ element: Element) -> Element? { element.kind.isScroll ? element : element.children.lazy.compactMap(first).first }
+                view.scroll(try XCTUnwrap(first(view.runtime.root)), toOffset: 200, animated: false)
+                view.rustPage?.flushPendingSync()
+                CATransaction.flush()
+                for id in ["bar", "left", "right", "send"] {
+                    let node = try layer(view, id)
+                    XCTAssertNotNil(node.surface?.glass, "\(name) \(id)")
+                    print("default glass \(name) \(id):\n" + tree(node, 1).joined(separator: "\n"))
+                }
+                let image = try XCTUnwrap(view.snapshotImage(scale: 2), name)
+                let colours = try regions.map { region in "\(region.0) " + (try colour(image, region.1)) }
+                print("default glass \(name) colours: " + colours.joined(separator: ", "))
+                bars.append(colours[0])
             }
-            let image = try XCTUnwrap(view.snapshotImage(scale: 2), name)
-            if let directory = ProcessInfo.processInfo.environment["LOOM_GLASS_SHOT_DIR"].map({ URL(fileURLWithPath: $0) }) {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("glass-\(name).png"))
-            }
-            let colours = try regions.map { region in "\(region.0) " + (try colour(image, region.1)) }
-            print("default glass \(name) colours: " + colours.joined(separator: ", "))
-            bars.append(colours[0])
         }
         XCTAssertNotEqual(bars[0], bars[1])
     }
