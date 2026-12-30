@@ -92,6 +92,7 @@ fn typed(v: Input<'_>) -> Option<Typed<'_>> {
         },
         &[Input::Int(12), Input::Text(text)] => Typed::Text(text),
         &[Input::Int(13), Input::Text(text)] => Typed::Paste(text),
+        &[Input::Int(13), Input::Text(text), x, y] => Typed::Land { point: point(x, y)?, offset: None, text },
         &[Input::Int(14), Input::Text(text), start, end] => Typed::Marked {
             text,
             start: integer(start)?,
@@ -159,6 +160,16 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             let allowed = live.page.entry_allows(command, &field_rules(TYPING.get())).ok()??;
             Some(vec![allowed.into()])
         }
+        [Input::List(_), Input::Text("menu")] => Some(live.page.offered_edits().ok()??.map(u8::from).to_vec()),
+        [Input::List(_), Input::Text("spelling")] if !live.page.types_secret() => {
+            let is_typing = live.page.field_edit()?.is_typing();
+            let seen = seen_units(live)?;
+            let mut w = frame::Writer(Vec::with_capacity(9));
+            w.count(seen.start)?;
+            w.count(seen.end)?;
+            w.byte(is_typing.into())?;
+            Some(w.0)
+        }
         [Input::List(_), Input::Text("owner")] => Some(live.editing.0?.0.to_le_bytes().to_vec()),
         [Input::List(_), Input::Text("bounds")] => {
             let at = live.page.snapshot().ok()?.layout.mounted_instance(live.editing.0?)?;
@@ -187,6 +198,18 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
         }
         _ => None,
     }
+}
+
+fn seen_units(live: &super::LivePage) -> Option<std::ops::Range<usize>> {
+    const MARGIN: usize = 2;
+    let length = live.page.field_edit()?.length();
+    let Some(host) = TYPING.get() else { return Some(0..length) };
+    let Rows { rows, area } = (host.rows)(FieldRows { layout: live.page.snapshot().ok()?.layout, other: None });
+    let is_seen = |row: &loom_runtime::controls::typing::Row| row.y + row.height > area.y && row.y < area.y + area.height;
+    let Some(first) = rows.iter().position(is_seen) else { return Some(0..length) };
+    let last = rows.iter().rposition(is_seen)?;
+    let end = if last + MARGIN + 1 >= rows.len() { length } else { rows[last + MARGIN].units.end };
+    Some(if first <= MARGIN { 0 } else { rows[first - MARGIN].units.start }..end)
 }
 
 fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> {
@@ -267,6 +290,26 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     typed_reply(live, input, surface, false)
 }
 
+fn land<'t>(live: &mut super::LivePage, point: Point, text: &'t str, surface: Surface, report: bool) -> Option<loom_runtime::controls::typing::Outcome<'t>> {
+    use loom_runtime::controls::typing::{InputTarget, Outcome};
+    let host = TYPING.get();
+    let rules = field_rules(host);
+    let hit = if text.is_empty() { None } else { live.page.text_drop_at(point).ok()? };
+    let Some(hit) = hit else { return Some(Outcome::default()) };
+    let field = live.page.snapshot().ok()?.session.instances().get(hit.instance as usize)?.identity;
+    let mut committed = None;
+    if live.page.focused_identity() != Some(field) {
+        if !live.page.takes_text(hit.instance, text, &rules, SYSTEM).ok()? { return Some(Outcome::default()) }
+        let find = Typed::Find(InputTarget::Mounted(field), Found::Caret);
+        committed = live.page.edit_input(find, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, report).ok()?.stored;
+    }
+    let is_open = live.page.focused_identity() == Some(field);
+    let offset = host.filter(|_| is_open).and_then(|host| (host.spot)(live.page.snapshot().ok()?.layout, point, false)).map(|spot| spot.index);
+    let input = Typed::Land { point, offset, text };
+    let outcome = live.page.continue_edit(input, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, report).ok()?;
+    Some(Outcome { stored: outcome.stored.or(committed), ..outcome })
+}
+
 fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, report: bool) -> Option<Vec<u8>> {
     let before = live.page.snapshot().ok()?.session.revision();
     let system = SYSTEM;
@@ -297,10 +340,11 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
     } else {
         input
     };
-    let mut outcome = live
-        .page
-        .edit_input(input, &rules, &rows, system, surface, &mut live.metrics, report)
-        .ok()?;
+    let mut outcome = if let Typed::Land { point, text, .. } = input {
+        land(live, point, text, surface, report)?
+    } else {
+        live.page.edit_input(input, &rules, &rows, system, surface, &mut live.metrics, report).ok()?
+    };
     if live.metrics.missing {
         return None;
     }
@@ -5124,6 +5168,144 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         check("alp");
         type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
         check("");
+        assert!(crate::free(id));
+    }
+
+    fn ask_editor(id: u64, question: &str) -> Option<Vec<u8>> {
+        let editor = super::super::queries::query(id, &[Input::Text("editing")])?;
+        let [lease, field] = [&editor[..8], &editor[12..20]].map(|part| Input::Int(i64::from_le_bytes(part.try_into().unwrap())));
+        super::super::queries::query(id, &[Input::Text("editing"), Input::List(&[Input::Int(id as i64), field, lease]), Input::Text(question)])
+    }
+
+    fn drop_text(id: u64, text: &str, x: f64, y: f64) -> bool {
+        asked(id, &[Input::Int(13), Input::Text(text), Input::Double(x), Input::Double(y)])[4] & 1 != 0
+    }
+
+    fn edited(id: u64) -> Option<(String, std::ops::Range<usize>)> {
+        crate::with_page_snapshot(id, |s| s.layout.focused_field().map(|(_, field)| (field.edit.text().to_owned(), field.edit.selection()))).unwrap()
+    }
+
+    #[test]
+    fn text_from_outside_lands_where_it_is_dropped_and_goes_with_one_undo() {
+        use loom_runtime::controls::keyboard::COMMAND;
+        install_field_host();
+        let id = open(r#"
+            state first = "alpha beta"
+            state second = "two"
+            VStack(spacing: 0) {
+                TextField("First", text: $first).frame(width: 200, height: 40)
+                TextField("Second", text: $second).limit(6).frame(width: 200, height: 30)
+                SearchField("Find").frame(width: 200, height: 30)
+            }
+        "#);
+        let state = |at: usize| crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[at]).unwrap().to_owned()).unwrap();
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Select([0, 5]));
+        assert!(drop_text(id, "new ", 60., 20.));
+        assert_eq!((state(0).as_str(), edited(id)), ("alpha new beta", Some(("alpha new beta".into(), 6..10))));
+        type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+        assert_eq!((state(0).as_str(), edited(id)), ("alpha beta", Some(("alpha beta".into(), 0..5))));
+        assert!(drop_text(id, "wxyz", 30., 55.));
+        assert_eq!((state(0).as_str(), state(1).as_str(), edited(id)), ("alpha beta", "twowxy", Some(("twowxy".into(), 3..6))));
+        assert!(drop_text(id, "a\nb", 0., 85.));
+        assert_eq!(edited(id), Some(("a b".into(), 0..3)));
+        assert!(!drop_text(id, "", 0., 20.));
+        assert!(!drop_text(id, "more", 0., 55.));
+        assert_eq!(edited(id), Some(("a b".into(), 0..3)));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn text_from_outside_never_lands_in_a_secret_or_disabled_field_or_beside_one() {
+        install_field_host();
+        let id = open(r#"
+            state open = "open"
+            VStack(spacing: 0) {
+                TextField("Open", text: $open).frame(width: 200, height: 20)
+                TextField("Hidden").id("hidden").secure().frame(width: 200, height: 20)
+                TextField("Kept").secretField("kept").frame(width: 200, height: 20)
+                TextField("Off").id("off").disabled(true).frame(width: 200, height: 20)
+                Rect().frame(width: 200, height: 20)
+            }
+        "#);
+        type_field(id, Typed::Focus(Some(0), None));
+        for y in [30., 50., 70., 90.] {
+            assert!(!drop_text(id, "text", 0., y), "{y}");
+            assert_eq!(edited(id).unwrap().0, "open", "{y}");
+        }
+        assert!(drop_text(id, "text", 0., 10.));
+        assert_eq!(edited(id).unwrap().0, "textopen");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn text_from_outside_waits_for_an_unfinished_composition() {
+        install_field_host();
+        let id = open("state name = \"ab\"\nTextField(\"Name\", text: $name).frame(width: 200, height: 50)");
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Marked { text: "ni", start: 2, end: 2 });
+        assert!(!drop_text(id, "text", 0., 20.));
+        assert_eq!(edited(id).unwrap().0, "abni");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_menu_of_a_field_offers_what_the_page_can_do() {
+        use loom_runtime::controls::keyboard::{COMMAND, SHIFT};
+        install_field_host();
+        let id = open(r#"
+            state name = ""
+            state code = ""
+            VStack(spacing: 0) {
+                TextField("Name", text: $name).frame(width: 200, height: 25)
+                TextField("Hidden").secretField("hidden").frame(width: 200, height: 25)
+                CodeField(columns: 4, text: $code).frame(width: 200, height: 40)
+            }
+        "#);
+        let offers = |undo, redo, cut, copy, delete, all| Some(vec![undo, redo, cut, copy, 1, delete, all]);
+        let menu = || ask_editor(id, "menu");
+        type_field(id, Typed::Focus(Some(0), None));
+        assert_eq!(menu(), offers(0, 0, 0, 0, 0, 0));
+        type_field(id, Typed::Text("word"));
+        assert_eq!(menu(), offers(1, 0, 0, 0, 0, 1));
+        type_field(id, Typed::Select([0, 4]));
+        assert_eq!(menu(), offers(1, 0, 1, 1, 1, 0));
+        type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+        assert_eq!(menu(), offers(0, 1, 0, 0, 0, 0));
+        type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND | SHIFT });
+        assert_eq!(menu().map(|menu| menu[..2].to_vec()), Some(vec![1, 0]));
+        type_field(id, Typed::Focus(Some(1), None));
+        type_field(id, Typed::Text("word"));
+        type_field(id, Typed::Select([0, 4]));
+        assert_eq!(menu().map(|menu| menu[2..].to_vec()), Some(vec![0, 0, 1, 1, 0]));
+        type_field(id, Typed::Focus(Some(2), None));
+        assert_eq!(menu(), offers(0, 0, 0, 0, 0, 0));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_spelling_of_a_field_hears_what_is_seen_and_typed_but_never_a_secret() {
+        install_field_host();
+        let id = open(r#"
+            state name = "one"
+            VStack(spacing: 0) {
+                TextField("Name", text: $name).frame(width: 200, height: 50)
+                TextField("Hidden").secretField("hidden").frame(width: 200, height: 50)
+            }
+        "#);
+        let heard = || ask_editor(id, "spelling");
+        let seen = |end: u8, typing: u8| Some(vec![0, 0, 0, 0, end, 0, 0, 0, typing]);
+        type_field(id, Typed::Focus(Some(0), None));
+        assert_eq!(heard(), seen(3, 0));
+        type_field(id, Typed::Text(" two"));
+        assert_eq!(heard(), seen(7, 1));
+        type_field(id, Typed::Select([2, 2]));
+        assert_eq!(heard(), seen(7, 0));
+        type_field(id, Typed::Paste("x"));
+        assert_eq!(heard(), seen(8, 0));
+        type_field(id, Typed::Focus(Some(1), None));
+        type_field(id, Typed::Text("word"));
+        assert_eq!(heard(), None);
         assert!(crate::free(id));
     }
 

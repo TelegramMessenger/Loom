@@ -122,9 +122,6 @@ public final class Field {
     var revealed: [CGSize] = []
     var since: Double
     var blinks = true
-    #if LOOM_PORTABLE
-    var spelling = FieldSpelling()
-    #endif
 
     init(_ element: Element, texts: FieldTexts = FieldTexts(), session: UInt32, since: Double) {
         self.element = element

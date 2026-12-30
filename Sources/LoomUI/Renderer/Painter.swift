@@ -199,7 +199,7 @@ public final class Painter {
     var closingMenu: EditMenu?
     #if LOOM_PORTABLE
     var inkScene: LoomInkScene?
-    var leftFields: [Field] = []
+    var spelled: [SpelledField] = []
     #endif
     weak var leftPress: Element?
     var hoverColored: Element?
@@ -2502,7 +2502,7 @@ public final class Painter {
             for dot in dots { inner.fill(dot, Radii(Double(dot.width) / 2), Field.ink(e, palette)) }
             if dots.isEmpty, layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left + layout.hang, y: layout.top, width: Double(layout.area.width), align: layout.align) }
             #if LOOM_PORTABLE
-            if let marks = checkSpelling(active, e, layout)?.spelling.marks, !marks.isEmpty {
+            if let marks = spelled.first(where: { $0.element === e })?.spelling.marks, !marks.isEmpty {
                 let ink = palette.isDark ? Self.misspelled.dark : Self.misspelled.light
                 for dot in layout.dots(under: marks) { inner.fill(dot, Radii(Double(dot.width) / 2), ink) }
             }
