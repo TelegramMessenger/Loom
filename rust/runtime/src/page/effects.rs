@@ -659,15 +659,50 @@ mod tests {
         let mut named = call("land");
         named.name = "sticker:1".into();
         let start = Frame { x: 20., y: 260., width: 20., height: 20. };
-        let plan = Plan::fly(start, TARGET, &Options { duration: Some(0.9), size: Some(Sides::One(26.)), ..Options::default() });
+        let seat = Frame { x: 200., y: 40., width: 40., height: 40. };
+        let plan = Plan::fly(start, seat, &Options { duration: Some(0.9), size: Some(Sides::One(26.)), ..Options::default() });
         effects.begin(named, plan, 8, 1.);
         effects.number(|_, _| 1, |_| false);
         assert_eq!(effects.running()[0].frame_at(9.), Frame { x: 17., y: 257., width: 26., height: 26. });
         effects.shown(1, 9., Some(0.5));
+        let middle = effects.running()[0].frame_at(9.3);
+        assert!((middle.x + middle.width / 2. - (30. + 190. / 3.)).abs() < 0.01);
+        assert!((middle.y + middle.height / 2. - (270. - 210. / 3. + 400. / 9.)).abs() < 0.01);
         effects.expire(9.6);
         assert!(effects.moves(true));
         effects.expire(9.91);
         assert_eq!(effects.take_thens(), ["land"]);
+        assert!(effects.running().is_empty());
+        effects.expire(12.);
+        assert!(effects.take_thens().is_empty());
+    }
+
+    #[test]
+    fn named_effects_keep_their_anchor_and_reject_a_fourth_and_fifth_at_the_limit() {
+        let mut effects = Effects::default();
+        let seat = Frame { x: 200., y: 40., width: 40., height: 40. };
+        let options = Options {
+            size: Some(Sides::One(80.)), anchor: "trailing".into(), inset: 14., duration: Some(2.), ..Options::default()
+        };
+        let plan = Plan::play(seat, &options, false);
+        for _ in 0..5 {
+            let mut named = call("land");
+            named.name = "effect:9".into();
+            effects.begin(named, plan, 3, 1.);
+        }
+        assert_eq!((effects.running().len(), effects.take_thens().len()), (3, 2));
+        let mut next = 0;
+        effects.number(|_, _| { next += 1; next }, |_| false);
+        for number in 1..=3 {
+            effects.shown(number, 1., None);
+        }
+        assert_eq!(effects.due(), Some(3.));
+        assert!(!effects.moves(true));
+        effects.expire(2.9);
+        assert_eq!(effects.running()[0].frame_at(2.9), Frame { x: 186., y: 20., width: 80., height: 80. });
+        effects.expire(3.1);
+        assert!(effects.running().is_empty());
+        assert_eq!(effects.take_thens(), ["land", "land", "land"]);
     }
 
     #[test]
