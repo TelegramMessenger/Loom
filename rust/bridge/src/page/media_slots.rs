@@ -1153,10 +1153,11 @@ fn max_corner_shift(a: [[f64; 2]; 4], b: [[f64; 2]; 4]) -> f64 {
 
 #[test]
 fn static_turns_of_a_media_slot_match_the_drawn_corners() {
-    use super::motion_tests::test_page;
+    use super::{Output, motion_tests::test_page, step};
     for modifier in [
         ".scale(x: 0.5, y: 1.5)",
-        ".scale(x: -1, y: 0.5).anchor(.topLeading)",
+        ".scale(x: -1, y: 0.5)",
+        ".scale(x: 0.75, y: 1.5).anchor(.topLeading)",
         ".rotation(30).anchor(.bottomTrailing)",
         ".scale(0.75).rotation(90)",
     ] {
@@ -1164,6 +1165,8 @@ fn static_turns_of_a_media_slot_match_the_drawn_corners() {
             Rect().fill("blue").frame(width: 40, height: 24).id("twin")
             Media("probe").frame(width: 40, height: 24)
         }}.frame(width: 100, height: 80){modifier}"#));
+        let bytes = [b"LPI0".as_slice(), &1_f64.to_le_bytes()].concat();
+        assert_eq!(step(id, Some(&bytes), Output::Advance).state, crate::DONE);
         let (slot, flags) = slot_probe_corners(id);
         assert_eq!(flags & 33, 32, "{modifier}");
         assert_corners_near(slot, drawn_twin_corners(id), modifier);
