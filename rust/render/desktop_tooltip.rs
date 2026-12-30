@@ -163,6 +163,7 @@ mod tests {
         tip.text = "Today";
         tooltip.prepare_live(&mut drawing, &mut paragraphs, Some(tip)).unwrap();
         assert_eq!(tooltip.generation(), generation + 1);
+        assert_eq!(tooltip.shown.as_ref().unwrap().0, "Today");
         tip.colors[1] = 0xff0000ff;
         tooltip.prepare_live(&mut drawing, &mut paragraphs, Some(tip)).unwrap();
         assert_eq!(drawing.as_ref().unwrap().list().quads[0].color, 0xff0000ff);
@@ -181,7 +182,7 @@ mod tests {
         let mut tooltip = Tooltip::default();
         let mut paragraphs = Paragraphs::default();
         let mut drawing = None;
-        let text = "שלום ".repeat(32);
+        let text = "שלום ".repeat(32) + "\nא";
         let mut tip = live(&text);
         tip.at = Point { x: 358., y: 236. };
         tooltip.prepare_live(&mut drawing, &mut paragraphs, Some(tip)).unwrap();
@@ -191,6 +192,10 @@ mod tests {
         assert!(frame.x + frame.width <= 356.);
         assert!(frame.y + frame.height <= 230.);
         assert!(list.text.last().unwrap().x > list.text[0].x);
+        let many = "line\n".repeat(40);
+        tip.text = &many;
+        tooltip.prepare_live(&mut drawing, &mut paragraphs, Some(tip)).unwrap();
+        assert_eq!(drawing.as_ref().unwrap().list().text.len(), LINES);
         tip.text = "";
         tooltip.prepare_live(&mut drawing, &mut paragraphs, Some(tip)).unwrap();
         assert!(drawing.is_none());
