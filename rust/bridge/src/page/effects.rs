@@ -401,6 +401,11 @@ mod tests {
         assert_eq!(next.running.len(), 1);
         assert_eq!(next.running[0].1, "burst");
         assert!(next.hosted.is_empty());
+        super::effect_seen(next.running[0].0, false, true);
+        assert_eq!(super::super::page_wait(id, 1., false), Some(0.));
+        super::super::page_shown(id, 1.5);
+        assert_eq!(effect_count(), 0);
+        assert_eq!(super::super::page_wait(id, 1.5, false), Some(f64::INFINITY));
         assert!(crate::free(id));
     }
 
