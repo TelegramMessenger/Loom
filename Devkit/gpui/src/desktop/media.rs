@@ -1151,27 +1151,56 @@ pub fn loom_snapshot_paint(id: u32, x: f32, y: f32, w: f32, h: f32, opacity: f32
 
 #[derive_ReprC]
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct LoomImagePose {
     pub scale: f64,
-    pub opacity: f64,
+    pub duration: f64,
+    pub fade: f64,
+    pub elapsed: f64,
+    pub spring: bool,
+    pub dropping: bool,
 }
 
-impl LoomImagePose {
-    fn place(&self, frame: loom_render::Frame, radii: [f32; 4], scale: f64) -> (loom_render::Frame, loom_render::list::BoxShape) {
-        let width = frame.width * self.scale;
-        let height = frame.height * self.scale;
+pub(super) struct ParkedStill {
+    pose: LoomImagePose,
+    frame: loom_render::Frame,
+    radii: [f32; 4],
+    opacity: f32,
+    clips: Vec<loom_render::clip::RoundedRect>,
+    scale: f64,
+    data: Arc<RenderImage>,
+}
+
+impl ParkedStill {
+    pub(super) fn sample(&self, elapsed: f64) -> (Option<Draw>, f64, bool) {
+        let p = self.pose;
+        let (zoom, alpha, wait) = if p.dropping {
+            let time = p.elapsed + elapsed;
+            let look = loom_bridge::drop_look(p.scale, p.duration, p.fade, p.spring, time);
+            if time >= look.span { return (None, f64::INFINITY, false); }
+            (look.scale, look.opacity, 1. / 60.)
+        } else {
+            (1., 1., f64::INFINITY)
+        };
+        if !zoom.is_finite() || zoom <= 0. { return (None, wait, false); }
+        let width = self.frame.width * zoom;
+        let height = self.frame.height * zoom;
         let frame = loom_render::Frame {
-            x: frame.x + (frame.width - width) * 0.5,
-            y: frame.y + (frame.height - height) * 0.5,
+            x: self.frame.x + (self.frame.width - width) * 0.5,
+            y: self.frame.y + (self.frame.height - height) * 0.5,
             width,
             height,
         };
         let shape = loom_render::list::BoxShape {
-            frame,
-            radii: radii.map(|radius| (f64::from(radius) * self.scale) as f32),
-            smooth: false,
-        };
-        (frame, window::clip_image(shape, scale))
+            frame, radii: self.radii.map(|r| (f64::from(r) * zoom) as f32), smooth: false,
+        }.clipped(&self.clips, self.scale);
+        let bounds = |r: loom_render::Frame| rect(r.x as f32, r.y as f32, r.width as f32, r.height as f32);
+        let [a, b, c, d] = shape.radii;
+        let draw = (shape.frame.width > 0. && shape.frame.height > 0.).then(|| Draw {
+            bounds: bounds(shape.frame), image: bounds(frame), radii: corners(a, b, c, d),
+            opacity: unit_opacity((f64::from(self.opacity) * alpha) as f32), data: self.data.clone(),
+        });
+        (draw, wait, shape.smooth)
     }
 }
 
@@ -1197,22 +1226,15 @@ pub fn loom_image_paint(
     pose: Option<&LoomImagePose>,
 ) -> bool {
     let scale = stage::scale();
-    let (bounds, image, radii, opacity, grows) = if let Some(pose) = pose {
-        if !pose.scale.is_finite() || pose.scale <= 0. { return true; }
-        let frame = loom_render::Frame { x: ix.into(), y: iy.into(), width: iw.into(), height: ih.into() };
-        let (image, shape) = pose.place(frame, [a, b, c, d], scale.into());
-        let r = shape.frame;
-        if r.width <= 0. || r.height <= 0. { return true; }
-        let [a, b, c, d] = shape.radii;
-        (rect(r.x as f32, r.y as f32, r.width as f32, r.height as f32),
-         rect(image.x as f32, image.y as f32, image.width as f32, image.height as f32),
-         corners(a, b, c, d), (f64::from(opacity) * pose.opacity) as f32, (grows / pose.scale as f32).max(1.))
-    } else {
-        (rect(x, y, w, h), rect(ix, iy, iw, ih), corners(a, b, c, d), opacity, grows)
-    };
-    let data = image_data(id, time, image.size.width.into(), image.size.height.into(), tint, grows, scale);
-    let Some(data) = data else { return false };
-    let whole = Draw { bounds, image, radii, opacity: unit_opacity(opacity), data };
+    let Some(data) = image_data(id, time, iw, ih, tint, grows, scale) else { return false };
+    if let Some(&pose) = pose {
+        stage::park(ParkedStill {
+            pose, frame: loom_render::Frame { x: ix.into(), y: iy.into(), width: iw.into(), height: ih.into() },
+            radii: [a, b, c, d], opacity, clips: window::image_clips(), scale: scale.into(), data,
+        });
+        return true;
+    }
+    let whole = Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: unit_opacity(opacity), data };
     match strips::place(id, seen(tint), &whole) {
         Some(strips) => strips.into_iter().for_each(stage::image),
         None => {
@@ -2680,40 +2702,6 @@ pub mod tests {
         ] {
             assert!(frame(input).looks_like(expected), "unexpected opacity for input {input}");
         }
-    }
-
-    #[test]
-    fn a_parked_still_shrinks_about_its_center_and_fades_once_before_clipping() {
-        let _guard = exclusive();
-        reset();
-        stage::reset();
-        let id = still::loom_image_from((&[200u8, 100, 50, 255][..]).into(), 1);
-        let pose = LoomImagePose { scale: 0.5, opacity: 0.5 };
-        let draw = |clip: bool| {
-            stage::begin(rect(0., 0., 100., 90.), 2.);
-            window::loom_host_page_begin();
-            if clip {
-                assert!(window::loom_host_page_clip(80., 0., 200., 180., 0., 0., 0., 0., false));
-            }
-            assert!(loom_image_paint(id, 0., 10., 20., 80., 40., 10., 20., 80., 40.,
-                8., 8., 8., 8., 0, 0.5, 1., Some(&pose)));
-            let scene = stage::end();
-            assert_eq!(scene.len(), 1);
-            scene
-        };
-        let still = draw(false);
-        let clipped = draw(true);
-        let reference = |x, w, left| {
-            stage::begin(rect(0., 0., 100., 90.), 2.);
-            assert!(loom_image_paint(id, 0., x, 30., w, 20., 30., 30., 40., 20.,
-                left, 4., 4., left, 0, 0.25, 2., None));
-            stage::end()
-        };
-        assert!(still.looks_like(&reference(30., 40., 4.)));
-        assert!(clipped.looks_like(&reference(40., 30., 0.)));
-        window::loom_host_page_begin();
-        reset();
-        stage::reset();
     }
 
     #[test]

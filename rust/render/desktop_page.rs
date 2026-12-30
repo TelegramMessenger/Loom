@@ -1140,8 +1140,8 @@ impl DesktopPages {
         self.split = split;
     }
 
-    pub(crate) fn clip_image(&self, shape: loom_render::list::BoxShape, scale: f64) -> loom_render::list::BoxShape {
-        shape.clipped(&self.clips, scale)
+    pub(crate) fn image_clips(&self) -> Vec<RoundedRect> {
+        self.clips.clone()
     }
 
     pub(crate) fn clip(&mut self, clip: RoundedRect) -> bool {

@@ -73,7 +73,7 @@ public final class Flights {
     private var nextPoll: Double?
 
     var isIdle: Bool { registry.isEmpty && parked.isEmpty && posters.isEmpty }
-    var next: Double? { isIdle ? nil : [registry.pending.map(\.deadline).min(), registry.landings.map(\.end).min(), posters.compactMap(\.end).min(), nextPoll].compactMap { $0 }.min() }
+    var next: Double? { isIdle ? nil : [registry.pending.map(\.deadline).min(), registry.landings.map(\.end).min(), posters.compactMap(\.end).min(), parked.compactMap { still in still.dropped.map { $0 + still.drop.span } }.min(), nextPoll].compactMap { $0 }.min() }
     var concealed: [Element] { registry.pending.compactMap(\.concealedElement) + registry.landings.compactMap(\.record.concealedElement) }
     func airborne(in screen: Screen) -> [Element] { registry.landings.compactMap { $0.screen === screen ? $0.element : nil } }
     var held: [FlightPicture] { registry.pending.compactMap { $0.picture as? FlightPicture } }
@@ -228,14 +228,15 @@ public final class Flights {
         }
         parked.removeAll { parked in parked.dropped.map { time - $0 >= parked.drop.span } == true }
         for parked in parked {
-            let look = parked.dropped.map { parked.drop.look(at: time - $0) } ?? (opacity: 1, scale: 1)
-            var pose = LoomImagePose(scale: look.scale, opacity: look.opacity)
+            let drop = parked.drop
+            var pose = LoomImagePose(scale: Double(drop.scale), duration: drop.duration, fade: drop.fadeDuration,
+                                     elapsed: time - (parked.dropped ?? time), spring: drop.spring, dropping: parked.dropped != nil)
             let frame = canvas.t.area(parked.frame), radius = Float(parked.radii.tl * canvas.t.magnitude)
             let x = Float(frame.left), y = Float(frame.top), w = Float(frame.width), h = Float(frame.height)
             _ = loom_image_paint(parked.picture.id, 0, x, y, w, h, x, y, w, h, radius, radius, radius, radius,
                                  0, Float(canvas.alpha), Float(1 / canvas.t.magnitude), &pose)
         }
-        if parked.contains(where: { $0.dropped != nil }) || posters.contains(where: { $0.faded != nil }) { painter.again(1.0 / 60) }
+        if posters.contains(where: { $0.faded != nil }) { painter.again(1.0 / 60) }
     }
 }
 
