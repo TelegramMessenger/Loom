@@ -211,7 +211,8 @@ final class FoundTextTests: DesktopTextTestCase {
         XCTAssertEqual(screen.type.blocks.count, blocks)
         let match = try XCTUnwrap(search.reveal(try XCTUnwrap(search.matches.dropFirst(59).first))), rects = rects(of: match, in: view)
         XCTAssertEqual(rects.count, 1)
-        XCTAssertNotNil(view.element(id: "row_59"))
+        let shown = view.surface.shownFrame(of: try XCTUnwrap(view.element(id: "row_59"))).frame
+        XCTAssertTrue(view.bounds.contains(try XCTUnwrap(rects.first).offsetBy(dx: shown.minX, dy: shown.minY)))
         let color = LoomColor(red: 1, green: 0, blue: 0, alpha: 0.2), snapshot = view.renderedTextSnapshot()
         XCTAssertTrue(view.setFindHighlights(snapshot.matches("needle"), color: color, selectedColor: color))
         XCTAssertEqual(screen.painter.found.count, try XCTUnwrap(view.runtime.lazyForEaches.first).children.count)

@@ -30,7 +30,8 @@ public final class LoomLazyTextSearch {
     public let totalRows: Int
     public var isCurrent: Bool { precondition(Thread.isMainThread); return validate() }
     private weak var view: LoomView?, list: Element?
-    private let page: LoomBridgeObject, id: Int, key = UUID(), facts: LoomTextFindFacts, projection: LoomTextFindProjection
+    let id: Int
+    private let page: LoomBridgeObject, key = UUID(), facts: LoomTextFindFacts, projection: LoomTextFindProjection
     private var retainsSelection = false
 
     fileprivate init?(_ view: LoomView, _ list: Element, _ query: String, _ projection: LoomTextFindProjection) {

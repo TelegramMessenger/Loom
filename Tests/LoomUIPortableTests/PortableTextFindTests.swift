@@ -186,6 +186,21 @@ final class PortableTextFindTests: XCTestCase {
         XCTAssertEqual(view.activeTextSearches, 0)
     }
 
+    func testACancelledOrInvalidatedSearchIsDroppedByThePageWhileItIsStillHeld() throws {
+        let view = try view(Self.rows), page = try XCTUnwrap(view.pageToFind())
+        func knows(_ id: Int) -> Bool { page.observe([.string("findRows"), .int(id), .int(0)]) != nil }
+        let cancelled = try finished(view, "old")
+        XCTAssertTrue(knows(cancelled.id))
+        cancelled.cancel()
+        XCTAssertFalse(knows(cancelled.id))
+        let invalidated = try finished(view, "old")
+        XCTAssertTrue(knows(invalidated.id))
+        view.publish("value", "new")
+        XCTAssertFalse(invalidated.isCurrent)
+        view.updateNow()
+        XCTAssertFalse(knows(invalidated.id))
+    }
+
     func testAPlaceIsFoundAgainInTheNextSearch() throws {
         let view = try view(Self.rows), first = try finished(view, "needle"), place = try XCTUnwrap(first.location(of: first.matches[41]))
         view.publish("items", .list((0..<90).map { .int($0) }))
