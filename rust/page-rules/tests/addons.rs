@@ -305,8 +305,12 @@ fn expression_physics_options_cannot_bypass_limits() {
     for key in ["maxBodies", "hz", "substeps", "world"] {
         let mut document =
             one(Node::new(NodeKind::Zstack, vec![Prop::new(PropKey::Physics, PropValue::Expr(0))], vec![]));
-        document.exprs =
-            vec![Expr::new(vec![Instr::Push(Value::Int(100_000)), Instr::MakeRecord([key.into()].into())])];
+        document.exprs = vec![Expr::new(vec![
+            Instr::Push(Value::Int(100_000)),
+            Instr::Push(Value::Int(1)),
+            Instr::Binary(loom_compiler::BinaryOp::Add),
+            Instr::MakeRecord([key.into()].into()),
+        ])];
         starts("plugin", &document, &format!("Add-on Physics option {key} must be a literal value"));
     }
     let mut continuous =
