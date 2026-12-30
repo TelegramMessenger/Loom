@@ -443,7 +443,9 @@ final class TransitionSideTests: XCTestCase {
         let before = stage.draw(0)
         let first = try XCTUnwrap(before.first)
         XCTAssertEqual(first.rect.width, 20)
-        let held = try XCTUnwrap(stage.find("block").flatMap(stage.transitionID))
+        let owner = try XCTUnwrap(stage.find("block").flatMap(stage.transitionID))
+        let text = try XCTUnwrap(stage.find("text"))
+        XCTAssertEqual(stage.lifts(owner, child: try XCTUnwrap(stage.transitionID(text))), true)
         stage.draw(1, on: false)
         let after = stage.draw(1.5)
         XCTAssertEqual(after.map(\.name), ["next", "text", "raised"])
@@ -451,9 +453,9 @@ final class TransitionSideTests: XCTestCase {
         XCTAssertEqual(lifted.rect.width, 40)
         XCTAssertEqual(lifted.rect.midX, first.rect.midX, accuracy: 0.01)
         XCTAssertEqual(lifted.rect.midY, first.rect.midY, accuracy: 0.01)
-        XCTAssertEqual(stage.liftKeeps(held), true)
+        XCTAssertNotNil(stage.transition(text))
         stage.draw(2.1)
-        XCTAssertEqual(stage.liftKeeps(held), false)
+        XCTAssertNil(stage.transition(text))
     }
 
     func testALiftedViewIsUnderTheBlockItLeftWhenThatOneIsHigher() throws {

@@ -23,8 +23,8 @@ class PaintStage {
         transitionOwners[ObjectIdentifier(element)]
     }
 
-    func liftKeeps(_ id: Int) -> Bool? {
-        guard var answer = screen.hostedPage?.observe([.string("transitionState"), .int(id), .bool(true)]),
+    func lifts(_ id: Int, child: Int) -> Bool? {
+        guard var answer = screen.hostedPage?.observe([.string("transitionState"), .int(id), .int(child)]),
               let held = answer.byte() else { return nil }
         return held != 0
     }

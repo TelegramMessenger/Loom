@@ -544,11 +544,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let swaps = s.display.drawing()?.swaps();
             w.byte(swaps.iter().any(|swap| swap.id == id.0 && swap.motion.is_some()).into())?;
         }
-        [Input::Text("transitionState"), Input::Int(owner), Input::Bool(true)] => {
+        [Input::Text("transitionState"), Input::Int(owner), Input::Int(child)] => {
             let s = page.snapshot().ok()?;
             if !s.allows_picture(None, true) { return None; }
             let exits = &s.display.drawing()?.exits;
-            w.byte(exits.lift_keeps(owner as u64).into())?;
+            let lifted = exits.sources.iter().find(|source| source.id == owner as u64).is_some_and(|source| {
+                source.lifted.iter().any(|lift| exits.sources[lift.index].id == child as u64)
+            });
+            w.byte(lifted.into())?;
         }
         [Input::Text("transitionState"), Input::Int(owner), Input::Text(name)] => {
             let s = page.snapshot().ok()?;
@@ -3728,7 +3731,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lift_keeps_the_identity_of_its_departing_block_until_the_last_frame() {
+    fn a_lifted_child_outlasts_its_departing_block_until_the_last_frame() {
         use crate::page::stage::Stage;
         for protected in [false, true] {
             let guard = if protected { ".preventsCapture()" } else { "" };
@@ -3745,15 +3748,22 @@ mod tests {
                 }}{guard}.fillWidth().fillHeight()
             "#));
             stage.draw(0., &[]);
-            let held = |stage: &Stage, owner| query(stage.id, &[Input::Text("transitionState"), Input::Int(owner), Input::Bool(true)]);
+            stage.art();
             let block = stage.identity("block") as i64;
             let other = stage.identity("next") as i64;
+            let text = Input::Int(stage.identity("text") as i64);
+            let lifts = |owner| query(stage.id, &[Input::Text("transitionState"), Input::Int(owner), text]);
+            assert_eq!(lifts(block), (!protected).then_some(vec![1]));
+            assert_eq!(lifts(other), (!protected).then_some(vec![0]));
+            let pose = |stage: &Stage| query(stage.id, &[Input::Text("transitionState"), text, Input::Double(0.)]);
             stage.draw(1., &[("on", Input::Bool(false))]);
+            stage.art();
             stage.draw(1.5, &[]);
-            assert_eq!(held(&stage, block), (!protected).then_some(vec![1]));
-            assert_eq!(held(&stage, other), (!protected).then_some(vec![0]));
+            stage.art();
+            assert_eq!(pose(&stage).is_some(), !protected);
             stage.draw(2.1, &[]);
-            assert_eq!(held(&stage, block), (!protected).then_some(vec![0]));
+            stage.art();
+            assert!(pose(&stage).is_none());
         }
     }
 
