@@ -144,7 +144,9 @@ impl Catalog {
 }
 
 pub fn symbol(raw: &str) -> Option<String> {
-    let name = raw.trim().trim_start_matches('.').split('(').next()?;
+    let name = raw.trim();
+    let name = name.strip_prefix('.').unwrap_or(name);
+    let name = name.split('(').next().filter(|name| !name.is_empty())?;
     let all: Vec<_> = super::topics()
         .into_iter()
         .filter(|t| SYMBOL_PAGES.contains(t))
