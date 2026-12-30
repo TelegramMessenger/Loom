@@ -1162,13 +1162,19 @@ fn static_turns_of_a_media_slot_match_the_drawn_corners() {
         ".scale(0.75).rotation(90)",
     ] {
         let id = test_page(&format!(r#"ZStack(alignment: .topLeading) {{
-            Rect().fill("blue").frame(width: 40, height: 24).id("twin")
-            Media("probe").frame(width: 40, height: 24)
-        }}.frame(width: 100, height: 80){modifier}"#));
+            ZStack(alignment: .topLeading) {{
+                Rect().fill("blue").frame(width: 40, height: 24).id("twin")
+                Media("probe").frame(width: 40, height: 24)
+            }}.frame(width: 100, height: 80){modifier}
+        }}.frame(width: 240, height: 200)"#));
         let bytes = [b"LPI0".as_slice(), &1_f64.to_le_bytes()].concat();
         assert_eq!(step(id, Some(&bytes), Output::Advance).state, crate::DONE);
         let (slot, flags) = slot_probe_corners(id);
         assert_eq!(flags & 33, 32, "{modifier}");
+        let drawn = super::with_page_snapshot(id, |s| s.display.drawing().unwrap().commands.iter().any(|cmd| {
+            s.layout.id(s.session, cmd.element) == "twin"
+        })).unwrap();
+        assert!(drawn, "{modifier}");
         assert_corners_near(slot, drawn_twin_corners(id), modifier);
         assert!(crate::free(id));
     }
