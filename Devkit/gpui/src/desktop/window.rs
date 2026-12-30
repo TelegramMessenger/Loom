@@ -1138,6 +1138,23 @@ pub fn staged_at() -> f64 {
     STAGED_AT.get()
 }
 
+#[cfg(all(test, feature = "desktop"))]
+pub(crate) fn with_dust_pages<T>(pages: stage::runtime_render::DesktopPages, draw: impl FnOnce() -> T) -> T {
+    let saved = RUST_PAGE.replace(pages);
+    let result = draw();
+    RUST_PAGE.set(saved);
+    result
+}
+
+#[cfg(feature = "desktop")]
+pub(super) fn step_dust(handle: u64, surface: stage::runtime_render::Surface, by: gpui::Point<Pixels>, opacity: f64, elapsed: f64) -> f64 {
+    let mut pages = RUST_PAGE.take();
+    let _child = crate::desktop::media::named_pictures::ChildImages::enter(0);
+    let wait = pages.step_dust(handle, surface, by, opacity, elapsed);
+    RUST_PAGE.set(pages);
+    wait.unwrap_or(f64::INFINITY)
+}
+
 #[cfg(feature = "desktop")]
 pub(super) fn shown_elapsed() -> f64 {
     SHOWN.with_borrow(|shown| shown.as_ref().map_or(0., |shown| shown.scene.elapsed_since_stage()))

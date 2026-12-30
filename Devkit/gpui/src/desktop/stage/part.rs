@@ -28,6 +28,8 @@ pub(super) enum Draw {
     Particles(Rc<super::runtime_render::ParticleStep>, gpui::Point<Pixels>),
     #[cfg(feature = "desktop")]
     Dust(Rc<super::runtime_render::DustStep>, gpui::Point<Pixels>),
+    #[cfg(feature = "desktop")]
+    DustPage(u64, loom_render::list::Surface, gpui::Point<Pixels>, f64),
 }
 
 #[cfg(feature = "desktop")]
@@ -164,6 +166,7 @@ impl Stage {
                 Draw::Quad(step) => Draw::Quad(TimedQuad { clip, bounds: step.bounds + by, ..step.clone() }),
                 Draw::Particles(step, offset) => Draw::Particles(step.clone(), *offset + by),
                 Draw::Dust(step, offset) => Draw::Dust(step.clone(), *offset + by),
+                Draw::DustPage(handle, surface, offset, alpha) => Draw::DustPage(*handle, *surface, *offset + by, alpha * opacity),
                 Draw::Spin(step) => {
                     let placed = step.placed(by, clip);
                     if !step.current() {
@@ -174,8 +177,8 @@ impl Stage {
                 }
                 _ => continue,
             };
-            if !matches!(draw, Draw::Inline(..)) && (opacity != 1. || !self.can_play()) {
-                ask(part.wait);
+            if !matches!(draw, Draw::Inline(..)) && (!self.can_play() || opacity != 1. && !matches!(draw, Draw::DustPage(..))) {
+                part.retry();
                 continue;
             }
             let at = self.parts.drawn.partition_point(|p| p.items.start < range.start);
@@ -336,7 +339,7 @@ impl Parts {
 
     pub(super) fn keep(&mut self, start: usize, kept: Vec<Part>) {
         let first = self.drawn.len() - self.after(start).len();
-        self.drawn.drain(first..).filter(|part| kept.iter().all(|kept| kept.number != part.number)).for_each(|part| ask(part.wait));
+        self.drawn.drain(first..).filter(|part| kept.iter().all(|kept| kept.number != part.number)).for_each(|part| part.retry());
         self.drawn.extend(kept);
     }
 
@@ -345,7 +348,7 @@ impl Parts {
     }
 
     pub(super) fn lose(&mut self, start: usize) {
-        self.drawn.extract_if(.., |part| part.items.start >= start).for_each(|part| ask(part.wait));
+        self.drawn.extract_if(.., |part| part.items.start >= start).for_each(|part| part.retry());
     }
 }
 
@@ -382,12 +385,18 @@ impl Stage {
     pub(super) fn end_parts(&mut self) -> Vec<Part> {
         let mut parts = take(&mut self.parts.drawn);
         let is_lost = |part: &mut Part| !self.frame.items.get(part.items.clone()).is_some_and(|items| self.holds(part, items));
-        parts.extract_if(.., is_lost).for_each(|part| ask(part.wait));
+        parts.extract_if(.., is_lost).for_each(|part| part.retry());
         parts
     }
 }
 
 impl Part {
+    fn retry(&self) {
+        #[cfg(feature = "desktop")]
+        if matches!(self.draw, Draw::Dust(..) | Draw::DustPage(..)) { return; }
+        ask(self.wait);
+    }
+
     pub(super) fn inline(&self) -> Option<(usize, u64)> {
         match self.draw {
             Draw::Inline(key, _) => Some((self.items.start, key)),
@@ -410,7 +419,7 @@ impl Part {
             #[cfg(feature = "desktop")]
             Draw::Spin(spin) => spin.reach(stage.scale),
             #[cfg(feature = "desktop")]
-            Draw::Particles(..) | Draw::Dust(..) => self.clip,
+            Draw::Particles(..) | Draw::Dust(..) | Draw::DustPage(..) => self.clip,
         };
         Some(area.intersect(&self.clip))
     }
@@ -500,6 +509,10 @@ impl Part {
             #[cfg(feature = "desktop")]
             Draw::Dust(step, by) => step.play(time, *by),
             #[cfg(feature = "desktop")]
+            Draw::DustPage(handle, surface, by, alpha) => {
+                crate::desktop::window::step_dust(*handle, *surface, *by, *alpha, time - staged_at())
+            }
+            #[cfg(feature = "desktop")]
             Draw::Quad(step) => {
                 let (item, wait) = step.sample(time);
                 if let Some(item) = item { stage(|s| s.frame.items.push(item)); }
@@ -547,13 +560,27 @@ impl Part {
 
 impl Scene {
     #[cfg(feature = "desktop")]
+    pub(super) fn retain_dust(&mut self, handle: u64, surface: loom_render::list::Surface, count: usize) {
+        if count <= self.parts.iter().filter(|part| matches!(part.draw, Draw::Dust(..))).count() { return; }
+        let wait = 1. / 30.;
+        let (due, follows) = due(staged_at(), wait);
+        let clip = super::rect(0., 0., surface.width, surface.height);
+        let items = 0..self.items().len();
+        self.parts.clear();
+        self.parts.push(Part {
+            number: 1, draw: Draw::DustPage(handle, surface, Default::default(), 1.), clip,
+            rounds: Vec::new(), room: None, above: Vec::new(), items, shown: None, wait, due, follows,
+        });
+    }
+
+    #[cfg(feature = "desktop")]
     pub(in crate::desktop) fn elapsed_since_stage(&self) -> f64 {
         (self.time - staged_at()).max(0.)
     }
 
     #[cfg(all(feature = "capture", feature = "desktop"))]
     pub(crate) fn dust_tick(&self) -> Option<f64> {
-        self.visible_parts().filter(|part| matches!(part.draw, Draw::Dust(..)) && part.due.is_finite()).map(|part| part.wait).reduce(f64::min)
+        self.visible_parts().filter(|part| matches!(part.draw, Draw::Dust(..) | Draw::DustPage(..)) && part.due.is_finite()).map(|part| part.wait).reduce(f64::min)
     }
 
     #[cfg(feature = "desktop")]

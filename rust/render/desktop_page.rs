@@ -1417,6 +1417,30 @@ impl DesktopPages {
         shown
     }
 
+    pub(crate) fn step_dust(&mut self, handle: u64, surface: Surface, by: gpui::Point<gpui::Pixels>, opacity: f64, elapsed: f64) -> Option<f64> {
+        let (_, _, page) = self.pages.iter_mut().find(|(id, seen, _)| *id == handle && *seen)?;
+        let revision = page.ready?;
+        if !loom_bridge::with_presented_page(handle, |snapshot| Revision::from(&snapshot) == revision)? { return None; }
+        let mut wait = f64::INFINITY;
+        for dust in page.dust.values_mut().filter(|dust| !dust.frozen) {
+            dust.time += elapsed;
+            wait = wait.min(dust.wait(dust.time));
+        }
+        page.slot_changes = page.slot_changes.wrapping_add(1);
+        page.last = None;
+        let result = page.draw(handle, surface);
+        for dust in page.dust.values_mut().filter(|dust| !dust.frozen) {
+            dust.time -= elapsed;
+        }
+        page.last = None;
+        result.ok()?;
+        let scene = page.take()?;
+        let (x, y) = (f32::from(by.x), f32::from(by.y));
+        let bounds = super::rect(x, y, surface.width, surface.height);
+        page.put_sample(&scene, bounds, Placing { x, y, zoom: 1., opacity, is_flat: true, background: 0 }, true).ok()?;
+        Some(wait)
+    }
+
     pub(crate) fn public_picture(&self, handle: u64, element: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
         surface.validate()?;
         if !super::stage(|stage| stage.layers.takes_picture(element != 0)) { return Err(Error::Resource); }
@@ -1905,6 +1929,10 @@ impl DesktopPage {
                         self.root.reported.note(id, item.scope, super::failure_reason(item.error), log_page_failure);
                     }
                 }
+                if !dust.is_empty() && !redacting && let Some(scene) = self.presenter.scene.as_mut() {
+                    let moving = dust.iter().filter(|(_, layer)| layer.wait(layer.time).is_finite()).count();
+                    scene.retain_dust(handle, surface, moving);
+                }
                 self.dust_count = dust.len();
                 self.root.reported.finish();
                 self.active_children = shown;
@@ -2022,11 +2050,15 @@ impl DesktopPage {
         if self.presenter.reads_below { Err(Error::Effect) } else { Ok(scene) }
     }
 
-    pub(super) fn put(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, Placing { x, y, opacity, background, .. }: Placing) -> Result<bool, Error> {
+    pub(super) fn put(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, placing: Placing) -> Result<bool, Error> {
+        self.put_sample(scene, bounds, placing, false)
+    }
+
+    fn put_sample(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, Placing { x, y, opacity, background, .. }: Placing, stepping: bool) -> Result<bool, Error> {
         let background = super::faded(background, opacity);
         let by = gpui::point(gpui::px(x), gpui::px(y));
         let (zooms, is_seen, wait) = super::stage(|stage| {
-            if !(stage.is_painting || self.root.redacting && stage.layers.takes_picture(self.root.presentation.is_some())) || stage.blend.is_some() {
+            if !(stepping && stage.parts.is_open() || stage.is_painting || self.root.redacting && stage.layers.takes_picture(self.root.presentation.is_some())) || stage.blend.is_some() {
                 return Err(Error::Effect);
             }
             let outer = *stage.clips.last().ok_or(Error::Geometry)?;
@@ -2104,6 +2136,7 @@ impl DesktopPage {
             stage.frame.specks += specks;
             stage.frame.placed += scene.items().len() + packed;
             stage.frame.page_text.push(self.presenter.blocks.clone());
+            if stepping { return Ok((false, !shown.is_empty(), None)); }
             stage.put_arcs(scene, by);
             stage.put_parts(scene, by, outer, opacity);
             Ok((zooms, !shown.is_empty(), if self.root.redacting { None } else { stage.put_cycles(scene) }))
@@ -2453,6 +2486,65 @@ mod tests {
             assert_eq!(page.presenter.scene.as_ref().unwrap().items().len(), count);
             for page in children.into_iter().chain([root]) { assert!(loom_bridge::loom_bridge_free(page)); }
         }
+    }
+
+    #[cfg(feature = "capture")]
+    fn check_dust_composite(effect: &str) {
+        use super::super::{Capture, DisplayList};
+        use crate::desktop::window::{staged_at, tests::page_config, with_dust_pages};
+        let _guard = exclusive();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let source = format!(r##"ZStack {{
+            Rect().fill("#ffffff").frame(width: 200, height: 100)
+            ZStack {{ Media("dust").frame(width: 100, height: 80) }}.frame(width: 100, height: 80){effect}
+        }}.frame(width: 200, height: 100)"##);
+        let document = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+        let config = page_config(1., 0, &[]);
+        let handle = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len()).id;
+        let mut capture = Capture::open(200., 100., 1.).unwrap();
+        capture.render(Revision { session: 1, display: 1, resources: 1 }, DisplayList::default()).unwrap();
+        let word = loom_render::word_dust::HostedWord { rect: [0., 0., 64., 32.], births: 800., stream: 1, from: 0., until: 1. };
+        let mut pages = DesktopPages::default();
+        pages.frame();
+        let now = staged_at();
+        pages.begin_at(now);
+        assert!(pages.dust("dust", [100., 80.], 0xff0000ff, 0.75, false, word));
+        pages.draw(handle, Surface { width: 200., height: 100., scale: 1., effects: false }).unwrap();
+        let first = pages.take().unwrap();
+        assert!(first.next_turn().is_some());
+        with_dust_pages(pages, || {
+            let moved = first.step(now + 0.25).unwrap();
+            let clear = moved.step(now + 1.5).unwrap();
+            assert_eq!(clear.next_turn(), None);
+            let red = |image: &image::RgbaImage| image.pixels().any(|pixel| pixel[0] > pixel[1]);
+            let first = capture.present(first).unwrap();
+            let moved = capture.present(moved).unwrap();
+            assert!(red(&first) && red(&moved));
+            assert!(first != moved);
+            assert!(!red(&capture.present(clear).unwrap()));
+        });
+        assert!(loom_bridge::loom_bridge_free(handle));
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_moves_and_clears_inside_a_blend() {
+        check_dust_composite(r#".blend("multiply")"#);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_moves_and_clears_under_a_blur() {
+        check_dust_composite(".blur(2)");
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_moves_and_clears_under_a_rounded_clip() {
+        check_dust_composite(".cornerRadius(36).clip()");
     }
 
     #[cfg(feature = "capture")]
