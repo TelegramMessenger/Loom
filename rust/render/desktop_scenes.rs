@@ -1249,7 +1249,11 @@ MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
         for (linear, grey) in [(false, 128), (true, 188)] {
             let passes = format!(r#"["blur": 3, "scale": 0.5, "edge": "extend", "linear": {linear}], ["shader": "mirror"]"#);
             let row = fill_row(stripes, &passes);
-            assert!(row.iter().all(|c| c[0].abs_diff(grey) <= 6 && c[3] == 255), "{passes}: {:?}", row[20]);
+            assert_eq!(row[20][3], 255);
+            for [red, green, blue, alpha] in row {
+                let expected = (f32::from(grey) * f32::from(alpha) / 255.).round() as u8;
+                assert!(alpha > 0 && red.abs_diff(expected) <= 6 && red == green && green == blue, "{passes}: {row:?}");
+            }
         }
     }
 
