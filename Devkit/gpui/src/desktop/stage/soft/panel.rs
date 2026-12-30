@@ -494,6 +494,34 @@ mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
+    fn a_picture_before_the_first_frame_hides_spoiler_letters() {
+        use super::super::super::text;
+        use crate::desktop::window::{loom_host_page_element_picture, tests::text_page_config};
+        let _guard = exclusive();
+        reset();
+        text::reset();
+        text::tests::install_bundled();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let config = text_page_config(1., 0, "M", &[(0, 200., 20., 20.), (0, 20., 20., 20.)]);
+        for (id, conceal) in [(1, ""), (2, ".spoiler()")] {
+            let source = format!(r##"Text {{ Span("M").color("#ff0000"){conceal} }}.frame(width: 200, height: 100)"##);
+            let document = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+            let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+            assert_eq!(page.state, 0);
+            loom_panel_begin(200., 100.);
+            assert!(loom_host_page_element_picture(page.id, 0, 200., 100., 1., 0., 0.));
+            let drawn = pixels(id, loom_panel_end(id, 1.)).unwrap();
+            assert_eq!(drawn.iter().any(|pixel| pixel[0] > pixel[1] && pixel[0] > pixel[2]), conceal.is_empty());
+            assert!(loom_bridge::loom_bridge_free(page.id));
+        }
+        reset();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
     fn a_picture_before_the_first_frame_redacts_private_content_without_presenting_the_page() {
         use crate::desktop::window::{loom_host_page_element_picture, tests::page_config};
         let _guard = exclusive();
