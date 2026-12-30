@@ -556,7 +556,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             guard let leaf = request.readLeaf(into: &style), hit != nil || style.rawText.utf16.count <= 128 else { return nil }
             let box = view.textSystem.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: hit?.width ?? .greatestFiniteMagnitude)
             if let hit {
-                let o = TextLayer.origin(box, bounds: hit, inset: Insets(), align: style.textAlign)
+                let o = TextLayer.origin(box, bounds: hit, inset: Insets(), align: box.key.align)
                 let p = CGPoint(x: hit.minX - o.x, y: hit.minY - o.y), hidden = box.spoiler(at: p)
                 if kind == 17 { return [hidden ? 1 : 0] }
                 let actions = box.actions.enumerated().map { index, action -> Value in
@@ -641,12 +641,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             let box = entry.flatMap { text.reuse($0.boxes, maxWidth: size.width) } ?? text.box(s, font: font, foreground: foreground, maxWidth: size.width)
             entry?.keep(box)
             guard TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) == nil else { return nil }
-            let keepsText = s.keepsShownText, morphs = s.morphsText, slides = morphs && slides(), align = s.textAlign, curve = s.motionCurve
+            let keepsText = s.keepsShownText, morphs = s.morphsText, slides = morphs && slides(), align = box.key.align, curve = s.motionCurve
             func attached(_ paint: Any) -> Any {
                 let ink: Any
                 if textFlags & 16 != 0 {
                     let bounds = CGRect(origin: .zero, size: size)
-                    let origin = TextLayer.origin(box, bounds: bounds, inset: Insets(), align: s.textAlign)
+                    let origin = TextLayer.origin(box, bounds: bounds, inset: Insets(), align: box.key.align)
                     ink = LoomMacRevealText(paint, LoomRevealMask()) { counts in
                         box.revealPaths(counts.map(\.intValue), origin: origin, bounds: bounds)
                     }
@@ -667,9 +667,9 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             let liveSpoiler = !revealed && !box.spoilers.isEmpty && box.hostDecoration?.drawsLiveWithConcealedSpoilers == true
             if !box.spoilers.isEmpty && !liveSpoiler {
                 let concealed = !revealed && box.spoilers.contains(NSRange(location: 0, length: box.string.length))
-                return attached(paint(concealed ? nil : TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: space, spoiler: revealed ? .shown : .hidden), .center))
+                return attached(paint(concealed ? nil : TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: Insets(), align: box.key.align, space: space, spoiler: revealed ? .shown : .hidden), .center))
             }
-            let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: space, fitWrapped: PaintedText.canFit(box))
+            let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: box.key.align, space: space, fitWrapped: PaintedText.canFit(box))
             let gravity = TextRasterizer.Plan.gravity(plan.mode), cached = TextRasterizer.shared.hit(plan.key, box: box)
             let host = box.key.host != nil, small = entry != nil || plan.size.width * plan.size.height <= 2048
             let grows = box.emojis.isEmpty && StreamedText.fillsBands(box, plan), keeps = host || !grows && !small && plan.mode != 0
@@ -2456,7 +2456,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             let (omitted, clip) = facts.omission { layer.map { view.findClip(in: $0, viewport: false, scrolls: scrollLayers) } ?? (row == nil ? docClip : bounds) }
             if let omitted { omissions.insert(omitted) }
             guard let box, let clip else { continue }
-            let shift = TextLayer.origin(box, bounds: bounds, inset: Insets(), align: style.textAlign), revealed = rev != 0
+            let shift = TextLayer.origin(box, bounds: bounds, inset: Insets(), align: box.key.align), revealed = rev != 0
             var group = LoomFindGlyphGroup()
             box.forEachFindGlyph(revealed: revealed, color: view.theme.color(leaf.foreground, default: "text"), budget: &budget) { if let g = $0.moved(by: shift, visibleIn: clip) { group.append(g) } }
             let owner = places.first { $0.instance == scroll }?.element ?? view.runtime.root
