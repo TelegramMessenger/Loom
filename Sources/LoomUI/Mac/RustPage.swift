@@ -548,7 +548,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             for (key, entry, width) in results {
                 var metric = entry?.metrics[width]
                 if metric == nil, let key, let box = ts.cachedBox(key, width: width) {
-                    metric = (box.size, ts.textBrokeLines(box), width == .greatestFiniteMagnitude ? box.origins.first?.y : nil)
+                    metric = (box.size, ts.textBrokeLines(box), box.origins.first?.y)
                     if let entry, entry.metrics.count < 4 { entry.metrics[width] = metric }
                 }
                 for value in [metric?.0.width ?? -1, metric?.0.height ?? -1, metric?.2 ?? -1] {

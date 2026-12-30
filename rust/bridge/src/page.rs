@@ -476,7 +476,7 @@ impl TextCache {
         Self {
             first: sample,
             extra: Vec::new(),
-            ideal_baseline: baseline.filter(|_| sample.raw_width == f64::INFINITY),
+            ideal_baseline: baseline.filter(|_| sample.is_ideal()),
             next_evict: 0,
         }
     }
@@ -508,7 +508,7 @@ impl TextCache {
     }
 
     fn put(&mut self, sample: TextSample, baseline: Option<f64>) {
-        if sample.raw_width == f64::INFINITY {
+        if sample.raw_width == f64::INFINITY || self.ideal_baseline.is_none() && sample.is_ideal() {
             self.ideal_baseline = baseline;
         }
         if self.extra.len() < 4 {
@@ -4159,7 +4159,7 @@ VStack {
                 _ => {}
             }
         }
-        let bytes = motion_tests::test_document(r#"VStack { Text("first") Text("second") }"#);
+        let bytes = motion_tests::test_document(r#"VStack { Text("first") Text("second") Text("third") }"#);
         let surface = surface(Input::List(&[64,32,0,1,1,0,0,0].map(Input::Int))).unwrap();
         let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Measurements::default()).unwrap();
         let snapshot = page.snapshot().unwrap();
@@ -4169,10 +4169,14 @@ VStack {
             .map(|(i, _)| i as u32);
         let first = texts.next().unwrap();
         let second = texts.next().unwrap();
+        let third = texts.next().unwrap();
         let mut metrics = Measurements { hosted: Some(Hosted::new(host::Asker::new(0, measure), false)), ..Default::default() };
         let narrow = TextItem { instance: first, line_limit: 0, text: "first" };
         metrics.hosted.as_mut().unwrap().text(&narrow, 20., session, None).unwrap();
         assert_eq!(metrics.text_baseline(session, first), None);
+        let wide = TextItem { instance: third, line_limit: 0, text: "third" };
+        metrics.hosted.as_mut().unwrap().text(&wide, 80., session, None).unwrap();
+        assert_eq!(metrics.text_baseline(session, third), Some(13.5));
         metrics.hosted.as_mut().unwrap().text(&narrow, f64::INFINITY, session, None).unwrap();
         assert_eq!(metrics.text_baseline(session, first), Some(13.5));
         for width in [15., 12., 9., 7., 4.] {

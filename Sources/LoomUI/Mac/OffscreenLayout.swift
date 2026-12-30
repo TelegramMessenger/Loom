@@ -20,7 +20,7 @@ extension TextSystem: LoomRustMeasurer {
                 guard let rows = fallback.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
                 (size, broke, baseline) = withExtendedLifetime(made.ancestors) { (measureText(made.element, maxWidth: maxWidth), textBrokeLines(made.element), firstBaseline(made.element)) }
             }
-            if !width.isFinite, let baseline, (0...1e7).contains(baseline) {
+            if let baseline, (0...1e7).contains(baseline), !width.isFinite || broke == false && size.width < maxWidth {
                 return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height)), broke.map(Value.bool) ?? .null, .double(Double(baseline))])).bytes
             }
             var out = LoomRustPacket.size(size)
