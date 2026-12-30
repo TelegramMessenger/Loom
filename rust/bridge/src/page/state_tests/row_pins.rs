@@ -169,8 +169,11 @@ fn held_removed_before_new_leader_and_before_removed_identifiers_are_reused() {
 #[test]
 fn follows_the_window_and_recycles_only_its_keys() {
     let mut pair = Pair::new(fixture!("window"), false);
+    let turn = |id| with_page_snapshot(id, |s| s.display.drawing().unwrap().turn()).unwrap();
     for offset in [0., 10_000., 0., 10_000.] {
+        let previous = turn(pair.overlay);
         let reply = pair.at(offset);
+        assert_eq!(turn(pair.overlay), previous + 1);
         assert!((2..=7).contains(&pair.count()));
         assert_eq!(&reply[16..20], &0_u32.to_le_bytes());
         if offset > 0. {

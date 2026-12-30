@@ -13,10 +13,10 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     private struct Appearance: Equatable { let theme: Int, isDark: Bool, locale: String }
     struct Surface: Equatable {
         var size: CGSize; let scale: Double; var flags: Int; let resources: Int, below: CGFloat, fields: [Value], indicator: Value?, spoken: String?
-        func values(_ now: Double, _ names: Value? = nil, collectingPins: Bool = false) -> [Value] {
+        func values(_ now: Double, _ names: Value? = nil) -> [Value] {
             let grid = RenderWindows.current.grid(density: scale)
             let extra = below > 0 ? [names ?? .null, indicator ?? .null, .double(Double(below))] : indicator.map { [names ?? .null, $0] } ?? names.map { [$0] } ?? []
-            return [.double(Double(size.width)), .double(Double(size.height)), .double(now), .double(Double(grid.factor)), .double(Double(grid.backing)), .int(collectingPins ? flags | 0x2000000 : flags), .null, .int(resources)] + fields + extra
+            return [.double(Double(size.width)), .double(Double(size.height)), .double(now), .double(Double(grid.factor)), .double(Double(grid.backing)), .int(flags), .null, .int(resources)] + fields + extra
         }
     }
     struct RowRules: Equatable { var fades = false, suppressesMotion = false, isRigid = false, backdrop: String? }
@@ -27,7 +27,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     }
     private(set) var now = 0.0, hasRow = false, hasTab = false
     private var holdsTab = false { didSet { if holdsTab != oldValue { TabGroup.holdHand(holdsTab) } } }
-    fileprivate var collectingPins = false
     private let swipes: RowSwipes
     private(set) var usesSwipes = false, holdsSwipes = true, isSwiping = false
     var rowRules = RowRules() { didSet { if rowRules != oldValue { sendRowRules() } } }

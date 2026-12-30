@@ -313,7 +313,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         draws_named_effects: flags & 4096 != 0 && flags & 4194304 != 0,
         capturing: flags & 262144 != 0,
         layout_only: flags & 8192 != 0,
-        collecting_pins: flags & 0x2000000 != 0,
+        collecting_pins: false,
         rests: flags & 256 != 0,
         fields: fields(value, flags & 128 != 0)?,
         indicator: indicator(value)?,
@@ -3280,7 +3280,7 @@ fn perform(
         }
         return None;
     }
-    live.surface = Surface { collecting_pins: false, ..surface };
+    live.surface = surface;
     if before == snap.revision && snap.session.effects().is_empty() {
         return Some(None);
     }

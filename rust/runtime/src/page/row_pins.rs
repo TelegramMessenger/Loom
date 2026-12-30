@@ -440,7 +440,8 @@ impl RowPins {
                         Notice::Scrolling(moving) => ("rowPinScroll", vec![Input::Bool(*moving)]),
                     }).collect();
                     let events: Vec<_> = args.iter().map(|(name, values)| Event::Handler(name, values)).collect();
-                    page.step(&events, &[], surface, host)?;
+                    let geometry = Surface { collecting_pins: page.layout.limits.draws_pins, ..surface };
+                    page.step(&events, &[], geometry, host)?;
                 }
                 notices = self.place(page, follow, surface, &mut glide)?;
                 notices.append(&mut scroll);
