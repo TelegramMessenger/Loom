@@ -113,6 +113,8 @@ final class SwipedRowPressTests: RustPageTestCase {
             let clip = try XCTUnwrap(view.element(id: "clip"))
             XCTAssertNotNil(view.nativeView(for: clip)?.superview, "the live view is mounted")
             swipe(view, by: -20, steps: 2, at: CGPoint(x: 200, y: 31))
+            // The page draws the row's way to rest at the end of this turn of the run loop, and the live view takes it there.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             XCTAssertTrue(view.isRevealActive, "the swipe shows the buttons")
             let native = try XCTUnwrap(view.nativeView(for: clip))
             var shown: NSView? = native, keys: [String] = []
@@ -131,6 +133,7 @@ final class SwipedRowPressTests: RustPageTestCase {
             XCTAssertTrue(view.focusField(id: "search"))
             let typing = window.firstResponder
             openFirstRow(view)
+            XCTAssertTrue(window.firstResponder === typing, "the swipe leaves the field its focus")
             XCTAssertEqual(view.rustPage?.liesOnOpenRow(CGPoint(x: 362, y: 61)), true, "the button is on the open row")
             XCTAssertTrue(try click(hand, 362, 61), "the page takes the press")
             XCTAssertEqual(emitted.actions, ["delete"])
