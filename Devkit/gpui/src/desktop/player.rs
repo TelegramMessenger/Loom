@@ -42,7 +42,6 @@ struct Content {
     length: Option<i64>,
     title: String,
     artists: Vec<String>,
-    artwork: String,
     next: bool,
     previous: bool,
     seek: bool,
@@ -58,7 +57,6 @@ impl Default for Content {
             length: None,
             title: String::new(),
             artists: Vec::new(),
-            artwork: String::new(),
             next: false,
             previous: false,
             seek: false,
@@ -73,7 +71,6 @@ struct Publication<'a> {
     length: Option<i64>,
     title: &'a str,
     artists: Vec<String>,
-    artwork: &'a str,
     next: bool,
     previous: bool,
     seek: bool,
@@ -84,7 +81,6 @@ struct Player {
     event: Event,
     position: Position,
     artists: Vec<String>,
-    pending_artwork: String,
     shown: Content,
     exported: bool,
     hold: Option<String>,
@@ -159,9 +155,6 @@ impl Content {
         if !self.artists.is_empty() {
             fields.insert("xesam:artist", self.artists.clone().into());
         }
-        if !self.artwork.is_empty() {
-            fields.insert("mpris:artUrl", self.artwork.clone().into());
-        }
         fields
     }
 
@@ -173,7 +166,6 @@ impl Content {
             length,
             title,
             artists,
-            artwork,
             next,
             previous,
             seek,
@@ -206,12 +198,7 @@ impl Content {
         let title_changed = replace_str(&mut self.title, title);
         let artists_changed = self.artists != artists;
         self.artists = artists;
-        let artwork = match artwork.strip_prefix("file:///") {
-            Some(path) if !path.is_empty() => artwork,
-            _ => "",
-        };
-        let artwork_changed = replace_str(&mut self.artwork, artwork);
-        if track_changed || length_changed || title_changed || artists_changed || artwork_changed {
+        if track_changed || length_changed || title_changed || artists_changed {
             fields.insert("Metadata", self.metadata().into());
         }
         for (name, field, value) in [
@@ -237,7 +224,6 @@ impl Content {
             length: self.length,
             title: &self.title,
             artists: self.artists.clone(),
-            artwork: &self.artwork,
             next: self.next,
             previous: self.previous,
             seek: self.seek,
@@ -410,7 +396,6 @@ fn connect(connection: Connection, position: Position, event: Event) -> zbus::Re
         event,
         position,
         artists: Vec::new(),
-        pending_artwork: String::new(),
         shown: Content::default(),
         exported: false,
         hold: None,
@@ -453,11 +438,6 @@ pub fn loom_player_artist(name: char_p::Ref<'_>) {
 }
 
 #[ffi_export]
-pub fn loom_player_artwork(uri: char_p::Ref<'_>) {
-    player(|p| replace_str(&mut p.pending_artwork, uri.to_str()));
-}
-
-#[ffi_export]
 pub fn loom_player_publish(status: char_p::Ref<'_>, rate: f64, track: char_p::Ref<'_>, length: i64, title: char_p::Ref<'_>, next: bool, previous: bool, seek: bool) {
     let Some(Some((connection, changes))) = player(|p| {
         let artists = std::mem::take(&mut p.artists);
@@ -468,12 +448,10 @@ pub fn loom_player_publish(status: char_p::Ref<'_>, rate: f64, track: char_p::Re
             length: (length >= 0).then_some(length),
             title: title.to_str(),
             artists,
-            artwork: &p.pending_artwork,
             next,
             previous,
             seek,
         });
-        p.pending_artwork.clear();
         p.follow_sleep();
         (p.exported && !changes.is_empty()).then(|| (p.connection.clone(), changes))
     }) else {
@@ -509,7 +487,6 @@ pub fn loom_player_seeked(position: i64) {
 pub fn loom_player_withdraw() {
     let connection = player(|p| {
         p.shown = Content::default();
-        p.pending_artwork.clear();
         let exported = std::mem::take(&mut p.exported);
         p.follow_sleep();
         exported.then(|| p.connection.clone())
@@ -557,45 +534,6 @@ mod tests {
     fn metadata_leaves_out_what_is_unknown() {
         assert_eq!(names(song().metadata()), ["mpris:length", "mpris:trackid", "xesam:artist", "xesam:title"]);
         assert_eq!(names(Content::default().metadata()), ["mpris:trackid"]);
-    }
-
-    #[test]
-    fn artwork_announces_only_metadata() {
-        let without_artwork = song();
-        let first = Content {
-            artwork: "file:///tmp/first%20cover.png".into(),
-            ..song()
-        };
-        let second = Content {
-            artwork: "file:///tmp/second.png".into(),
-            ..song()
-        };
-        for (old, new, uri) in [
-            (&without_artwork, &first, "file:///tmp/first%20cover.png"),
-            (&first, &second, "file:///tmp/second.png"),
-        ] {
-            let mut metadata = without_artwork.metadata();
-            metadata.insert("mpris:artUrl", uri.into());
-            assert_eq!(
-                new.changes(old),
-                Fields::from([("Metadata", metadata.into())])
-            );
-            assert!(new.changes(new).is_empty());
-        }
-        let cleared = Fields::from([("Metadata", without_artwork.metadata().into())]);
-        assert_eq!(without_artwork.changes(&second), cleared);
-        for uri in [
-            "https://example.com/cover.png",
-            "file://remote/cover.png",
-            "file:///",
-        ] {
-            let invalid = Content {
-                artwork: uri.into(),
-                ..song()
-            };
-            assert_eq!(invalid.changes(&second), cleared);
-            assert!(invalid.changes(&without_artwork).is_empty());
-        }
     }
 
     extern "C" fn ignored(_kind: u32, _value: i64, _track: char_p::Raw) {}
@@ -665,7 +603,6 @@ mod tests {
             length: None,
             title: "",
             artists: Vec::new(),
-            artwork: "",
             next: false,
             previous: false,
             seek: false,
@@ -680,7 +617,6 @@ mod tests {
             length: Some(42),
             title: "Track",
             artists: vec!["Artist".into()],
-            artwork: "",
             next: true,
             previous: false,
             seek: false,
@@ -707,7 +643,6 @@ mod tests {
                 length: Some(60_000_000),
                 title: "Track",
                 artists: vec!["Artist".into()],
-                artwork: "",
                 next: false,
                 previous: false,
                 seek: false,

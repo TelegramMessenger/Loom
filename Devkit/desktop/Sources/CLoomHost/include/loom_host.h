@@ -1217,7 +1217,6 @@ static inline void loom_search_pixels(int32_t width, int32_t height, int32_t str
 }
 bool loom_player_connect(int64_t (*_Nonnull position)(void), void (*_Nonnull event)(uint32_t kind, int64_t value, const char *_Nonnull track));
 void loom_player_artist(const char *_Nonnull name);
-void loom_player_artwork(const char *_Nonnull uri);
 void loom_player_publish(const char *_Nonnull status, double rate, const char *_Nonnull track, int64_t length, const char *_Nonnull title, bool next, bool previous, bool seek);
 bool loom_player_register(void);
 void loom_player_seeked(int64_t position);

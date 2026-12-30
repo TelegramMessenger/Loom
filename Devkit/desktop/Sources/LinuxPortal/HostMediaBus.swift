@@ -5,15 +5,12 @@ import PlatformLinux
 import PlatformServices
 
 public final class HostMediaBus: MprisBus {
-    public let supportsArtwork = true
-
     private static let lock = NSLock()
     static let calls = DispatchQueue(label: "loom.player")
     private static var connected: HostMediaBus?
     private static var stopped = false
 
     private let lock = NSLock()
-    private let artworkFiles = MediaArtwork()
     private var registered = false
     private let observers = HostEventObservers<MprisEvent>()
     private weak var player: MprisMediaControls?
@@ -62,16 +59,12 @@ public final class HostMediaBus: MprisBus {
     }
 
     public func export(_ player: MprisPlayer, reply: @escaping (Bool) -> Void) {
-        export(player, artwork: nil, reply: reply)
-    }
-
-    public func export(_ player: MprisPlayer, artwork: PlatformImage?, reply: @escaping (Bool) -> Void) {
         Self.calls.async {
             guard Self.current === self else {
                 HostMainQueue.async { reply(false) }
                 return
             }
-            self.publish(player, artwork: artwork)
+            self.publish(player)
             let accepted = loom_player_register()
             if accepted { self.registered = true } else { self.withdrawOnQueue() }
             HostMainQueue.async { reply(accepted) }
@@ -79,13 +72,9 @@ public final class HostMediaBus: MprisBus {
     }
 
     public func update(_ player: MprisPlayer, changed: Set<MprisProperty>) {
-        update(player, artwork: nil, changed: changed)
-    }
-
-    public func update(_ player: MprisPlayer, artwork: PlatformImage?, changed: Set<MprisProperty>) {
         Self.calls.async {
             guard Self.current === self, self.registered else { return }
-            self.publish(player, artwork: artwork)
+            self.publish(player)
         }
     }
 
@@ -107,16 +96,12 @@ public final class HostMediaBus: MprisBus {
     private func withdrawOnQueue() {
         if Self.current === self { loom_player_withdraw() }
         registered = false
-        artworkFiles.clear()
     }
 
-    private func publish(_ player: MprisPlayer, artwork: PlatformImage?) {
+    private func publish(_ player: MprisPlayer) {
         let metadata = player.metadata
-        artworkFiles.publish(artwork) { uri in
-            metadata.artists.forEach { loom_player_artist($0) }
-            loom_player_artwork(uri)
-            loom_player_publish(player.status.rawValue, player.rate, metadata.trackID, metadata.length ?? -1, metadata.title, player.canGoNext, player.canGoPrevious, player.canSeek)
-        }
+        metadata.artists.forEach { loom_player_artist($0) }
+        loom_player_publish(player.status.rawValue, player.rate, metadata.trackID, metadata.length ?? -1, metadata.title, player.canGoNext, player.canGoPrevious, player.canSeek)
     }
 
     func receive(_ kind: UInt32, value: Int64, track: String) {
