@@ -79,7 +79,6 @@ public final class Look {
     let isShaded: Bool
     let path: LoomTextPathSpec?
     let scrollPath: LoomScrollPath?
-    var outline: PathShape?
     var pause = LoomPausedLoop()
 
     func isShown(cutting: Bool) -> Bool { !skipped || cutting && cuts }

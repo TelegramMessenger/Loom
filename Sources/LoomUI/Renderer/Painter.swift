@@ -96,7 +96,6 @@ public final class Painter {
     var shakes = Shakes()
     let rowMoves = RowMoves()
     private weak var followed: LoomLayoutSession?
-    private var exactFrames: Set<String> = []
     public var field: Field?
     var selection: TextSelection?
     var selectionInk: ((Element) -> Ink?)?
@@ -112,7 +111,6 @@ public final class Painter {
     var asksFrame: (Double) -> Void = { RenderWindows.current.wake(after: $0) }
     var reusesRows = true
     var reusesChildren = true
-    var restsDirectly = true
     private(set) var listed = 0
     private(set) var rested = 0
     public var watch: DrawingWatch?
@@ -150,8 +148,6 @@ public final class Painter {
     var hostsContent: ((Element) -> Bool)?
     var trusted = true
     private var limits = LoomLimits.trusted
-    var replicaLimit = LoomReplicas.limit(.app)
-    var silhouetteLimit: CGFloat = 64
     var wall: () -> Double = { Shot.wall }
     let mediaPlayers = MediaPlayers()
 
@@ -159,13 +155,11 @@ public final class Painter {
     var swappingNodes: [Bool] = []
     var nativeControls: Set<NodeKind> = []
     private(set) var turn = 0
-    private(set) var contentSteps = 0
     let glass = GlassRenderer()
     var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:]
     var glassPressesChanged = false
     var flatPanels = 0
     private(set) var showsGuarded = false
-    private var isGuarded = false
     let clock: Clock
     let document: Document
     private let raisers: [Bool]
@@ -229,7 +223,7 @@ public final class Painter {
         if e.kind == .tokenField { made.fieldContent = (kept as? Look)?.fieldContent }
         made.pause = (kept as? Look)?.pause ?? made.pause
         made.asked = (kept as? Look)?.asked
-        if swappingNodes.indices.contains(Int(e.node)), swappingNodes[Int(e.node)] { made.children = (kept as? Look)?.children ?? SwappedChildren(e) }
+        if swappingNodes.indices.contains(Int(e.node)), swappingNodes[Int(e.node)] { made.children = (kept as? Look)?.children ?? SwappedChildren() }
         return made
     }
 
@@ -381,8 +375,6 @@ public final class Painter {
     }
 
 
-    var needsWindow = false
-    private(set) var blurDepth = 0
     func follow(_ session: LoomLayoutSession) {
         followed = session
         session.onAnimatedUpdate = { [weak self] update in
@@ -418,16 +410,6 @@ public final class Painter {
 
     static func inner(_ bounds: CGRect, _ padding: Insets) -> CGRect {
         CGRect(x: bounds.minX + padding.leading, y: bounds.minY + padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
-    }
-
-    func contentBounds(_ e: Element, _ bounds: CGRect) -> CGRect {
-        switch e.kind {
-        case .image, .svg, .media, .divider, .progress: return bounds
-        case .text:
-            let x = e.style.textAlign == .center ? (bounds.width - e.frame.width) / 2 : e.style.textAlign == .end ? bounds.width - e.frame.width : 0
-            return CGRect(x: x, y: (bounds.height - e.frame.height) / 2, width: e.frame.width, height: e.frame.height)
-        default: return CGRect(origin: .zero, size: e.layerFrame.size)
-        }
     }
 
     func ink(_ e: Element) -> Ink? { fill(e).ink }
@@ -479,15 +461,6 @@ public final class Painter {
         let ux = dx / length, uy = dy / length, span = max(0.001, abs(ux) * w + abs(uy) * h)
         let offset = Double(from.x) * ux + Double(from.y) * uy - (w / 2 * ux + h / 2 * uy - span / 2)
         return Gradient(stops: stops.map { ((offset + $0.at * length) / span, $0.ink) }, angle: atan2(dy, dx) * 180 / .pi + 90)
-    }
-
-    func outline(_ e: Element, _ c: Canvas, _ bounds: CGRect, frame: PathFrame? = nil) -> (VectorContent, VectorNode, Canvas)? {
-        let s = e.style, look = self.look(e)
-        if look.outline == nil { look.outline = images.path(s.pathData) }
-        guard let shape = look.outline else { return nil }
-        var inner = c
-        if s.contentMode != "original" { inner.t = PathFrame.fit(shape.box, in: bounds.size).then(c.t) }
-        return (frame?.content ?? shape.content, frame?.node ?? shape.node, inner)
     }
 
     func isHosted(_ e: Element) -> Bool {
