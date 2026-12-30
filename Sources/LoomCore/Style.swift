@@ -722,7 +722,7 @@ struct RareLayout: StylePart {
     package var pageTextFlow: (align: Align, indentsFromRight: Bool) {
         guard rare?.v.layoutDirection == Style.rightToLeftDirection else { return (textAlign, false) }
         let align = Align(rawValue: loom_style_rtl_align(textAlign.rawValue, naturalTextAlignment)) ?? textAlign
-        return (align, firstLineIndent > 0 && !naturalTextAlignment)
+        return (align, (rare?.v.text?.v.firstLineIndent ?? 0) > 0 && !naturalTextAlignment)
     }
     package var isDirectText: Bool {
         guard isPlainLeaf else { return false }
