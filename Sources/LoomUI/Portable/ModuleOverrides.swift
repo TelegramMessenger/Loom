@@ -30,7 +30,7 @@ extension LoomScreenResolver {
             return cached.ids
         }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        let ids = names.filter { $0.hasSuffix(".loom") && !LoomOverrideFileRules.isTemplate($0) && $0 != "components.loom" }
+        let ids = names.filter { $0.hasSuffix(".loom") && !LoomOverrideWatcher.isTemplate($0) && $0 != "components.loom" }
             .map { String($0.dropLast(".loom".count)) }
             .filter { catalog.isModule($0) }
             .sorted()
@@ -47,7 +47,7 @@ extension LoomScreenResolver {
             let name = id + ".loom"
             guard !isLocked(id) else { continue }
             let url = dir.appendingPathComponent(name)
-            guard let data = try? readSource(url), rejection(of: url, data: data) == nil, versionProblem(id: id, data: data) == nil else { continue }
+            guard let data = try? file(url, id: id) else { continue }
             active[id] = (url, data)
         }
         return active

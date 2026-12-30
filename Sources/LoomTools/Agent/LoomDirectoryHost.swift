@@ -46,8 +46,8 @@ public final class LoomDirectoryHost: LoomEditingDirectoryHost, LoomAgentHost {
     public func versionReport() -> [String: Any]? {
         guard resolver.tracksVersions, let versioning = LoomScreenResolver.versioning else { return nil }
         let changes = reconciler.overrideIDs().map { id -> [String: Any] in
-            var entry = resolver.record(id: id)?.report ?? ["id": id, "state": LoomOverrideRecord.State.pending.rawValue, "base": "unknown", "reason": "made before versions were recorded"]
-            entry["baseNow"] = resolver.currentBase(id: id)?.json
+            var entry = resolver.record(id: id)?.report ?? ["id": id, "state": "pending", "base": "unknown", "reason": "made before versions were recorded"]
+            entry["baseNow"] = resolver.currentBase(id: id)
             entry["shown"] = resolver.activeOverrideSource(id: id) != nil
             return entry
         }
@@ -55,9 +55,9 @@ public final class LoomDirectoryHost: LoomEditingDirectoryHost, LoomAgentHost {
     }
 
     public func pendingChanges() -> [[String: Any]] {
-        reconciler.records().filter { !$0.state.isActive }.map { record in
+        reconciler.records().filter { !$0.isActive }.map { record in
             var entry = record.report
-            entry["baseNow"] = resolver.currentBase(id: record.id)?.json
+            entry["baseNow"] = resolver.currentBase(id: record.id)
             if !record.diff.isEmpty {
                 entry["diff"] = String(record.diff.prefix(LoomDirectoryHost.maxReportedText))
             } else if let previous = reconciler.previousSource(id: record.id) {

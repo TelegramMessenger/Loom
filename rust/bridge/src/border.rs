@@ -375,6 +375,7 @@ extern "C" fn loom_compiler_run(call: Option<crate::page::host::Call>) -> LoomBr
 
 crate::border! {
     answer loom_screen_inputs = crate::compiler::screens::inputs;
+    answer loom_changed_screens = crate::compiler::screens::changes;
 }
 
 fn compiler_call(
@@ -423,23 +424,6 @@ extern "C" fn loom_wire_sha256_digest(
     fill(bytes, count, output, length, |bytes, output| {
         wire_bytes::write_digest(output, || sha256::digest(bytes))
     })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_wire_sha256_hmac(
-    key: *const u8,
-    key_length: usize,
-    bytes: *const u8,
-    count: usize,
-    output: *mut u8,
-    length: usize,
-) -> u32 {
-    fill_from_two(
-        (key, key_length),
-        (bytes, count),
-        (output, length),
-        |key, bytes, output| wire_bytes::write_digest(output, || sha256::hmac(key, bytes)),
-    )
 }
 
 #[unsafe(no_mangle)]
@@ -7951,7 +7935,6 @@ mod image_cache;
 mod ink;
 mod inspection;
 mod matrix;
-mod prelude;
 #[cfg(test)]
 mod sections;
 use crate::clock::ParsedCurve;

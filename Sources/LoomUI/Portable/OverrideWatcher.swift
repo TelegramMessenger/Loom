@@ -38,7 +38,7 @@ public final class LoomOverrideWatcher {
     public let directory: URL
     public let cache = LoomOverrideCompileCache()
     public let userPrelude = LoomUserPrelude()
-    public var coalescing: TimeInterval = LoomOverrideFileRules.defaultCoalescing
+    public var coalescing: TimeInterval = 0.15
 
     private let queue = DispatchQueue(label: "loom.overrides", qos: .utility)
     private let lock = NSLock()
@@ -46,7 +46,7 @@ public final class LoomOverrideWatcher {
     private var started = false
     private var changes: LoomDirectoryChanges?
     private var pending: DispatchWorkItem?
-    private var snapshot = LoomOverrideSnapshotTracker()
+    private var seen: [String: Any] = [:]
     private var warm: ((String) -> Void)?
     private var scanCount = 0
 
@@ -75,7 +75,7 @@ public final class LoomOverrideWatcher {
             guard let changes = LoomDirectoryChanges(directory, on: queue, { [weak self] in self?.schedule() }) else { return }
             self.changes = changes
             let changed = scan()
-            for id in LoomOverrideSnapshotTracker.warmIDs(changed) { warm(id) }
+            for id in changed where id != "components" { warm(id) }
             deliver(changed)
         }
     }
@@ -112,12 +112,12 @@ public final class LoomOverrideWatcher {
         return Set(subscriptions.values.map { $0.id })
     }
 
-    private var revision = LoomOverrideRevisionTracker()
+    private var revision = 0
 
     public func reloadAll() {
         precondition(Thread.isMainThread)
         lock.lock()
-        revision.reload()
+        revision &+= 1
         let targets = Array(subscriptions.values)
         lock.unlock()
         for target in targets { target.handler() }
@@ -128,11 +128,11 @@ public final class LoomOverrideWatcher {
             guard let self else { return }
             if Thread.isMainThread { return apply(prepare()) }
             lock.lock()
-            let version = revision.current
+            let version = revision
             lock.unlock()
             let result = prepare()
             DispatchQueue.main.async { [weak self] in
-                if self?.revision.isLatest(version) == true { apply(result) }
+                if self?.revision == version { apply(result) }
             }
         }
     }
@@ -181,16 +181,10 @@ public final class LoomOverrideWatcher {
 
     private func scan() -> Set<String> {
         scanCount += 1
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        var next: [String: Data] = [:]
-        for name in names where LoomOverrideWatcher.screenId(ofFile: name) != nil {
-            if let data = FileManager.default.contents(atPath: directory.appendingPathComponent(name).path) {
-                next[name] = data
-            }
-        }
-        let changed = snapshot.changed(next: next)
-        changes?.follow(Set(next.keys))
-        return changed
+        guard let look = try? LoomChangedScreens.ask("look", ["folder": directory.path, "seen": seen]) else { return [] }
+        seen = look["seen"] ?? [:]
+        changes?.follow(Set(seen.keys))
+        return Set(look.fields["changed"] as? [String] ?? [])
     }
 
     private func deliver(_ changed: Set<String>) {
@@ -213,6 +207,5 @@ public final class LoomOverrideWatcher {
 }
 
 extension LoomOverrideWatcher {
-    public static func isTemplate(_ name: String) -> Bool { LoomOverrideFileRules.isTemplate(name) }
-    public static func screenId(ofFile name: String) -> String? { LoomOverrideFileRules.screenId(ofFile: name) }
+    public static func isTemplate(_ name: String) -> Bool { name.hasSuffix(".default.loom") || name.hasSuffix(".default.loom.sig") }
 }

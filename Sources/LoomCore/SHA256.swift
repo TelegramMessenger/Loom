@@ -3,10 +3,6 @@ import LoomWireBytes
 package enum LoomSHA256 {
     package static let digestLength = LoomWireSHA256.digestLength
 
-    package static func hmac(key: [UInt8], message: [UInt8]) -> [UInt8] {
-        LoomWireSHA256.hmac(key: key, message: message)
-    }
-
     package static func digest(_ message: [UInt8]) -> [UInt8] {
         LoomWireSHA256.digest(message)
     }

@@ -11,7 +11,6 @@ final class OverrideSigningTests: XCTestCase {
             return XCTFail("expected signature")
         }
         let sidecar = LoomOverrideSigner.encode(sig)
-        XCTAssertEqual(LoomOverrideSigner.decode(sidecar), sig)
         XCTAssertEqual(signer.verify(fileName: "home.loom", data: payload, sidecar: sidecar), .signed)
         XCTAssertEqual(signer.verify(fileName: "other.loom", data: payload, sidecar: sidecar), .mismatch)
         XCTAssertEqual(signer.verify(fileName: "home.loom", data: Data("tampered".utf8), sidecar: sidecar), .mismatch)
@@ -26,11 +25,5 @@ final class OverrideSigningTests: XCTestCase {
         XCTAssertNil(short.signature(fileName: "a.loom", data: Data()))
         XCTAssertEqual(missing.verify(fileName: "a.loom", data: Data(), sidecar: validSidecar), .noKey)
         XCTAssertEqual(short.verify(fileName: "a.loom", data: Data(), sidecar: validSidecar), .noKey)
-    }
-
-    func testConstantTimeEqual() {
-        XCTAssertTrue(LoomOverrideSigner.equal(Data([1, 2, 3]), Data([1, 2, 3])))
-        XCTAssertFalse(LoomOverrideSigner.equal(Data([1, 2, 3]), Data([1, 2, 4])))
-        XCTAssertFalse(LoomOverrideSigner.equal(Data([1, 2]), Data([1, 2, 3])))
     }
 }

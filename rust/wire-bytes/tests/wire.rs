@@ -201,9 +201,62 @@ fn hashes_match_the_known_values() {
         hex(&sha256::digest(&[b'a'; 1_000_000])),
         "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
     );
+}
+
+#[test]
+fn hmac_matches_rfc_4231() {
+    let counted: Vec<u8> = (1..=25).collect();
+    let cases: [(&[u8], &[u8], &str); 6] = [
+        (
+            &[0x0b; 20],
+            b"Hi There",
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+        ),
+        (
+            b"Jefe",
+            b"what do ya want for nothing?",
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+        ),
+        (
+            &[0xaa; 20],
+            &[0xdd; 50],
+            "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe",
+        ),
+        (
+            &counted,
+            &[0xcd; 50],
+            "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b",
+        ),
+        (
+            &[0xaa; 131],
+            b"Test Using Larger Than Block-Size Key - Hash Key First",
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+        ),
+        (
+            &[0xaa; 131],
+            b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.",
+            "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2",
+        ),
+    ];
+    for (key, message, mac) in cases {
+        assert_eq!(hex(&sha256::hmac(key, message)), mac);
+    }
+}
+
+#[test]
+fn hmac_matches_the_reference_across_block_boundaries() {
+    let codes: Vec<u8> = (0..=200usize)
+        .flat_map(|length| {
+            let message: Vec<u8> = (0..length).map(|i| (i * 31 + length * 7) as u8).collect();
+            let key: Vec<u8> = (0..length % 140)
+                .map(|i| (i * 17 + length * 13) as u8)
+                .collect();
+            sha256::hmac(&key, &message)
+        })
+        .collect();
     assert_eq!(
-        hex(&sha256::hmac(b"Jefe", b"what do ya want for nothing?")),
-        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        hex(&sha256::digest(&codes)),
+        "a4f5463236204747b34841dea6f8025b24fc931bbe5bd68232c68800d93f4c0f"
     );
 }
 

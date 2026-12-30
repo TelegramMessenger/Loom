@@ -39,7 +39,7 @@ extension UserPreludeTests {
         header["failure"] = "forged"
         header["modules"] = ["/dev/zero": "0"]
         let json = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
-        try (LoomUserPrelude.lengthPrefix(json.count) + json + body).write(to: url)
+        try (withUnsafeBytes(of: UInt32(json.count).bigEndian) { Data($0) } + json + body).write(to: url)
         let compiles = counter.counts.background
         let (store, resolver) = try installed(components: nil)
         XCTAssertEqual(store.status(id: "settings.main"), .applied)

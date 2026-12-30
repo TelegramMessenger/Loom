@@ -1,12 +1,15 @@
-//! Ports of `OverrideReconciliationPolicyTests` and `OverrideWatcherPolicyTests`.
+//! What to do with a change when its screen has moved on, and which screens changed.
 
 use loom_tools::overrides::{
     Base, OverrideRecord, State, merge,
     policy::{Candidate, Outcome, ReconciliationPolicy, SOURCE_UNAVAILABLE},
     record::sha256_text,
-    watcher_policy::{RevisionTracker, SnapshotTracker},
+    watcher_policy::look,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+};
 
 fn base() -> Base {
     Base {
@@ -100,38 +103,27 @@ fn merge_requires_verified_base() {
 }
 
 #[test]
-fn revision_tracks_reloads_and_rejects_stale_versions() {
-    let mut tracker = RevisionTracker::new();
-    let initial = tracker.current();
-    assert!(tracker.is_latest(initial));
-    tracker.reload();
-    assert!(!tracker.is_latest(initial));
-    assert!(tracker.is_latest(tracker.current()));
-    let mut wrapping = RevisionTracker::default();
-    for _ in 0..3 {
-        wrapping.reload();
-    }
-    assert_eq!(wrapping.current(), 3);
-}
-
-#[test]
-fn snapshot_diffs_changed_screens_and_filters_components_warm() {
-    let files =
-        |name: &str, text: &str| BTreeMap::from([(name.to_owned(), text.as_bytes().to_vec())]);
-    let mut tracker = SnapshotTracker::new();
-    let first = files("screen.loom", "one");
-    assert_eq!(tracker.changed(first.clone()), set(&["screen"]));
-    assert!(tracker.changed(first).is_empty());
-    assert_eq!(
-        tracker.changed(files("screen.loom", "two")),
-        set(&["screen"])
-    );
-    assert_eq!(
-        tracker.changed(files("components.loom", "one")),
-        set(&["screen", "components"])
-    );
-    assert_eq!(
-        SnapshotTracker::warm_ids(&set(&["screen", "components"])),
-        set(&["screen"])
-    );
+fn a_look_at_the_folder_names_the_screens_that_changed() {
+    let folder = std::env::temp_dir().join(format!("look-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let write = |name: &str, text: &str| fs::write(folder.join(name), text).unwrap();
+    write("screen.loom", "one");
+    write("screen.default.loom", "template");
+    write("notes.txt", "one");
+    let (seen, changed) = look(&folder, &BTreeMap::new());
+    assert_eq!(changed, set(&["screen"]));
+    assert_eq!(seen.keys().collect::<Vec<_>>(), ["screen.loom"]);
+    assert!(look(&folder, &seen).1.is_empty());
+    write("screen.loom", "two");
+    let (seen, changed) = look(&folder, &seen);
+    assert_eq!(changed, set(&["screen"]));
+    write("screen.loom.record.sig", "signature");
+    let (seen, changed) = look(&folder, &seen);
+    assert_eq!(changed, set(&["screen"]));
+    fs::remove_file(folder.join("screen.loom")).unwrap();
+    write("components.loom", "one");
+    assert_eq!(look(&folder, &seen).1, set(&["screen", "components"]));
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(look(&folder, &seen).1, set(&["screen"]));
 }

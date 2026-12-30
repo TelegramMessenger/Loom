@@ -83,7 +83,6 @@ func answer(_ kind: UInt8, _ option: Int, _ bytes: [UInt8]) -> [UInt8]? {
         walker.scanner.skipWhitespace()
         return walker.scanner.isAtEnd ? walker.output : nil
     case 99: return little(LoomInflater.crc32(bytes[...])) + little(LoomInflater.adler32(bytes)) + little(XXHash64.digest(bytes, bytes.indices))
-    case 109: return LoomWireSHA256.hmac(key: Array(bytes[..<option]), message: Array(bytes[option...]))
     default:
         var digests = LoomWireSHA256.digest(bytes)
         for start in stride(from: 0, to: bytes.count, by: option) {
@@ -449,7 +448,6 @@ for count in [*range(140), 5551, 5552, 5553, 70_000]:
         add(b"c", 0, data)
         for piece in (1, 7, 63, 64, 65, 300) if count < 1000 else (4096,):
             add(b"h", piece, data)
-        add(b"m", rng.randrange(count + 1), data)
         text = base64.b64encode(data)
         add(b"b", 0, text)
         if count < 40:

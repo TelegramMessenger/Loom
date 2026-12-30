@@ -119,7 +119,7 @@ final class ScreenResolverTests: XCTestCase {
         let resolver = resolver()
         try resolver.writeOverride(id: "news", source: changed, request: "bigger", baseSource: base)
         XCTAssertEqual(try origin(resolver), .override(change))
-        var record = try XCTUnwrap(resolver.record(id: "news"))
+        let record = try XCTUnwrap(resolver.record(id: "news"))
         XCTAssertEqual(record.request, "bigger")
         XCTAssertEqual(record.baseSource, LoomOverrideRecord.sha256(base))
         screen = "2"
@@ -127,8 +127,7 @@ final class ScreenResolverTests: XCTestCase {
         XCTAssertTrue(LoomScreenResolver.isOutdated(outdated))
         XCTAssertNil(resolver.activeOverrideSource(id: "news"))
         screen = "1"
-        record.state = .pending
-        try resolver.writeRecord(record)
+        try resolver.editRecord(id: "news", ["state": "pending"])
         XCTAssertEqual(try origin(resolver), .rejectedOverride(change, "outdated: the change is waiting to be redone (pending)"))
         try FileManager.default.removeItem(at: resolver.recordURL(id: "news"))
         XCTAssertEqual(try origin(resolver), .rejectedOverride(change, "outdated: the change has no version record, so its base is unknown"))

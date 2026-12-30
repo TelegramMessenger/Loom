@@ -1,4 +1,3 @@
-import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -54,8 +53,6 @@ extension LoomUserPrelude {
     public static let missingReason = "the compiled copy is missing or was changed, so it is compiling again"
     public static let cacheExtension = "loomc"
     static let cacheVersion = 3
-    static let maxCacheBytes = loom_prelude_cache_limits().file
-    static let maxHeaderBytes = loom_prelude_cache_limits().header
 
     enum Compiled: Equatable {
         case memory(Data)
@@ -189,17 +186,8 @@ extension LoomUserPrelude {
         header["v"] as? Int == cacheVersion && header["id"] as? String == id && header["key"] as? String == key
     }
 
-    static func lengthPrefix(_ length: Int) -> Data {
-        Data([UInt8((length >> 24) & 0xff), UInt8((length >> 16) & 0xff), UInt8((length >> 8) & 0xff), UInt8(length & 0xff)])
-    }
-
     static func hasBody(_ header: [String: Any]) -> Bool {
         header["failure"] == nil && header["unchanged"] == nil
-    }
-
-    static func headerLength(_ prefix: Data, fileSize: Int) -> Int? {
-        let length = loom_prelude_header(Array(prefix), prefix.count, fileSize)
-        return length == 0 ? nil : length
     }
 
     struct Analyses {

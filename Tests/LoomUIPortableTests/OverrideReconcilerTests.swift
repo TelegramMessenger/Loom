@@ -110,7 +110,7 @@ final class OverrideReconcilerTests: XCTestCase {
         let reconciler = reconciler(resolver)
         guard case .pending = reconciler.reconcile(id: "s") else { return XCTFail("an unknown base must queue a redo") }
         let record = try XCTUnwrap(resolver.record(id: "s"))
-        XCTAssertEqual(record.state, .pending)
+        XCTAssertEqual(record.state, "pending")
         XCTAssertNil(record.base)
         XCTAssertEqual(reconciler.pending().map { $0.id }, ["s"])
         XCTAssertFalse(try shown(resolver))
@@ -134,8 +134,8 @@ final class OverrideReconcilerTests: XCTestCase {
         let merged = try XCTUnwrap(reconciler.previousSource(id: "s"))
         XCTAssertEqual(merged, mine(v2))
         let record = try XCTUnwrap(resolver.record(id: "s"))
-        XCTAssertEqual(record.state, .reapplied)
-        XCTAssertEqual(record.base?.build, "101")
+        XCTAssertEqual(record.state, "reapplied")
+        XCTAssertEqual(record.base?["build"] as? String, "101")
         XCTAssertEqual(record.request, "rename the title")
         XCTAssertEqual(record.baseSource, LoomOverrideRecord.sha256(v2))
         XCTAssertTrue(try shown(resolver))
@@ -151,7 +151,7 @@ final class OverrideReconcilerTests: XCTestCase {
         refreshVersioning()
         let reconciler = reconciler(resolver)
         XCTAssertEqual(reconciler.reconcile(id: "s"), .reapplied)
-        XCTAssertEqual(resolver.record(id: "s")?.base?.abi, abi)
+        XCTAssertEqual(resolver.record(id: "s")?.base?["abi"] as? String, abi)
         XCTAssertTrue(try shown(resolver))
     }
 
@@ -192,14 +192,14 @@ final class OverrideReconcilerTests: XCTestCase {
         let queued = reconciler.pending()
         XCTAssertEqual(queued.map { $0.id }, ["s"])
         XCTAssertEqual(queued.first?.request, "rename the title")
-        XCTAssertEqual(queued.first?.base?.build, "100")
+        XCTAssertEqual(queued.first?.base?["build"] as? String, "100")
 
         reconciler.markRedoRequested(id: "s")
         XCTAssertEqual(resolver.record(id: "s")?.attempts, 1)
         XCTAssertNotNil(resolver.record(id: "s")?.redoRequested)
 
         try reconciler.markFailed(id: "s", reason: "could not find the title")
-        XCTAssertEqual(resolver.record(id: "s")?.state, .failed)
+        XCTAssertEqual(resolver.record(id: "s")?.state, "failed")
         XCTAssertEqual(reconciler.reconcile(id: "s"), .failed("could not find the title"))
         XCTAssertTrue(reconciler.pending().isEmpty)
         try reconciler.retry(id: "s")
@@ -208,10 +208,10 @@ final class OverrideReconcilerTests: XCTestCase {
         let redone = v2.replacingOccurrences(of: "Text(\"Title\")", with: "Text(\"my title\")")
         try resolver.writeOverride(id: "s", source: redone, request: "rename the title", baseSource: v2)
         let record = try XCTUnwrap(resolver.record(id: "s"))
-        XCTAssertEqual(record.state, .current)
+        XCTAssertEqual(record.state, "current")
         XCTAssertEqual(record.attempts, 0)
         XCTAssertEqual(record.request, "rename the title")
-        XCTAssertEqual(record.base?.build, "101")
+        XCTAssertEqual(record.base?["build"] as? String, "101")
         XCTAssertTrue(try shown(resolver))
         XCTAssertTrue(reconciler.pending().isEmpty)
     }
@@ -251,10 +251,7 @@ final class OverrideReconcilerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let resolver = resolver(dir)
         try resolver.writeOverride(id: "s", source: mine(v1), baseSource: v1)
-        var record = try XCTUnwrap(resolver.record(id: "s"))
-        record.diff = ""
-        record.state = .pending
-        try resolver.writeRecord(record)
+        try resolver.editRecord(id: "s", ["diff": "", "state": "pending"])
         build = "101"
         refreshVersioning()
         XCTAssertEqual(reconciler(resolver).reconcile(id: "s"), .reapplied)

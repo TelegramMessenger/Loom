@@ -1,4 +1,3 @@
-import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -63,19 +62,21 @@ extension LoomUserPrelude {
         mutating func keep(_ memo: Resolved, id: String, use: Use) -> Resolved {
             let old = documents.lastIndex { $0.id == id }
             if let old, documents[old].memo.key == memo.key { return documents[old].memo }
-            let plan = loom_prelude_retain(documents.map { Int64($0.memo.cost) }, count, old ?? -1,
-                                           Int64(memo.cost), maxCount, Int64(maxCost), use != .prewarm(evicting: false))
-            if plan.replace, let old { documents.remove(at: old) }
-            documents.removeFirst(plan.evictions)
-            epoch &+= plan.evictions + (plan.replace ? 1 : 0)
-            if plan.retain { documents.append((id, memo)) }
+            if use == .prewarm(evicting: false), count >= maxCount || cost + memo.cost > maxCost { return memo }
+            if let old { drop(at: old) }
+            guard maxCount > 0, memo.cost <= maxCost else { return memo }
+            while count >= maxCount || cost + memo.cost > maxCost { drop(at: 0) }
+            documents.append((id, memo))
             return memo
         }
 
-        mutating func drop(_ id: String) {
-            guard let index = documents.lastIndex(where: { $0.id == id }) else { return }
+        private mutating func drop(at index: Int) {
             documents.remove(at: index)
             epoch &+= 1
+        }
+
+        mutating func drop(_ id: String) {
+            if let index = documents.lastIndex(where: { $0.id == id }) { drop(at: index) }
         }
 
         mutating func dropAll() {

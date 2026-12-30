@@ -75,7 +75,7 @@ final class LiveReload {
 
     func start() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        let interval = LoomOverrideFileRules.defaultCoalescing
+        let interval = 0.15
         timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(20))
         timer.setEventHandler { [weak self] in self?.look() }
         timer.resume()

@@ -210,9 +210,7 @@ final class ModuleOverrideTests: XCTestCase {
         }
 
         XCTAssertEqual(try importedText(), custom)
-        var record = try XCTUnwrap(resolver.record(id: "news.post"))
-        record.state = .pending
-        try resolver.writeRecord(record)
+        try resolver.editRecord(id: "news.post", ["state": "pending"])
         XCTAssertEqual(try importedText(), baseline)
         let url = try XCTUnwrap(resolver.overrideURL(id: "news.post"))
         try FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(url))

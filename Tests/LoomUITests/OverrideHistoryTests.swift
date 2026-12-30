@@ -47,16 +47,6 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertTrue("\(preview.rows)".contains("at 2"), "\(preview.rows)")
     }
 
-    func testRedoByMoreStepsThanAnyHistoryStopsAtTheNewestVersion() throws {
-        var history = LoomOverrideHistory(id: "s", created: Date())
-        for source in ["Text(\"a\")", "Text(\"b\")"] {
-            history.append(request: "", summary: "", source: source, date: Date(), base: nil, baseSource: "", diff: "")
-        }
-        history.current = 1
-        XCTAssertEqual(try history.target(.redo(Int.max)), 2)
-        XCTAssertEqual(try history.target(.undo(Int.max)), 0)
-    }
-
     func testCompilerLocationsEnvelope() throws {
         let doc = try LoomCompiler.compile("component Badge() { Text(\"a\") }\nBadge()")
         let ranges = Data([0, 1, 2])
@@ -221,24 +211,24 @@ final class OverrideHistoryTests: XCTestCase {
         args["variants"] = [["edits": [["op": "set", "element": "@VStack", "parameter": "spacing", "value": "bad()"]]]]
         args["budget"] = 1
         XCTAssertEqual(tools.call("loom_task", args)["stop"] as? String, "budget")
-        XCTAssertEqual(try tools.host.history(id: "s").current, 0)
+        XCTAssertEqual(try tools.host.history(id: "s").cursor["version"] as? Int, 0)
         args["budget"] = 3
         let reply = tools.call("loom_task", args)
         XCTAssertEqual(reply["stop"] as? String, "success", "\(reply)")
         XCTAssertEqual((reply["transcript"] as? [[String: Any]])?.count, 2)
-        XCTAssertEqual(try tools.host.history(id: "s").current, 1)
+        XCTAssertEqual(try tools.host.history(id: "s").cursor["version"] as? Int, 1)
         args["variants"] = nil
         XCTAssertEqual(tools.call("loom_task", args)["stop"] as? String, "satisfied")
         args["goal"] = "fix truncation"
         args["dry_run"] = true
         let trial = tools.call("loom_task", args)
         XCTAssertEqual(trial["stop"] as? String, "success", "\(trial)")
-        XCTAssertEqual(try tools.host.history(id: "s").current, 1)
+        XCTAssertEqual(try tools.host.history(id: "s").cursor["version"] as? Int, 1)
         args["dry_run"] = false
         args["tokens"] = 256
         args["variants"] = [["edits": [["op": "replace", "element": "title", "value": String(repeating: "a", count: 600)]]]]
         XCTAssertEqual(tools.call("loom_task", args)["stop"] as? String, "tokens")
-        XCTAssertEqual(try tools.host.history(id: "s").current, 1)
+        XCTAssertEqual(try tools.host.history(id: "s").cursor["version"] as? Int, 1)
     }
 
     func testExactEditsChooseACompleteCallAfterUnicode() throws {
@@ -353,7 +343,7 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertEqual((result["measured"] as? [String: Double])?.count, 6)
         let edit = tools.call("loom_edit_screen", ["id": "s", "edits": [["old": "title", "new": "Title"]]])
         XCTAssertEqual(edit["installed"] as? Bool, false)
-        XCTAssertEqual(try tools.host.history(id: "s").current, 0)
+        XCTAssertEqual(try tools.host.history(id: "s").cursor["version"] as? Int, 0)
         try #"{"unknown":0}"#.write(to: sidecar, atomically: true, encoding: .utf8)
         XCTAssertEqual(tools.call("loom_budget", ["screen": "s"])["ok"] as? Bool, false)
     }
@@ -397,7 +387,7 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertEqual(result["installed"] as? Bool, false, "\(result)")
         XCTAssertEqual((result["transaction"] as? [String: Any])?["passed"] as? Bool, false)
         XCTAssertEqual(tools.host.source(of: "s"), base)
-        XCTAssertEqual(try tools.host.history(id: "s").current, 0)
+        XCTAssertEqual(try tools.host.history(id: "s").cursor["version"] as? Int, 0)
         try #"test "fixed" { expect(element("title").frame.width == 150) }"#.write(to: root.appendingPathComponent("screens/s.test.loom"), atomically: true, encoding: .utf8)
         let failed = tools.call("loom_edit_screen", ["id": "s", "edits": [["old": "150", "new": "160"]]])
         XCTAssertEqual((failed["transaction"] as? [String: Any])?["tests"] as? Int, 1, "\(failed)")
@@ -549,6 +539,10 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertNil(host.resolver.overrideURL(id: "s"))
     }
 
+    private func requests(_ history: LoomOverrideHistory) -> [String]? {
+        (history.report["versions"] as? [[String: Any]])?.compactMap { $0["request"] as? String }
+    }
+
     func testNewChangeAfterUndoDropsTheRedoBranch() throws {
         let host = try host(tempDir())
         let tools = LoomAgentTools(host: host)
@@ -563,8 +557,7 @@ final class OverrideHistoryTests: XCTestCase {
         let source = try XCTUnwrap(try shown(host))
         XCTAssertTrue(source.contains("Text(\"1\")") && source.contains("Text(\"4\")") && !source.contains("Text(\"2\")"), source)
         let history = try host.history(id: "s")
-        XCTAssertEqual(history.versions.map { $0.request }, ["a", "d"])
-        XCTAssertEqual(history.requests(upTo: 2), "a\nd")
+        XCTAssertEqual(requests(history), ["", "a", "d"])
     }
 
     func testHistoryKeepsTheLastFiftyVersions() throws {
@@ -576,9 +569,8 @@ final class OverrideHistoryTests: XCTestCase {
             XCTAssertEqual(result["version"] as? Int, index, "\(result)")
         }
         let history = try host.history(id: "s")
-        XCTAssertEqual(history.versions.count, LoomOverrideHistory.maxVersions)
-        XCTAssertEqual(history.versions.first?.version, 6)
-        XCTAssertEqual(history.count, 51)
+        XCTAssertEqual((history.report["versions"] as? [[String: Any]])?.map { $0["version"] as? Int }, [0] + (6...55).map { $0 })
+        XCTAssertEqual(history.cursor["versions"] as? Int, 51)
         XCTAssertEqual(tools.call("loom_undo", ["id": "s", "steps": 100])["version"] as? Int, 0)
         XCTAssertEqual(tools.call("loom_redo", ["id": "s"])["version"] as? Int, 6)
         XCTAssertTrue(try shown(host)?.contains("Text(\"v6\")") == true)
@@ -589,28 +581,28 @@ final class OverrideHistoryTests: XCTestCase {
         let tools = LoomAgentTools(host: host)
         _ = edit(tools, "Text(\"one\")", "Text(\"1\")", "a")
         _ = edit(tools, "Text(\"two\")", "Text(\"2\")", "b")
-        let url = try XCTUnwrap(host.historyStore.url(id: "s"))
+        let url = host.resolver.directory!.appendingPathComponent("s.loom.history")
         XCTAssertEqual(host.resolver.signature(of: url), .signed)
-        let copied = try XCTUnwrap(host.historyStore.url(id: "other"))
+        let copied = host.resolver.directory!.appendingPathComponent("other.loom.history")
         try FileManager.default.copyItem(at: url, to: copied)
         try FileManager.default.copyItem(at: LoomScreenResolver.signatureURL(url), to: LoomScreenResolver.signatureURL(copied))
-        XCTAssertThrowsError(try host.historyStore.load(id: "other"))
+        XCTAssertThrowsError(try host.history(id: "other"))
         let text = try String(contentsOf: url, encoding: .utf8)
         try text.replacingOccurrences(of: "Text(\\\"1\\\")", with: "Text(\\\"injected\\\")").write(to: url, atomically: true, encoding: .utf8)
         XCTAssertEqual(host.resolver.signature(of: url), .mismatch)
-        XCTAssertThrowsError(try host.historyStore.load(id: "s"))
+        XCTAssertThrowsError(try host.history(id: "s"))
         let undo = tools.call("loom_undo", ["id": "s"])
         XCTAssertEqual(undo["ok"] as? Bool, false, "\(undo)")
         XCTAssertTrue((undo["error"] as? String)?.contains("signature") == true, "\(undo)")
         XCTAssertFalse(try shown(host)?.contains("injected") == true)
 
         try FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(url))
-        XCTAssertThrowsError(try host.historyStore.load(id: "s"))
+        XCTAssertThrowsError(try host.history(id: "s"))
 
         let original = tools.call("loom_revert_screen", ["id": "s"])
         XCTAssertEqual(original["version"] as? Int, 0, "\(original)")
         XCTAssertNil(try shown(host))
-        XCTAssertEqual(try host.history(id: "s").versions.count, 0)
+        XCTAssertEqual(try host.history(id: "s").cursor["versions"] as? Int, 1)
     }
 
     func testRestoreGoesThroughTheSignedWritePathWithItsRecord() throws {
@@ -625,9 +617,9 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertEqual(host.resolver.signature(of: url), .signed)
         let record = try XCTUnwrap(host.resolver.record(id: "s"))
         XCTAssertEqual(record.request, "first wish")
-        XCTAssertEqual(record.state, .current)
-        XCTAssertEqual(record.source, LoomOverrideRecord.sha256(try Data(contentsOf: url)))
-        XCTAssertNil(host.resolver.versionProblem(id: "s", data: try Data(contentsOf: url)))
+        XCTAssertEqual(record.state, "current")
+        XCTAssertEqual(record.json["source"] as? String, LoomOverrideRecord.sha256(try Data(contentsOf: url)))
+        XCTAssertNotNil(host.resolver.activeOverrideSource(id: "s"))
         XCTAssertTrue(try shown(host)?.contains("Text(\"1\")") == true)
 
         XCTAssertEqual(tools.call("loom_goto", ["id": "s", "version": 0])["version"] as? Int, 0)
@@ -652,7 +644,7 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertEqual(host.reconciler.reconcile(id: "s"), .reapplied)
         let reapplied = try XCTUnwrap(try shown(host))
         XCTAssertTrue(reapplied.contains("Text(\"2\")") && reapplied.contains("Text(\"six\")"), reapplied)
-        XCTAssertEqual(try host.history(id: "s").current, 2)
+        XCTAssertEqual(try host.history(id: "s").cursor["version"] as? Int, 2)
 
         let tools2 = LoomAgentTools(host: host)
         let undo = tools2.call("loom_undo", ["id": "s"])

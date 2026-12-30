@@ -1,4 +1,3 @@
-import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -95,39 +94,9 @@ extension LoomUserPrelude {
         return header["unchanged"] as? Bool == true ? .served : .file
     }
 
-    static func cacheFile(_ header: [String: Any], body: Data = Data()) -> (json: Data, payload: Data)? {
-        guard let json = try? JSONSerialization.data(withJSONObject: header, options: [.sortedKeys]) else { return nil }
-        let size = loom_prelude_payload(json.count, body.count)
-        guard size != 0 else { return nil }
-        var payload = Data(capacity: size)
-        payload.append(lengthPrefix(json.count))
-        payload.append(json)
-        payload.append(body)
-        return (json, payload)
-    }
-
     static func remember(_ skin: String, files: Set<String>, in recent: inout [(String, Set<String>)]) {
         recent.removeAll { $0.0 == skin }
         recent.insert((skin, files), at: 0)
         recent = Array(recent.prefix(3))
-    }
-
-    static func keptFiles(active: Set<String>, older: [Set<String>], budget: Int = 32 << 20, size: (String) -> Int?) -> Set<String> {
-        var keep = active
-        var budget = budget
-        for keys in older {
-            for key in keys where !keep.contains(key) {
-                guard let size = size(key), size > 0, size <= budget else { continue }
-                keep.insert(key)
-                budget -= size
-            }
-        }
-        return keep
-    }
-
-    static func cacheKey(fileName name: String) -> String? {
-        let suffix = loom_prelude_suffix(name, name.utf8.count, cacheExtension, cacheExtension.utf8.count)
-        guard suffix > 0, name.suffix(suffix).utf8.count == suffix else { return nil }
-        return String(name.dropLast(suffix))
     }
 }

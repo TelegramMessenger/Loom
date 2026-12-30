@@ -67,55 +67,9 @@ final class OverrideVersioningTests: XCTestCase {
 
     func mine(_ base: String) -> String { base.replacingOccurrences(of: "Text(\"title\")", with: "Text(\"my title\")") }
 
-    func testRecordIsSignedAndBoundToItsCopy() throws {
-        let dir = tempDir()
-        let resolver = resolver(dir)
-        try resolver.writeOverride(id: "s", source: mine(v1), request: "rename the title", baseSource: v1)
-        let record = try XCTUnwrap(resolver.record(id: "s"))
-        XCTAssertEqual(record.state, .current)
-        XCTAssertEqual(record.request, "rename the title")
-        XCTAssertEqual(record.base, LoomOverrideBase(flavour: "beta", build: "100", revision: 0, abi: abi, screen: ""))
-        XCTAssertEqual(record.baseSource, LoomOverrideRecord.sha256(v1))
-        XCTAssertEqual(LoomTextMerge.reverse(record.diff, appliedTo: mine(v1)), v1)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: LoomScreenResolver.signatureURL(resolver.recordURL(id: "s")).path))
-        XCTAssertTrue(try shown(resolver))
-
-        try resolver.writeOverride(id: "s", source: mine(v1), request: "make the toggle bigger", baseSource: v1)
-        XCTAssertEqual(resolver.record(id: "s")?.request, "rename the title\nmake the toggle bigger")
-        XCTAssertEqual(resolver.record(id: "s")?.created, record.created)
-
-        let url = resolver.recordURL(id: "s")
-        var tampered = try record.encoded()
-        tampered.append(32)
-        try tampered.write(to: url)
-        XCTAssertNil(resolver.record(id: "s"))
-        XCTAssertFalse(try shown(resolver))
-        try (mine(v1) + "\n").write(to: dir.appendingPathComponent("s.loom"), atomically: true, encoding: .utf8)
-        XCTAssertFalse(try shown(resolver), "a copy that doesn't match its record is never shown")
-
-        try resolver.writeOverride(id: "s", source: mine(v1), baseSource: v1)
-        try FileManager.default.copyItem(at: dir.appendingPathComponent("s.loom"), to: dir.appendingPathComponent("t.loom"))
-        try FileManager.default.copyItem(at: dir.appendingPathComponent("s.loom.sig"), to: dir.appendingPathComponent("t.loom.sig"))
-        try FileManager.default.copyItem(at: url, to: resolver.recordURL(id: "t"))
-        try FileManager.default.copyItem(at: LoomScreenResolver.signatureURL(url), to: LoomScreenResolver.signatureURL(resolver.recordURL(id: "t")))
-        XCTAssertNil(resolver.record(id: "t"), "a record moved to another screen does not verify")
-
-        try resolver.removeOverride(id: "s")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: LoomScreenResolver.signatureURL(url).path))
-    }
-
     func testSignatureSidecarWithANonASCIICharacterIsRejected() {
         let sidecar = Data((String(repeating: "0", count: 62) + "é\n").utf8)
-        XCTAssertNil(LoomOverrideSigner.decode(sidecar))
         XCTAssertEqual(LoomOverrideSigner { [key] in key }.verify(fileName: "s.loom", data: Data(), sidecar: sidecar), .mismatch)
-    }
-
-    func testWatcherMapsRecordFilesToTheirScreen() {
-        XCTAssertEqual(LoomOverrideWatcher.screenId(ofFile: "main.split.loom.record"), "main.split")
-        XCTAssertEqual(LoomOverrideWatcher.screenId(ofFile: "main.split.loom.record.sig"), "main.split")
-        XCTAssertEqual(LoomOverrideWatcher.screenId(ofFile: "main.split.loom"), "main.split")
-        XCTAssertNil(LoomOverrideWatcher.screenId(ofFile: "main.split.record"))
     }
 
     func testAgentWriteReloadsWithBaselineImportsAndHonoursSignedSibling() throws {
@@ -168,7 +122,6 @@ final class OverrideVersioningTests: XCTestCase {
         try resolver.writeOverride(id: "s", source: ours, baseSource: base)
         let record = try XCTUnwrap(resolver.record(id: "s"))
         XCTAssertFalse(record.diff.isEmpty)
-        XCTAssertEqual(LoomTextMerge.reverse(record.diff, appliedTo: ours).map(LoomOverrideRecord.sha256), LoomOverrideRecord.sha256(base))
         build = "101"
         revision = 2
         served["s"] = "new-screen"
@@ -176,17 +129,6 @@ final class OverrideVersioningTests: XCTestCase {
         refreshVersioning()
         XCTAssertEqual(reconciler(resolver).reconcile(id: "s"), .reapplied)
         XCTAssertEqual(resolver.activeOverrideSource(id: "s").map(LoomOverrideRecord.sha256), LoomOverrideRecord.sha256(mine(ours)))
-    }
-
-    func testLargeEscapedDiffRoundTripsWithinTheSignedRecordLimit() throws {
-        let dir = tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let resolver = resolver(dir)
-        let base = "//" + String(repeating: "\"", count: 850_000) + "\nText(\"old\")"
-        let ours = "//" + String(repeating: "\\", count: 850_000) + "\nText(\"old\")"
-        try resolver.writeOverride(id: "s", source: ours, baseSource: base)
-        let record = try XCTUnwrap(resolver.record(id: "s"))
-        XCTAssertEqual(LoomTextMerge.reverse(record.diff, appliedTo: ours).map(LoomOverrideRecord.sha256), LoomOverrideRecord.sha256(base))
     }
 
     func testAgentToolsRecordTheRequestAndReportVersions() throws {
@@ -221,70 +163,5 @@ final class OverrideVersioningTests: XCTestCase {
         XCTAssertTrue((pending.first?["diff"] as? String)?.contains("+    Text(\"my title\")") == true)
         let failed = try XCTUnwrap(tools.call("loom_pending_changes", ["failed": "s", "reason": "no title"])["changes"] as? [[String: Any]])
         XCTAssertEqual(failed.first?["state"] as? String, "failed")
-    }
-}
-
-final class TextMergeTests: XCTestCase {
-    func testDiffRoundTripsOnRandomEdits() {
-        var generator = OverrideMergeRandom(seed: 42)
-        let words = ["a", "b", "c", "d", "", "    x", "Text(\"y\")", "}"]
-        for _ in 0 ..< 300 {
-            let count = Int(generator.next() % 40)
-            var old = (0 ..< count).map { _ in words[Int(generator.next() % UInt64(words.count))] }
-            var new = old
-            for _ in 0 ..< Int(generator.next() % 6) {
-                let operation = generator.next() % 3
-                let index = new.isEmpty ? 0 : Int(generator.next() % UInt64(new.count))
-                switch operation {
-                case 0: new.insert(words[Int(generator.next() % UInt64(words.count))], at: min(index, new.count))
-                case 1: if !new.isEmpty { new.remove(at: index) }
-                default: if !new.isEmpty { new[index] = words[Int(generator.next() % UInt64(words.count))] }
-                }
-            }
-            if generator.next() % 2 == 0 { old.append("") }
-            let a = old.joined(separator: "\n")
-            let b = new.joined(separator: "\n")
-            guard let diff = LoomTextMerge.unifiedDiff(from: a, to: b, name: "x.loom") else { return XCTFail("no diff") }
-            XCTAssertEqual(LoomTextMerge.reverse(diff, appliedTo: b), a, diff)
-            XCTAssertEqual(LoomTextMerge.merge(base: a, ours: b, theirs: a), .merged(b))
-            XCTAssertEqual(LoomTextMerge.merge(base: a, ours: a, theirs: b), .merged(b))
-            XCTAssertEqual(LoomTextMerge.merge(base: a, ours: b, theirs: b), .merged(b))
-        }
-    }
-
-    func testMergeKeepsBothSidesOrReportsAConflict() {
-        let base = (1 ... 20).map { "line \($0)" }.joined(separator: "\n")
-        let ours = base.replacingOccurrences(of: "line 3\n", with: "line three\n")
-        let theirs = base.replacingOccurrences(of: "line 15\n", with: "line fifteen\nline 15b\n")
-        let expected = ours.replacingOccurrences(of: "line 15\n", with: "line fifteen\nline 15b\n")
-        XCTAssertEqual(LoomTextMerge.merge(base: base, ours: ours, theirs: theirs), .merged(expected))
-        let clash = base.replacingOccurrences(of: "line 3\n", with: "line III\n")
-        XCTAssertEqual(LoomTextMerge.merge(base: base, ours: ours, theirs: clash), .conflict(1))
-        let adjacent = base.replacingOccurrences(of: "line 4\n", with: "line four\n")
-        XCTAssertEqual(LoomTextMerge.merge(base: base, ours: ours, theirs: adjacent), .conflict(1), "touching changes are a conflict, like git")
-    }
-
-    func testReverseRefusesADiffForAnotherText() {
-        let diff = LoomTextMerge.unifiedDiff(from: "a\nb\nc", to: "a\nB\nc", name: "x")!
-        XCTAssertNil(LoomTextMerge.reverse(diff, appliedTo: "a\nC\nc"))
-        XCTAssertNil(LoomTextMerge.reverse("@@ -1,2 +1,1 @@\n x\n", appliedTo: "x"))
-    }
-
-    func testLargeRewritesAreTooDifferent() {
-        let a = (0 ..< 3000).map { "a\($0)" }.joined(separator: "\n")
-        let b = (0 ..< 3000).map { "b\($0)" }.joined(separator: "\n")
-        XCTAssertEqual(LoomTextMerge.merge(base: a, ours: b, theirs: a.replacingOccurrences(of: "a1\n", with: "x\n")), .tooDifferent)
-    }
-}
-
-private struct OverrideMergeRandom {
-    var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E3779B97F4A7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-        return z ^ (z >> 31)
     }
 }

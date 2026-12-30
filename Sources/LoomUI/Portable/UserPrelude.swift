@@ -152,7 +152,7 @@ public final class LoomUserPrelude {
     private var cacheSigner: LoomOverrideSigner?
     private var environment: (abi: String, cacheDirectory: URL?)?
     private var analyses = Analyses()
-    private var storedLaunchIndex: Data?
+    private var storedLaunchIndex: NSDictionary?
 
     private static let instancesLock = NSLock()
     private static var instances = LoomWeakSet<LoomUserPrelude>()
@@ -823,18 +823,9 @@ public final class LoomUserPrelude {
         return resolved(host).cacheDirectory?.appendingPathComponent(name)
     }
 
-    private func write(_ file: (json: Data, payload: Data), to url: URL, host: Host) -> Bool {
-        guard !isBundled(url, host), let signature = signer(host, for: url).signature(fileName: url.lastPathComponent, data: file.json) else { return false }
-        do {
-            try file.payload.write(to: url, options: .atomic)
-            try LoomOverrideSigner.encode(signature).write(to: LoomScreenResolver.signatureURL(url), options: .atomic)
-            return true
-        } catch { return false }
-    }
-
     private func store(_ compiled: Compiled, key: String, id: String, modules: [String: String], host: Host) -> Compiled {
         guard let url = cacheURL(key: key, host: host), let copy = Self.cacheRecord(compiled, id: id, key: key, modules: modules),
-              let file = Self.cacheFile(copy.header, body: copy.body), write(file, to: url, host: host), compiled.isMemory else { return compiled }
+              write(copy.header, copy.body, to: url, host: host), compiled.isMemory else { return compiled }
         return .file
     }
 
@@ -886,16 +877,7 @@ public final class LoomUserPrelude {
         let skin = LoomScreenResolver.activeSkin?()
         let active = locked { (components, currentTable?.key, Set(entries.values.map { $0.key }), stashed.map { Set($0.entries.values.map(\.key)) }) }
         if let skin, skin.source == active.0, let key = active.1 { Self.remember(key, files: active.2, in: &recentSkinKeys) }
-        let keep = Self.keptFiles(active: active.2, older: active.3 + recentSkinKeys.map(\.1)) { key in
-            let file = directory.appendingPathComponent(key + "." + Self.cacheExtension)
-            guard let info = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
-                  info.isRegularFile == true, info.isSymbolicLink != true else { return nil }
-            return info.fileSize
-        }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
-            guard let key = Self.cacheKey(fileName: name), !keep.contains(key) else { continue }
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
-        }
+        _ = try? LoomChangedScreens.ask("prune", ["folder": directory.path, "active": Array(active.2), "older": (active.3 + recentSkinKeys.map(\.1)).map(Array.init), "budget": 32 << 20])
     }
 
     static let launchIndexName = "launch.index"
@@ -903,10 +885,10 @@ public final class LoomUserPrelude {
     private func storeLaunchIndex(_ host: Host) {
         guard let directory = resolved(host).cacheDirectory else { return }
         let table = locked { currentTable }
-        guard let table, let header = build(host).launchIndex(table), let file = Self.cacheFile(header), locked({ storedLaunchIndex != file.payload }) else { return }
+        guard let table, let header = build(host).launchIndex(table), locked({ storedLaunchIndex != header as NSDictionary }) else { return }
         let url = directory.appendingPathComponent(build(host).indexName(for: table.url))
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if write(file, to: url, host: host) { locked { storedLaunchIndex = file.payload } }
+        if write(header, to: url, host: host) { locked { storedLaunchIndex = header as NSDictionary } }
     }
 
     private func restoreLaunchIndex() {
@@ -916,59 +898,27 @@ public final class LoomUserPrelude {
             let build = build(host, abi: abi)
             guard let url = folder?.appendingPathComponent(build.indexName(for: user.url)), let header = Self.readHeader(url, signer: signer(host, for: url)),
                   let table = build.launchTable(header, key: user.key, url: user.url, allowsOtherBuild: stale, valid: LoomScreenResolver.isValidScreenId) else { continue }
-            let stored = Self.cacheFile(header)?.payload
             return locked {
                 guard components == nil else { return }
                 restore(table)
-                storedLaunchIndex = stored
+                storedLaunchIndex = header as NSDictionary
             }
         }
     }
 
     static func readHeader(_ url: URL, signer: LoomOverrideSigner) -> [String: Any]? {
-        guard let size = cacheFileSize(url), let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { handle.closeFile() }
-        guard let prefix = read(handle, count: 4), let length = headerLength(prefix, fileSize: size),
-              let json = read(handle, count: length) else { return nil }
-        return verifiedHeader(json, url: url, fileSize: size, signer: signer)
+        try? LoomChangedScreens.ask("copy", ["path": url.path], signer: signer)["header"]
     }
 
     static func readCache(_ url: URL, signer: LoomOverrideSigner) -> (header: [String: Any], body: Data)? {
-        guard let size = cacheFileSize(url), let payload = try? Data(contentsOf: url), payload.count == size,
-              let length = headerLength(payload.prefix(4), fileSize: size) else { return nil }
-        let start = payload.startIndex + 4
-        guard let header = verifiedHeader(payload.subdata(in: start..<(start + length)), url: url, fileSize: size, signer: signer) else { return nil }
-        let body = payload.subdata(in: (start + length)..<payload.endIndex)
-        if hasBody(header) {
-            guard header["body"] as? String == LoomOverrideRecord.sha256(body) else { return nil }
-        }
-        return (header, body)
+        guard let copy = try? LoomChangedScreens.ask("copy", ["path": url.path, "whole": true], signer: signer), let header = copy["header"] else { return nil }
+        return (header, copy.body)
     }
 
-    private static func cacheFileSize(_ url: URL) -> Int? {
-        guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), info.isRegularFile == true,
-              let size = info.fileSize, size >= 4, size <= maxCacheBytes else { return nil }
-        return size
-    }
-
-    private static func verifiedHeader(_ json: Data, url: URL, fileSize: Int, signer: LoomOverrideSigner) -> [String: Any]? {
-        guard let sidecar = try? Data(contentsOf: LoomScreenResolver.signatureURL(url)),
-              signer.verify(fileName: url.lastPathComponent, data: json, sidecar: sidecar) == .signed,
-              let header = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return nil }
-        let bodyBytes = hasBody(header) ? header["bytes"] as? Int : 0
-        guard let bodyBytes, 4 + json.count + bodyBytes == fileSize else { return nil }
-        return header
-    }
-
-    private static func read(_ handle: FileHandle, count: Int) -> Data? {
-        let data: Data?
-        if #available(macOS 10.15.4, *) {
-            data = try? handle.read(upToCount: count)
-        } else {
-            data = handle.readData(ofLength: count)
-        }
-        guard let data, data.count == count else { return nil }
-        return data
+    private func write(_ header: [String: Any], _ body: Data = Data(), to url: URL, host: Host) -> Bool {
+        guard !isBundled(url, host), let json = try? JSONSerialization.data(withJSONObject: header, options: [.sortedKeys]) else { return false }
+        let answer = try? LoomChangedScreens.ask("keep", ["path": url.path, "header": json.count], body: json + body, signer: signer(host, for: url))
+        return answer?.fields["kept"] as? Bool == true
     }
 }
 

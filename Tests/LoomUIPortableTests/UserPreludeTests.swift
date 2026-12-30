@@ -471,7 +471,7 @@ final class UserPreludeTests: XCTestCase {
             let body = try XCTUnwrap(LoomUserPrelude.readCache(url, signer: LoomOverrideSigner { [key] in key })).body
             let stale = try Data(contentsOf: url).dropLast(body.count) + Data("not a document".utf8)
             try stale.write(to: url)
-            try LoomOverrideSigner.encode(LoomOverrideSigner.mac(key: key, fileName: name, data: stale)).write(to: LoomScreenResolver.signatureURL(url))
+            try LoomOverrideSigner.encode(XCTUnwrap(LoomOverrideSigner { [key] in key }.signature(fileName: name, data: stale))).write(to: LoomScreenResolver.signatureURL(url))
         }
         let bundled = try bundled("settings.main")
         XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).1, .userPreludeFallback(componentsFile, LoomUserPrelude.missingReason))

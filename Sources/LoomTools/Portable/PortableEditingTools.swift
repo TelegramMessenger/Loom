@@ -128,8 +128,8 @@ public class LoomEditingTools: LoomReadingTools {
     func historical(_ id: String, _ args: [String: Any], _ key: String) throws -> String {
         guard let number = try count(args, key) else { throw LoomToolError("Missing " + key) }
         if number == 0, let source = editingHost.bundledSource(of: id) { return source }
-        guard let version = try editingHost.history(id: id).version(number) else { throw LoomToolError("No such version") }
-        return version.source
+        guard let source = try editingHost.history(id: id).source(number) else { throw LoomToolError("No such version") }
+        return source
     }
 
     func historyId(_ args: [String: Any]) throws -> String {

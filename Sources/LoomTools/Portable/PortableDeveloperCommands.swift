@@ -17,12 +17,7 @@ public enum LoomPortableAST {
 
     public static func shortDiff(from old: String, to new: String, name: String) -> String {
         guard old != new else { return "" }
-        guard let diff = LoomTextMerge.unifiedDiff(from: old, to: new, name: name + ".loom") else {
-            return "the change is too large to diff"
-        }
-        let lines = LoomTextMerge.lines(diff)
-        guard lines.count > maxDiffLines else { return diff }
-        return lines.prefix(maxDiffLines).joined(separator: "\n") + "\n… \(lines.count - maxDiffLines) more diff lines"
+        return LoomTextMerge.unifiedDiff(from: old, to: new, name: name + ".loom", limit: maxDiffLines) ?? "the change is too large to diff"
     }
 
     public static func apply(_ edits: [[String: Any]], to base: String) throws -> String {

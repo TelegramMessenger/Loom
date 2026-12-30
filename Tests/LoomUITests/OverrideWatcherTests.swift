@@ -246,14 +246,4 @@ final class OverrideWatcherTests: XCTestCase {
         XCTAssertNil(subscription)
         XCTAssertEqual(watcher.subscriberCount, 0)
     }
-
-    func testOnlyScreenFilesCount() {
-        XCTAssertEqual(LoomOverrideWatcher.screenId(ofFile: "a.b.loom"), "a.b")
-        XCTAssertEqual(LoomOverrideWatcher.screenId(ofFile: "a.b.loomb"), "a.b")
-        XCTAssertEqual(LoomOverrideWatcher.screenId(ofFile: "a.b.loom.sig"), "a.b")
-        XCTAssertNil(LoomOverrideWatcher.screenId(ofFile: "a.b.default.loom"))
-        XCTAssertNil(LoomOverrideWatcher.screenId(ofFile: "a.b.default.loom.sig"))
-        XCTAssertNil(LoomOverrideWatcher.screenId(ofFile: ".a.b.loom.swp"))
-        XCTAssertNil(LoomOverrideWatcher.screenId(ofFile: "notes.txt"))
-    }
 }

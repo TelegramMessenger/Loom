@@ -133,6 +133,14 @@ pub(crate) fn build(data: &[u8], ask: Ask<'_>) -> Option<Vec<u8>> {
     run(data, ask).unwrap_or_else(|error| encode([("error", error.as_str().into())]))
 }
 
+/// A question about the screens that a person has changed: `length` bytes of JSON, then bytes that belong to it.
+pub(crate) fn changes(length: u64, data: &[u8]) -> crate::LoomBridgeAnswer {
+    crate::bytes(|| {
+        let (question, body) = data.split_at_checked(usize::try_from(length).ok()?)?;
+        loom_compiler::changes::questions::answer(question, body)
+    })
+}
+
 pub(crate) fn inputs(mode: u64, data: &[u8]) -> crate::LoomBridgeAnswer {
     crate::bytes(|| {
         if mode == 0 {

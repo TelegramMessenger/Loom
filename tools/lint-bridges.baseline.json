@@ -80,6 +80,7 @@
     "loom_camera_configure",
     "loom_camera_look",
     "loom_camera_rig",
+    "loom_changed_screens",
     "loom_character_grounded",
     "loom_character_jump",
     "loom_character_placed",
@@ -853,11 +854,6 @@
     "loom_pose_frame",
     "loom_pose_robot",
     "loom_pose_skin",
-    "loom_prelude_cache_limits",
-    "loom_prelude_header",
-    "loom_prelude_payload",
-    "loom_prelude_retain",
-    "loom_prelude_suffix",
     "loom_proof_catalog_picture",
     "loom_prop_list",
     "loom_prop_plan",
@@ -1458,8 +1454,7 @@
     "loom_wire_bytes_json",
     "loom_wire_bytes_unpack",
     "loom_wire_bytes_unpack_into",
-    "loom_wire_sha256_digest",
-    "loom_wire_sha256_hmac"
+    "loom_wire_sha256_digest"
   ],
   "test_exports": [
     "app_add",
@@ -1534,6 +1529,7 @@
     "loom_camera_configure",
     "loom_camera_look",
     "loom_camera_rig",
+    "loom_changed_screens",
     "loom_character_grounded",
     "loom_character_jump",
     "loom_character_placed",
@@ -2274,11 +2270,6 @@
     "loom_pose_frame",
     "loom_pose_robot",
     "loom_pose_skin",
-    "loom_prelude_cache_limits",
-    "loom_prelude_header",
-    "loom_prelude_payload",
-    "loom_prelude_retain",
-    "loom_prelude_suffix",
     "loom_prop_list",
     "loom_prop_plan",
     "loom_property_aliases",
@@ -2867,8 +2858,7 @@
     "loom_wire_bytes_json",
     "loom_wire_bytes_unpack",
     "loom_wire_bytes_unpack_into",
-    "loom_wire_sha256_digest",
-    "loom_wire_sha256_hmac"
+    "loom_wire_sha256_digest"
   ],
   "callbacks": [
     "Shape.byte",
