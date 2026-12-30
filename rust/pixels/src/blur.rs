@@ -112,9 +112,9 @@ pub fn blur_reduced(bytes: &[u8], [source_width, source_height]: [usize; 2], [wi
     if source_width != width || source_height != height {
         let across = source_width as f32 / width as f32;
         let down = source_height as f32 / height as f32;
-        let mut reduced = vec![[0.; 4]; width * height];
-        let source = pixels.as_chunks::<4>().0;
-        for (index, color) in reduced.iter_mut().enumerate() {
+        let source = pixels.as_chunks_mut::<4>().0;
+        for index in 0..width * height {
+            let mut color = [0.; 4];
             let left = (index % width) as f32 * across;
             let top = (index / width) as f32 * down;
             let right = left + across;
@@ -129,9 +129,9 @@ pub fn blur_reduced(bytes: &[u8], [source_width, source_height]: [usize; 2], [wi
                     }
                 }
             }
+            source[index] = color;
         }
         pixels.truncate(width * height * 4);
-        pixels.copy_from_slice(reduced.as_flattened());
     }
     if !blur(&mut pixels, width, height, &look) {
         return None;
