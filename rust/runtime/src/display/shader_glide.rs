@@ -147,13 +147,13 @@ impl ShaderGlide {
     fn sample_instances(&self, mut shown: Instances, now: f64, outgoing: Option<&mut Vec<[f32; 11]>>) -> Instances {
         if self.speeds.is_empty() && outgoing.is_none() { return shown; }
         let Some((from, curve, start)) = self.instances.origin() else { return shown };
+        let Some((spring, scale)) = spring(curve) else { return shown };
         let elapsed = now - start - curve.delay;
         if elapsed < 0. {
             if let Some(outgoing) = outgoing { outgoing.extend_from_slice(&self.speeds); }
             return shown;
         }
         if !(elapsed >= 0. && elapsed < curve.duration) { return shown; }
-        let Some((spring, scale)) = spring(curve) else { return shown };
         let (Some(from), Some(target), Some(items)) = (&from.0, &self.instances.target().0, &mut shown.0) else { return shown };
         let step = spring.step(elapsed * scale);
         let mut outgoing = outgoing;
@@ -192,7 +192,9 @@ impl ShaderGlide {
             self.speeds = speeds;
         }
         let mut instances = self.instances.aim_after(target, pace, false, now, tail);
-        if !self.instances.runs() { self.speeds = Vec::new(); }
+        if self.instances.origin().is_none_or(|(_, curve, _)| !matches!(curve.kind, CurveKind::Spring { .. })) {
+            self.speeds = Vec::new();
+        }
         if !retargeted && !self.speeds.is_empty() { instances = self.sample_instances(instances, now, None); }
         self.shown = (
             self.arguments.aim_after(shader.arguments, pace.filter(|_| shader.animates_arguments), false, now, tail),
@@ -287,6 +289,12 @@ fn reordered_shader_instances_keep_their_spring_velocity() {
     glide.aim(&shader, Some(Pace::new(curve, now + frame)), false, now + frame, 0.);
     assert_eq!(glide.shown.2.0.as_ref().unwrap()[1].values[0], moved);
     assert!(glide.shown.2.0.as_ref().unwrap()[0].values[0] < 50.);
+    let linear = loom_motion::Curve::named("linear", 1., 0.5);
+    delayed.aim(&shader, Some(Pace::new(linear, now + 2. * frame)), false, now + 2. * frame, 0.);
+    assert!(delayed.speeds.is_empty());
+    delayed.aim(&revised, Some(Pace::new(curve, now + 3. * frame)), false, now + 3. * frame, 0.);
+    delayed.look(now + 4. * frame);
+    assert!(delayed.shown.2.0.as_ref().unwrap()[1].values[0] < moved);
     glide.look(now + 241. * frame);
     let settled = glide.shown.2.0.as_ref().unwrap();
     assert_eq!((settled[0].values[0], settled[1].values[0]), (40., 20.));
