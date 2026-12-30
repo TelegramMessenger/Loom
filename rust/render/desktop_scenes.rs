@@ -1109,8 +1109,9 @@ ZStack {
         use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
 
         let _guard = exclusive();
+        let opacity = if child.is_some() { 1 } else { 0 };
         let art = if child.is_some() {
-            r#"Media("child")"#
+            r#"ZStack { Media("child").frame(width: 20, height: 20) }"#
         } else {
             r##"HStack(spacing: 0) {
                 Rect().fill("#FF0000").frame(width: 10, height: 20)
@@ -1127,7 +1128,7 @@ LOOM_LAYER_EFFECT(over) {{ return half4(inputs.sample0(position / u.size)) * lay
 HStack(spacing: 0) {{
     ZStack {{
         {art}.frame(width: 20, height: 20).id("art")
-    }}.frame(width: 20, height: 20).opacity(0)
+    }}.frame(width: 20, height: 20).opacity({opacity})
     {reader}
 }}.frame(width: 40, height: 20).background("#000000")
 "##);
@@ -1169,6 +1170,9 @@ HStack(spacing: 0) {{
         assert_eq!(placed, Ok(true));
         let (width, height, rgba) = picture.unwrap();
         assert_eq!((width, height), (40, 20));
+        if child.is_some() {
+            assert_eq!(rgba.as_chunks::<4>().0[10 * width + 5], [0, 255, 0, 255]);
+        }
         [25, 35].map(|x| rgba.as_chunks::<4>().0[10 * width + x])
     }
 
