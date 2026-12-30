@@ -13,11 +13,13 @@ use crate::{
 };
 use loom_asset_values::document::{Limits, read as read_document};
 use loom_physics_2d::Kernels;
+use loom_spelling::Turn;
 use std::{
     mem::forget,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr::NonNull,
     slice,
+    time::Duration,
 };
 
 const LONGEST_INPUT: usize = 64 * 1024 * 1024;
@@ -550,76 +552,29 @@ extern "C" fn loom_spelling_open(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_spelling_misspellings(
-    dictionaries: *const u64,
-    scripts: *const u8,
-    dictionary_count: usize,
-    served: u32,
+extern "C" fn loom_spelling_check(
+    speller: u64,
     text: *const u16,
-    text_length: usize,
+    length: usize,
     start: usize,
     end: usize,
-    most: usize,
     caret: usize,
+    most: usize,
     longest_ns: u64,
-    ignored: *const u16,
-    ignored_length: usize,
-    learned: *const u16,
-    learned_length: usize,
-    refused: *const u16,
-    refused_length: usize,
+    waits: bool,
 ) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(dictionaries, dictionary_count, |dictionaries| {
-            lend(scripts, dictionary_count, |scripts| {
-                lend(text, text_length, |text| {
-                    lend_optional(ignored, ignored_length, |ignored| {
-                        lend_optional(learned, learned_length, |learned| {
-                            lend_optional(refused, refused_length, |refused| {
-                                spelling::misspellings(spelling::Reading {
-                                    dictionaries,
-                                    scripts,
-                                    served,
-                                    text,
-                                    start,
-                                    end,
-                                    most,
-                                    caret,
-                                    longest_ns,
-                                    ignored,
-                                    learned,
-                                    refused,
-                                })
-                            })
-                        })
-                    })
-                })
-            })
-        })
-    })
+    let turn = Turn { range: start..end, caret, most, longest: Duration::from_nanos(longest_ns) };
+    guard(FAILED_ANSWER, || lend(text, length, |text| spelling::check(speller, text, &turn, waits)))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_spelling_suggestions(
-    dictionaries: *const u64,
-    dictionary_count: usize,
-    word: *const u16,
-    length: usize,
-    written: *const u16,
-    written_length: usize,
-    found: *const u16,
-    found_length: usize,
-    limit: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(dictionaries, dictionary_count, |dictionaries| {
-            lend(word, length, |word| {
-                lend(written, written_length, |written| {
-                    lend_optional(found, found_length, |found| spelling::suggestions(dictionaries, word, written, found, limit))
-                })
-            })
-        })
-    })
+extern "C" fn loom_spelling_accept(speller: u64, word: *const u16, length: usize, keeps: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(word, length, |word| spelling::accept(speller, word, keeps)))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_spelling_suggestions(speller: u64, text: *const u16, length: usize, limit: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(text, length, |text| spelling::suggestions(speller, text, limit)))
 }
 
 #[unsafe(no_mangle)]

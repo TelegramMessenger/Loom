@@ -1,16 +1,5 @@
-import CLoomBridge
-import LoomBridge
-
 public enum LoomSpellingScript: Hashable, Sendable, CaseIterable {
     case latin, greek, cyrillic, armenian, hebrew, arabic, devanagari, bengali, gurmukhi, gujarati, tamil, telugu, kannada, malayalam, sinhala, georgian, hangul
-
-    var code: UInt8 { UInt8(Self.allCases.firstIndex(of: self) ?? 0) }
-
-    init?(code: UInt8) {
-        let all = Self.allCases
-        guard Int(code) < all.count else { return nil }
-        self = all[Int(code)]
-    }
 
     public init?(_ letter: UInt16) {
         switch letter {

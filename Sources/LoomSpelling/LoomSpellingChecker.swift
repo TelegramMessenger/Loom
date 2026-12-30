@@ -1,3 +1,6 @@
+import CLoomBridge
+import LoomBridge
+
 public struct LoomSpellingCheck: Equatable, Sendable {
     public let checked: Range<Int>
     public let misspellings: [Range<Int>]
@@ -9,35 +12,24 @@ private final class SpellingMade {
 }
 
 public final class LoomSpellingChecker {
-    public typealias Load = (LoomSpellingScript, @escaping ([LoomSpellingDictionary]) -> Void) -> Void
-    public typealias Work = (_ find: @escaping @Sendable () -> [String], _ done: @escaping ([String]) -> Void) -> Void
+    public typealias Work = (_ find: @escaping @Sendable () -> [UInt32], _ done: @escaping ([UInt32]) -> Void) -> Void
 
     public var onChange: (() -> Void)?
     public private(set) var revision = 0
+    private let speller: LoomBridgeObject
+    private let work: Work?
 
-    private let load: Load
-    private let work: Work
-    private let keep: (String) -> Void
-    private let service: LoomSpellingService?
-    private var served: Set<LoomSpellingScript> = []
-    private var answers = SpellingAnswers()
-    private var dictionaries: [LoomSpellingScript: [LoomSpellingDictionary]] = [:]
-    private var learned: Set<String>
-    private var ignored: Set<String> = []
-    private var packed: SpellingLists?
+    private init(_ speller: LoomBridgeObject, _ work: Work?) { (self.speller, self.work) = (speller, work) }
 
-    public init(learned: some Sequence<String> = [], keep: @escaping (String) -> Void = { _ in }, work: @escaping Work = { find, done in done(find()) }, service: LoomSpellingService? = nil, load: @escaping Load) {
-        self.learned = Set(learned)
-        self.keep = keep
-        self.work = work
-        self.load = load
-        self.service = service
-        service?.onNews = { [weak self] news in
-            guard let self else { return }
-            self.packed = nil
-            guard self.answers.take(news) else { return }
-            self.announce()
-        }
+    public convenience init?(_ id: UInt64, work: Work? = nil) {
+        guard let speller = try? LoomBridgeObject(LoomBridgeAnswer(id: id, length: 0, state: LOOM_BRIDGE_DONE)) else { return nil }
+        self.init(speller, work)
+    }
+
+    public convenience init?(affixes: String, words: String, work: Work? = nil) {
+        let (affixes, words) = (Array(affixes.utf8), Array(words.utf8))
+        guard let speller = try? LoomBridgeObject(loom_spelling_open(affixes, affixes.count, words, words.count)) else { return nil }
+        self.init(speller, work)
     }
 
     public func misspellings(in text: String) -> [Range<Int>] {
