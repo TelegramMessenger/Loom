@@ -127,6 +127,28 @@ impl Tooltip {
     }
 }
 
+pub(in crate::desktop) struct Overlay {
+    pub handle: u64,
+    pub drawing: TooltipDrawing,
+    _block: ShapedText,
+}
+
+impl Overlay {
+    pub fn prepare(handle: u64, text: &str, at: [f64; 2], viewport: [f32; 2], colors: [u32; 3]) -> Option<Self> {
+        let tip = LiveTooltip {
+            text,
+            at: Point { x: at[0], y: at[1] },
+            viewport: Size { width: viewport[0].into(), height: viewport[1].into() },
+            colors,
+            resources: (handle, 0),
+        };
+        let mut tooltip = Tooltip::default();
+        let mut drawing = None;
+        tooltip.prepare_live(&mut drawing, &mut Paragraphs::default(), Some(tip)).ok()?;
+        Some(Self { handle, drawing: drawing?, _block: tooltip.block? })
+    }
+}
+
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;

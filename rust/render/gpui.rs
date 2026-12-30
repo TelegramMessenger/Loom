@@ -84,6 +84,31 @@ use desktop_page::DesktopPage;
 #[cfg(any(feature = "capture", feature = "desktop-tools"))]
 pub use desktop_page::{DesktopMeasurer, NativePage};
 
+pub(super) use desktop_page::desktop_tooltip::Overlay;
+
+pub(in crate::desktop) fn queue_tooltip(handle: u64, text: &str, at: [f64; 2], viewport: [f32; 2], colors: [u32; 3]) {
+    if text.is_empty() {
+        stage(|s| {
+            if s.tooltip.as_ref().is_some_and(|tip| tip.handle == handle) {
+                s.tooltip = None;
+            }
+        });
+        return;
+    }
+    let overlay = Overlay::prepare(handle, text, at, viewport, colors);
+    stage(|s| s.tooltip = overlay.map(Box::new));
+}
+
+pub(super) fn draw_tooltip() {
+    let Some(tip) = stage(|s| s.tooltip.take()) else { return };
+    let list = tip.drawing.list();
+    let mut retained = text::batch::Retained::default();
+    retained.replace(list.text.iter().map(|line| line.block));
+    if Batch::new(list, false).submit().is_ok() {
+        stage(|s| s.frame.page_text.push(std::rc::Rc::new(retained)));
+    }
+}
+
 #[path = "cut.rs"]
 mod cut;
 #[path = "exit_groups.rs"]
