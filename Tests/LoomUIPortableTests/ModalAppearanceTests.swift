@@ -29,8 +29,9 @@ final class ModalAppearanceTests: XCTestCase {
                 XCTAssertEqual(plan["backdrop"]?.asList?.count, appear == .animateBackground ? 1 : 0)
                 for (step, animation) in zip(steps, expected) {
                     guard case let .record(step) = step else { return XCTFail(appear.planKind) }
-                    let from = step.frame("source").origin, to = step.frame("target").origin
-                    let ends = animation.count == 5 ? [from.x, from.y, to.x, to.y].map(Double.init) : [step["from"]?.asDouble ?? 0, step["to"]?.asDouble ?? 0]
+                    let ends = animation.count == 5
+                        ? ["source", "target"].map { step.frame($0).origin }.flatMap { [Double($0.x), Double($0.y)] }
+                        : try ["from", "to"].map { try XCTUnwrap(step[$0]?.asDouble) }
                     for (value, known) in zip([step["duration"]?.asDouble ?? 0] + ends, animation) { XCTAssertEqual(value, known, accuracy: 1e-12) }
                 }
             }
