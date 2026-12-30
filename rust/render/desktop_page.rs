@@ -1404,6 +1404,8 @@ impl DesktopPages {
         let mut picture = DesktopPage::default();
         picture.root.redacting = true;
         picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
+        let own = loom_bridge::with_page_snapshot(handle, |s| s.layout.shown_opacity(loom_render::runtime::InstanceId(element), crate::desktop::window::staged_at())).flatten();
+        let placing = Placing { opacity: own.unwrap_or(1.), ..placing };
         picture.root.scenes.frames.models.clone_from(&root.scenes.frames.models);
         if element == 0 && leaving && top && !source.protected_history
             && source.children.is_empty() && !source.presenter.reads_below && source.presenter.hides == 0

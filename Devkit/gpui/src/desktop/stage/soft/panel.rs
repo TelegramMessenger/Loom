@@ -495,7 +495,8 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn the_picture_of_one_element_of_a_page_comes_alone_on_clear_and_the_page_comes_whole() {
-        const PAGE: &str = r##"ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { Rect().fill("#0000ff").frame(width: 2, height: 2) }.frame(width: 4, height: 2).id("art") }.frame(width: 10, height: 6).background("#ff0000").offset(x: 3, y: 2) }.frame(width: 80, height: 80)"##;
+        const PAGE: &str = r##"ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { Rect().fill("#0000ff").frame(width: 2, height: 2) }.frame(width: 4, height: 2).id("art")
+            Rect().fill("#0000ff").frame(width: 1, height: 1).opacity(0.5).rotation(45).offset(x: 20, y: 20).id("faint") }.frame(width: 10, height: 6).background("#ff0000").offset(x: 3, y: 2) }.frame(width: 80, height: 80)"##;
         const CLEAR: [u8; 4] = [0; 4];
         const BLUE: [u8; 4] = [0, 0, 255, 255];
         const RED: [u8; 4] = [255, 0, 0, 255];
@@ -526,6 +527,8 @@ mod tests {
             let alone = taken([4., 2.], || loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0.));
             let moved = taken([6., 4.], || loom_host_page_element_picture(page, art, 4., 2., scale, 1., 1.));
             let whole = taken([80., 80.], || loom_host_page_element_picture(page, 0, 80., 80., scale, 0., 0.));
+            let faint = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "faint").unwrap()).0).unwrap();
+            assert_eq!(taken([1., 1.], || loom_host_page_element_picture(page, faint, 1., 1., scale, 0., 0.)), [[0, 0, 128, 128]]);
             let image = crate::desktop::media::loom_image_create();
             loom_snapshot_begin();
             assert!(loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0.));
@@ -569,6 +572,7 @@ mod tests {
             let shown = match (x, y) {
                 (3..5, 2..4) => BLUE,
                 (3..13, 2..8) => RED,
+                (22..26, 21..25) => continue,
                 _ => CLEAR,
             };
             assert_eq!(whole[(y * 80 + x) as usize], shown, "{x} {y}");
