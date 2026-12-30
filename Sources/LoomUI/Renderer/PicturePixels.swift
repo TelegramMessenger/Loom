@@ -98,7 +98,7 @@ extension PicturePixels: LoomInkBackend {
         }
         var shown = false
         let image = PictureSheet().draw(region.size, scale: scale, with: painter) { _ in
-            shown = loom_host_page_public_picture(handle, Float(scene.frame.width), Float(scene.frame.height), Float(scale), -Float(region.minX), -Float(region.minY))
+            shown = loom_host_page_public_picture(handle, Float(scene.frame.width), Float(scene.frame.height), Float(min(scale, 64)), -Float(region.minX), -Float(region.minY))
         }
         return shown ? image : .failed
     }
