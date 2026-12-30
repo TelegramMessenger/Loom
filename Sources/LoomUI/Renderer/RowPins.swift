@@ -8,7 +8,7 @@ final class RowPins {
     private let changes = LoomPinLayers()
     private weak var runtime: LoomRustSession?
     private var rendering = false
-    private(set) var moved = false
+    private(set) var moved = false, motionRevision = 0
 
     private struct Revision: Equatable {
         let scroll, state, layout, rows: Int
@@ -87,6 +87,7 @@ final class RowPins {
         if previous != changes.sourceScroll { observeScroll() }
         #endif
         moved = changes.changed
+        if moved { motionRevision &+= 1 }
         changes.presented()
         return true
     }

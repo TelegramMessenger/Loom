@@ -729,6 +729,7 @@ final class RowPinsTests: XCTestCase {
     func testAPinnedMediaKeepsItsNestedWheelTargetAcrossFrames() throws {
         let pair = try Pair("""
         ZStack(alignment: .topLeading) {
+            ScrollView { Rect().frame(height: 900).fillWidth() }.fillWidth().fillHeight()
             ZStack {
                 Media("nested").fillWidth().fillHeight()
                 Media("button").fillWidth().fillHeight()
@@ -754,7 +755,11 @@ final class RowPinsTests: XCTestCase {
         XCTAssertTrue(child.wheelPath.taker === inner)
         XCTAssertGreaterThan(probes, 0)
         probes = 0
+        pair.pins.wakeForReading()
+        let back = try XCTUnwrap(pair.pins.runtime.root.firstScrollDescendant)
+        back.settleScroll(at: 10)
         pair.scroll(to: 310)
+        XCTAssertEqual(pair.pins.shownOffset(of: back).y, 10)
         XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
         XCTAssertEqual(probes, 0)
         XCTAssertEqual(points, [CGPoint(x: 50, y: 10), CGPoint(x: 50, y: 20)])

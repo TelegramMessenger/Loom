@@ -214,9 +214,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 prepare(child, for: item)
                 let place = window(item), inner = Painter.inner(CGRect(origin: .zero, size: item.frame.size), item.style.padding)
                 switch child.inputOrigin {
-                case let .pinned(id, delta, stale) where child.hostElement === item &&
-                    (pressedChild === child || wheelPath.taker === child || wheelPath.taker != nil && wheelPath.screens.contains { $0 === child }):
-                    if !stale, painter.rowPins?.moved == true { child.inputOrigin = .pinned(id, delta, stale: true) }
+                case .pinned where child.hostElement === item &&
+                    (pressedChild === child || wheelPath.taker === child || wheelPath.taker != nil && wheelPath.screens.contains { $0 === child }): break
                 default: child.inputOrigin = .layout(place.apply(.zero))
                 }
                 (child.parent, child.hostElement) = (self, item)
@@ -685,7 +684,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public private(set) var flights: Flights?
     public weak var parent: Screen?
     private(set) weak var hostElement: Element?
-    private enum InputOrigin { case layout(CGPoint), pinned(UInt64, CGPoint, stale: Bool) }
+    private enum InputOrigin { case layout(CGPoint), pinned(UInt64, CGPoint, revision: Int) }
     private var inputOrigin = InputOrigin.layout(.zero)
     var lastInputPath: [Screen]?
     var hoveredChild: Screen?
@@ -1337,9 +1336,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func childTarget(_ p: CGPoint, handler: UInt64? = nil, under passed: [Screen] = [], capturedOnly: Bool = false) -> (screen: Screen, wheel: Bool)? {
         guard !nested.isEmpty, capturedOnly || hosting.map({ $0.parent.isBusy($0.element) }) != true else { return nil }
         var captured: [Value] = []
-        if !drawing, painter.rowPins != nil, wheelPath.taker != nil {
+        if capturedOnly || handler != nil, let pins = painter.rowPins, wheelPath.taker != nil {
             for child in wheelPath.screens {
-                if case let .pinned(id, _, true) = child.inputOrigin, isNested(child) { captured.append(.int(Int(truncatingIfNeeded: id))) }
+                if case let .pinned(id, _, revision) = child.inputOrigin, revision != pins.motionRevision, isNested(child) {
+                    captured.append(.int(Int(truncatingIfNeeded: id)))
+                }
             }
         }
         guard !capturedOnly || !captured.isEmpty,
@@ -1354,7 +1355,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                     let inner = Painter.inner(CGRect(origin: .zero, size: e.frame.size), e.style.padding)
                     let hit = child.placement.apply(CGPoint(x: x - inner.minX, y: y - inner.minY))
                     if let at = placement.inverse?.apply(hit) {
-                        child.inputOrigin = .pinned(id, CGPoint(x: at.x - p.x, y: at.y - p.y), stale: false)
+                        child.inputOrigin = .pinned(id, CGPoint(x: at.x - p.x, y: at.y - p.y), revision: painter.rowPins?.motionRevision ?? 0)
                     }
                 }
             }
