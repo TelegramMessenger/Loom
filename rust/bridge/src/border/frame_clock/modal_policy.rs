@@ -1,7 +1,7 @@
 use super::order::{Choice, Member, Order, Overlay, Request};
 use super::{
-    Frame, LandingPlace, Point, Rect, Style, loom_modal_end, loom_modal_order, loom_modal_overlay, loom_modal_player, loom_modal_presentation,
-    loom_modal_redirect, loom_modal_source, loom_modal_track,
+    Frame, LandingPlace, Point, Rect, Style, loom_modal_end, loom_modal_flight, loom_modal_order, loom_modal_overlay, loom_modal_player, loom_modal_presentation,
+    loom_modal_redirect, loom_modal_track,
 };
 
 #[test]
@@ -60,27 +60,37 @@ fn the_stack_is_read_and_marked_in_place() {
 
 #[test]
 fn a_region_is_selected_only_without_a_source_view() {
-    assert!(loom_modal_source(false, false, true).select_region);
-    assert!(!loom_modal_source(false, true, true).select_region);
-    assert!(!loom_modal_source(false, false, false).select_region);
+    assert!(loom_modal_flight(false, false, true, false).select_region);
+    assert!(!loom_modal_flight(false, true, true, false).select_region);
+    assert!(!loom_modal_flight(false, false, false, false).select_region);
 }
 
 #[test]
 fn the_container_is_restored_before_a_morph_starts() {
-    assert!(loom_modal_source(false, false, false).restore_container);
-    assert!(!loom_modal_source(true, false, false).restore_container);
+    assert!(loom_modal_flight(false, false, false, false).restore_container);
+    assert!(!loom_modal_flight(true, false, false, false).restore_container);
 }
 
 #[test]
 fn after_a_morph_the_source_view_is_held_before_the_region() {
-    assert!(!loom_modal_source(false, true, true).hold_view);
-    assert!(!loom_modal_source(false, true, true).hold_region);
-    assert!(loom_modal_source(true, true, true).hold_view);
-    assert!(!loom_modal_source(true, true, true).hold_region);
-    assert!(!loom_modal_source(true, false, true).hold_view);
-    assert!(loom_modal_source(true, false, true).hold_region);
-    assert!(!loom_modal_source(true, false, false).hold_view);
-    assert!(!loom_modal_source(true, false, false).hold_region);
+    assert!(!loom_modal_flight(false, true, true, false).hold_view);
+    assert!(!loom_modal_flight(false, true, true, false).hold_region);
+    assert!(loom_modal_flight(true, true, true, false).hold_view);
+    assert!(!loom_modal_flight(true, true, true, false).hold_region);
+    assert!(!loom_modal_flight(true, false, true, false).hold_view);
+    assert!(loom_modal_flight(true, false, true, false).hold_region);
+    assert!(!loom_modal_flight(true, false, false, false).hold_view);
+    assert!(!loom_modal_flight(true, false, false, false).hold_region);
+}
+
+#[test]
+fn a_live_landing_neither_dims_nor_fades() {
+    let landing = |live| {
+        let flight = loom_modal_flight(false, false, false, live);
+        (flight.resumes, flight.dim, flight.fade)
+    };
+    assert_eq!(landing(true), (true, 0., 0.));
+    assert_eq!(landing(false), (false, 0.4, 0.15));
 }
 
 #[test]

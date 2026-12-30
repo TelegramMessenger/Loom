@@ -59,18 +59,6 @@ enum ModalClosing: Equatable {
     }
 }
 
-struct ModalMorphClosing: Equatable {
-    let dimDuration: Double?
-    let startsWhereOpeningIs: Bool
-    let fadeDuration: Double?
-
-    init(landsLive: Bool) {
-        dimDuration = landsLive ? nil : 0.4
-        startsWhereOpeningIs = landsLive
-        fadeDuration = landsLive ? nil : 0.15
-    }
-}
-
 struct ModalResize: Equatable {
     enum Place: Equatable {
         case sheet(edge: String)

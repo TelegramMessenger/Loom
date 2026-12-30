@@ -65,9 +65,9 @@ LoomModalPixels loom_modal_pixels(double width, double height, double scale);
 bool loom_modal_blank(const uint8_t *_Nonnull pixels, size_t count, intptr_t width, intptr_t height, intptr_t stride, uint8_t threshold);
 
 typedef struct { bool visualEffect, contentBelow, redirectsMouse, releasesPointerLock, stripBorder, blocksScroll, acceptsChrome, acceptsContent, repositions, monitorsKeys, monitorsPresses, bindsEscape; } LoomModalPresentation;
-typedef struct { bool selectRegion, restoreContainer, holdView, holdRegion; } LoomModalSource;
+typedef struct { bool selectRegion, restoreContainer, holdView, holdRegion, resumes; double dim, fade; } LoomModalFlight;
 LoomModalPresentation loom_modal_presentation(bool effect, bool below, bool redirects, bool passive, bool full, bool sheet);
-LoomModalSource loom_modal_source(bool started, bool view, bool region);
+LoomModalFlight loom_modal_flight(bool started, bool view, bool region, bool live);
 
 typedef struct { bool here, shown, closing, blocks, attached, full, blur, setsBlur; double alpha; } LoomModalMember;
 typedef struct { intptr_t keys, top, blur, dimmed; } LoomModalOrder;

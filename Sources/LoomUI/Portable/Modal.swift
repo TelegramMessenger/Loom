@@ -592,13 +592,13 @@ extension ModalHost {
     private func closeMorph(finish: @escaping () -> Void) -> Bool {
         let control = morphCandidate().map { $0.control(in: surfaces.view, isHeld: $0 === state.hold.source) }
         guard let landing = state.origin.landing(on: control, container: surfaces.clip.frame), surfaces.view.hasLayer else { return false }
-        let closing = ModalMorphClosing(landsLive: landing.live != nil)
-        if let duration = closing.dimDuration { clearDim(duration: duration) }
-        let starting = closing.startsWhereOpeningIs ? state.morph?.presentedOpeningFrame : nil
+        let closing = loom_modal_flight(false, false, false, landing.live != nil)
+        if !closing.resumes { clearDim(duration: closing.dim) }
+        let starting = closing.resumes ? state.morph?.presentedOpeningFrame : nil
         state.morph?.cancel()
         let root = surfaces.root
         state.morph = morph(.init(direction: .closing(startingFrame: starting), image: landing.image, control: landing.shape, live: landing.live)) { [weak self, weak root] in
-            guard let duration = closing.fadeDuration else {
+            guard !closing.resumes else {
                 self?.state.morph?.cancel()
                 self?.state.morph = nil
                 finish()
@@ -607,7 +607,7 @@ extension ModalHost {
             self?.state.morph = nil
             self?.state.hold.release()
             guard let root, root.hasLayer else { return finish() }
-            root.play(.fade(from: 1, to: 0, duration: duration), holds: true, completion: finish)
+            root.play(.fade(from: 1, to: 0, duration: closing.fade), holds: true, completion: finish)
         }
         return true
     }

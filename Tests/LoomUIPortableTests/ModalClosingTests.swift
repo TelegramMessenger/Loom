@@ -107,16 +107,6 @@ final class ModalClosingTests: XCTestCase {
         XCTAssertFalse(ModalClosing.dropsContent(preservesFocus: true, isInside: false))
     }
 
-    func testALiveLandingNeitherDimsNorFades() {
-        let live = ModalMorphClosing(landsLive: true), still = ModalMorphClosing(landsLive: false)
-        XCTAssertNil(live.dimDuration)
-        XCTAssertNil(live.fadeDuration)
-        XCTAssertTrue(live.startsWhereOpeningIs)
-        XCTAssertEqual(still.dimDuration, 0.4)
-        XCTAssertEqual(still.fadeDuration, 0.15)
-        XCTAssertFalse(still.startsWhereOpeningIs)
-    }
-
     private let bounds = CGSize(width: 400, height: 300)
 
     private func resize(_ place: ModalResize.Place, bordered: Bool = false) -> ModalResize {
