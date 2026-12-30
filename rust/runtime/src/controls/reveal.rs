@@ -229,6 +229,8 @@ pub struct Snapshot<'a> {
 impl<'a> Snapshot<'a> {
     pub fn pills(&self) -> bool { self.offer.pills }
 
+    pub fn has_edge(&self) -> bool { self.offer.edge.is_some() }
+
     pub fn trailing_inset(&self) -> f64 { self.offer.trailing_inset }
 
     pub fn surface(&self) -> Result<Option<(Paint, f64, f64)>> {

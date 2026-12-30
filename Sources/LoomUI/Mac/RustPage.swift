@@ -1475,7 +1475,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
     }
     private struct LentRow { weak var row: Element?; var ordinal: Int? }
     private lazy var retiredSpoken = NSHashTable<Element>(options: [.weakMemory, .objectPointerPersonality])
-    private var lentRows: [UInt64: LentRow] = [:], heldRows: [UInt64: Element] = [:], recentRows: [Element] = [], sweepAt = 32
+    private var lentRows: [UInt64: LentRow] = [:], recentRows: [Element] = [], sweepAt = 32
     func target(of input: LoomPageInput, at p: CGPoint) -> Element? {
         guard let page else { return nil }
         let point = view.projectedPoint(fromView: p), target = switch input {
@@ -1549,12 +1549,14 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         var reply = observe([.string("openRow")])
         guard let flags = reply?.byte(), flags & 1 != 0, let id = reply?.text() else { view.pageRow = nil; view.dropRowIcons(); return }
         if flags & 16 != 0 { LoomSystemHapticPerformer().perform(.alignment, timing: .now) }
-        view.pageRow = (flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, id)
+        view.pageRow = (flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, flags & 32 != 0, id)
     }
     /// Asks the app for its own icons of the buttons that were just shown, and lays the row out around them.
     private func giveRowIcons() -> Bool {
         guard let make = view.makeRevealIcon, var reply = observe([.string("rowButtons")]), !reply.isAtEnd,
               let space = CGColorSpace(name: CGColorSpace.sRGB), let session = view.runtime.pageSession, session.handle === page else { return false }
+        // Buttons that need icons take the place of the ones shown before, whose icons stop.
+        for (_, entry) in view.rowIcons { entry.icon.setPlaying(false) }
         var icons: [Value] = []
         while !reply.isAtEnd {
             guard let id = reply.text(), let red = reply.double(), let green = reply.double(), let blue = reply.double(), let alpha = reply.double(), let side = reply.double(),
@@ -1597,15 +1599,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
     }
     private static let settleKey = "loom.reveal.nativePosition"
     private var settlingMedia: [CALayer] = []
-    func heldLayer(of row: Element, starts: Bool = false) -> CALayer? {
-        guard isLive, let identity = lentIdentity(row) else { return nil }
-        if starts, heldRows.updateValue(row, forKey: identity) == nil { display.hold(row: identity, isHeld: true); surface = nil; sync(.update) }
-        guard heldRows[identity] === row, lendRow([.int(Int(truncatingIfNeeded: identity))]) === row else { return nil }
-        return display.hold(row: identity, isHeld: true)
-    }
-    func releaseRow(_ row: Element?) {
-        if let id = heldRows.first(where: { $0.value === row })?.key { heldRows[id] = nil; display.hold(row: id, isHeld: false) }
-    }
     private func namedElement(_ target: UInt64) -> Element? {
         var found: Element?
         let node = Int32(truncatingIfNeeded: target >> 32), name = UInt32(truncatingIfNeeded: target)
@@ -2174,7 +2167,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
                 if pending.waitingForLazyRows, let previous = pending.listRevisions, previous != revealLists() { view.recheckPendingMinimalReveal() }
                 view.schedulePendingReveal()
             }
-            if isLive { view.syncReveal() }
             if isLive, view.pageRow != nil { if giveRowIcons() { surface = nil; sync(.update) }; noteRows() }
             if contentResized { contentResized = false; if isLive, view.rustDeferredLayout, reason != .open { view.onUpdate?(view.metrics) } }
             if !afterWork.isEmpty { let after = afterWork; afterWork = []; after.forEach { $0() } }

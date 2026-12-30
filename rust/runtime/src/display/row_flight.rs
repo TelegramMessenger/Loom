@@ -37,6 +37,8 @@ pub struct OpenRow {
     pub is_tracked: bool,
     /// Whether the drag has crossed the point from which a lift runs the first action, since it was asked last.
     pub clicks: bool,
+    /// Whether the row starts a swipe only near its sides, so that a pager around it stays where it is.
+    pub has_edge: bool,
 }
 
 impl OpenRow {
@@ -129,6 +131,7 @@ pub(crate) struct RowFlight {
     settle: Option<Settle>,
     /// Whether the host has been asked for icons of its own, so it is asked once per set of buttons.
     icons_given: bool,
+    has_edge: bool,
     lit_button: Option<usize>,
     /// The button whose press shade fades in or out, the way it goes, and since when.
     fade: Option<(usize, bool, f64)>,
@@ -555,6 +558,7 @@ impl PageLayout {
             hosted: false,
             settle: None,
             icons_given: false,
+            has_edge: snapshot.has_edge(),
             lit_button: None,
             fade: None,
         }))
@@ -746,8 +750,8 @@ impl PageLayout {
         let flight = &mut self.row_flights[at];
         let clicks = std::mem::take(&mut flight.row.clicked);
         let is_tracked = is_active && flight.row.buttons.tracking;
-        let element = flight.element;
-        Some(OpenRow { element, is_active, is_open: self.wants_open_row(), is_tracked, clicks })
+        let (element, has_edge) = (flight.element, flight.has_edge);
+        Some(OpenRow { element, is_active, is_open: self.wants_open_row(), is_tracked, clicks, has_edge })
     }
 
     pub(crate) fn follow_rows(
@@ -813,6 +817,7 @@ impl PageLayout {
                 flight.icons.clear();
                 flight.needs_icons = true;
                 flight.icons_given = false;
+                flight.has_edge = snapshot.has_edge();
                 flight.layout =
                     row_layout(host, &flight.row.options, &[], &snapshot, instance, room, direction);
                 flight.looks = self.row_looks(&flight.row.options, &[], &flight.layout);

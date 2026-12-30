@@ -8,13 +8,14 @@ final class SwipedRowPressTests: VisibleWindowTestCase {
     private static let source = """
     state rows = [1, 2, 3]
     state text = ""
+    state actions = [["id": "delete", "title": "Delete", "destructive": true]]
     VStack(spacing: 0) {
         TextField("Search", text: $text).frame(height: 30).fillWidth().id("search")
         ScrollView {
             List(spacing: 0) {
                 for r in rows key r {
                     Rect().fill(.card).frame(height: 62).fillWidth()
-                        .reveal(trailing: [["id": "delete", "title": "Delete", "destructive": true]]) { emit("reveal", action) }
+                        .reveal(trailing: actions) { emit("reveal", action) }
                 }
             }
         }
@@ -58,6 +59,59 @@ final class SwipedRowPressTests: VisibleWindowTestCase {
             if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
         }
         view.updateNow()
+    }
+
+    func testCompilesToRevealProps() throws {
+        let doc = try Document(data: LoomCompiler.compile(Self.source).encoded())
+        let props = doc.nodes.flatMap { $0.props.map(\.key) }
+        XCTAssertTrue(props.contains(.reveal))
+        XCTAssertTrue(props.contains(.onReveal))
+        XCTAssertThrowsError(try LoomCompiler.compile("Rect().reveal(sideways: []) { }"))
+    }
+
+    func testTheAppsIconsStopWhenTheirButtonsAreReplacedOrGoAway() throws {
+        final class Playback { var playing = false }
+        let (view, window, _) = try make()
+        defer { window.close() }
+        var icons: [Playback] = []
+        view.makeRevealIcon = { _, _, side, _ in
+            let playback = Playback()
+            icons.append(playback)
+            return LoomRevealIcon(layer: CALayer(), size: CGSize(width: side, height: side), verticalOffset: 0) { playback.playing = $0 }
+        }
+        openFirstRow(view)
+        let first = try XCTUnwrap(icons.first)
+        XCTAssertTrue(first.playing)
+        view.runtime.set("actions", .list([.record(["id": .string("delete"), "title": .string("Remove")])]))
+        view.updateNow()
+        XCTAssertFalse(first.playing)
+        view.closeReveal(animated: false)
+        view.updateNow()
+        XCTAssertEqual(icons.filter(\.playing).count, 0)
+    }
+
+    func testALiveViewInTheRowMovesWithItToRest() throws {
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        defer { window.close() }
+        let view = try loomView("""
+        ZStack(alignment: .topLeading) {
+            ZStack { Media("sample").frame(width: 30, height: 30) }.frame(height: 62).fillWidth()
+                .reveal(trailing: [["id": "pin", "title": "Pin"]]) { }
+        }.fillWidth().fillHeight()
+        """, width: 400, height: 330)
+        view.media = { _, _ in EmptyControl() }
+        window.contentView = view
+        view.updateNow()
+        func moves(_ shown: NSView) -> Bool {
+            shown.layer?.animation(forKey: "loom.reveal.nativePosition") != nil || shown.subviews.contains(where: moves)
+        }
+        let point = CGPoint(x: 200, y: 31)
+        for (finger, phase) in [(CGFloat(0), Int64(1)), (-20, 2), (-20, 2), (0, 4)] {
+            Self.clock += 16_000_000
+            view.scrollWheel(with: fingerWheel(finger, phase: phase, at: Self.clock), at: point)
+        }
+        Self.clock += 10_000_000_000
+        XCTAssertTrue(moves(view))
     }
 
     func testDeleteRunsOnTheFirstClickWhileAFieldHasTheFocus() throws {

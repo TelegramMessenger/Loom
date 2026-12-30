@@ -610,21 +610,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
     weak var heldVirtualAccessibilityRowProxy: LoomAccessibilityElement?, heldVisibleAccessibilityRowProxy: LoomAccessibilityElement?
     var accessibilityElements: [ObjectIdentifier: LoomAccessibilityElement] = [:], accessibilityGroupContext: LoomAccessibilityGroupContext?, reorder: LoomReorder?
-    var revealSession: LoomSwipeSession? { didSet { noteRevealChange() } }
-    var closingReveals: [LoomSwipeSession] = [] { didSet { noteRevealChange() } }
     public var onRevealChange: ((String?) -> Void)?
     private var revealedId: String?
 
     private func noteRevealChange() {
         guard let onRevealChange else { return }
-        let id = pageRow?.id ?? (revealSession ?? closingReveals.last)?.element?.style.id
+        let id = pageRow?.id
         guard id != revealedId else { return }
         revealedId = id
         onRevealChange(id)
     }
-    var revealWheel = LoomSwipeWheel<LoomSwipeHeldEvent>(), swipeDrag: LoomSwipeDragSession?
     /// The row that the Rust page holds open, and the event it waits with until the wheel shows a direction.
-    var pageRow: (isActive: Bool, isOpen: Bool, isTracked: Bool, id: String)? { didSet { noteRevealChange() } }
+    var pageRow: (isActive: Bool, isOpen: Bool, isTracked: Bool, hasEdge: Bool, id: String)? { didSet { noteRevealChange() } }
     var heldRowWheel: LoomSwipeHeldEvent?
     /// The app's icons on the buttons of swiped rows, by the names under which the page draws them.
     var rowIcons: [String: (holder: CALayer, icon: LoomRevealIcon)] = [:]
@@ -634,10 +631,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         for (_, entry) in rowIcons { entry.icon.setPlaying(false) }
         rowIcons = [:]
     }
-    weak var revealWheelCandidate: Element?
     public var allowsRevealDirection: ((CGFloat) -> Bool)?, requiresHorizontalRevealStart = false
     public var onClaimedRevealScroll: ((NSEvent) -> Void)?, revealScrollInverted: (() -> Bool)?
-    var revealSampleClock: () -> CFTimeInterval = { CACurrentMediaTime() }
     public var makeRevealIcon: LoomRevealIconFactory?
 
     private func flushingNow(_ body: () -> Void) {
@@ -1309,7 +1304,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if inactivePaused { syncInactivePause() }
         if groupsControls { LoomLayerTransaction.commit() }
         if reorder != nil { syncReorder() }
-        if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
         if !rustOwns { schedulePrefetch() }
         if structural && !accessibilityElements.isEmpty { NSAccessibility.post(element: self, notification: .layoutChanged) }
         if !rustOwns, runtime.hasBusy, structural || runtime.busyGeneration != busyAnnouncement.seenGeneration { syncBusyAnnouncement() }
@@ -1417,8 +1411,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if e.renderObject == nil { return renderer.contentFrame(e) != nil }
         guard let layer = e.renderObject as? LoomLayer, layer.hosted == nil,
               CATransform3DIsIdentity(layer.transform), layer.pressTransform == nil,
-              composer?.hasTween(for: id) != true, revealSession?.row !== layer,
-              !closingReveals.contains(where: { $0.row === layer }) else { return false }
+              composer?.hasTween(for: id) != true else { return false }
         return layer.animationKeys() == nil || layer.animation(forKey: LoomGlassTouch.key) == nil
     }
 
@@ -2753,7 +2746,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             } else { _ = pressText(at: p) }
             return
         }
-        if revealMouseDown(p) { return }
+        // A press the page left alone closes the open row and goes on.
+        if isRevealActive, !isTrackingReveal { closeReveal() }
         if layerScrollMotion.scrollerMouseDown(at: p) { return }
         if !plugins.isEmpty, plugins.contains(where: { $0.mouseDown(self, at: p, event: event) }) { return }
         if lazyFieldMouseDown(event, p) { return }
@@ -2865,7 +2859,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let p = convert(event.locationInWindow, from: nil)
         if layerScroll?.scrollerMouseDragged(at: p) == true { return }
-        if revealMouseDragged(p) { return }
         if !plugins.isEmpty, plugins.contains(where: { $0.mouseDragged(self, at: p) }) { return }
         if dragging?.style.vertical == true { return }
         if let e = dragging, let l = e.renderObject as? CALayer {
@@ -2952,7 +2945,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if selecting { return }
-        if revealMouseUp(p) { return }
         if !plugins.isEmpty, plugins.contains(where: { $0.mouseUp(self, at: p) }) { return }
         if reorderMouseUp() { return }
         let dragged = gestureMouseUp(p, time: event.timestamp)
@@ -3400,7 +3392,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private var elementsInUse: [Element] {
-        [focusedInputElement, focused, pressed, dragging, reorder?.row, revealSession?.element,
+        [focusedInputElement, focused, pressed, dragging, reorder?.row,
          activeTextSearches > 0 && textSelection.hasSelection ? textSelection.element : nil].compactMap { $0 }
     }
 

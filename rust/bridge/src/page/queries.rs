@@ -1185,7 +1185,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("openRow")] => {
             if let Some((row, name)) = page.open_row() {
-                w.byte(1 | u8::from(row.is_active) << 1 | u8::from(row.is_open) << 2 | u8::from(row.is_tracked) << 3 | u8::from(row.clicks) << 4)?;
+                w.byte(1 | u8::from(row.is_active) << 1 | u8::from(row.is_open) << 2 | u8::from(row.is_tracked) << 3 | u8::from(row.clicks) << 4 | u8::from(row.has_edge) << 5)?;
                 w.string(&name)?;
             } else {
                 w.byte(0)?;

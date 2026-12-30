@@ -387,6 +387,15 @@ mod tests {
     }
 
     #[test]
+    fn an_open_row_says_whether_it_starts_swipes_at_its_sides_only() {
+        for (page, edged) in [(PAGE.to_owned(), 0), (PAGE.replace("]) { emit", "], edge: 150) { emit"), 32)] {
+            let mut row = Row(Stage::ready(&page));
+            row.swipe(-130.);
+            assert_eq!(row.shown() & 39, 1 | 2 | 4 | edged);
+        }
+    }
+
+    #[test]
     fn a_wheel_swipe_opens_the_row_and_its_momentum_is_swallowed() {
         let mut row = Row::open();
         assert_eq!(row.shown(), 0);

@@ -33,11 +33,6 @@ final class SwipeDragTests: VisibleWindowTestCase {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
         let view = try loomView(source, width: 400, height: 330)
         view.hostedViewsFollowScroll = true
-        var clock: CFTimeInterval = 0
-        view.revealSampleClock = {
-            clock += 0.016
-            return clock
-        }
         window.contentView = view
         self.window = window
         view.updateNow()
