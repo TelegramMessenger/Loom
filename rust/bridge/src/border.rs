@@ -2488,6 +2488,7 @@ mod page_tests {
     mod code_field;
     mod people;
     mod key_entry;
+    mod search_field;
     mod search_focus;
     mod time_picker;
 

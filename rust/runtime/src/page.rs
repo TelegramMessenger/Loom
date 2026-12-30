@@ -5990,6 +5990,7 @@ impl<'doc> Page<'doc> {
             .show(&mut self.layout, host, surface.viewport)?;
         self.follow_added_tokens(host, surface.viewport)?;
         self.layout.follow_token_rooms(&self.session, self.resources, host)?;
+        self.layout.measure_searches(&self.session, self.resources, host)?;
         self.layout.place_held_rows(&mut self.session, host, surface.viewport)?;
         self.advance_scrolls(host, surface.viewport, moment, None)?;
         self.slides.start(&mut self.layout, &mut self.session, host, surface.viewport, moment)?;

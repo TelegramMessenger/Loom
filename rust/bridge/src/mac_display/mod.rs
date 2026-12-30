@@ -3090,11 +3090,12 @@ impl Presenter {
                     style.args = [f64::from(image.width), f64::from(image.height), 0., 0., frame.width, frame.height];
                     node.pixels = Some(image);
                 }
-                Step::Control { kind: kind @ (Kind::CodeField | Kind::TimePicker | Kind::TokenField), frame } if labels.is_some() => {
+                Step::Control { kind: kind @ (Kind::CodeField | Kind::TimePicker | Kind::TokenField | Kind::SearchField), frame } if labels.is_some() => {
                     let frame = snap_frame(frame);
                     let labels = labels.as_deref_mut()?;
                     node.children = match kind {
                         Kind::CodeField => steps::code_field(scene, &s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
+                        Kind::SearchField => steps::search_field(scene, &s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
                         Kind::TokenField => steps::token_field(scene, &s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
                         _ => steps::time_picker(&s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
                     };
@@ -3179,19 +3180,10 @@ impl Presenter {
                 Step::Path { frame, fill: None, stroke: Some(stroke), .. }
                     if item.kind == Kind::Spinner as u8 =>
                 {
-                    use loom_motion::effects::{FIN_COUNT, STEP_ANGLE, STEP_INTERVAL, STOPPED_ALPHA, fin_alpha, spinner};
                     if !native_controls.insert(cmd.element) {
                         return Some(());
                     }
-                    let (_, from, to, width) = spinner(loom_motion::Size { width: frame.width, height: frame.height });
-                    style.kind = FIN_CYCLE;
-                    style.flags = FIN_COUNT as u32;
-                    style.rect(frame);
-                    style.args = [from.y, to.y, width, STEP_ANGLE, STEP_INTERVAL, scale];
-                    style.color = stroke.color;
-                    style.color[3] = 1.;
-                    node.operands = tree.take_operands();
-                    node.operands.extend((0..FIN_COUNT).map(|i| fin_alpha(i, 0).max(STOPPED_ALPHA)));
+                    steps::fins(&mut node, frame, stroke.color, scale, &mut tree);
                 }
                 Step::Path {
                     path,
