@@ -248,6 +248,7 @@ pub(super) fn wheel(page: &mut Page<'_>, event: &[Input<'_>], slide: Option<(u32
         Input::Bool(inverted),
         Input::Bool(trailing),
         Input::Bool(leading),
+        sampled,
     ] = event
     else {
         return None;
@@ -264,6 +265,7 @@ pub(super) fn wheel(page: &mut Page<'_>, event: &[Input<'_>], slide: Option<(u32
         horizontal_start,
         inverted,
         refused: [trailing, leading],
+        sampled: scalar(sampled)?,
     }, slide.map(|(instance, distance)| Scroll { instance, distance })).ok()?;
     let flags = [answer.used, answer.turns, answer.claims, answer.starts, answer.holds, answer.replays, answer.rests];
     Some(flags.into_iter().enumerate().fold(0, |bits, (at, on)| bits | u8::from(on) << at))
@@ -338,7 +340,7 @@ mod tests {
         fn wheel(&mut self, dx: f64, dy: f64, phase: i64, momentum: i64) -> (u8, Vec<String>) {
             self.0.time += 0.016;
             let [x, y] = [100., 31.].map(Double);
-            let flags = query(self.0.id, &[Text("rowWheel"), x, y, Double(dx), Double(dy), Int(phase), Int(momentum), Bool(false), Bool(true), Bool(false), Bool(false), Null, Double(0.)]).unwrap()[0];
+            let flags = query(self.0.id, &[Text("rowWheel"), x, y, Double(dx), Double(dy), Int(phase), Int(momentum), Bool(false), Bool(true), Bool(false), Bool(false), Double(self.0.time), Null, Double(0.)]).unwrap()[0];
             let emitted = if flags & 2 != 0 { Reply(&self.0.ask(&[Text("stepRows"), Double(self.0.time)])).emitted() } else { Vec::new() };
             (flags, emitted)
         }
@@ -367,7 +369,7 @@ mod tests {
         let swipe = |row: &mut Row, y: f64, step: f64| {
             for (dx, phase) in [(0., BEGAN), (step, CHANGED), (step, CHANGED), (step, CHANGED), (0., ENDED)] {
                 row.0.time += 0.05;
-                let flags = query(row.0.id, &[Text("rowWheel"), Double(100.), Double(y), Double(dx), Double(0.), Int(phase), Int(0), Bool(false), Bool(true), Bool(false), Bool(false), Null, Double(0.)]).unwrap()[0];
+                let flags = query(row.0.id, &[Text("rowWheel"), Double(100.), Double(y), Double(dx), Double(0.), Int(phase), Int(0), Bool(false), Bool(true), Bool(false), Bool(false), Double(row.0.time), Null, Double(0.)]).unwrap()[0];
                 if flags & 2 != 0 {
                     row.0.ask(&[Text("stepRows"), Double(row.0.time)]);
                 }

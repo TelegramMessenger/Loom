@@ -3209,6 +3209,7 @@ impl Controls {
                 rtl: t.rtl,
                 phase: Phase::Began,
                 time,
+                sampled: time,
                 direction: if turned > 0. { 1. } else { -1. },
                 translation: 0.,
             };
@@ -3256,7 +3257,7 @@ impl Controls {
         let Some(mut g) = self.row_swipe else {
             return false;
         };
-        g.time = time;
+        (g.time, g.sampled) = (time, time);
         if matches!(phase, Phase::Ended | Phase::Cancelled) {
             g.phase = phase;
             self.row_swipe = None;

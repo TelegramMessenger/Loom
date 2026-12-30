@@ -623,6 +623,7 @@ impl PageLayout {
                         direction: state.direction,
                         translation: 0.,
                         time: state.time,
+                        sampled: state.time,
                     };
                     match gesture.options(session)? {
                         Some(snapshot) => self.new_row(element, gesture, icons, &snapshot, session, host)?
@@ -972,7 +973,7 @@ mod tests {
                 if let Some((phase, translation)) = phase {
                     let (instance, identity) = row.unwrap();
                     let gesture =
-                        Gesture { instance, identity, rtl: false, phase, direction: -1.0, translation, time };
+                        Gesture { instance, identity, rtl: false, phase, direction: -1.0, translation, time, sampled: time };
                     page.track_row(gesture, session, &mut Lines, false, false).unwrap();
                 }
                 session.show(page, &mut Lines, viewport).unwrap();

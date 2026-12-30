@@ -633,6 +633,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
     public var allowsRevealDirection: ((CGFloat) -> Bool)?, requiresHorizontalRevealStart = false
     public var onClaimedRevealScroll: ((NSEvent) -> Void)?, revealScrollInverted: (() -> Bool)?
+    var revealSampleClock: () -> CFTimeInterval = { CACurrentMediaTime() }
     public var makeRevealIcon: LoomRevealIconFactory?
 
     private func flushingNow(_ body: () -> Void) {

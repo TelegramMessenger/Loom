@@ -19,6 +19,8 @@ pub struct RowWheelEvent {
     pub inverted: bool,
     /// Whether the host keeps a row from opening its trailing and its leading side.
     pub refused: [bool; 2],
+    /// When the host got the event, on the clock by which it measures the speed of a swipe.
+    pub sampled: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +44,7 @@ pub struct RowTurn {
     direction: f64,
     translation: f64,
     phase: Phase,
+    sampled: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +127,7 @@ impl RevealHost for Host<'_, '_> {
             direction,
             translation: 0.,
             phase: Phase::Began,
+            sampled: self.event.sampled,
         };
         let side = if (direction > 0.) != target.rtl { 1 } else { 2 };
         let offers = target.reveal_edge.is_some() && !target.control.disabled && target.reveal_sides & side != 0;
@@ -148,7 +152,7 @@ impl RevealHost for Host<'_, '_> {
 
     fn update(&mut self, translation: f64) {
         if let Some(turn) = &mut self.turned {
-            (turn.phase, turn.translation) = (Phase::Changed, translation);
+            (turn.phase, turn.translation, turn.sampled) = (Phase::Changed, translation, self.event.sampled);
             self.steps.push(RowStep::Turn(*turn));
         }
     }
@@ -156,7 +160,7 @@ impl RevealHost for Host<'_, '_> {
     fn end(&mut self, translation: f64, cancelled: bool) {
         if let Some(turn) = self.turned.take() {
             let phase = if cancelled { Phase::Cancelled } else { Phase::Ended };
-            self.steps.push(RowStep::Turn(RowTurn { phase, translation, ..turn }));
+            self.steps.push(RowStep::Turn(RowTurn { phase, translation, sampled: self.event.sampled, ..turn }));
         }
     }
 
@@ -224,21 +228,21 @@ impl Controls {
             self.changes.push(Change::RowSwipe(gesture));
             return;
         }
-        let Gesture { instance, rtl, phase, translation, .. } = gesture;
+        let Gesture { instance, rtl, phase, translation, sampled, .. } = gesture;
         let report = match phase {
             Phase::Began => {
                 self.passed_row = Some(gesture);
                 self.streaming_row = true;
                 self.row_stream.samples.clear();
                 self.row_stream.width = scene.tree.nodes[instance as usize].frame.width;
-                self.row_stream.begin(time, rtl)
+                self.row_stream.begin(sampled, rtl)
             }
             _ if !self.streaming_row => return,
             Phase::Ended | Phase::Cancelled => {
                 self.streaming_row = false;
-                self.row_stream.finish(None, None, phase == Phase::Cancelled, time, rtl)
+                self.row_stream.finish(None, None, phase == Phase::Cancelled, sampled, rtl)
             }
-            _ => self.row_stream.change(translation, false, None, time, rtl),
+            _ => self.row_stream.change(translation, false, None, sampled, rtl),
         };
         self.streamed_turn = self.streaming_row.then_some(turn);
         self.changes.push(Change::SwipeDrag { instance, report });
@@ -250,7 +254,7 @@ impl Controls {
 }
 
 fn gesture(scene: &Scene<'_>, turn: RowTurn, time: f64) -> Option<Gesture> {
-    let RowTurn { identity, rtl, direction, translation, phase, .. } = turn;
+    let RowTurn { identity, rtl, direction, translation, phase, sampled, .. } = turn;
     let instance = scene.targets.iter().position(|t| t.identity == identity)? as u32;
-    Some(Gesture { instance, identity, rtl, phase, direction, translation, time })
+    Some(Gesture { instance, identity, rtl, phase, direction, translation, time, sampled })
 }

@@ -61,6 +61,7 @@ class RecordedEventsTestCase: RustPageTestCase {
             if !settles { hand.stopTime() }
             try note("open")
             for (index, event) in tape.enumerated() {
+                view.revealSampleClock = { start + event.time }
                 try send(event, with: hand, at: start + event.time)
                 view.updateNow()
                 CATransaction.flush()

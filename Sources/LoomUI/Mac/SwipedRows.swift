@@ -33,7 +33,7 @@ extension LoomView {
     var openRowHasEdge: Bool { pageRow?.hasEdge == true }
 
     public func closeReveal(animated: Bool = true) {
-        if pageRow != nil { rustPage?.closeRows(animated: animated) }
+        rustPage?.closeRows(animated: animated)
     }
 
     func finishAllReveals() {

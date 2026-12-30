@@ -1519,7 +1519,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         func refused(_ side: CGFloat) -> Value { .bool(sideways && view.allowsRevealDirection?(side) == false) }
         let query: [Value] = [.string("rowWheel"), point.map { Value.double(Double($0.x)) } ?? .null, point.map { Value.double(Double($0.y)) } ?? .null,
             .double(dx), .double(dy), .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)),
-            .bool(view.requiresHorizontalRevealStart), .bool(view.isRevealScrollInverted), refused(-1), refused(1), slide.scroll, .double(slide.distance)]
+            .bool(view.requiresHorizontalRevealStart), .bool(view.isRevealScrollInverted), refused(-1), refused(1), .double(view.revealSampleClock()), slide.scroll, .double(slide.distance)]
         guard var reply = observe(query), let flags = reply.byte() else { return false }
         func has(_ bit: Int) -> Bool { flags & (1 << bit) != 0 }
         if has(3) { view.revealScrollStarted() }
