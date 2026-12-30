@@ -143,6 +143,49 @@ fn a_fade_asks_for_its_first_frame_even_at_zero_opacity() {
 }
 
 #[test]
+fn a_delayed_fade_sleeps_until_it_can_show_its_first_frame() {
+    let mut stage = Stage::ready(r#"
+        state on = false
+        ZStack(alignment: .topLeading) {
+            if on {
+                Image("a").frame(width: 40, height: 40).transition("fade")
+                    .animation(duration: 1, curve: "linear", delay: 0.5)
+            }
+        }.fillWidth().fillHeight()
+    "#);
+    assert_eq!(stage.draw(1., &[("on", Bool(true))]), Some(0.5));
+    assert_eq!(stage.draw(1.25, &[]), Some(0.25));
+    assert_eq!(stage.draw(1.5, &[]), Some(1. / 60.));
+    assert_eq!(alphas(&stage.drawn(2., &[])), [0.5]);
+    assert_eq!(stage.draw(2.6, &[]), None);
+}
+
+#[test]
+fn a_fade_in_a_distant_row_does_not_wake_the_page() {
+    let mut stage = Stage::open(r#"
+        state on = false
+        state rows = range(40)
+        ScrollView {
+            List(spacing: 0) {
+                for i in rows key i {
+                    ZStack {
+                        Rect().frame(width: 100, height: 20)
+                        if on && i == 30 {
+                            Image("a").frame(width: 8, height: 8).transition("fade/1/linear")
+                        }
+                    }.frame(width: 100, height: 20)
+                }
+            }
+        }.frame(width: 100, height: 100)
+    "#);
+    stage.size = [100.; 2];
+    assert_eq!(stage.draw(0., &[]), None);
+    assert_eq!(stage.draw(1., &[("on", Bool(true))]), None);
+    assert_eq!(stage.draw(1.25, &[]), None);
+    assert!(stage.art().is_empty());
+}
+
+#[test]
 fn a_content_transition_container_takes_no_exit() {
     let mut stage = Stage::ready(r#"
         state on = true
