@@ -31,6 +31,7 @@ public final class LoomLazyTextSearch {
     public var isCurrent: Bool { precondition(Thread.isMainThread); return validate() }
     private weak var view: LoomView?, list: Element?
     private let page: LoomBridgeObject, id: Int, key = UUID(), facts: LoomTextFindFacts, projection: LoomTextFindProjection
+    private var retainsSelection = false
 
     fileprivate init?(_ view: LoomView, _ list: Element, _ query: String, _ projection: LoomTextFindProjection) {
         guard let facts = LoomTextFindFacts(of: view), let page = view.pageToFind() else { return nil }
@@ -42,14 +43,26 @@ public final class LoomLazyTextSearch {
               let id = reply.count(), let count = reply.count() else { return nil }
         (self.view, self.list, self.page, self.id, self.facts, self.projection, totalRows) = (view, list, page, id, facts, projection, count)
         if query.isEmpty { status = .complete }
+        (retainsSelection, view.activeTextSearches) = (true, view.activeTextSearches + 1)
         if keeps, view.textFindRows == nil { view.textFindRows = LoomLazyTextFindRows(page) }
     }
 
-    deinit { _ = page.observe([.string("findEnd"), .int(id)]) }
+    deinit {
+        _ = page.observe([.string("findEnd"), .int(id)])
+        guard retainsSelection else { return }
+        if Thread.isMainThread { view?.activeTextSearches -= 1 }
+        else { DispatchQueue.main.async { [weak view] in view?.activeTextSearches -= 1 } }
+    }
 
     private func ask(_ name: String, _ arguments: Value...) -> LoomRustReader? { page.observe([.string(name), .int(id)] + arguments) }
 
-    private func end(_ status: Status) { self.status = status; matches.removeAll() }
+    private func end(_ status: Status) {
+        self.status = status
+        matches.removeAll()
+        guard retainsSelection, status != .incomplete else { return }
+        retainsSelection = false
+        view?.activeTextSearches -= 1
+    }
 
     private func holdsFacts() -> Bool {
         guard status != .cancelled, status != .invalidated else { return false }

@@ -164,6 +164,28 @@ final class PortableTextFindTests: XCTestCase {
         XCTAssertEqual(cancelled.status, .cancelled)
     }
 
+    func testASearchHoldsTheSelectedRowUntilItIsCancelledOrInvalidated() throws {
+        let view = try view(Self.rows)
+        let cancelled = try finished(view, "old")
+        XCTAssertEqual(view.activeTextSearches, 1)
+        cancelled.cancel()
+        cancelled.cancel()
+        XCTAssertEqual(view.activeTextSearches, 0)
+
+        let invalidated = try finished(view, "old")
+        XCTAssertEqual(view.activeTextSearches, 1)
+        view.publish("value", "new")
+        XCTAssertFalse(invalidated.isCurrent)
+        XCTAssertEqual(view.activeTextSearches, 0)
+        view.updateNow()
+
+        var released: LoomLazyTextSearch? = try finished(view, "new")
+        XCTAssertEqual(view.activeTextSearches, 1)
+        released = nil
+        XCTAssertNil(released)
+        XCTAssertEqual(view.activeTextSearches, 0)
+    }
+
     func testAPlaceIsFoundAgainInTheNextSearch() throws {
         let view = try view(Self.rows), first = try finished(view, "needle"), place = try XCTUnwrap(first.location(of: first.matches[41]))
         view.publish("items", .list((0..<90).map { .int($0) }))
