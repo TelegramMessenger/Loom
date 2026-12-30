@@ -406,6 +406,56 @@ fn page_updates_wait_for_the_slide_and_reach_the_destination() {
 }
 
 #[test]
+fn an_arriving_picture_reaches_the_page_when_the_slide_finishes() {
+    use media::frame_pictures as frames;
+    let _guard = exclusive();
+    thread_local! { static OWNER: u64 = frames::owner(); }
+    fn picture() -> u32 {
+        OWNER.with(|&owner| {
+            frames::begin(owner, true);
+            let image = frames::show(owner, 1, "frames:arrive:still", 16, 16).0;
+            frames::end(owner);
+            image.id
+        })
+    }
+    extern "C" fn draw(w: f32, h: f32, scale: f32, time: f64) {
+        if time < 11. {
+            navigation_frame(w, h, scale, time);
+        } else {
+            STAGED.set(STAGED.get() + 1);
+            page(1, 0., time);
+        }
+        let id = picture();
+        if id != 0 {
+            assert!(loom_image_paint(id, 0., 4., 4., 16., 16., 4., 4., 16., 16., 0., 0., 0., 0., 0, 1., 1., None));
+        }
+    }
+    PUSH.set(true);
+    GLASS.set(true);
+    assert_eq!(picture(), 0);
+    frames::answer_frames(1, 30);
+    let mut stand = stand_for(draw, 2.);
+    let before = stand.painted();
+    stand.cx.update_window(stand.window, |_, window, cx| {
+        frames::answer_frames(1, 30);
+        settle(window, cx);
+    }).unwrap();
+    assert_ne!(picture(), 0);
+    for i in 1..=4 {
+        advance(&mut stand, 10. + f64::from(i) / 4.);
+        assert_eq!(stand.painted(), (before.0, before.1 + i));
+    }
+    let last = stand.pixels();
+    advance(&mut stand, 11.02);
+    assert_eq!(stand.painted().0, before.0 + 1);
+    let arrived = stand.pixels();
+    assert!(last != arrived);
+    stand.repaint();
+    assert!(arrived == stand.pixels());
+    OWNER.with(|&owner| frames::close(owner));
+}
+
+#[test]
 fn a_swipe_carries_the_batch_to_the_first_pause() {
     let _guard = exclusive();
     let mut stand = stand_for(dragging, 2.);
@@ -508,6 +558,54 @@ fn animations_on_a_moving_page_do_not_recapture_the_page() {
                 let wrong = a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a, b)| a != b).count();
                 assert_eq!(wrong, 0, "night {dark}, scale {scale}, step {tick}");
             }
+        }
+    }
+}
+
+#[test]
+fn changing_a_gradient_on_one_page_keeps_the_other_layers() {
+    let _guard = exclusive();
+    thread_local! { static MIDDLE: Cell<Option<u32>> = const { Cell::new(None) }; }
+    extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
+        STAGED.set(STAGED.get() + 1);
+        for i in 0..2 {
+            if !navigation::test_track(page_slide(i, time), [40., 120.][i], 0., 1.) { break; }
+        }
+        for i in 0..2 {
+            navigation::mark(1 << i);
+            block(0., 0., 120., 90., if DARK.get() { 0x102438ff } else { 0xf6fbffff });
+            let mid = if i == 0 { MIDDLE.get() } else { Some(0x5adcd2ff) };
+            show(&Part::Gradient([6., 8., 102., 67.], 90., 0xbf4622ff, 0x0055ffff, mid), time);
+            navigation::test_glass(0., DARK.get(), 1.);
+            show(&Part::Gradient([24., 38., 72., 12.], 0., 0xffffff77, 0x00000077, None), time);
+        }
+    }
+    PUSH.set(true);
+    for dark in [false, true] {
+        DARK.set(dark);
+        let changes = [Some(0x884499ff), Some(0xffee11ff), None];
+        let expected = changes.into_iter().enumerate().map(|(i, mid)| {
+            MIDDLE.set(mid);
+            let mut fresh = stand_for(draw, 2.);
+            let _ = fresh.pixels();
+            advance(&mut fresh, 10.25 + i as f64 * 0.25);
+            fresh.pixels()
+        }).collect::<Vec<_>>();
+        MIDDLE.set(None);
+        let mut stand = stand_for(draw, 2.);
+        let _ = stand.pixels();
+        let (bytes, count) = retained();
+        assert_eq!(count, 4);
+        for (i, mid) in changes.into_iter().enumerate() {
+            MIDDLE.set(mid);
+            stand.cx.update_window(stand.window, |_, window, cx| {
+                loom_host_redraw();
+                settle(window, cx);
+            }).unwrap();
+            advance(&mut stand, 10.25 + i as f64 * 0.25);
+            assert_eq!(retained(), (bytes, 1));
+            let different = stand.pixels().chunks_exact(4).zip(expected[i].chunks_exact(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(different, 0, "gradient change {i} dark {dark}");
         }
     }
 }

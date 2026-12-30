@@ -74,9 +74,6 @@ public struct MetalGlassPress: Sendable {
     public var pointer: CGPoint { motion.pointer.point }
     public var presentationLeaks = true
     public var dragGlowDistance: Double = 26
-    public var releaseCutoff: Double?
-    public var droppedOnRelease: Bool { motion.droppedOnRelease }
-    public var nextPressUnanimated = false
     private var provisional: Provisional?
 
     private struct Provisional: Sendable {
@@ -108,11 +105,6 @@ public struct MetalGlassPress: Sendable {
         provisional = pending
     }
 
-    public static func releaseCutoff(width w: Double) -> Double? {
-        let cutoff = loom_glass_press_cutoff(w)
-        return cutoff.isNaN ? nil : cutoff
-    }
-
     public init(pressedScale: Double, glowLevel: Double, bigGlowLevel: Double = 0,
                 pressSpring: MetalGlassSpring = .flexPress, releaseSpring: MetalGlassSpring = .flexPress) {
         self.pressedScale = pressedScale
@@ -123,19 +115,10 @@ public struct MetalGlassPress: Sendable {
     }
 
     public init(width: Double, height: Double) {
-        let g = MetalGlassPress.glowLevels(width: width)
-        self.init(pressedScale: MetalGlassPress.pressedScale(width: width, height: height), glowLevel: g.little, bigGlowLevel: g.big,
+        let sizes = loom_glass_press_sizes(width, height)
+        self.init(pressedScale: sizes.scale, glowLevel: sizes.little, bigGlowLevel: sizes.big,
                   pressSpring: .flex(width: width), releaseSpring: .flex(width: width))
-        glowBaseSize = MetalGlassPress.glowSide(width: width, height: height)
-    }
-
-    public static func glowSide(width w: Double, height h: Double) -> Double { loom_glass_press_side(w, h) }
-
-    public static func pressedScale(width w: Double, height h: Double) -> Double { loom_glass_press_scale(w, h) }
-
-    public static func glowLevels(width w: Double) -> (little: Double, big: Double) {
-        let levels = loom_glass_press_levels(w)
-        return (levels.x, levels.y)
+        glowBaseSize = sizes.side
     }
 
     public static let littleGlowMatrix: [Double] = [2.3229, -0.5962, -0.0600, 0, 0, -0.1772, 1.9040, -0.0602, 0, 0,
@@ -165,8 +148,7 @@ public struct MetalGlassPress: Sendable {
 
     public mutating func press(at p: CGPoint, time t: Double) {
         let before = self, clock = timing(pressSpring, at: t, frames: 1)
-        motion = loom_glass_press_begin(motion, LoomPressPoint(p), t, clock, pressLead, nextPressUnanimated)
-        nextPressUnanimated = false
+        motion = loom_glass_press_begin(motion, LoomPressPoint(p), t, clock, pressLead)
         note(0, at: p, time: t, start: clock.target, before: before)
     }
 
@@ -178,13 +160,8 @@ public struct MetalGlassPress: Sendable {
     public mutating func endPress(at p: CGPoint, time t: Double) {
         guard pressed else { return }
         let before = self, clock = timing(releaseSpring, at: t, frames: 0)
-        motion = loom_glass_press_end(motion, LoomPressPoint(p), t, clock, releaseCutoff ?? .nan)
-        if droppedOnRelease {
-            provisional?.events.append((2, p, t))
-            nextPressUnanimated = true
-        } else {
-            note(2, at: p, time: t, start: clock.target, before: before)
-        }
+        motion = loom_glass_press_end(motion, LoomPressPoint(p), t, clock)
+        note(2, at: p, time: t, start: clock.target, before: before)
     }
 
     public struct State: Equatable, Sendable {
@@ -238,18 +215,8 @@ public enum MetalGlassSegmentSize: String, CaseIterable, Sendable {
     }
 }
 
-public struct MetalGlassSegmentedLayout: Equatable, Sendable {
-    public var size: MetalGlassSegmentSize
-    public var advances: [Double]
-    public var controlSize: CGSize
-
+public enum MetalGlassSegmentedLayout {
     public static let fontSize = 13.0
-
-    public init(advances: [Double], size: MetalGlassSegmentSize) {
-        self.size = size
-        self.advances = advances
-        controlSize = Self.controlSize(name: size.rawValue, advances: advances)
-    }
 
     public static func controlSize(name: String, advances: [Double]) -> CGSize {
         let bytes = Array(name.utf8)
@@ -312,27 +279,6 @@ public enum MetalGlassSegmentedLens {
         public func delivered(_ target: Double) -> Bool {
             guard live, let last = known.last else { return false }
             return target <= last + 1e-6
-        }
-    }
-
-    public struct State: Sendable {
-        public var rect: CGRect
-        public var p: Double
-        public var lifted: Bool
-        public var selected: Int
-        public var platter: MetalGlassPress.State
-        public var animating: Bool
-        public var pillLayers = 1
-        public var clonesGrouped = false
-        public var lensScale = CGSize(width: 1, height: 1)
-
-        public init(rect: CGRect, p: Double, lifted: Bool, selected: Int, platter: MetalGlassPress.State, animating: Bool) {
-            self.rect = rect
-            self.p = p
-            self.lifted = lifted
-            self.selected = selected
-            self.platter = platter
-            self.animating = animating
         }
     }
 }

@@ -722,7 +722,7 @@ impl NativePage {
                 dark: snapshot.layout.theme.dark,
             };
             let scene = snapshot.display.drawing().filter(|_| self.public.is_none());
-            let keeps_rows = |revision| snapshot.session.revision() == revision || snapshot.session.only_row_windows_since(revision);
+            let keeps_rows = |revision| snapshot.session.row_resources_follow(revision);
             let kept = match (scene, prepared_before) {
                 (Some(scene), Some((turn, revision, before))) if before == env && keeps_rows(revision) => scene.kept_since(turn),
                 _ => &[],
@@ -950,7 +950,12 @@ impl NativePage {
                             }
                             self.blocks.push(block);
                         }
-                        Ok((block, spans)) if field_lines.is_none() && !ranged && desktop_morph::Labels::tracked(&request) => {
+                        Ok((mut block, spans)) if field_lines.is_none()
+                            && (!ranged || !used_inline && request.content_transition() == "textMorph")
+                            && desktop_morph::Labels::tracked(&request) => {
+                            if ranged {
+                                desktop_range::cut(&request, &mut block, output)?;
+                            }
                             let laid = cache_key
                                 .filter(|_| !used_inline && search.is_none())
                                 .and_then(|key| Some((&key.fast, text_cache.laid(key.fast.identity.0)?)));
@@ -2229,10 +2234,14 @@ impl DesktopPage {
         if turns {
             self.presenter.last = None;
         }
-        if super::stage(|s| s.navigation.active()) {
-            self.presenter.last = None;
-            self.last = None;
-        }
+        super::stage(|s| {
+            if s.navigation.active() {
+                self.presenter.last = None;
+                if !s.navigation.restore_cuts(self.presenter.page_cuts.as_deref()) {
+                    self.last = None;
+                }
+            }
+        });
         if self.presenter.pose(pose, clips) || turns {
             self.last = None;
         }
@@ -3069,6 +3078,49 @@ mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
+    fn repeated_page_tracks_reuse_the_scene_until_their_view_ranges_change() {
+        use crate::desktop::{stage::{self, navigation::{LoomPageTrack, test_track}}, window::tests::page_config};
+        use loom_compiler::{Options, Trust, libraries::Libraries};
+        let _guard = exclusive();
+        let source = r##"ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 100, height: 60)
+            Rect().fill("#00ff00").frame(width: 60, height: 100)
+        }.fillWidth().fillHeight()"##;
+        let options = Options { trust: Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+        let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let config = page_config(1., 0, &[]);
+        let page = loom_bridge::loom_page_open(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(page.state, 0);
+        let surface = Surface { width: 200., height: 100., scale: 1., effects: true };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        let mut pages = DesktopPages::default();
+        let mut draw = |order: [usize; 2], time| {
+            pages.frame();
+            stage::begin(stage::rect(0., 0., 200., 100.), 1.);
+            for (index, first) in order.into_iter().enumerate() {
+                let spec = LoomPageTrack { view: index as u64, first, end: first + 1, views: 2, tracks: 2,
+                    width: 200., height: 100., time, ..Default::default() };
+                assert!(test_track(spec, [40., 200.][index], 0., 1.));
+            }
+            assert!(pages.place(page.id, surface, placing).unwrap());
+            let cuts = stage::stage(|s| s.navigation.marks.clone());
+            let frame = pages.last().unwrap().presenter.scene.as_ref().unwrap().frame.clone().unwrap();
+            let _ = pages.finish_frame(stage::end(), |_| None);
+            (cuts, frame)
+        };
+        let (first, start) = draw([0, 1], 10.);
+        let (same, moved) = draw([0, 1], 10.1);
+        let (flipped, back) = draw([1, 0], 10.2);
+        assert!(!first.is_empty());
+        assert_eq!(same, first);
+        assert!(std::rc::Rc::ptr_eq(&start, &moved));
+        assert_ne!(flipped, first);
+        assert!(!std::rc::Rc::ptr_eq(&start, &back));
+        assert!(loom_bridge::loom_bridge_free(page.id));
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
     fn the_log_counts_the_layout_of_a_page_and_its_copy() {
         use crate::desktop::{frame_log, stage, window::tests::open_page};
         let _guard = exclusive();
@@ -3352,6 +3404,67 @@ mod tests {
             .unwrap();
         let result = draw(hovered);
         assert!(matches!(result, (1, 1, Damage::Pixels { .. })), "{result:?}");
+    }
+
+    #[test]
+    fn offscreen_list_arrivals_reuse_prepared_text_but_visible_changes_do_not() {
+        use loom_render::runtime::{PageEvent, SlotId, StateInput};
+        use loom_render::runtime::ListOp;
+        let _guard = exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let source = r#"
+            state rows = []
+            ScrollView {
+                List {
+                    for row in rows key row.id {
+                        Text(row.text).font(size: 14).frame(height: 40).fillWidth()
+                    }
+                }
+            }
+        "#;
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None,
+            libraries: &loom_compiler::libraries::Libraries::standard(), resolver: None,
+            source_id: None, lints: false, pixels: false,
+        };
+        let data = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let Rows { mut page, mut host, mut native, mut presenter, .. } = Rows::open(&data);
+        let labels: Vec<_> = (0..100).map(|i| format!("Message {i}")).collect();
+        let records: Vec<_> = labels.iter().enumerate().map(|(i, text)| [
+            ("id", StateInput::Int(i as i64)), ("text", StateInput::Text(text)),
+        ]).collect();
+        let items: Vec<_> = records.iter().map(|record| StateInput::Record(record)).collect();
+        let mut surface = PageSurface { now: 1., ..window() };
+        let screen = Surface { width: 100., height: 200., scale: 1., effects: false };
+        let mut draw = |snapshot: Snapshot<'_, '_>| {
+            native.prepare(&snapshot, |_| false).unwrap();
+            let scene = native.resources.scene(&snapshot, Prepared::default()).with_scene_generation(native.generation());
+            let damage = presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+            (native.text_cache.reused_before(snapshot.session.revision()), damage)
+        };
+        draw(page.step(&[PageEvent::Set(SlotId(0), StateInput::List(&items))], &[], surface, &mut host).unwrap());
+        surface.now = 3.;
+        draw(page.step(&[], &[], surface, &mut host).unwrap());
+        let before = page.snapshot().unwrap().session.revision();
+        let arrival = [("id", StateInput::Int(100)), ("text", StateInput::Text("Arrival"))];
+        let ops = [ListOp::Insert { at: 100, record: StateInput::Record(&arrival) }];
+        fn event<'a>(ops: &'a [ListOp<'a>]) -> PageEvent<'a> { PageEvent::ListOps { slot: SlotId(0), field: None, generation: None, ops } }
+        surface.now += 1.;
+        let snapshot = page.step(&[event(&ops)], &[], surface, &mut host).unwrap();
+        assert!(snapshot.session.revision() > before);
+        assert!(snapshot.session.row_resources_follow(before));
+        assert!(snapshot.display.drawing().unwrap().kept_commands() > 0);
+        let (reused, _) = draw(snapshot);
+        assert!(reused > 0, "the retained text should bypass the full request");
+        let fields = [("text", StateInput::Text("Changed"))];
+        let ops = [ListOp::Patch { key: StateInput::Int(0), at: Some(0), fields: &fields }];
+        let before = page.snapshot().unwrap().session.revision();
+        surface.now += 1.;
+        let snapshot = page.step(&[event(&ops)], &[], surface, &mut host).unwrap();
+        assert!(!snapshot.session.row_resources_follow(before));
+        let (reused, damage) = draw(snapshot);
+        assert_eq!(reused, 0);
+        assert_ne!(damage, super::super::Damage::None);
     }
 
     #[test]
