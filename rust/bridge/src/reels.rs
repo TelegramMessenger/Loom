@@ -202,6 +202,10 @@ pub(crate) fn picture_shown(number: u64, now: f64, length: Option<f64>) {
     })
 }
 
+pub(crate) fn effect_needs_turn(number: u64) -> bool {
+    EFFECTS.with_borrow(|effects| effects.iter().any(|effect| effect.number == number && (effect.is_over || effect.shown.is_some())))
+}
+
 pub(crate) fn take_picture(number: u64) -> Option<(f64, Option<f64>)> {
     EFFECTS.with_borrow_mut(|effects| effects.iter_mut().find(|effect| effect.number == number)?.shown.take())
 }

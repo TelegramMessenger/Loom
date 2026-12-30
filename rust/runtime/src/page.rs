@@ -2166,6 +2166,10 @@ impl<'doc> Page<'doc> {
         self.effects.drain()
     }
 
+    pub fn effect_needs_turn(&self, mut pending: impl FnMut(u64) -> bool) -> bool {
+        self.effects.running().iter().any(|effect| pending(effect.number))
+    }
+
     pub fn picture_shown(&mut self, number: u64, now: f64, length: Option<f64>) {
         self.effects.shown(number, now, length);
     }

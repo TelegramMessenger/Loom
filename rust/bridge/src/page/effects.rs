@@ -354,6 +354,7 @@ mod tests {
         let first = at(id, 1., Some("play"), false);
         assert_eq!(first.running.len(), 1);
         super::effect_seen(first.running[0].0, false, true);
+        assert_eq!(super::super::page_wait(id, 1., false), Some(0.));
         assert!(at(id, 1.1, None, false).running.is_empty());
         assert_eq!(at(id, 1.2, None, false).counts[0], 1);
         assert!(at(id, 2., Some("missing"), false).running.is_empty());
@@ -389,6 +390,7 @@ mod tests {
         assert_eq!(late.running[1].2, first.running[1].2);
         assert!(!late.moves);
         super::picture_shown(late.running[0].0, 9., Some(0.5));
+        assert_eq!(super::super::page_wait(id, 9., false), Some(0.));
         super::effect_seen(late.running[1].0, false, true);
         let shown = at(id, 9.1, None, false);
         assert_eq!((shown.running.len(), shown.due, shown.moves), (1, 9.5, true));
