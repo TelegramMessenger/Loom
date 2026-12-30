@@ -374,6 +374,8 @@ mod tests {
         use super::super::{stage::packet, step};
         use loom_runtime::session::Input;
         let id = motion_tests::test_page(r#"import effects
+            state landed = 0
+            state missed = 0
             on go() { effects.play("burst", "row", ["size": 20]) }
             Rect().frame(width: 40, height: 40).id("row")"#);
         bind_effects(id);
