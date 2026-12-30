@@ -375,6 +375,16 @@ mod tests {
     }
 
     #[test]
+    fn an_open_row_paints_its_titles_for_the_mac() {
+        let mut row = Row::open();
+        row.swipe(-130.);
+        let painted = crate::mac_display::painted_names(row.0.id);
+        for (kind, name) in [(9, "Pin"), (9, "Archive")] {
+            assert!(painted.contains(&(kind, name.to_owned())), "{name} {painted:?}");
+        }
+    }
+
+    #[test]
     fn closing_from_the_host_ends_the_row() {
         let mut row = Row::open();
         row.swipe(-130.);

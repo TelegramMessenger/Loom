@@ -33,7 +33,7 @@ use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{Affine, AlphaFilter, Effect, Grid, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
+use loom_runtime::display::{Affine, AlphaFilter, Effect, Grid, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, RowLabel, Scene, Shell, Step};
 use loom_runtime::hashing::{Map, Set};
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
@@ -492,6 +492,42 @@ fn wallpaper_axis(
     first[0] = 0.;
     last[0] = 1.;
     Some(axis)
+}
+
+/// A button of a swiped row: its title as a line the host draws itself, its icon as a picture found by name.
+fn row_label(node: &mut Node, label: &RowLabel, frame: Frame, scale: f64, resources: u64) {
+    const INSET: f64 = 1.;
+    let opacity = label.opacity.clamp(0., 1.);
+    node.name = label.text.as_ref().into();
+    let style = &mut node.style;
+    if let Some(size) = label.size {
+        style.kind = 9;
+        style.color = label.color;
+        style.color[3] *= opacity;
+        style.args = [size.into(), font_weight("medium", 0.), 0., INSET, INSET, scale];
+        style.rect(Frame { x: frame.x - INSET, y: frame.y - INSET, width: frame.width + 2. * INSET, height: frame.height + 2. * INSET });
+    } else {
+        style.kind = particles::IMAGE;
+        style.flags = 2;
+        style.color[3] = opacity;
+        style.rect(frame);
+        node.resource = resources;
+    }
+}
+
+#[test]
+fn a_row_icon_is_a_picture_found_by_name() {
+    let label = RowLabel { text: "star".into(), size: None, color: [1.; 4], opacity: 0.5, flipped: false };
+    let mut node = Node::default();
+    row_label(&mut node, &label, Frame { x: 1., y: 2., width: 20., height: 20. }, 2., 7);
+    assert_eq!((node.style.kind, node.style.color[3], node.resource, node.name.as_str()), (particles::IMAGE, 0.5, 7, "star"));
+}
+
+#[cfg(test)]
+pub(crate) fn painted_names(page: u64) -> Vec<(u32, String)> {
+    let mut presenter = Presenter::default();
+    let tree = with_page_snapshot(page, |s| presenter.collect(s, 2., &mut None)).flatten().expect("a painted page");
+    tree.nodes.iter().filter(|(_, node)| !node.name.is_empty()).map(|(_, node)| (node.style.kind, node.name.clone())).collect()
 }
 
 fn font_weight(name: &str, fallback: f64) -> f64 {
@@ -1602,7 +1638,8 @@ impl Presenter {
                 _ => None,
             };
             match paint {
-                Step::Letters { .. } | Step::RowLabel { .. } => return Some(()),
+                Step::Letters { .. } => return Some(()),
+                Step::RowLabel { label, frame } => row_label(&mut node, scene.row_labels.get(label as usize)?, frame, scale, s.resources),
                 Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => return Some(()),
                 Step::Dust { specks, frame, opacity } => {
                     if !particles::dust(&mut node, frame, scale, opacity, specks.slice(&scene.specks)?, &mut dust_budget) {
