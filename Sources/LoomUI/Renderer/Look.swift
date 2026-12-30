@@ -88,6 +88,7 @@ public final class Look {
     let path: LoomTextPathSpec?
     let scrollPath: LoomScrollPath?
     var pathText: TextAlongPath?
+    var tiles: (text: HostedText, draw: HostedText.Tiles)?
     var outline: PathShape?
     var pause = LoomPausedLoop()
 
