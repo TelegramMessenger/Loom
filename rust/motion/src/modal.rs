@@ -8,7 +8,6 @@ pub const SAMPLE_RATE: f64 = 120.;
 pub const MAX_DURATION: f64 = 1.5;
 pub const GEOMETRY_TOLERANCE: f64 = 0.2;
 
-#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Spring {
     pub omega: f64,
@@ -63,7 +62,6 @@ pub fn springs(opening: bool) -> Springs {
     }
 }
 
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Channel {
     pub from: f64,
@@ -88,7 +86,6 @@ impl Channel {
     }
 }
 
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ModalMotion {
     channels: [Channel; 4],
@@ -330,28 +327,11 @@ impl Morph {
         (0..count).map(move |i| self.frame(motion, i as f64 / count.saturating_sub(1) as f64))
     }
     pub fn frame(&self, motion: &ModalMotion, fraction: f64) -> ModalMorphFrame {
-        self.converted_frame(motion, fraction, |p| self.landing.map_or(p, |landing| landing.place(p)))
-    }
-    pub fn converted_frame(
-        &self,
-        motion: &ModalMotion,
-        fraction: f64,
-        convert: impl FnOnce(Point) -> Point,
-    ) -> ModalMorphFrame {
         let (rect, p) = motion.sample(fraction);
-        self.sampled_frame(motion.modal, fraction, rect, p, convert)
-    }
-    pub fn sampled_frame(
-        &self,
-        modal: Rect,
-        fraction: f64,
-        rect: Rect,
-        p: f64,
-        convert: impl FnOnce(Point) -> Point,
-    ) -> ModalMorphFrame {
+        let modal = motion.modal;
         let (w, h) = (rect.width(), rect.height());
         let s = self.style;
-        let landing_offset = self.landing.map(|l| l.offset(convert(Point { x: rect.mid_x(), y: rect.mid_y() })));
+        let landing_offset = self.landing.map(|l| l.offset(l.place(Point { x: rect.mid_x(), y: rect.mid_y() })));
         let paper = if let Some((l, o)) = self.landing.zip(landing_offset) {
             1. - (1. - smoothstep(0.015, 0.23, p)) * smoothstep(0.7, 1., l.coverage(o))
         } else if s.has_control {
@@ -407,7 +387,6 @@ pub enum Stop {
     Finishes,
 }
 
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct ModalMorphRun {
     opening: bool,
@@ -429,10 +408,6 @@ impl ModalMorphRun {
     }
     pub fn is_opening(&self) -> bool {
         self.opening
-    }
-    pub fn play_segment(&mut self, motion: ModalMotion, scale: f64) -> (f64, usize) {
-        self.play(motion);
-        self.motion.playback(scale)
     }
     pub fn play(&mut self, motion: ModalMotion) -> u64 {
         self.started = true;

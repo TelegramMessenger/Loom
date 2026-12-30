@@ -9,10 +9,7 @@ use super::{Number, guard, lend, lend_mut, lend_written};
 use loom_animation_clock::{
     self as clock, FramePacer, Kind, Preset, RatePreference, ResidualMotion, Timing,
 };
-use loom_motion::{
-    Rect,
-    modal::{self, ModalMotion},
-};
+use loom_motion::{Rect, modal};
 
 impl Number for FramePacer {}
 
@@ -48,20 +45,6 @@ struct SpringResponse {
     delay: f64,
     stiffness: f64,
     damping: f64,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Sample {
-    rect: Rect,
-    fraction: f64,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Playback {
-    duration: f64,
-    count: usize,
 }
 
 control_calls! {
@@ -172,16 +155,7 @@ control_calls! {
     };
 }
 
-control_calls! {
-    fn loom_modal_motion(control:Rect, modal:Rect, opening:bool, start:Rect) -> ModalMotion = ModalMotion::default(),
-        ModalMotion::transition(control, modal, opening, Some(start));
-    fn loom_modal_sample(motion:ModalMotion, fraction:f64) -> Sample = Sample::default(), {
-        let (rect, fraction) = motion.sample(fraction);
-        Sample { rect, fraction }
-    };
-}
-
-use loom_motion::{Point, Size, modal::{Corners, Landing, ModalMorphFrame, ModalMorphPlayer, ModalMorphStyle, Morph, PlayerConfig}};
+use loom_motion::{Point, Size, modal::{Corners, Landing, ModalMorphFrame, ModalMorphPlayer, ModalMorphStyle, PlayerConfig}};
 use std::sync::Mutex;
 
 #[repr(C)]
@@ -285,40 +259,6 @@ control_calls! {
     fn loom_modal_delays_close(duration:f64) -> bool = false, duration > 0.;
 }
 
-use modal::ModalMorphRun;
-
-impl Number for ModalMorphRun {}
-
-control_calls! {
-    fn loom_modal_run(opening:bool,lands:bool) -> ModalMorphRun = ModalMorphRun::default(), ModalMorphRun::new(opening, lands);
-    fn loom_modal_retarget(run:ModalMorphRun, modal:Rect, now:f64, begin:f64, scale:f64) -> ModalMotion = refused_motion(),
-        run.retargeted(modal, modal::springs(true), || modal::elapsed(now, begin, scale)).unwrap_or_else(refused_motion);
-    fn loom_modal_run_play(run:*mut ModalMorphRun,motion:ModalMotion,scale:f64) -> Playback = Playback::default(),
-        lend_written(run, 1, |runs| runs.and_then(|r| r.first_mut()).map_or_else(Playback::default, |r| {
-            let (duration, count) = r.play_segment(motion, scale);
-            Playback { duration, count }
-        }));
-    fn loom_modal_run_finish(run:*mut ModalMorphRun,generation:u64,cancel:bool) -> Ending = Ending::default(), {
-        lend_written(run, 1, |runs| {
-            let Some(run) = runs.and_then(|r| r.first_mut()) else { return Ending::default() };
-            if cancel {
-                return run.cancel().into();
-            }
-            match run.stopped(generation) {
-                modal::Stop::Outdated => Ending { outdated: true, ..Ending::default() },
-                modal::Stop::Waits => Ending::default(),
-                modal::Stop::Finishes => run.finish().into(),
-            }
-        })
-    };
-}
-
-fn refused_motion() -> ModalMotion {
-    let mut motion = ModalMotion::default();
-    motion.duration = -1.;
-    motion
-}
-
 #[repr(C)]
 #[derive(Default)]
 struct Track {
@@ -359,14 +299,8 @@ fn player<T: Default>(id: u64, sample: impl FnOnce(&mut ModalMorphPlayer) -> T) 
 }
 
 control_calls! {
-    fn loom_modal_frame(style:Style, control:Rect, modal:Rect, content_size:Size, anchor:Point, landing:Rect, viewport:Rect, live:bool, center:Point, fraction:f64, sample:Sample) -> Frame = Frame::default(), {
-        let landing = live.then(|| Landing::new(landing, viewport));
-        let morph = Morph { control, style: style.into(), content_size, anchor, landing };
-        morph.sampled_frame(modal, fraction, sample.rect, sample.fraction, |_| center).into()
-    };
     fn loom_modal_displayed(bounds:Rect, layer:Size, anchor:Point, a:f64, b:f64, c:f64, d:f64, tx:f64, ty:f64) -> Rect = bounds,
         modal::displayed_bounds(bounds, layer, anchor, [a, b, c, d, tx, ty]);
-    fn loom_modal_content(size:Size) -> Size = Size::default(), modal::content_size(size);
     fn loom_modal_player(style:Style, control:Rect, modal:Rect, opening:bool, start:Rect, starting:bool, size:Size, anchor:Point, landing:LandingPlace, reduced:bool) -> crate::LoomBridgeAnswer = crate::FAILED_ANSWER, {
         let config = PlayerConfig { opening, control, modal, starting: starting.then_some(start), size, anchor, style: style.into(), landing: landing.into(), reduced };
         crate::keep(|_| 0, || ModalMorphPlayer::new(config).map(Mutex::new))

@@ -67,9 +67,6 @@ fn testPlaybackCapsSlowMotionAndSnapsLastSampleToTarget() {
     assert_eq!(m.duration, 1.5);
     assert_eq!(m.playback(2.), (3., 361));
     assert_eq!(m.playback(0.).1, 2);
-    let mut run = ModalMorphRun::new(true, false);
-    assert_eq!(run.play_segment(m, 2.), (3., 361));
-    assert_eq!(run.play_segment(m, 0.).1, 2);
     assert_eq!(elapsed(4., 3., 2.), 0.5);
     assert_eq!(elapsed(2., 3., 1.), 0.);
     assert_eq!(elapsed(4., 3., 0.), 10000.);
@@ -281,8 +278,9 @@ fn testALiveControlTravelsWithTheFrameAndComesToRest() {
 }
 #[test]
 fn testTheOffsetIsMeasuredWhereTheLiveControlIs() {
-    let a = Morph { landing: Some(Landing::new(C.moved(7., -3.), VIEW)), anchor: Point::default(), ..morph() };
-    let f = |t| a.converted_frame(&motion(false), t, |q| p(q.x + 7., q.y - 3.)).landing_offset;
+    let landing = Landing { origin: p(7., -3.), unit: p(8., -2.), ..Landing::new(C.moved(7., -3.), VIEW) };
+    let a = Morph { landing: Some(landing), anchor: Point::default(), ..morph() };
+    let f = |t| a.frame(&motion(false), t).landing_offset;
     assert_eq!(f(0.), Some(p(220., 215.)));
     assert_eq!(f(1.), Some(Point::default()))
 }
@@ -563,8 +561,8 @@ fn testModalSampleCoverageAndAnchoredContent() {
     close(frames[1].shadow_opacity, 0.13, 0.00001);
     assert_eq!(frames[1].content_position, p(75., 200.));
     let mut live = a;
-    live.landing = Some(Landing::new(control, VIEW));
-    let first = live.converted_frame(&m, 0., |_| p(900., 900.));
+    live.landing = Some(Landing { origin: p(900., 900.), unit: p(900., 900.), ..Landing::new(control, VIEW) });
+    let first = live.frame(&m, 0.);
     assert_eq!(first.background_opacity, 1.);
 }
 

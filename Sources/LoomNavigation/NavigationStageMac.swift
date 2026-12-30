@@ -171,7 +171,7 @@ extension LoomModalTransition {
         guard CATransform3DIsAffine(transform) else {
             return bounds
         }
-        return ModalMotion.displayedBounds(bounds, layerSize: layer.bounds.size, anchor: layer.anchorPoint, transform: CATransform3DGetAffineTransform(transform))
+        return ModalMorphFrame.displayedBounds(bounds, layerSize: layer.bounds.size, anchor: layer.anchorPoint, transform: CATransform3DGetAffineTransform(transform))
     }
 }
 
