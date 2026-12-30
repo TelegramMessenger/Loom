@@ -20,7 +20,7 @@ use crate::{
     scenario::Scenario,
 };
 use loom_compiler::{NodeKind, PropKey};
-use loom_render::picture_layer::PictureLayer;
+use loom_render::{list, picture_layer::PictureLayer};
 use loom_runtime::{
     controls::Point,
     display::{Display, Ink},
@@ -192,7 +192,7 @@ impl Lens<'_, '_> {
         if let Some(taken) = &*self.taken {
             return Ok(taken.clone());
         }
-        let image = self.check.picture(self.screen)?;
+        let image = self.check.picture(self.screen, false)?;
         let columns = image.area().columns.end - image.area().columns.start;
         let taken = Rc::new(Picture {
             columns: usize::try_from(columns).unwrap_or_default(),
@@ -403,12 +403,12 @@ struct Check<'a> {
 }
 
 impl Check<'_> {
-    fn picture(&self, screen: &mut Screen<'_>) -> Result<PictureLayer, String> {
+    fn picture(&self, screen: &mut Screen<'_>, effects: bool) -> Result<PictureLayer, String> {
         let mut theme = screen.viewport.page.theme.clone();
         let named = self.page.compiled.meta.get("background").and_then(Value::as_str).filter(|name| *name != "clear");
         let ink = named.map_or(Ink::NONE, |name| theme.ink(name, true));
         let background = theme.color(ink, "background").map(|channel| channel as f32);
-        let paint = |surface, snapshot: shot::PageSnapshot<'_, '_>| (self.paint)(surface, snapshot, Some(background));
+        let paint = |surface, snapshot: shot::PageSnapshot<'_, '_>| (self.paint)(list::Surface { effects, ..surface }, snapshot, Some(background));
         shot::rasterize_screen(screen, 1., None, paint).map(|(_, image)| image)
     }
 

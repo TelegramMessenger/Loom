@@ -138,7 +138,7 @@ impl Folder {
                         return Ok(None);
                     }
                 }
-                let image = check.picture(screen)?;
+                let image = check.picture(screen, true)?;
                 Ok(Some((image, rows)))
             })
         };
