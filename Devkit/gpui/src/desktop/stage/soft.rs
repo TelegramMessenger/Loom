@@ -903,7 +903,6 @@ impl Group {
     fn draw_band(&self, rows: &[[i32; 4]], cells: &[[i32; 4]], mut map: Pixmap, resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
         let [left, top, ..] = edges(&self.bounds);
         let size = [map.width(), map.height()];
-        let fills = if rows.is_empty() { cells } else { rows };
         let view = self.view(size, resolution);
         let [sx, sy] = [view.sx, view.sy];
         let row_paths = |[l, t, r, b]: [f32; 4]| {
@@ -969,7 +968,7 @@ impl Group {
                     let (area, radii) = (edges(bounds), sides(radii));
                     if *border == 0. && radii == [0.; 4] && mask.is_none() && !self.fit_pixels
                         && let Ink::Solid(fill) = ink && fill.a >= 1.
-                        && fill_opaque_rect(&mut map, area, *fill, view, fills)
+                        && fill_opaque_rect(&mut map, area, *fill, view, rows, cells)
                     {
                         continue;
                     }
@@ -1575,7 +1574,7 @@ fn shadow(size: [f32; 2], radii: [f32; 4], sigma: f32, color: Hsla, resolution: 
     Pixmap::from_vec(soft.pixels, IntSize::from_wh(soft.width, soft.height)?)
 }
 
-fn fill_opaque_rect(map: &mut Pixmap, [l, t, r, b]: [f32; 4], color: Hsla, view: Transform, cells: &[[i32; 4]]) -> bool {
+fn fill_opaque_rect(map: &mut Pixmap, [l, t, r, b]: [f32; 4], color: Hsla, view: Transform, rows: &[[i32; 4]], cells: &[[i32; 4]]) -> bool {
     if view.kx != 0. || view.ky != 0. {
         return false;
     }
@@ -1583,6 +1582,10 @@ fn fill_opaque_rect(map: &mut Pixmap, [l, t, r, b]: [f32; 4], color: Hsla, view:
     let y0 = t * view.sy + view.ty;
     let x1 = r * view.sx + view.tx;
     let y1 = b * view.sy + view.ty;
+    let (y0, y1, cells) = match rows {
+        [first, last] => (y0.max(first[1] as f32), y1.min(last[3] as f32), rows),
+        _ => (y0, y1, cells),
+    };
     if [x0, y0, x1, y1].iter().any(|v| (v - v.round()).abs() > 1e-4) {
         return false;
     }
@@ -5259,5 +5262,42 @@ mod level {
         assert_eq!(drawn_both_ways(&group, 1.), (Some([0, 1024]), true));
         let map = group.draw(1., &[], &mut Sources::default(), &mut Glyphs::default(), true).unwrap();
         assert_ne!(map.pixel(1, 0), map.pixel(1, 1023));
+    }
+
+    #[test]
+    fn opaque_columns_can_extend_past_both_sample_rows() {
+        let frame = rect(0., 0., 256., 3.);
+        let columns: [_; 256] = std::array::from_fn(|x| {
+            (frame, rect(x as f32, -0.5, 1., 4.), Corners::default(), Ink::Solid(rgba(0xff0000ff).into()), 0.)
+        });
+        let mut group = group(frame, &columns.each_ref());
+        group.is_sharp = false;
+        assert_eq!(drawn_both_ways(&group, 1.), (Some([0, 3]), true));
+    }
+
+    #[test]
+    fn a_fractional_clip_keeps_the_base_visible_at_opaque_edges() {
+        let frame = rect(0., 0., 4., 3.);
+        let base = (frame, frame, Corners::default(), Ink::Solid(rgba(0x0000ffff).into()), 0.);
+        let over = (rect(0.25, 0., 2.5, 3.), rect(0., -0.5, 3., 4.), Corners::default(), Ink::Solid(rgba(0xff0000ff).into()), 0.);
+        let mut group = group(frame, &[&base, &over]);
+        group.is_sharp = false;
+        assert_eq!(drawn_both_ways(&group, 1.), (Some([0, 3]), true));
+        let map = group.draw(1., &[], &mut Sources::default(), &mut Glyphs::default(), true).unwrap();
+        let edge = map.pixel(0, 1).unwrap();
+        assert!(edge.red() > 0 && edge.blue() > 0);
+        assert_eq!(map.pixel(1, 1).unwrap().red(), 255);
+        assert_eq!(map.pixel(3, 1).unwrap().blue(), 255);
+    }
+
+    #[test]
+    fn probe_rows_clip_opaque_fills_before_the_alignment_check() {
+        let mut map = Pixmap::new(1, 3).unwrap();
+        let rows = [[0, 0, 1, 1], [0, 2, 1, 3]];
+        let color = rgba(0xff0000ff).into();
+        let area = [0., -0.5, 1., 3.5];
+        assert!(!fill_opaque_rect(&mut map, area, color, Transform::identity(), &[], &rows));
+        assert!(fill_opaque_rect(&mut map, area, color, Transform::identity(), &rows, &[]));
+        assert_eq!([0, 1, 2].map(|y| map.pixel(0, y).unwrap().alpha()), [255, 0, 255]);
     }
 }
