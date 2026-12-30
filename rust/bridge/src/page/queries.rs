@@ -994,11 +994,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(drops.into())?;
             w.count(keep.iter().filter(|&&kept| kept).count())?;
             let mut nodes = std::collections::HashSet::new();
-            for (_, item) in all.iter().enumerate().filter(|(at, _)| keep[*at]) {
+            for (at, item) in all.iter().enumerate().filter(|(at, _)| keep[*at]) {
                 if !nodes.insert(item.node) { return None }
                 w.u64(item.identity.0)?;
                 w.u32(item.node.0)?;
                 w.byte(item.kind)?;
+                // What an action of a list is given besides the two places of a moved row.
+                if item.kind == 16 { write_locals(session, at as u32, &mut w, None, std::iter::empty())?; }
                 w.u32(item.parent.map_or(u32::MAX, |parent| all[parent as usize].node.0))?;
                 let mut props = item.properties.slice(session.properties())?.iter().filter(|p| {
                     matches!(item.kind, 12 | 30 | 13 | 33) && p.action.is_none() && p.binding.is_none()

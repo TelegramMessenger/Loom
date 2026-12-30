@@ -779,11 +779,7 @@ public final class LoomRustSession {
     }
     public func performMove(_ e: Element, from: Int, to: Int) {
         guard !isPreparingLazyRowResource, e.kind == .forEach, let a = e.storedStyle.onMove, Int(a) < document.actions.count else { return }
-        let base = Int(document.nodes[Int(e.node)].locals)
-        var locals = Array(e.locals.prefix(base))
-        while locals.count < base { locals.append(.null) }
-        locals += [.int(from), .int(to)]
-        dispatchAction(a, on: e, locals: locals)
+        dispatchAction(a, on: e, locals: e.locals + [.int(from), .int(to)])
     }
 
     private var hasWatches = false
@@ -1447,8 +1443,9 @@ public final class LoomRustSession {
               let drops = reader.byte(), let count = reader.count() else { return false }
         var nodes: [Int32: Element] = [:], current: [UInt64: Element] = [:], lists: [Element] = []
         for _ in 0..<count {
-            guard let id = reader.integer(8), let index = reader.count(), let kind = reader.byte().flatMap(NodeKind.init(rawValue:)), let parent = reader.count(), let props = reader.properties() else { return false }
-            let item = Element(node: Int32(index), kind: kind)
+            guard let id = reader.integer(8), let index = reader.count(), let kind = reader.byte().flatMap(NodeKind.init(rawValue:)),
+                  let locals = kind == .forEach ? reader.values() : [], let parent = reader.count(), let props = reader.properties() else { return false }
+            let item = Element(node: Int32(index), kind: kind, locals: locals)
             item.updateStyle { style in for (key, value) in props { style.apply(key, value) } }
             if parent != UInt32.max {
                 guard let owner = nodes[Int32(truncatingIfNeeded: parent)] else { return false }
