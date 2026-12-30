@@ -9,8 +9,9 @@ use crate::{
 use loom_motion::TimingCurve;
 use std::{collections::{BTreeMap, HashMap}, ops::Range, sync::Arc};
 
+const ROW_PIN: u16 = 292;
 const PARKED: f64 = -100_000.;
-const HOP: f64 = 0.35;
+const HOP_DURATION: f64 = 0.35;
 
 type Key = Vec<u8>;
 
@@ -110,7 +111,7 @@ impl Page<'_> {
         let session = self.session();
         session.instances().iter().enumerate().filter_map(|(at, instance)| {
             let props = instance.properties.slice(session.properties())?;
-            let raw = props.iter().rev().find(|p| p.key == 292 && p.action.is_none())?.value;
+            let raw = props.iter().rev().find(|p| p.key == ROW_PIN && p.action.is_none())?.value;
             let e = self.layout.element(at)?;
             if self.layout.is_left_out(e, true) { return None }
             let frame = self.layout.frame_after(e, None);
@@ -121,7 +122,7 @@ impl Page<'_> {
 
     fn pin_list(&mut self, previous: Option<&List>, offset: Option<f64>, path: &mut Vec<f64>, now: f64) -> Result<Option<List>> {
         let layout = &self.layout;
-        let Some(scroll) = layout.first_scroll(layout.root()).filter(|&e| !layout.is_left_out(e, true)) else { return Ok(None) };
+        let Some(scroll) = self.scroll_instance(None).and_then(|i| layout.element(i as usize)) else { return Ok(None) };
         let Some((list, origin, rows)) = layout.pin_rows(scroll) else { return Ok(None) };
         let tree = &layout.layout.tree;
         let y = layout.frame_after(scroll, None).y;
@@ -137,7 +138,12 @@ impl Page<'_> {
         if let Some(old) = previous && old.stamp == stamp && old.rows.list == list && old.rows.origin == origin {
             return Ok(Some(List { rows: old.rows.clone(), stamp, y, height, limit, offset }));
         }
-        let revision = self.session.row_facts_revision(list)?;
+        let revision = if let Some(old) = previous && old.rows.list == list
+            && (old.stamp.2 == stamp.2 || self.session.rearranged_since(old.stamp.2).is_some_and(|edit| !edit.from_list_ops)) {
+            old.rows.revision
+        } else {
+            self.session.row_facts_revision(list)?
+        };
         let size = rows.offsets.len();
         let previous = previous.map(|p| &p.rows).filter(|r| r.list == list && r.revision == revision && r.offsets.len() == size);
         let estimate = rows.resolved_estimate();
@@ -165,6 +171,8 @@ impl Page<'_> {
 
 #[derive(Clone)]
 struct Placed {
+    first: Key,
+    last: Option<Key>,
     top: f64,
     resting: PinBounds,
     leader: Option<String>,
@@ -178,6 +186,18 @@ impl Placed {
 struct Frozen {
     list: List,
     pins: HashMap<InstanceId, Placed>,
+}
+
+impl Frozen {
+    fn release(&self, entry: &Entry, resting: PinBounds, top: f64) -> Vec<(f64, f64)> {
+        let known = self.pins.get(&entry.id);
+        let previous = known.map(|p| p.resting).or_else(|| entry.rule.layer(&self.list).map(|l| relative(l.bounds, self.list.offset)));
+        let mut frames = Vec::new();
+        if let Some(start) = previous {
+            resting.motion(start, known.map(|p| p.top), Some(top), |t, v| frames.push((t, v)));
+        }
+        frames
+    }
 }
 
 pub struct Transition {
@@ -220,9 +240,28 @@ pub enum Notice {
 
 #[derive(Default)]
 pub struct Motion {
-    pub hop: Option<f64>,
+    pub residual: f64,
+    pub hop: Option<(f64, f64)>,
     pub release: Vec<(f64, f64)>,
     pub glide: Vec<(f64, f64)>,
+}
+
+impl Motion {
+    fn play(&mut self, id: InstanceId, moves: &mut HashMap<InstanceId, Vec<Move>>, follow: &Follow, surface: Surface) -> f64 {
+        if let Some((hop, duration)) = self.hop.take() {
+            moves.entry(id).or_default().push(Move { start: surface.now, duration,
+                timing: TimingCurve::new([0.5, 1. + 0.4 / 3., 1., 1.]), frames: vec![(0., hop), (1., 0.)] });
+        }
+        if !self.release.is_empty() && let Some(release) = &follow.release {
+            moves.entry(id).or_default().push(Move { start: surface.now, duration: release.duration,
+                timing: release.timing, frames: std::mem::take(&mut self.release) });
+        }
+        if let Some(active) = moves.get_mut(&id) {
+            active.retain(|m| !surface.reduces_motion && m.start + m.duration > surface.now);
+            self.residual = active.iter().map(|m| m.value(surface.now)).sum();
+        }
+        self.residual
+    }
 }
 
 #[derive(Default)]
@@ -266,10 +305,22 @@ impl RowPins {
 
     pub fn read(&mut self, page: &Page<'_>, source: Option<&mut Page<'_>>, follow: &mut Follow, surface: Surface) -> Result<Vec<Notice>> {
         let mut notices = Vec::new();
-        self.motions.clear();
+        self.layers.clear();
         if self.source != follow.source {
+            if self.rest.is_some() { notices.push(Notice::Scrolling(false)); }
             *self = Self { source: follow.source, held: std::mem::take(&mut self.held), ..Self::default() };
         }
+        if (follow.holding || follow.release.is_some()) && self.frozen.is_none() && let Some(list) = &self.list {
+            let mut pins = self.placed.clone();
+            for (id, pin) in &mut pins {
+                let drift = self.anchor - list.offset;
+                pin.resting = relative(pin.resting, -drift);
+                pin.top += pin.drift(drift) + self.motions.get(id).map_or(0., |m| m.residual);
+            }
+            self.moves.clear();
+            self.frozen = Some(Frozen { list: list.clone(), pins });
+        }
+        self.motions.clear();
         let list = source.map(|source| source.pin_list(self.list.as_ref(), follow.native_offset, &mut follow.path, surface.now)).transpose()?.flatten();
         if let Some(list) = &list {
             if page.session.has_handler("rowPinScroll") && self.list.as_ref().is_some_and(|old| list.moved(old)) {
@@ -299,6 +350,7 @@ impl RowPins {
     pub fn render(&mut self, page: &mut Page<'_>, follow: &Follow, surface: Surface, host: &mut (impl TextHost + AccessHost),
         mut notices: Vec<Notice>, mut glide: impl FnMut(&[f64]) -> Vec<(f64, f64)>) -> Result<()> {
         Session::project_with(page, |page| &mut page.session, |page| {
+            let (mut notices, mut scroll): (Vec<_>, Vec<_>) = notices.drain(..).partition(|n| matches!(n, Notice::Window(_)));
             for pass in 0..=4 {
                 if !notices.is_empty() {
                     let args: Vec<_> = notices.iter().map(|notice| match notice {
@@ -310,6 +362,7 @@ impl RowPins {
                     page.step(&events, &[], surface, host)?;
                 }
                 notices = self.place(page, follow, surface, &mut glide)?;
+                notices.append(&mut scroll);
                 if notices.is_empty() || pass == 4 { break }
             }
             if page.host_changed { page.step(&[], &[], surface, host)?; }
@@ -325,7 +378,8 @@ impl RowPins {
         }
         self.revision = page.session.revision();
         let entries = page.entries();
-        self.layers = entries.iter().map(|e| (e.at, e.id)).collect();
+        self.layers.clear();
+        self.layers.extend(entries.iter().map(|e| (e.at, e.id)));
         let mut spans = Vec::with_capacity(entries.len());
         let mut held = BTreeMap::new();
         self.slides = false;
@@ -351,7 +405,15 @@ impl RowPins {
             for (entry, layer) in entries.iter().zip(&layers) {
                 let id = entry.id;
                 if layer.edge == 0 {
-                    spans.push((id, PARKED, PinSpan::default()));
+                    self.moves.remove(&id);
+                    self.motions.remove(&id);
+                    let previous = self.placed.get(&id).filter(|old| old.first == entry.rule.first && old.last == entry.rule.last);
+                    let mut shift = PARKED;
+                    if let Some(old) = previous && let Some(plan) = page.pin_scroll() && let Some(&local) = plan.local.get(&id) {
+                        shift = if plan.fixed.contains(&id) { local } else { local - plan.offset };
+                        placed.insert(id, old.clone());
+                    }
+                    spans.push((id, shift, PinSpan::default()));
                     continue;
                 }
                 let count = layer.leaders(&layers, &mut leaders);
@@ -370,23 +432,17 @@ impl RowPins {
                 let top = pin.top - offset;
                 let resting = relative(bounds, offset);
                 let mut shift = pin.shift + list.y - entry.y;
+                if self.placed.get(&id).is_some_and(|old| old.first != rule.first || old.last != rule.last) {
+                    self.moves.remove(&id);
+                }
                 let mut motion = Motion::default();
                 if can_hop && let Some(old) = self.placed.get(&id)
                     && old.leader.is_some() && leader.is_some() && old.leader != leader {
                     let distance = old.top + old.drift(self.anchor - self.previous) - top;
-                    if distance.abs() > 0.25 { motion.hop = Some(distance) }
+                    if distance.abs() > 0.25 { motion.hop = Some((distance, HOP_DURATION)) }
                 }
-                if !surface.reduces_motion && let Some(release) = &follow.release
-                    && let Some(old) = &self.frozen {
-                    let known = old.pins.get(&id);
-                    let previous = known.map(|p| p.resting).or_else(|| rule.layer(&old.list).map(|l| relative(l.bounds, old.list.offset)));
-                    if let Some(start) = previous {
-                        resting.motion(start, known.map(|p| p.top), Some(top), |t, v| motion.release.push((t, v)));
-                        if !native && !motion.release.is_empty() {
-                            self.moves.entry(id).or_default().push(Move { start: surface.now, duration: release.duration,
-                                timing: release.timing, frames: std::mem::take(&mut motion.release) });
-                        }
-                    }
+                if !surface.reduces_motion && follow.release.is_some() && let Some(old) = &self.frozen {
+                    motion.release = old.release(entry, resting, top);
                 }
                 if native && !follow.path.is_empty() {
                     let mut turns = Vec::new();
@@ -396,19 +452,12 @@ impl RowPins {
                         *y = bounds.placement(*y, scale, list.height, above.clone()).top - *y - top;
                     }
                 }
-                if !native && let Some(hop) = motion.hop.take() {
-                    self.moves.entry(id).or_default().push(Move { start: surface.now, duration: HOP,
-                        timing: TimingCurve::new([0.5, 1. + 0.4 / 3., 1., 1.]), frames: vec![(0., hop), (1., 0.)] });
-                }
-                if let Some(active) = self.moves.get_mut(&id) {
-                    active.retain(|m| !surface.reduces_motion && m.start + m.duration > surface.now);
-                    shift += active.iter().map(|m| m.value(surface.now)).sum::<f64>();
-                }
-                if motion.hop.is_some() || !motion.release.is_empty() || !motion.glide.is_empty() {
+                if !native { shift += motion.play(id, &mut self.moves, follow, surface); }
+                if motion.residual != 0. || motion.hop.is_some() || !motion.release.is_empty() || !motion.glide.is_empty() {
                     self.motions.insert(id, motion);
                 }
                 spans.push((id, shift, pin.span));
-                placed.insert(id, Placed { top, resting, leader, content: pin.span.content });
+                placed.insert(id, Placed { first: rule.first.clone(), last: rule.last.clone(), top, resting, leader, content: pin.span.content });
             }
             self.moves.retain(|id, moves| placed.contains_key(id) && !moves.is_empty());
             self.anchor = offset;

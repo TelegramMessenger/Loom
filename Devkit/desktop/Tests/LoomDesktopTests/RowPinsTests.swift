@@ -105,10 +105,20 @@ final class RowPinsTests: XCTestCase {
             ids.map { pin($0).map { pins.window($0).bounds(CGRect(origin: .zero, size: $0.frame.size)).minY } ?? .nan }
         }
 
-        func path(_ id: String, over duration: Double) -> [CGFloat] {
-            guard let e = pin(id), let rowPins = pins.painter.rowPins, let rest = rowPins.shift(of: e) else { return [] }
-            return [0, 0.25, 0.5, 0.75, 1].map { ((rowPins.pose(of: e, at: time + duration * $0)?.shift ?? .nan) - rest) }
+        func paths(_ ids: [String], over duration: Double) -> [[CGFloat]] {
+            let start = time
+            var result = ids.map { _ in [CGFloat]() }
+            for fraction in [0, 0.25, 0.5, 0.75, 1] {
+                if fraction > 0 { frame(after: start + duration * fraction - time) }
+                for (index, id) in ids.enumerated() {
+                    guard let e = pin(id), let rowPins = pins.painter.rowPins, let rest = rowPins.shift(of: e) else { continue }
+                    result[index].append((rowPins.pose(of: e)?.shift ?? .nan) - rest)
+                }
+            }
+            return result
         }
+
+        func path(_ id: String, over duration: Double) -> [CGFloat] { paths([id], over: duration)[0] }
 
         func log() -> [String] {
             defer { pins.runtime.set("log", .list([])) }
@@ -133,7 +143,7 @@ final class RowPinsTests: XCTestCase {
             heard.append(arguments)
             pair.set(rows: Array(0 ..< 40 + heard.count))
             pair.list.layOut()
-            pair.pins.painter.rowPins?.update(pair.pins)
+            pair.pins.hostedPage?.follow()
             return true
         }
         pair.scroll(to: 700)
@@ -211,9 +221,12 @@ final class RowPinsTests: XCTestCase {
         pair.set(rows: [0, 1, 2, 4, 3] + Array(5..<39) + [100])
         pair.frame()
         check(pair.tops(["p3", "p4"]), [200, 150])
-        var keyCalls = 0
+        var keyCalls = 0, hostSalt = 0
         let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Count", functions: [LoomFunction("key", ["x"], kind: .pure, access: .public, summary: "Key")])])
-        libraries.implement("probe.key") { args in keyCalls += 1; return args.first ?? .null }
+        libraries.implement("probe.key") { args in
+            keyCalls += 1
+            return args.first?.asInt.map { Value.int($0 + hostSalt) } ?? .null
+        }
         let doc = try LoomCompiler.compile("""
         import probe
         state rows = range(40)
@@ -221,23 +234,80 @@ final class RowPinsTests: XCTestCase {
         ScrollView { List(spacing: 0) { for row in rows key probe.key(row + salt) { Rect().frame(height: 50).fillWidth() }.rowHeight(50) } }.fillWidth().fillHeight()
         """, libraries: libraries)
         let screen = try Screen(document: doc, title: "", size: Self.size, state: [:], libraries: libraries), runtime = screen.runtime
-        func place() { _ = runtime.flush(); XCTAssertTrue(screen.session.engine.placePage(runtime, in: Self.size)) }
+        let pins = try Screen(document: LoomCompiler.compile("""
+        ZStack(alignment: .topLeading) {
+            for id in [3, 4, 13, 14] key id { Rect().fillWidth().frame(height: 50).rowPin(from: id).id("p\\(id)") }
+            Rect().fillWidth().frame(height: 20).rowPin(from: 13).id("short")
+        }.fillWidth().fillHeight()
+        """), title: "", size: Self.size, state: [:])
+        pins.pinRows(to: screen)
+        var now = 0.0
+        func place() { now += 0.01; screen.frame(Self.size, scale: 1, time: now) }
+        func read() -> Int {
+            let before = keyCalls
+            pins.frame(Self.size, scale: 1, time: now)
+            return keyCalls - before
+        }
         place()
+        screen.wakeForReading()
         let scroll = try XCTUnwrap(runtime.root.firstScrollDescendant)
-        var cache = LoomRowPinState().rowCache
-        func read() throws -> (rows: LoomPinRows, calls: Int) { let before = keyCalls; return (try XCTUnwrap(cache.rows(of: scroll, in: runtime)), keyCalls - before) }
-        XCTAssertEqual(try read().calls, 40)
+        func top(_ id: String) throws -> CGFloat {
+            let e = try XCTUnwrap(pins.element(withId: id))
+            return pins.window(e).apply(.zero).y + screen.shownOffset(of: scroll).y
+        }
+        XCTAssertEqual(read(), 40)
         runtime.set("rows", .list(([0, 1, 2, 4, 3] + Array(5..<40)).map(Value.int)))
         place()
-        let swapped = try read()
-        XCTAssertEqual([swapped.calls, swapped.rows.index(of: .int(3)) ?? -1, swapped.rows.index(of: .int(4)) ?? -1], [40, 4, 3])
+        XCTAssertEqual(read(), 40)
+        XCTAssertEqual(try [top("p3"), top("p4")], [200, 150])
         var scrollCalls = 0
-        for offset in stride(from: 0, through: 1700, by: 20) { scroll.settleScroll(at: CGFloat(offset)); place(); scrollCalls += try read().calls }
+        for offset in stride(from: 0, through: 1700, by: 20) {
+            scroll.settleScroll(at: CGFloat(offset))
+            place()
+            XCTAssertEqual(screen.shownOffset(of: scroll).y, CGFloat(offset))
+            scrollCalls += read()
+        }
         XCTAssertEqual(scrollCalls, 0)
         runtime.set("salt", .int(10))
         place()
-        let salted = try read()
-        XCTAssertEqual([salted.calls, salted.rows.index(of: .int(13)) ?? -1, salted.rows.index(of: .int(14)) ?? -1], [40, 4, 3])
+        XCTAssertEqual(read(), 40)
+        XCTAssertEqual(try [top("p13"), top("p14"), top("short")], [200, 150, 230])
+        hostSalt = -10
+        runtime.refreshEnvironment()
+        place()
+        XCTAssertEqual(read(), 40)
+        XCTAssertEqual(try [top("p3"), top("p4")], [200, 150])
+    }
+
+    func testAPinnedPageAtRestDoesNotRequestAFrame() throws {
+        let pair = try Pair(Self.days)
+        let scroll = pair.scroll
+        scroll.settleScroll(at: 700)
+        pair.frame()
+        XCTAssertEqual(pair.list.shownOffset(of: scroll).y, 700)
+        pair.pins.holdRowPins()
+        scroll.settleScroll(at: 735)
+        pair.frame()
+        pair.pins.releaseRowPins(duration: 0.2)
+        pair.frame()
+        pair.frame(after: 0.25)
+        pair.frame()
+        XCTAssertEqual(pair.list.shownOffset(of: scroll).y, 735)
+        let page = try XCTUnwrap(pair.pins.hostedPage)
+        for _ in 0..<3 {
+            check(pair.tops(["d1"]), [8])
+            XCTAssertFalse(page.isMoving)
+            XCTAssertNil(page.nextWake)
+            XCTAssertNil(pair.pins.clock.next)
+            XCTAssertNil(pair.pins.painter.wake)
+            XCTAssertNil(pair.page.painter.wake)
+            XCTAssertEqual(pair.list.hostedPage?.isAwake, false)
+            pair.frame()
+        }
+        scroll.settleScroll(at: 0)
+        pair.frame()
+        XCTAssertEqual(pair.list.shownOffset(of: scroll).y, 0)
+        check(pair.tops(["d0"]), [8])
     }
 
     func testTheDocumentHearsWhenTheListScrollsAndRests() throws {
@@ -250,7 +320,7 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual(pair.log(), ["rows 4 22", "d0 false false", "d1 true true"])
         pair.frame(after: 0.19)
         XCTAssertEqual(pair.log(), [])
-        XCTAssertNotNil(pair.pins.clock.next)
+        XCTAssertEqual(try XCTUnwrap(pair.pins.hostedPage?.nextWake), 0.01, accuracy: 0.001)
         pair.frame(after: 0.02)
         XCTAssertEqual(pair.log(), ["scroll false"])
         pair.frame()
@@ -320,25 +390,30 @@ final class RowPinsTests: XCTestCase {
         }
         change(from: 100, Array(-2..<40))
         check(pair.tops(["date", "next", "whole"]), [100, 700, 260])
-        for id in ["date", "next", "whole"] { check(pair.path(id, over: 0.2), [0, 0, 0, 0, 0], id) }
+        for path in pair.paths(["date", "next", "whole"], over: 0.2) { check(path, [0, 0, 0, 0, 0]) }
         change(from: 700, (0..<40).filter { $0 < 12 || $0 > 13 })
-        check(pair.path("next", over: 0.2), [0, 0, 0, 0, 0])
-        check(pair.path("whole", over: 0.2), [-100, -62.19, -31.54, -9.35, 0])
+        let nextAndWhole = pair.paths(["next", "whole"], over: 0.2)
+        check(nextAndWhole[0], [0, 0, 0, 0, 0])
+        check(nextAndWhole[1], [-100, -62.19, -31.54, -9.35, 0])
         change(from: 0, (0..<40).filter { $0 != 8 } + [100], to: 30, split: true)
         check(pair.tops(["date", "next", "whole", "part", "late"]), [170, 720, 370, 270, 1920])
-        check(pair.path("part", over: 0.2), [30, 18.66, 9.46, 2.80, 0])
-        check(pair.path("late", over: 0.2), [0, 0, 0, 0, 0])
+        let partAndLate = pair.paths(["part", "late"], over: 0.2)
+        check(partAndLate[0], [30, 18.66, 9.46, 2.80, 0])
+        check(partAndLate[1], [0, 0, 0, 0, 0])
         change(from: 100, (0..<40).filter { $0 != 8 } + [100], to: 130, split: true)
         check(pair.tops(["date", "next", "whole", "part", "late"]), [70, 620, 270, 240, 1820])
-        check(pair.path("whole", over: 0.2), [-10, -10, -10, -6.54, 0])
-        check(pair.path("part", over: 0.2), [20, 18.66, 9.46, 2.80, 0])
+        let wholeAndPart = pair.paths(["whole", "part"], over: 0.2)
+        check(wholeAndPart[0], [-10, -10, -10, -6.54, 0])
+        check(wholeAndPart[1], [20, 18.66, 9.46, 2.80, 0])
         change(from: 150, by: 200, Array(0..<40), to: 250, split: true)
         check(pair.tops(["part"]), [120])
         check(pair.path("part", over: 0.2), [100, 62.19, 31.54, 9.35, 0])
         change(from: 150, Array(0..<40), to: 260)
-        check(pair.path("date", over: 0.2), [42, 0.40, 0, 0, 0])
-        check(pair.path("next", over: 0.2), [110, 68.40, 34.69, 10.28, 0])
-        XCTAssertNotNil(pair.pins.painter.wake)
+        XCTAssertEqual(pair.pins.hostedPage?.nextWake, 0)
+        let dateAndNext = pair.paths(["date", "next"], over: 0.2)
+        check(dateAndNext[0], [42, 0.40, 0, 0, 0])
+        check(dateAndNext[1], [110, 68.40, 34.69, 10.28, 0])
+        XCTAssertFalse(try XCTUnwrap(pair.pins.hostedPage).isMoving)
         pair.frame(after: 0.2)
         XCTAssertNil(pair.pins.painter.wake)
         hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
@@ -375,7 +450,7 @@ final class RowPinsTests: XCTestCase {
         let row = try XCTUnwrap(rows.first { pair.list.runtime.rowKey(of: $0) == .int(16) }?.children.first)
         var seen: Set<Int> = []
         for _ in 0..<12 {
-            let shown = try XCTUnwrap(pair.pins.painter.rowPins?.pose(of: next, at: pair.time)).shift
+            let shown = try XCTUnwrap(pair.pins.painter.rowPins?.pose(of: next)).shift
             let place = try XCTUnwrap(pair.list.hostedPage?.presentation(row.style.id)).frame.minY - pair.list.shownOffset(of: pair.scroll).y
             XCTAssertEqual(shown, place, accuracy: 0.51)
             seen.insert(Int(shown))
@@ -397,7 +472,7 @@ final class RowPinsTests: XCTestCase {
             pair.pins.releaseRowPins(duration: 0.2)
             pair.frame()
             check(pair.tops(["t3", "d0", "d1"]), tops)
-            for (id, path) in zip(["t3", "d0", "d1"], paths) { check(pair.path(id, over: 0.2), path, "\(id) to \(to)") }
+            for (found, path) in zip(pair.paths(["t3", "d0", "d1"], over: 0.2), paths) { check(found, path, "to \(to)") }
         }
     }
 
@@ -408,8 +483,9 @@ final class RowPinsTests: XCTestCase {
         check(pair.path("t3", over: 0.35), [0, 0, 0, 0, 0])
         pair.scroll(to: 460)
         check(pair.tops(["t3"]), [60])
+        XCTAssertEqual(pair.pins.hostedPage?.nextWake, 0)
         check(pair.path("t3", over: 0.35), [-32, -16.92, -7.00, -1.37, 0])
-        XCTAssertNotNil(pair.pins.painter.wake)
+        XCTAssertFalse(try XCTUnwrap(pair.pins.hostedPage).isMoving)
         pair.frame(after: 0.36)
         XCTAssertNil(pair.pins.painter.wake)
         for (offset, top) in [(470, 50), (475, 45)] as [(CGFloat, CGFloat)] {

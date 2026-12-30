@@ -695,13 +695,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 Input::Text("frameWake") => scene.frame_wake(),
                 _ => scene.next_wake(),
             };
-            if let Some(wake) = wake {
-                let elapsed = match (request.get(1), scene.frame_time()) {
-                    (Some(Input::Double(now)), Some(at)) => (now - at).max(0.),
-                    _ => 0.,
-                };
-                w.floats(&[(wake - elapsed).max(0.)])?;
+            let now = request.get(1).copied().and_then(number);
+            let elapsed = now.zip(scene.frame_time()).map_or(0., |(now, at)| (now - at).max(0.));
+            let mut wait = wake.map_or(f64::INFINITY, |wake| wake - elapsed);
+            if let Some(pins) = &live.pins {
+                let (moving, deadline) = pins.schedule();
+                wait = if moving { 0. } else { wait.min(deadline - now.unwrap_or(live.surface.now)) };
             }
+            if wait.is_finite() { w.floats(&[wait.max(0.)])?; }
         }
         [Input::Text("chartLegend"), index, time] => {
             let s = page.snapshot().ok()?;
@@ -1522,26 +1523,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("flightCovers"), Input::List(ids), Input::Text("mount")] => super::flights::covers(&page.snapshot().ok()?, ids, request.len() == 3, &mut w)?,
         [Input::Text("flightRoute"), Input::Int(id)] |
         [Input::Text("flightRoute"), Input::Int(id), Input::Text("mount")] => super::flights::route(&page.snapshot().ok()?, id as u64, request.len() == 3, &mut w)?,
-        [Input::Text("pinEntries")] => {
-            let session = page.snapshot().ok()?.session;
-            let pins = session.instances().iter().enumerate().filter_map(|(at, instance)| {
-                let props = instance.properties.slice(session.properties())?;
-                let spec = props.iter().rev().find(|p| p.key == 292 && p.action.is_none())?.value;
-                (spec != loom_runtime::model::Value::Null).then_some((at as u32, spec))
-            }).collect::<Vec<_>>();
-            w.count(pins.len())?;
-            for (at, spec) in pins {
-                let f = page.original_pin_frame(at).ok()?;
-                let session = page.snapshot().ok()?.session;
-                let instance = session.instances().get(at as usize)?;
-                instance.parent?;
-                w.put(&instance.identity.0.to_le_bytes())?;
-                w.u32(instance.node.0)?;
-                w.u32(crate::mac_display::name(session.instances(), at as usize))?;
-                w.floats(&[f.x, f.y, f.width, f.height])?;
-                w.value(session.values(), spec, 0)?;
-            }
-        }
         [Input::Text("adjustStep"), Input::Int(id), Input::Int(direction @ (-1 | 1))] => {
             w.count(page.adjust_step(id as u64, direction as i32)?)?;
         }
@@ -1560,59 +1541,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 value => AccessAction::ScrollTo(number(value).filter(|v| v.is_finite())?),
             };
             if !page.turn_told(id as u64, action, number(now)?, &mut live.metrics).ok()? { return None }
-            w.byte(1)?;
-        }
-        [Input::Text("scrollPins"), offset, ref args @ ..] => {
-            use loom_runtime::{display::{PinBounds, PinSpan}, identity::InstanceId};
-            let offset = number(offset)?;
-            let previous = if let [scale, Input::List(entries), Input::Bool(scrolling)] = args {
-                let scale = number(*scale)?;
-                let spans = entries.iter().map(|&entry| {
-                    let Input::List(&[Input::Int(id), shift, ref rest @ ..]) = entry else { return None };
-                    let (span, bounds) = match *rest {
-                        [start, end, height, line] => {
-                            let bounds = PinBounds {
-                                start: number(start)? + offset, end: number(end)? + offset, height: number(height)?, line: number(line)?,
-                            };
-                            if !bounds.start.is_finite() || !bounds.end.is_finite() || bounds.height < 0. { return None; }
-                            let pin = bounds.placement(offset, scale, 0., std::iter::empty());
-                            (pin.span, Some((bounds, pin.shift)))
-                        }
-                        [before, after, Input::Bool(content), Input::Bool(snap_difference), Input::Bool(fractional)] => (PinSpan {
-                            before: number(before)?, after: number(after)?, content, snap_difference, fractional,
-                        }, None),
-                        _ => return None,
-                    };
-                    Some((InstanceId(id as u64), number(shift)?, span, bounds))
-                }).collect::<Option<Vec<_>>>()?;
-                page.track_pins(&spans, offset, scale).ok()?.filter(|_| *scrolling)
-            } else if args.is_empty() && page.slide_pins(offset) {
-                None
-            } else {
-                w.byte(0)?;
-                return Some(w.0);
-            };
-            let pins = page.pin_scroll()?;
-            w.byte(1)?;
-            w.floats(&[offset, pins.offset])?;
-            if args.is_empty() {
-                w.count(0)?;
-            } else {
-                let updates: Vec<_> = pins.updates(previous.as_deref()).collect();
-                w.count(updates.len())?;
-                for (id, shift, fixed) in updates {
-                    w.u64(id.0)?;
-                    w.floats(&[shift])?;
-                    w.byte(fixed.into())?;
-                }
-            }
-        }
-        [Input::Text("positionPins"), Input::List(entries)] => {
-            let pins = entries.iter().map(|&entry| {
-                let Input::List(&[Input::Int(id), shift]) = entry else { return None };
-                Some((loom_runtime::identity::InstanceId(id as u64), number(shift)?))
-            }).collect::<Option<std::collections::HashMap<_,_>>>()?;
-            page.position_pins(pins).ok()?;
             w.byte(1)?;
         }
         [Input::Text("editorWheel"), way, offset, limit] => {
@@ -2695,29 +2623,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.floats(&[from, to, curve.duration, mass, stiffness, damping])?;
             }
         }
-        [Input::Text("pinRows"), Input::Int(instance), ref from @ ..] => {
+        [Input::Text("pinRows"), Input::Int(instance), Input::Text("mounted")] => {
             let snapshot = page.snapshot().ok()?;
             let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
             let (list, origin, rows) = snapshot.layout.pin_rows(scroll)?;
-            match *from {
-                [] => {}
-                [Input::Text("mounted")] => {
-                    let (_, window) = snapshot.session.lazy_rows(list)?;
-                    let retained = snapshot.session.retained_rows(list)?;
-                    w.count(window.len() + retained.len())?;
-                    for index in window.chain(retained.iter().copied()) { w.u32(index)?; }
-                }
-                [at] => {
-                    let now = number(at)?;
-                    if let Some(flight) = snapshot.layout.scroll_flight(scroll) {
-                        let steps = ((flight.end() - now) * 60.).ceil().clamp(0., 4096.) as usize;
-                        w.count(steps + 1)?;
-                        for n in 0..steps { w.floats(&[flight.place(now + n as f64 / 60.)])?; }
-                        w.floats(&[flight.to])?;
-                    } else { w.count(0)?; }
-                }
-                _ => return None,
-            }
+            let (_, window) = snapshot.session.lazy_rows(list)?;
+            let retained = snapshot.session.retained_rows(list)?;
+            w.count(window.len() + retained.len())?;
+            for index in window.chain(retained.iter().copied()) { w.u32(index)?; }
             w.floats(&[origin])?;
             w.count(rows.offsets.len())?;
             let end = rows.offsets.len().try_into().ok()?;
@@ -4365,12 +4278,17 @@ ScrollView {
         let players = [Input::List(&[Input::Int(movie), Input::Text("pin")])];
         let visible = || query(id, &[Input::Text("visiblePlayback"), Input::List(&players), Input::Int(0), Input::Double(y), Input::Int(1000), Input::Int(40), Input::Int(0), Input::Int(0)]).unwrap();
         assert_eq!(visible(), movie.to_le_bytes());
-        for shift in [40, 39, -40, -39] {
-            let entry = [Input::Int(pin), Input::Int(shift)];
-            query(id, &[Input::Text("positionPins"), Input::List(&[Input::List(&entry)])]).unwrap();
+        let position = |shift: Option<i64>| {
+            let handle = crate::find::<crate::page::PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let layer = loom_runtime::identity::InstanceId(pin as u64);
+            guard.as_mut().unwrap().page.position_pins(shift.map(|y| (layer, y as f64)).into_iter().collect()).unwrap();
+        };
+        for shift in [40_i64, 39, -40, -39] {
+            position(Some(shift));
             assert_eq!(visible().is_empty(), shift.abs() == 40);
         }
-        query(id, &[Input::Text("positionPins"), Input::List(&[])]).unwrap();
+        position(None);
         assert_eq!(visible(), movie.to_le_bytes());
         assert!(crate::free(id));
     }

@@ -1,6 +1,6 @@
-use super::{ask, commands, host, int, list, motion_tests, num, open_hosted, text};
+use super::{PointerPage, ask, commands, host, int, list, motion_tests, num, open_hosted, text};
 use crate::page::{PageHandle, with_page_snapshot};
-use loom_runtime::layout::tree::Kind;
+use loom_runtime::{layout::tree::Kind, session::Input};
 
 macro_rules! fixture {
     ($id:literal) => { include_str!(concat!("../../../../../Tests/Fixtures/row-pin-", $id, ".loom")) };
@@ -22,7 +22,7 @@ fn page(source: &str, draws: bool) -> u64 {
 }
 
 struct Pair {
-    source: u64,
+    source: Option<PointerPage>,
     overlay: u64,
     scroll: usize,
     offset: f64,
@@ -34,29 +34,34 @@ struct Pair {
 
 impl Drop for Pair {
     fn drop(&mut self) {
-        crate::free(self.source);
         crate::free(self.overlay);
     }
 }
 
 impl Pair {
     fn new(overlay: &str, native: bool) -> Self {
-        let source = page(&fixture!("source-list").replace("__rows__", "400"), false);
-        let scroll = with_page_snapshot(source, |s| s.session.instances().iter().position(|i| i.kind == Kind::Scroll as u8).unwrap()).unwrap();
-        Self { source, overlay: page(overlay, !native), scroll, offset: 0., now: 1., scale: 1., flags: 0, native }
+        Self::over(&fixture!("source-list").replace("__rows__", "400"), overlay, native)
+    }
+
+    fn over(list: &str, overlay: &str, native: bool) -> Self {
+        let source = PointerPage::at_size(list, 0, [200, 300], 1., 0);
+        let scroll = with_page_snapshot(source.0, |s| s.session.instances().iter().position(|i| i.kind == Kind::Scroll as u8).unwrap()).unwrap();
+        Self { source: Some(source), overlay: page(overlay, !native), scroll, offset: 0., now: 1., scale: 1., flags: 0, native }
     }
 
     fn follow(&self, holding: bool, duration: f64) -> Vec<u8> {
         let release = if duration > 0. { list(&[num(duration), int(0), int(0), int(1), int(1)]) } else { vec![0] };
         let native = if self.native { list(&[num(self.offset), vec![1], vec![1], list(&[]), list(&[])]) } else { vec![0] };
-        let pins = list(&[int(self.source as usize), vec![if holding { 2 } else { 1 }], release, native]);
+        let pins = list(&[int(self.source.as_ref().map_or(0, |p| p.0 as usize)), vec![if holding { 2 } else { 1 }], release, native]);
         ask(self.overlay, &[text("render"), surface(self.now, self.scale, self.flags), list(&[]), pins]).unwrap()
     }
 
     fn scroll(&mut self, offset: f64) {
         self.now += 0.01;
         let moves = list(&[list(&[int(self.scroll), num(offset - self.offset)])]);
-        ask(self.source, &[text("render"), surface(self.now, self.scale, 0), moves]).unwrap();
+        let source = self.source.as_ref().unwrap().0;
+        ask(source, &[text("render"), surface(self.now, self.scale, 0), moves]).unwrap();
+        assert_eq!(with_page_snapshot(source, |s| s.layout.layout.offset(s.layout.element(self.scroll).unwrap()).y), Some(offset));
         self.offset = offset;
     }
 
@@ -71,6 +76,16 @@ impl Pair {
 
     fn log(&self) -> Vec<u8> {
         ask(self.overlay, &[text("read"), int(0)]).unwrap()
+    }
+
+    fn wake(&self, name: &str) -> Option<f64> {
+        let result = crate::page::queries::query(self.overlay, &[Input::Text(name), Input::Double(self.now)]).unwrap();
+        (!result.is_empty()).then(|| f64::from_le_bytes(result.try_into().unwrap()))
+    }
+
+    fn motion(&self) -> (bool, f64) {
+        let data = super::read(crate::page::motion(self.overlay)).unwrap();
+        (data[0] & 1 != 0, f64::from_le_bytes(data[1..9].try_into().unwrap()))
     }
 
     fn count(&self) -> usize {
@@ -94,7 +109,7 @@ fn scrolls_source_and_reports_only_changed_layers() {
         assert_eq!(pair.y("photo"), 206.);
         assert_eq!(&slid[20..28], &401_f64.to_le_bytes());
         assert_eq!(&slid[28..], &[0; 5]);
-        pair.source = { crate::free(pair.source); 0 };
+        pair.source = None;
         pair.follow(false, 0.);
         assert_eq!(pair.y("photo"), 0.);
         assert_eq!(pair.count(), 0);
@@ -135,7 +150,7 @@ fn switches_leaders_holds_and_releases_at_the_actual_positions() {
         let hop = pair.at(460.);
         if native {
             assert_eq!(pair.y("topic"), 60.);
-            assert!(hop.windows(8).any(|w| w == (-32_f64).to_le_bytes()));
+            assert!(hop.windows(16).any(|w| w[..8] == (-32_f64).to_le_bytes() && w[8..] == 0.35_f64.to_le_bytes()));
         } else {
             assert_eq!(pair.y("topic"), 28.);
             pair.now += 0.36;
@@ -170,8 +185,30 @@ fn scroll_notice_starts_and_rests_once() {
     let mut pair = Pair::new(fixture!("motion-notices"), false);
     for y in [0., 10., 20., 30., 40.] { pair.at(y); }
     assert_eq!(pair.log(), list(&[vec![2]]));
+    assert!((pair.wake("frameWake").unwrap() - 0.2).abs() < 0.001);
+    assert_eq!(pair.motion(), (false, pair.now + 0.2));
     for _ in 0..2 {
         pair.now += 0.25;
+        pair.follow(false, 0.);
+        assert_eq!(pair.log(), list(&[vec![2], vec![1]]));
+        assert_eq!(pair.motion(), (false, f64::INFINITY));
+        assert_eq!(pair.wake("frameWake"), None);
+    }
+}
+
+#[test]
+fn detaching_during_a_scroll_ends_the_notice_and_clears_the_wake() {
+    for native in [false, true] {
+        let mut pair = Pair::new(fixture!("motion-notices"), native);
+        pair.at(0.);
+        pair.at(40.);
+        assert_eq!(pair.log(), list(&[vec![2]]));
+        pair.source = None;
+        pair.follow(false, 0.);
+        assert_eq!(pair.log(), list(&[vec![2], vec![1]]));
+        assert_eq!(pair.motion(), (false, f64::INFINITY));
+        assert_eq!(pair.wake("frameWake"), None);
+        pair.now += 0.3;
         pair.follow(false, 0.);
         assert_eq!(pair.log(), list(&[vec![2], vec![1]]));
     }
@@ -199,5 +236,204 @@ fn parked_and_hidden_pins_do_not_reuse_the_last_shift() {
         if count == 1 {
             assert_eq!(pair.y("pin"), if pair.now < 5. { -100_000. } else { 150. - 188. / 1.5 });
         }
+    }
+}
+
+#[test]
+fn a_page_at_rest_with_a_pinned_row_does_not_request_a_frame() {
+    for native in [true, false] {
+        let mut pair = Pair::new(fixture!("leader-switch"), native);
+        let idle = |pair: &Pair| {
+            assert_eq!(pair.motion(), (false, f64::INFINITY));
+            assert_eq!(pair.wake("frameWake"), None);
+            assert_eq!(pair.wake("nextWake"), None);
+            assert_eq!(crate::page::page_wait(pair.overlay, pair.now, false), Some(f64::INFINITY));
+        };
+        pair.at(440.);
+        assert_eq!(pair.y("topic"), 28.);
+        idle(&pair);
+        pair.at(460.);
+        if native {
+            idle(&pair);
+        } else {
+            assert_eq!(pair.motion(), (true, f64::INFINITY));
+            assert_eq!(pair.wake("frameWake"), Some(0.));
+            assert_eq!(pair.wake("nextWake"), Some(0.));
+            assert_eq!(crate::page::page_wait(pair.overlay, pair.now, false), Some(0.));
+        }
+        pair.now += 0.36;
+        pair.follow(false, 0.);
+        assert_eq!(pair.y("topic"), 60.);
+        idle(&pair);
+        pair.follow(true, 0.);
+        idle(&pair);
+        pair.scroll(440.);
+        pair.follow(true, 0.);
+        idle(&pair);
+        pair.follow(false, 0.2);
+        assert_eq!(pair.motion().0, !native);
+        pair.now += 0.25;
+        pair.follow(false, 0.);
+        idle(&pair);
+    }
+}
+
+#[test]
+fn a_row_covers_itself_and_a_section_stops_at_the_next_row_or_list_end() {
+    let mut pair = Pair::new(r#"
+        ZStack(alignment: .topLeading) {
+            Rect().frame(height: 8).fillWidth().rowPin(from: 2).id("one")
+            Rect().frame(height: 8).fillWidth().rowPin(from: 0, until: 2).id("until")
+            Rect().frame(height: 8).fillWidth().rowPin(from: 2, until: nil).id("last")
+            Rect().frame(height: 8).fillWidth().rowPin(from: 2, until: 1).id("back")
+            Rect().frame(height: 8).fillWidth().rowPin(from: 2, until: 999).id("missing")
+            Rect().frame(height: 8).fillWidth().rowPin(from: 2, to: 1).id("before")
+            Rect().frame(height: 8).fillWidth().rowPin(from: 2, until: 2).id("empty")
+        }.fillWidth().fillHeight()
+    "#, false);
+    pair.at(0.);
+    assert_eq!([pair.y("one"), pair.y("until"), pair.y("last")], [100., 0., 100.]);
+    pair.at(200.);
+    assert_eq!([pair.y("one"), pair.y("until"), pair.y("last")], [-58., -108., 0.]);
+    for name in ["back", "missing", "before", "empty"] { assert_eq!(pair.y(name), -100_000.); }
+    pair.at(19_700.);
+    assert_eq!(pair.y("last"), 0.);
+}
+
+#[test]
+fn nested_pins_use_the_list_origin_and_skip_transparent_parents() {
+    let mut pair = Pair::over(r#"
+        VStack(spacing: 0) {
+            Rect().fillWidth().frame(height: 100)
+            ScrollView { List(spacing: 0) { for row in range(40) key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50) } }.fillWidth().fillHeight()
+        }.fillWidth().fillHeight()
+    "#, r#"
+        VStack(spacing: 0) {
+            Rect().fillWidth().frame(height: 10)
+            if true {
+                for n in [0] key n {
+                    Rect().fillWidth().frame(height: 20).rowPin(from: 1, until: nil).id("pin")
+                }
+            }
+        }.fillHeight().fillWidth()
+    "#, false);
+    pair.at(0.);
+    assert_eq!(pair.y("pin"), 150.);
+    pair.at(120.);
+    assert_eq!(pair.y("pin"), 100.);
+    pair.at(121.);
+    assert_eq!(pair.y("pin"), 100.);
+}
+
+#[test]
+fn held_changes_are_sorted_with_removed_ids_first_and_no_repeats() {
+    let mut pair = Pair::new(r#"
+        state log = []
+        on rowPinHeld(id, held, away) { log = log + ["\(id) \(held) \(away)"] }
+        ZStack(alignment: .topLeading) {
+            Rect().fillWidth().frame(height: 20).rowPin(id: "z", from: 0, until: 1)
+            Rect().fillWidth().frame(height: 20).rowPin(id: "a", from: 0, until: 2)
+            Rect().fillWidth().frame(height: 20).rowPin(id: "b", from: 1, until: 3)
+        }.fillHeight().fillWidth()
+    "#, false);
+    pair.at(0.);
+    pair.at(6.);
+    pair.at(7.);
+    assert_eq!(pair.log(), list(&["a true false", "z true false"].map(text)));
+    pair.at(56.);
+    assert_eq!(pair.log(), list(&["a true false", "z true false", "z false false", "a true true", "b true false"].map(text)));
+}
+
+#[test]
+fn an_entering_pin_releases_from_old_rows_or_stays_when_the_row_is_new() {
+    let mut pair = Pair::new(r#"
+        state split = false
+        ZStack(alignment: .topLeading) {
+            Rect().fillWidth().frame(height: 10).rowPin(from: 1, to: 4).id("before")
+            if split {
+                Rect().fillWidth().frame(height: 10).rowPin(from: 1, to: 4).id("added")
+                Rect().fillWidth().frame(height: 10).rowPin(from: 400).id("new")
+            }
+        }.fillWidth().fillHeight()
+    "#, false);
+    pair.at(0.);
+    pair.follow(true, 0.);
+    let rows = list(&(0..=400).map(int).collect::<Vec<_>>());
+    ask(pair.source.as_ref().unwrap().0, &[text("send"), num(pair.now), list(&[int(0), int(0), rows])]).unwrap();
+    ask(pair.overlay, &[text("send"), num(pair.now), list(&[int(0), int(0), vec![2]])]).unwrap();
+    pair.scroll(100.);
+    pair.follow(true, 0.);
+    assert_eq!(pair.y("before"), 50.);
+    pair.follow(false, 1.);
+    for (time, top) in [(0., 50.), (0.25, 25.), (0.5, 0.), (0.75, 0.), (1., 0.)] {
+        pair.now = 1.02 + time;
+        pair.follow(false, 0.);
+        for name in ["before", "added"] { assert!((pair.y(name) - top).abs() < 0.01, "{name} at {time}"); }
+        assert_eq!(pair.y("new"), 19_900.);
+    }
+}
+
+#[test]
+fn a_hold_stops_an_active_hop_and_does_not_keep_requesting_frames() {
+    let mut pair = Pair::new(fixture!("leader-switch"), false);
+    pair.at(440.);
+    pair.at(460.);
+    assert!(pair.motion().0);
+    pair.follow(true, 0.);
+    assert_eq!(pair.y("topic"), 28.);
+    assert_eq!(pair.wake("frameWake"), None);
+    pair.now += 1.;
+    pair.follow(true, 0.);
+    assert_eq!(pair.y("topic"), 28.);
+    assert_eq!(pair.wake("frameWake"), None);
+    pair.follow(false, 0.2);
+    assert_eq!(pair.y("topic"), 28.);
+    pair.now += 0.25;
+    pair.follow(false, 0.);
+    assert_eq!(pair.y("topic"), 60.);
+    assert_eq!(pair.wake("frameWake"), None);
+}
+
+#[test]
+fn header_tracks_a_drag_of_the_source_scroll_thumb() {
+    for scale in [1., 2.] {
+        let mut pair = Pair::over(&fixture!("source-list").replace("__rows__", "40"), fixture!("bottom-level"), false);
+        let source = pair.source.as_ref().unwrap();
+        let place = list(&[int(200), int(300), num(2.), int(1), num(scale), int(4096), int(0), int(0)]);
+        ask(source.0, &[text("render"), place, list(&[])]).unwrap();
+        pair.scale = scale;
+        pair.now = 2.;
+        pair.follow(false, 0.);
+        assert_eq!(pair.y("topic"), 50.);
+        source.send(0, [195., 20.], &[int(1)]);
+        for y in [32., 44., 56.] {
+            source.send(6, [195., y], &[num(3.)]);
+            let actual = with_page_snapshot(source.0, |s| s.layout.layout.offset(s.layout.element(pair.scroll).unwrap()).y).unwrap();
+            assert!(actual > pair.offset, "thumb moved to {y}, content offset {actual}");
+            pair.offset = actual;
+            pair.now += 1. / 60.;
+            pair.follow(false, 0.);
+            assert_eq!(pair.y("date"), 0.);
+            assert_eq!(pair.y("topic"), 30.);
+        }
+        let end = [195., 56.];
+        source.send(1, end, &[list(&end.map(num)), vec![1]]);
+        pair.follow(false, 0.);
+        assert_eq!(pair.wake("frameWake"), None);
+    }
+}
+
+#[test]
+fn a_pin_on_the_document_root_follows_the_list() {
+    for native in [false, true] {
+        let mut pair = Pair::new(r#"Rect().frame(height: 20).fillWidth().rowPin(from: 1, until: nil, line: 8).id("pin")"#, native);
+        for (offset, y) in [(0., 50.), (1., 49.), (70., 8.), (71., 8.)] {
+            pair.at(offset);
+            assert_eq!(pair.y("pin"), y);
+            assert_eq!(pair.count(), 1);
+        }
+        pair.source = None;
+        pair.follow(false, 0.);
+        assert_eq!(pair.y("pin"), 0.);
     }
 }

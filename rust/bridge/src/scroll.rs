@@ -1114,14 +1114,7 @@ pub fn route(
     }
 }
 
-pub use loom_runtime::display::{PinBounds, PinLayer, PinPlacement};
-
-#[repr(C)]
-#[derive(Default)]
-pub struct PinRange {
-    pub first: usize,
-    pub end: usize,
-}
+pub use loom_runtime::display::{PinBounds, PinPlacement};
 
 #[cfg(test)]
 #[repr(C)]

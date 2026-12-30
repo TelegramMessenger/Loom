@@ -6,7 +6,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Pins {
     pins: RowPins,
-    sent: HashMap<InstanceId, (u32, f64, bool)>,
+    sent: HashMap<InstanceId, (u32, f64, bool, f64)>,
 }
 
 impl Pins {
@@ -20,7 +20,9 @@ impl Pins {
         });
         if reset { self.sent.clear(); }
         w.floats(&[plan.offset])?;
-        w.byte(u8::from(reset) | u8::from(self.pins.departing) << 1)?;
+        let due = self.schedule().1;
+        w.byte(u8::from(reset) | u8::from(self.pins.departing) << 1 | u8::from(due.is_finite()) << 2)?;
+        if due.is_finite() { w.floats(&[due])?; }
         let size = w.0.len();
         w.u32(0)?;
         let mut count = 0_u32;
@@ -28,7 +30,8 @@ impl Pins {
             let Some(&shift) = plan.local.get(&id) else { continue };
             let fixed = plan.fixed.contains(&id);
             let motion = self.pins.motions.get(&id);
-            let layer = (at, shift, fixed);
+            let residual = motion.map_or(0., |m| m.residual);
+            let layer = (at, shift, fixed, residual);
             if motion.is_none() && self.sent.get(&id) == Some(&layer) { continue }
             self.sent.insert(id, layer);
             w.u64(id.0)?;
@@ -36,9 +39,13 @@ impl Pins {
                 w.u32(items.get(at as usize)?.node.0)?;
                 w.u32(crate::mac_display::name(items, at as usize))?;
             }
-            w.floats(&[shift])?;
+            w.floats(&[shift - residual])?;
             w.byte(u8::from(fixed))?;
-            w.floats(&[motion.and_then(|m| m.hop).unwrap_or_default()])?;
+            if let Some((distance, duration)) = motion.and_then(|m| m.hop) {
+                w.floats(&[residual, distance, duration])?;
+            } else {
+                w.floats(&[residual, 0.])?;
+            }
             for path in [motion.map(|m| &m.release), motion.map(|m| &m.glide)] {
                 w.count(path.map_or(0, Vec::len))?;
                 for &(time, y) in path.into_iter().flatten() { w.floats(&[time, y])?; }

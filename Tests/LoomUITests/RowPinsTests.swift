@@ -201,8 +201,7 @@ final class RowPinsTests: LoomUITestCase {
         XCTAssertNil(pins.element(withId: "p99"))
         XCTAssertEqual(try y("p51", in: pins), 270)
         XCTAssertEqual(try y("p50", in: pins), 170)
-        var entries = try XCTUnwrap(pins.rustPage?.observe([.string("pinEntries")]))
-        let built = try XCTUnwrap(entries.count())
+        let built = try XCTUnwrap(pins.plugin(LoomRowPins.self)?.changes.layers.count)
         XCTAssertGreaterThanOrEqual(built, 2); XCTAssertLessThanOrEqual(built, 7)
     }
 
@@ -380,7 +379,7 @@ final class RowPinsTests: LoomUITestCase {
         XCTAssertEqual(try y("topic", in: pins), 60)
         let slide = try XCTUnwrap(layer.animationKeys()?.compactMap { layer.animation(forKey: $0) as? CABasicAnimation }.first)
         XCTAssertEqual((slide.fromValue as? NSValue)?.pointValue.y, 28 - 60)
-        XCTAssertEqual(slide.duration, LoomRowPinPlan.hopDuration)
+        XCTAssertEqual(slide.duration, 0.35)
         layer.removeAllAnimations()
         hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         self.scroll(list, scroll, to: 440)
