@@ -32,9 +32,9 @@ public final class LoomContextInk {
         if refonts { measurer.reset() }
         self.labels = labels
         resources &+= 1
-        let colors = resolved.colors.compactMapValues { LoomTheme.srgbComponents($0).map { Value.list($0.map(Value.double)) } }
+        let colors = resolved.colors.compactMapValues { LoomTheme.srgbComponents($0).map { Value.list($0.map { .double(min(1, max(0, $0))) }) } }
         guard page.session?.request([.string("theme"), .record(colors), .null]) != nil else { return }
-        page.place(state, size, scale: 2, resources: resources)
+        page.place(state, size, scale: 2, resources: resources, dark: resolved.isDark)
     }
 
     private var inkBackend: LoomInkBackend? { LoomPictureBackends.current as? LoomInkBackend }

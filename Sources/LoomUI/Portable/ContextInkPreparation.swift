@@ -9,9 +9,9 @@ final class LoomInkPage {
         self.document = document
         session = LoomRustSession(document, trust, .standard, measurementEnvironment: DefaultEnvironment(), text: text, settings: LoomRustSession.initialSurface)
     }
-    @discardableResult func place(_ state: [String: Value], _ size: CGSize, scale: CGFloat, resources: Int) -> Bool {
+    @discardableResult func place(_ state: [String: Value], _ size: CGSize, scale: CGFloat, resources: Int, dark: Bool = false) -> Bool {
         let writes: [Value] = state.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
-        let surface: [Value] = [.double(size.width), .double(size.height), .int(0), .int(1), .double(scale), .int(0), .null, .int(resources)]
+        let surface: [Value] = [.double(size.width), .double(size.height), .int(0), .int(1), .double(scale), .int(dark ? 1 : 0), .null, .int(resources)]
         guard var reply = session?.request([.string("placedTree"), .list(surface), .list(writes)]), let placed = reply.readTree(document) else { return false }
         root = placed
         return true
