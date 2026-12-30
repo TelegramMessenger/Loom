@@ -5691,6 +5691,7 @@ impl<'doc> Page<'doc> {
 }
 
 pub mod effects;
+pub mod flights;
 pub mod hosted;
 pub(crate) mod row_drag;
 
