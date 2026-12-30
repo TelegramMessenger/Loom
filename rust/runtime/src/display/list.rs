@@ -627,7 +627,8 @@ impl PageLayout {
             if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && self.concealed.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && (into.exits == super::Exits::Skipped || !self.has_exit_styles()) && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
-                matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
+                paint.separate_plane
+                    || matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
                     || (node.kind == Kind::Media && self.is_fractional(layer.element) && super::scene::off_grid(layer.frame, grid.backing.max(1.)))
                     || (paint.opacity > super::scene::UNSEEN && into.is_visible(at) && self.stands_between_pixels(layer.element, layer.frame, grid.density()))
                     || (node.kind == Kind::Text && (paint.clips || self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
