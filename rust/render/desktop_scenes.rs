@@ -1102,6 +1102,81 @@ ZStack {
     }
 
     #[cfg(feature = "capture")]
+    fn sampled_element(reader: &str, hidden: bool) -> [[u8; 4]; 2] {
+        use super::super::{DesktopPages, Placing, Surface};
+        use crate::desktop::{stage, window::tests::page_config};
+        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
+
+        let _guard = exclusive();
+        let hide = if hidden { ".hidden(true)" } else { "" };
+        let source = format!(r##"
+shader tint """
+LOOM_COLOR_EFFECT(tint) {{ return half4(inputs.sample0(position / u.size)) * color.a; }}
+"""
+shader over """
+LOOM_LAYER_EFFECT(over) {{ return half4(inputs.sample0(position / u.size)) * layer.sample(position).a; }}
+"""
+shader glaze """
+LOOM_MATERIAL(glaze) {{ return half4(inputs.sample0(float2(0.75, 0.5)).rgb, 1); }}
+"""
+HStack(spacing: 0) {{
+    ZStack {{
+        HStack(spacing: 0) {{
+            Rect().fill("#FF0000").frame(width: 10, height: 20)
+            Rect().fill("#0000FF").frame(width: 10, height: 20)
+        }}.frame(width: 20, height: 20).id("art"){hide}
+    }}.frame(width: 20, height: 20).opacity(0)
+    {reader}
+}}.frame(width: 40, height: 20).background("#000000")
+"##);
+        let options = Options {
+            trust: CompileTrust::App, prelude: None, libraries: &Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let document = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+        let mut config = page_config(1., 0, &[]);
+        config[15..23].copy_from_slice(&40f64.to_le_bytes());
+        config[24..32].copy_from_slice(&20f64.to_le_bytes());
+        let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(page.state, 0);
+        let mut pages = DesktopPages::default();
+        let surface = Surface { width: 40., height: 20., scale: 1., effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        pages.frame();
+        pages.begin_at(10.);
+        stage::begin(stage::rect(0., 0., surface.width, surface.height), surface.scale);
+        panel::loom_panel_begin(surface.width, surface.height);
+        let placed = pages.place(page.id, surface, placing);
+        let picture = panel::finish_texture(surface.scale);
+        stage::end();
+        assert!(loom_bridge::loom_bridge_free(page.id));
+        assert_eq!(placed, Ok(true));
+        let (width, height, rgba) = picture.unwrap();
+        assert_eq!((width, height), (40, 20));
+        [25, 35].map(|x| rgba.as_chunks::<4>().0[10 * width + x])
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn element_input_reaches_color_and_layer_effects() {
+        let expected = [[255, 0, 0, 255], [0, 0, 255, 255]];
+        for effect in [r#"colorEffect("tint""#, r#"layerEffect("over""#] {
+            let reader = format!(r##"Rect().fill("#FFFFFF").frame(width: 20, height: 20).{effect}, textures: [["element": "art"]])"##);
+            assert_eq!(sampled_element(&reader, false), expected, "{effect}");
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn element_input_reaches_the_material_of_a_scene() {
+        let reader = r#"Scene3D(camera: ["position": [0, 0, 3], "target": [0, 0, 0]]) {
+            Mesh(.box).size([9, 9, 1]).material(.shader("glaze", textures: [["element": "art", "wrap": "zero"]]))
+        }.frame(width: 20, height: 20)"#;
+        assert_eq!(sampled_element(reader, false), [[0, 0, 255, 255]; 2]);
+        assert_eq!(sampled_element(reader, true), [[0, 0, 0, 255]; 2]);
+    }
+
+    #[cfg(feature = "capture")]
     fn check_shader_planes(scale: usize, moving: bool, guarded: bool) {
         use super::super::{DesktopPages, Placing, Surface};
         use crate::desktop::{stage, window::tests::page_config};
