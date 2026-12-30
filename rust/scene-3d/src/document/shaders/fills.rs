@@ -654,11 +654,11 @@ impl DocumentFills {
         self.keep(element, cost, shader, size, scale, pictures, || Some((*machine).clone()))
     }
 
-    fn chain_steps(&mut self, session: &Session<'_>, shader: &SceneShader) -> Option<Vec<ChainStep>> {
+    fn chain_steps(&mut self, session: &Session<'_>, shader: &SceneShader, scale: f64) -> Option<Vec<ChainStep>> {
         shader
             .passes
             .iter()
-            .filter(|step| !step.blur.is_some_and(|blur| blur.radius == [0.; 2]))
+            .filter(|step| !step.blur.is_some_and(|blur| blur.radius[0].max(blur.radius[1]) * scale as f32 <= 0.01))
             .map(|step| {
                 let (cost, pass) = if let Some(blur) = step.blur {
                     let taps = blur.radius.map(|r| (r.min(MAX_BLUR_SIGMA) * 3.).ceil() as u64);
@@ -750,7 +750,7 @@ impl DocumentFills {
     ) -> Option<FillImage> {
         let (cost, machine) = self.compiled_fill(session, &shader.name, &[Kind::Fill])?;
         let mut steps = vec![ChainStep { cost, pass: ChainPass::Shader(machine), arguments: shader.arguments, scale: [1.; 2] }];
-        steps.extend(self.chain_steps(session, shader)?);
+        steps.extend(self.chain_steps(session, shader, scale)?);
         let is_moving = shader.moving || pictures.is_moving;
         let whole = self.sides((chain_cost(&steps) * 16.).round() as u64, is_moving, size, scale)?;
         if let Some(kept) = element.and_then(|element| self.kept.get_mut(&element))
@@ -967,7 +967,7 @@ impl DocumentFills {
         };
         let weight = PIXEL_WORK + weight_extra;
         let (packed, quads) = pack_instances(instances, atlas);
-        let steps = self.chain_steps(session, shader)?;
+        let steps = self.chain_steps(session, shader, scale)?;
         let chain = chain_cost(&steps);
         let settle = |known: Option<ChainWork>| -> Option<Settled> {
             let mut fit = whole;
