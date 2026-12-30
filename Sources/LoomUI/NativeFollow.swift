@@ -148,7 +148,7 @@ extension LoomView {
                     processed[stop] = union
                     let unionTransforms = union & 1 != 0, unionOpacity = union & 2 != 0
                     let unionPaths = unionTransforms ? (unionOpacity ? LoomNativeFollow.layerPaths : LoomNativeFollow.nativeMotionPaths) : (unionOpacity ? LoomNativeFollow.opacityPaths : LoomNativeFollow.none)
-                    let outer = followedMotion(from: scroll, until: nil, target: LoomFollowTarget(layer: containerLayer, space: space), own: nil, appearing: nil, paths: unionPaths, transforms: unionTransforms, opacity: unionOpacity)
+                    let outer = followedMotion(from: scroll, until: nil, target: LoomFollowTarget(layer: containerLayer, space: space), own: nil, appearing: nil, paths: unionPaths, opacity: unionOpacity)
                     followedTargets.apply(outer.animations, to: containerLayer, ownsFilters: containerLayer is LoomLayer)
                     if unionOpacity {
                         var previous = container.followedOpacity
@@ -160,10 +160,10 @@ extension LoomView {
             if control.view.layer == nil, motion || opacity { control.view.wantsLayer = true }
             guard let layer = control.view.layer, let space = layer.superlayer ?? superview.layer else { continue }
             let target = LoomFollowTarget(layer: layer, space: space)
-            let followed = followedMotion(from: e, until: stop, target: target, own: e, appearing: appearing, paths: pressed ? LoomNativeFollow.none : paths, transforms: transforms, opacity: opacity)
+            let followed = followedMotion(from: e, until: stop, target: target, own: e, appearing: appearing, paths: pressed ? LoomNativeFollow.none : paths, opacity: opacity)
             var animations = followed.animations
             if ownOnly, let parent = e.parent {
-                let own = followedMotion(from: e, until: ObjectIdentifier(parent), target: target, own: e, appearing: appearing, paths: LoomNativeFollow.nativeMotionPaths, transforms: true, opacity: false)
+                let own = followedMotion(from: e, until: ObjectIdentifier(parent), target: target, own: e, appearing: appearing, paths: LoomNativeFollow.nativeMotionPaths, opacity: false)
                 animations.merge(own.animations)
             }
             followedTargets.apply(animations, to: layer, ownsFilters: layer is LoomLayer)
@@ -173,7 +173,7 @@ extension LoomView {
                 var mask = layer.mask
                 for owner in owners {
                     guard let current = mask, current.name == LoomNativeFollow.clipMaskName else { break }
-                    let below = followedMotion(from: e, until: owner, target: target, own: e, appearing: appearing, paths: motionPaths, transforms: transforms, opacity: false).animations
+                    let below = followedMotion(from: e, until: owner, target: target, own: e, appearing: appearing, paths: motionPaths, opacity: false).animations
                     followedTargets.apply(below.excluding(inner).countered(flipped: layer.isGeometryFlipped), to: current, ownsFilters: current is LoomLayer)
                     inner = below
                     mask = current.mask
@@ -206,7 +206,7 @@ extension LoomView {
             }
             guard followedTargets.contains(anchor.layer) || touches(parent, dirty) else { continue }
             let followed = followedMotion(from: parent, until: stop, target: target, own: nil, appearing: nil,
-                                          paths: LoomNativeFollow.transformPaths, transforms: true, opacity: false)
+                                          paths: LoomNativeFollow.transformPaths, opacity: false)
             followedTargets.apply(followed.animations, to: anchor.layer, ownsFilters: anchor.layer is LoomLayer)
         }
     }
@@ -215,7 +215,7 @@ extension LoomView {
         (key == "appear" || key == "appearOpacity") && (element === own || element === appearing)
     }
 
-    private func followedMotion(from start: Element, until stop: ObjectIdentifier?, target: LoomFollowTarget, own: Element?, appearing: Element?, paths: Set<String>, transforms: Bool, opacity: Bool) -> (animations: LoomFollowedAnimations, opacity: Float) {
+    private func followedMotion(from start: Element, until stop: ObjectIdentifier?, target: LoomFollowTarget, own: Element?, appearing: Element?, paths: Set<String>, opacity: Bool) -> (animations: LoomFollowedAnimations, opacity: Float) {
         let readsOpacity = opacity && runtime.hasOpacity
         var levels = LoomFollowedLevels()
         var animatedLayer: ObjectIdentifier?
@@ -243,15 +243,9 @@ extension LoomView {
             guard let source = element.renderObject as? LoomLayer else { continue }
             var tag: String?
             for (key, stamp) in source.followStamps where !skipsAppear(key, element, own, appearing) {
-                guard let animation = source.animation(forKey: key), key == LoomNativeFollow.matchedPositionKey || LoomNativeFollow.isFollowable(animation, paths: LoomNativeFollow.layerPaths, repeating: element === own) else { continue }
+                guard let animation = source.animation(forKey: key), LoomNativeFollow.isFollowable(animation, paths: LoomNativeFollow.layerPaths, repeating: element === own) else { continue }
                 if LoomNativeFollow.animates(animation, "opacity"), animatedLayer != ObjectIdentifier(source) { continue }
-                let mirrors: LoomFollowedAnimations
-                if key == LoomNativeFollow.matchedPositionKey {
-                    guard transforms else { continue }
-                    mirrors = LoomNativeFollow.matchedMirrors(position: animation, size: source.animation(forKey: LoomNativeFollow.matchedSizeKey), source: source, target: target, stamp: stamp)
-                } else {
-                    mirrors = LoomNativeFollow.mirrors(of: animation, from: source, to: target, stamp: stamp, paths: paths, opacityFactor: levels.still, repeating: element === own)
-                }
+                let mirrors = LoomNativeFollow.mirrors(of: animation, from: source, to: target, stamp: stamp, paths: paths, opacityFactor: levels.still, repeating: element === own)
                 guard !mirrors.isEmpty else { continue }
                 let name = tag ?? String(UInt(bitPattern: ObjectIdentifier(source).hashValue), radix: 36)
                 tag = name

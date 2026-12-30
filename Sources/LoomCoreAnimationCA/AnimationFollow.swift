@@ -253,37 +253,6 @@ package enum LoomNativeFollow {
         }
     }
 
-    package static func matchedMirrors(position: CAAnimation, size: CAAnimation?, source: CALayer, target: LoomFollowTarget, stamp: LoomFollowStamp) -> LoomFollowedAnimations {
-        guard let basic = position as? CABasicAnimation, !basic.isAdditive, let from = (basic.fromValue as? NSValue)?.pointValue,
-              let g = LoomFollowGeometry(source: source, target: target) else { return LoomFollowedAnimations() }
-        let endSize = source.bounds.size
-        let startSize = ((size as? CABasicAnimation)?.fromValue as? NSValue)?.sizeValue ?? endSize
-        var move = LoomFollowedMove()
-        move.add(position: from, to: source.position)
-        move.add(bounds: CGRect(origin: .zero, size: startSize), to: CGRect(origin: .zero, size: endSize), anchor: source.anchorPoint)
-        return additiveSteps(move, in: g, step: basic, original: basic, source: source, target: target.layer, stamp: stamp)
-    }
-
-    private static func additiveSteps(_ move: LoomFollowedMove, in g: LoomFollowGeometry, step: CABasicAnimation, original: CAAnimation, source: CALayer, target: CALayer, stamp: LoomFollowStamp) -> LoomFollowedAnimations {
-        var result = LoomFollowedAnimations()
-        for (axis, offset) in move.startOffsets(in: g) {
-            guard let additive = step.copy() as? CABasicAnimation else { continue }
-            additive.keyPath = axis.keyPath
-            additive.fromValue = NSNumber(value: offset)
-            additive.toValue = NSNumber(value: 0)
-            additive.byValue = nil
-            additive.isAdditive = true
-            additive.delegate = nil
-            var mirror: CAAnimation = additive
-            if let group = original as? CAAnimationGroup, let wrapper = group.copy() as? CAAnimationGroup {
-                wrapper.animations = [additive]
-                mirror = wrapper
-            }
-            result.tracks[axis.suffix] = retimed(mirror, original: original, source: source, target: target, stamp: stamp)
-        }
-        return result
-    }
-
     package static func followPress(_ key: String, from source: CALayer, on target: LoomFollowTarget, mirrorKey: String) {
         guard let basic = source.animation(forKey: key) as? CABasicAnimation, basic.keyPath == "transform.scale",
               let from = (basic.fromValue as? NSNumber).map({ CGFloat($0.doubleValue) }), let to = (basic.toValue as? NSNumber).map({ CGFloat($0.doubleValue) }),
