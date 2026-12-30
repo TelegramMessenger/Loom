@@ -343,12 +343,10 @@ crate::border! {
     answer loom_color_transform = crate::page::color::transform;
     answer loom_property_aliases = crate::page::style::aliases;
     answer loom_document_function_uses = crate::page::document::function_uses;
-    answer loom_expression_prepare = crate::page::expression::prepare;
     answer loom_markdown_rich = crate::markdown::rich;
     answer loom_spans_parse = crate::page::spans::parse;
     answer loom_text_feature_tags = crate::page::fonts::features;
     answer loom_text_weights = crate::page::fonts::weights;
-    answer loom_spans_highlight = crate::markdown::highlight;
     answer loom_markdown_template = crate::markdown::template;
     answer loom_markdown_insert = crate::markdown::insert;
     answer loom_markdown_substitute = crate::markdown::substitute;
@@ -1731,7 +1729,8 @@ pub extern "C" fn loom_page_open_hosted(
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_expression_evaluate(
-    id: u64,
+    program: *const u8,
+    program_length: usize,
     expr: u32,
     app: bool,
     input: *const u8,
@@ -1740,8 +1739,16 @@ extern "C" fn loom_expression_evaluate(
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         let Some(call) = call else { return REFUSED_ANSWER; };
-        lend(input, length, |args| {
-            crate::page::expression::evaluate(id, expr, app, args, crate::page::host::Asker::new(id, call))
+        lend(program, program_length, |code| {
+            lend(input, length, |args| {
+                crate::page::expression::evaluate(
+                    code,
+                    expr,
+                    app,
+                    args,
+                    crate::page::host::Asker::new(0, call),
+                )
+            })
         })
     })
 }
@@ -1779,7 +1786,7 @@ extern "C" fn loom_ca_scene_asset(id: u64, width: usize, height: usize, input: *
     guard(false, || count <= 128 << 20 && lend(input, count, |data| {
         data.is_some_and(|data| crate::scene_files::deliver(id, width, height, data)
             || crate::mac_display::panels::deliver(id, width, height, data)
-            || crate::mac_display::scene_letters::deliver(id, width, height, data))
+            || id == crate::mac_display::scene_letters::FONT && crate::mac_display::scene_letters::deliver(width, height, data))
     }))
 }
 
@@ -2462,28 +2469,6 @@ extern "C" fn loom_pixels_bounds(
     length: usize,
 ) -> u32 {
     fill(path, count, bounds, length, pixels::bounds)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_pixels_box_blur(
-    pixels: *mut u8,
-    length: usize,
-    width: usize,
-    height: usize,
-    stride: usize,
-    kernel: usize,
-    passes: usize,
-) -> u32 {
-    change(
-        (no_input(), 0),
-        (no_input(), 0),
-        (no_input(), 0),
-        (pixels, length),
-        |_, _, _, pixels| {
-            loom_pixels::box_blur(pixels, width, height, stride, kernel, passes);
-            true
-        },
-    )
 }
 
 numbers!(pixels::LoomPixelBlur);
@@ -7688,7 +7673,6 @@ control_calls! {
     fn loom_stretch_advance(id:u64,tick:scroll::StretchTick) -> scroll::StretchStep = scroll::StretchStep::EMPTY, scroll::advance(id,tick);
     fn loom_stretch_plan(id:u64) -> scroll::StretchPlan = scroll::StretchPlan::EMPTY, scroll::snapshot(id);
     fn loom_stretch_settling(id:u64) -> bool = false, scroll::settling(id);
-    fn loom_stretches(track:scroll::ScrollEdges,y:f64) -> bool = false, loom_runtime::controls::stretch::stretches(track.into(),y);
     fn loom_stretch_reaches(track:scroll::ScrollEdges,y:f64) -> bool = false, loom_runtime::controls::stretch::reaches(track.into(),y);
     fn loom_stretch_held(track:scroll::ScrollEdges,y:f64) -> f64 = y, loom_runtime::controls::stretch::held(track.into(),y);
     fn loom_glide_frame(target:f64,now:f64,period:f64) -> f64 = now, scroll::frame(target,now,period);
@@ -9298,7 +9282,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_scroll_stretches(edges:ScrollEdges,vertical:bool,offset:f64,delta:f64) -> bool = false, scroll::stretches(edges,vertical,offset,delta);
 }
 
 control_calls! {
