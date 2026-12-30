@@ -24,7 +24,6 @@ final class PageFieldTests: DesktopTextTestCase {
 
     private func typing(_ screen: Screen, _ id: String, line: UInt = #line) throws -> TypedField {
         XCTAssertNil(screen.painter.field, line: line)
-        XCTAssertNil(screen.painter.timeEntry, line: line)
         XCTAssertEqual(screen.rustFieldElement?.style.id, id, line: line)
         return try XCTUnwrap(screen.typing, line: line)
     }
