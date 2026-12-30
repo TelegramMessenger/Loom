@@ -4,7 +4,7 @@ use loom_compiler::Document;
 use loom_motion::transforms::Matrix;
 use loom_runtime::{
     controls::Point,
-    host::{DrawsSymbol, TextQueries, TextStyles},
+    host::{DrawsSymbol, PictureSource, TextQueries, TextStyles},
     layout::{
         box_model::Size,
         engine::TextAnswer,
@@ -122,6 +122,7 @@ pub trait LayoutHost {
     }
     fn set_text_styles(&mut self, _styles: Option<&TextStyles>) {}
     fn set_theme_pictures(&mut self, _folder: Option<&Path>) {}
+    fn set_pictures(&mut self, _source: Option<PictureSource>) {}
     fn lines(
         &mut self,
         item: TextItem<'_>,
@@ -158,6 +159,10 @@ impl<T: TextHost> LayoutHost for T {
     }
     fn set_theme_pictures(&mut self, folder: Option<&Path>) {
         TextHost::set_theme_pictures(self, folder)
+    }
+
+    fn set_pictures(&mut self, source: Option<PictureSource>) {
+        TextHost::set_pictures(self, source)
     }
     fn lines(
         &mut self,

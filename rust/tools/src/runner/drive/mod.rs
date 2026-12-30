@@ -101,7 +101,8 @@ fn open<T>(
         scenario.validate(&prepared.compiled, prepared.registry)?;
         let palette = theme
             .map(|value| theme::load(value, &mut scenario))
-            .transpose()?;
+            .transpose()?
+            .map(|(colors, _)| colors);
         let surface = Surface {
             scale,
             palette,
@@ -132,7 +133,7 @@ fn prepared<'a>(file: &Path, env: &'a Environment) -> Result<Prepared<'a>, Inspe
         .map_err(InspectionError::Compile)?;
     Ok(located(file, compiled, &env.libraries, env, file.parent())?)
 }
-fn located<'a>(
+pub(super) fn located<'a>(
     file: &Path,
     compiled: Compiled,
     libraries: &'a Libraries,

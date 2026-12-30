@@ -919,7 +919,7 @@ fn command_using(
     ))
 }
 
-pub(super) fn output_path(path: &str) -> Result<PathBuf, String> {
+pub(super) fn output_path(path: impl AsRef<Path>) -> Result<PathBuf, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let mut output = PathBuf::new();
     for component in path.components() {
@@ -1001,10 +1001,14 @@ pub(super) fn check_output(path: &Path, protected: &[PathBuf]) -> Result<(), Str
     }
 }
 
-struct OutputStage(PathBuf);
+pub(super) struct OutputStage(PathBuf);
 
 impl OutputStage {
-    fn new(parent: &Path) -> Result<Self, String> {
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(super) fn new(parent: &Path) -> Result<Self, String> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         loop {
             let index = NEXT.fetch_add(1, Ordering::Relaxed);

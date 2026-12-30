@@ -190,6 +190,7 @@ pub(super) struct Surface {
     pub rows: RowWindow,
     pub suspend_sources: bool,
     pub record_app_actions: bool,
+    pub pictures: Option<loom_runtime::host::PictureSource>,
 }
 
 pub(super) struct Screen<'a> {
@@ -293,6 +294,7 @@ impl Screen<'_> {
         };
         let styles = project.and_then(|theme| theme.fonts.as_ref());
         host.set_text_styles(styles);
+        host.set_pictures(surface.pictures);
         let palette = surface.palette.or_else(|| Some(project?.palette()));
         let simulate_mocks = !surface.suspend_sources && (p.simulate_mocks || p.journal.is_some());
         let mut values = scenario.state.values().collect::<Vec<_>>();

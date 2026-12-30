@@ -1,10 +1,14 @@
 mod data;
 mod flashes;
+mod named;
 mod needless_drawing;
 mod rows_jump;
+mod set;
 
 use super::{
-    Prepared, Screen, drive, registry,
+    Prepared, Screen, compiled,
+    drive::{self, theme},
+    nearby,
     screen::Surface,
     shot,
     values::{export, reason},
@@ -23,11 +27,13 @@ use loom_runtime::{
     layout::{box_model::Size, tree::Kind},
 };
 use flashes::Flashes;
+use named::{Arrivals, Named};
 use needless_drawing::NeedlessDrawing;
 use rows_jump::RowsJump;
+use set::{Folder, Shot, Variant};
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     time::Instant,
 };
@@ -44,6 +50,10 @@ pub(crate) struct Request<'a> {
     pub find: Option<&'a str>,
     pub size: Option<(f64, f64)>,
     pub scale: Option<f64>,
+    pub theme: Option<&'a str>,
+    pub media: Option<&'a str>,
+    pub icons: Option<&'a str>,
+    pub pictures: Option<&'a str>,
     pub paint: &'a shot::Paint<'a>,
 }
 
@@ -88,6 +98,7 @@ pub(crate) struct Report {
     steps: Vec<&'static str>,
     runs: Vec<Run>,
     findings: Vec<Finding>,
+    pictures: Option<Vec<Shot>>,
 }
 
 impl Report {
@@ -102,6 +113,10 @@ impl Report {
             format!("{file}:{line}: {kind}: {message} ({element}, data {data}, step {step}, frame {frame})")
         };
         self.findings.iter().map(line).collect::<Vec<_>>().join("\n")
+    }
+
+    pub(crate) fn saved(&self) -> Option<usize> {
+        self.pictures.as_ref().map(Vec::len)
     }
 
     pub(crate) fn runs(&self) -> impl Iterator<Item = String> + '_ {
@@ -123,11 +138,15 @@ impl Report {
                 ("seconds", Value::Double(run.seconds)),
             ])
         });
-        printed(&object([
+        let mut report = object([
             ("document", Value::string(&self.document)),
             ("runs", Value::list(runs.collect())),
             ("findings", Value::list(self.findings.iter().map(Finding::value).collect())),
-        ]))
+        ]);
+        if let (Value::Record(report), Some(pictures)) = (&mut report, &self.pictures) {
+            report.set("pictures", Value::list(pictures.iter().map(Shot::value).collect()));
+        }
+        printed(&report)
     }
 }
 
@@ -273,34 +292,107 @@ pub(crate) fn run(file: &Path, env: &Environment, base: &Scenario, request: &Req
     let steps = chosen(request.steps, STEPS, "step", "steps")?;
     let data = chosen(request.data, DATA, "data", "data")?;
     let kinds = chosen(request.find, KINDS, "finding", "findings")?;
-    let libraries = registry(file, env)?;
+    let folder = request.pictures.map(|path| Folder::new(Path::new(path))).transpose()?;
+    if folder.is_some() && (data.is_empty() || data.iter().collect::<HashSet<_>>().len() != data.len()) {
+        return Err("--pictures needs one or more distinct data names".into());
+    }
     let source = std::fs::read_to_string(file).map_err(|error| error.to_string())?;
-    let page = shot::prepare_source(Some(file), &source, env, &libraries, true)?;
+    let (document, libraries) = compiled(file, &source, env, true)?;
+    let mut page = drive::located(file, document, &libraries, env, None)?;
     let mut base = base.clone();
     if let Some((width, height)) = request.size {
         (base.width, base.height) = (Some(width), Some(height));
     }
     base.width.get_or_insert(380.);
     base.height.get_or_insert(720.);
-    let check = Check { page: &page, base: &base, scale: request.scale, paint: request.paint, steps: &steps, kinds: &kinds };
+    let theme = theme_file(file, request.theme);
+    let mut themes = Vec::new();
+    for name in std::iter::once(base.theme.clone()).chain(folder.iter().flat_map(|_| ["light", "dark"].map(|name| Some(name.into())))) {
+        let mut scenario = Scenario { theme: name, ..Scenario::default() };
+        if let (_, Some(decoded)) = load_theme(theme.as_deref(), &mut scenario)? {
+            themes.push((scenario.theme.unwrap_or_default(), decoded));
+        }
+    }
+    page.themes = themes.into();
+    let beside = |given: Option<&str>, name: &str| given.map(PathBuf::from).or_else(|| nearby(file, name));
+    let icons = request.icons.map(PathBuf::from).or_else(|| {
+        let folders = file.ancestors().skip(1).take(4).flat_map(|folder| [folder.join("icons"), folder.join("assets/icons")]);
+        folders.into_iter().find(|folder| folder.is_dir()).or_else(|| nearby(file, "icons.lvt"))
+    });
+    let named = Rc::new(Named::load(beside(request.media, "media/media.json").as_deref(), icons.as_deref())?);
+    let check = Check {
+        page: &page,
+        base: &base,
+        theme: theme.as_deref(),
+        named: &named,
+        scale: request.scale,
+        paint: request.paint,
+        steps: &steps,
+        kinds: &kinds,
+    };
     let mut report = Report {
         document: file.display().to_string(),
         steps: steps.clone(),
         runs: Vec::new(),
         findings: Vec::new(),
+        pictures: None,
     };
     let mut seen = HashSet::new();
-    for name in data {
+    for name in &data {
         let (run, findings) = check.data(name)?;
         report.runs.push(run);
         report.findings.extend(findings.into_iter().filter(|finding| seen.insert((finding.kind, finding.line))));
     }
+    if let Some(folder) = folder {
+        let (document, _) = compiled(file, &source, env, true)?;
+        let mut long = drive::located(file, document, &libraries, env, None)?;
+        long.themes = page.themes.clone();
+        let longer = env.strings.iter().map(|(key, text)| (key.clone(), set::longer(text))).collect();
+        long.translations = super::Runner::with_strings(env, &longer)?.translations;
+        let long = Check { page: &long, ..check };
+        let mut shots = Vec::new();
+        for name in &data {
+            for variant in Variant::all() {
+                shots.push(folder.take(if variant.is_long { &long } else { &check }, variant, name)?);
+            }
+        }
+        folder.publish()?;
+        report.pictures = Some(shots);
+    }
     Ok(report)
 }
 
+fn theme_file(screen: &Path, given: Option<&str>) -> Option<String> {
+    if given.is_some_and(|given| given.to_ascii_lowercase().contains(".json")) {
+        return given.map(str::to_owned);
+    }
+    let Some(path) = nearby(screen, "theme/themes.json") else {
+        return given.map(str::to_owned);
+    };
+    Some(given.into_iter().fold(path.display().to_string(), |path, name| format!("{path}:{name}")))
+}
+
+type Theme = (Vec<(String, loom_runtime::display::Rgba)>, Option<crate::theme_export::Decoded>);
+
+fn load_theme(theme: Option<&str>, scenario: &mut Scenario) -> Result<Theme, String> {
+    let usual = if scenario.theme.as_deref() == Some("dark") { "Night" } else { "Day" };
+    theme::load(theme.unwrap_or(usual), scenario)
+}
+
+fn next_frame(screen: &mut Screen<'_>, arrivals: &Arrivals, index: usize, millis: f64) -> Result<(), String> {
+    if arrivals.at(index) {
+        screen.viewport.page.remeasure();
+        screen.layout()?;
+    }
+    screen.advance(millis)
+}
+
+#[derive(Clone, Copy)]
 struct Check<'a> {
     page: &'a Prepared<'a>,
     base: &'a Scenario,
+    theme: Option<&'a str>,
+    named: &'a Rc<Named>,
     scale: Option<f64>,
     paint: &'a shot::Paint<'a>,
     steps: &'a [&'static str],
@@ -308,26 +400,47 @@ struct Check<'a> {
 }
 
 impl Check<'_> {
-    fn open<T>(&self, data: &str, many: usize, play: impl FnOnce(&mut Screen<'_>, usize) -> Result<T, String>) -> Result<T, String> {
-        let mut scenario = self.base.clone();
-        let rows = data::fill(data, &self.page.compiled, &mut scenario, many);
-        scenario.validate(&self.page.compiled, self.page.registry)?;
-        let surface = Surface { scale: self.scale, ..Surface::default() };
-        Screen::run_on(self.page, &scenario, surface, |screen| play(screen, rows))
+    fn open<T>(
+        &self,
+        data: &str,
+        many: usize,
+        variant: Option<Variant>,
+        play: impl FnOnce(&mut Screen<'_>, usize, &Arrivals) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let document = &self.page.compiled;
+        let mut scenario = variant.map_or_else(|| self.base.clone(), |variant| variant.scenario(self.base, document));
+        let rows = data::fill(data, document, &mut scenario, many);
+        scenario.validate(document, self.page.registry)?;
+        let (palette, _) = load_theme(self.theme, &mut scenario)?;
+        let arrivals = Arrivals::new(self.named);
+        let surface = Surface {
+            scale: if variant.is_some() { Some(1.) } else { self.scale },
+            palette: Some(palette),
+            pictures: Some(arrivals.source()),
+            ..Surface::default()
+        };
+        Screen::run_on(self.page, &scenario, surface, |screen| {
+            if !scenario.update.is_empty() {
+                screen.set(&scenario.update)?;
+            }
+            play(screen, rows, &arrivals)
+        })
+    }
+
+    fn many(&self, name: &str, variant: Option<Variant>) -> Result<usize, String> {
+        if name != "many" {
+            return Ok(data::MANY);
+        }
+        let eager = |many| self.open(name, many, variant, |screen, rows, _| Ok((rows, eager_rows(screen))));
+        let (rows, before) = eager(data::BUILT / 2)?;
+        let grows = rows > 0 && eager(data::BUILT)?.1 >= before + (before / 4).max(4);
+        Ok(if grows { data::BUILT } else { data::MANY })
     }
 
     fn data(&self, name: &str) -> Result<(Run, Vec<Finding>), String> {
         let started = Instant::now();
-        let mut many = data::MANY;
-        if name == "many" {
-            let eager = |many| self.open(name, many, |screen, rows| Ok((rows, eager_rows(screen))));
-            let (rows, before) = eager(data::BUILT / 2)?;
-            if rows > 0 && eager(data::BUILT)?.1 >= before + (before / 4).max(4) {
-                many = data::BUILT;
-            }
-        }
-        let play = |many| self.open(name, many, |screen, rows| self.play(screen, name, rows));
-        let played = match play(many)? {
+        let play = |many| self.open(name, many, None, |screen, rows, arrivals| self.play(screen, name, rows, arrivals));
+        let played = match play(self.many(name, None)?)? {
             None => play(data::BUILT)?,
             played => played,
         };
@@ -336,7 +449,13 @@ impl Check<'_> {
         Ok((run, findings))
     }
 
-    fn play(&self, screen: &mut Screen<'_>, data: &str, rows: usize) -> Result<Option<(Run, Vec<Finding>)>, String> {
+    fn play(
+        &self,
+        screen: &mut Screen<'_>,
+        data: &str,
+        rows: usize,
+        arrivals: &Arrivals,
+    ) -> Result<Option<(Run, Vec<Finding>)>, String> {
         let mut jumps = self.kinds.contains(&RowsJump::NAME).then(RowsJump::default);
         let mut flashes = self.kinds.contains(&Flashes::NAME).then(Flashes::default);
         let mut needless = self.kinds.contains(&NeedlessDrawing::NAME).then(NeedlessDrawing::default);
@@ -360,7 +479,7 @@ impl Check<'_> {
                 }
                 Turn::Resize(width) => screen.viewport.size.width = width,
             }
-            screen.advance(if index == 0 { 0. } else { FRAME })?;
+            next_frame(screen, arrivals, index, if index == 0 { 0. } else { FRAME })?;
             screen.draw(&mut display);
             let now = Some(screen.runtime.revision());
             let rows_changed = revision != now && rows_changed(screen, &mut keys)?;
@@ -559,6 +678,10 @@ mod tests {
                 find: Some(find),
                 size: None,
                 scale: None,
+                theme: None,
+                media: None,
+                icons: None,
+                pictures: None,
                 paint: &|_, _| Err("no picture".into()),
             };
             let report = run(&file, &Environment::default(), &Scenario::default(), &request);

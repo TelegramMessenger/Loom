@@ -445,7 +445,8 @@ fn check_screen(
     let paint = paint.ok_or("--check needs the desktop-tools build of loom-tools for text and pictures")?;
     let mut options = OPTIONS.to_vec();
     options.extend([
-        "--data", "--steps", "--find", "--scenario", "--mock", "--size", "--scale", "--strings",
+        "--data", "--steps", "--find", "--scenario", "--mock", "--size", "--scale", "--strings", "--theme", "--media", "--icons",
+        "--pictures",
     ]);
     let mut args = args.to_vec();
     let json = match args.iter().position(|arg| arg == "--json") {
@@ -480,6 +481,10 @@ fn check_screen(
         find: get("--find"),
         size,
         scale: crate::runner::drive::scale(&parsed)?,
+        theme: get("--theme"),
+        media: get("--media"),
+        icons: get("--icons"),
+        pictures: get("--pictures"),
         paint,
     };
     let scenario = scenarios.resolve(get("--scenario").unwrap_or("default"))?;
@@ -492,6 +497,9 @@ fn check_screen(
     }
     for run in report.runs() {
         eprintln!("{run}");
+    }
+    if let (Some(count), Some(folder)) = (report.saved(), request.pictures) {
+        eprintln!("Saved {count} pictures in {folder}");
     }
     Ok(report.is_clean())
 }
