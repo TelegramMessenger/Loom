@@ -92,7 +92,7 @@ fn run(name: &str, payload: &[u8], steps: &str, report: &mut Report) {
         });
     }
     report.show(&format!("{name} bounds"), |w| {
-        for bounds in [model.bind_bounds(), model.bounds()] {
+        for bounds in [model.asset().bounds.unwrap(), model.bounds()] {
             w.floats(bounds.lo);
             w.floats(bounds.hi);
         }
