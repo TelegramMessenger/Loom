@@ -418,6 +418,23 @@ final class RowPinsTests: XCTestCase {
         XCTAssertNil(pair.page.painter.wake)
     }
 
+    func testAPinOverlayDrawnFirstRestsWhileTheListKeepsAppending() throws {
+        let pair = try Pair(Self.days, pinsFirst: true)
+        pair.frame()
+        pair.scroll(to: 150)
+        pair.frame()
+        check(pair.tops(["d1"]), [350])
+        XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, ["scroll true"])
+        for i in 0..<5 {
+            pair.set(rows: Array(0..<(41 + i)))
+            pair.frame(after: 0.1)
+            check(pair.tops(["d1"]), [350])
+        }
+        XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, ["scroll false"])
+        pair.frame()
+        XCTAssertNil(pair.page.painter.wake)
+    }
+
     func testADirectScrollFollowsTheListInTheChosenAlternative() throws {
         let strip = """
         ZStack(alignment: .topLeading) {

@@ -76,12 +76,13 @@ final class RowPins {
         if let source, source.runtime.dirty, let root = (session.delegate as? Screen)?.frameRoot,
            source.frameRoot === root, source.frameNumber &+ 1 == root.frameNumber {
             seen = nil
-            return draw(nil)
+            changes.source = source.runtime.handle?.id ?? 0
+        } else {
+            seen = source.map(Revision.init)
+            guard source != nil || changes.source != 0 else { return draw(nil) }
+            changes.source = seen?.source ?? 0
         }
-        seen = source.map(Revision.init)
-        guard source != nil || changes.source != 0 else { return draw(nil) }
         let previous = changes.sourceScroll
-        changes.source = seen?.source ?? 0
         rendering = true
         defer { rendering = false }
         guard draw(changes) else { return false }

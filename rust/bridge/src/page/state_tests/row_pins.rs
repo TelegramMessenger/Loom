@@ -245,6 +245,36 @@ fn scroll_notice_starts_and_rests_once() {
 }
 
 #[test]
+fn a_pending_list_edit_does_not_pause_a_release_or_end_scrolling_early() {
+    let mut pair = Pair::new(r#"
+        state log = []
+        on rowPinScroll(moving) { log = log + [moving] }
+        ZStack(alignment: .topLeading) { Rect().frame(height: 20).fillWidth().rowPin(from: 10).id("pin") }.fillWidth().fillHeight()
+    "#, false);
+    pair.at(0.);
+    pair.at(150.);
+    pair.follow(true, 0.);
+    pair.scroll(300.);
+    pair.follow(true, 0.);
+    let mut rows: Vec<_> = (0..40).map(int).collect();
+    rows.swap(10, 11);
+    ask(pair.source.as_ref().unwrap().0, &[text("send"), num(pair.now), list(&[int(0), int(0), list(&rows)])]).unwrap();
+    pair.follow(false, 0.2);
+    assert_eq!(pair.y("pin"), 350.);
+    pair.now += 0.1;
+    pair.follow(false, 0.);
+    assert!((pair.y("pin") - 275.).abs() < 0.01);
+    assert_eq!(pair.log(), list(&[vec![2]]));
+    pair.now += 0.11;
+    pair.follow(false, 0.);
+    assert_eq!(pair.y("pin"), 200.);
+    assert_eq!(pair.log(), list(&[vec![2], vec![1]]));
+    assert_eq!(pair.motion(), (false, f64::INFINITY));
+    pair.at(300.);
+    assert_eq!(pair.y("pin"), 250.);
+}
+
+#[test]
 fn detaching_during_a_scroll_ends_the_notice_and_clears_the_wake() {
     for native in [false, true] {
         let mut pair = Pair::new(fixture!("motion-notices"), native);

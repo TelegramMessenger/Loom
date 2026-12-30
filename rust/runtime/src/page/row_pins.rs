@@ -333,10 +333,14 @@ impl RowPins {
             self.frozen = Some(Frozen { list: list.clone(), pins });
         }
         self.motions.clear();
-        self.scroll = source.as_deref().and_then(|page| page.scroll_instance(None));
-        let list = match source.zip(self.scroll) {
-            Some((page, at)) => page.pin_list(at, self.list.as_ref(), follow, surface.now)?,
-            None => None,
+        let list = if source.as_deref().is_some_and(|page| page.host_changed) {
+            self.list.clone()
+        } else {
+            self.scroll = source.as_deref().and_then(|page| page.scroll_instance(None));
+            match source.zip(self.scroll) {
+                Some((page, at)) => page.pin_list(at, self.list.as_ref(), follow, surface.now)?,
+                None => None,
+            }
         };
         if let Some(list) = &list {
             if page.session.has_handler("rowPinScroll") && self.list.as_ref().is_some_and(|old| list.moved(old)) {
