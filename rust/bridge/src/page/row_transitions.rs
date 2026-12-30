@@ -178,6 +178,36 @@ fn lifted_exit(scaled: bool) {
 }
 
 #[test]
+fn a_lifted_exit_keeps_the_scale_of_a_surviving_ancestor() {
+    let mut stage = Stage::open(r#"
+        state on = true
+        ZStack(alignment: .topLeading) {
+            if on {
+                ZStack(alignment: .topLeading) {
+                    Image("text").frame(width: 40, height: 40).transition("|fade/1/linear+blur8+lift")
+                    Image("photo").frame(width: 40, height: 40)
+                }.scale(0.5).transition("|fade/0.2/linear")
+            }
+            Image("next").frame(width: 40, height: 40)
+        }.fillWidth().fillHeight().scale(0.5).transition("|fade/1/linear")
+    "#);
+    stage.size = [100.; 2];
+    let before = stage.drawn(0., &[]);
+    let first = before[0].frame;
+    near(first.width, 10.);
+    stage.drawn(1., &[("on", Bool(false))]);
+    let later = stage.drawn(1.5, &[]);
+    assert_eq!(names(&later), ["next", "text"]);
+    let lifted = later[1].frame;
+    near(lifted.width, 20.);
+    near(lifted.height, 20.);
+    near(lifted.x + 10., first.x + 5.);
+    near(lifted.y + 10., first.y + 5.);
+    assert_eq!(stage.drawn(2.1, &[]), before[2..]);
+    assert_eq!(stage.wake(), None);
+}
+
+#[test]
 fn a_content_transition_container_takes_no_exit() {
     let mut stage = Stage::ready(r#"
         state on = true
