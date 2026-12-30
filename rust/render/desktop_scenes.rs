@@ -1104,11 +1104,6 @@ ZStack {
 
     #[cfg(feature = "capture")]
     fn sampled_element(reader: &str, child: Option<bool>, hidden: bool) -> [[u8; 4]; 2] {
-        use super::super::{DesktopPages, Placing, Surface};
-        use crate::desktop::{stage, window::tests::page_config};
-        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
-
-        let _guard = exclusive();
         let opacity = if child.is_some() { 1 } else { 0 };
         let art = if child.is_some() {
             r#"ZStack { Media("child").frame(width: 20, height: 20) }"#
@@ -1136,6 +1131,17 @@ HStack(spacing: 0) {{
     {reader}
 }}.frame(width: 40, height: 20).background("#000000")
 "##);
+        let rgba = captured_row(&source, child);
+        [25, 35].map(|x| rgba[x])
+    }
+
+    #[cfg(feature = "capture")]
+    fn captured_row(source: &str, child: Option<bool>) -> [[u8; 4]; 40] {
+        use super::super::{DesktopPages, Placing, Surface};
+        use crate::desktop::{stage, window::tests::page_config};
+        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
+
+        let _guard = exclusive();
         let options = Options {
             trust: CompileTrust::App, prelude: None, libraries: &Libraries::standard(),
             resolver: None, source_id: None, lints: false, pixels: false,
@@ -1149,7 +1155,7 @@ HStack(spacing: 0) {{
             assert_eq!(page.state, 0);
             page.id
         };
-        let page = open(&source);
+        let page = open(source);
         let mut pages = DesktopPages::default();
         pages.confirm_shield(true);
         let surface = Surface { width: 40., height: 20., scale: 1., effects: false };
@@ -1177,7 +1183,31 @@ HStack(spacing: 0) {{
         if child.is_some() {
             assert_eq!(rgba.as_chunks::<4>().0[10 * width + 5], [0, 255, 0, 255]);
         }
-        [25, 35].map(|x| rgba.as_chunks::<4>().0[10 * width + x])
+        std::array::from_fn(|x| rgba.as_chunks::<4>().0[10 * width + x])
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_blur_keeps_its_edge_between_two_mirrors() {
+        for passes in [
+            r#"["blur": 3, "edge": "extend"]"#,
+            r#"["shader": "mirror"], ["blur": 3, "edge": "extend"], ["shader": "mirror"]"#,
+        ] {
+            let source = format!(r##"
+shader halves """
+LOOM_FILL(halves) {{ return position.x < u.size.x * 0.5 ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1); }}
+"""
+shader mirror """
+LOOM_LAYER_EFFECT(mirror) {{ return layer.sample(float2(u.size.x - position.x, position.y)); }}
+"""
+MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
+"##);
+            let row = captured_row(&source, None);
+            assert_eq!(row[2], [255, 0, 0, 255], "{passes}");
+            assert_eq!(row[37], [0, 0, 255, 255], "{passes}");
+            let [red, _, blue, _] = row[19];
+            assert!((110..=150).contains(&red) && (105..=145).contains(&blue), "{passes}: {:?}", row[19]);
+        }
     }
 
     #[cfg(feature = "capture")]
