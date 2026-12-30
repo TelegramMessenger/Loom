@@ -1016,7 +1016,7 @@ mod tests {
             let mut config = page_config(1., 0, &[]);
             let backing = &mut config[51..59];
             backing.copy_from_slice(&(scale as f64).to_le_bytes());
-            let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 0, config.as_ptr(), config.len());
+            let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
             assert_eq!(page.state, 0);
             page.id
         };
