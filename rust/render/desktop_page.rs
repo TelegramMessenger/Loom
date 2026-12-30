@@ -2456,8 +2456,8 @@ mod tests {
         use loom_render::runtime::effects::{Options, Plan, Running};
         let _guard = exclusive();
         let handle = open_page("4c4f4f4d0400030007236666303030300723303066663030000000000004110003110005010a00033c0b00033c00020001a400020100110003110005020a00033c0b00033c000100000201020300000700", 1., false, false);
-        let source = Frame { x: 0., y: 0., width: 40., height: 40. };
-        let target = Frame { x: 100., ..source };
+        let source = loom_render::Frame { x: 0., y: 0., width: 40., height: 40. };
+        let target = loom_render::Frame { x: 100., ..source };
         let plan = Plan::fly(source, target, &Options::default()).unwrap();
         let running = [Running::new(1 << 63 | 9, "sticker", plan, 0.)];
         let mut native = NativePage::default();
@@ -2474,7 +2474,7 @@ mod tests {
             native.pictures.forget_checks();
             NativePage::play_effects(&mut native.players, &mut native.pictures, &mut shown, &at(0.));
             assert_eq!(shown.len(), 1);
-            assert_eq!(shown[0].image, Frame { x: 0., y: 10., width: 40., height: 20. });
+            assert_eq!(shown[0].image, loom_render::Frame { x: 0., y: 10., width: 40., height: 20. });
             let asked = ASKED.get();
             let now = plan.duration / 2.;
             NativePage::play_effects(&mut native.players, &mut native.pictures, &mut shown, &at(now));
