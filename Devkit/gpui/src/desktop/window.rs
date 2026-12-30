@@ -39,6 +39,10 @@ struct Input {
 
 #[derive(Default, PartialEq)]
 struct Pending {
+    drawing: bool,
+    feedback: bool,
+    updates: bool,
+    picture: bool,
     inline: bool,
     redraw: bool,
     redraw_alone: bool,
@@ -118,6 +122,7 @@ thread_local! {
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static NEXT: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static STAGING: Cell<bool> = const { Cell::new(false) };
+    static BATCHED: Cell<bool> = const { Cell::new(false) };
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     static STAGED_AT: Cell<f64> = const { Cell::new(0.) };
     static REFRESH: Cell<f64> = const { Cell::new(0.) };
@@ -186,6 +191,7 @@ pub struct Kept {
     shown: Option<Shown>,
     next: Option<Shown>,
     staging: bool,
+    batched: bool,
     generation: u64,
     staged_at: f64,
     refresh: f64,
@@ -233,10 +239,9 @@ fn private_scene() -> bool {
 fn raise_shield(window: &mut Window, cx: &mut App) {
     let covered = shield::secured();
     shield::settle(window, cx, panes::shield(true));
-    if !covered && shield::secured() { loom_host_redraw(); }
+    if !covered && shield::secured() { redraw_for(277); }
 }
 
-#[cfg(feature = "capture")]
 pub fn is_shield_asked() -> bool {
     PENDING.with_borrow(|p| p.rust_guarded || p.shield == Some(true))
 }
@@ -268,6 +273,7 @@ pub fn swap(kept: &mut Kept) {
     kept.press = wheel_press::PRESS.replace(kept.press);
     kept.active = ACTIVE.replace(kept.active);
     kept.staging = STAGING.replace(kept.staging);
+    kept.batched = BATCHED.replace(kept.batched);
     kept.generation = GENERATION.replace(kept.generation);
     kept.staged_at = STAGED_AT.replace(kept.staged_at);
     kept.refresh = REFRESH.replace(kept.refresh);
@@ -360,6 +366,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prepar
 fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prepared: Option<f64>, retry: bool) -> Option<(stage::Scene, Option<PublicFrame>)> {
     frame_log::count(frame_log::Work::Staged);
     STAGING.set(false);
+    BATCHED.set(false);
     let had_redraw = PENDING.with_borrow(|p| p.redraw);
     contact::flush();
     let scroll_redraw = !had_redraw && PENDING.with_borrow(|p| p.redraw);
@@ -374,7 +381,8 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
     glass::set_window_effects(window.supports_backdrop_effects() && glass::is_allowed());
     glass::ask_renderer(now(), || window.gpu_specs().map(|specs| specs.is_software_emulated));
     let behind = covered(window);
-    stage::begin(Bounds::new(bounds.origin, size(bounds.size.width, bounds.size.height + behind)), window.scale_factor());
+    let viewport = Bounds::new(bounds.origin, size(bounds.size.width, bounds.size.height + behind));
+    stage::begin(viewport, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     if retry { stage::navigation::reject(); }
     frame::set_content_inset_bottom(f32::from(behind));
@@ -382,12 +390,13 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
     surface::set_visible(is_first || window.is_visible());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
-    if !drawn && scroll_redraw { loom_host_redraw(); }
+    if !drawn && scroll_redraw { redraw_for(278); }
     if drawn {
         let time = prepared.unwrap_or_else(|| frame_time(cx));
         contact::flight::restage(time);
         STAGED_AT.set(time);
-        for (due, why) in [(PACED.take(), Why::Pace), (LINKED.take(), Why::Link)] {
+        let scheduled = [(PACED.take(), Why::Pace), (LINKED.take(), Why::Link)];
+        for (due, why) in scheduled {
             if due.is_some_and(|due| due <= time) {
                 frame_log::asked(why);
             }
@@ -402,9 +411,23 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
         frame::begin(window);
         hooks(|hooks| {
             #[cfg(feature = "desktop")]
+            if prepared.is_some() && !retry && !had_redraw && !access::is_active()
+                && scheduled.iter().all(|(due, _)| due.is_none())
+                && !PENDING.with_borrow(|p| p.redraw || p.redraw_alone) {
+                let surface = stage::runtime_render::Surface { width: w, height: h, scale: window.scale_factor(), effects: glass::loom_glass_supported() };
+                let refill = RUST_PAGE.with_borrow_mut(|page| page.refill(surface, time));
+                if let Some((handle, placing)) = refill {
+                    frame_log::count(frame_log::Work::Placed);
+                    if show_rust_page(handle, |page| page.place(handle, surface, placing)) { return; }
+                    stage::begin(viewport, window.scale_factor());
+                }
+            }
+            #[cfg(feature = "desktop")]
             RUST_PAGE.with_borrow_mut(|page| page.frame());
             frame_log::swift(retry);
+            PENDING.with_borrow_mut(|p| p.drawing = true);
             (hooks.frame)(w, h, window.scale_factor(), time);
+            PENDING.with_borrow_mut(|p| p.drawing = false);
         });
         media::read_asked();
         stage::sweep(cx, window);
@@ -492,6 +515,15 @@ pub fn loom_host_page_presented_scene(name: char_p::Ref<'_>, handle: u64, root: 
 #[ffi_export]
 pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64, background: u32, media_only: bool) -> bool {
     RUST_PAGE.with_borrow_mut(|page| page.child(name.to_str(), handle, background, media_only))
+}
+
+pub(super) fn image_clips() -> Vec<loom_render::clip::RoundedRect> {
+    RUST_PAGE.with_borrow(|page| page.image_clips())
+}
+
+#[cfg(feature = "capture")]
+pub(super) fn image_pace(wait: f64) {
+    PAGE_PACE.set(PAGE_PACE.get().min(wait));
 }
 
 #[cfg(feature = "desktop")]
@@ -636,7 +668,7 @@ pub fn loom_host_page_pace() -> f64 {
 
 #[cfg(feature = "desktop")]
 pub(super) fn can_play_image(id: u32) -> bool {
-    RUST_PAGE.with_borrow(|page| page.can_play_image(id))
+    RUST_PAGE.with(|page| page.try_borrow().is_ok_and(|page| page.can_play_image(id)))
 }
 
 #[cfg(feature = "desktop")]
@@ -663,6 +695,7 @@ fn show_rust_page(
     note_rust_page_shield(guarded);
     if plays { frame_log::source(84); }
     if wait.is_finite() { frame_log::source(85); }
+    if !plays && wait <= SOON && contact::defer_until_refill() { return true; }
     let mut pace = if plays { 1. / 60. } else { f64::INFINITY };
     if wait > 0. && wait <= SOON { pace = pace.min(wait + EARLY) } else { loom_host_wake(wait) }
     if pace.is_finite() { loom_host_pace(pace) }
@@ -866,6 +899,7 @@ pub fn loom_host_page_place(
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
     frame_log::count(frame_log::Work::Placed);
     let shown = show_rust_page(handle, |page| page.place(handle, surface, stage::runtime_render::Placing { x, y, zoom, opacity, is_flat, background }));
+    if !tooltip.to_str().is_empty() { RUST_PAGE.with_borrow_mut(|page| page.cancel_refill()); }
     stage::runtime_render::queue_tooltip(handle, shown.then(|| tooltip.to_str()).unwrap_or(""),
         [tip_x, tip_y], [width, height], [tip_text, tip_fill, tip_border]);
     shown
@@ -920,6 +954,7 @@ fn await_frame(window: &mut Window, cx: &App) {
         }
         AWAITED.set(None);
         let follows = FOLLOWING.take();
+        BATCHED.set(false);
         if STAGING.take() {
             advance(window, cx);
         } else if follows {
@@ -961,11 +996,22 @@ fn request_frame(window: &mut Window, cx: &App) {
     queue_frame(window, cx);
 }
 
+fn gather_queued() {
+    let pending = PENDING.with_borrow_mut(|p| std::mem::take(&mut p.updates));
+    if pending { contact::defer_until_refill(); }
+    if BATCHED.get() && STAGING.get() && contact::defer_until_refill() {
+        BATCHED.set(false);
+        STAGING.set(false);
+        if contact::flight::FLIGHT.get().is_some() { FOLLOWING.set(true); }
+    }
+}
+
 fn queue_frame(window: &mut Window, cx: &App) {
     if SHOWN.with_borrow(Option::is_none) {
         return window.refresh();
     }
     frame_log::count(frame_log::Work::Queued);
+    BATCHED.set(false);
     STAGING.set(true);
     await_frame(window, cx);
 }
@@ -998,28 +1044,6 @@ fn show_due(window: &mut Window, cx: &mut App) {
     } else {
         await_turn(window, cx);
     }
-}
-
-fn prepare_pages(window: &mut Window, cx: &mut App) {
-    if !glass::is_allowed() || !window.supports_backdrop_effects() { return; }
-    window.spawn(cx, async move |cx| {
-        let mut samples = super::group::page_samples().into_iter();
-        for _ in 0..60 {
-            cx.background_executor().timer(Duration::from_millis(50)).await;
-            let more = cx.update(|window, cx| {
-                panes::enter(window);
-                if STAGING.get() || FOLLOWING.get() || PACED.get().is_some()
-                    || SHOWN.with_borrow(|shown| shown.as_ref().is_none_or(|s| s.scene.handing_over())) {
-                    return true;
-                }
-                if let Some(effect) = samples.next() {
-                    window.prepare_backdrop_effect(&effect, cx);
-                }
-                samples.len() > 0
-            });
-            if !matches!(more, Ok(true)) { break; }
-        }
-    }).detach();
 }
 
 fn rest_until(due: f64, window: &mut Window, cx: &mut App) {
@@ -1095,6 +1119,9 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
         return;
     }
     if scene.looks_like(&shown.scene) && !shown.waits && !field::moved() && !access::changed() {
+        if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.feedback)) {
+            frame_log::count(frame_log::Work::Suppressed);
+        }
         if scene.cursor_differs(&shown.scene) {
             frame_log::asked(Why::Cursor);
             refresh_cursor(window, cx);
@@ -1119,6 +1146,26 @@ pub fn staged_at() -> f64 {
     STAGED_AT.get()
 }
 
+pub(super) fn replace_picture(id: u32, old: gpui::ImageId, image: &std::sync::Arc<gpui::RenderImage>, change: Option<[f32; 4]>) -> bool {
+    if !contact::moving() && change.is_none() || STAGING.get() || is_shield_asked() { return false; }
+    #[cfg(feature = "desktop")]
+    if !can_play_image(id) { return false; }
+    let Some(queued) = NEXT.with(|slot| slot.try_borrow().ok().map(|s| s.clone())) else { return false };
+    let Some(mut shown) = queued.or_else(|| SHOWN.with(|slot| slot.try_borrow().ok()?.clone())) else { return false };
+    if shown.private_scene || shown.private_page.is_some() || shown.waits { return false; }
+    let Some(inside) = shown.scene.replace_picture(old, image, change.unwrap_or_default()) else { return false };
+    if !inside { shown.steps = None; }
+    shown.source = None;
+    frame_log::count(frame_log::Work::Replaced);
+    if contact::flight::FLIGHT.get().is_some() && !NEXT.with_borrow(Option::is_some) {
+        SHOWN.set(Some(shown));
+    } else {
+        NEXT.set(Some(shown));
+        PENDING.with_borrow_mut(|p| p.picture = true);
+    }
+    true
+}
+
 pub(super) fn update_inline(key: u64, data: std::sync::Arc<gpui::RenderImage>) -> bool {
     if STAGING.get() { return false; }
     let queued = NEXT.with_borrow(Option::is_some);
@@ -1130,6 +1177,7 @@ pub(super) fn update_inline(key: u64, data: std::sync::Arc<gpui::RenderImage>) -
     if found && !queued && !PENDING.with_borrow_mut(|p| std::mem::replace(&mut p.inline, true)) {
         loom_host_signal();
     }
+    if found { frame_log::count(frame_log::Work::Replaced); }
     found
 }
 
@@ -1235,6 +1283,7 @@ pub fn forget() {
     SHOWN.set(None);
     NEXT.set(None);
     STAGING.set(false);
+    BATCHED.set(false);
     REFRESH.set(0.);
     TURN_AT.set(None);
     PACED.set(None);
@@ -1378,6 +1427,7 @@ pub fn ask(wait: f64) {
 
 pub fn settle(window: &mut Window, cx: &mut App) {
     panes::enter(window);
+    frame_log::sample_after_motion(window, cx);
     picture_expired();
     hand_frame(window);
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -1442,9 +1492,15 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if pending.quit {
         cx.quit();
     }
-    if (pending.redraw || pending.redraw_alone) && surface::request_redraw() {
+    if pending.picture && let Some(view) = NEXT.with_borrow(|s| s.as_ref().map(|s| s.view)) {
+        cx.notify(view);
+    }
+    let urgent = pending.redraw || pending.redraw_alone;
+    if (urgent || pending.feedback || pending.updates) && surface::request_redraw() {
+        let batch = !urgent && (!STAGING.get() || BATCHED.get());
         frame_log::asked(Why::Redraw);
         request_frame(window, cx);
+        BATCHED.set(batch && STAGING.get());
     }
     let access = access::next_update(now());
     if access.is_some() { frame_log::count(frame_log::Work::Access); }
@@ -1654,7 +1710,7 @@ impl Render for Page {
                 frame::fill_below(bounds, window);
                 if !protected_surface() && SHOWN.with_borrow(|s| s.as_ref().is_some_and(|s| s.private_scene)) {
                     SHOWN.set(None);
-                    loom_host_redraw();
+                    redraw_for(279);
                     return;
                 }
                 let before = stage::painted_items();
@@ -1666,7 +1722,7 @@ impl Render for Page {
                             SHOWN.with_borrow_mut(|shown| {
                                 if let Some(s) = shown { s.scene.finish_navigation(); s.waits = true; }
                             });
-                            loom_host_redraw();
+                            redraw_for(280);
                         }
                     }
                     None => scene.paint(window, cx),
@@ -1680,7 +1736,7 @@ impl Render for Page {
                 if text::waits() {
                     frame_log::asked(Why::Text);
                     SHOWN.with_borrow_mut(|shown| shown.iter_mut().for_each(|shown| shown.waits = true));
-                    loom_host_redraw();
+                    redraw_for(281);
                 }
                 listen(window);
                 drops::listen(window);
@@ -2578,7 +2634,7 @@ pub fn loom_host_run(
             };
             window.update(cx, |_, window, cx| {
                 stay::began(window, cx);
-                prepare_pages(window, cx);
+                frame_log::sample_idle(window, cx);
             })?;
             #[cfg(target_os = "linux")]
             window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
@@ -2932,8 +2988,30 @@ pub fn redraw_alone() {
     PENDING.with_borrow_mut(|p| p.redraw_alone = true);
 }
 
+pub(super) fn requested(reason: u32, local: bool) -> bool {
+    frame_log::source(reason);
+    let reason = match reason { 282..=319 => 73, other => other };
+    let drawing = PENDING.with_borrow(|p| p.drawing);
+    if drawing { frame_log::count(frame_log::Work::DuringFrame); }
+    if !local && panes::shares_redraw() { return false; }
+    if contact::gather(reason) { return true; }
+    if drawing && matches!(reason, 51 | 67 | 71 | 73 | 74 | 108..=110) {
+        PENDING.with_borrow_mut(|p| p.feedback = true);
+        return true;
+    }
+    if contact::batchable(reason) || reason == 51 && contact::flight::releasing() {
+        PENDING.with_borrow_mut(|p| p.updates = true);
+        return true;
+    }
+    false
+}
+
 #[ffi_export(rename = "loom_host_redraw")]
 pub fn redraw_from_host(reason: u32) {
+    if !requested(reason, false) { loom_host_redraw(); }
+}
+
+pub(super) fn redraw_for(reason: u32) {
     frame_log::source(reason);
     loom_host_redraw();
 }
@@ -2946,7 +3024,7 @@ pub fn loom_host_redraw() {
 #[ffi_export]
 pub fn loom_host_drawing() {
     panes::share_requests();
-    PENDING.with_borrow_mut(|p| (p.redraw, p.redraw_alone) = (false, false));
+    PENDING.with_borrow_mut(|p| (p.redraw, p.redraw_alone, p.feedback, p.updates) = (false, false, false, false));
 }
 
 #[ffi_export]
@@ -3036,6 +3114,7 @@ pub fn loom_host_attention() {
 #[ffi_export(rename = "loom_host_wake")]
 pub fn wake_from_host(seconds: f64, reason: u32) {
     if seconds.is_finite() { frame_log::source(reason); }
+    if reason == 103 && seconds <= SOON && contact::defer_until_refill() { return; }
     loom_host_wake(seconds);
 }
 
@@ -3460,6 +3539,44 @@ pub(crate) mod tests {
         frame_redraws: bool,
         mouse_redraws: Option<bool>,
         is_described: bool,
+    }
+
+    #[test]
+    fn an_unchanged_layer_cannot_reschedule_itself_at_rest() {
+        extern "C" fn unchanged(_: f32, _: f32, _: f32, _: f64) {
+            PREPARED.set(PREPARED.get() + 1);
+            stage::loom_quad(5., 0., 10., 10., 0., 0., 0., 0., 0xff00_00ff, 0., 0);
+            redraw_from_host(73);
+            panes::loom_host_redraw_window(panes::current(), Default::default(), 108);
+        }
+        let _guard = media::tests::exclusive();
+        forget();
+        surface::recycle();
+        PREPARED.set(0);
+        TEST_TIME.set(Some(10.));
+        install_hooks(unchanged, animated_mouse, scroll, key);
+        let mut cx = capture_context();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.run_until_parked();
+        let before = PREPARED.get();
+        for frame in 1..=540 {
+            TEST_TIME.set(Some(10. + f64::from(frame) / 90.));
+            if frame == 270 {
+                visual.update(|window, cx| { redraw_from_host(73); settle(window, cx); });
+            }
+            visual.platform_window().simulate_scheduled_frame();
+            visual.run_until_parked();
+        }
+        assert_eq!(PREPARED.get() - before, 2);
+        TEST_TIME.set(None);
+        drop(visual);
+        drop(cx);
+        forget();
+        surface::recycle();
     }
 
     fn prepared_and_shown(animated: Animated) -> Vec<(u32, u32)> {

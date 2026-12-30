@@ -44,6 +44,7 @@ final class InlineEmojiPlaybackTests: XCTestCase {
             view.updateNow()
             if draws { XCTAssertTrue(view.mountEmoji([(place, "play", false)], of: text, at: .zero, tint: nil) === emoji) }
             view.didDrawEmoji()
+            XCTAssertEqual(media.inlineLayer?.isInHierarchy, draws)
             return media.playback.last
         }
         XCTAssertTrue(media.attachedHost === view)
@@ -104,10 +105,10 @@ final class InlineEmojiPlaybackTests: XCTestCase {
     }
 
     func testTheLayerOfAnEmojiHasItsPlaceInTheWindowAndAsksForFramesWhileItIsShown() throws {
-        let (view, text) = try show(), asked = LoomHostMotion.onNeedsFrame
+        let (view, text) = try show(), asked = LoomHostMotion.onNeedsFrame, feed = try XCTUnwrap(view.element(id: "feed"))
         defer { LoomHostMotion.onNeedsFrame = asked }
         window.backingScaleFactor = 3
-        view.scroll(try XCTUnwrap(view.element(id: "feed")), toOffset: 5, animated: false)
+        view.scroll(feed, toOffset: 5, animated: false)
         view.updateNow()
         _ = view.mountEmoji([(place, "play", false)], of: text, at: CGPoint(x: 2, y: 3), tint: nil)
         let layer = try XCTUnwrap(source.media.first?.inlineLayer)
@@ -115,17 +116,18 @@ final class InlineEmojiPlaybackTests: XCTestCase {
         XCTAssertEqual(layer.contentsScale, 3)
         XCTAssertEqual(layer.convert(CGPoint.zero, to: nil), CGPoint(x: 12, y: 8))
         var frames = 0
-        func framesAfterANewPicture() -> Int {
-            frames = 0
-            layer.contents = nil
-            return frames
-        }
+        func framesAfterANewPicture() -> Int { frames = 0; layer.contents = nil; return frames }
         LoomHostMotion.onNeedsFrame = { frames += 1 }
         XCTAssertEqual(framesAfterANewPicture(), 1)
         view.removeFromSuperview()
         XCTAssertEqual(framesAfterANewPicture(), 0)
         window.root.addSubview(view)
         XCTAssertEqual(framesAfterANewPicture(), 1)
+        view.scroll(feed, toOffset: 60, animated: false)
+        view.updateNow()
+        view.didDrawEmoji()
+        XCTAssertTrue(layer.isInHierarchy)
+        XCTAssertEqual(framesAfterANewPicture(), 0)
     }
 
     func testAnEmojiOfADocumentInALayerPlaysWhenItsHostPlaysMedia() throws {
@@ -143,27 +145,27 @@ final class InlineEmojiPlaybackTests: XCTestCase {
     func testALayerWithAnEdgeOrChildrenBecomesOnePicture() throws {
         let (view, text) = try show(), items = [(rect: place, id: "play", spoiler: false), (rect: place.offsetBy(dx: 30, dy: 0), id: "none", spoiler: false)]
         let emoji = view.mountEmoji(items, of: text, at: CGPoint(x: 2, y: 3), tint: nil), layer = try XCTUnwrap(source.media.first?.inlineLayer)
-        XCTAssertEqual(emoji.pictures.map { $0 == nil }, [false, true])
-        XCTAssertNil(try XCTUnwrap(emoji.pictures[0]).image)
+        XCTAssertEqual(emoji.layers.map(\.isKnown), [true, false])
+        XCTAssertNil(emoji.layers[0].layer.inlinePicture.image)
         let still = try XCTUnwrap(LoomBitmap.image([0, 0, 255, 255, 0, 0, 255, 255], width: 2, height: 1, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         layer.contents = still
-        let plain = try XCTUnwrap(emoji.pictures[0])
+        let plain = emoji.layers[0].layer.inlinePicture
         XCTAssertTrue(plain.image === still)
         XCTAssertEqual(plain.frame, place.offsetBy(dx: 2, dy: 3))
         layer.contentsGravity = .resizeAspectFill
-        XCTAssertEqual(try XCTUnwrap(emoji.pictures[0]).frame, plain.frame.insetBy(dx: -10, dy: 0))
+        XCTAssertEqual(emoji.layers[0].layer.inlinePicture.frame, plain.frame.insetBy(dx: -10, dy: 0))
         layer.masksToBounds = true
-        XCTAssertEqual(try XCTUnwrap(emoji.pictures[0]).frame, plain.frame)
+        XCTAssertEqual(emoji.layers[0].layer.inlinePicture.frame, plain.frame)
         let child = SimpleLayer()
         child.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
         child.backgroundColor = green
         layer.addSublayer(child)
-        let whole = try XCTUnwrap(emoji.pictures[0]), image = try XCTUnwrap(whole.image)
+        let whole = emoji.layers[0].layer.inlinePicture, image = try XCTUnwrap(whole.image)
         XCTAssertFalse(image === still)
         XCTAssertEqual(whole.frame, plain.frame)
-        XCTAssertTrue(try XCTUnwrap(emoji.pictures[0]).image === image)
+        XCTAssertTrue(emoji.layers[0].layer.inlinePicture.image === image)
         _ = view.mountEmoji([(place, "play", true)], of: text, at: .zero, tint: nil)
-        XCTAssertNil(try XCTUnwrap(emoji.pictures[0]).image)
+        XCTAssertNil(try XCTUnwrap(emoji.layers.first(where: \.isKnown)).layer.inlinePicture.image)
     }
 }
 #endif

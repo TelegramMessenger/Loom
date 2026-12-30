@@ -1,6 +1,6 @@
 use super::{frame::Writer, host};
 use loom_motion::{Rect, modal::intersection, transforms::Matrix};
-use loom_runtime::{display::{Affine, LoopPart}, layout::{page::PageLayout, tree::Kind}, model::{Frame, Value}, page::{Page, Scroll, Snapshot}, session::{Input, Session}};
+use loom_runtime::{display::{Affine, Effect, LoopPart, Step}, layout::{page::PageLayout, tree::Kind}, model::{Frame, Value}, page::{Page, Scroll, Snapshot}, session::{Input, Session}};
 use loom_vectors::{geometry, keyframe_mask};
 
 #[derive(Default)]
@@ -62,6 +62,27 @@ pub(super) fn skip(page: &Snapshot<'_, '_>, at: usize) -> bool {
     page.layout.element(at).is_some_and(|e| page.layout.is_hidden(e))
         || page.session.instances().get(at).is_some_and(|item| item.kind == Kind::Media as u8)
             && text(page.session, at, 29).is_some_and(|source| source.starts_with("layer:"))
+}
+
+pub(crate) fn lifted(page: &Snapshot<'_, '_>) -> loom_runtime::hashing::Set<u32> {
+    if !page.layout.lifts_over_media || !page.session.document().has_media() { return Default::default() }
+    let mut lifted = loom_render::planes::over_media(page.session, page.layout, |at| !skip(page, at as usize));
+    let Some(scene) = page.display.drawing().filter(|_| !lifted.is_empty()) else { return lifted };
+    let stops: Vec<_> = scene.commands.iter().enumerate().filter_map(|(at, cmd)| {
+        let Step::Group { effect, end } = cmd.step else { return None };
+        let is_whole = match effect {
+            Effect::Mask { kind, bounds, .. } => kind.shell(bounds).is_none(),
+            Effect::Clip(_) => scene.loop_at(at).is_some_and(|(track, _)| track.has(LoopPart::Mask)),
+            Effect::Composite(_) => page.layout.displaces_backdrop(cmd.element),
+            Effect::Shader { .. } | Effect::Replicate { .. } | Effect::AlphaFilter(_) | Effect::Mix(_) => true,
+            _ => false,
+        };
+        let inside = scene.commands.get(at + 1..end as usize)?;
+        (is_whole && inside.iter().any(|inner| inner.instance != cmd.instance)).then_some(cmd.instance)
+    }).collect();
+    let parent = |&at: &u32| page.session.instances().get(at as usize)?.parent;
+    lifted.retain(|at| !std::iter::successors(parent(at), parent).any(|at| stops.contains(&at)));
+    lifted
 }
 
 pub(super) fn is_slot(page: &Snapshot<'_, '_>, at: usize) -> bool { ancestry(page, at).is_some() }
@@ -164,6 +185,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
                     Some(value) if value.is_finite() && value >= 0. => scale = value,
                     _ => found.unsupported = true,
                 },
+                146 | 147 if controls && i == at && parent.kind == Kind::Media as u8 && number() == Some(-1.) => {}
                 146 | 147 | 47 => match number() {
                     Some(value) if value.is_finite() => {
                         found.turns |= value != if p.key == 47 { 0. } else { 1. };
@@ -916,6 +938,25 @@ fn a_slot_follows_the_scroll_path_of_its_parent_between_page_updates() {
     }
     assert!(crate::free(id));
 }
+
+#[test]
+fn mirrored_media_keeps_its_offset_in_the_control_frame() {
+    use super::{Output, motion_tests::test_page, queries, step};
+    for scale in [".scaleX(-1)", ".scaleY(-1)", ".scale(x: -1, y: -1)"] {
+        let id = test_page(&format!(r#"ZStack(alignment: .topLeading) {{
+            Media("video").frame(width: 40, height: 24){scale}.offset(x: 20, y: 10)
+        }}.fillWidth().fillHeight()"#));
+        let bytes = [b"LPI0".as_slice(), &1_f64.to_le_bytes()].concat();
+        assert_eq!(step(id, Some(&bytes), Output::Advance).state, crate::DONE);
+        let kinds = [Input::Int(Kind::Media as i64)];
+        let b = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(true)]).unwrap();
+        let slot = &b[24..];
+        let number = |i: usize| f64::from_le_bytes(slot[i..i + 8].try_into().unwrap());
+        assert_eq!([21, 29, 37, 45].map(number), [20., 10., 40., 24.], "{scale}");
+        assert!(crate::free(id));
+    }
+}
+
 
 #[test]
 fn a_scaled_media_layer_keeps_its_drawing_bounds_even_at_zero() {

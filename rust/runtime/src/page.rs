@@ -1179,6 +1179,10 @@ impl<'doc> Page<'doc> {
         self.host_changed |= std::mem::replace(&mut self.layout.tabs.turns_motion, differs) != differs;
     }
 
+    pub fn set_lifts_over_media(&mut self, lifts: bool) {
+        self.host_changed |= std::mem::replace(&mut self.layout.lifts_over_media, lifts) != lifts;
+    }
+
     pub fn set_loop_pause(&mut self, pause: LoopPause) {
         if self.loop_pause != pause {
             self.loop_pause = pause;
@@ -3106,6 +3110,14 @@ impl<'doc> Page<'doc> {
         Ok(self.filter_invisible_access(nodes))
     }
 
+    pub fn set_lifted(&mut self, lifted: crate::hashing::Set<u32>) -> Result<()> {
+        self.sync_controls()?;
+        if let Some(state) = &mut self.interaction {
+            state.view.lifted = lifted;
+        }
+        Ok(())
+    }
+
     pub fn foreground_hit(&mut self, point: Point) -> Result<bool> {
         self.sync_controls()?;
         Ok(self
@@ -3609,6 +3621,7 @@ impl<'doc> Page<'doc> {
                 property: crate::controls::pointer_lock::ON_LOOK,
                 arguments: &args,
             }])?;
+            self.follows_pointer = true;
             if self.session.revision() != before {
                 self.pager_turns.clear();
                 self.present_with_field(self.surface, host, false, None, captured)?;
@@ -4579,6 +4592,10 @@ impl<'doc> Page<'doc> {
                     let id = self.session.instances().get(instance as usize)?.identity;
                     self.display.drawing()?.strip_scroll(id)
                 });
+                choice.show_glass(|instance| {
+                    let id = self.session.instances().get(instance as usize)?.identity;
+                    self.display.drawing()?.glass_titles(id)
+                });
             }
             if inputs.iter().any(|input| matches!(input.event, crate::controls::batch::Input::Key(_))) {
                 let Size { width, height } = surface.viewport;
@@ -4611,11 +4628,19 @@ impl<'doc> Page<'doc> {
                 )?;
                 let mut press_point = interaction.controls.take_press_point();
                 let changes = interaction.controls.changes();
-                self.follows_pointer = changes.iter().any(|change| match change {
-                    Change::Drag { report, .. } | Change::LeaveDragged(report) => !report.ended,
-                    Change::Wheel { .. } => true,
-                    _ => false,
-                });
+                for change in changes {
+                    match change {
+                        Change::Drag { report, .. } | Change::LeaveDragged(report) => {
+                            self.follows_pointer = !report.ended;
+                        }
+                        Change::Wheel { .. }
+                        | Change::Pinch { .. }
+                        | Change::LeavePinch { .. } => {
+                            self.follows_pointer = true;
+                        }
+                        _ => {}
+                    }
+                }
                 let mut changed = interaction.view.row_dirty || before != session.revision();
                 for input in inputs {
                     use crate::controls::batch::Input;
@@ -5038,9 +5063,21 @@ impl<'doc> Page<'doc> {
                 break;
             }
             self.leave_unseen_focus(host)?;
+            let instances = self.session.instances();
+            let calls: Vec<_> = focus_events.into_iter().filter_map(|(id, mut event)| {
+                if let Event::ActivateWith { instance, .. } = &mut event
+                    && instances.get(*instance as usize).is_none_or(|item| item.identity != id)
+                {
+                    *instance = instances.iter().position(|item| item.identity == id)? as u32;
+                }
+                Some(event)
+            }).collect();
+            if calls.is_empty() {
+                break;
+            }
             self.failed = true;
             let captured = self.interaction.as_ref().map(|state| state.controls.capture(&mut self.session));
-            self.session.step(&focus_events)?;
+            self.session.step(&calls)?;
             focus_events = self.present_pass(surface, host, false, None, captured)?;
         }
         Ok(())
@@ -5053,7 +5090,7 @@ impl<'doc> Page<'doc> {
         environment_changed: bool,
         field: Option<crate::controls::field_display::FieldUpdate<'_>>,
         captured: Option<CapturedInstances>,
-    ) -> Result<Vec<Event<'static>>> {
+    ) -> Result<Vec<(InstanceId, Event<'static>)>> {
         self.failed = true;
         if let Some(media) = &mut self.media {
             // An overlay can be laid out on its own clock before it joins the window.

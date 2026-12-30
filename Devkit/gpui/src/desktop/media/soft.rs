@@ -23,6 +23,11 @@ struct SoftImage {
 }
 
 impl Soft {
+    #[cfg(any(test, target_os = "android"))]
+    pub(super) fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
+        std::iter::once(&self.pixels.image).chain(self.images.iter().map(|known| &known.image))
+    }
+
     pub(super) fn into_images(self) -> impl Iterator<Item = Arc<RenderImage>> {
         self.images.into_iter().map(|known| known.image)
     }
@@ -217,7 +222,7 @@ mod tests {
         assert_eq!((&pixels[..4], &pixels[511 * 4..512 * 4]), (&[50, 100, 200, 255][..], &[80, 0, 0, 255][..]));
 
         let id = open_path(&path.to_string_lossy());
-        let sharp = || loom_image_paint(id, 0., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 0., 0., 0, 1., 1.);
+        let sharp = || loom_image_paint(id, 0., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 0., 0., 0, 1., 1., None);
         let soft = || loom_image_blur(id, 0., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 0., 0., 4., 0, 1.);
         wait_until(sharp);
         let tick = STORE.with_borrow(|s| s.items[0].tick);

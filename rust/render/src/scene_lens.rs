@@ -1,5 +1,5 @@
 use crate::Frame;
-pub use loom_glass::press::PressState;
+pub use loom_glass::{layout, press::PressState};
 use loom_glass::{
     Number, Recipe, Rect, Scene, Size, Style,
     builder::{Builder, Frame as ProgramFrame, Glass, Press},
@@ -201,7 +201,7 @@ pub use group_lens::{Panel, group_program};
 
 #[path = "segmented_lens.rs"]
 mod segmented_lens;
-pub use segmented_lens::{Coverage, has_segment_size, segment_program, segment_program_with_slots};
+pub use segmented_lens::{Coverage, has_segment_size, segment_program, segment_program_with_titles};
 
 #[path = "tab_lens.rs"]
 mod tab_lens;
