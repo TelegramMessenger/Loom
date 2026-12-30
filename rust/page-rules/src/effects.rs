@@ -63,12 +63,12 @@ fn expression_fields<'a>(
                 pop(&mut stack, 1);
                 stack.push(None);
             }
-            Instruction::Call(_, count)
-            | Instruction::Concat(count)
-            | Instruction::List(count)
-            | Instruction::Host(_, count)
-            | Instruction::Apply(_, count) => {
+            Instruction::Call(_, count) | Instruction::Host(_, count) | Instruction::Apply(_, count) => {
                 pop(&mut stack, usize::from(*count));
+                stack.push(None);
+            }
+            Instruction::Concat(count) | Instruction::List(count) => {
+                pop(&mut stack, *count as usize);
                 stack.push(None);
             }
             Instruction::Record(range) => {
