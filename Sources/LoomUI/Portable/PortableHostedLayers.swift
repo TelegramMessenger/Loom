@@ -126,7 +126,6 @@ final class LoomMountedLayer {
         self.element = element
         plane.keeper = view
         plane.isInlinePlane = true
-        plane.shownIn = view.isShown ? view : nil
     }
 }
 
@@ -146,6 +145,7 @@ extension SimpleLayer {
         let id = ObjectIdentifier(element), known = mountedEmoji[id].flatMap { $0.element === element ? $0 : nil }
         let mounted = known ?? LoomMountedEmoji(element, in: self)
         (mountedEmoji[id], mounted.turn) = (mounted, emojiTurn)
+        mounted.plane.shownIn = isShown ? self : nil
         mounted.plane.contentsScale = themeScale
         mounted.plane.frame = rect(of: element)
         let pictures = theme.images.map { images in { LoomImageNames.isWatched($0) ? nil : images($0) } }
@@ -173,11 +173,12 @@ extension LoomView {
         lazy var viewport = visibleRect
         lazy var visible = !viewport.isEmpty && showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible) && window?.isForeground == true && !LoomDocumentModal.covers(self)
         for mounted in items {
+            mounted.plane.shownIn = mounted.turn >= emojiTurn - 1 && isShown ? self : nil
             guard mounted.emoji.hasMedia, let element = mounted.element else { continue }
+            let frame = mounted.turn >= emojiTurn - 1 ? rect(of: element) : .zero
+            mounted.plane.inlineVisible = documentLayer != nil || LoomHostedPlayback.shows(element, in: viewport) { $0 === element ? frame : rect(of: $0) }
             let active = mounted.turn >= emojiTurn - 1 && playsHostedLayers && playbackActive && (documentLayer != nil || visible)
-            let frame = active ? rect(of: element) : .zero
-            let shown = active && (documentLayer != nil || LoomHostedPlayback.shows(element, in: viewport) { $0 === element ? frame : rect(of: $0) })
-            mounted.emoji.updatePlayback(visible: shown ? (documentLayer != nil ? bounds : viewport) : nil) { $0.offsetBy(dx: frame.origin.x, dy: frame.origin.y) }
+            mounted.emoji.updatePlayback(visible: active && mounted.plane.inlineVisible ? (documentLayer != nil ? bounds : viewport) : nil) { $0.offsetBy(dx: frame.origin.x, dy: frame.origin.y) }
         }
     }
 
@@ -190,9 +191,7 @@ extension LoomView {
     func mountHostedLayers(_ elements: [Element], factory: LoomHostedLayerFactory, collecting: Bool) {
         var kept = 0
         while kept < elements.count, kept < mountedLayers.count, mountedLayers[kept].reuse(for: elements[kept]) { kept += 1 }
-        if kept != elements.count || kept != mountedLayers.count {
-            replaceLayers(after: kept, with: elements.dropFirst(kept), factory: factory)
-        }
+        if kept != elements.count || kept != mountedLayers.count { replaceLayers(after: kept, with: elements.dropFirst(kept), factory: factory) }
         let theme = documentTheme
         for mounted in mountedLayers where mounted.isCurrent { place(mounted, theme: theme, collecting: collecting) }
     }
@@ -200,9 +199,8 @@ extension LoomView {
     private func replaceLayers(after kept: Int, with elements: ArraySlice<Element>, factory: LoomHostedLayerFactory) {
         let previous = mountedLayers.dropFirst(kept)
         var displaced = Dictionary(uniqueKeysWithValues: previous.map { (ObjectIdentifier($0.element), $0) })
-        var shown: [LoomMountedLayer] = []
+        var shown = Array(mountedLayers.prefix(kept))
         shown.reserveCapacity(kept + elements.count)
-        shown.append(contentsOf: mountedLayers.prefix(kept))
         for element in elements {
             let id = ObjectIdentifier(element)
             if let known = displaced[id], known.reuse(for: element) { displaced[id] = nil; shown.append(known); continue }
@@ -226,7 +224,6 @@ extension LoomView {
 
     func syncHostedLayers() {
         for mounted in mountedLayers where mounted.isCurrent { mounted.view.syncHost() }
-        for mounted in mountedEmoji.values { mounted.plane.shownIn = isShown ? self : nil }
         refreshInlinePlayback()
     }
 
@@ -280,7 +277,7 @@ extension LoomView {
         return LoomHostedPlayback.shows(element, in: area) { $0 === element ? mounted.view.frame : rect(of: $0) }
     }
 
-    private func place(_ mounted: LoomMountedLayer, theme: LoomTheme, collecting: Bool = false) {
+    func place(_ mounted: LoomMountedLayer, theme: LoomTheme, collecting: Bool = false, moving: Bool = false) {
         guard let layer = mounted.layer else { return }
         let element = mounted.element, posed = posedLayer(of: element), size = posed.size, frame = posed.frame
         if house(mounted.view, of: element) { mounted.view.syncHost() }
@@ -292,6 +289,7 @@ extension LoomView {
         mounted.view.frame = frame
         followOpacity(mounted.view, of: element)
         let bounds = CGRect(origin: .zero, size: size), scale = themeScale, previous = mounted.size
+        if moving, previous == size, layer.contentsScale == scale { return }
         mounted.size = size
         mounted.view.hosted.frame = bounds
         (mounted.view.hosted.contentsScale, layer.contentsScale) = (scale, scale)
