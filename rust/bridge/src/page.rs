@@ -2164,7 +2164,7 @@ pub(crate) fn slide_due(id: u64, now: f64) -> Option<bool> {
     let handle = find::<PageHandle>(id)?;
     let guard = handle.try_lock().ok()?;
     let live = guard.as_ref()?;
-    let (moving, due) = live.page.host_motion_schedule();
+    let (moving, due) = live.with_pins(live.page.host_motion_schedule());
     Some(moving || crate::split::moves(live.split) || due.is_finite() && due <= now)
 }
 
