@@ -695,7 +695,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 Input::Text("frameWake") => scene.frame_wake(),
                 _ => scene.next_wake(),
             };
-            if let Some(wake) = wake {
+            let at = scene.frame_time().unwrap_or(live.surface.now);
+            let frame = page.session().next_frame(live.surface.now).map(|due| due - at);
+            if let Some(wake) = wake.into_iter().chain(frame).reduce(f64::min) {
                 let elapsed = match (request.get(1), scene.frame_time()) {
                     (Some(Input::Double(now)), Some(at)) => (now - at).max(0.),
                     _ => 0.,
