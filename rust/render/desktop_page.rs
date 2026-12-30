@@ -1697,6 +1697,13 @@ impl DesktopPage {
         }
         let detached = self.root.detached;
         let draw = |snapshot: Snapshot<'_, 'static>| {
+            let current;
+            let snapshot = if redacting && detached.is_none() && snapshot.display.needs_picture(snapshot.layout) {
+                current = loom_render::runtime::Display::picture(snapshot.layout, snapshot.viewport, snapshot.session_id).ok_or(Error::Resource)?;
+                Snapshot { display: &current, ..snapshot }
+            } else {
+                snapshot
+            };
             let display;
             let snapshot = match self.root.presentation {
                 Some(part) => {
@@ -1885,14 +1892,7 @@ impl DesktopPage {
         if detached.is_some() {
             loom_bridge::with_detached_page(handle, draw)
         } else if redacting {
-            loom_bridge::with_page_snapshot(handle, |snapshot| {
-                if snapshot.display.needs_picture(snapshot.layout) {
-                    let display = loom_render::runtime::Display::picture(snapshot.layout, snapshot.viewport, snapshot.session_id).ok_or(Error::Resource)?;
-                    draw(Snapshot { display: &display, ..snapshot })
-                } else {
-                    draw(snapshot)
-                }
-            })
+            loom_bridge::with_page_snapshot(handle, draw)
         } else {
             loom_bridge::with_painted_page(handle, draw)
         }.ok_or(Error::Resource)?
