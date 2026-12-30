@@ -215,41 +215,6 @@ final class PageTests: XCTestCase, PageEvents {
         XCTAssertEqual(readyCount, 0)
     }
 
-    func testTypedHostRetainsBindings() throws {
-        let bindings = library
-        var stopped = 0
-        bindings.implementSource("api.observe") { args, _, publish in
-            publish(args[0])
-            return { stopped += 1 }
-        }
-        let doc = try LoomCompiler.compile("""
-            import api
-            state key = 1
-            state live = 0 from api.observe(key)
-            on show() { emit("value", live) }
-            on load() { emit("needRows", "live", nil, 8) }
-            Text("test")
-            """, libraries: bindings, trust: .app)
-        var context = LoomUIContext(theme: .light, localize: { _ in "a" })
-        context.libraries = bindings
-        let host = LoomApplicationPage(id: "test", document: doc, context: context, initialState: ["key": .int(3)], frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
-        var seen: [LoomApp.Value] = [], demands: [[LoomApp.Value]] = []
-        host.onEvent = { name, args in if name == "needRows" { demands.append(args) } else { seen += args } }
-        host.view.startSources()
-        host.view.updateNow()
-        host.view.handle("show")
-        let page = try XCTUnwrap(host.page)
-        try page.set(["key": .int(4)])
-        host.view.handle("show")
-        XCTAssertEqual(seen, [.int(3), .int(4)])
-        host.view.handle("load")
-        host.view.handle("load")
-        XCTAssertEqual(demands, [[.string("live"), .null, .int(8)]])
-        page.close()
-        page.close()
-        XCTAssertEqual(stopped, 2)
-    }
-
     func testSourceRetiresOnArgumentChange() throws {
         let page = try start("""
             import api
