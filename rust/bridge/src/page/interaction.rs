@@ -786,7 +786,8 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             }
             live.page.miss_layers(missed);
             let mut moved = None;
-            for input in &events {
+            let is_release = |input: &&TimedInput<'_>| matches!(input.event, Control::Release { .. });
+            for input in events.iter().filter(|input| !is_release(input)) {
                 if let Some(edit) = follow_press(live, &input.event, surface, modifiers) {
                     moved = Some(edit);
                 }
@@ -845,6 +846,12 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             };
             live.page.keep_measured_changes(false);
             live.page.miss_layers(Vec::new());
+            for input in events.iter().filter(is_release) {
+                if let Some(edit) = follow_press(live, &input.event, surface, modifiers) {
+                    moved = Some(edit);
+                    changed |= live.page.revision().ok()? != revision || !live.page.snapshot().ok()?.session.effects().is_empty();
+                }
+            }
             if topmost {
                 live.page.check_press_target(false, true);
             }
@@ -5409,6 +5416,50 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
 
     fn edited(id: u64) -> Option<(String, std::ops::Range<usize>)> {
         crate::with_page_snapshot(id, |s| s.layout.focused_field().map(|(_, field)| (field.edit.text().to_owned(), field.edit.selection()))).unwrap()
+    }
+
+    #[test]
+    fn a_secret_text_is_gone_when_its_field_turns_open() {
+        install_field_host();
+        for leaves in [false, true] {
+            let id = open("state hidden = true\nVStack { TextField(\"Word\").secretField(hidden ? \"key\" : \"\").id(\"entry\"); TextField(\"Other\") }");
+            let secret = || crate::page::queries::query(id, &[Input::Text("secretField"), Input::Text("key")]).map(|data| text(&mut &data[..]));
+            type_field(id, Typed::Focus(Some(0), None));
+            type_field(id, Typed::Text("hush"));
+            assert_eq!(secret().as_deref(), Some("hush"));
+            if leaves { type_field(id, Typed::Focus(Some(1), None)); }
+            update_first_slot(id, Input::Bool(false));
+            for focuses in [false, true] {
+                if focuses { type_field(id, Typed::Focus(Some(0), None)); }
+                let told = crate::with_page_snapshot(id, |s| s.layout.content(s.session, 1).unwrap().0).unwrap();
+                assert_eq!((told.as_str(), secret()), ("", None), "{leaves} {focuses}");
+            }
+            assert!(crate::free(id));
+        }
+    }
+
+    fn emitted(answer: &[u8]) -> bool {
+        answer.windows(5).any(|word| word == b"heard")
+    }
+
+    #[test]
+    fn the_buttons_of_a_search_tell_its_document() {
+        install_field_host();
+        for (options, focused) in [("", true), ("", false), (".loading(true)", true)] {
+            let id = open(&format!("SearchField(\"Find\").onChange {{ emit(\"heard\", newValue) }}{options}.frame(width: 200, height: 30)"));
+            type_field(id, Typed::Focus(Some(0), None));
+            type_field(id, Typed::Text("cat"));
+            if !focused { type_field(id, Typed::Focus(None, None)); }
+            let point = [Input::Double(190.), Input::Double(50.)];
+            requested(id, &[Input::Text("render"), Input::List(&[200, 100, 1, 1, 1, 0, 1, 1].map(Input::Int)), Input::List(&[])]);
+            asked(id, &[Input::Int(0), point[0], point[1], Input::Int(1)]);
+            let surface = [200, 100, 2, 1, 1, 0, 1, 1].map(Input::Int);
+            let release = [Input::Int(1), point[0], point[1], Input::Null, Input::Bool(false)];
+            let answer = hosted_input(id, &surface, 190., 50., &[Input::List(&release)]).unwrap();
+            assert!(emitted(&answer), "{options} {focused}");
+            assert_eq!(edited(id).map(|field| field.0).unwrap_or_default(), "", "{options} {focused}");
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

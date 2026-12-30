@@ -112,7 +112,6 @@ final class SearchFieldTests: ScreenTestCase {
     }
 
     func testUnboundSearchResumesWithoutReportingTheSameEditAgain() throws {
-        typeInSwift()
         let screen = try open(Self.unbound)
         click(screen, text)
         screen.type("hello")
@@ -391,7 +390,6 @@ final class SearchFieldTests: ScreenTestCase {
     }
 
     func testClickingTheSpinnerCancelsTheSearch() throws {
-        typeInSwift()
         let screen = try open(Self.bound("cat", ".loading(true)"))
         click(screen, text)
         XCTAssertTrue(screen.editing)

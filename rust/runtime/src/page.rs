@@ -2703,7 +2703,7 @@ impl<'doc> Page<'doc> {
     pub fn search_clear_press(&mut self, point: Point, scale: f64) -> Result<Option<InstanceId>> {
         let Some((identity, local)) = self.search_control_at(point)? else { return Ok(None) };
         let Some((_, search, layout, local)) = self.search_at(identity, local)? else { return Ok(None) };
-        Ok(search.presses_clear(local, layout, scale).then_some(identity))
+        Ok((search.presses_clear(local, layout, scale) || search.presses_spinner(local, layout)).then_some(identity))
     }
 
     pub fn search_clear_release(&mut self, identity: InstanceId, point: Point, scale: f64) -> Result<Option<(u32, bool)>> {
