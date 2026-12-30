@@ -2648,7 +2648,8 @@ impl PageLayout {
         if kind == Kind::Text {
             if next.effects.is_some() || had_effects {
                 self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path()));
-                self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll()));
+                let roll = next.effects.as_ref().and_then(|fx| fx.text_roll());
+                self.text_rolls.update(e, roll, self.bound[e as usize].content != next.content);
             }
             if self.uncovered_texts.holds(e) {
                 let hides = side & side::HIDDEN_WORDS != 0;
