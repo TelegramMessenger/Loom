@@ -346,7 +346,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         var parent = drawn[id << 8 | UInt64(LoomMacResource.media.rawValue)]?.layer.superlayer
         var levels = LoomFollowedLevels(), fade: (CALayer, CAAnimation)?
         while let layer = parent, layer !== root, layer !== display.upperRoot, layer !== display.lowerRoot {
-            let track = layer.animation(forKey: "opacity").flatMap { LoomNativeFollow.isFollowable($0, paths: LoomNativeFollow.opacityPaths) ? $0 : nil }
+            let track = layer.animation(forKey: "opacity").flatMap { $0.repeatCount <= 1 ? $0 : nil }
             if levels.add(layer.opacity, moves: track != nil), let track { fade = (layer, track) }
             parent = layer.superlayer
         }
@@ -356,7 +356,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
         view.followedOpacity.apply(levels.rest, to: control.view)
         let destination = LoomFollowTarget(layer: target, space: root)
-        let animations = LoomNativeFollow.mirrors(of: track, from: source, to: destination, stamp: LoomNativeFollow.stamp(), paths: LoomNativeFollow.opacityPaths, opacityFactor: levels.still)
+        let animations = LoomNativeFollow.mirrors(of: track, from: source, to: destination, stamp: LoomNativeFollow.stamp(), paths: LoomNativeFollow.opacityPaths, opacityFactor: levels.still, repeating: true)
         view.followedTargets.apply(animations.prefixed(LoomNativeFollow.keyPrefix + "opacity.\(levels.still)"), to: target, ownsFilters: target is LoomLayer)
     }
 
