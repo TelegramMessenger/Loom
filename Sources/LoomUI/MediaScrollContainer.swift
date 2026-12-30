@@ -1,7 +1,5 @@
 import LoomCore
 
-extension LoomView: LoomGlideHosted {}
-
 extension LoomView {
     func mediaContainer(for e: Element, placed: inout Set<ObjectIdentifier>) -> (view: LoomMediaScrollContainer, content: CALayer)? {
         guard let (x, s) = LoomMediaScrollPolicy.container(for: e, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll, layer: {
@@ -9,17 +7,14 @@ extension LoomView {
         }) else { return nil }
         let id = ObjectIdentifier(x)
         if let settled = mediaContainers.settled(id, in: placed) { return (settled, s.content) }
-        let container = mediaContainer(scroll: x, layer: s)
-        if placed.insert(id).inserted {
-            container.place(frame: mediaContainerFrame(x), content: s.content)
-            applyContainerScale(container, scroll: x)
-            clipMediaContainer(container, scroll: s)
-        }
+        placed.insert(id)
+        let container = mediaContainer(scroll: x)
+        container.place(frame: mediaContainerFrame(x), content: s.content)
+        applyContainerScale(container, scroll: x)
+        clipMediaContainer(container, scroll: s)
         return (container, s.content)
     }
-}
 
-extension LoomView {
     func clipMediaContainer(_ container: LoomMediaScrollContainer, scroll: CALayer) {
         guard let containerLayer = container.layer else { return }
         let space = containerLayer.superlayer == nil ? scroll : containerLayer
@@ -28,40 +23,22 @@ extension LoomView {
         }))
     }
 
-    func mediaContainer(scroll x: Element, layer s: ScrollLayer) -> LoomMediaScrollContainer {
+    func mediaContainer(scroll x: Element) -> LoomMediaScrollContainer {
         let (container, isNew) = mediaContainers.open(ObjectIdentifier(x)) { LoomMediaScrollContainer(frame: .zero) }
         if isNew {
             addSubview(container)
-            installMediaScrollOverlay(in: container)
+            if !rustDeferredLayout { installMediaScrollOverlay(in: container) }
         }
-        if s.mirrorDocument !== container.document { s.mirrorDocument = container.document }
         return container
     }
 
-    func syncScrollRaised(animation: Double) {
-        renderer.syncScrollRaised(animation: animation)
-        for container in mediaContainers.values {
-            guard let raised = container.document.raised else { continue }
-            LoomMediaScrollContainerPolicy.syncRaised(
-                scroll: raised.scroll, liveScrolls: renderer.scrollRaised.values.lazy.map(\.scroll),
-                attachedLayer: { scroll -> ScrollLayer? in
-                    guard let layer = scroll.renderObject as? ScrollLayer, layer.superlayer != nil else { return nil }
-                    return layer
-                },
-                place: { scroll, layer in
-                    container.place(frame: mediaContainerFrame(scroll), content: layer.content)
-                    applyContainerScale(container, scroll: scroll)
-                },
-                prune: { container.document.pruneRaised(live: $0) }
-            )
-        }
-    }
-
     func installMediaScrollOverlay(in container: LoomMediaScrollContainer? = nil) {
-        guard let overlay = mediaScrollOverlay, let container = mediaContainers.overlayHost(opened: container) else { return }
-        container.document.overlay = overlay
-        if overlay.superview !== container.document {
-            container.document.addSubview(overlay)
-        }
+        guard let overlay = mediaScrollOverlay else { return }
+        let host = rustDeferredLayout ? rustPage?.overlayHost() : mediaContainers.overlayHost(opened: container)
+        guard let document = host?.document else { overlay.removeFromSuperview(); return }
+        guard overlay.superview !== document else { return }
+        document.overlay = overlay
+        document.addSubview(overlay)
+        raiseAboveNatives()
     }
 }

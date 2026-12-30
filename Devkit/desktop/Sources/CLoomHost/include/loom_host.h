@@ -194,7 +194,6 @@ static inline bool loom_path_cycle_part(const uint32_t *_Nonnull colors, size_t 
 }
 void loom_path_name(uint64_t name);
 void loom_part_begin(void);
-uint32_t loom_part_image(uint32_t texture, double wait, double (*_Nonnull update)(uint32_t part, double elapsed));
 uint32_t loom_part_end(double wait, double (*_Nonnull draw)(uint32_t part, double elapsed));
 uint64_t loom_path_kept(void);
 bool loom_path_again(uint64_t kept, uint32_t color);
@@ -369,9 +368,9 @@ bool loom_image_push(uint32_t id, uint32_t width, uint32_t height, LoomImageByte
 static inline bool loom_image_show(uint32_t id, uint32_t width, uint32_t height, const uint8_t *_Nonnull rgba, size_t length) {
     return loom_image_push(id, width, height, (LoomImageBytes){rgba, length});
 }
-bool loom_image_push_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, LoomImageBytes bgra);
-static inline bool loom_image_show_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, const uint8_t *_Nonnull bgra, size_t length) {
-    return loom_image_push_rows(id, width, height, stride, (LoomImageBytes){bgra, length});
+bool loom_image_push_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, LoomImageBytes bgra, bool direct, float dx, float dy, float dw, float dh);
+static inline bool loom_image_show_rows(uint32_t id, uint32_t width, uint32_t height, uint32_t stride, const uint8_t *_Nonnull bgra, size_t length, bool direct, float dx, float dy, float dw, float dh) {
+    return loom_image_push_rows(id, width, height, stride, (LoomImageBytes){bgra, length}, direct, dx, dy, dw, dh);
 }
 void loom_image_close(uint32_t id);
 uint32_t loom_image_keep(uint32_t id, uint32_t tint);
@@ -574,7 +573,7 @@ void loom_samples_close(LoomImageSamples *_Nonnull cache);
 void loom_samples_begin(LoomImageSamples *_Nonnull cache);
 void loom_samples_discard(LoomImageSamples *_Nonnull cache, uint32_t id);
 uint32_t loom_samples_get(LoomImageSamples *_Nonnull cache, uint32_t id, bool nearest, double width, double height, uint64_t ticket);
-typedef enum { LoomPicturePending = 0, LoomPictureAbsent = 1, LoomPictureFailed = 2 } LoomPictureMiss;
+typedef enum { LoomPicturePending = 0, LoomPictureAbsent = 1, LoomPictureFailed = 2, LoomPictureReserved = 3 } LoomPictureMiss;
 typedef struct { uint32_t id; uint8_t miss; bool registered; double width, height; uint64_t ticket; bool is_template; bool has_tint; bool is_hosted; bool is_lent; uint32_t fallback_tint, fallback_end, leaving; double leaving_width, leaving_height, arrival; } LoomPageImage;
 static inline LoomPageImage loom_page_image_miss(LoomPictureMiss miss) { return (LoomPageImage){.miss = (uint8_t)miss}; }
 static inline LoomPageImage loom_page_registered(LoomPageImage image) { image.registered = true; return image; }
@@ -626,13 +625,38 @@ typedef struct { uint32_t rows, count, id, tint, stamp; } LoomKeptPicture;
 LoomKeptPicture loom_host_page_kept_picture(uint64_t handle, uint32_t index);
 void loom_host_page_begin_at(double time);
 void loom_host_page_part(uint32_t part, uint32_t holds);
-bool loom_host_page_element_picture(uint64_t handle, uint64_t element, float width, float height, float scale, float x, float y);
+bool loom_host_page_element_picture(uint64_t handle, uint64_t element, float width, float height, float scale, float x, float y, bool isolated);
 static inline bool loom_host_page_public_picture(uint64_t handle, float width, float height, float scale, float x, float y) {
-    return loom_host_page_element_picture(handle, 0, width, height, scale, x, y);
+    return loom_host_page_element_picture(handle, 0, width, height, scale, x, y, false);
 }
+typedef struct {
+    double x, y, width, height, anchor_x, anchor_y, opened, closed, now;
+    uint32_t text, disabled, card, separator, accent;
+    size_t count;
+    bool rtl, still;
+} LoomHostEditMenu;
+typedef struct {
+    double x, y, width, height;
+    size_t length;
+    bool enabled, selected, group;
+} LoomHostEditRow;
+typedef struct {
+    struct { const LoomHostEditMenu *_Nonnull data; size_t length; } menus;
+    struct { const LoomHostEditRow *_Nonnull data; size_t length; } rows;
+    struct { const uint8_t *_Nonnull data; size_t length; } titles;
+} LoomHostEditMenus;
 bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, double opacity, bool is_flat, uint32_t background,
                          const char *_Nonnull tooltip, double tip_x, double tip_y,
-                         uint32_t tip_text, uint32_t tip_fill, uint32_t tip_border);
+                         uint32_t tip_text, uint32_t tip_fill, uint32_t tip_border, const LoomHostEditMenus *_Nullable edits);
+static inline bool loom_host_page_place_with_menus(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, double opacity, bool is_flat, uint32_t background,
+                         const char *_Nonnull tooltip, double tip_x, double tip_y, uint32_t tip_text, uint32_t tip_fill, uint32_t tip_border,
+                         const LoomHostEditMenu *_Nullable menus, size_t count, const LoomHostEditRow *_Nullable rows, size_t row_count,
+                         const uint8_t *_Nullable titles, size_t length) {
+    static const uint8_t empty = 0;
+    LoomHostEditMenus edits = {{menus, count}, {rows, row_count}, {titles ? titles : &empty, length}};
+    return loom_host_page_place(handle, width, height, scale, x, y, zoom, opacity, is_flat, background,
+                               tooltip, tip_x, tip_y, tip_text, tip_fill, tip_border, menus && count && rows && row_count ? &edits : 0);
+}
 void loom_host_page_child_ready(uint64_t owner, uint64_t occurrence);
 size_t loom_host_word_specks(double time, double x, double y, double w, double h, double births, uint64_t stream, double from, double until, LoomSeconds output);
 static inline size_t loom_word_specks(double time, double x, double y, double w, double h, double births, uint64_t stream, double from, double until, double *_Nonnull output, size_t length) {
@@ -1120,10 +1144,17 @@ bool loom_portal_show_items(const char *_Nonnull uris);
 bool loom_notifications_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
 bool loom_notifications_capabilities(uint32_t id);
 bool loom_notifications_inhibited(uint32_t id);
-void loom_notifications_action(const char *_Nonnull name, const char *_Nonnull title);
-void loom_notifications_text(const char *_Nonnull name, const char *_Nonnull text);
-void loom_notifications_flag(const char *_Nonnull name, bool on);
-bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body);
+typedef struct { const char *_Nonnull key, *_Nonnull title; } LoomNotificationAction;
+typedef struct { const char *_Nonnull name, *_Nullable text; bool flag; } LoomNotificationHint;
+typedef struct { const LoomNotificationAction *_Nonnull data; size_t length; } LoomNotificationActions;
+typedef struct { const LoomNotificationHint *_Nonnull data; size_t length; } LoomNotificationHints;
+bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body,
+                             const char *_Nonnull entry, LoomNotificationActions actions, LoomNotificationHints hints);
+static inline bool loom_notifications_post(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body,
+                                           const char *_Nonnull entry, const LoomNotificationAction *_Nonnull actions, size_t actionCount,
+                                           const LoomNotificationHint *_Nonnull hints, size_t hintCount) {
+    return loom_notifications_send(id, replaces, summary, body, entry, (LoomNotificationActions){actions, actionCount}, (LoomNotificationHints){hints, hintCount});
+}
 void loom_notifications_close(uint32_t id);
 bool loom_fprint_connect(uint64_t generation, void (*_Nonnull event)(uint64_t generation, uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
 bool loom_fprint_call(uint64_t generation, uint32_t id, const char *_Nonnull member, const char *_Nonnull device);

@@ -117,14 +117,24 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
-    func testChangingOneMediaFieldOnlySendsThatField() throws {
+    private final class Film: LoomHostedArtwork {
+        var placements = 0
+        override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { placements += 1 }
+    }
+
+    private func showFilm(_ next: Film? = nil) throws -> (DesktopStage, LoomView, Screen, Film) {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
-        let layer = SimpleLayer()
-        layer.backgroundColor = .white
-        let (stage, view, _) = try slotted("Media(\"film\").frame(width: 40, height: 40)") { _ in LoomHostedArtwork(layer) }
+        let film = Film()
+        film.layer.backgroundColor = .white
+        let item = "Media(\"film\").frame(width: 40, height: 40)"
+        let (stage, view, _) = try slotted(next == nil ? item : "state more = false\nZStack { \(item); if more { Media(\"next\").frame(width: 10, height: 10) } }") { $0.style.image == "film" ? film : next }
         drawFrames(of: stage)
-        let page = try XCTUnwrap(view.surface as? Screen), slot = try XCTUnwrap(page.inLayers.values.first)
-        layer.backgroundColor = .black
+        return (stage, view, try XCTUnwrap((view.surface as? Screen)?.inLayers.values.first), film)
+    }
+
+    func testChangingOneMediaFieldOnlySendsThatField() throws {
+        let (stage, view, slot, film) = try showFilm()
+        film.layer.backgroundColor = .black
         stage.arrange(in: view.bounds.size, scale: 1, time: 2)
         let next = try XCTUnwrap(slot.updates["views"])
         let ops = try XCTUnwrap(slot.layerPatches(next))
@@ -137,9 +147,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         slot.runtime.set("views", prior)
         slot.takeUpdates()
         XCTAssertEqual(slot.runtime.value(of: "views"), next)
-        layer.backgroundColor = .white
+        film.layer.backgroundColor = .white
         stage.arrange(in: view.bounds.size, scale: 1, time: 3)
-        layer.backgroundColor = .black
+        film.layer.backgroundColor = .black
         stage.arrange(in: view.bounds.size, scale: 1, time: 4)
         XCTAssertEqual(slot.layerPatches(try XCTUnwrap(slot.updates["views"])), [])
         slot.takeUpdates()
@@ -147,15 +157,10 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testUnchangedMediaLayersDoNotSendTheirRecordsAgain() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
-        let layer = SimpleLayer()
-        layer.backgroundColor = .white
-        let (stage, view, _) = try slotted("Media(\"film\").frame(width: 40, height: 40)") { _ in LoomHostedArtwork(layer) }
-        drawFrames(of: stage)
-        let page = try XCTUnwrap(view.surface as? Screen), slot = try XCTUnwrap(page.inLayers.values.first)
+        let (stage, view, slot, film) = try showFilm()
         stage.arrange(in: view.bounds.size, scale: 1, time: 1)
         XCTAssertNil(slot.updates["views"])
-        layer.backgroundColor = .black
+        film.layer.backgroundColor = .black
         stage.arrange(in: view.bounds.size, scale: 1, time: 2)
         XCTAssertNotNil(slot.updates["views"])
         stage.draw(in: view.bounds.size, at: 3)
@@ -164,18 +169,22 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testSettledMediaLayerInARustPageRequestsNoFurtherFrame() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
-        let host = TestRenderWindow(), layer = SimpleLayer()
-        layer.backgroundColor = .white
+        let host = TestRenderWindow(), next = Film()
         try host.perform {
-            let (stage, view, _) = try slotted("Media(\"film\").frame(width: 40, height: 40)") { _ in LoomHostedArtwork(layer) }
-            drawFrames(of: stage)
-            let page = try XCTUnwrap(view.surface as? Screen), slot = try XCTUnwrap(page.inLayers.values.first)
+            let (stage, view, slot, film) = try showFilm(next)
+            let page = try XCTUnwrap(view.surface as? Screen)
             XCTAssertTrue(page.drawsRustPage)
-            host.redraws = 0
+            (host.redraws, film.placements) = (0, 0)
+            for _ in 0..<100 { view.mountMedia(collecting: true) }
+            XCTAssertEqual(film.placements, 0)
             stage.draw(in: view.bounds.size, at: 1)
             XCTAssertTrue(page.inLayers.values.first === slot)
             XCTAssertEqual(host.redraws, 0)
+            film.placements = 0
+            view.runtime.set("more", .bool(true))
+            page.hostedPage?.follow()
+            view.mountMedia(collecting: true)
+            XCTAssertEqual([film.placements, next.placements], [0, 1])
         }
     }
 
@@ -4479,13 +4488,83 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    private func burstTheme() -> LoomTheme {
+        var theme = LoomTheme.light
+        theme.images = { name in
+            guard name == "burst" else { return nil }
+            return LoomPixelImage.made(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 255, 255])
+        }
+        return theme
+    }
+
+    func testAnImportedComponentGetsItsFirstEffectPluginAfterReload() throws {
+        let view = try shownView("Rect().frame(width: 40, height: 40).id(\"row\")",
+                                 CGRect(x: 100, y: 200, width: 100, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }))
+        var requested: [String] = []
+        view.overlayEffects = { name, _ in
+            requested.append(name)
+            return Sticker()
+        }
+        let source = """
+        import tiles from "./tiles.loom"
+        tiles.Tile()
+        """
+        let component = """
+        import effects
+        component Tile() {
+            Rect().frame(width: 40, height: 40).onTap { effects.play("burst", "row", ["size": 20]) }.id("row")
+        }
+        """
+        let document = try LoomCompiler.compile(source, modules: { path, _ in LoomModuleSource(id: path, text: component) })
+        XCTAssertTrue(document.functions.contains("effects.play"))
+        view.update(context: view.context, document: document)
+        draw()
+        try click("row", in: view)
+        XCTAssertEqual(requested, ["burst"])
+        XCTAssertEqual(shown("picture").count, 1)
+        XCTAssertEqual((view.surface as? Screen)?.overlayEffects.count, 0)
+    }
+
+    func testAnEffectUsesTheCurrentFactoryWhenItChangesBeforeTheAction() throws {
+        let source = """
+        import effects
+        on go() { effects.play("burst", "row", ["size": 20]) }
+        Rect().frame(width: 40, height: 40).id("row")
+        """
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 100, height: 100), context: LoomUIContext(theme: burstTheme(), localize: { $0 }))
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        var calls: [String] = []
+        let factory: LoomOverlayEffectFactory = { name, _ in
+            calls.append(name)
+            return Sticker()
+        }
+        view.overlayEffects = factory
+        XCTAssertTrue(view.handle("go"))
+        draw()
+        XCTAssertEqual(calls, ["burst"])
+        XCTAssertEqual(screen.overlayEffects.count, 0)
+        let passes = view.renderPasses
+        view.overlayEffects = { name, size in factory(name, size) }
+        XCTAssertEqual(view.renderPasses, passes)
+        view.overlayEffects = nil
+        XCTAssertTrue(view.handle("go"))
+        draw()
+        XCTAssertEqual(calls, ["burst"])
+        XCTAssertEqual(screen.overlayEffects.count, 1)
+        view.overlayEffects = factory
+        XCTAssertTrue(view.handle("go"))
+        draw()
+        XCTAssertEqual(calls, ["burst", "burst"])
+        XCTAssertEqual(screen.overlayEffects.count, 1)
+    }
+
     func testAnEffectOfTheHostIsDrawnOverItsDocument() throws {
         let source = """
         import effects
         on go() { effects.play("burst", "row", ["size": 20]) }
         ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: 10, y: 30).onTap { effects.play("burst", "row", ["size": 20]) }.id("row") }.frame(width: 100, height: 100, alignment: .topLeading)
         """
-        let view = try shownView(source, CGRect(x: 100, y: 200, width: 100, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }))
+        let view = try shownView(source, CGRect(x: 100, y: 200, width: 100, height: 100), context: LoomUIContext(theme: burstTheme(), localize: { $0 }))
         view.overlayEffects = { _, _ in Sticker() }
         try click("row", in: view)
         let drawn = shown("picture")
@@ -4497,7 +4576,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         draw()
         XCTAssertEqual(shown("id").last?["picture"], drawn.first?["picture"])
         view.overlayEffects = nil
-        (view.surface as? Screen)?.painter.art = { _, _, _ in true }
         XCTAssertTrue(view.handle("go"))
         draw()
         XCTAssertEqual((view.surface as? Screen)?.overlayEffects.count, 1)
@@ -4526,10 +4604,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         on burst() { effects.play("burst", "row", ["size": 20]) }
         ScrollView { VStack(spacing: 0) { Rect().frame(width: 40, height: 40).id("row"); Rect().frame(width: 40, height: 400) } }.frame(width: 100, height: 100).id("list")
         """
-        let context = LoomUIContext(theme: .light, localize: { $0 })
+        let context = LoomUIContext(theme: burstTheme(), localize: { $0 })
         let view = try shownView(source, CGRect(x: 0, y: 0, width: 100, height: 100), context: context)
         let screen = try XCTUnwrap(view.surface as? Screen), list = try XCTUnwrap(view.element(id: "list"))
-        screen.painter.art = { _, _, _ in true }
         func run(_ name: String) {
             XCTAssertTrue(view.handle(name))
             draw()

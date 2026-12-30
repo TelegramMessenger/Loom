@@ -19,10 +19,7 @@ extension Screen {
         if LoomSwiftTrial.rustOnly, Self.rustTypist == nil { publish() } else { publishRustField() }
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }
         renderPageMedia { screen in
-            if screen.hostedPage?.sendMediaEvents() == true { redraw() }
-            guard screen.isDrawn(with: frameRoot ?? self), screen.drawsRustPage, !screen.isSecret, !screen.overlayEffects.isIdle else { return }
-            if let wake = screen.hostEffects(at: time)?(canvas.moved(screen.placement)) { screen.painter.again(wake); screen.painter.asksFrame(wake) }
-            for then in screen.overlayEffects.takeFinished() { then() }
+            if screen.hostedPage?.sendMediaEvents() == true { redraw(196) }
         }
         if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next, reason: 105) }
     }
@@ -93,7 +90,7 @@ extension Screen {
                 takeRustKeys(except: self)
                 Self.rustTypingScreen = self
             }
-            publishRustField(); redraw()
+            publishRustField(); redraw(197)
         }
         return node
     }

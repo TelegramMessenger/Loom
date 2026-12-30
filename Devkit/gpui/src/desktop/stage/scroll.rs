@@ -1,4 +1,4 @@
-use crate::desktop::glass::Panel;
+use crate::desktop::glass::{MAX_PANELS, Panel};
 use super::{PAINTED, Scene, Shape, part::TimedQuad, text};
 use gpui::{App, Bounds, ContentMask, CornerCurve, Pixels, Point, Window, point, px};
 use loom_render::presentation::{Motion, Sample};
@@ -42,6 +42,10 @@ impl super::Stage {
 }
 
 impl Strip {
+    pub(super) fn original_clip(&self, index: usize, fallback: Bounds<Pixels>) -> Bounds<Pixels> {
+        self.clips.iter().find(|(i, _)| self.items.start + i == index).map_or(fallback, |(_, clip)| *clip)
+    }
+
     pub(super) fn placed(&self, first: usize, by: Point<Pixels>) -> Self {
         let mut placed = self.clone();
         placed.viewport = self.viewport + by;
@@ -194,18 +198,33 @@ impl Scene {
         Some(scroll.sample)
     }
 
-    pub(in crate::desktop) fn refill_at(&self, generation: u64, interval: f64) -> Option<f64> {
+    pub(in crate::desktop) fn refill_travel(&self, generation: u64, time: f64, interval: f64) -> Option<f64> {
+        let scroll = self.scroll.as_ref().filter(|s| s.band.generation == generation && s.held.is_none())?;
+        let motion = scroll.band.motion;
+        Some(motion.sample(time + 3. * interval).position - motion.sample(time).position)
+    }
+
+    pub(in crate::desktop) fn refill_at(&self, generation: u64, interval: f64, ahead: bool) -> Option<f64> {
         let scroll = self.scroll.as_ref().filter(|s| s.band.generation == generation)?;
         let band = &scroll.band;
-        let y = scroll.sample.position;
+        let (time, sample) = if ahead {
+            if scroll.held.is_some() { return None; }
+            let time = self.time + interval;
+            let sample = band.motion.sample(time);
+            if !band.prepared.contains(&sample.position) { return None; }
+            (time, sample)
+        } else {
+            (self.time, scroll.sample)
+        };
+        let y = sample.position;
         let stride = if let Some((_, stride)) = scroll.held {
             if stride == 0. { return None; }
             stride * 2.
         } else {
-            if scroll.sample.finished || band.prepared.contains(&band.motion.target()) || y == band.origin { return None; }
-            scroll.sample.velocity * interval * 2.
+            if sample.finished || band.prepared.contains(&band.motion.target()) || y == band.origin { return None; }
+            sample.velocity * interval * 2.
         };
-        let Some(thumb) = &scroll.thumb else { return Some(self.time) };
+        let Some(thumb) = &scroll.thumb else { return Some(time) };
         let left = if stride > 0. {
             let end = *band.prepared.end();
             if end >= thumb.scroll_limit()? { return None; }
@@ -215,7 +234,7 @@ impl Scene {
             if start <= 0. { return None; }
             y - start
         };
-        (left <= stride.abs().max(64.)).then_some(self.time)
+        (left <= stride.abs().max(64.)).then_some(time)
     }
 
     pub(in crate::desktop) fn scroll_limit(&self) -> Option<f64> {
@@ -247,7 +266,7 @@ impl Scene {
         };
         let panels = self.items().iter().enumerate().skip(band.items.end)
             .filter(|(_, item)| matches!(&item.shape, Shape::Glass(_)))
-            .take(4).map(|(item, _)| Panel::new(item)).collect();
+            .take(MAX_PANELS).map(|(item, _)| Panel::new(item)).collect();
         self.scroll = Some(Scroll { band: Arc::new(band), sample, thumb, panels, held: None });
         Some(())
     }

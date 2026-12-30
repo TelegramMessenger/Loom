@@ -2629,7 +2629,7 @@ extern "C" fn draw_page(_: f32, _: f32, scale: f32, time: f64) {
     loom_host_page_begin();
     let [left, top, right, bottom] = [x, y, x + 200. * zoom, y + 100. * zoom].map(|v| f64::from(v * scale));
     assert!(radius == 0. || loom_host_page_clip(left, top, right, bottom, radius, radius, radius, radius, false));
-    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back, c"".into(), 0., 0., 0, 0, 0));
+    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back, c"".into(), 0., 0., 0, 0, 0, None));
 }
 
 fn scroll_page(page: u64, scale: f64, time: f64, distance: i64) {
@@ -3017,7 +3017,40 @@ fn the_scroll_thumb_fades_then_stops_without_advancing_the_page() {
 }
 
 #[test]
-fn particle_steps_leave_the_rust_page_alone_and_match_full_frames() {
+fn an_opaque_card_over_the_emitter_stops_particle_turns_until_it_leaves() {
+    thread_local! { static CARD: Cell<f32> = const { Cell::new(0.) }; }
+    extern "C" fn frame(w: f32, h: f32, scale: f32, time: f64) {
+        draw_page(w, h, scale, time);
+        for x in [0., 40. + CARD.get()] {
+            loom_quad(x, 0., 40., 80., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
+        }
+    }
+    let _guard = exclusive();
+    let page = Page { document: SMALL_DOTS, ..PAGE };
+    SPINS.set(Some(((page.open)(page.document, 2., 0), page)));
+    let mut stand = PageStand(Stand::of(frame, 2.));
+    stand.0.pass(moment(1));
+    stand.0.repaint();
+    let before = stand.0.painted();
+    for tick in 2..40 { stand.0.pass(moment(tick)); }
+    assert_eq!(stand.0.painted(), before);
+    CARD.set(20.);
+    stand.0.repaint();
+    for tick in 40..50 { stand.0.pass(moment(tick)); }
+    assert!(stand.0.painted().1 > before.1 + 2);
+    SHOWN.with_borrow(|shown| {
+        let scene = &shown.as_ref().unwrap().scene;
+        assert!(scene.keeps_particles());
+        assert!(scene.next_turn().or(scene.next_look()).is_some());
+        surface::set_visible(false);
+        assert!(scene.next_turn().or(scene.next_look()).is_none());
+        surface::set_visible(true);
+        assert!(scene.next_turn().or(scene.next_look()).is_some());
+    });
+    CARD.set(0.);
+}
+
+fn star_picture(enabled: bool) {
     use media::named_pictures::{HostPicture, loom_host_page_image_source};
     use safer_ffi::prelude::char_p;
     thread_local! { static STAR: RefCell<Option<runtime_render::resources::DecodedPicture>> = const { RefCell::new(None) }; }
@@ -3029,9 +3062,58 @@ fn particle_steps_leave_the_rust_page_alone_and_match_full_frames() {
         HostPicture { id, width: 40., height: 36., ..Default::default() }
     }
 
+    if enabled {
+        loom_host_page_image_source(Some(image));
+    } else {
+        loom_host_page_image_source(None);
+        STAR.take();
+    }
+}
+
+#[test]
+fn one_looping_particle_layer_only_presents_its_own_steps() {
+    let _guard = exclusive();
+    extern "C" fn frame(w: f32, h: f32, scale: f32, time: f64) {
+        draw_page(w, h, scale, time);
+        redraw_from_host(73);
+        panes::loom_host_redraw_window(panes::current(), Default::default(), 108);
+    }
+    for document in [SMALL_DOTS, STARS] {
+        star_picture(document == STARS);
+        let page = Page { document, ..PAGE };
+        SPINS.set(Some(((page.open)(page.document, 2., 0), page)));
+        let mut stand = PageStand(Stand::of(frame, 2.));
+        for tick in 1..=30 { emoji_tick(&mut stand, tick); }
+        let before = stand.0.painted();
+        let mut due = 0;
+        for tick in 31..=300 {
+            let time = 10. + f64::from(tick) / 90.;
+            let expected = SHOWN.with_borrow(|shown| {
+                let scene = &shown.as_ref().unwrap().scene;
+                assert!(scene.keeps_particles());
+                scene.turns_by(time)
+            });
+            due += u32::from(expected);
+            let last = stand.0.painted();
+            let items = stage::painted_items();
+            emoji_tick(&mut stand, tick);
+            assert_eq!(stand.0.painted().1 - last.1, u32::from(expected), "tick {tick}");
+            assert!(stage::painted_items() - items <= 9);
+        }
+        let after = stand.0.painted();
+        eprintln!("host={} presented={} due={due}", after.0-before.0, after.1-before.1);
+        assert!(due > 1);
+        assert_eq!(after.0, before.0);
+        assert_eq!(after.1 - before.1, due);
+        star_picture(false);
+    }
+}
+
+#[test]
+fn particle_steps_leave_the_rust_page_alone_and_match_full_frames() {
     let _guard = exclusive();
     for (document, textured) in [(STARS, true), (STARS, false), (DOTS, false), (SMALL_DOTS, false)] {
-        if textured { loom_host_page_image_source(Some(image)); }
+        star_picture(textured);
         for scale in [1., 2.] {
             for opacity in [1., 0.5] {
                 let page = Page { document, at: [7.5, 3., 1., opacity], ..PAGE };
@@ -3064,9 +3146,8 @@ fn particle_steps_leave_the_rust_page_alone_and_match_full_frames() {
                 }
             }
         }
-        loom_host_page_image_source(None);
+        star_picture(false);
     }
-    STAR.take();
 }
 
 const ARC_STEPS: [u32; 8] = [2, 3, 20, 31, 62, 63, 64, 90];
@@ -3540,6 +3621,44 @@ fn one_release_presents_the_same_pixels_without_staging_another_page() {
         assert_eq!(next_look(), None);
         stand.pass(motion.end_time() + 0.05);
         assert_eq!(stand.painted(), (pages, frames + times.len() as u32));
+    }
+}
+
+#[test]
+fn a_replacement_strip_reuses_the_lines_of_its_moving_rows() {
+    use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
+    let _guard = exclusive();
+    let edges = Edges { furthest: 120., length: 66., bounces_at_start: false, bounces_at_end: false };
+    let motion = Motion::fling(10., 0., 240., edges, 2., FlingCurve::Android).unwrap();
+    let parts = |offset: f32, clipped: bool| {
+        let mut parts = vec![Part::Block([0., 0., 120., 90.], 0., 0x0a162aff)];
+        if clipped { parts.push(Part::ClipOpen([0., 8., 120., 66.])); }
+        for row in 0..8 {
+            parts.push(Part::Text(row % WORDS.len(), [7., 17. + row as f32 * 13. - offset, 1.], 1., 0));
+        }
+        if clipped { parts.push(Part::ClipClose); }
+        parts
+    };
+    let times = [10.011, 10.022, 10.055];
+    let expected = times.map(|time| whole(&parts(motion.sample(time).position as f32, true), 2.));
+    PARTS.set(parts(0., false));
+    let mut stand = Stand::new(Content::Parts, 2.);
+    assert!(release_scroll(ScrollBand {
+        generation: 5, items: 3..11, viewport: rect(0., 8., 120., 66.), prepared: 0. ..=60., origin: 0., motion,
+    }));
+    for (i, time) in times.into_iter().enumerate() {
+        let mut shown = SHOWN.with_borrow(Option::clone).unwrap();
+        shown.steps = Some(stand.cx.update(|cx| Rc::new(Steps::refill(&shown.scene, shown.steps.as_deref(), shown.scale, cx))));
+        SHOWN.set(Some(shown));
+        let before = text::prepared_lines();
+        stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+        let last = TEST_TIME.replace(Some(time)).unwrap();
+        stand.cx.advance_clock(Duration::from_secs_f64(time - last));
+        stand.cx.run_until_parked();
+        stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        assert_eq!(scroll_sample(5), Some(motion.sample(time)));
+        assert!(stand.pixels() == expected[i], "step {i}");
+        if i > 0 { assert_eq!(text::prepared_lines(), before); }
     }
 }
 

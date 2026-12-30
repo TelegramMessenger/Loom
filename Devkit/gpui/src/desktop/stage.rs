@@ -11,6 +11,7 @@ mod layer;
 pub(super) mod navigation;
 mod drawing;
 mod part;
+mod particles;
 mod replay;
 mod retained;
 mod scroll;
@@ -281,6 +282,7 @@ struct WindowPage {
 
 #[derive(Default)]
 struct Frame {
+    pictures: std::cell::OnceCell<std::collections::HashMap<gpui::ImageId, Option<usize>>>,
     strip: Option<scroll::Strip>,
     #[cfg(feature = "desktop")]
     pages: Vec<WindowPage>,
@@ -309,6 +311,7 @@ impl Frame {
         #[cfg(feature = "desktop")]
         self.pages.clear();
         self.strip = None;
+        self.pictures.take();
         self.snapshot = 0;
         self.items.clear();
         self.stops.clear();
@@ -342,6 +345,8 @@ struct StepCaches {
 
 #[derive(Default)]
 pub struct Stage {
+    #[cfg(feature = "desktop")]
+    edit_menus: Vec<runtime_render::HostedMenu>,
     #[cfg(feature = "desktop")]
     tooltip: Option<Box<runtime_render::Overlay>>,
     navigation: navigation::Draft,
@@ -392,6 +397,7 @@ pub struct Scene {
     parts: Vec<part::Part>,
     scroll: Option<scroll::Scroll>,
     navigation: Option<Rc<navigation::Navigation>>,
+    particles: Option<Rc<particles::Page>>,
 }
 
 impl PartialEq for Scene {
@@ -460,7 +466,10 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.navigation = navigation::Draft::default();
         s.is_painting = true;
         #[cfg(feature = "desktop")]
-        if let Some(tip) = &mut s.tooltip { tip.active = false; }
+        {
+            s.edit_menus.clear();
+            if let Some(tip) = &mut s.tooltip { tip.active = false; }
+        }
         s.scale = scale;
         s.layers.begin();
         let mut items = take(&mut s.frame.items);
@@ -499,7 +508,10 @@ pub fn expect_single_frame() {
 
 pub fn end() -> Scene {
     #[cfg(feature = "desktop")]
-    runtime_render::draw_tooltip();
+    {
+        runtime_render::draw_edit_menus();
+        runtime_render::draw_tooltip();
+    }
     let (scene, moves, next) = STAGE.with_borrow_mut(|s| {
         (s.is_single, s.is_painting) = (false, false);
         let parts = s.end_parts();
@@ -559,7 +571,7 @@ pub fn end() -> Scene {
         if let Some(old) = s.replay.keep(frame.clone(), &parts).and_then(|old| Rc::try_unwrap(old).ok()) {
             s.recycle(old);
         }
-        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None, navigation: None }, s.layers.asks_again(), next)
+        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None, navigation: None, particles: None }, s.layers.asks_again(), next)
     });
     if moves {
         frame_log::count(frame_log::Work::Motion);
@@ -589,17 +601,20 @@ pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
     });
 }
 
-pub fn turn_parts(scene: &Scene, time: f64, cx: &mut gpui::App, window: &mut Window) -> Option<Scene> {
-    if scene.scroll.is_some() && !scene.parts.iter().any(|part| part.due <= time && !part.is_loop() && !scene.is_behind(&part.items))
+pub fn turn_parts(source: &Scene, time: f64, cx: &mut gpui::App, window: &mut Window) -> Option<Scene> {
+    let mut scene = source.clone();
+    scene.keep_particles(window.scale_factor());
+    if scene.particles.as_ref().is_some_and(|page| page.direct())
+        || scene.scroll.is_some() && !scene.parts.iter().any(|part| part.due <= time && !part.is_loop() && !scene.is_behind(&part.items))
         || scene.handing_over() && !scene.has_parts()
     {
-        return scene.step(time);
+        return scene.advance_parts(time, source);
     }
     stage(|s| {
         s.swap_caches();
         s.layers.begin_step(&mut s.of_steps.layers);
     });
-    let next = scene.step(time);
+    let next = scene.advance_parts(time, source);
     stage(|s| {
         let mut retired = take(&mut s.lingering);
         s.sweep_caches(&mut retired);
@@ -1174,8 +1189,21 @@ impl Scene {
         window.set_window_cursor_style(pointer::style(self.cursor));
     }
 
+    pub(super) fn keep_particles(&mut self, scale: f32) {
+        if self.scroll.is_some() || self.handing_over() || !loom_glass_supported() {
+            self.particles = None;
+        } else if self.particles.is_none() && !SHOWS_DAMAGE.get() {
+            self.particles = particles::Page::new(self, scale).map(Rc::new);
+        }
+    }
+
+    pub fn keeps_particles(&self) -> bool {
+        self.particles.is_some()
+    }
+
     pub fn paint(&self, window: &mut Window, cx: &mut gpui::App) {
         self.show_cursor(window);
+        if let Some(page) = &self.particles { return page.paint(self, window, cx); }
         group::begin_frame();
         let all = self.items();
         let shown = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
@@ -1199,6 +1227,7 @@ impl Scene {
     fn paint_parts(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
         let mut start = range.start;
         for (items, shown) in self.parts_in(&range) {
+            if self.particles.is_some() && items.is_empty() { continue; }
             self.paint_run(start..items.start, letters, window, cx);
             shown.paint_run(0..shown.items().len(), letters, window, cx);
             start = items.end;
@@ -1226,10 +1255,10 @@ impl Scene {
                     let mut paint = |window: &mut Window| match item.curve {
                         _ if let Shape::Glass(glass) = &item.shape => {
                             let timing = window.initial_effect_frame_time();
-                            let panel = self.scroll.as_ref().filter(|s| !s.sample.finished && GlassPanel::needed(timing))
+                            let panel = self.scroll.as_ref().filter(|s| !s.sample.finished && !glass.opening() && GlassPanel::needed(timing))
                                 .and_then(|s| s.panels.iter().find(|panel| panel.item == at));
                             let moving = panel.and_then(|p| p.paint(&glass.effect, self.time, window, cx));
-                            window.paint_backdrop_effect(moving.unwrap_or_else(|| glass.effect.clone()));
+                            if let Some(effect) = moving { window.paint_backdrop_effect(effect); } else { glass.paint(window, cx); }
                         }
                         _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(Point::default(), &Fill::Solid(color), stops, window),
                         CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, letters),
@@ -1257,8 +1286,8 @@ impl Shape {
             Shape::Row(row, offset) => row.paint(*offset + by, window, cx, last_text, letters),
             Shape::Masked(shape, bands) => {
                 let clip = window.content_mask().bounds;
-                for band in bands.iter().filter(|b| b.intersects(&clip)) {
-                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, cx, last_text, letters));
+                for bounds in bands.iter().map(|band| *band + by).filter(|b| b.intersects(&clip)) {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| shape.paint_at(by, stops, window, cx, last_text, letters));
                 }
             }
             Shape::Quad(bounds, radii, fill, edges, border) => {
@@ -1307,7 +1336,7 @@ impl Shape {
                 }
             }
             Shape::Image(draw) => draw.paint_at(by, window),
-            Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
+            Shape::Glass(glass) => glass.paint(window, cx),
             Shape::Pattern(pattern) if pattern.is_covered => {}
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
@@ -2033,6 +2062,7 @@ pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, op
         zooms
     });
     if zooms {
+        crate::desktop::frame_log::source(113);
         loom_host_redraw();
     }
 }
@@ -2063,6 +2093,62 @@ mod tests {
 
     #[cfg(all(feature = "desktop", feature = "capture"))]
     #[test]
+    fn the_host_edit_menu_turns_above_a_flight_and_below_the_tooltip() {
+        use crate::desktop::window::{LoomHostEditMenu, LoomHostEditMenus, LoomHostEditRow, loom_host_page_begin, loom_host_page_place, tests::open_page};
+        let _guard = media::tests::exclusive();
+        crate::desktop::text::tests::install_bundled();
+        reset();
+        let viewport = rect(0., 0., 200., 100.);
+        let page = open_page("4c4f4f4d04000500134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64000000000001110007500005017e00050214000503150003065a0005040a0003500b000350000000000700", 1., false, false);
+        let panel = |opened, closed, card| LoomHostEditMenu {
+            x: 10., y: 10., width: 160., height: 36., anchor_x: 10., anchor_y: 10.,
+            opened, closed, now: 1., text: 0x112233ff, disabled: 0x22334455, card, separator: 0x778899ff,
+            accent: 0x334455ff, count: 1, rtl: false, still: false,
+        };
+        let row = || LoomHostEditRow { x: 15., y: 15., width: 150., height: 26., length: 4, enabled: true, selected: false, group: false };
+        let menus = [panel(0., 0.95, 0x112233ff), panel(1., f64::NAN, 0x334455ff)];
+        let rows = [row(), row()];
+        let edits = LoomHostEditMenus { menus: (&menus[..]).into(), rows: (&rows[..]).into(), titles: (&b"CopyUndo"[..]).into() };
+        let place = |edits: &LoomHostEditMenus<'_>| {
+            loom_host_page_begin();
+            assert!(loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0,
+                c"Hint".into(), 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, Some(edits)));
+        };
+        begin(viewport, 1.);
+        place(&edits);
+        image(media::Draw::whole(rect(10., 10., 160., 36.), media::tests::dummy_image(1, 1)));
+        let scene = end();
+        let items = scene.items();
+        let image = items.iter().rposition(|item| matches!(item.shape, Shape::Image(_))).unwrap();
+        let tail = &items[image + 1..];
+        assert!(matches!(tail[0].shape, Shape::Shadow(..)));
+        assert!(matches!(tail[1].shape, Shape::Quad(..)));
+        assert!(matches!(tail[2].shape, Shape::Text(..)));
+        let tip = &tail[tail.len() - 3..];
+        assert!(matches!(tip[0].shape, Shape::Shadow(..)));
+        assert!(matches!(tip[1].shape, Shape::Quad(..)));
+        assert!(matches!(tip[2].shape, Shape::Text(..)));
+        assert_eq!(tail.iter().filter(|item| matches!(item.shape, Shape::Text(..))).count(), 3);
+        assert!(scene.has_parts());
+        let next = scene.step(staged_at() + 0.1).unwrap();
+        assert!(!next.looks_like(&scene));
+        let done = next.step(staged_at() + 0.5).unwrap();
+        assert!(done.next_look().is_none());
+        begin(viewport, 1.);
+        let opening = LoomHostEditMenus { menus: (&menus[1..]).into(), rows: (&rows[1..]).into(), titles: (&b"Undo"[..]).into() };
+        place(&opening);
+        let first = end();
+        assert!(first.has_parts());
+        assert!(!first.step(staged_at() + 0.1).unwrap().looks_like(&first));
+        begin(viewport, 1.);
+        place(&edits);
+        assert!(loom_bridge::loom_bridge_free(page));
+        assert!(!end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
+        reset();
+    }
+
+    #[cfg(all(feature = "desktop", feature = "capture"))]
+    #[test]
     fn the_live_tooltip_is_above_a_flight_and_a_menu_and_leaves_with_its_page() {
         use crate::desktop::window::{loom_host_page_begin, loom_host_page_place, tests::open_page};
         use gpui::{BgraImage, ImageFrame, RenderImage};
@@ -2076,7 +2162,7 @@ mod tests {
         let place = |text| {
             loom_host_page_begin();
             assert!(loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0,
-                text, 20., 10., 0xffffffff, 0x112233ff, 0x445566ff));
+                text, 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, None));
         };
         let flight = Arc::new(RenderImage::from_frames([ImageFrame {
             image: BgraImage::from_premultiplied_bgra(1, 1, vec![0, 0, 255, 255]).unwrap(),

@@ -1,4 +1,5 @@
 use super::{Scene, Shape, Stage, cycle, group, stage, staged_at, text};
+use crate::desktop::glass::Panel;
 use gpui::{App, Bounds, EffectContents, EffectFormat, EffectImage, EffectTexture, ScaledPixels, Window};
 use loom_bridge::FiniteTrack;
 use loom_render::motion::pages::{StageGeometry, SwipePhase, SwipeTracker};
@@ -272,6 +273,7 @@ struct Plan {
     tracks: Vec<Track>,
     spans: Vec<Span>,
     opaque: bool,
+    front_cover: Option<Bounds<ScaledPixels>>,
     size: [u32; 2],
     scale: f32,
     end: f64,
@@ -335,7 +337,7 @@ impl Plan {
     }
 }
 
-fn texture(size: [u32; 2]) -> Rc<EffectImage> {
+pub(super) fn texture(size: [u32; 2]) -> Rc<EffectImage> {
     Rc::new(EffectImage {
         texture: EffectTexture { size, format: EffectFormat::Rgba8Unorm, mip_levels: 1 },
         contents: EffectContents::Kept,
@@ -349,7 +351,7 @@ enum Layer {
     Dim(f32),
     Stroke(f32, u32),
     Blur(gpui::Bounds<gpui::Pixels>, Box<crate::desktop::backdrop::Backdrop>),
-    Glass(crate::desktop::glass::Glass),
+    Glass(crate::desktop::glass::Glass, Rc<Panel>),
 }
 
 impl Layer {
@@ -405,11 +407,12 @@ pub(super) struct Navigation {
     plan: Arc<Plan>,
     layers: Vec<Layer>,
     changed: Vec<usize>,
+    direct: std::cell::Cell<bool>,
 }
 
 impl Scene {
     pub(in crate::desktop) fn presented_layers(&mut self) {
-        if let Some(n) = &mut self.navigation && !n.changed.is_empty() { Rc::make_mut(n).changed.clear(); }
+        if let Some(n) = &mut self.navigation && !n.direct.get() && !n.changed.is_empty() { Rc::make_mut(n).changed.clear(); }
     }
 
     pub(in crate::desktop) fn held_by_finger(&self) -> bool {
@@ -502,7 +505,17 @@ impl Scene {
         });
         let opaque = page.is_some();
         let viewport = centers(page.unwrap_or(screen));
-        let plan = Plan { tracks: draft.tracks, spans, opaque, size: draft.size, scale, end };
+        let front_cover = if let [_, front] = spans.as_slice()
+            && front.fixed.is_empty() && !self.has_animation_in(&front.items)
+            && let [background, rest @ ..] = &self.items()[front.items.clone()]
+            && matches!(background.shape, Shape::Quad(..))
+            && let Some(area) = group::area(background.clip, scale)
+            && background.covers_viewport(centers(area), scale)
+            && rest.iter().all(|item| matches!(item.shape, Shape::Quad(..) | Shape::Image(..) | Shape::Text(..) | Shape::Row(..)))
+        {
+            Some(area)
+        } else { None };
+        let plan = Plan { tracks: draft.tracks, spans, opaque, front_cover, size: draft.size, scale, end };
         let mut layers = Vec::new();
         let mut fresh = 0;
         let mut changed = Vec::new();
@@ -523,7 +536,7 @@ impl Scene {
                     if plan.tracks.iter().enumerate().any(|(i,t)| t.spec.property >= 3 && span.tracks & (1 << i) != 0) { return false; }
                     if plan.tracks.iter().enumerate().any(|(i,t)| t.spec.property == 2 && span.tracks & (1 << i) != 0)
                         && !super::replay::fade_glass(&mut glass.clone(), 0.5) { return false; }
-                    layers.push(Layer::Glass(glass.clone()));
+                    layers.push(Layer::Glass(glass.clone(), Rc::new(Panel::new(span.items.start))));
                     continue;
                 }
                 _ => {}
@@ -578,7 +591,7 @@ impl Scene {
         }
         if previous.and_then(|scene| scene.navigation.as_ref()).is_some_and(|old| old.bytes() + fresh > LIMIT) { return false; }
         for track in &plan.tracks { track.publish(); }
-        self.navigation = Some(Rc::new(Navigation { finger, plan: Arc::new(plan), layers, changed }));
+        self.navigation = Some(Rc::new(Navigation { finger, plan: Arc::new(plan), layers, changed, direct: Default::default() }));
         true
     }
 
@@ -601,7 +614,7 @@ impl Scene {
         finger.time = time;
         let next = Rc::make_mut(navigation);
         next.finger = Some(finger);
-        if !pending { next.changed.clear(); }
+        if !pending && !next.direct.get() { next.changed.clear(); }
         Some(())
     }
 
@@ -609,11 +622,38 @@ impl Scene {
         self.navigation.as_ref().is_some_and(|n| self.time < n.plan.end)
     }
 
+    fn paint_translated(&self, range: Range<usize>, by: [f32; 2], scale: f32, clip: Bounds<ScaledPixels>, window: &mut Window, cx: &mut App) {
+        let offset = gpui::point(gpui::px(by[0] / scale), gpui::px(by[1] / scale));
+        let outer = clip.map(|v| gpui::px(v.as_f32() / scale));
+        let mut letters = text::Letters::default();
+        let mut last = None;
+        for item in &self.items()[range] {
+            let bounds = (item.clip + offset).intersect(&outer);
+            if bounds.is_empty() || item.is_outside() { continue; }
+            let shifted = match item.shape {
+                Shape::Glass(_) | Shape::Backdrop(_) | Shape::Pattern(_) =>
+                    super::replay::set_down(&item.shape, offset, &outer, scale, |start, _| start),
+                _ => None,
+            };
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| window.with_corner_curve(item.curve, |window| {
+                if let Some(shape) = shifted {
+                    shape.paint(self.stops(), window, cx, &mut last, &mut letters);
+                } else {
+                    item.shape.paint_at(offset, self.stops(), window, cx, &mut last, &mut letters);
+                }
+            }));
+        }
+    }
+
     pub(in crate::desktop) fn compose(&self, window: &mut Window, cx: &mut App) {
         let navigation = self.navigation.as_ref().unwrap();
         let plan = &navigation.plan;
         self.show_cursor(window);
-        if !navigation.changed.is_empty() {
+        let direct = !navigation.changed.is_empty() && group::preparing(window, cx)
+            && plan.tracks.iter().all(|t| t.spec.property <= 1)
+            && self.scroll.is_none() && self.parts.is_empty() && self.visible_cycles().next().is_none();
+        navigation.direct.set(direct);
+        if !direct && !navigation.changed.is_empty() {
             let mut letters = text::Letters::default();
             group::begin_frame();
             if !plan.opaque || navigation.changed[0] != 0 { group::erase(plan.size, window); }
@@ -622,7 +662,7 @@ impl Scene {
                 if let Layer::Texture(image, area) = &navigation.layers[i] { group::capture(image.clone(), *area, window); }
             }
         }
-        navigation.present(self.time, window);
+        navigation.present(self.time, direct.then_some(self), window, cx);
         crate::desktop::frame_log::motion(|| plan.tracks.iter().any(|track| {
             self.time > track.anchor && track.position(self.time) != track.position(track.anchor)
         }));
@@ -630,6 +670,7 @@ impl Scene {
 
     pub(super) fn reuse_layers(&mut self, before: f64) -> Option<()> {
         let Some(n) = &self.navigation else { return Some(()) };
+        if n.direct.get() { return Some(()); }
         if n.changed.is_empty() && self.parts.is_empty() && self.visible_cycles().next().is_none() { return Some(()); }
         let mut changed = Vec::new();
         let mut layers = n.layers.clone();
@@ -642,7 +683,7 @@ impl Scene {
             }
         }
         if n.bytes() + changed.iter().map(|&i| layers[i].bytes()).sum::<u64>() > LIMIT { return None; }
-        self.navigation = Some(Rc::new(Navigation { finger: n.finger, plan: n.plan.clone(), layers, changed }));
+        self.navigation = Some(Rc::new(Navigation { finger: n.finger, plan: n.plan.clone(), layers, changed, direct: Default::default() }));
         Some(())
     }
 
@@ -652,14 +693,25 @@ impl Scene {
     }
 }
 
+fn trim_covered_edge(clip: &mut Bounds<ScaledPixels>, cover: Bounds<ScaledPixels>) {
+    let overlap = clip.intersect(&cover);
+    if overlap.is_empty() || overlap.size.height != clip.size.height { return; }
+    if overlap.left() == clip.left() {
+        clip.origin.x = overlap.right();
+    } else if overlap.right() != clip.right() {
+        return;
+    }
+    clip.size.width = clip.size.width - overlap.size.width;
+}
+
 impl Navigation {
     fn bytes(&self) -> u64 {
         self.layers.iter().map(Layer::bytes).sum()
     }
 
-    fn present(&self, time: f64, window: &mut Window) {
+    fn present(&self, time: f64, direct: Option<&Scene>, window: &mut Window, cx: &mut App) {
         let pose = |i: usize| self.plan.sample(self.plan.spans[i].tracks, time, self.finger);
-        if self.plan.opaque && let [Layer::Texture(base, _), middle @ .., Layer::Texture(image, _)] = self.layers.as_slice()
+        if direct.is_none() && self.plan.opaque && let [Layer::Texture(base, _), middle @ .., Layer::Texture(image, _)] = self.layers.as_slice()
             && matches!(middle, [] | [Layer::Dim(_)]) {
             let dim = if let [Layer::Dim(alpha)] = middle { alpha * pose(1).1 } else { 0. };
             let i = self.layers.len() - 1;
@@ -672,12 +724,20 @@ impl Navigation {
             }
         }
         let mut start = 0;
-        if self.plan.opaque && let [Layer::Texture(base, _), Layer::Glass(glass), tail @ ..] = self.layers.as_slice() {
+        if direct.is_none() && self.plan.opaque && let [Layer::Texture(base, _), Layer::Glass(glass, panel), tail @ ..] = self.layers.as_slice()
+            && !glass.opening() {
             let (by, opacity, clip, _) = pose(1);
             let offset = gpui::point(gpui::px(by[0]), gpui::px(by[1]));
-            if !clip.is_empty() && opacity > 0.
-                && let Some(mut placed) = super::replay::place_glass(glass, offset, 1.)
-                && super::replay::fade_glass(&mut placed, opacity.into()) {
+            let place = || {
+                if opacity == 1. && time < self.plan.end && Panel::needed(window.initial_effect_frame_time())
+                    && let Some(effect) = panel.sliding(&glass.effect, offset.scale(1.), window, cx)
+                    && let Some(placed) = super::replay::translate_glass(effect, offset.scale(1.)) {
+                    return Some(Rc::new(placed));
+                }
+                let mut placed = super::replay::place_glass(glass, offset, 1.)?;
+                super::replay::fade_glass(&mut placed, opacity.into()).then_some(placed.effect)
+            };
+            if !clip.is_empty() && opacity > 0. && let Some(placed) = place() {
                 let foreground = match tail {
                     [Layer::Texture(image, _)] => {
                         let (by, opacity, clip, shape) = pose(2);
@@ -686,8 +746,8 @@ impl Navigation {
                     }
                     _ => None,
                 };
-                if (base.texture.size == self.plan.size || placed.effect.bounds.bottom().as_f32() <= base.texture.size[1] as f32)
-                    && group::behind_glass(base, &placed.effect, foreground, window) {
+                if (base.texture.size == self.plan.size || placed.bounds.bottom().as_f32() <= base.texture.size[1] as f32)
+                    && group::behind_glass(base, &placed, foreground, window) {
                     start = 2 + usize::from(foreground.is_some());
                 }
             }
@@ -697,11 +757,23 @@ impl Navigation {
             let (by, opacity, clip, shape) = pose(i);
             if clip.is_empty() || opacity <= 0. { continue; }
             if let Layer::Texture(image, area) = layer {
+                if let Some(scene) = direct {
+                    scene.paint_translated(self.plan.spans[i].items.clone(), by, self.plan.scale, clip, window, cx);
+                    continue;
+                }
                 let effect = if shape.active() {
                     let Some(effect) = shape.effect(image, *area, by, opacity, clip) else { continue };
                     effect
                 } else {
-                    let (by, clip) = layer.placed(by, clip);
+                    let (by, mut clip) = layer.placed(by, clip);
+                    if i == 0 && let Some(cover) = self.plan.front_cover {
+                        let (shift, alpha, bounds, transform) = pose(1);
+                        if alpha == 1. && !transform.active() {
+                            let offset = gpui::point(ScaledPixels::from(shift[0]), ScaledPixels::from(shift[1]));
+                            let (_, front) = self.layers[1].placed(shift, bounds);
+                            trim_covered_edge(&mut clip, (cover + offset).intersect(&front));
+                        }
+                    }
                     if clip.is_empty() { continue; }
                     group::page_effect(image.clone(), by, opacity, clip, i == 0 && self.plan.opaque)
                 };
@@ -739,13 +811,15 @@ impl Navigation {
                     let bounds = (*mask + offset).intersect(&clip.map(|v| gpui::px(v.as_f32() / self.plan.scale)));
                     let mut live = blur.as_ref().clone();
                     live.place(live.bounds + offset, 1., opacity);
-                    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| live.paint(window));
+                    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                        if direct.is_some() { live.paint_opening(window, cx); } else { live.paint(window); }
+                    });
                 }
-                Layer::Glass(glass) => {
+                Layer::Glass(glass, _) => {
                     let offset = gpui::point(gpui::px(by[0]), gpui::px(by[1]));
                     if let Some(mut placed) = super::replay::place_glass(glass, offset, 1.)
                         && super::replay::fade_glass(&mut placed, opacity.into()) {
-                        window.paint_backdrop_effect(placed.effect);
+                        placed.paint(window, cx);
                     }
                 }
             }
@@ -785,6 +859,37 @@ pub(in crate::desktop) fn test_glass(x: f32, dark: bool, opacity: f32) {
 mod navigation_tests {
     use super::*;
     use loom_animation_clock::{Change, Kind, LayerState, Output, Preset, Property, Timeline, Timing};
+
+    #[test]
+    fn only_a_covered_edge_can_shorten_the_lower_page() {
+        let lower = group::full([120, 90]);
+        for (x, y, w, h, left, width) in [
+            (60, 0, 120, 90, 0, 60), (-30, 0, 120, 90, 90, 30), (0, 0, 120, 90, 120, 0),
+            (30, 0, 40, 90, 0, 120), (60, 1, 120, 90, 0, 120), (120, 0, 120, 90, 0, 120),
+        ] {
+            let mut clip = lower;
+            let cover = group::full([w, h]) + gpui::point(ScaledPixels::from(x as f32), ScaledPixels::from(y as f32));
+            trim_covered_edge(&mut clip, cover);
+            assert_eq!([clip.left().as_f32(), clip.size.width.as_f32()], [left as f32, width as f32]);
+        }
+    }
+
+    #[test]
+    fn showing_the_items_directly_does_not_publish_an_empty_texture() {
+        let size = [120, 90];
+        let plan = Plan { tracks: vec![], spans: vec![Span { items: 0..1, tracks: 0, fixed: vec![] }], opaque: false, front_cover: None, size, scale: 1., end: 1. };
+        let layers = vec![Layer::Texture(texture(size), group::full(size))];
+        let mut scene = Scene::default();
+        scene.navigation = Some(Rc::new(Navigation {
+            finger: None, plan: Arc::new(plan), layers, changed: vec![0], direct: std::cell::Cell::new(true),
+        }));
+        scene.presented_layers();
+        scene.reuse_layers(0.).unwrap();
+        assert_eq!(scene.layer_stats(), (120 * 90 * 4, 1));
+        scene.navigation.as_ref().unwrap().direct.set(false);
+        scene.presented_layers();
+        assert_eq!(scene.layer_stats(), (120 * 90 * 4, 0));
+    }
 
     fn track(from: f64, target: f64, timing: Timing) -> Track {
         let mut clock = Timeline::new();
@@ -948,7 +1053,7 @@ mod navigation_tests {
         child.spec.width = 30.;
         let mut fade = track(1., 0., linear);
         fade.spec.property = 2;
-        let plan = Plan { tracks: vec![fade, child, parent], spans: Vec::new(), opaque: false, size: [240, 180], scale: 2., end: 11. };
+        let plan = Plan { tracks: vec![fade, child, parent], spans: Vec::new(), opaque: false, front_cover: None, size: [240, 180], scale: 2., end: 11. };
         let (by, alpha, clip, _) = plan.sample(7, 10.5, None);
         assert_eq!(by, [30., 0.]);
         assert_eq!(alpha, 0.5);

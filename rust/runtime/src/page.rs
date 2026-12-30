@@ -62,6 +62,7 @@ pub struct Surface {
     pub app_active: bool,
     pub draws_below: f64,
     pub renders_frames: bool,
+    pub draws_named_effects: bool,
     pub capturing: bool,
     pub layout_only: bool,
     pub fields: FieldHost,
@@ -591,13 +592,14 @@ impl<'doc> Page<'doc> {
     }
 
     #[inline(never)]
-    fn unpresented(session: Box<Session<'doc>>, surface: Surface, config: OpenConfig) -> Result<Box<Self>> {
+    fn unpresented(mut session: Box<Session<'doc>>, surface: Surface, config: OpenConfig) -> Result<Box<Self>> {
         surface.validate()?;
         if config.host_insets.is_some_and(|all| all.iter().any(|n| !(0.0..=1e7).contains(n))) {
             return Err(Error::InvalidReference);
         }
         let mut display = Box::<Display>::default();
         display.scene_only = config.scene_only;
+        session.draws_named_effects = surface.draws_named_effects;
         let facts = session.document().facts();
         display.exits = config.exits;
         display.skip_field_labels = facts.skip_field_labels;
@@ -1179,6 +1181,10 @@ impl<'doc> Page<'doc> {
         self.host_changed |= std::mem::replace(&mut self.layout.tabs.turns_motion, differs) != differs;
     }
 
+    pub fn set_lifts_over_media(&mut self, lifts: bool) {
+        self.host_changed |= std::mem::replace(&mut self.layout.lifts_over_media, lifts) != lifts;
+    }
+
     pub fn set_loop_pause(&mut self, pause: LoopPause) {
         if self.loop_pause != pause {
             self.loop_pause = pause;
@@ -1398,6 +1404,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn set_host_clock(&mut self, clock: f64) {
+        self.effects.first_frame = false;
         if let Some(scene) = self.display.drawing_mut() {
             scene.clock = clock;
         }
@@ -2134,6 +2141,18 @@ impl<'doc> Page<'doc> {
             || self.layout.matching_row(&mut self.session, name, None).ok().flatten().is_some())
     }
 
+    pub fn begin_idle_effects(&mut self, before: u64) -> bool {
+        if !self.surface.draws_named_effects || !self.session.has_overlays() {
+            return false;
+        }
+        if (0..self.session.state().len()).any(|index| self.session.slot_revision(SlotId(index as u32)).is_some_and(|revision| revision > before)) {
+            return false;
+        }
+        self.begin_effects(self.surface);
+        self.effects.first_frame = true;
+        true
+    }
+
     fn begin_effects(&mut self, surface: Surface) {
         let limit = effects::limit(self.session.trust());
         let mut budget = crate::vm::Budget::for_trust(self.session.trust());
@@ -2162,6 +2181,14 @@ impl<'doc> Page<'doc> {
 
     pub fn drain_effects(&mut self) -> Vec<u64> {
         self.effects.drain()
+    }
+
+    pub fn effect_needs_turn(&self, mut pending: impl FnMut(u64) -> bool) -> bool {
+        self.effects.first_frame || self.effects.running().iter().any(|effect| pending(effect.number))
+    }
+
+    pub fn picture_shown(&mut self, number: u64, now: f64, length: Option<f64>) {
+        self.effects.shown(number, now, length);
     }
 
     pub fn number_effects(&mut self, begin: impl FnMut(&str, bool) -> u64, is_over: impl FnMut(u64) -> bool) -> Vec<u64> {
@@ -3104,6 +3131,14 @@ impl<'doc> Page<'doc> {
         let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
         let nodes = self.layout.access(&self.session, &access::Unattended, focus)?;
         Ok(self.filter_invisible_access(nodes))
+    }
+
+    pub fn set_lifted(&mut self, lifted: crate::hashing::Set<u32>) -> Result<()> {
+        self.sync_controls()?;
+        if let Some(state) = &mut self.interaction {
+            state.view.lifted = lifted;
+        }
+        Ok(())
     }
 
     pub fn foreground_hit(&mut self, point: Point) -> Result<bool> {
@@ -4897,6 +4932,7 @@ impl<'doc> Page<'doc> {
             .map(|state| state.controls.capture(&mut self.session));
         let prior = self.session.revision();
         self.layout.hear_typing(&self.session, events);
+        self.session.draws_named_effects = surface.draws_named_effects;
         self.session.step_with_more(&mut self.layout, events)?;
         self.session.keep_animation(self.host_animation.take());
         let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
@@ -5023,7 +5059,8 @@ impl<'doc> Page<'doc> {
             ),
         };
         let stage = crate::display::Stage {
-            active: !surface.inactive || surface.app_active,
+            active: !surface.inactive || surface.app_active && surface.renders_frames,
+            moves_waves: !surface.inactive || surface.app_active,
             pause_loops,
             reduces_motion: surface.reduces_motion,
             rests: surface.rests,

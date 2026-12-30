@@ -7,6 +7,7 @@ use loom_tools::{
     json,
     lsp::{
         launch::Launch,
+        navigation,
         server::{Hints, Host, Server},
     },
     protocol::{Fields, encode},
@@ -131,7 +132,7 @@ fn completion_follows_the_place_in_the_document() {
             "enum Tab { all, unread }\nstate tab: Tab = .all\nText(tab == .‸ ? \"a\" : \"b\")",
             "all unread",
         ),
-        ("enum Tab { all, unread }\nText(Tab.‸)", "all unread"),
+        ("enum Tab { all, unread }\nText(Tab.‸)", "all unread allCases"),
         (
             "component Row() { slot header { } }\nRow() { slot ‸ }",
             "content header",
@@ -927,7 +928,7 @@ fn module_imported_types_and_enums_complete_and_hover_without_local_type_or_enum
     std::fs::write(dir.join("models.loom"), models).unwrap();
     let dir = dir.canonicalize().unwrap();
     let screen = dir.join("screen.loom");
-    let uri = format!("file://{}", screen.to_str().unwrap());
+    let uri = navigation::uri(&screen);
     let mut file_client = Client::new(Host::default());
     let at_file = |client: &mut Client, method: &str, source: &str| {
         let (before, after) = source.split_once('‸').unwrap();
@@ -1023,3 +1024,629 @@ fn annotation_only_builtin_date_completes_and_hovers_without_type_or_enum_text()
     }
 }
 
+#[test]
+fn module_typed_constants_and_enums_complete_and_hover_without_mangled_names() {
+    let models = concat!(
+        "enum Filter { all, active }\n",
+        "type Config { title: string, current: Filter, filters: [Filter], opt: Filter? }\n",
+        "let cfg: Config = [\"title\": \"Hi\", \"current\": .active, \"filters\": [.all], \"opt\": nil]\n",
+        "let mode: Filter = .active\n",
+    );
+    let environment = Environment {
+        modules: [("app:models".to_owned(), models.to_owned())].into(),
+        ..Environment::default()
+    };
+    let mut client = Client(Server::new(environment, Host::default()));
+    client.ask("initialize", "{}");
+
+    for source in [
+        "import \"app:models\"\nText(cfg.‸)",
+        "import M from \"app:models\"\nText(M.cfg.‸)",
+    ] {
+        let list = client.at_mark("completion", source);
+        let mut pairs: Vec<_> = list
+            .field("items")
+            .as_list()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                (
+                    item.string("label").unwrap().to_owned(),
+                    item.string("detail").unwrap().to_owned(),
+                )
+            })
+            .collect();
+        pairs.sort();
+        assert_eq!(
+            pairs,
+            [
+                ("current".to_owned(), "Filter".to_owned()),
+                ("filters".to_owned(), "[Filter]".to_owned()),
+                ("opt".to_owned(), "Filter?".to_owned()),
+                ("title".to_owned(), "string".to_owned()),
+            ],
+            "{source}"
+        );
+    }
+
+    for (source, expected) in [
+        (
+            "import \"app:models\"\nText(cfg.ti‸tle)",
+            "title: string *field · Record Field*",
+        ),
+        (
+            "import M from \"app:models\"\nText(M.cfg.ti‸tle)",
+            "title: string *field · Record Field*",
+        ),
+        (
+            "import \"app:models\"\nText(cfg.cur‸rent)",
+            "current: Filter *field · Record Field*",
+        ),
+        (
+            "import M from \"app:models\"\nText(M.cfg.cur‸rent)",
+            "current: Filter *field · Record Field*",
+        ),
+    ] {
+        assert_eq!(client.hover(source), expected, "{source}");
+        let full = client
+            .at_mark("hover", source)
+            .field("contents")
+            .string("value")
+            .unwrap()
+            .to_owned();
+        assert!(!full.contains('@'), "{source}: {full}");
+    }
+
+    for source in [
+        "import \"app:models\"\nText(mode == .‸ ? \"a\" : \"b\")",
+        "import M from \"app:models\"\nText(M.mode == .‸ ? \"a\" : \"b\")",
+        "import \"app:models\"\nText(cfg.current == .‸ ? \"a\" : \"b\")",
+        "import M from \"app:models\"\nText(M.cfg.current == .‸ ? \"a\" : \"b\")",
+    ] {
+        let list = client.at_mark("completion", source);
+        let items = list.field("items").as_list().unwrap();
+        let mut pairs: Vec<_> = items
+            .iter()
+            .map(|item| {
+                (
+                    item.string("label").unwrap().to_owned(),
+                    item.string("detail").unwrap().to_owned(),
+                )
+            })
+            .collect();
+        pairs.sort();
+        assert_eq!(
+            pairs,
+            [
+                ("active".to_owned(), "Filter".to_owned()),
+                ("all".to_owned(), "Filter".to_owned()),
+            ],
+            "{source}"
+        );
+        for item in items {
+            let resolved = client.ask("completionItem/resolve", &encode(item));
+            let text = resolved.field("documentation").string("value").unwrap();
+            assert!(!text.contains('@'), "{source}: {text}");
+            assert!(text.contains("of Filter."), "{source}: {text}");
+        }
+    }
+
+    for source in [
+        "import \"app:models\"\nText(Filter.‸)",
+        "import M from \"app:models\"\nText(M.Filter.‸)",
+    ] {
+        let list = client.at_mark("completion", source);
+        let items = list.field("items").as_list().unwrap();
+        let mut pairs: Vec<_> = items
+            .iter()
+            .map(|item| {
+                (
+                    item.string("label").unwrap().to_owned(),
+                    item.string("detail").unwrap().to_owned(),
+                )
+            })
+            .collect();
+        pairs.sort();
+        assert_eq!(
+            pairs,
+            [
+                ("active".to_owned(), "Filter".to_owned()),
+                ("all".to_owned(), "Filter".to_owned()),
+                ("allCases".to_owned(), "[Filter]".to_owned()),
+            ],
+            "{source}"
+        );
+        for item in items {
+            let resolved = client.ask("completionItem/resolve", &encode(item));
+            let text = resolved.field("documentation").string("value").unwrap();
+            assert!(!text.contains('@'), "{source}: {text}");
+            if item.string("label") == Some("allCases") {
+                assert!(text.contains("Case allCases of [Filter]."), "{source}: {text}");
+            } else {
+                assert!(text.contains("of Filter."), "{source}: {text}");
+            }
+        }
+    }
+
+    for (source, snippet) in [
+        ("import \"app:models\"\nText(Filter.ac‸tive)", "Case active of Filter."),
+        ("import M from \"app:models\"\nText(M.Filter.ac‸tive)", "Case active of Filter."),
+        ("import \"app:models\"\nText(Filter.all‸Cases)", "Case allCases of [Filter]."),
+        ("import M from \"app:models\"\nText(M.Filter.all‸Cases)", "Case allCases of [Filter]."),
+        ("import \"app:models\"\nText(mode == .ac‸tive ? \"a\" : \"b\")", "Case active of Filter."),
+        ("import M from \"app:models\"\nText(M.mode == .ac‸tive ? \"a\" : \"b\")", "Case active of Filter."),
+    ] {
+        let full = client
+            .at_mark("hover", source)
+            .field("contents")
+            .string("value")
+            .unwrap()
+            .to_owned();
+        assert!(!full.contains('@'), "{source}: {full}");
+        assert!(full.contains(snippet), "{source}: {full}");
+    }
+}
+
+#[test]
+fn module_types_enums_and_action_functions_complete_hover_and_show_signature_help() {
+    let module = concat!(
+        "type Account { handle: string, active: bool }\n",
+        "enum Filter { all, unread, named(string) }\n",
+        "component Badge(label: string) { Text(label) }\n",
+        "func formatTag(prefix: string, name: string) -> string = prefix + name\n",
+        "func notify(message: string, urgent: bool) { emit(\"notify\", message, urgent) }\n",
+        "async func refresh(id: int, force: bool) -> Account { return [\"handle\": str(id), \"active\": force] }\n",
+        "let defaultLimit: int = 20\n",
+    );
+    let environment = Environment {
+        modules: [("app:kit".to_owned(), module.to_owned())].into(),
+        ..Environment::default()
+    };
+    let mut client = Client(Server::new(environment, Host::default()));
+    client.ask("initialize", "{}");
+
+    for (source, expected) in [
+        ("import \"app:kit\"\nstate account: Acc‸", "Account"),
+        ("import \"app:kit\"\nstate filter: Fil‸", "Filter"),
+        ("import M from \"app:kit\"\nstate account: M.‸", "Account Filter"),
+        ("import M from \"app:kit\"\nstate account: M.Acc‸", "Account"),
+        ("import M from \"app:kit\"\nstate filter: M.Fil‸", "Filter"),
+        ("import M from \"app:kit\"\nfunc pick(f: M.Fi‸) -> M.Account = f", "Filter"),
+        ("import M from \"app:kit\"\nstate account: M‸", "M. number"),
+        ("import \"app:kit\"\non load() { await ref‸ }", "refresh(id: , force: )"),
+        ("import M from \"app:kit\"\non load() { await M.‸ }", "refresh(id: , force: )"),
+        ("import M from \"app:kit\"\non load() { await M.ref‸ }", "refresh(id: , force: )"),
+        ("import M from \"app:kit\"\non load() { await M‸ }", "M.refresh(id: , force: )"),
+        ("import \"app:kit\"\non load() { not‸ }", "notify(message: , urgent: )"),
+        ("import \"app:kit\"\non load() { defau‸ }", "defaultLimit"),
+        ("import \"app:kit\"\nText(Acc‸)", "Account"),
+        ("import \"app:kit\"\nText(Fil‸)", "Filter filter() filterEq() formatFileSize()"),
+        ("import M from \"app:kit\"\nText(M.Acc‸)", "Account"),
+        ("import M from \"app:kit\"\nText(M.Fil‸)", "Filter"),
+        ("import M from \"app:kit\"\non load() { M.not‸ }", "notify(message: , urgent: )"),
+        ("import M from \"app:kit\"\non load() { M.ref‸ }", ""),
+        ("import M from \"app:kit\"\non load() { await M.refresh‸ }", "refresh(id: , force: )"),
+    ] {
+        assert_eq!(client.inserted(source), expected, "{source}");
+    }
+
+    assert!(!client.inserted("import \"app:kit\"\nText(not‸)").contains("notify"));
+    assert!(!client.inserted("import \"app:kit\"\nText(ref‸)").contains("refresh"));
+    assert!(!client.inserted("import \"app:kit\"\non load() { ref‸ }").contains("refresh"));
+    assert!(!client.inserted("import M from \"app:kit\"\nText(M.not‸)").contains("notify"));
+    assert!(!client.inserted("import M from \"app:kit\"\nText(M.ref‸)").contains("refresh"));
+    assert!(!client.inserted("import M from \"app:kit\"\non load() { M.Bad‸ }").contains("Badge"));
+    assert!(!client.inserted("import M from \"app:kit\"\non load() { await M.not‸ }").contains("notify"));
+
+    for (source, expected) in [
+        (
+            "import \"app:kit\"\nstate account: Acc‸ount = [:]",
+            "type Account { active: bool, handle: string } *type · Module · app:kit*",
+        ),
+        (
+            "import \"app:kit\"\nstate filter: Fil‸ter = .all",
+            "enum Filter { all, unread, named(string) } *type · Module · app:kit*",
+        ),
+        (
+            "import \"app:kit\"\non load() { not‸ify(\"hi\", true) }",
+            "notify(message: string, urgent: bool) *action · Module · app:kit*",
+        ),
+        (
+            "import \"app:kit\"\non load() { await ref‸resh(1, false) }",
+            "refresh(id: int, force: bool) -> Account *async · Module · app:kit*",
+        ),
+        (
+            "import M from \"app:kit\"\nstate account: M.Acc‸ount = [:]",
+            "type M.Account { active: bool, handle: string } *type · Module · app:kit*",
+        ),
+        (
+            "import M from \"app:kit\"\nstate filter: M.Fil‸ter = .all",
+            "enum M.Filter { all, unread, named(string) } *type · Module · app:kit*",
+        ),
+        (
+            "import M from \"app:kit\"\non load() { M.not‸ify(\"hi\", true) }",
+            "M.notify(message: string, urgent: bool) *action · Module · app:kit*",
+        ),
+        (
+            "import M from \"app:kit\"\non load() { await M.ref‸resh(1, false) }",
+            "M.refresh(id: int, force: bool) -> Account *async · Module · app:kit*",
+        ),
+    ] {
+        assert_eq!(client.hover(source), expected, "{source}");
+    }
+
+    for (source, expected) in [
+        (
+            "import \"app:kit\"\non load() { notify(\"hi\", ‸true) }",
+            "notify(message: string, urgent: bool) #1",
+        ),
+        (
+            "import \"app:kit\"\non load() { await refresh(1, ‸false) }",
+            "refresh(id: int, force: bool) -> Account #1",
+        ),
+        (
+            "import M from \"app:kit\"\non load() { M.notify(\"hi\", ‸true) }",
+            "M.notify(message: string, urgent: bool) #1",
+        ),
+        (
+            "import M from \"app:kit\"\non load() { await M.refresh(1, ‸false) }",
+            "M.refresh(id: int, force: bool) -> Account #1",
+        ),
+    ] {
+        assert_eq!(client.help(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn prelude_types_enums_functions_and_constants_complete_hover_and_show_signature_help() {
+    let prelude = concat!(
+        "type Account { handle: string, verified: bool }\n",
+        "enum Filter { all, unread, named(string) }\n",
+        "func formatBadge(count: int, compact: bool) -> string {\n",
+        "    let hiddenInsideFunc = \"secret\"\n",
+        "    return compact ? str(count) : hiddenInsideFunc\n",
+        "}\n",
+        "let defaultSpacing: int = 12\n",
+        "component Banner(title: string) {\n",
+        "    let hiddenInsideComponent = 1\n",
+        "    Text(title)\n",
+        "}\n",
+    );
+    let mut client = Client::new(Host {
+        name: "Notebook".into(),
+        prelude: Some(prelude.into()),
+        prelude_docs: "| Name | Use |\n|---|---|\n| `Account` | User account record. |\n| `formatBadge` | Formats a badge count. |".into(),
+        ..Host::default()
+    });
+
+    for (source, expected) in [
+        ("state account: Acc‸", "Account"),
+        ("state filter: Fil‸", "Filter"),
+        ("func pick(a: Acc‸) -> Filter = .all", "Account"),
+        ("func pick(a: Account) -> Fil‸", "Filter"),
+        ("Text(Acc‸)", "Account"),
+        ("Text(Fil‸)", "Filter filter() filterEq() formatFileSize()"),
+        ("Text(formatB‸)", "formatBadge()"),
+        ("Text(str(defaultSp‸))", "defaultSpacing"),
+        ("on load() { let x = formatB‸ }", "formatBadge()"),
+        ("on load() { let x = defaultSp‸ }", "defaultSpacing"),
+        ("on load() { let x = Fil‸ }", "Filter filter() filterEq() formatFileSize()"),
+    ] {
+        assert_eq!(client.inserted(source), expected, "{source}");
+    }
+
+    assert!(!client.inserted("Text(hiddenIn‸)").contains("hiddenInside"));
+
+    for (source, expected) in [
+        (
+            "state account: Acc‸ount = [:]",
+            "type Account { handle: string, verified: bool } *type · Prelude*",
+        ),
+        (
+            "state filter: Fil‸ter = .all",
+            "enum Filter { all, unread, named(string) } *type · Prelude*",
+        ),
+        (
+            "Text(formatB‸adge(3, true))",
+            "func formatBadge(count: int, compact: bool) -> string *pure · Prelude*",
+        ),
+        (
+            "Text(str(defaultSp‸acing))",
+            "let defaultSpacing: int *value · Prelude*",
+        ),
+    ] {
+        assert_eq!(client.hover(source), expected, "{source}");
+    }
+
+    assert_eq!(
+        client.help("Text(formatBadge(3, ‸true))"),
+        "func formatBadge(count: int, compact: bool) -> string #1"
+    );
+}
+
+#[test]
+fn signature_help_prefers_the_import_over_the_host_prelude() {
+    let environment = Environment {
+        modules: [("app:kit".into(), "func label(id: int) -> string = str(id)".into())].into(),
+        ..Environment::default()
+    };
+    let host = Host {
+        prelude: Some("func label(text: string) -> string = text".into()),
+        ..Host::default()
+    };
+    let mut client = Client(Server::new(environment, host));
+    client.ask("initialize", "{}");
+    assert_eq!(client.help("Text(label(‸))"), "func label(text: string) -> string #0");
+    assert_eq!(
+        client.help("import \"app:kit\"\nText(label(‸))"),
+        "label(id: int) -> string #0"
+    );
+}
+
+#[test]
+fn foreach_completes_and_hovers_over_parameters_typed_locals_and_nested_loops() {
+    let mut client = Client::new(Host::default());
+    let header = "type Item { title: string, count: int }\n";
+    for source in [
+        format!("{header}component ListView(items: [Item]) {{ ForEach item in items {{ Text(item.‸) }} }}"),
+        format!("{header}component ListView(items: [Item]) {{ ForEach item in items key item.‸ {{ Text(\"a\") }} }}"),
+        format!("{header}func walk(items: [Item]) {{ for item in items {{ emit(\"row\", item.‸) }} }}"),
+        format!("{header}VStack {{ let items: [Item] = []; ForEach item in items {{ Text(item.‸) }} }}"),
+        format!("{header}on load() {{ var items: [Item] = []; for item in items {{ emit(\"row\", item.‸) }} }}"),
+        format!("{header}VStack {{ let single: Item = [\"title\": \"a\", \"count\": 1]; Text(single.‸) }}"),
+        format!("{header}state groups: [[Item]] = []\nForEach group in groups {{ ForEach item in group {{ Text(item.‸) }} }}"),
+        format!("{header}type Group {{ items: [Item] }}\nstate groups: [Group] = []\nForEach group in groups {{ ForEach item in group.items {{ Text(item.‸) }} }}"),
+    ] {
+        assert_eq!(client.inserted(&source), "title count", "{source}");
+    }
+    for (source, expected) in [
+        (
+            format!("{header}component ListView(items: [Item]) {{ ForEach item in items {{ Text(it‸em.title) }} }}"),
+            "let item: Item *state · This Document*",
+        ),
+        (
+            format!("{header}component ListView(items: [Item]) {{ ForEach item in items {{ Text(item.ti‸tle) }} }}"),
+            "title: string *field · Type · Item*",
+        ),
+        (
+            format!("{header}func walk(items: [Item]) {{ for item in items {{ emit(\"row\", it‸em.title) }} }}"),
+            "let item: Item *state · This Document*",
+        ),
+        (
+            format!("{header}func walk(items: [Item]) {{ for item in items {{ emit(\"row\", item.ti‸tle) }} }}"),
+            "title: string *field · Type · Item*",
+        ),
+        (
+            format!("{header}VStack {{ let items: [Item] = []; ForEach item in items {{ Text(it‸em.title) }} }}"),
+            "let item: Item *state · This Document*",
+        ),
+        (
+            format!("{header}VStack {{ let items: [Item] = []; ForEach item in items {{ Text(item.ti‸tle) }} }}"),
+            "title: string *field · Type · Item*",
+        ),
+        (
+            format!("{header}VStack {{ let single: Item = [\"title\": \"a\", \"count\": 1]; Text(si‸ngle.title) }}"),
+            "let single: Item *state · This Document*",
+        ),
+        (
+            format!("{header}VStack {{ let single: Item = [\"title\": \"a\", \"count\": 1]; Text(single.ti‸tle) }}"),
+            "title: string *field · Type · Item*",
+        ),
+        (
+            format!("{header}state groups: [[Item]] = []\nForEach group in groups {{ ForEach item in group {{ Text(it‸em.title) }} }}"),
+            "let item: Item *state · This Document*",
+        ),
+        (
+            format!("{header}state groups: [[Item]] = []\nForEach group in groups {{ ForEach item in group {{ Text(item.ti‸tle) }} }}"),
+            "title: string *field · Type · Item*",
+        ),
+        (
+            format!("{header}type Group {{ items: [Item] }}\nstate groups: [Group] = []\nForEach group in groups {{ ForEach item in group.items {{ Text(it‸em.title) }} }}"),
+            "let item: Item *state · This Document*",
+        ),
+        (
+            format!("{header}type Group {{ items: [Item] }}\nstate groups: [Group] = []\nForEach group in groups {{ ForEach item in group.items {{ Text(item.ti‸tle) }} }}"),
+            "title: string *field · Type · Item*",
+        ),
+    ] {
+        assert_eq!(client.hover(&source), expected, "{source}");
+    }
+    let isolated = concat!(
+        "type Other { wrong: string }\n",
+        "type Item { title: string }\n",
+        "state items: [Item] = []\n",
+        "component Ignored(items: [Other]) { Text(\"a\") }\n",
+        "VStack { ForEach item in items { Text(item.‸) } }",
+    );
+    assert_eq!(client.inserted(isolated), "title");
+}
+
+#[test]
+fn unicode_canonical_equivalence_works_for_variables_fields_loops_and_enums() {
+    let mut client = Client::new(Host::default());
+    for (decl, usage) in [
+        ("café", "cafe\u{301}"),
+        ("cafe\u{301}", "café"),
+        ("K", "\u{212a}"),
+        ("\u{212a}", "K"),
+    ] {
+        let field = format!("f{decl}");
+        let field_use = format!("f{usage}");
+        let record_state = format!(
+            "type R{decl} {{ {field}: string }}\nstate v{decl}: R{usage} = [\"{field}\": \"hi\"]\nText(v{usage}."
+        );
+        assert_eq!(client.inserted(&format!("{record_state}‸)")), field, "{decl}/{usage}");
+        assert_eq!(
+            client.inserted(&format!("{record_state}{field_use}‸)")),
+            field,
+            "{decl}/{usage}"
+        );
+        assert_eq!(
+            client.hover(&format!("{record_state}f‸{usage})")),
+            format!("{field}: string *field · Type · R{usage}*"),
+            "{decl}/{usage}"
+        );
+
+        let record_local = format!(
+            "type R{decl} {{ {field}: string }}\nVStack {{ let v{decl}: R{usage} = [\"{field}\": \"hi\"]; Text(v{usage}.‸) }}"
+        );
+        assert_eq!(client.inserted(&record_local), field, "{decl}/{usage}");
+
+        let loop_source = format!(
+            "type R{decl} {{ {field}: string }}\nstate s{decl}: [R{decl}] = []\nForEach item in s{usage} key item.‸ {{ Text(\"a\") }}"
+        );
+        assert_eq!(client.inserted(&loop_source), field, "{decl}/{usage}");
+        let loop_hover = format!(
+            "type R{decl} {{ {field}: string }}\nstate s{decl}: [R{decl}] = []\nForEach item in s{usage} {{ Text(it‸em.{field}) }}"
+        );
+        assert_eq!(
+            client.hover(&loop_hover),
+            format!("let item: R{decl} *state · This Document*"),
+            "{decl}/{usage}"
+        );
+
+        let case = format!("c{decl}");
+        let case_use = format!("c{usage}");
+        let enum_decl = format!("enum E{decl} {{ {case}, other }}\n");
+        assert_eq!(
+            client.inserted(&format!("{enum_decl}Text(E{usage}.‸)")),
+            format!("{case} other allCases"),
+            "{decl}/{usage}"
+        );
+        assert_eq!(
+            client.inserted(&format!("{enum_decl}Text(E{usage}.{case_use}‸)")),
+            case,
+            "{decl}/{usage}"
+        );
+        assert_eq!(
+            client.hover(&format!("{enum_decl}Text(E{usage}.c‸{usage})")),
+            format!("E{decl}.{case} *enum · Enum · E{decl}*"),
+            "{decl}/{usage}"
+        );
+        assert_eq!(
+            client.hover(&format!("{enum_decl}Text(E{usage}.all‸Cases)")),
+            format!("E{decl}.allCases: [E{decl}] *field · Enum · E{decl}*"),
+            "{decl}/{usage}"
+        );
+        assert_eq!(
+            client.inserted(&format!("{enum_decl}state v{decl}: E{usage} = .‸")),
+            format!("{case} other"),
+            "{decl}/{usage}"
+        );
+        assert_eq!(
+            client.inserted(&format!(
+                "{enum_decl}state v{decl}: E{usage} = .other\nText(v{usage} == .‸ ? \"a\" : \"b\")"
+            )),
+            format!("{case} other"),
+            "{decl}/{usage}"
+        );
+
+        let shadowed = format!(
+            "enum E{decl} {{ {case} }}\nstate E{usage} = \"x\"\nText(E{decl}.up‸)"
+        );
+        assert!(
+            client.inserted(&shadowed).starts_with("upper"),
+            "{decl}/{usage}: {}",
+            client.inserted(&shadowed)
+        );
+    }
+}
+
+#[test]
+fn local_enum_all_cases_completes_and_hovers() {
+    let mut client = Client::new(Host::default());
+    let list = client.at_mark("completion", "enum Tab { all, unread }\nText(Tab.‸)");
+    let items = list.field("items").as_list().unwrap();
+    let pairs: Vec<_> = items
+        .iter()
+        .map(|item| {
+            (
+                item.string("label").unwrap().to_owned(),
+                item.string("detail").unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            ("all".to_owned(), "Tab".to_owned()),
+            ("unread".to_owned(), "Tab".to_owned()),
+            ("allCases".to_owned(), "[Tab]".to_owned()),
+        ]
+    );
+    let all_cases = items
+        .iter()
+        .find(|item| item.string("label") == Some("allCases"))
+        .unwrap();
+    let resolved = client.ask("completionItem/resolve", &encode(all_cases));
+    let resolved_text = resolved.field("documentation").string("value").unwrap();
+    assert!(resolved_text.contains("Tab.allCases: [Tab]"), "{resolved_text}");
+    assert!(resolved_text.contains("Returns `[Tab]`"), "{resolved_text}");
+
+    assert_eq!(
+        client.inserted("enum Tab { all, unread }\nText(Tab.allC‸)"),
+        "allCases"
+    );
+    assert_eq!(
+        client.hover("enum Tab { all, unread }\nText(Tab.all‸Cases)"),
+        "Tab.allCases: [Tab] *field · Enum · Tab*"
+    );
+    let full_hover = client
+        .at_mark("hover", "enum Tab { all, unread }\nText(Tab.all‸Cases)")
+        .field("contents")
+        .string("value")
+        .unwrap()
+        .to_owned();
+    assert!(full_hover.contains("Returns `[Tab]`"), "{full_hover}");
+
+    let leading = client.at_mark("completion", "enum Tab { all, unread }\nstate tab: Tab = .‸");
+    let leading_labels: Vec<_> = leading
+        .field("items")
+        .as_list()
+        .unwrap()
+        .iter()
+        .map(|item| item.string("label").unwrap())
+        .collect();
+    assert_eq!(leading_labels, ["all", "unread"]);
+}
+
+#[test]
+fn qualified_all_cases_is_a_list_even_when_a_case_has_that_name() {
+    let mut client = Client::new(Host::default());
+    let source = "enum Tab { allCases, unread }\n";
+    let reply = client.at_mark("completion", &format!("{source}Text(Tab.allC‸)"));
+    let items = reply.field("items").as_list().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].string("label"), Some("allCases"));
+    assert_eq!(items[0].string("detail"), Some("[Tab]"));
+    assert_eq!(
+        client.hover(&format!("{source}Text(Tab.all‸Cases)")),
+        "Tab.allCases: [Tab] *field · Enum · Tab*"
+    );
+    assert_eq!(
+        client.inserted(&format!("{source}state tab: Tab = .‸")),
+        "allCases unread"
+    );
+}
+
+#[test]
+fn uppercase_module_alias_record_field_hover_beats_stdlib_and_modifiers() {
+    let models = concat!(
+        "type Config { filter: string, padding: int }\n",
+        "let cfg: Config = [\"filter\": \"all\", \"padding\": 8]\n",
+    );
+    let environment = Environment {
+        modules: [("app:models".to_owned(), models.to_owned())].into(),
+        ..Environment::default()
+    };
+    let mut client = Client(Server::new(environment, Host::default()));
+    client.ask("initialize", "{}");
+    assert_eq!(
+        client.hover("import M from \"app:models\"\nText(M.cfg.fi‸lter)"),
+        "filter: string *field · Record Field*"
+    );
+    assert_eq!(
+        client.hover("import M from \"app:models\"\nText(str(M.cfg.pa‸dding))"),
+        "padding: int *field · Record Field*"
+    );
+}

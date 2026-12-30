@@ -1031,6 +1031,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
         }
         [Input::Text("cleared")] => super::swipes::write_keys(&mut w, page.take_cleared_tokens().into_iter().map(super::swipes::without_argument).collect())?,
+        [Input::Text("effectCount")] => {
+            let snapshot = page.snapshot().ok()?;
+            w.count(snapshot.effects.iter().filter(|effect| !loom_runtime::page::effects::draws(&effect.name)).count())?;
+        }
         [Input::Text("drawingActivity")] => {
             let s = page.snapshot().ok()?;
             let active = s.session.instances().iter().enumerate().filter_map(|(i, item)| {
@@ -1091,11 +1095,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("presentation"), owner, x, y] => {
             let identity = identity(page, owner)?;
             let at = instance(page, identity)?;
+            lift(page)?;
             let hit = page.presentation_hit(at, Point { x: number(x)?, y: number(y)? }).ok()??;
             w.put(&identity.to_le_bytes())?;
             w.byte(hit.into())?;
         }
         [Input::Text("foreground"), x, y] => {
+            lift(page)?;
             w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
         }
         [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
@@ -2221,7 +2227,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 None => live.page.cursor_kind_at(point, buttons).ok()?,
             };
             let (look, tooltip) = live.page.pointer_look(point).ok()?;
-            w.byte(u8::from(!look.held && (look.changed || changed)) | (u8::from(text.is_some()) << 1) | (u8::from(look.left) << 2))?;
+            let hidden = hit.is_some_and(|h| h.press == Some(super::TextPress::Hidden));
+            w.byte(u8::from(!look.held && (look.changed || changed)) | (u8::from(hidden) << 1) | (u8::from(look.left) << 2))?;
             w.u32(cursor.unwrap_or(u32::MAX))?;
             for id in [look.color, look.content, look.tooltip.map(|t| t.0)] {
                 w.u64(id.map_or(u64::MAX, |id| id.0))?;
@@ -3466,6 +3473,11 @@ fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_r
 
 pub(super) fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Option<u32> {
     page.snapshot().ok()?.session.instances().iter().position(|item| item.identity.0 == identity as u64).map(|at| at as u32)
+}
+
+fn lift(page: &mut loom_runtime::page::Page<'_>) -> Option<()> {
+    let lifted = super::media_slots::lifted(&page.snapshot().ok()?);
+    page.set_lifted(lifted).ok()
 }
 
 fn identity(page: &loom_runtime::page::Page<'_>, owner: Input<'_>) -> Option<i64> {

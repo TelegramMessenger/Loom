@@ -422,7 +422,7 @@ pub struct Scene {
     open: Vec<u32>,
     depth: usize,
     overflow: bool,
-    shown: Option<([u64; 5], Size, Grid, Option<([bool; 6], super::PauseLoops)>)>,
+    shown: Option<([u64; 5], Size, Grid, Option<([bool; 7], super::PauseLoops)>)>,
     seen: Vec<keep::SceneSeen>,
     last: keep::WrittenScene,
     breaks: usize,
@@ -1674,7 +1674,7 @@ impl PageLayout {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool, exits: super::Exits) -> bool {
         let stamp = self.stamp();
-        let rules = stage.map(|stage| ([stage.reduces_motion, stage.is_tracking, stage.active, stage.rests, self.tabs.flat, self.tabs.turns_motion], stage.pause_loops));
+        let rules = stage.map(|stage| ([stage.reduces_motion, stage.is_tracking, stage.active, stage.moves_waves, stage.rests, self.tabs.flat, self.tabs.turns_motion], stage.pause_loops));
         let shown = Some((stamp, viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
         if self.game_queries.is_some() && into.simulations.lock().is_ok_and(|mut s| std::mem::take(&mut s.changed)) {
@@ -1714,6 +1714,7 @@ impl PageLayout {
         self.movers.media_offset = stage.map_or(0.0, |stage| stage.media_offset);
         self.movers.is_calm = stage.is_some_and(|stage| stage.reduces_motion);
         self.movers.is_active = stage.is_none_or(|stage| stage.active);
+        self.movers.moves_waves = stage.is_none_or(|stage| stage.moves_waves);
         self.movers.pause_loops = stage.map_or(super::PauseLoops::None, |stage| stage.pause_loops);
         if let Some(wake) = entrance_wake {
             into.wake = wake;
@@ -2550,16 +2551,18 @@ impl PageLayout {
             && self.layout.tree.children(e).iter().all(|&child| self.shows_all(child, consumer, depth + 1))
     }
 
-    pub(super) fn texture_scene(&self, source: u32, grid: Grid, into: &mut Scene) -> Option<Size> {
+    pub(super) fn element_scene(&self, source: u32, grid: Grid, viewport: Option<Size>, into: &mut Scene) -> Option<Size> {
         let frame = self.layer(source, self.layout.tree.n(source).frame);
-        let size = Size { width: frame.width, height: frame.height };
+        let size = viewport.unwrap_or(Size { width: frame.width, height: frame.height });
         into.clear();
         into.set_reduced_transparency(self.reduces_transparency);
         into.exits = Default::default();
         into.shown = None;
         let pass = Pass { viewport: None, includes: None, stage: None, answers: self.answers.targets(), grid, presenting: false, transforms: true, signs: self.signs.shows() };
-        let scope = Scope { pass: &pass, rare: None, clip: Frame { x: 0., y: 0., ..frame }, origin: [-frame.x, -frame.y], ink: self.inherited_ink(source, NIL, Ink::NONE) };
-        Traversal::Displayed(self).compose_layer(source, &scope, true, into);
+        let origin = if viewport.is_some() { [0.; 2] } else { [-frame.x, -frame.y] };
+        let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
+        let scope = Scope { pass: &pass, rare: None, clip, origin, ink: self.inherited_ink(source, NIL, Ink::NONE) };
+        Traversal::Displayed(self).compose_layer(source, &scope, viewport.is_none(), into);
         into.is_complete().then_some(size)
     }
 
@@ -4028,7 +4031,7 @@ impl Traversal<'_> {
                         true
                     });
                     pen.close(emitter_depth);
-                    if let Some(wake) = wake && runs && self.movers.loops().is_some() && flow.reaches(frame, clip) {
+                    if let Some(wake) = wake && runs && self.movers.loops().is_some() && flow.reaches(frame, clip, base) {
                         let end = pen.into.commands.len();
                         if !pen.unseen && first < end && emitter.loops_separately() {
                             let particles = super::ParticleLoop::new(flow, now, base, [frame.x, frame.y], wake);
@@ -4072,7 +4075,14 @@ impl Traversal<'_> {
             self.put_content(e, kind, &paint, effects, content, ink, grid, clip, scope, &mut pen);
         }
         if clips && !(leaf && is_plain(kind)) {
-            pen.open(Effect::Clip(shell));
+            let content_clip = if leaf && effects.is_some_and(|fx| fx.shadow.is_some()) {
+                Shell { radii: [0.; 4], smooth: false, ..shell }
+            } else if kind == Kind::Divider && effects.is_some_and(|fx| fx.corners.is_some()) {
+                self.divider_edge(e, &paint, effects, frame, shown.as_ref())
+            } else {
+                shell
+            };
+            pen.open(Effect::Clip(content_clip));
         }
         if shows && !clips_itself(kind) {
             self.put_content(e, kind, &paint, effects, content, ink, grid, clip, scope, &mut pen);
@@ -5198,7 +5208,6 @@ impl PageLayout {
         }
     }
 
-    /// A divider never rounds its fill or its clip, but its border follows the corner radius.
     fn divider_edge(&self, e: u32, paint: &Paint, effects: Option<&Effects>, frame: Frame, shown: Option<&Shown>) -> Shell {
         let half = frame.width.min(frame.height).max(0.0) / 2.0;
         let corners = effects.and_then(|effects| self.corners(e, effects));
@@ -5825,8 +5834,9 @@ impl PageLayout {
                 if frame.width <= 0. || frame.height <= 0. { return; }
                 let ends = wave.colors.map(|ink| self.theme.color(ink.or(paint.foreground), "accent"));
                 let state = pen.into.waves.of(self.view(e));
-                let active = self.wave_seed.is_some() || self.movers.is_active;
-                let moving = state.update(pen.instance, wave, ends, self.wave_seed, active, self.movers.time.unwrap_or_default(), self.movers.is_calm, frame);
+                let active = self.wave_seed.is_some() || self.movers.moves_waves;
+                state.instance = pen.instance;
+                let moving = state.update(wave.seeded(self.wave_seed), wave.level, ends, self.movers.time.unwrap_or_default(), (self.movers.is_calm, active), frame);
                 let flat = state.sample.flat_bar(frame);
                 if moving { pen.again(FRAME); }
                 if let Some(bar) = flat { return bar.draw(pen); }

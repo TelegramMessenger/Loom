@@ -41,7 +41,7 @@ pub use hosted::{MAX_SIDE, loom_image_push, show_snapshot};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
 #[cfg(test)]
-pub use hosted::loom_image_close;
+pub use hosted::{loom_image_close, push_rows};
 #[cfg(any(test, feature = "desktop"))]
 pub use hosted::loom_image_create;
 #[cfg(feature = "desktop")]
@@ -1221,7 +1221,8 @@ impl ParkedStill {
             let time = p.elapsed + elapsed;
             let look = loom_bridge::drop_look(p.scale, p.duration, p.fade, p.spring, time);
             if time >= look.span { return (None, f64::INFINITY, false); }
-            (look.scale, look.opacity, 1. / 60.)
+            let interval = window::loom_host_refresh();
+            (look.scale, look.opacity, if interval > 0. { interval.min(TICK) } else { TICK })
         } else {
             (1., 1., f64::INFINITY)
         };
