@@ -2704,6 +2704,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let onText = hit.selectable && selectionMouseDown(event, point)
             pressHostedSubview(at: point)
             if glassPull != nil || holdsTab || self.hit(runtime.root, point, { $0.kind == .toggle && !$0.style.disabled }) != nil { watchPress() }
+            // A press on the open row leaves a focused field with its focus.
+            if focused != nil, rustPage?.liesOnOpenRow(point) == true { return }
             if usesNativeParagraphTextInteraction, !onText, !event.modifierFlags.contains(.shift) { window?.makeFirstResponder(nil) }
             else if window?.firstResponder !== self, onKeyboardFocus != nil || acceptsFocus && hit.focus && preservesPointerFocus?(point) != true && !preservesResponderForSelectionOnlyMenu(at: point, passiveOnly: true) { window?.makeFirstResponder(self) }
             return
