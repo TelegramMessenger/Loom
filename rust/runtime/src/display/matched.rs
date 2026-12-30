@@ -54,6 +54,7 @@ impl Travel {
 pub(crate) struct Matches {
     pub(super) matches_views: bool,
     pub(super) hosted: bool,
+    pub(super) parent_inverse: Option<Affine>,
     pub(crate) time: f64,
     ids: Map<u32, Arc<str>>,
     shown: Map<u32, Frame>,
@@ -209,6 +210,10 @@ impl Matches {
     pub fn watches(&self) -> bool {
         self.clock.is_some() && !self.ids.is_empty()
     }
+
+    pub(super) fn can_arrive(&self, e: u32) -> bool {
+        !self.left.is_empty() && !self.shown.contains_key(&e)
+    }
     #[inline(always)]
     pub fn arriving_frame(&self, e: u32) -> Option<Frame> {
         if self.sampled.is_empty() {
@@ -257,8 +262,13 @@ impl Matches {
         let mut arrives = false;
         if !self.shown.contains_key(&e)
             && let Some(curve) = curve
-            && let Some(old) = self.left.take(id, |_| false)
+            && let Some(mut old) = self.left.take(id, |_| false)
         {
+            if let Some(back) = self.parent_inverse.take() {
+                let Rect { origin, size } = old.frame;
+                let f = back.bounds(Frame { x: origin.x, y: origin.y, width: size.width, height: size.height });
+                old.frame = Rect::new(f.x, f.y, f.width, f.height);
+            }
             arrives = true;
             let mut radii = None;
             let left = &self.left;
