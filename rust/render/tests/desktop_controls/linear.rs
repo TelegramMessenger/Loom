@@ -254,6 +254,49 @@ fn playback_follows_the_media_clock_speed_and_seek_and_stops_at_its_end() {
 }
 
 #[test]
+fn resizing_a_bar_without_a_begin_keeps_its_clock_even_after_it_finishes() {
+    let source = r#"
+        state progress = 0
+        Slider(progress, lineWidth: 4).linear([:]).playback(["duration": 30])
+            .fillWidth().frame(height: 20).id("bar")"#;
+    let mut screen = Screen::open(source, surface(200., 20.));
+    assert_eq!(screen.width_at(0.), 0.);
+    assert_eq!(screen.width_at(6.), 40.);
+    screen.surface.viewport.width = 300.;
+    assert_eq!(screen.width_at(10.), 100.);
+    assert!(screen.wait().is_some());
+    for (time, value) in [(31., 0.9), (32., 1.)] {
+        screen.set_at(time, "progress", Input::Double(value));
+        assert_eq!(screen.width_at(time), 300.);
+        assert_eq!(screen.wait(), None);
+    }
+}
+
+#[test]
+fn a_playing_bar_updates_the_ranges_and_preview_when_its_value_changes() {
+    let mut screen = open(&bar(r#"["ranges": [[0, 0.3]], "preview": 0.5]"#, r#".playback(["duration": 100])"#));
+    for (time, ranges, preview) in [(10., 1, true), (20., 1, true), (40., 0, true), (45., 0, true), (60., 0, false)] {
+        screen.set_at(time, "at", Input::Double(time / 100.));
+        assert_eq!(screen.width_at(time), time * 2.);
+        let shown = screen.bar();
+        assert_eq!(shown.ranges.len(), ranges);
+        assert_eq!(shown.preview.is_some(), preview);
+    }
+}
+
+#[test]
+fn a_paused_bar_keeps_its_offset_when_it_comes_back_on_screen() {
+    let mut screen = scrolled(r#"
+        Slider(0.8, lineWidth: 4).linear([:]).playback(["duration": 1000, "offset": 100, "speed": 0])
+            .frame(width: 200, height: 40).id("bar")"#);
+    for (time, offset) in [(1., 60.), (10., 100.), (90., 60.)] {
+        screen.scroll_to(offset);
+        assert_eq!(screen.width_at(time), 20.);
+        assert_eq!(screen.wait(), None);
+    }
+}
+
+#[test]
 fn only_a_playing_bar_on_screen_asks_for_frames() {
     let mut playing = open(&bar("[:]", r#".playback(["duration": 100])"#));
     assert!(near(playing.wait().unwrap(), 0.5, 1e-9));

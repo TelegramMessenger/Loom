@@ -261,7 +261,7 @@ final class InteractionTests: LoomUITestCase {
         view.updateNow()
         XCTAssertEqual(events, ["start", "move", "end"])
         XCTAssertFalse(slider.style.disabled)
-        XCTAssertNil((slider.renderObject as? BarLayer)?.linear?.scrubbing)
+        XCTAssertEqual(try linearBarState(view, id: "bar").progress, 0.5, accuracy: 0.01)
     }
 
     func testScrubHoverEndsWhenTheHoveredSliderBecomesDisabled() throws {
