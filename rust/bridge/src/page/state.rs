@@ -888,6 +888,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             }
                         })
                         .ok()?;
+                    if live.page.begin_idle_effects() {
+                        super::effects::sync(&mut live.page);
+                    }
                 }
                 _ => return None,
             }

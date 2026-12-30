@@ -127,6 +127,10 @@ impl Session<'_> {
         self.overlays.extend(kept);
     }
 
+    pub(crate) fn has_overlays(&self) -> bool {
+        !self.overlays.is_empty()
+    }
+
     pub(crate) fn take_overlays(&mut self) -> Vec<Call> {
         std::mem::take(&mut self.overlays)
     }

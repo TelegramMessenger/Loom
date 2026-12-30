@@ -219,6 +219,7 @@ impl Running {
 
 #[derive(Default)]
 pub(crate) struct Effects {
+    pub(super) first_frame: bool,
     running: Vec<Running>,
     ended: Vec<u64>,
     thens: Vec<String>,
@@ -280,6 +281,7 @@ impl Effects {
     }
 
     pub(crate) fn drain(&mut self) -> Vec<u64> {
+        self.first_frame = false;
         self.end_where(|_| true);
         self.thens.clear();
         self.take_ended()

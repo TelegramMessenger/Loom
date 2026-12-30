@@ -1400,6 +1400,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn set_host_clock(&mut self, clock: f64) {
+        self.effects.first_frame = false;
         if let Some(scene) = self.display.drawing_mut() {
             scene.clock = clock;
         }
@@ -2136,6 +2137,15 @@ impl<'doc> Page<'doc> {
             || self.layout.matching_row(&mut self.session, name, None).ok().flatten().is_some())
     }
 
+    pub fn begin_idle_effects(&mut self) -> bool {
+        if !self.surface.draws_named_effects || self.host_changed || !self.session.has_overlays() {
+            return false;
+        }
+        self.begin_effects(self.surface);
+        self.effects.first_frame = true;
+        true
+    }
+
     fn begin_effects(&mut self, surface: Surface) {
         let limit = effects::limit(self.session.trust());
         let mut budget = crate::vm::Budget::for_trust(self.session.trust());
@@ -2167,7 +2177,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn effect_needs_turn(&self, mut pending: impl FnMut(u64) -> bool) -> bool {
-        self.effects.running().iter().any(|effect| pending(effect.number))
+        self.effects.first_frame || self.effects.running().iter().any(|effect| pending(effect.number))
     }
 
     pub fn picture_shown(&mut self, number: u64, now: f64, length: Option<f64>) {

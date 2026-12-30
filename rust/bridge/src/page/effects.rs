@@ -394,6 +394,9 @@ mod tests {
         assert_eq!(answer.state, crate::DONE);
         assert!(crate::free(answer.id));
         assert_eq!(super::super::page_wait(id, 1., false), Some(0.));
+        assert_eq!(effect_count(), 1);
+        super::super::page_shown(id, 1.);
+        assert_eq!(super::super::page_wait(id, 1., false), Some(f64::INFINITY));
         let next = at(id, 1., None, false);
         assert_eq!(next.running.len(), 1);
         assert_eq!(next.running[0].1, "burst");
