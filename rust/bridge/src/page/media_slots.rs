@@ -448,7 +448,12 @@ fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame, 
         [start, spans.iter().map(ends).fold(start, f64::max) - start, 0., 1.]
     };
     if !span[1].is_finite() || span[1] <= 0. { return None }
-    let pieces = (span[1] * SAMPLES_A_SECOND).ceil().clamp(1., MOST_SAMPLES);
+    let turns = loops.iter().flatten().any(|track| track.has(LoopPart::Matrix) || ordinary && track.has(LoopPart::Turn));
+    let fades_active = ordinary && loops.iter().flatten().any(|track| track.has(LoopPart::Fade));
+    let linear_fade = fades_active && shared && !turns && loops.iter().flatten().count() == 1
+        && loops.iter().flatten().all(|track| track.rows(LoopPart::Fade).iter().skip(1)
+            .all(|row| row[3] == row[4] && row[5] == row[6]));
+    let pieces = if linear_fade { 1. } else { (span[1] * SAMPLES_A_SECOND).ceil().clamp(1., MOST_SAMPLES) };
     let mut times: Vec<f64> = (0..=pieces as usize).map(|i| i as f64 / pieces).collect();
     for (track, own) in loops.iter().flatten().zip(&spans) {
         if ordinary && shared { times.extend(track.slot_times()); }
@@ -469,8 +474,6 @@ fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame, 
     let mut poses = Handed { kind: 6, span: timing, rows: Vec::with_capacity(times.len()) };
     let mut fades = Handed { kind: 9, span: timing, rows: Vec::new() };
     let mut windows = Vec::new();
-    let turns = loops.iter().flatten().any(|track| track.has(LoopPart::Matrix) || ordinary && track.has(LoopPart::Turn));
-    let fades_active = ordinary && loops.iter().flatten().any(|track| track.has(LoopPart::Fade));
     for time in times {
         let mut total = Matrix::IDENTITY;
         let mut opacity = 1.;
@@ -1516,6 +1519,26 @@ fn moment(rows: &[Vec<f64>], progress: f64) -> Vec<f64> {
 fn rest_frame(corners: [[f64; 2]; 4]) -> [f64; 4] {
     let [a, _, _, d] = corners;
     [a[0], a[1], d[0] - a[0], d[1] - a[1]]
+}
+
+#[test]
+fn a_linear_fade_keeps_its_keys_and_absolute_clock_on_a_hosted_slot() {
+    use super::{host, motion_tests::{change, hosted, test_document}};
+    let source = r#"state on = false
+        VStack(spacing: 0) {
+            Media("a").frame(width: 50, height: 50).opacity(0.5)
+        }.keyframes(opacity: on ? [0, 0.6, 1] : [], times: [0, 0.25, 1],
+            duration: 0.4, since: on ? 1 : 0, curve: "linear")"#;
+    let id = hosted(host::tests::hosted_document(&test_document(source), 1));
+    change(id, 0.5, false);
+    change(id, 1., true);
+    let tracks = slot_tracks(id);
+    let [(9, span, rows)] = &tracks[..] else { panic!("tracks: {}", tracks.len()) };
+    assert_eq!(*span, [1., 0.4, 0., 1., 1.]);
+    assert_eq!(rows, &[vec![0., 0.], vec![0.25, 0.3], vec![1., 0.5]]);
+    change(id, 1.5, true);
+    assert!(slot_tracks(id).is_empty());
+    assert!(crate::free(id));
 }
 
 #[test]
