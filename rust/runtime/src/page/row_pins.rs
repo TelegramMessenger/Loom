@@ -4,10 +4,10 @@ use crate::{
     identity::{InstanceId, encoded},
     layout::rows::known,
     model::Value,
-    values::{Result, Values},
+    values::{Error, Result, Values},
 };
 use loom_motion::TimingCurve;
-use std::{collections::{BTreeMap, HashMap}, ops::Range, sync::Arc};
+use std::{collections::{BTreeMap, HashMap}, ops::Range, sync::{Arc, Mutex, Weak}};
 
 const ROW_PIN: u16 = 292;
 const PARKED: f64 = -100_000.;
@@ -99,6 +99,18 @@ impl List {
     }
 }
 
+pub(super) type Readers = Weak<Mutex<Published>>;
+
+pub(super) struct Published {
+    scroll: Option<u32>,
+    list: Result<Option<List>>,
+    turn: u64,
+}
+
+impl Published {
+    fn previous(&self) -> Option<&List> { self.list.as_ref().ok()?.as_ref() }
+}
+
 struct Entry {
     at: u32,
     id: InstanceId,
@@ -120,7 +132,28 @@ impl Page<'_> {
         }).collect()
     }
 
-    fn pin_list(&mut self, instance: u32, previous: Option<&List>, follow: &mut Follow, now: f64) -> Result<Option<List>> {
+    fn wait_for_rows(&mut self, scroll: Option<u32>, list: &Option<List>) -> Arc<Mutex<Published>> {
+        if let Some(shared) = self.pin_readers.as_ref().and_then(Weak::upgrade) { return shared }
+        let shared = Arc::new(Mutex::new(Published { scroll, list: Ok(list.clone()), turn: 0 }));
+        self.pin_readers = Some(Arc::downgrade(&shared));
+        shared
+    }
+
+    pub(super) fn publish_pin_rows(&mut self) {
+        let Some(readers) = self.pin_readers.as_ref().and_then(Weak::upgrade) else {
+            self.pin_readers = None;
+            return
+        };
+        let Ok(mut rows) = readers.lock() else { return };
+        rows.scroll = self.scroll_instance(None);
+        rows.list = match rows.scroll {
+            Some(at) => self.pin_list(at, rows.previous(), None, self.surface.now),
+            None => Ok(None),
+        };
+        rows.turn = rows.turn.wrapping_add(1);
+    }
+
+    fn pin_list(&mut self, instance: u32, previous: Option<&List>, follow: Option<&mut Follow>, now: f64) -> Result<Option<List>> {
         let layout = &self.layout;
         let Some(scroll) = layout.element(instance as usize) else { return Ok(None) };
         let Some((list, origin, rows)) = layout.pin_rows(scroll) else { return Ok(None) };
@@ -128,16 +161,16 @@ impl Page<'_> {
         let y = layout.frame_after(scroll, None).y;
         let height = tree.n(scroll).frame.height;
         let limit = tree.max_offset(scroll);
-        let offset = match follow.native_offset {
-            Some((at, offset)) if at == instance => offset,
-            Some(_) => {
+        let offset = match follow {
+            Some(Follow { native_offset: Some((at, offset)), .. }) if *at == instance => *offset,
+            Some(follow) if follow.native_offset.is_some() => {
                 follow.path.clear();
                 follow.suppress_hop = true;
                 follow.keep_departing = false;
                 tree.offset(scroll).y
             }
-            None => {
-                if let Some(flight) = layout.scroll_flight(scroll) {
+            follow => {
+                if let Some(follow) = follow && let Some(flight) = layout.scroll_flight(scroll) {
                     let steps = ((flight.end() - now) * 60.).ceil().clamp(0., 4096.) as usize;
                     follow.path.extend((0..steps).map(|n| flight.place(now + n as f64 / 60.)));
                     follow.path.push(flight.to);
@@ -212,6 +245,7 @@ impl Frozen {
 }
 
 pub struct Transition {
+    pub start: f64,
     pub duration: f64,
     pub timing: TimingCurve,
 }
@@ -264,7 +298,7 @@ impl Motion {
                 timing: TimingCurve::new([0.5, 1. + 0.4 / 3., 1., 1.]), frames: vec![(0., hop), (1., 0.)] });
         }
         if !self.release.is_empty() && let Some(release) = &follow.release {
-            moves.entry(id).or_default().push(Move { start: surface.now, duration: release.duration,
+            moves.entry(id).or_default().push(Move { start: release.start, duration: release.duration,
                 timing: release.timing, frames: std::mem::take(&mut self.release) });
         }
         if let Some(active) = moves.get_mut(&id) {
@@ -287,6 +321,8 @@ pub struct RowPins {
     held: BTreeMap<String, bool>,
     placed: HashMap<InstanceId, Placed>,
     frozen: Option<Frozen>,
+    waiting: Option<Arc<Mutex<Published>>>,
+    release: Option<(u64, Transition)>,
     moves: HashMap<InstanceId, Vec<Move>>,
     rest: Option<f64>,
     slides: bool,
@@ -315,6 +351,33 @@ impl RowPins {
         self.held = next;
     }
 
+    fn read_list(&mut self, source: Option<&mut Page<'_>>, follow: &mut Follow, now: f64) -> Result<Option<List>> {
+        if follow.holding || follow.release.is_some() { self.release = None; }
+        let Some(page) = source else {
+            self.waiting = None;
+            self.scroll = None;
+            return Ok(None)
+        };
+        if page.host_changed {
+            let readers = self.waiting.get_or_insert_with(|| page.wait_for_rows(self.scroll, &self.list));
+            let rows = readers.lock().map_err(|_| Error::PageFault)?;
+            if follow.native_offset.is_none() && let Some(release) = follow.release.take() {
+                self.release = Some((rows.turn, release));
+            }
+            if self.release.as_ref().is_some_and(|(turn, _)| *turn == rows.turn) { follow.holding = true; }
+            self.scroll = rows.scroll;
+            return rows.list.clone()
+        }
+        let readers = self.waiting.take();
+        let saved = readers.as_ref().map(|readers| readers.lock()).transpose().map_err(|_| Error::PageFault)?;
+        let previous = saved.as_deref().and_then(Published::previous).or(self.list.as_ref());
+        self.scroll = page.scroll_instance(None);
+        match self.scroll {
+            Some(at) => page.pin_list(at, previous, Some(follow), now),
+            None => Ok(None),
+        }
+    }
+
     pub fn read(&mut self, page: &Page<'_>, source: Option<&mut Page<'_>>, follow: &mut Follow, surface: Surface) -> Result<Vec<Notice>> {
         let mut notices = Vec::new();
         self.layers.clear();
@@ -333,15 +396,8 @@ impl RowPins {
             self.frozen = Some(Frozen { list: list.clone(), pins });
         }
         self.motions.clear();
-        let list = if source.as_deref().is_some_and(|page| page.host_changed) {
-            self.list.clone()
-        } else {
-            self.scroll = source.as_deref().and_then(|page| page.scroll_instance(None));
-            match source.zip(self.scroll) {
-                Some((page, at)) => page.pin_list(at, self.list.as_ref(), follow, surface.now)?,
-                None => None,
-            }
-        };
+        let list = self.read_list(source, follow, surface.now)?;
+        if !follow.holding && let Some((_, release)) = self.release.take() { follow.release = Some(release); }
         if let Some(list) = &list {
             if page.session.has_handler("rowPinScroll") && self.list.as_ref().is_some_and(|old| list.moved(old)) {
                 if self.rest.is_none() { notices.push(Notice::Scrolling(true)); }

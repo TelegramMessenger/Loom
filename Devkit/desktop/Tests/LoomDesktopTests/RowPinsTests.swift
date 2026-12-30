@@ -426,12 +426,32 @@ final class RowPinsTests: XCTestCase {
         check(pair.tops(["d1"]), [350])
         XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, ["scroll true"])
         for i in 0..<5 {
-            pair.set(rows: Array(0..<(41 + i)))
+            var rows = Array(0..<(41 + i))
+            rows.swapAt(10, 11)
+            pair.set(rows: rows)
             pair.frame(after: 0.1)
-            check(pair.tops(["d1"]), [350])
+            check(pair.tops(["d1"]), [i == 0 ? 350 : 400])
         }
         XCTAssertEqual(pair.log().filter { $0.hasPrefix("scroll") }, ["scroll false"])
         pair.frame()
+        XCTAssertNil(pair.page.painter.wake)
+    }
+
+    func testAnEarlyReleaseUsesTheNextListLayout() throws {
+        let pair = try Pair(Self.days, pinsFirst: true)
+        pair.frame()
+        pair.pins.holdRowPins()
+        var rows = Array(0..<40)
+        rows.swapAt(10, 11)
+        pair.set(rows: rows)
+        pair.pins.releaseRowPins(duration: 0.2, timing: .named("linear"))
+        pair.frame()
+        check(pair.tops(["d1"]), [500])
+        pair.frame(after: 0.1)
+        let pin = try XCTUnwrap(pair.pin("d1"))
+        check(try [XCTUnwrap(pair.pins.painter.rowPins?.pose(of: pin)).shift], [525])
+        pair.frame(after: 0.11)
+        check(pair.tops(["d1"]), [550])
         XCTAssertNil(pair.page.painter.wake)
     }
 

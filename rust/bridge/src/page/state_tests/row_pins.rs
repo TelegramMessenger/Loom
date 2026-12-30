@@ -55,10 +55,14 @@ impl Pair {
     }
 
     fn follow(&self, holding: bool, duration: f64) -> Vec<u8> {
+        self.show(self.overlay, holding, duration)
+    }
+
+    fn show(&self, overlay: u64, holding: bool, duration: f64) -> Vec<u8> {
         let release = if duration > 0. { list(&[num(duration), int(0), int(0), int(1), int(1)]) } else { vec![0] };
         let native = if self.native { list(&[int(self.scroll), num(self.offset), vec![1], vec![if self.keep_departing { 2 } else { 1 }], list(&[]), list(&[])]) } else { vec![0] };
         let pins = list(&[int(self.source.as_ref().map_or(0, |p| p.0 as usize)), vec![if holding { 2 } else { 1 }], release, native]);
-        ask(self.overlay, &[text("render"), surface(self.now, self.scale, self.flags), list(&[]), pins]).unwrap()
+        ask(overlay, &[text("render"), surface(self.now, self.scale, self.flags), list(&[]), pins]).unwrap()
     }
 
     fn scroll(&mut self, offset: f64) {
@@ -244,34 +248,87 @@ fn scroll_notice_starts_and_rests_once() {
     }
 }
 
-#[test]
-fn a_pending_list_edit_does_not_pause_a_release_or_end_scrolling_early() {
-    let mut pair = Pair::new(r#"
+fn edited_list() -> Pair {
+    Pair::new(r#"
         state log = []
         on rowPinScroll(moving) { log = log + [moving] }
         ZStack(alignment: .topLeading) { Rect().frame(height: 20).fillWidth().rowPin(from: 10).id("pin") }.fillWidth().fillHeight()
-    "#, false);
+    "#, false)
+}
+
+fn edit_source(pair: &Pair, count: usize) {
+    let mut rows: Vec<_> = (0..count).map(int).collect();
+    rows.swap(10, 11);
+    ask(pair.source.as_ref().unwrap().0, &[text("send"), num(pair.now), list(&[int(0), int(0), list(&rows)])]).unwrap();
+}
+
+#[test]
+fn a_pending_list_edit_does_not_pause_a_release_or_end_scrolling_early() {
+    let mut pair = edited_list();
     pair.at(0.);
     pair.at(150.);
     pair.follow(true, 0.);
     pair.scroll(300.);
     pair.follow(true, 0.);
-    let mut rows: Vec<_> = (0..40).map(int).collect();
-    rows.swap(10, 11);
-    ask(pair.source.as_ref().unwrap().0, &[text("send"), num(pair.now), list(&[int(0), int(0), list(&rows)])]).unwrap();
+    edit_source(&pair, 40);
     pair.follow(false, 0.2);
     assert_eq!(pair.y("pin"), 350.);
-    pair.now += 0.1;
+    pair.scroll(300.);
+    pair.now += 0.09;
     pair.follow(false, 0.);
-    assert!((pair.y("pin") - 275.).abs() < 0.01);
+    assert!((pair.y("pin") - 300.).abs() < 0.01);
     assert_eq!(pair.log(), list(&[vec![2]]));
     pair.now += 0.11;
     pair.follow(false, 0.);
-    assert_eq!(pair.y("pin"), 200.);
+    assert_eq!(pair.y("pin"), 250.);
     assert_eq!(pair.log(), list(&[vec![2], vec![1]]));
     assert_eq!(pair.motion(), (false, f64::INFINITY));
-    pair.at(300.);
-    assert_eq!(pair.y("pin"), 250.);
+}
+
+#[test]
+fn repeated_edits_follow_the_last_finished_layout_and_scroll() {
+    let mut pair = edited_list();
+    pair.at(0.);
+    pair.at(150.);
+    for (i, top) in [350., 400., 360., 360., 360., 360.].into_iter().enumerate() {
+        edit_source(&pair, 41 + i);
+        pair.follow(false, 0.);
+        assert_eq!(pair.y("pin"), top);
+        if i <= 3 { assert_eq!(pair.log(), list(&[vec![2]])); }
+        if i == 1 { pair.scroll(170.); }
+        pair.scroll(if i == 0 { 150. } else { 190. });
+        pair.now += 0.09;
+    }
+    assert_eq!(pair.log(), list(&[vec![2], vec![1]]));
+    assert_eq!(pair.motion(), (false, f64::INFINITY));
+}
+
+#[test]
+fn two_overlays_share_a_source_until_one_detaches_and_the_other_release_expires() {
+    let mut pair = edited_list();
+    let other = edited_list();
+    pair.at(0.);
+    pair.show(other.overlay, false, 0.);
+    edit_source(&pair, 40);
+    pair.follow(false, 0.2);
+    pair.show(other.overlay, false, 0.);
+    pair.scroll(0.);
+    edit_source(&pair, 41);
+    pair.now += 0.09;
+    pair.follow(false, 0.);
+    pair.show(other.overlay, false, 0.);
+    assert!((pair.y("pin") - 525.).abs() < 0.01);
+    assert_eq!(other.y("pin"), 550.);
+    let source = pair.source.take();
+    pair.show(other.overlay, false, 0.);
+    assert_eq!(other.y("pin"), 0.);
+    pair.source = source;
+    pair.scroll(30.);
+    edit_source(&pair, 42);
+    pair.now += 0.3;
+    pair.follow(false, 0.);
+    assert_eq!(pair.y("pin"), 520.);
+    assert!(!pair.motion().0);
 }
 
 #[test]

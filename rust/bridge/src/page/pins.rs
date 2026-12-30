@@ -67,7 +67,7 @@ pub(super) fn render(live: &mut LivePage, surface: Surface, settings: &[Input<'_
     let release = match transition {
         Input::Null => None,
         Input::List(&[duration, a, b, c, d]) => Some(Transition {
-            duration: finite(duration).filter(|&d| d > 0.)?,
+            start: surface.now, duration: finite(duration).filter(|&d| d > 0.)?,
             timing: TimingCurve::new([finite(a)?, finite(b)?, finite(c)?, finite(d)?]),
         }),
         _ => return None,
