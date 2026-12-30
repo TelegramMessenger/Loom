@@ -546,6 +546,11 @@ impl Part {
 }
 
 impl Scene {
+    #[cfg(feature = "desktop")]
+    pub(in crate::desktop) fn elapsed_since_stage(&self) -> f64 {
+        (self.time - staged_at()).max(0.)
+    }
+
     #[cfg(all(feature = "capture", feature = "desktop"))]
     pub(crate) fn dust_tick(&self) -> Option<f64> {
         self.visible_parts().filter(|part| matches!(part.draw, Draw::Dust(..)) && part.due.is_finite()).map(|part| part.wait).reduce(f64::min)

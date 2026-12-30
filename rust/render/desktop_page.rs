@@ -1460,6 +1460,18 @@ impl DesktopPages {
             let bounds = super::rect(placing.x, placing.y, surface.width, surface.height);
             return picture.put(&scene.now(), bounds, placing);
         }
+        if top && !source.dust.is_empty() {
+            let elapsed = crate::desktop::window::shown_elapsed();
+            for (name, dust) in &source.dust {
+                if source.blinks.contains_key(name) { continue; }
+                let mut still = dust.clone();
+                if !still.frozen {
+                    still.time += elapsed;
+                    still.frozen = true;
+                }
+                picture.dust.insert(name.clone(), still);
+            }
+        }
         let mut included = vec![handle];
         let mut slots = Slots::default();
         for (i, (name, id, _)) in source.children[..source.used].iter().enumerate().rev() {

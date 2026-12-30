@@ -1138,6 +1138,11 @@ pub fn staged_at() -> f64 {
     STAGED_AT.get()
 }
 
+#[cfg(feature = "desktop")]
+pub(super) fn shown_elapsed() -> f64 {
+    SHOWN.with_borrow(|shown| shown.as_ref().map_or(0., |shown| shown.scene.elapsed_since_stage()))
+}
+
 pub(super) fn update_inline(key: u64, data: std::sync::Arc<gpui::RenderImage>) -> bool {
     if STAGING.get() { return false; }
     let queued = NEXT.with_borrow(Option::is_some);
