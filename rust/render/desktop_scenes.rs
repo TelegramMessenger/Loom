@@ -1031,7 +1031,7 @@ mod tests {
     }
 
     #[cfg(feature = "capture")]
-    fn check_shader_planes(scale: usize, moving: bool) {
+    fn check_shader_planes(scale: usize, moving: bool, guarded: bool) {
         use super::super::{DesktopPages, Placing, Surface};
         use crate::desktop::{stage, window::tests::page_config};
         use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
@@ -1068,14 +1068,16 @@ LOOM_FILL(paint) { return half4(inputs.sample0(position / u.size)); }
 """
 "##);
         let motion = if moving { r#".keyframes(x: [0, 8], duration: 2, curve: "linear", repeat: true)"# } else { "" };
+        let protection = if guarded { ".preventsCapture()" } else { "" };
         let child = open(&format!(r##"
 ZStack(alignment: .topLeading) {{
     Rect().fill("#ff0000").frame(width: 8, height: 4).belowNatives(){motion}
     Rect().fill("#00ff00").frame(width: 8, height: 4).offset(y: 4){motion}
     Rect().fill("#0000ff").frame(width: 8, height: 8).offset(y: 8).aboveNatives(){motion}
-}}.frame(width: 16, height: 16)
+}}.frame(width: 16, height: 16){protection}
 "##));
         let mut pages = DesktopPages::default();
+        pages.confirm_shield(guarded);
         let surface = Surface { width: 200., height: 100., scale: scale as f32, effects: false };
         let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
         let mut mismatches = Vec::new();
@@ -1100,8 +1102,9 @@ ZStack(alignment: .topLeading) {{
             let pixel = |x: usize, y: usize| rgba.as_chunks::<4>().0[(y * width + x) * scale];
             let black = [0, 0, 0, 255];
             let moved = moving && time == 11.;
-            for origin in [8, 88] {
-                assert_eq!(pixel(origin + 18, 16), [255; 4], "marker at {origin}, {time}s");
+            assert_eq!(pixel(26, 16), [255; 4], "live marker at {time}s");
+            if !guarded {
+                assert_eq!(pixel(106, 16), [255; 4], "shader marker at {time}s");
             }
             for (plane, offset, y, color) in [
                 ("child", 2, 11, [255, 0, 0, 255]),
@@ -1114,7 +1117,9 @@ ZStack(alignment: .topLeading) {{
                 };
                 let expected = if moved { [black, color, color, color, black] } else { [color, color, black, color, black] };
                 assert_eq!(samples(8), expected, "live {plane} at {time}s");
-                if samples(88) != expected {
+                if guarded {
+                    assert!(samples(88).iter().all(|pixel| pixel[..3] == [0; 3]), "protected {plane} at {time}s");
+                } else if samples(88) != expected {
                     mismatches.push((plane, time, samples(88), expected));
                 }
             }
@@ -1127,24 +1132,30 @@ ZStack(alignment: .topLeading) {{
     #[cfg(feature = "capture")]
     #[test]
     fn shader_input_clips_the_child_and_lifted_and_raised_planes_at_rest_1x() {
-        check_shader_planes(1, false);
+        check_shader_planes(1, false, false);
     }
 
     #[cfg(feature = "capture")]
     #[test]
     fn shader_input_clips_the_child_and_lifted_and_raised_planes_at_rest_2x() {
-        check_shader_planes(2, false);
+        check_shader_planes(2, false, false);
     }
 
     #[cfg(feature = "capture")]
     #[test]
     fn shader_input_clips_the_moving_child_and_lifted_and_raised_planes_1x() {
-        check_shader_planes(1, true);
+        check_shader_planes(1, true, false);
     }
 
     #[cfg(feature = "capture")]
     #[test]
     fn shader_input_clips_the_moving_child_and_lifted_and_raised_planes_2x() {
-        check_shader_planes(2, true);
+        check_shader_planes(2, true, false);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_cannot_copy_a_protected_child_even_in_a_shielded_window() {
+        check_shader_planes(1, false, true);
     }
 }
