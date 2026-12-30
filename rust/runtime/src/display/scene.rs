@@ -4031,8 +4031,13 @@ impl Traversal<'_> {
         pen.unseen = outside_ink && !shows_blank && !(scope.presenting() && self.layout.tree.ink_in_range(e, inked, clip))
             && kind != Kind::VoiceBlob && !effects.is_some_and(Effects::roams)
             && !(scope.transforms() && (self.poses.get(&e).is_some_and(|pose| {
-                let clipped_loop = kind == Kind::RadialProgress || effects.and_then(Effects::shimmer).is_some();
-                !clipped_loop || pose.flips || pose.scale != [1.; 3] || pose.rotation != 0.
+                let clipped_loop = if kind == Kind::RadialProgress {
+                    !overlaps(Frame { height: frame.width, ..frame }, clip)
+                } else {
+                    effects.and_then(Effects::shimmer).is_some()
+                };
+                !clipped_loop || effects.and_then(Effects::emitter).is_some()
+                    || pose.flips || pose.scale != [1.; 3] || pose.rotation != 0.
             }) || entrance.is_some() || keep_exit
                 || self.matching.transform(e).is_some() || is_swiped || (is_alone && !self.row_flights.is_empty() && self.row_flight(e).is_some())));
         if seen {
