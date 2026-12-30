@@ -21,7 +21,6 @@ final class Documents {
 
     init(_ first: Screen, opens: ((String, [Value]) -> Bool)? = nil) throws {
         DesktopStage.install()
-        DocumentPage.installBar()
         let kind = Self.kind(of: first), size = kind == .page ? first.initialSize : DocumentCard.windowSize(for: first)
         window = LoomViewWindow(size: size)
         let page = kind == .page ? DocumentPage(first, goesBack: false) : nil
@@ -70,7 +69,7 @@ final class Documents {
         for screen in layer.screens {
             screen.hasKeyboard = { [weak self, weak layer, weak screen] in
                 guard let layer, self?.reader === layer else { return false }
-                return screen === layer.screen || screen === (layer as? DocumentPage)?.shownView.screen
+                return screen === layer.screen
             }
         }
     }
@@ -144,12 +143,10 @@ final class Documents {
     }
 
     private func origin(in opener: OpenedDocument, of document: Screen) -> (frame: CGRect?, anchor: DocumentPopover.Anchor?) {
-        let bar = (opener as? DocumentPage)?.barView?.screen
-        for screen in [bar, document].compactMap({ $0 }) {
-            guard let element = screen.hit(screen.menuPoint, Screen.interactive)?.element, screen !== bar || element.style.id.hasPrefix("navigation.") else { continue }
+        let screen = document
+        if let element = screen.hit(screen.menuPoint, Screen.interactive)?.element {
             return (screen.popoverAnchorFrame(for: element)?.offsetBy(dx: -corner.x, dy: -corner.y), DocumentPopover.Anchor(screen: screen, element: element))
         }
-        let screen = document
         return (screen.menuPoint == .zero ? nil : CGRect(origin: inside(screen.placement.apply(screen.menuPoint)), size: .zero), nil)
     }
 
@@ -256,15 +253,11 @@ final class Documents {
 
     func contentTakesEscape() -> Bool { !stage.isTyping && !stage.screen.editing && stage.screen.takes("escape", modifiers: 0) }
 
-    func takesTab(_ modifiers: UInt32) -> Bool {
-        guard modifiers & 30 == 0, let page = top as? DocumentPage, let sections = page.sections, !stage.screen.keepsShortcuts else { return false }
-        return sections.selectNext()
-    }
+    func takesTab(_ modifiers: UInt32) -> Bool { false }
 
     func holder(of id: String) -> Screen? {
         for layer in layers.reversed() where !layer.isPopover || layer.screen.hasElement(id) {
-            let page = layer as? DocumentPage
-            return [layer.screen, page?.shownView.screen, page?.barView?.screen, page?.keyView.screen, layer.chrome?.screen].compactMap { $0 }.first { $0.hasElement(id) } ?? layer.screen
+            return [layer.screen, layer.chrome?.screen].compactMap { $0 }.first { $0.hasElement(id) } ?? layer.screen
         }
         return nil
     }

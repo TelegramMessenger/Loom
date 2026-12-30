@@ -480,35 +480,6 @@ final class LiveReloadTests: DocumentsCase {
         return open
     }
 
-    func testAnOpenPageShowsItsEditUnderTheSameBar() throws {
-        let open = #"on show() { emit("open", "next") }"#
-        func source(_ title: String, _ label: String) -> String { "title \"\(title)\"\nmeta done = \"Save\"\n" + Self.counter(label) }
-        try write("page.loom", "title \"Chats\"\n" + Self.counter("Page", open))
-        try write("next.loom", source("Next", "Next"))
-        try start()
-        XCTAssertEqual(page?.send("show"), true)
-        for _ in 0..<40 { draw() }
-        try tap("add")
-        func bar(_ id: String) -> Element? { Desktop.holder(of: id)?.element(withId: id) }
-        XCTAssertEqual(bar("navigation.title")?.style.text, "Next")
-
-        try save("next.loom", source("New title", "New next"))
-        draw()
-        XCTAssertEqual(try element("label", in: top).style.text, "New next 1")
-        XCTAssertEqual(bar("navigation.title")?.style.text, "New title")
-        XCTAssertNotNil(bar("navigation.back"))
-        XCTAssertNotNil(bar("navigation.action.done"))
-        XCTAssertTrue(Desktop.stage?.embeddedScreens.contains { $0 === top } == true, "the window of the page draws the new document")
-        XCTAssertEqual(top?.placement.apply(.zero).x, 0, "the page does not slide in again")
-
-        try save("page.loom", "title \"Chats\"\n" + Self.counter("New page", open))
-        XCTAssertEqual(try element("label", in: top).style.text, "New next 1")
-        XCTAssertTrue(Desktop.close())
-        for _ in 0..<40 { draw() }
-        XCTAssertEqual(try text("label"), "New page 0")
-        XCTAssertEqual(notes, [])
-    }
-
     private var rise: CGFloat? { Desktop.card?.rise }
 
     func testAnOpenCardDoesNotOpenAgainWhenItIsReloaded() throws {

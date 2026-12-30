@@ -83,12 +83,11 @@ struct Options {
     var glass: GlassBackend?
     var report: URL?
     var background: String?, title: String?
-    let home: Bool
 
     private static func start() -> URL? {
         guard var base = Bundle.main.executableURL.map({ LoomScreenBuild.sourceFile($0).deletingLastPathComponent() }) else { return nil }
         while base.pathComponents.count > 1 {
-            let page = base.appendingPathComponent("demo/home.loom")
+            let page = base.appendingPathComponent("demo/welcome.loom")
             if FileManager.default.fileExists(atPath: page.path) { return page }
             base.deleteLastPathComponent()
         }
@@ -247,7 +246,6 @@ struct Options {
         }
         if spell != nil {
             guard screen == nil, seenOptions == ["--spell"] else { throw Failure("--spell takes one text and no other option") }
-            home = false
             self.screen = nil
             return
         }
@@ -258,7 +256,6 @@ struct Options {
             if contracts != nil || component != nil {
                 guard contracts != nil, component != nil else { throw Failure("--component with --previews requires --contracts") }
                 guard screen == nil else { throw Failure("--previews takes a screen or --component, not both") }
-                home = false
                 self.screen = nil
                 return
             }
@@ -310,16 +307,10 @@ struct Options {
         if watch, shot != nil { throw Failure("--watch cannot be combined with --shot") }
         guard opensScreen else {
             guard screen == nil else { throw Failure("this program opens its own screens") }
-            home = false
             self.screen = nil
             return
         }
-        home = screen == nil
-        if let screen {
-            self.screen = URL(fileURLWithPath: screen)
-        } else {
-            self.screen = Self.start()
-        }
+        self.screen = screen.map { URL(fileURLWithPath: $0) } ?? Self.start()
         guard let file = self.screen else { throw Failure(Self.usage) }
         let folder = file.deletingLastPathComponent()
         func find(_ name: String) -> URL? {
