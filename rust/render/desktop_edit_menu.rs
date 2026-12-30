@@ -113,6 +113,59 @@ fn draw_rows(paragraphs: &mut Paragraphs, colors: &EditMenuColors, menu: &MenuLa
     Ok((titles, drawing))
 }
 
+pub(in crate::desktop) struct HostedMenu {
+    pub handle: u64,
+    pub drawing: EditMenuDrawing,
+    pub transform: loom_render::geometry::Affine,
+    pub alpha: f64,
+    frame: loom_render::Frame,
+    anchor: [f64; 2],
+    opened: f64,
+    closed: f64,
+    now: f64,
+    still: bool,
+    _titles: Vec<ShapedText>,
+}
+
+impl HostedMenu {
+    pub fn from_host(handle: u64, edits: &crate::desktop::window::LoomHostEditMenus<'_>, place: [f32; 3], alpha: f64) -> Result<Vec<Self>, Error> {
+        use loom_render::{Frame, edit_menu::{MenuRow, menu_pose}, geometry::Affine};
+        let [x, y, zoom] = place.map(f64::from);
+        let transform = Affine { a: zoom, d: zoom, tx: x, ty: y, ..Affine::IDENTITY };
+        let mut rows = edits.rows.as_slice();
+        let mut titles = edits.titles.as_slice();
+        let mut menus = Vec::new();
+        let mut paragraphs = Paragraphs::default();
+        for panel in edits.menus.as_slice() {
+            let frame = Frame { x: panel.x, y: panel.y, width: panel.width, height: panel.height };
+            let anchor = [panel.anchor_x, panel.anchor_y];
+            let mut menu = MenuLayout { frame, anchor, right_to_left: panel.rtl, rows: Vec::new() };
+            for row in rows.get(..panel.count).ok_or(Error::Geometry)? {
+                let bytes = titles.get(..row.length).ok_or(Error::Geometry)?;
+                let title = std::str::from_utf8(bytes).map_err(|_| Error::Geometry)?;
+                titles = &titles[row.length..];
+                menu.rows.push(MenuRow {
+                    title, frame: Frame { x: row.x, y: row.y, width: row.width, height: row.height },
+                    enabled: row.enabled, selected: row.selected, opens_group: row.group,
+                });
+            }
+            rows = &rows[panel.count..];
+            let Some(pose) = menu_pose(frame, panel.opened, panel.closed, panel.now, panel.still) else { continue };
+            let colors = EditMenuColors { text: panel.text, disabled: panel.disabled, card: panel.card, separator: panel.separator, accent: panel.accent };
+            let (_titles, drawing) = draw_rows(&mut paragraphs, &colors, &menu, pose)?;
+            menus.push(Self { handle, drawing, transform, alpha, frame, anchor, opened: panel.opened, closed: panel.closed,
+                              now: panel.now, still: panel.still, _titles });
+        }
+        Ok(menus)
+    }
+
+    pub fn advance(&mut self, elapsed: f64) -> Option<f64> {
+        let pose = loom_render::edit_menu::menu_pose(self.frame, self.opened, self.closed, self.now + elapsed, self.still)?;
+        self.drawing.pose(self.anchor, pose);
+        Some(if pose.moves { 1. / 60. } else { f64::INFINITY })
+    }
+}
+
 #[cfg(all(test, feature = "capture"))]
 #[test]
 fn the_host_edit_menu_uses_its_localized_rows_colors_and_anchor() {

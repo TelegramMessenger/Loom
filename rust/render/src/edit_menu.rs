@@ -17,6 +17,11 @@ pub struct EditMenuColors {
     pub accent: u32,
 }
 
+pub fn menu_pose(frame: Frame, opened: f64, closed: f64, time: f64, still: bool) -> Option<Pose> {
+    loom_motion::menu_bubble::pose(opened.is_finite().then_some(opened), closed.is_finite().then_some(closed),
+        time, still, loom_runtime::controls::edit_menu::CORNER, loom_motion::Size { width: frame.width, height: frame.height })
+}
+
 pub struct MenuRow<'a> {
     pub title: &'a str,
     pub frame: Frame,
