@@ -675,14 +675,13 @@ final class SurfaceTests: XCTestCase {
             let context = try XCTUnwrap(CGContext(data: nil, width: part.width, height: part.height, bitsPerComponent: 8, bytesPerRow: 0,
                                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
-            let drawn = try XCTUnwrap(context.makeImage())
-            let bytes = try XCTUnwrap(drawn.dataProvider?.data) as Data
+            let bytes = try XCTUnwrap(context.makeImage()?.dataProvider?.data) as Data
             let means: [String] = (0..<3).map { (channel: Int) -> String in
                 var sum = 0.0
-                for row in 0..<drawn.height {
-                    for column in 0..<drawn.width { sum += Double(bytes[row * drawn.bytesPerRow + column * 4 + channel]) }
+                for row in 0..<part.height {
+                    for column in 0..<part.width { sum += Double(bytes[row * context.bytesPerRow + column * 4 + channel]) }
                 }
-                return String(format: "%.1f", sum / Double(drawn.width * drawn.height))
+                return String(format: "%.1f", sum / Double(part.width * part.height))
             }
             return means.joined(separator: "/")
         }
