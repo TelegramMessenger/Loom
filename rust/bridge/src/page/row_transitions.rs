@@ -121,6 +121,28 @@ fn marks(pictures: &[Picture]) -> Vec<Picture> {
 }
 
 #[test]
+fn a_fade_asks_for_its_first_frame_even_at_zero_opacity() {
+    let mut stage = Stage::ready(r#"
+        state on = false
+        ZStack(alignment: .topLeading) {
+            if on { Image("a").frame(width: 40, height: 40).transition("fade/1/linear|fade/1/linear") }
+        }.fillWidth().fillHeight()
+    "#);
+    assert!(stage.art().is_empty());
+    assert_eq!(stage.draw(1., &[("on", Bool(true))]), Some(1. / 60.));
+    assert!(stage.transitioning());
+    assert_eq!(alphas(&stage.drawn(1.5, &[])), [0.5]);
+    let shown = stage.drawn(2.1, &[]);
+    assert_eq!(alphas(&shown), [1.]);
+    assert_eq!(stage.wake(), None);
+    assert_eq!(stage.drawn(3., &[("on", Bool(false))]), shown);
+    assert_eq!(stage.wake(), Some(1. / 60.));
+    assert_eq!(alphas(&stage.drawn(3.25, &[])), [0.75]);
+    assert_eq!(stage.draw(4., &[]), None);
+    assert!(stage.art().is_empty());
+}
+
+#[test]
 fn a_leaving_view_stays_in_place_while_its_siblings_slide() {
     let mut stage = Stage::ready(r#"
         state on = true
