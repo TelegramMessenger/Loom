@@ -11,6 +11,7 @@ struct Ancestry {
     tracks: Vec<u32>,
     matrices: Vec<u32>,
     tilts: bool,
+    turns: bool,
     ancestors: Vec<u32>,
     raised: bool,
     own: [f64; 2],
@@ -160,8 +161,13 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
                     Some(value) if value.is_finite() && value >= 0. => scale = value,
                     _ => found.unsupported = true,
                 },
-                146 | 147 => found.unsupported |= number() != Some(1.),
-                47 | 77 => found.unsupported |= number() != Some(0.),
+                146 | 147 | 47 => match number() {
+                    Some(value) if value.is_finite() => {
+                        found.turns |= value != if p.key == 47 { 0. } else { 1. };
+                    }
+                    _ => found.unsupported = true,
+                },
+                77 => found.unsupported |= number() != Some(0.),
                 host::KEYFRAMES_KEY => match p.value {
                     Value::Null => {}
                     Value::Record(id) => {
@@ -392,7 +398,8 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         Some((owner, side)) => Some((owner, side, page.unposed_frame(owner).ok()?)),
         None => None,
     };
-    let has_projection = !found.matrices.is_empty() || found.tilts;
+    let has_projection = !found.matrices.is_empty() || found.tilts || found.turns;
+    found.unsupported |= found.turns && (found.path_scale.is_some() || found.moves || cube.is_some());
     let local = found.host.as_ref().filter(|_| !has_projection && cube.is_none() && found.path_scale.is_none()).map(|host| host.owner);
     let inspect = |page: &mut Page<'_>, index| {
         if has_projection || cube.is_some() && index == at as u32 { page.unposed_frame(index).ok() }
@@ -411,7 +418,7 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     let path_scale = found.path_scale.filter(|_| !has_projection).unwrap_or(1.);
     let keeps_bounds = media && !found.unsupported && !found.moves && !has_projection && cube.is_none() && path_scale >= 0.;
     let scale = if keeps_bounds { path_scale * found.media_scale.unwrap_or(1.) } else { path_scale };
-    found.unsupported |= found.media_scale.is_some();
+    found.unsupported |= found.media_scale.is_some() && !keeps_bounds && !has_projection;
     frame.x += found.shift[0] + pad.leading * scale;
     frame.y += found.shift[1] + pad.top * scale;
     frame.width = (frame.width - pad.horizontal() * scale).max(0.);
@@ -736,6 +743,7 @@ fn a_scaled_media_layer_keeps_its_drawing_bounds_even_at_zero() {
         let slot = &b[24..];
         let number = |i: usize| f64::from_le_bytes(slot[i..i + 8].try_into().unwrap());
         assert_eq!([21, 29, 37, 45].map(number), [x, y, 32., 24.]);
+        assert_eq!(slot[61] & 1, 0);
         assert_ne!(slot[61] & 128, 0);
         assert_eq!(number(78), scale);
     }
@@ -756,6 +764,7 @@ fn a_media_scale_composes_with_the_parent_scroll_path() {
     let kinds = [Input::Int(Kind::Media as i64)];
     let slot = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(true)]).unwrap();
     let number = |i: usize| f64::from_le_bytes(slot[i..i + 8].try_into().unwrap());
+    assert_eq!(slot[85] & 1, 0);
     assert_eq!([45, 53, 61, 69, 94, 102].map(number), [-7.5, 5., 20., 40., 0.25, 0.25]);
     let flat = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
     let number = |i: usize| f64::from_le_bytes(flat[i..i + 8].try_into().unwrap());
@@ -1140,6 +1149,26 @@ fn pointer_at(id: u64, time: f64, point: Option<[f64; 2]>) {
 #[cfg(test)]
 fn max_corner_shift(a: [[f64; 2]; 4], b: [[f64; 2]; 4]) -> f64 {
     a.iter().zip(&b).fold(0_f64, |best, (p, q)| best.max((p[0] - q[0]).hypot(p[1] - q[1])))
+}
+
+#[test]
+fn static_turns_of_a_media_slot_match_the_drawn_corners() {
+    use super::motion_tests::test_page;
+    for modifier in [
+        ".scale(x: 0.5, y: 1.5)",
+        ".scale(x: -1, y: 0.5).anchor(.topLeading)",
+        ".rotation(30).anchor(.bottomTrailing)",
+        ".scale(0.75).rotation(90)",
+    ] {
+        let id = test_page(&format!(r#"ZStack(alignment: .topLeading) {{
+            Rect().fill("blue").frame(width: 40, height: 24).id("twin")
+            Media("probe").frame(width: 40, height: 24)
+        }}.frame(width: 100, height: 80){modifier}"#));
+        let (slot, flags) = slot_probe_corners(id);
+        assert_eq!(flags & 33, 32, "{modifier}");
+        assert_corners_near(slot, drawn_twin_corners(id), modifier);
+        assert!(crate::free(id));
+    }
 }
 
 #[test]
