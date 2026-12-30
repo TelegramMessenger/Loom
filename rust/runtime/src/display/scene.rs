@@ -2277,7 +2277,12 @@ impl PageLayout {
     }
 
     fn hosts_emitter(&self, kind: Kind, emitter: &super::sparks::Emitter) -> bool {
-        self.native_loops && kind == Kind::Particles && self.limits.samples && !self.limits.draws_pins && emitter.loops_image()
+        self.native_loops && kind == Kind::Particles && (self.hosts_emitters || self.limits.samples && !self.limits.draws_pins && emitter.loops_image())
+    }
+
+    /// Under an effect budget nothing but the host emits: particles on any other view stay undrawn.
+    fn draws_emitter(&self, kind: Kind, emitter: &super::sparks::Emitter) -> bool {
+        !(self.native_loops && self.hosts_emitters) && !self.hosts_emitter(kind, emitter)
     }
 
     pub fn meter_needs_host(&self, element: u32) -> bool {
@@ -2296,7 +2301,7 @@ impl PageLayout {
 
     pub fn draws_particles(&self, element: u32) -> bool {
         self.effects.get(&element).is_some_and(|fx| {
-            fx.dust().is_some() || fx.emitter().is_some_and(|emitter| !self.hosts_emitter(self.layout.tree.n(element).kind, emitter))
+            fx.dust().is_some() || fx.emitter().is_some_and(|emitter| self.draws_emitter(self.layout.tree.n(element).kind, emitter))
         })
     }
 
@@ -2873,13 +2878,17 @@ impl Traversal<'_> {
     }
 
     #[cold]
-    fn compose_cut(&mut self, e: u32, cut: Frame, scope: &Scope<'_>, into: &mut Scene) {
+    fn compose_cut(&mut self, e: u32, (frame, track): (Frame, Option<super::Loop>), scope: &Scope<'_>, into: &mut Scene) {
         let Self::Layout(page) = self else { return };
         let outer = page.row_moves.cut.replace(e);
-        let frame = Frame { x: cut.x + scope.origin[0], y: cut.y + scope.origin[1], ..cut };
         let (above, instance) = (into.open.len(), page.instance_of(e));
-        Pen { element: e, instance, unseen: false, into }.open(Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false }));
-        self.compose(e, &Scope { clip: crossing(frame, scope.clip), ..*scope }, into);
+        let mut pen = Pen { element: e, instance, unseen: false, into };
+        let clip = if let Some(track) = track {
+            pen.play(track, [0.; 2]);
+            scope.clip
+        } else { crossing(frame, scope.clip) };
+        pen.open(Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false }));
+        self.compose(e, &Scope { clip, ..*scope }, into);
         Pen { element: e, instance, unseen: false, into }.close(above);
         if let Self::Layout(page) = self {
             page.row_moves.cut = outer;
@@ -2887,7 +2896,7 @@ impl Traversal<'_> {
     }
 
     fn compose(&mut self, e: u32, scope: &Scope<'_>, into: &mut Scene) {
-        if scope.transforms() && let Some(cut) = self.slid_cut(e) {
+        if scope.transforms() && let Some(cut) = self.slid_cut(e, scope.origin) {
             return self.compose_cut(e, cut, scope, into);
         }
         let node = self.layout.tree.n(e);
@@ -3324,6 +3333,7 @@ impl Traversal<'_> {
                     && let Some(key) = self.movers.motions.get(&e).and_then(|motion| motion.fade_turn())
                     && key.sample(stage.time) == Some(*alpha as f32)
                 {
+                    into.cleanup = Some(into.cleanup.map_or(key.end, |end| end.min(key.end)));
                     into.fade_turns.push((start, key));
                     into.turns_at = Some(into.turns_at.map_or(wait, |at| at.min(wait)));
                     into.breaks += 1;
@@ -4209,7 +4219,7 @@ impl Traversal<'_> {
                 }
             }
             if let Some(effects) = effects {
-                if let Some(emitter) = effects.emitter().filter(|emitter| !self.hosts_emitter(kind, emitter)) {
+                if let Some(emitter) = effects.emitter().filter(|emitter| self.draws_emitter(kind, emitter)) {
                     let now = scope.stage().map_or(0., |stage| stage.time);
                     let runs = scope.stage().is_some_and(|stage| stage.active) && (!emitter.is_sprite() || overlaps(frame, clip));
                     let view = self.view(e);

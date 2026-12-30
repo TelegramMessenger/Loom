@@ -133,7 +133,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard effectBudget != oldValue else { return }
             renderer.effectBudget = effectBudget
             if runtime.document.uses(.physics, .game) { updatePhysicsBudget() }
-            if !canPresentSceneEffects, let page = rustPage { page.stop(); rustPage = nil; restRows(false) }
+            if runtime.document.uses(.particles) || runtime.document.has(.particles), let page = rustPage { page.stop(); rustPage = nil; restRows(false) }
             if committed { redrawAll() }
         }
     }
@@ -1323,7 +1323,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func syncRustPage(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
-        guard LoomRustPage.isOn, canPresentSceneEffects else { return }
+        guard LoomRustPage.isOn else { return }
         if effectBudget != nil, runtime.document.uses(.physics, .game), !updatePhysicsBudget() { return }
         if rustPage == nil { rustPage = LoomRustPage(self) }
         rustPage?.sync(reason, swift: swift)
@@ -1526,7 +1526,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 let slot = raisedParent == nil && (mediaFollowsScroll || hostedViewsFollowScroll) ? rustPage?.inputLayer(e) : nil
                 projectIntoScene(projected, frame: slot == nil ? frame : frame.offsetBy(dx: -rect.minX, dy: -rect.minY), in: slot ?? container?.content)
             }
-            let motion = runtime.hasTransitions && e.kind == .media && (container == nil || control.followsAncestorOpacity) ? LoomNativeMotion.owner(e) : nil
+            let motion = runtime.hasTransitions && e.kind == .media && (container == nil || control.followsAncestorOpacity) ? e.style.hostedMotion : nil
             let moveMotion = container == nil && !holdsStill ? motion : nil
             if let motion, motion.exit != nil {
                 nativeExits[id] = motion
@@ -1543,13 +1543,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 let move = LoomHostedMove.next(moved: control.view.frame != frame, created: created,
                                                takesCurve: e.kind == .media && container == nil && (nativeMovesFollowCurve || control is LoomNativeMotionControl),
                                                holdsStill: renderer.tracking || holdsStill, animation: animation, flushCurve: renderer.flushCurve,
-                                               transitionCurve: moveMotion?.curve, transitionDuration: moveMotion?.duration)
+                                               transitionCurve: moveMotion?.move, transitionDuration: moveMotion?.glide?.duration)
                 if let pause = move.followPause { suppressFollow(id, for: pause) }
                 switch move {
                 case .stay: break
                 case .place: control.view.frame = frame
                 case let .follow(curve): LoomNativeMotion.move(control, to: frame, curve: curve)
-                case .transition: moveMotion?.move(control.view, to: frame)
+                case .transition: LoomNativeMotion.move(control.view, to: frame, curve: moveMotion?.glide)
                 case let .ease(duration):
                     NSAnimationContext.runAnimationGroup { ctx in
                         ctx.duration = duration
@@ -1920,7 +1920,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func nativePaintOrder(from root: Element? = nil) -> [ObjectIdentifier: Int] {
-        if root == nil, rustDeferredLayout, let order = rustPage?.mediaOrder { return order }
+        if rustDeferredLayout, let order = rustPage?.mediaOrder { return order }
         return HostedPaintOrder(from: root ?? runtime.root, hosts: { nativeKinds.contains($0.kind) }, isDrawn: { $0.renderObject != nil }).ranks
     }
 

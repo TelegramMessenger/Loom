@@ -85,7 +85,6 @@ package.targets = [
         .testTarget(name: "Loom3DTests", dependencies: ["Loom3D", "LoomCore", "LoomCompiler", "LoomUI"]),
         .testTarget(name: "Loom3DPortableTests", dependencies: ["Loom3D", "LoomCore", "LoomCompiler", "LoomModelPayload"]),
         .testTarget(name: "LoomBridgeTests", dependencies: ["CLoomBridge", "LoomBridge", "LoomSpelling"]),
-        .testTarget(name: "LoomSpellingTests", dependencies: ["LoomSpelling"]),
         .testTarget(name: "LoomGLTFTests", dependencies: ["LoomGLTF", "LoomModelPayload", "Loom3D", "LoomSIMD", "LoomUI"]),
         .testTarget(name: "LoomAudioPayloadTests", dependencies: ["LoomAudioPayload"]),
         .testTarget(name: "LoomAudioTests", dependencies: ["CLoomBridge", "LoomAudio", "LoomAudioPayload", "LoomCore", "LoomCompiler", "LoomUI"]),
@@ -104,7 +103,7 @@ if portableOnly {
     #else
     let platformTargets = Set(["LoomAssetWire", "LoomAssetCore", "LoomAssetClient"])
     #endif
-    let portableTargets = platformTargets.union(["LoomApp", "LoomAppTests", "LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGameTests", "LoomWireBytes", "LoomSpelling", "LoomSpellingTests", "CLoomBridge", "LoomRustLibrary", "LoomBridge", "LoomBridgeTests", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomGLTFTests", "LoomCore", "LoomCompiler"])
+    let portableTargets = platformTargets.union(["LoomApp", "LoomAppTests", "LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGameTests", "LoomWireBytes", "LoomSpelling", "CLoomBridge", "LoomRustLibrary", "LoomBridge", "LoomBridgeTests", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomGLTFTests", "LoomCore", "LoomCompiler"])
     package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" || $0.name == "LoomNavigationTests" || $0.name == "Loom3DPortableTests" }
     package.targets.first { $0.name == "LoomNavigationTests" }?.swiftSettings = [.define("LOOM_PORTABLE")]
     package.targets.first { $0.name == "LoomUIPortableTests" }?.swiftSettings = [.define("LOOM_PORTABLE")]

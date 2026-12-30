@@ -9,7 +9,7 @@ typedef struct {
     uint32_t kind;
 } LoomParsedCurve;
 
-LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nonnull input, size_t count, bool copies, uint8_t *_Nonnull out, size_t capacity);
+LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nonnull input, size_t count, uint8_t *_Nonnull out, size_t capacity);
 typedef struct { double omega, damping, fall, turn, lean; } LoomHostSpring;
 typedef struct { uint8_t source; double seconds; } LoomMatchTiming;
 LoomMatchTiming loom_match_timing(bool style, double seconds, double limit, bool update, double duration);
@@ -24,7 +24,6 @@ LoomHostTiming loom_host_timing(const char *_Nonnull name, size_t count);
 double loom_timing_value(double a, double b, double c, double d, double progress);
 LoomHostSpring loom_host_spring(double omega, double damping);
 LoomHostSpring loom_host_settling_spring(double mass, double stiffness, double damping, double duration);
-double loom_host_spring_duration(double mass, double stiffness, double damping);
 double loom_host_spring_remaining(LoomHostSpring spring, double time);
 LoomParsedCurve loom_curve_name(const char *_Nonnull name, size_t length, bool timing);
 LoomParsedCurve loom_curve_value(const uint8_t *_Nonnull data, size_t length);

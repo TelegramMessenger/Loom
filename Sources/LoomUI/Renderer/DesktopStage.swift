@@ -190,25 +190,6 @@ extension Screen: LoomViewSurface {
 
     var hostingView: LoomView? { host as? LoomView }
 
-    func keepLeavingVideos(_ update: UpdateResult) {
-        guard !painter.swappingNodes.isEmpty, !reducesMotion, let view = hostingView else { return }
-        for left in update.formerChildren {
-            guard let host = left.parent.kind.isTransparent ? left.parent.layoutParent : left.parent,
-                  let swap = (host.renderObject as? Look)?.children, !protects(around: host) else { continue }
-            func keep(_ e: Element) {
-                guard !e.style.preventsCapture, !e.style.secure else { return }
-                if e.kind == .media {
-                    view.withVideoPicture(of: e) { image in
-                        swap.range = nil
-                        if let image { swap.videos[ObjectIdentifier(e)] = FlightPicture(image) }
-                    }
-                }
-                for child in e.children { keep(child) }
-            }
-            for child in left.children where child.parent == nil { keep(child) }
-        }
-    }
-
     var pressedHost: PressedHost? { hostingView.flatMap { $0.scalesHostLayerOnPress ? $0 : nil } }
     var shownSize: CGSize { hostingView?.bounds.size ?? size }
 
@@ -1476,8 +1457,7 @@ public final class DesktopStage: LoomWindowSystem {
                 let name = Painter.source(element), key = id + ".layer." + name
                 if let part = parts.first, let child = part.document, parts.count == 1, part.fills(element.frame.size) { surface.inLayers[name] = show(child, as: part.id); continue }
                 guard let slot = before[key] ?? (try? Screen(document: screen.runtime.document, title: "", size: element.frame.size, state: [:])) else { continue }
-                if before[key] == nil { (slot.embedded, slot.paintsBackground, slot.passesThroughNonInteractive) = (screen.embedded, false, true) }
-                slot.images.host = screen.images.host
+                if before[key] == nil { (slot.embedded, slot.images.host, slot.paintsBackground, slot.passesThroughNonInteractive) = (screen.embedded, screen.images.host, false, true) }
                 let views = Value.list(parts.map(record))
                 slot.updateLayers(views, replacing: before[key] == nil ? nil : slots[key])
                 nextSlots[key] = views

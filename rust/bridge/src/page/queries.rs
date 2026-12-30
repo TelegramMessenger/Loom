@@ -1301,6 +1301,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
         }
         [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
+        [Input::Text("hostsEmitters"), Input::Bool(hosts)] => page.set_hosts_emitters(hosts),
         [Input::Text("dropShield"), x, y, width, height] => {
             let area = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
             if let Some(shield) = page.drop_shield(area).ok()? {
@@ -3644,6 +3645,7 @@ fn decode_host_text_batch(
                                     kern: number(step[6])?,
                                     flags: integer(step[7])?,
                                     color,
+                                    ink_changes: Vec::new(),
                                     x: number(step[9])?,
                                     baseline: number(step[10])?,
                                 }));

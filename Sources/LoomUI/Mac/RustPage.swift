@@ -1019,6 +1019,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         guard let session = runtime.pageSession else { return false }
         session.owner = self
         page = session.handle
+        _ = page?.observe([.string("hostsEmitters"), .bool(view.effectBudget != nil)])
         if view.structuralAnimation > 0 { session.setStructuralAnimation(view.structuralAnimation) }
         if view.listMoveBackdrop != nil || view.rigidListRows { view.configureRowMoves() }
         return session.render(surfaceValues(current), [], theme: (colors, wallpaper), pins: view.plugin(LoomRowPins.self)?.prepare())
@@ -1865,13 +1866,13 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
 
     private var spokenSurface: LoomSpokenSurface { .init(bounds: .init(view.visibleRect), shown: shown, slide: slid.map(UInt32.init) ?? .max) }
     func ownsSpoken(_ item: LoomSpokenItem) -> Bool { isLive && view.ownsSpoken(item) }
-    func spokenRect(_ item: LoomSpokenItem, clipped: Bool) -> CGRect? {
+    func spokenRect(_ item: LoomSpokenItem, clipped: Bool, part: CGRect? = nil) -> CGRect? {
         guard ownsSpoken(item) else { return nil }
-        let r = loom_access_bounds(item.place, spokenSurface, clipped)
+        let r = loom_access_bounds(item.place, spokenSurface, clipped, .init(part ?? .zero))
         return r.width > 0 && r.height > 0 ? CGRect(x: r.x, y: r.y, width: r.width, height: r.height) : nil
     }
-    func spokenBounds(_ item: LoomSpokenItem, clipped: Bool) -> CGRect {
-        guard let window = view.window, let r = spokenRect(item, clipped: clipped) else { return .zero }
+    func spokenBounds(_ item: LoomSpokenItem, clipped: Bool, part: CGRect? = nil) -> CGRect {
+        guard let window = view.window, let r = spokenRect(item, clipped: clipped, part: part) else { return .zero }
         return window.convertToScreen(view.convert(r, to: nil))
     }
 
@@ -3010,8 +3011,8 @@ extension LoomView {
         let shown = LoomRustPacket(.list(Array(sent.values))).bytes
         let listed = recital.listed
         #if DEBUG
-        LoomAccessibilityRole.crossing?("loom_access_tree", String(decoding: listed.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }, as: UTF8.self)
-            + String(String.UnicodeScalarView(listed.compactMap(Unicode.Scalar.init))) + String(decoding: shown, as: UTF8.self))
+        LoomAccessibilityRole.crossing?("loom_access_tree", String(decoding: listed.dropFirst(2).flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }, as: UTF8.self)
+            + String(String.UnicodeScalarView(listed.dropFirst(2).compactMap(Unicode.Scalar.init))) + String(decoding: shown, as: UTF8.self))
         #endif
         guard let data = try? loom_access_tree(page.id, sensitive, surface, Double(point?.x ?? .nan), Double(point?.y ?? .nan), focus ?? .max, listed, listed.count, shown, shown.count).bytes() else { return nil }
         var reader = LoomRustReader(data), rows: [LoomRustPage.SpokenRow] = [], kept: [Int] = []

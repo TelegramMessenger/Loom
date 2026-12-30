@@ -65,9 +65,6 @@ public final class WindowsPlatform: HostServices {
         PortableLoopingVideoPlayer(url: url, range: range, surface: CameraRecording.makeLayer()) { HostFilm($0, $1, $2, $3) }
     }
 
-    public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
-    public func makeVideoEditSession(url: URL) -> PlatformVideoEditSession? { HostVideoEditSession(url) }
-    public func makeVideoFileExport(_ request: PlatformVideoFileExportRequest) -> PlatformVideoFileExport? { HostVideoFileExport(request) }
     #endif
     public let location: PlatformLocation
     public let userVerification: PlatformUserVerification
@@ -98,7 +95,7 @@ public final class WindowsPlatform: HostServices {
         host = appHost
         application = appHost.map { WindowsApplication(host: $0) } ?? base.application
         accessibility = appearance.map {
-            let source = assistive ?? HostAssistive(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
+            let source = assistive ?? HostAssistive()
             #if os(Windows)
             return WindowsAccessibility(appearance: $0, assistive: source, deliver: Self.onMain)
             #else

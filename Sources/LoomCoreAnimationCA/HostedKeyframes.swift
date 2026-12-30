@@ -3,9 +3,6 @@ import LoomCore
 import LoomCoreAnimation
 
 public enum LoomHostedKeyframes {
-    public static let tracks: [String] = LoomHostedKeyframePlan.tracks
-    public static let strokeMaskName = LoomHostedKeyframePlan.strokeMaskName
-
     private static func objects(_ samples: LoomHostedKeyframePlan.Samples, color: ((Double) -> CGColor)?) -> [Any] {
         switch samples {
         case let .numbers(numbers): return numbers.map { NSNumber(value: $0) }
@@ -19,44 +16,21 @@ public enum LoomHostedKeyframes {
 
     private static func locations(_ stops: [Double]) -> [NSNumber] { stops.map { NSNumber(value: $0) } }
 
-    private static func strokeMask(_ stroke: LoomHostedKeyframePlan.Stroke, on layer: CALayer) -> CAShapeLayer? {
-        guard layer.mask == nil || layer.mask?.name == strokeMaskName, layer.bounds.width > 0,
-              let path = LoomPathData.path(stroke.path) else { return nil }
-        let scale = stroke.scale(width: layer.bounds.width)
-        let scaled = CGMutablePath()
-        scaled.addPath(path, transform: CGAffineTransform(scaleX: scale, y: scale))
-        let shape = CAShapeLayer()
-        shape.name = strokeMaskName
-        shape.frame = layer.bounds
-        shape.path = scaled
-        shape.fillColor = nil
-        shape.strokeColor = CGColor(gray: 0, alpha: 1)
-        shape.lineWidth = CGFloat(stroke.lineWidth) * scale
-        shape.lineCap = .round
-        shape.lineJoin = .round
-        return shape
-    }
-
     @discardableResult
-    public static func run(_ value: Value, on layer: CALayer, key: String, timing: CAMediaTimingFunction? = nil, color: ((Double) -> CGColor)? = nil, completion: (() -> Void)? = nil) -> Bool {
+    public static func run(_ value: Value, on layer: CALayer, key: String, color: ((Double) -> CGColor)? = nil, completion: (() -> Void)? = nil) -> Bool {
         let gradient = layer as? CAGradientLayer
         let surface: LoomHostedSurface = gradient.map { LoomHostedSurface.gradient(stops: $0.colors?.count) } ?? (layer is CAShapeLayer ? .shape : .plain)
         guard let plan = LoomHostedKeyframePlan(value, on: surface, colored: color != nil) else { return false }
         if let gradient { plan.applyGradient(end: { gradient.endPoint = $0 }, stops: { gradient.locations = locations($0) }) }
-        let stroke = plan.strokeMask { strokeMask($0, on: layer) }
-        guard stroke.valid else { return false }
-        let mask = stroke.mask
-        let timeline = timing ?? plan.timeline.map(LoomCurve.timingFunction)
+        let timeline = plan.timeline.map(LoomCurve.timingFunction)
         let curves = LoomKeyframeTiming(plan.frames)
         let now = CACurrentMediaTime()
-        let isolated = mask != nil || timeline != nil
-        if isolated {
+        if let timeline {
             LoomLayerTransaction.begin(animated: false)
-            if let timeline { CATransaction.setAnimationTimingFunction(timeline) }
+            CATransaction.setAnimationTimingFunction(timeline)
         }
-        defer { if isolated { LoomLayerTransaction.commit() } }
+        defer { if timeline != nil { LoomLayerTransaction.commit() } }
         for (index, channel) in plan.channels.enumerated() {
-            let host: CALayer = channel.track == "strokeEnd" ? (mask ?? layer) : layer
             let values = objects(channel.samples, color: color)
             let animation = CAKeyframeAnimation(keyPath: channel.keyPath)
             animation.values = values
@@ -66,41 +40,17 @@ public enum LoomHostedKeyframes {
             if timeline == nil { animation.timingFunctions = curves.functions(for: channel.track, values: values.count) }
             animation.isAdditive = channel.additive
             animation.duration = plan.frames.duration
-            if plan.startsLater { animation.beginTime = host.convertTime(plan.frames.since ?? now, from: nil) + plan.frames.delay }
+            if plan.startsLater { animation.beginTime = layer.convertTime(plan.frames.since ?? now, from: nil) + plan.frames.delay }
             animation.fillMode = CAMediaTimingFillMode(before: plan.startsLater, after: plan.keeps)
             if plan.keeps { animation.isRemovedOnCompletion = false }
             if index == plan.channels.count - 1, let completion { animation.delegate = LoomAnimationCompletion { _ in completion() } }
-            host.add(animation, forKey: plan.name(of: channel, key: key))
-        }
-        if let mask {
-            layer.mask = mask
-            guard let lifetime = plan.strokeMaskLifetime else { return true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [weak layer, weak mask] in
-                guard let layer, let mask, layer.mask === mask else { return }
-                LoomLayerTransaction.begin(animated: false)
-                layer.mask = nil
-                LoomLayerTransaction.commit()
-            }
+            layer.add(animation, forKey: plan.name(of: channel, key: key))
         }
         return true
     }
 }
 
 public extension LoomHostedKeyframes {
-    static func clip(_ layer: CALayer, size: CGSize, style: LoomRecord) {
-        guard let plan = LoomHostedClipPlan(style, size: size) else { return }
-        let mask = layer.mask as? LoomPathMask ?? LoomPathMask()
-        let path = LoomCornerRadii(fitted: plan.corners).path(CGRect(origin: .zero, size: size))
-        if path == mask.path && plan.duration > 0 { return }
-        let from = mask.presentation()?.path ?? mask.path
-        mask.removeAnimation(forKey: "path")
-        mask.path = path
-        if layer.mask !== mask { layer.mask = mask }
-        if let from, from != path, let curve = plan.curve {
-            mask.add(curve.animation(keyPath: "path", from: from, to: path), forKey: "path")
-        }
-    }
-
     static func transition(_ spec: LoomRecord, on layer: CALayer, key: String) {
         guard let fade = LoomHostedFade(spec) else { return }
         let transition = CATransition()
@@ -298,22 +248,18 @@ public struct LoomAppKitInput: LoomInputHost {
 }
 
 extension LoomNativeMotion {
-    package func move(_ view: NSView, to frame: CGRect) {
-        Self.animate(view, to: frame, duration: duration, timing: LoomCurve.timingFunction(timing))
-    }
-
     private static func isFlipped(_ view: NSView) -> Bool { view.superview?.isFlipped ?? true }
 
     package func appear(_ view: NSView, springPivot: () -> CGPoint?) {
-        guard let plan = entering(size: view.bounds.size, flipped: Self.isFlipped(view)) else { return }
+        guard let enter else { return }
         view.wantsLayer = true
         guard let layer = view.layer else { return }
-        if let (offset, curve) = plan.slide { layer.add(curve.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true), forKey: Self.appearKey) }
-        if let (scale, curve) = plan.scale {
-            let from = Self.scaledTransform(scale.factor, size: layer.bounds.size, anchor: layer.anchorPoint, pivot: scale.aroundPivot ? springPivot() : nil)
+        if let curve = enter.slide { layer.add(curve.animation(keyPath: "position", from: NSValue(point: enter.offset(in: view.bounds.size, flipped: Self.isFlipped(view))), to: NSValue(point: .zero), additive: true), forKey: Self.appearKey) }
+        if let curve = enter.scale {
+            let from = Self.scaledTransform(enter.factor, size: layer.bounds.size, anchor: layer.anchorPoint, pivot: enter.growsFromPivot ? springPivot() : nil)
             layer.add(curve.animation(keyPath: "transform", from: NSValue(caTransform3D: CATransform3D(from)), to: NSValue(caTransform3D: layer.transform)), forKey: Self.appearKey)
         }
-        if let curve = plan.fade { layer.add(curve.animation(keyPath: "opacity", from: 0, to: layer.opacity), forKey: Self.appearOpacityKey) }
+        if let curve = enter.fade { layer.add(curve.animation(keyPath: "opacity", from: 0, to: layer.opacity), forKey: Self.appearOpacityKey) }
     }
 
     package static func move(_ view: NSView, to frame: CGRect, curve: LoomCurve?) {
@@ -344,7 +290,7 @@ extension LoomNativeMotion {
     }
 
     package func leave(_ view: NSView, live: @escaping (NSView) -> Bool) {
-        guard let layer = view.layer, let plan = leaving(size: view.bounds.size, flipped: Self.isFlipped(view)) else {
+        guard let layer = view.layer, let exit else {
             view.removeFromSuperview()
             return
         }
@@ -359,10 +305,10 @@ extension LoomNativeMotion {
             if !live(view) { view.removeFromSuperview() }
             for key in Self.exitKeys { view.layer?.removeAnimation(forKey: key) }
         }
-        if let (offset, curve) = plan.slide { retire(curve.animation(keyPath: "position", from: NSValue(point: .zero), to: NSValue(point: offset), additive: true), Self.retireSlideKey) }
-        if let curve = plan.fade { retire(curve.animation(keyPath: "opacity", from: layer.presentation()?.opacity ?? layer.opacity, to: 0), Self.retireKey) }
-        if let (factor, curve) = plan.scale {
-            retire(curve.animation(keyPath: "transform", from: NSValue(caTransform3D: layer.transform), to: NSValue(caTransform3D: CATransform3D(Self.scaledTransform(factor, size: layer.bounds.size, anchor: layer.anchorPoint)))), Self.retireScaleKey)
+        if let curve = exit.slide { retire(curve.animation(keyPath: "position", from: NSValue(point: .zero), to: NSValue(point: exit.offset(in: view.bounds.size, flipped: Self.isFlipped(view))), additive: true), Self.retireSlideKey) }
+        if let curve = exit.fade { retire(curve.animation(keyPath: "opacity", from: layer.presentation()?.opacity ?? layer.opacity, to: 0), Self.retireKey) }
+        if let curve = exit.scale {
+            retire(curve.animation(keyPath: "transform", from: NSValue(caTransform3D: layer.transform), to: NSValue(caTransform3D: CATransform3D(Self.scaledTransform(exit.factor, size: layer.bounds.size, anchor: layer.anchorPoint)))), Self.retireScaleKey)
         }
         LoomLayerTransaction.commit()
     }

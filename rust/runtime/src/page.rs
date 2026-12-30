@@ -773,6 +773,14 @@ impl<'doc> Page<'doc> {
         self.layout.set_native_loops(true);
     }
 
+    /// A page under an effect budget leaves its emitters to the host, which holds them to it.
+    pub fn set_hosts_emitters(&mut self, hosts: bool) {
+        if self.layout.hosts_emitters != hosts {
+            self.layout.hosts_emitters = hosts;
+            self.invalidate_host_layout();
+        }
+    }
+
     pub fn scene_pointer(&mut self, identity: u64, phase: u32, point: [f64; 2]) -> Option<(&'static str, String, [f64; 4])> {
         if !matches!(phase, 0..=3 | 8 | 9) || !point.iter().all(|v| v.is_finite()) { return None; }
         let mode = if phase == 0 && !self.session.has_handler("tap3d") { 9 } else { phase };
@@ -1740,10 +1748,11 @@ impl<'doc> Page<'doc> {
         slide: (u32, f64),
         viewport: crate::model::Frame,
         clipped: bool,
+        part: Option<crate::model::Frame>,
     ) -> Result<Option<crate::model::Frame>> {
         self.sync_controls()?;
         Ok(self.interaction.as_ref().and_then(|state| {
-            state.view.spoken_frame(instance, identity, slide, viewport, clipped)
+            state.view.spoken_frame(instance, identity, slide, viewport, clipped, part)
         }))
     }
 
@@ -2230,9 +2239,11 @@ impl<'doc> Page<'doc> {
             (access::Role::TimePicker, Some(index)) if index >= access::time_fields(&self.session, &self.layout, node)?.items.len() => return Ok(false),
             (access::Role::Tokens | access::Role::CodeField | access::Role::TimePicker, _) | (_, None) => None,
             (_, Some(index)) if self.layout.has_segment(node.element, index) => {
-                let scene = self.display.drawing_mut();
-                let offset = scene.map_or(0., |scene| scene.reveal_segment(&self.layout, node.element, index));
-                self.layout.segment_slots(node.element, offset).and_then(|slots| slots.get(index).copied())
+                if let Some(scene) = self.display.drawing_mut() {
+                    scene.reveal_segment(&self.layout, node.element, index);
+                }
+                let slots = self.layout.drawn_segment_slots(self.display.drawing(), node.element);
+                slots.and_then(|slots| slots.get(index).copied())
             }
             (_, Some(index)) => {
                 let Some(frame) = self.link_frames(row, host)?.into_iter().nth(index) else { return Ok(false) };
@@ -2835,7 +2846,11 @@ impl<'doc> Page<'doc> {
         if !layout.tree.is_lazy(list) || layout.tree.rows(list).cells.is_none() { return; }
         let Some(grid) = layout.tree.host(list) else { return };
         let Some((scroll, _, _)) = layout.content_top(grid) else { return };
-        layout.tree.own_scroll(scroll).offset.y = offset;
+        let owner = self.layout.identity(scroll);
+        let layout = &mut self.layout.layout;
+        if !self.told_offsets.iter().any(|told| told.0 == owner && told.1[1] == offset) {
+            layout.tree.own_scroll(scroll).offset.y = offset;
+        }
         layout.capture_grid_anchor(list, true);
     }
 
@@ -4797,8 +4812,19 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn focus_spoken(&mut self, id: InstanceId, part: u32, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+        let takes_part = |page: &Self, at: u32| -> Result<bool> {
+            let count = if page.is_code(at) {
+                page.layout.element(at as usize).map_or(0, |e| u32::from(page.layout.layout.tree.style(e).columns.max(1)))
+            } else if page.is_time(at) {
+                access::shown_time(&page.session, at)?.fields().len() as u32
+            } else {
+                return Ok(true);
+            };
+            Ok(part != 0 && part <= count)
+        };
         self.sync_controls()?;
         let Some(at) = self.layout.mounted_instance(id) else { return Ok(false) };
+        if !takes_part(self, at)? { return Ok(false) }
         if self.focus() != Some(at) {
             self.move_focus(Some(at), surface, host)?;
             self.sync_controls()?;
@@ -4806,6 +4832,7 @@ impl<'doc> Page<'doc> {
             if let Some(state) = &mut self.interaction { state.typing = None; }
         }
         let Some(at) = self.layout.mounted_instance(id) else { return Ok(false) };
+        if !takes_part(self, at)? { return Ok(false) }
         if self.is_code(at) {
             let Some(cell) = part.checked_sub(1) else { return Ok(false) };
             self.pick_cell(at, cell as usize, surface, host)?;
@@ -5348,6 +5375,16 @@ impl<'doc> Page<'doc> {
                 let time = (!surface.reduces_motion).then_some(surface.now);
                 if inputs.iter().any(|input| crate::controls::token_input::follows(input.event)) {
                     self.layout.measure_tokens(session, host)?;
+                }
+                if matches!(inputs.last().map(|input| input.event), Some(crate::controls::batch::Input::Release { cancelled: true, .. }))
+                    && !self.layout.native_loops
+                    && let Some(at) = interaction.controls.press_look().map(|instance| instance as usize)
+                    && interaction.view.targets().get(at).is_some_and(|target| target.control.tap_on_press)
+                    && let Some(element) = self.layout.element(at)
+                {
+                    self.layout.answers.forget(element);
+                    self.layout.layout.tree.forget_reach(element);
+                    self.layout.answers.is_due = true;
                 }
                 interaction.view.step_with(
                     &mut interaction.controls,

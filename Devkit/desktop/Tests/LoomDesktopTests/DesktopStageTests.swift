@@ -172,11 +172,12 @@ final class DesktopStageTests: LayerWindowTestCase {
             let (stage, view, slot, film) = try showFilm(next)
             let page = try XCTUnwrap(view.surface as? Screen)
             XCTAssertTrue(page.drawsRustPage)
-            (host.redraws, film.placements) = (0, 0)
+            (host.redraws, film.placements, slot.images.host) = (0, 0, nil)
             for _ in 0..<100 { view.mountMedia(collecting: true) }
             XCTAssertEqual(film.placements, 0)
             stage.draw(in: view.bounds.size, at: 1)
             XCTAssertTrue(page.inLayers.values.first === slot)
+            XCTAssertNil(slot.images.host)
             XCTAssertEqual(host.redraws, 0)
             film.placements = 0
             view.runtime.set("more", .bool(true))
@@ -4407,20 +4408,14 @@ final class DesktopStageTests: LayerWindowTestCase {
                     view.media = { _, _ in track(LoomViewSlot(host)) }
                 }
                 try show(view)
-                let swap = try XCTUnwrap((view.element(id: "swap")?.renderObject as? Look)?.children)
                 let shot = try captureData(size, frame: { _ in self.draw() }) { step in
                     guard step < steps else { return false }
                     if step == 0 { video.contents = self.picture(210) }
                     if step == 1 {
                         XCTAssertNotNil(player)
-                        XCTAssertEqual(swap.range == nil, ["layer", "hostedLayer", "protected"].contains(path), path)
                         view.runtime.set("next", .bool(true))
                         view.updateNow()
                         XCTAssertNil(player, path)
-                        if nested.contains(path) {
-                            XCTAssertEqual(swap.range == nil, visible, path)
-                            XCTAssertEqual(swap.videos.isEmpty, protected || !visible, path)
-                        }
                     }
                     Desktop.ahead += 0.06
                     return true

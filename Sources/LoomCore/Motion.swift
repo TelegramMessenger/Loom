@@ -4,7 +4,7 @@ import Foundation
 import LoomCoreAnimation
 
 public enum LoomTiming: Hashable, Sendable {
-    fileprivate static let names = ["", "linear", "easeIn", "easeOut", "easeInOut", "default"]
+    static let names = ["", "linear", "easeIn", "easeOut", "easeInOut", "default"]
     case named(String)
     case bezier(Double, Double, Double, Double)
 
@@ -81,18 +81,13 @@ public struct LoomKeyframeCopies: Hashable {
     public var alpha: [Double]
     public var weights: [[Double]]
     public var color: Value
-
-    static func parse(_ v: Value?) -> LoomKeyframeCopies? {
-        guard let v, var reader = LoomRustReader.frames(v, copies: true), reader.byte() == 1 else { return nil }
-        return reader.copies()
-    }
 }
 
 private extension LoomRustReader {
-    static func frames(_ value: Value, copies: Bool) -> Self? {
+    static func frames(_ value: Value) -> Self? {
         let bytes = LoomRustPacket.compactRecord(value)
         var buffer = [UInt8](repeating: 0, count: 512)
-        let reply = loom_host_keyframes(bytes, bytes.count, copies, &buffer, buffer.count)
+        let reply = loom_host_keyframes(bytes, bytes.count, &buffer, buffer.count)
         guard reply.state == LOOM_BRIDGE_DONE else { return nil }
         if reply.id == 0 { return Self(buffer, count: reply.length) }
         return (try? reply.bytes()).map { Self($0) }
@@ -181,7 +176,7 @@ public struct LoomKeyframes: Hashable {
     }
 
     private static func parseRecord(_ v: Value) -> LoomKeyframes? {
-        guard var reader = LoomRustReader.frames(v, copies: false), let hasCopies = reader.byte() else { return nil }
+        guard var reader = LoomRustReader.frames(v), let hasCopies = reader.byte() else { return nil }
         if hasCopies == 2 {
             guard let duration = reader.double(), let delay = reader.double(), let reverse = reader.byte(),
                   let curve = reader.frameTiming(), let times = reader.frameNumbers(),
@@ -258,7 +253,6 @@ public struct LoomSpringCurve: Hashable {
         raw = loom_host_settling_spring(mass, stiffness, damping, duration)
     }
 
-    static func settling(mass: Double, stiffness: Double, damping: Double) -> Double { loom_host_spring_duration(mass, stiffness, damping) }
     public func remaining(at time: Double) -> Double { loom_host_spring_remaining(raw, time) }
 }
 
