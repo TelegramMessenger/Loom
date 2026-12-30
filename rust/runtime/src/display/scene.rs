@@ -3950,13 +3950,18 @@ impl Traversal<'_> {
         let inked = effects.map_or(wide, |fx| widened_clip(room, spread - (fx.spread() - fx.ink_reach())));
         let shows_blank = self.shows_blank(e, kind, frame, clip);
         let outside_ink = ink_outside_clip(inked, clip, spread, reached);
-        if let Some((_, true)) = swap {
+        if let Some((_, moves)) = swap {
+            let id = self.identity(e);
             let outside = kind == Kind::Text && !empty(room) && outside_ink && !seen && !shows_blank
-                && !effects.is_some_and(Effects::roams) && entrance.is_none() && !keep_exit && !is_swiped;
-            if (pen.native_cycle() || outside) && let Some(end) = pen.into.swaps.cleanup(self.identity(e)) {
-                pen.finish_at(end);
-            } else {
-                pen.again(FRAME);
+                && !effects.is_some_and(Effects::roams) && entrance.is_none() && !keep_exit && !is_swiped
+                && (inked.x >= clip.x + clip.width || inked.x + inked.width <= clip.x);
+            let stays_outside = pen.into.swaps.stays_outside(id, outside);
+            if moves {
+                if (pen.native_cycle() || stays_outside) && let Some(end) = pen.into.swaps.cleanup(id) {
+                    pen.finish_at(end);
+                } else {
+                    pen.again(FRAME);
+                }
             }
         }
         pen.unseen = outside_ink && !shows_blank && !(scope.presenting() && self.layout.tree.ink_in_range(e, inked, clip))

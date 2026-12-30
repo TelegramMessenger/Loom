@@ -41,8 +41,8 @@ fn compiled(source: &str) -> Vec<u8> {
     loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap()
 }
 
-fn check_text_swap(offset: i32, needs_frames: bool) {
-    let bytes = compiled(&format!(r#"state text = "one"
+fn check_text_swap(before: &str, offset: i32, needs_frames: bool) {
+    let bytes = compiled(&format!(r#"state text = "{before}"
 VStack {{ Text(text).contentTransition("push").offset(x: {offset}) }}"#));
     let mut surface = Surface { viewport: Size { width: 200., height: 100. }, ..Default::default() };
     let mut page = Page::open_scene_only_with_environment(&bytes, Trust::App, &[], &[], Default::default(), surface, &mut Lines).unwrap();
@@ -60,12 +60,17 @@ VStack {{ Text(text).contentTransition("push").offset(x: {offset}) }}"#));
 
 #[test]
 fn a_text_outside_the_window_swaps_without_frames() {
-    check_text_swap(400, false);
+    check_text_swap("one", 400, false);
 }
 
 #[test]
 fn a_visible_text_swap_requests_frames_until_it_settles() {
-    check_text_swap(0, true);
+    check_text_swap("one", 0, true);
+}
+
+#[test]
+fn the_longer_outgoing_text_still_needs_frames_at_the_edge() {
+    check_text_swap("123456789012345678901234", 180, true);
 }
 
 #[test]
