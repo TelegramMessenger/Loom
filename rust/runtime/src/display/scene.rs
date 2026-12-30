@@ -3954,6 +3954,13 @@ impl Traversal<'_> {
             && kind != Kind::VoiceBlob && !effects.is_some_and(Effects::roams)
             && !(scope.transforms() && ((!self.poses.is_empty() && self.poses.contains_key(&e)) || entrance.is_some() || keep_exit
                 || self.matching.transform(e).is_some() || is_swiped || (is_alone && !self.row_flights.is_empty() && self.row_flight(e).is_some())));
+        if let Some((_, true)) = swap {
+            if (pen.native_cycle() || pen.unseen) && let Some(end) = pen.into.swaps.cleanup(self.identity(e)) {
+                pen.finish_at(end);
+            } else {
+                pen.again(FRAME);
+            }
+        }
         if seen {
             let hscroll = kind == Kind::HScroll;
             let active_field = self.active_field(pen.instance).is_some();
@@ -4416,7 +4423,7 @@ impl Traversal<'_> {
             page.leave_unseen(e);
         }
         let first = first.min(pen.into.commands.len());
-        if let Some(swap) = swap {
+        if let Some((swap, _)) = swap {
             if pen.into.commands.len() == first {
                 let effect = Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false });
                 pen.put(Step::Group { effect, end: first as u32 + 1 });
@@ -4633,7 +4640,7 @@ impl Traversal<'_> {
         })
     }
 
-    fn open_swap(&self, e: u32, scope: &Scope<'_>, frame: Frame, pen: &mut Pen<'_>) -> Option<usize> {
+    fn open_swap(&self, e: u32, scope: &Scope<'_>, frame: Frame, pen: &mut Pen<'_>) -> Option<(usize, bool)> {
         if self.watched.is_empty() || !matches!(self, Self::Layout(_)) { return None }
         let start = pen.into.commands.len();
         let (index, moves) =
@@ -4641,14 +4648,7 @@ impl Traversal<'_> {
         if pen.native_cycle() && matches!(self.watched.get(&e), Some(super::Watched::Children { .. })) {
             pen.open(Effect::Composite(frame));
         }
-        if moves {
-            if pen.native_cycle() && let Some(end) = pen.into.swaps.cleanup(self.identity(e)) {
-                pen.finish_at(end);
-            } else {
-                pen.again(FRAME);
-            }
-        }
-        Some(index)
+        Some((index, moves))
     }
 
     #[allow(clippy::too_many_arguments)]
