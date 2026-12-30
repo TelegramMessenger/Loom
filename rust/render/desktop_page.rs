@@ -353,7 +353,7 @@ impl NativePage {
         snapshot: &Snapshot<'_, '_>,
     ) {
         use crate::desktop::media::{loom_image_duration, loom_image_frame_count, named_pictures::PictureState};
-        use loom_render::{geometry::{Affine, Size}, placement::Placement};
+        use loom_render::{geometry::Affine, placement::Placement, runtime::Size};
         let scale = f64::from(snapshot.layout.layout.scale);
         let current = packed(snapshot.layout.theme.token("text"), 1.);
         pictures.retain_effects(snapshot.effects);
