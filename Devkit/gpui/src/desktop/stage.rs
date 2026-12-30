@@ -2087,13 +2087,13 @@ mod tests {
         let menus = [panel(0., 0.95, 0x112233ff), panel(1., f64::NAN, 0x334455ff)];
         let rows = [row(), row()];
         let edits = LoomHostEditMenus { menus: (&menus[..]).into(), rows: (&rows[..]).into(), titles: (&b"CopyUndo"[..]).into() };
-        let place = || {
+        let place = |edits: &LoomHostEditMenus<'_>| {
             loom_host_page_begin();
             assert!(loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0,
-                c"Hint".into(), 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, Some(&edits)));
+                c"Hint".into(), 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, Some(edits)));
         };
         begin(viewport, 1.);
-        place();
+        place(&edits);
         image(media::Draw::whole(rect(10., 10., 160., 36.), media::tests::dummy_image(1, 1)));
         let scene = end();
         let items = scene.items();
@@ -2113,7 +2113,13 @@ mod tests {
         let done = next.step(staged_at() + 0.5).unwrap();
         assert!(done.next_look().is_none());
         begin(viewport, 1.);
-        place();
+        let opening = LoomHostEditMenus { menus: (&menus[1..]).into(), rows: (&rows[1..]).into(), titles: (&b"Undo"[..]).into() };
+        place(&opening);
+        let first = end();
+        assert!(first.has_parts());
+        assert!(!first.step(staged_at() + 0.1).unwrap().looks_like(&first));
+        begin(viewport, 1.);
+        place(&edits);
         assert!(loom_bridge::loom_bridge_free(page));
         assert!(!end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
         reset();

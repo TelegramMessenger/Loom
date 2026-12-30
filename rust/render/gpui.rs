@@ -113,9 +113,10 @@ pub(super) fn draw_edit_menu(menu: &mut HostedMenu, elapsed: f64) -> f64 {
     let mut retained = text::batch::Retained::default();
     retained.replace(list.text.iter().map(|line| line.block));
     let mut batch = Batch::new(list, false);
-    if batch.exact(menu.drawing.transform.then(menu.transform), batch.list.commands, menu.drawing.opacity * menu.alpha).is_err() {
-        return f64::INFINITY;
-    }
+    let single = stage(|s| std::mem::replace(&mut s.is_single, true));
+    let drawn = batch.exact(menu.drawing.transform.then(menu.transform), batch.list.commands, menu.drawing.opacity * menu.alpha);
+    stage(|s| s.is_single = single);
+    if drawn.is_err() { return f64::INFINITY; }
     stage(|s| s.frame.page_text.push(std::rc::Rc::new(retained)));
     wait
 }
