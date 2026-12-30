@@ -142,8 +142,10 @@ impl StillImages {
     }
 
     fn share(&mut self, pixels: &Pixmap) -> Pixmap {
-        self.record_insertion();
-        self.shared.entry(pixels.image.id).or_insert_with(|| Arc::downgrade(&pixels.image));
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.shared.entry(pixels.image.id) {
+            slot.insert(Arc::downgrade(&pixels.image));
+            self.record_insertion();
+        }
         pixels.clone()
     }
 
@@ -477,6 +479,10 @@ impl Media {
     }
 
     fn can_shrink(&self) -> bool {
+        !self.shrunk && self.can_return_to_thumbnail()
+    }
+
+    fn can_return_to_thumbnail(&self) -> bool {
         let is_shown_smaller = (1..self.size.0.max(self.size.1)).contains(&self.rest);
         self.whole && self.idle > 0 && !self.softens && self.wanted.is_none() && is_shown_smaller
     }
@@ -511,7 +517,7 @@ impl Media {
             return;
         }
         let side = if self.enlarged { u32::MAX } else { side };
-        if side < u32::MAX || self.shrunk {
+        if side < u32::MAX {
             self.rest = side;
         }
         self.wanted = Some(0);
@@ -968,6 +974,11 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
 pub fn release_closed(cx: &mut App) {
     let retired = STORE.with_borrow_mut(|s| {
         s.shrink_closed(0);
+        for (index, media) in s.items.iter_mut().enumerate() {
+            if media.can_return_to_thumbnail() {
+                media.fit(s.generation, index as u32);
+            }
+        }
         let mut retired = std::mem::take(&mut s.retired);
         remove_live_retirements(s, &mut retired);
         retired
@@ -2072,6 +2083,35 @@ pub mod tests {
         assert!(paint_wide(ids[0], 400., 1.) && is_reading(ids[0]));
         wait_until(|| kept(ids[0]) == Some((800, 600)));
         reset();
+    }
+
+    #[test]
+    fn memory_pressure_returns_zoomed_photos_to_their_list_size_only_after_they_leave() {
+        let _guard = exclusive();
+        reset();
+        let cx = gpui::TestAppContext::single();
+        cx.update(|cx| super::super::window::follow_memory(cx));
+        let photos = ["zoomed", "visible"].map(|name| Photo::new(name, 1600, 1200));
+        let ids = photos.each_ref().map(Photo::open);
+        wait_until(|| ids.map(|id| paint_wide(id, 100., 1.)) == [true; 2]);
+        for _ in 0..3 {
+            for id in ids {
+                assert!(paint_wide(id, 800., 1.));
+            }
+            wait_until(|| ids.map(kept) == [Some((1600, 1200)); 2]);
+            for _ in 0..2 {
+                assert!(paint_wide(ids[1], 800., 1.));
+                STORE.with_borrow_mut(retire_idle);
+            }
+            assert_eq!(cpu_bytes(), 2 * 1600 * 1200 * 4);
+            gpui::Platform::callbacks(cx.platform()).memory_warning.with(|callback| callback());
+            wait_until(|| !ids.into_iter().any(is_reading));
+            assert_eq!(cpu_bytes(), (200 * 150 + 1600 * 1200) * 4);
+            assert_eq!(ids.map(kept), [Some((200, 150)), Some((1600, 1200))]);
+            assert!(paint_wide(ids[0], 100., 1.) && !is_reading(ids[0]));
+        }
+        reset();
+        stage::reset();
     }
 
     #[test]
