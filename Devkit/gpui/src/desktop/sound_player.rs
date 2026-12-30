@@ -8,8 +8,9 @@ use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicU32, Ordering},
+        mpsc::{Sender, channel},
     },
     thread,
     time::Duration,
@@ -37,6 +38,11 @@ struct Mixer {
 static LAST: AtomicU32 = AtomicU32::new(0);
 static MIXER: Mutex<Mixer> = Mutex::new(Mixer::new());
 static KEPT: Mutex<Kept<Samples>> = Mutex::new(Kept::new());
+static STARTS: LazyLock<Option<Sender<(u32, Vec<u8>, i32)>>> = LazyLock::new(|| {
+    let (send, receive) = channel();
+    thread::Builder::new().name("loom-sounds".into()).spawn(move || receive.into_iter().for_each(begin)).ok()?;
+    Some(send)
+});
 
 pub(super) const LIMITS: Limits = Limits {
     max_file_bytes: 16 << 20,
@@ -195,14 +201,11 @@ fn owned_file(bytes: &[u8]) -> Option<Vec<u8>> {
     (1..=LIMITS.max_file_bytes as usize).contains(&bytes.len()).then(|| bytes.to_vec())
 }
 
-#[ffi_export]
-pub fn loom_sound_start(bytes: c_slice::Ref<'_, u8>, volume: f32, repeats: i32) -> u32 {
-    let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
-    let Some(bytes) = owned_file(&bytes).filter(|_| lock(&MIXER).add(id, volume)) else { return 0 };
+fn begin((id, bytes, repeats): (u32, Vec<u8>, i32)) {
+    if !lock(&MIXER).voices.iter().any(|voice| voice.id == id) {
+        return;
+    }
     let started = thread::Builder::new().name("loom-sound".into()).spawn(move || {
-        if !lock(&MIXER).voices.iter().any(|voice| voice.id == id) {
-            return;
-        }
         let samples = decoded(bytes, &KEPT);
         if lock(&MIXER).start(id, samples, repeats) {
             run(&MIXER, |mixer| audio::play_until_done(|block| lock(mixer).mix(block)));
@@ -210,9 +213,18 @@ pub fn loom_sound_start(bytes: c_slice::Ref<'_, u8>, volume: f32, repeats: i32) 
     });
     if started.is_err() {
         lock(&MIXER).stop(id);
-        return 0;
     }
-    id
+}
+
+#[ffi_export]
+pub fn loom_sound_start(bytes: c_slice::Ref<'_, u8>, volume: f32, repeats: i32) -> u32 {
+    let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+    let Some(bytes) = owned_file(&bytes).filter(|_| lock(&MIXER).add(id, volume)) else { return 0 };
+    if STARTS.as_ref().is_some_and(|starts| starts.send((id, bytes, repeats)).is_ok()) {
+        return id;
+    }
+    lock(&MIXER).stop(id);
+    0
 }
 
 #[ffi_export]
