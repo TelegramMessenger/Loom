@@ -25,7 +25,7 @@ impl Cover {
         let file = folder.join("cover.png");
         let cover = Self { uri: uri(&file), folder };
         if fs::write(file, picture).is_err() {
-            let _ = fs::remove_dir(&cover.folder);
+            let _ = fs::remove_dir_all(&cover.folder);
             return None;
         }
         Some(cover)
