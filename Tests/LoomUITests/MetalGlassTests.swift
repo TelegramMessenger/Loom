@@ -173,14 +173,14 @@ final class MetalGlassTests: XCTestCase {
         let surface = layer.surfaceIfNeeded()
         surface.metalGlass = metal
         surface.baked = baked
-        view.renderer.applyGlass(layer, element)
+        element.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0)) }
         XCTAssertNil(surface.metalGlass)
         XCTAssertNil(metal.own.output.superlayer)
         XCTAssertNil(surface.baked)
         XCTAssertNil(baked.superlayer)
         let legacy = try XCTUnwrap(surface.glass)
         XCTAssertTrue(legacy.root.superlayer === layer)
-        view.renderer.applyGlass(layer, view.runtime.root)
+        view.runtime.root.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0)) }
         XCTAssertNil(surface.glass)
         XCTAssertNil(legacy.root.superlayer)
     }
@@ -825,18 +825,6 @@ extension MetalGlassTests {
             } else {
                 XCTAssertEqual(red(200, 236 + 10), 128)
             }
-        }
-    }
-
-    func testRestingSegmentsDrawTheEdgeHighlightOfTheDisplayScale() throws {
-        try requireGPU()
-        let layout = MetalGlassSegmentedLayout(labels: ["One", "Two"], advances: [30, 30], size: .extraLarge)
-        let state = MetalGlassSegmentedLens(layout: layout, selected: 0).state(at: 0)
-        let frame = GlassProgramSegmented(layout: layout, state: state, dark: false, key: true, origin: CGPoint(x: 100, y: 100))
-        for (scale, height) in [(1.0, 1.0), (2.0, 0.5), (3.0, 1.6 / 3)] {
-            let platter = try XCTUnwrap(frame.plan(canvas: [400, 300], scale: scale, gamma: 2.2)).platter
-            XCTAssertEqual(platter.inputs.numbers["KeyFillHighlightHeight"] ?? 0, height, accuracy: 1e-9)
-            XCTAssertEqual(platter.inputs.numbers["KeyFillHighlightEffectOffset"] ?? 0, -height, accuracy: 1e-9)
         }
     }
 

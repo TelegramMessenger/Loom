@@ -43,6 +43,7 @@ pub enum ContextMenu {
 pub struct ButtonFeedback {
     pub enabled: bool,
     pub hover: bool,
+    pub keeps_size: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -253,6 +254,7 @@ pub struct Page<'doc> {
     follows_pointer: bool,
     reveals_focus: bool,
     framed_at: Option<f64>,
+    codes_shown: Option<(u64, Surface)>,
     slides: crate::layout::slides::Slides,
     session: Box<Session<'doc>>,
     layout: Box<PageLayout>,
@@ -626,6 +628,7 @@ impl<'doc> Page<'doc> {
             follows_pointer: false,
             reveals_focus: false,
             framed_at: None,
+            codes_shown: None,
             slides: Default::default(),
             session,
             layout,
@@ -2141,6 +2144,7 @@ impl<'doc> Page<'doc> {
                     budget.charge(1 + self.session.instances().len() + id.len()).ok()?;
                     let at = self.named_instance(id).filter(|_| !id.is_empty())?;
                     let laid = self.layout.laid_instance(&self.session, at)?;
+                    self.layout.element(laid as usize).filter(|&element| !self.layout.is_hidden(element))?;
                     self.inspected_frame(laid).ok()
                 }
                 effects::Place::Rect(rect) => Some(*rect),
@@ -5110,15 +5114,17 @@ impl<'doc> Page<'doc> {
             reduces_motion: surface.reduces_motion,
         };
         self.slides.step(&mut self.layout, moment);
-        let (focused, pressed) = match (&captured, &self.interaction) {
-            (Some(captured), _) => (captured.focused(), captured.pressed()),
+        let (focused, pressed, gestures) = match (&captured, &self.interaction) {
+            (Some(captured), _) => (captured.focused(), captured.pressed(), captured.kept_gestures()),
             (None, state) => (
                 state.as_ref().and_then(|state| state.controls.focused(self.session.instances())),
                 state.as_ref().and_then(|state| state.controls.pressed(self.session.instances())),
+                state.as_ref().map_or([None; 4], |state| state.controls.kept_gestures(self.session.instances())),
             ),
         };
         self.layout.keep_focused(focused);
         self.layout.keep_pressed(pressed);
+        self.layout.keep_gestures(gestures);
         self.layout.build_more_rows();
         self.session
             .show(&mut self.layout, host, surface.viewport)?;

@@ -70,6 +70,7 @@ const BLURRED: f32 = 1.1;
 const GROWING: Range<f32> = 1.005..1.5;
 const RETRY_FILE: Duration = Duration::from_secs(2);
 
+#[derive(Clone)]
 struct Pixmap {
     width: u32,
     height: u32,
@@ -129,7 +130,7 @@ impl StillImages {
         hash
     }
 
-    fn intern(&mut self, mut pixels: Pixmap) -> Pixmap {
+    fn record_insertion(&mut self) {
         self.insertions = self.insertions.wrapping_add(1);
         if self.insertions % 256 == 0 {
             self.by_content.retain(|_, bucket| {
@@ -138,6 +139,16 @@ impl StillImages {
             });
             self.shared.retain(|_, weak| weak.strong_count() != 0);
         }
+    }
+
+    fn share(&mut self, pixels: &Pixmap) -> Pixmap {
+        self.record_insertion();
+        self.shared.entry(pixels.image.id).or_insert_with(|| Arc::downgrade(&pixels.image));
+        pixels.clone()
+    }
+
+    fn intern(&mut self, mut pixels: Pixmap) -> Pixmap {
+        self.record_insertion();
         let key = (pixels.width, pixels.height, Self::fingerprint(pixels.bytes()));
         if let Some(bucket) = self.by_content.get_mut(&key) {
             bucket.retain(|weak| weak.strong_count() != 0);
@@ -379,6 +390,7 @@ struct Media {
     handle: u64,
     ticket: u64,
     host_ticket: u64,
+    inline: Option<Box<Inline>>,
     derived_ticket: u64,
     owners: u32,
     path: String,
@@ -739,6 +751,42 @@ pub fn reset() {
             loom_media_close(handle);
         }
     }
+}
+
+struct Inline {
+    key: u64,
+    pane: u32,
+    index: u32,
+    frame: loom_render::Frame,
+    size: (u32, u32),
+}
+
+impl Inline {
+    fn matches(&self, index: u32, frame: loom_render::Frame, size: (u32, u32)) -> bool {
+        self.pane == super::panes::current() && self.index == index && self.frame == frame && self.size == size
+    }
+}
+
+pub(super) fn mount_inline(id: u32, index: u32, frame: loom_render::Frame) -> u32 {
+    STORE.with_borrow_mut(|s| {
+        let Some(media) = s.items.get_mut(id.wrapping_sub(1) as usize) else { return 0 };
+        if media.handle == hosted::HANDLE && media.host_ticket != 0
+            && media.inline.as_ref().is_none_or(|slot| !slot.matches(index, frame, media.size))
+        {
+            media.inline = Some(Box::new(Inline { key: media.host_ticket, pane: super::panes::current(), index, frame, size: media.size }));
+        }
+        media.content
+    })
+}
+
+pub(super) fn update_inline(id: u32, index: u32, frame: loom_render::Frame) -> bool {
+    let Some((key, data)) = STORE.with_borrow(|s| {
+        let media = s.items.get(id.wrapping_sub(1) as usize)?;
+        let slot = media.inline.as_ref()?.as_ref();
+        if !slot.matches(index, frame, media.size) { return None; }
+        Some((slot.key, media.pixels.as_ref()?.image.clone()))
+    }) else { return false };
+    window::update_inline(key, data)
 }
 
 pub fn still(id: u32) -> Option<Arc<RenderImage>> {
@@ -1126,7 +1174,14 @@ pub fn loom_image_paint(
     let whole = Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: unit_opacity(opacity), data };
     match strips::place(id, seen(tint), &whole) {
         Some(strips) => strips.into_iter().for_each(stage::image),
-        None => stage::image(whole),
+        None => {
+            let key = STORE.with_borrow(|s| s.items.get(id.wrapping_sub(1) as usize)?.inline.as_ref().map(|slot| slot.key));
+            if let Some(key) = key.filter(|_| seen(tint) == 0) {
+                stage::inline(key, whole);
+            } else {
+                stage::image(whole);
+            }
+        }
     }
     true
 }
