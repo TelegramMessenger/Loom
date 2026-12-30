@@ -12,25 +12,23 @@ extension TextSystem: LoomRustMeasurer {
             var fallback = request, style = Style()
             guard let leaf = request.readLeaf(into: &style, keeping: kept) else { return nil }
             let maxWidth: CGFloat = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
-            let size: CGSize, broke: Bool?
+            let size: CGSize, broke: Bool?, baseline: CGFloat?
             if !style.hasCounter {
                 let box = self.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: maxWidth)
-                (size, broke) = (box.size, self.textBrokeLines(box))
+                (size, broke, baseline) = (box.size, textBrokeLines(box), box.origins.first?.y)
             } else {
                 guard let rows = fallback.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
-                (size, broke) = withExtendedLifetime(made.ancestors) { (self.measureText(made.element, maxWidth: maxWidth), self.textBrokeLines(made.element)) }
+                (size, broke, baseline) = withExtendedLifetime(made.ancestors) { (measureText(made.element, maxWidth: maxWidth), textBrokeLines(made.element), firstBaseline(made.element)) }
             }
-            var out = LoomRustPacket.size(size); out[5] = 3; out.append(broke == true ? 2 : broke == false ? 1 : 0); return out
+            return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height)), broke.map(Value.bool) ?? .null, baseline.map { .double(Double($0)) } ?? .null])).bytes
         case 1: var style = Style(); return request.readLeaf(into: &style).map { LoomRustPacket.size(self.imageSize(style, font: $0.font)) }
         case 10:
             guard let height = request.double(), let leaf = request.hostedLeaf() else { return nil }
-            let baseline: CGFloat?
-            if leaf.kind == .textField { baseline = self.fieldBaseline(leaf, height: height) }
-            else {
-                _ = self.measureText(leaf, maxWidth: .greatestFiniteMagnitude)
-                baseline = self.firstBaseline(leaf)
+            if leaf.kind == .textField {
+                return fieldBaseline(leaf, height: height).map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
             }
-            return baseline.map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
+            _ = measureText(leaf, maxWidth: .greatestFiniteMagnitude)
+            return firstBaseline(leaf).map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
         case 25:
             var style = Style()
             guard let area = request.rect(), let bytes = request.counts(), bytes.count.isMultiple(of: 2),
