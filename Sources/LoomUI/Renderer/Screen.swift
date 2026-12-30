@@ -585,7 +585,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var hoveredRows = 0
     var drawnPlaces: (Int, Int, Int?, Bool) = (0, 0, 0, false)
     var stirred = false
-    private var composed: (text: String, session: UInt64)?
     private var selectingText = false, selectionGrew = false, clearing = false
     private var traced = ""
     private var longPress: (() -> Void)?
@@ -1137,7 +1136,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if Field.takes(e) { return Field.opens(e) }
         return e.kind == .colorPicker || e.kind == .timePicker || e.isInteractive
     }
-
 
     public static let repeatedText: UInt32 = 9
 
@@ -2800,14 +2798,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #if LOOM_PORTABLE
         if let e, typesInPage(e) {
-            (composed, openMenu) = (nil, nil)
+            openMenu = nil
             openInput(e)
             return
         }
         #endif
         if let e, painter.field?.element !== e { takeKeys() }
         guard e == nil ? painter.field != nil : painter.field?.element !== e else { return }
-        composed = nil
         openMenu = nil
         if let old = painter.field {
             painter.field = nil
@@ -3728,7 +3725,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         reveal(e, pages: false, margin: LoomFocusTraversal.revealMargin)
         return true
     }
-
 
     private func takeWantedFocus() -> Bool {
         let previous = leaving
