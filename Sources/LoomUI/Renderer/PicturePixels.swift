@@ -4,12 +4,6 @@ import Foundation
 import LoomCore
 import LoomUI
 
-extension LoomRustSession {
-    func pictureTheme(_ theme: Palette) -> Bool {
-        request([.string("theme"), .record(theme.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }), .null]) != nil
-    }
-}
-
 final class PicturePixels: LoomPictureBackend {
     private lazy var palette = try? Palette(file: nil, name: "Day")
 
@@ -89,7 +83,6 @@ extension PicturePixels: LoomInkBackend {
         let thread = Thread.current.threadDictionary, previous = thread[Images.inkKey]
         thread[Images.inkKey] = painter
         defer { thread[Images.inkKey] = previous }
-        guard session.pictureTheme(palette) else { return .failed }
         if !scene.labels.isEmpty {
             var labels: [Value] = []
             scene.root.forEachInSubtree { e in

@@ -143,7 +143,7 @@ public final class Images {
         }
         loom_host_page_family_source { weight, isHost in
             let spec = FontSpec(weight: LoomFontWeight(number: weight).name, design: isHost ? FontSpec.designCode(.string("app")) : 0)
-            Images.pagePalette.face(spec).family.withCString(loom_host_page_family)
+            Images.pagePalette?.face(spec).family.withCString(loom_host_page_family)
         }
         loom_host_page_text_images_source { host, generation, request in
             guard let text = Images.pageOwner?.rustHostText(String(cString: host)), text.generation == generation else { return }

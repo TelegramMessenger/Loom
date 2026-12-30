@@ -305,7 +305,7 @@ extension Screen: LoomViewSurface {
         let previous = Screen.placingRustPage
         Screen.placingRustPage = self
         defer { Screen.placingRustPage = previous }
-        let redacted = painter.leavesOutProtected && element === runtime.root && drawsRustPage
+        let redacted = painter.leavesOutProtected && element === runtime.root
         guard redacted ? cut == nil && hosting.map({ $0.parent.protects(around: $0.element) }) != true
             && documents.allSatisfy({ $0.captureAllowed($0.runtime.root, subtree: true) != nil }) : canCapture(element),
               let page = prepareRustPage(viewport, Double(scale), clock.now, forPicture: true) else { return .failed }

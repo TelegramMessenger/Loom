@@ -173,12 +173,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func prepareRustPage(_ size: CGSize, _ scale: Double, _ time: Double, forPicture: Bool = false) -> DisplayPage? {
         if forPicture {
-            if let handle = hostedPage?.handle { return (handle, []) }
-            guard let page = runtime.handle, !runtime.hasPendingChanges, runtime.pictureTheme(theme) else { return nil }
-            let surface: [Value] = [.double(size.width), .double(size.height), .double(time), .double(1), .double(scale), .int(rustFlags), .null, .int(runtime.layoutRevision &+ type.imageRevision)]
-            let options: [Value] = [.bool(false), .bool(false), .bool(false), .int(0), .int(16384), .int(64), .bool(false), .list([])]
-            guard runtime.request([.string("place"), .list(surface), .list(options), .list([]), .list([]), .bool(false), .int(0), .null]) != nil else { return nil }
-            return (page.id, [])
+            guard !runtime.hasPendingChanges, let handle = hostedPage?.handle ?? runtime.handle?.id else { return nil }
+            return (handle, [])
         }
         painter.resetWake()
         if document.uses(.physics, .game), !setPhysicsBudget() { return nil }

@@ -32,6 +32,8 @@ public final class LoomContextInk {
         if refonts { measurer.reset() }
         self.labels = labels
         resources &+= 1
+        let colors = resolved.colors.compactMapValues { LoomTheme.srgbComponents($0).map { Value.list($0.map(Value.double)) } }
+        guard page.session?.request([.string("theme"), .record(colors), .null]) != nil else { return }
         page.place(state, size, scale: 2, resources: resources)
     }
 
@@ -45,16 +47,12 @@ public final class LoomContextInk {
 
     public func renderedImage(scale: CGFloat, colorSpace: LoomColorSpace? = nil, over previous: LoomPixelImage? = nil) -> LoomPixelImage? {
         guard let pixels = Self.renderPixels(in: CGRect(origin: .zero, size: size), scale: scale, over: previous) else { return nil }
-        return image(width: pixels.width, height: pixels.height, space: colorSpace, over: previous)
+        return inkBackend?.image(of: scene, width: pixels.width, height: pixels.height, space: colorSpace, over: previous)
     }
 
     public func renderedImage(pixelWidth: Int, pixelHeight: Int, space: LoomColorSpace, quality: LoomPictureDrawing.Quality = .automatic, isOpaque: Bool = false) -> LoomPixelImage? {
         guard size.width > 0, size.height > 0, pixelWidth > 0, pixelHeight > 0 else { return nil }
-        return image(width: pixelWidth, height: pixelHeight, space: space, over: nil)
-    }
-
-    private func image(width: Int, height: Int, space: LoomColorSpace?, over previous: LoomPixelImage?) -> LoomPixelImage? {
-        inkBackend?.image(of: scene, width: width, height: height, space: space, over: previous)
+        return inkBackend?.image(of: scene, width: pixelWidth, height: pixelHeight, space: space, over: nil)
     }
 
     @discardableResult
