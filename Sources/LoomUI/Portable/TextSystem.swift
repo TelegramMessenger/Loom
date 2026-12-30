@@ -332,8 +332,9 @@ public final class TextSystem: TextMeasurer {
 
     private func key(_ e: Element, _ s: ElementStyle) -> TextKey { e.withStyle { key($0, font: e.effectiveFont, foreground: e.effectiveForeground, align: s.textAlign, indentsFromRight: s.indentsFromRight) } }
 
-    func key(_ s: borrowing Style, font: FontSpec, foreground: ColorRef?, align: Align? = nil, indentsFromRight: Bool = false) -> TextKey {
-        let align = align ?? s.textAlign
+    func key(_ s: borrowing Style, font: FontSpec, foreground: ColorRef?, align: Align? = nil, indentsFromRight: Bool? = nil) -> TextKey {
+        let flow = s.pageTextFlow
+        let align = align ?? flow.align, indentsFromRight = indentsFromRight ?? flow.indentsFromRight
         guard let t = s.leafText else {
             return TextKey(text: s.rawText, font: font, lineLimit: s.lineLimit, align: align, strike: false, underline: false, naturalAlignment: s.naturalTextAlignment)
         }
