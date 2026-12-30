@@ -1706,7 +1706,7 @@ impl DesktopPage {
         let draw = |snapshot: Snapshot<'_, 'static>| {
             let current;
             let snapshot = if redacting && detached.is_none() && snapshot.display.needs_picture(snapshot.layout) {
-                current = loom_render::runtime::Display::picture(snapshot.layout, snapshot.viewport, snapshot.session_id).ok_or(Error::Resource)?;
+                current = loom_render::runtime::Display::picture(&snapshot).ok_or(Error::Resource)?;
                 Snapshot { display: &current, ..snapshot }
             } else {
                 snapshot

@@ -302,8 +302,6 @@ extension Screen: LoomViewSurface {
 
     private func picture(of element: Element, in frame: CGRect, over background: Ink?, scale: CGFloat, cut: CGRect? = nil) -> PictureSheet.Result {
         let viewport = hostingView?.frame.size ?? size
-        let borrowsFonts = loom_ink_begin()
-        defer { if borrowsFonts { loom_ink_end() } }
         let previous = Screen.placingRustPage
         Screen.placingRustPage = self
         defer { Screen.placingRustPage = previous }

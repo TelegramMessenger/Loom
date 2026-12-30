@@ -2403,7 +2403,7 @@ pub fn with_detached_page<T>(
     let live = guard.as_ref()?;
     let snapshot = live.page.snapshot().ok()?;
     if !live.shown.0.is_nan() || live.presented.is_some_and(|revision| revision != snapshot.revision) { return None; }
-    let display = loom_runtime::display::Display::picture(snapshot.layout, snapshot.viewport, snapshot.session_id)?;
+    let display = loom_runtime::display::Display::picture(&snapshot)?;
     Some(work(loom_runtime::page::Snapshot { display: &display, ..snapshot }))
 }
 
