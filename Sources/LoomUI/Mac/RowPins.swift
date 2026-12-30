@@ -21,6 +21,8 @@ final class LoomRowPins: LoomViewPlugin {
     var needs: LoomPluginNeeds { [.transforms, .hitMapping] }
     var blocksScrollFastPath: Bool { false }
 
+    func didRender(_: LoomView) {}
+
     func detach(_ view: LoomView) { rowSlide = nil; follower.stopAll() }
 
     func shift(for element: Element) -> CGFloat? {
