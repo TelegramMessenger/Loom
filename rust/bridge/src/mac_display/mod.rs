@@ -549,6 +549,14 @@ pub(crate) fn painted_tracks(page: u64) -> Vec<u32> {
     paths
 }
 
+/// The sideways shifts of the groups that the page paints moved.
+#[cfg(test)]
+pub(crate) fn painted_shifts(page: u64) -> Vec<f64> {
+    let mut presenter = Presenter::default();
+    let tree = with_page_snapshot(page, |s| presenter.collect(s, 2., &mut None)).flatten().expect("a painted page");
+    tree.nodes.iter().filter(|(_, node)| node.style.kind == 6 && node.style.args[4] != 0.).map(|(_, node)| node.style.args[4]).collect()
+}
+
 #[cfg(test)]
 pub(crate) fn painted_names(page: u64) -> Vec<(u32, String)> {
     let mut presenter = Presenter::default();

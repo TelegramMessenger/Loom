@@ -105,6 +105,10 @@ final class SwipedRowPressTests: RustPageTestCase {
                 .reveal(trailing: [["id": "pin", "title": "Pin"]]) { }
         }.fillWidth().fillHeight()
         """
+        // The row only has a way to rest to share while motion is on: a test machine may have it off.
+        let reduceMotion = LoomAccessibilityDisplay.reduceMotion
+        LoomAccessibilityDisplay.reduceMotion = { false }
+        defer { LoomAccessibilityDisplay.reduceMotion = reduceMotion }
         _ = try playPage(source, size: CGSize(width: 400, height: 330)) { hand in
             let view = hand.view
             view.media = { _, _ in EmptyControl() }

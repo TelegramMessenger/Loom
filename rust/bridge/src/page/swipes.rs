@@ -390,6 +390,31 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_closes_at_once_is_painted_back_in_its_place() {
+        // Under Reduce Motion the lift ends the swipe in the same step, with no frame on the row's way back.
+        let mut row = Row::open();
+        row.0.reduces_motion = true;
+        row.0.draw(row.0.time, &[]);
+        row.0.page(|live| {
+            live.surface.renders_frames = false;
+            live.page.set_exits(loom_runtime::display::Exits::Hosted);
+        });
+        crate::page::motion_tests::hosted(row.0.id);
+        row.swipe(-130.);
+        assert!(crate::mac_display::painted_shifts(row.0.id).contains(&-130.));
+        // Back to two points from the place, and let go.
+        row.wheel(0., 0., BEGAN, 0);
+        row.wheel(64., 0., CHANGED, 0);
+        row.0.time += 0.05;
+        row.wheel(64., 0., CHANGED, 0);
+        assert!(crate::mac_display::painted_shifts(row.0.id).contains(&-2.));
+        row.0.time += 0.05;
+        row.wheel(0., 0., ENDED, 0);
+        assert_eq!(row.shown(), 0);
+        assert_eq!(crate::mac_display::painted_shifts(row.0.id), Vec::<f64>::new());
+    }
+
+    #[test]
     fn a_swipe_of_another_row_closes_the_open_one() {
         let two = PAGE.replace("ZStack(alignment: .topLeading) {", "ZStack(alignment: .topLeading) { VStack(alignment: .leading, spacing: 0) {")
             .replace(r#".id("row")"#, r#".id("row")

@@ -896,6 +896,12 @@ impl PageLayout {
         self.row_flights.iter().filter_map(|row| row.wake(now)).reduce(f64::min)
     }
 
+    /// Whether the last swiped row left since the last frame. It may be gone at once, without a frame
+    /// on its way back, as under Reduce Motion, and then this frame has to draw it in its place.
+    pub(super) fn swipes_left(&mut self) -> bool {
+        std::mem::replace(&mut self.drew_swipe, !self.row_flights.is_empty()) && self.row_flights.is_empty()
+    }
+
     pub(crate) fn tick_rows(&mut self, now: f64) {
         self.row_flights.retain_mut(|r| {
             r.row.tick(now);

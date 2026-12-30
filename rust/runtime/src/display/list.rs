@@ -617,12 +617,13 @@ impl PageLayout {
         let mut drawing = into.drawing.take();
         let mut entrance_wake = None;
         self.tick_rows(stage.time);
+        let swipes_left = self.swipes_left();
         self.matching.begin(stage, viewport, grid);
         self.entrances.hosted = self.entrances.retained && self.native_loops && into.exits == super::Exits::Hosted;
         self.matching.hosted = self.entrances.hosted;
         self.plan_rows(stage.time, self.entrances.hosted, stage.reduces_motion);
         self.begin_entrances(Some(stage), viewport, grid, &mut entrance_wake);
-        let flights = self.has_entrances() || !self.row_flights.is_empty() || !into.flights.is_empty();
+        let flights = swipes_left || self.has_entrances() || !self.row_flights.is_empty() || !into.flights.is_empty();
         if flights {
             into.shown = None;
         }
@@ -659,7 +660,7 @@ impl PageLayout {
                 let node = self.layout.tree.n(e);
                 node.kids.count != 0 && self.posed(e, node.frame).is_some()
             });
-            if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && self.concealed.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && (into.exits == super::Exits::Skipped || !self.has_exit_styles()) && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
+            if self.outline.is_none() && self.row_flights.is_empty() && !swipes_left && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && self.concealed.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && (into.exits == super::Exits::Skipped || !self.has_exit_styles()) && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 paint.separate_plane

@@ -2093,7 +2093,14 @@ impl Controls {
                 Input::StepRow(super::row_wheel::RowStep::Pass(turn)) => self.pass_row(scene, turn, input.time),
                 Input::StepRow(super::row_wheel::RowStep::Close) | Input::CloseRows { .. } => {
                     self.cancel_row_turn(scene, input.time);
-                    intercept(&mut self.walk, scene, input, &mut self.links, &mut self.changes, keeps_focus);
+                    intercept(StepHook::Input {
+                        walk: &mut self.walk,
+                        scene,
+                        input,
+                        links: &mut self.links,
+                        changes: &mut self.changes,
+                        keeps_focus,
+                    });
                 }
                 Input::DropSwipe => {
                     let router = std::mem::take(&mut self.wheel_router);
