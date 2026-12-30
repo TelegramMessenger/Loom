@@ -434,7 +434,6 @@ struct TextSample {
     floored_width: f64,
     answer: TextAnswer,
     broke: Option<bool>,
-    baseline: Option<f64>,
 }
 
 impl TextSample {
@@ -467,15 +466,17 @@ impl TextSample {
 struct TextCache {
     first: TextSample,
     extra: Vec<TextSample>,
+    ideal_baseline: Option<f64>,
     next_evict: u8,
 }
 
 impl TextCache {
     #[inline]
-    fn new(sample: TextSample) -> Self {
+    fn new(sample: TextSample, baseline: Option<f64>) -> Self {
         Self {
             first: sample,
             extra: Vec::new(),
+            ideal_baseline: baseline.filter(|_| sample.raw_width == f64::INFINITY),
             next_evict: 0,
         }
     }
@@ -506,7 +507,10 @@ impl TextCache {
         None
     }
 
-    fn put(&mut self, sample: TextSample) {
+    fn put(&mut self, sample: TextSample, baseline: Option<f64>) {
+        if sample.raw_width == f64::INFINITY {
+            self.ideal_baseline = baseline;
+        }
         if self.extra.len() < 4 {
             self.extra.push(sample);
         } else {
@@ -699,14 +703,13 @@ impl Hosted {
             floored_width: floored,
             answer,
             broke,
-            baseline,
         };
         if let Some(cache) = self.texts.get_mut(&self.scratch[8..]) {
-            cache.put(sample);
+            cache.put(sample, baseline);
         } else {
             let key: Box<[u8]> = self.scratch[8..].into();
             self.charge(key.len());
-            self.texts.insert(key, TextCache::new(sample));
+            self.texts.insert(key, TextCache::new(sample, baseline));
         }
         if key_width.is_finite()
             && broke == Some(true)
@@ -845,17 +848,16 @@ impl Hosted {
                             floored_width: req_w,
                             answer,
                             broke,
-                            baseline,
                         };
                         hosted.reset_scratch();
                         hosted.scratch.extend_from_slice(&line_limit.to_le_bytes());
                         hosted.scratch.extend_from_slice(elem);
                         if let Some(cache) = hosted.texts.get_mut(hosted.scratch.as_slice()) {
-                            cache.put(sample);
+                            cache.put(sample, baseline);
                         } else {
                             let key: Box<[u8]> = hosted.scratch.as_slice().into();
                             hosted.charge(key.len());
-                            hosted.texts.insert(key, TextCache::new(sample));
+                            hosted.texts.insert(key, TextCache::new(sample, baseline));
                         }
                         if req_w.is_finite() && broke == Some(true) && node != u32::MAX {
                             hosted.note_wrapped_width(node, req_w);
@@ -908,14 +910,13 @@ impl Hosted {
                 reusable: true,
             },
             broke,
-            baseline,
         };
         if let Some(cache) = self.texts.get_mut(&self.scratch[8..]) {
-            cache.put(sample);
+            cache.put(sample, baseline);
         } else {
             let key: Box<[u8]> = self.scratch[8..].into();
             self.charge(key.len());
-            self.texts.insert(key, TextCache::new(sample));
+            self.texts.insert(key, TextCache::new(sample, baseline));
         }
         Some(size)
     }
@@ -1302,10 +1303,7 @@ impl TextHost for Measurements {
         host.reset_scratch();
         host.scratch.extend_from_slice(&limit.to_le_bytes());
         host::append_text_measure(session, instance, &mut host.scratch)?;
-        if let Some(cache) = host.texts.get(host.scratch.as_slice())
-            && let Some(baseline) = std::iter::once(&cache.first).chain(&cache.extra)
-                .find(|sample| sample.raw_width == f64::INFINITY)
-                .and_then(|sample| sample.baseline)
+        if let Some(baseline) = host.texts.get(host.scratch.as_slice()).and_then(|cache| cache.ideal_baseline)
         {
             return Some(baseline);
         }
@@ -4129,7 +4127,7 @@ VStack {
         let margin = 24.0 * 352.0 / 370.0;
         for width in [42.0, 49.0] {
             let answer = TextAnswer { size: Size { width, height: 17.0 }, reusable: true };
-            let cache = TextCache::new(TextSample { raw_width: f64::INFINITY, floored_width: f64::INFINITY, answer, broke: Some(false), baseline: None });
+            let cache = TextCache::new(TextSample { raw_width: f64::INFINITY, floored_width: f64::INFINITY, answer, broke: Some(false) }, None);
             let offered = (width + margin) - margin;
             assert!(offered < width);
             assert_eq!(floored_text_width(offered), width);
@@ -4177,6 +4175,10 @@ VStack {
         assert_eq!(metrics.text_baseline(session, first), None);
         metrics.hosted.as_mut().unwrap().text(&narrow, f64::INFINITY, session, None).unwrap();
         assert_eq!(metrics.text_baseline(session, first), Some(13.5));
+        for width in [15., 12., 9., 7., 4.] {
+            metrics.hosted.as_mut().unwrap().text(&narrow, width, session, None).unwrap();
+        }
+        assert_eq!(metrics.text_baseline(session, first), Some(13.5));
         assert_eq!(metrics.text_baseline(session, second), None);
         metrics.prepare_texts(&[TextPrep { instance: second, line_limit: 0, width: f64::INFINITY, exact: true }], session);
         assert_eq!(metrics.text_baseline(session, second), Some(13.5));
@@ -4193,8 +4195,7 @@ VStack {
             floored_width: floored_text_width(120.4),
             answer: single,
             broke: Some(false),
-            baseline: None,
-        });
+        }, None);
         let hit = |got: Option<(TextAnswer, Option<bool>)>| {
             got.map(|(a, b)| (a.size.width, a.size.height, a.reusable, b))
         };
@@ -4215,8 +4216,7 @@ VStack {
                     reusable: true,
                 },
                 broke: Some(true),
-                baseline: None,
-            });
+            }, None);
         }
         assert_eq!(cache.extra.len(), 4);
     }
