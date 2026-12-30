@@ -93,7 +93,21 @@ pub fn targets<'a>(
             targets.push((path, (!scenario.is_empty()).then_some(scenario)));
         }
     }
+    validate_keys(&targets)?;
     Ok((runs, targets))
+}
+
+fn validate_keys(targets: &[(PathBuf, Option<&str>)]) -> Result<(), String> {
+    let mut keys = std::collections::BTreeSet::new();
+    for (file, scenario) in targets {
+        let key = screen_id(file, *scenario);
+        if !keys.insert(key.clone()) {
+            return Err(format!(
+                "duplicate bench report key {key}; choose distinct screen names"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn mocked(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -217,6 +231,45 @@ impl Report {
     }
 }
 
+fn screen_id(file: &Path, name: Option<&str>) -> String {
+    let mut id = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    if let Some(name) = name {
+        id.push('@');
+        id.push_str(name);
+    }
+    id
+}
+
+pub fn hosted(
+    env: &crate::check::Environment,
+    targets: &[(PathBuf, Option<&str>)],
+    fixture: Option<&Path>,
+    runs: i64,
+) -> Result<Value, String> {
+    validate_keys(targets)?;
+    let report = measure(targets, fixture, &Runner::new(env)?, runs);
+    let snapshots = targets.iter().filter_map(|(path, scenario)| {
+        let id = screen_id(path, *scenario);
+        report.screens.contains_key(&id).then(|| {
+            object([
+                ("id", Value::string(&id)),
+                ("file", Value::string(&path.to_string_lossy())),
+                (
+                    "scenario",
+                    scenario.map(Value::string).unwrap_or(Value::Null),
+                ),
+            ])
+        })
+    });
+    let mut fields = report.fields();
+    fields.set("targets", Value::list(snapshots.collect()));
+    Ok(Value::Record(fields))
+}
+
 fn measure(
     targets: &[(PathBuf, Option<&str>)],
     fixture: Option<&Path>,
@@ -231,14 +284,7 @@ fn measure(
     let mut sources = Vec::new();
     let mut documents = Vec::new();
     for (file, name) in targets {
-        let mut id = file
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        if let Some(name) = name {
-            id += &format!("@{name}");
-        }
+        let id = screen_id(file, *name);
         let source = fs::read_to_string(file).map_err(|e| e.to_string());
         let loaded = source.and_then(|source| {
             let (compiled, libraries) = compiled(file, &source, runner.env, false)?;
@@ -420,4 +466,25 @@ fn machine() -> (Option<String>, Option<String>) {
         field("/proc/cpuinfo", "model name", ':'),
         field("/etc/os-release", "PRETTY_NAME", '='),
     )
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_colliding_report_keys() {
+        let result = targets(&["a", "b"], None, |name| {
+            Some(PathBuf::from(format!("{name}/card.loom")))
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn accepts_distinct_scenarios() {
+        let result = targets(&["a@first", "b@second"], None, |name| {
+            Some(PathBuf::from(format!("{name}/card.loom")))
+        });
+        assert!(result.is_ok());
+    }
 }

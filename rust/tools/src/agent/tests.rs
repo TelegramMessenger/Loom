@@ -481,6 +481,19 @@ fn ambiguous_partial_and_equivalent_edits_leave_history_untouched() {
 }
 
 #[test]
+fn check_shows_the_first_200_characters_of_the_failing_line() {
+    let repo = Repo::new("check-long-line");
+    let start = "    Text(missing + \"👍🏽 caf\u{65}\u{301} 🇫🇷 ";
+    let source = format!("VStack {{\n{start}{}\")\n}}\n", "x".repeat(240));
+    let broken = repo.tool("check", &format!("{{\"source\":{}}}", docs::quote(&source)));
+    let issue = &broken.field("errors").as_list().unwrap()[0];
+    assert_eq!(issue.integer("line"), Some(2));
+    let shown = issue.string("text").unwrap();
+    assert_eq!(shown, format!("{start}{}", "x".repeat(171)));
+    assert_eq!(loom_strings::characters(shown).count(), 200);
+}
+
+#[test]
 fn check_compiler_errors_edits_and_missing_state() {
     let repo = Repo::new("check");
     let check = |text: &str| repo.tool("check", text);
@@ -2260,4 +2273,35 @@ fn baseline_falls_back_to_loom_when_loomb_is_corrupt() {
     );
     assert_eq!(written_res.field("ok"), &Value::Bool(true), "{written_res:?}");
     assert_eq!(written_res.integer("version"), Some(1), "{written_res:?}");
+}
+
+#[test]
+fn a_finding_is_one_line_whatever_line_break_its_message_quotes() {
+    let repo = Repo::new("finding-one-line");
+    for (weight, told) in [
+        ("semi\u{2028}bold", "semi bold"),
+        ("semi\u{2029}bold", "semi bold"),
+        ("semi\u{85}bold", "semi bold"),
+        ("semi\rbold", "semi bold"),
+        ("semi\u{b}bo\u{c}ld", "semi bo ld"),
+        ("semi\r\r\u{2028}bold\u{2029}", "semi bold "),
+        ("semi\\nbold", "semi bold"),
+        ("semi\r\\nbold", "semi bold"),
+        ("semi\\n\\nbold\\n", "semi bold "),
+        ("semi bold", "semi bold"),
+        ("semi  bold\\t", "semi  bold\t"),
+    ] {
+        let source = format!("Text(\"Hello\").fontWeight(\"{weight}\")\n");
+        let args = crate::protocol::encode(&object([("source", Value::string(&source))]));
+        let report = repo.tool("check", &args);
+        let findings = report.field("findings").as_list().unwrap();
+        assert_eq!(findings.len(), 1, "{weight:?}");
+        assert_eq!(
+            findings[0].string("message").unwrap(),
+            format!(
+                ".fontWeight doesn't know the weight \"{told}\" and shows regular text (did you mean semibold?)"
+            ),
+            "{weight:?}"
+        );
+    }
 }

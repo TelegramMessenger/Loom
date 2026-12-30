@@ -1,9 +1,10 @@
-import CLoomBridge
 import Foundation
 import LoomCore
 
 protocol ModalDismissing: ModalStackMember {
     associatedtype Overlay: AnyObject
+    var window: Window? { get }
+    var isClosing: Bool { get }
     var key: String? { get }
     var isClosable: Bool { get }
     var overlayPresentation: Overlay? { get }
@@ -22,10 +23,6 @@ extension ModalStack where Modal: ModalDismissing {
 
     func presented(over overlay: Modal.Overlay) -> LazyFilterSequence<[Modal]> {
         presented.lazy.filter { $0.overlayPresentation === overlay }
-    }
-
-    func blocksInput(in window: Modal.Window) -> Bool {
-        contains { $0.blocksInput && $0.isPresented(in: window) }
     }
 }
 
@@ -49,7 +46,7 @@ enum ModalClosing: Equatable {
     init(_ request: Request, hasLayer: Bool) {
         switch request {
         case let .after(delay):
-            self = loom_modal_delays_close(delay) ? .later(delay) : .now
+            self = delay > 0 ? .later(delay) : .now
         case .common, .withoutMorph:
             self = hasLayer ? .fade(flight: nil) : .now
         case let .flight(target):
