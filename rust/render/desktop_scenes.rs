@@ -1070,9 +1070,9 @@ LOOM_FILL(paint) { return half4(inputs.sample0(position / u.size)); }
         let motion = if moving { r#".keyframes(x: [0, 8], duration: 2, curve: "linear", repeat: true)"# } else { "" };
         let child = open(&format!(r##"
 ZStack(alignment: .topLeading) {{
-    Rect().fill("#ff0000").frame(width: 8, height: 16).belowNatives(){motion}
-    Rect().fill("#00ff00").frame(width: 8, height: 16){motion}
-    Rect().fill("#0000ff").frame(width: 8, height: 16).aboveNatives(){motion}
+    Rect().fill("#ff0000").frame(width: 8, height: 4).belowNatives(){motion}
+    Rect().fill("#00ff00").frame(width: 8, height: 4).offset(y: 4){motion}
+    Rect().fill("#0000ff").frame(width: 8, height: 8).offset(y: 8).aboveNatives(){motion}
 }}.frame(width: 16, height: 16)
 "##));
         let mut pages = DesktopPages::default();
@@ -1103,14 +1103,14 @@ ZStack(alignment: .topLeading) {{
             for origin in [8, 88] {
                 assert_eq!(pixel(origin + 18, 16), [255; 4], "marker at {origin}, {time}s");
             }
-            for (plane, offset, color) in [
-                ("child", 2, [255, 0, 0, 255]),
-                ("lifted", 22, [0, 255, 0, 255]),
-                ("raised", 42, [0, 0, 255, 255]),
+            for (plane, offset, y, color) in [
+                ("child", 2, 11, [255, 0, 0, 255]),
+                ("lifted", 22, 15, [0, 255, 0, 255]),
+                ("raised", 42, 19, [0, 0, 255, 255]),
             ] {
                 let samples = |origin: usize| {
                     let x = origin + offset;
-                    [pixel(x + 2, 16), pixel(x + 6, 16), pixel(x + 10, 16), pixel(x + 6, 21), pixel(x + 6, 23)]
+                    [pixel(x + 2, y), pixel(x + 6, y), pixel(x + 10, y), pixel(x + 6, y + 2), pixel(x + 6, y + 4)]
                 };
                 let expected = if moved { [black, color, color, color, black] } else { [color, color, black, color, black] };
                 assert_eq!(samples(8), expected, "live {plane} at {time}s");
