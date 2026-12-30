@@ -796,10 +796,19 @@ final class InteractionTests: LoomUITestCase {
     }
 
     func testModalMorphHoldsAndRestoresADrawnRowAfterItsLayoutChanges() throws {
+        let reduceMotion = LoomModalMorph.reduceMotion
+        LoomModalMorph.reduceMotion = { false }
+        defer { LoomModalMorph.reduceMotion = reduceMotion }
+
         for offset in [30, 900] {
             let window = window()
             defer { window.close() }
             let view = try makeView(Self.fixture("interaction-modal-morph-holds-and-restores-a-drawn-row-after-its-layout-changes"), window: window)
+            let parent = NSView(frame: view.frame)
+            parent.wantsLayer = true
+            window.contentView = parent
+            parent.addSubview(view)
+            view.updateNow()
             let source = { [weak view] in view?.interactionView(id: "row") }
             let hidden = { ["row", "neighbor"].map { view.attachmentLayers(id: $0).map(\.isHidden) } }
             XCTAssertEqual(hidden(), [[false, false], [false, false]])
@@ -827,6 +836,19 @@ final class InteractionTests: LoomUITestCase {
                 XCTAssertTrue(view.interactionProxies["row"]?.superview === view)
             }
 
+            if remainsVisible {
+                let target = parent.convert(updatedFrame, from: view), modal = NSRect(x: 60, y: 140, width: 180, height: 120)
+                let morph = try XCTUnwrap(LoomModalMorph.start(.init(opening: false, host: parent, liveContent: NSView(frame: modal), restore: { _ in }, borderWidth: 0,
+                                                                     cornerRadius: 12, controlCornerRadius: 20, controlCorners: LoomModalMorph.allCorners,
+                                                                     control: target, modal: modal, completion: {})))
+                let morphLayer = try XCTUnwrap(parent.subviews.first { $0.layer?.animation(forKey: "modalMorph.position") != nil }?.layer)
+                let position = morphLayer.animation(forKey: "modalMorph.position") as? CAKeyframeAnimation
+                XCTAssertEqual((position?.values?.last as? NSValue)?.pointValue, NSPoint(
+                    x: target.minX + target.width * morphLayer.anchorPoint.x,
+                    y: target.minY + target.height * morphLayer.anchorPoint.y
+                ))
+                morph.cancel()
+            }
             release()
             XCTAssertFalse(view.interactionHidden.contains("row"))
 
