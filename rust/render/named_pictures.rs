@@ -1037,7 +1037,8 @@ impl NamedPictures {
             return Ok(None);
         }
         let frame = request.shape.frame;
-        let [width, height] = request.asked.unwrap_or([frame.width, frame.height]);
+        let natural = request.asked == Some([0.; 2]);
+        let [width, height] = request.asked.filter(|_| !natural).unwrap_or([frame.width, frame.height]);
         let emoji = request.inline_emoji.then(|| format!("emoji:{}", request.name));
         let own = (emoji.is_none() || request.name.contains(':')).then_some((request.name.as_ref(), request.mode.as_ref()));
         let asks = own.into_iter().chain(emoji.as_deref().map(|name| (name, "")));
@@ -1049,7 +1050,8 @@ impl NamedPictures {
         };
         let mut absent = None;
         let host = asks.into_iter().find_map(|(name, mode)| {
-            let asked = self.request(name, mode, [width, height], scale, current, false)?;
+            let size = if natural && !is_hosted(name) { [0.; 2] } else { [width, height] };
+            let asked = self.request(name, mode, size, scale, current, false)?;
             if asked.answer.id == 0 {
                 absent = Some(asked);
                 return None;

@@ -586,6 +586,10 @@ impl PageImages {
                 used += 1;
                 return Ok(());
             }
+            let mark = page.checkmark(layer)?;
+            if matches!(mark, Some((_, true, _))) && matches!(request.symbol, loom_runtime::model::Value::Null) {
+                request.asked.get_or_insert([0.; 2]);
+            }
             if let Some((asset, hold)) = resolve(source, &mut request, Some(layer.instance))? {
                 let slot = used;
                 used += 1;
@@ -603,7 +607,6 @@ impl PageImages {
                 let place =
                     transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 let drawing = &mut self.drawings[slot];
-                let mark = page.checkmark(layer)?;
                 if let Some((_, _, clipped)) = mark {
                     drawing.center_checkmark(&mut request, &asset, clipped);
                 }
