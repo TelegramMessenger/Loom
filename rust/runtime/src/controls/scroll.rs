@@ -147,7 +147,7 @@ impl ScrollPosition {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WheelRoll {
     rest: f64,
-    hidden: f64,
+    pub(super) pending: f64,
     speed: f64,
     time: f64,
 }
@@ -158,7 +158,7 @@ impl WheelRoll {
     pub fn joined(self, distance: f64) -> Option<Self> {
         (self.rest * distance > 0.).then_some(Self {
             rest: distance + self.rest,
-            hidden: distance + self.hidden,
+            pending: distance + self.pending,
             ..self
         })
     }
@@ -166,7 +166,7 @@ impl WheelRoll {
     pub fn started(distance: f64, now: f64) -> Self {
         Self {
             rest: distance,
-            hidden: distance,
+            pending: distance,
             speed: 0.,
             time: now - 1. / 60.,
         }
@@ -177,20 +177,23 @@ impl WheelRoll {
         let bend = Self::PACE * self.rest - self.speed;
         let fade = (-Self::PACE * past).exp();
         let left = (self.rest + bend * past) * fade;
-        let part = if left.abs() < 1. {
-            self.hidden
+        let start = position.value;
+        let destination = start + self.pending;
+        let finished = left.abs() < 1.;
+        let wanted = if finished {
+            destination
         } else {
-            self.hidden - (left * scale).round() / scale
+            let rounded = (left * scale).round() / scale;
+            if rounded.abs() >= self.pending.abs() { start } else { destination - rounded }
         };
-        let wanted = position.value + part;
         let reached = position.clamp(wanted);
-        if part != 0. && position.value != reached {
+        if start != wanted && start != reached {
             position.settle(reached);
         }
-        let stopped = left.abs() < 1. || part != 0. && (wanted - reached).abs() > 1e-6;
+        let stopped = finished || start != wanted && (wanted - reached).abs() > 1e-6;
         (!stopped).then_some(Self {
             rest: left,
-            hidden: self.hidden - part,
+            pending: destination - position.value,
             speed: Self::PACE * left - bend * fade,
             time: now,
         })
