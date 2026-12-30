@@ -2688,6 +2688,61 @@ mod tests {
         }
 
         #[test]
+        fn an_ordinary_child_paints_its_panel_once() {
+            let _guard = exclusive();
+            let host = Hosted::open(r#"Media("base").fillWidth().fillHeight()"#);
+            let child = Hosted::open(r##"Rect().fill("#ffffff").fillWidth().fillHeight()"##);
+            let mut pages = DesktopPages::default();
+            pages.frame();
+            pages.begin_at(0.);
+            assert!(pages.child("base", child.0, 0, false));
+            pages.draw(host.0, Surface { width: 120., height: 100., scale: 1., effects: false }).unwrap();
+            let (scene, _) = pages.finish_frame(Scene::default(), |_| None);
+            assert_eq!(scene.items().iter().filter(|item| matches!(&item.shape,
+                Shape::Quad(_, _, super::super::super::Fill::Solid(color), ..) if *color == super::super::super::rgba(0xffffffff).into())).count(), 1);
+        }
+
+        #[cfg(feature = "capture")]
+        #[test]
+        fn an_isolated_host_inside_a_raised_child_keeps_its_day_and_night_pixels() {
+            use super::super::super::{Capture, DisplayList};
+            let _guard = exclusive();
+            for (background, panel, ink) in [("ffffff", "dddddd", "0033ff"), ("101010", "303030", "ffcc00")] {
+                let host = Hosted::open(&format!(r##"ZStack {{
+                    Rect().fill("#{background}").fillWidth().fillHeight()
+                    Media("base").fillWidth().fillHeight()
+                    Media("moving").fillWidth().fillHeight().offset(x: 20)
+                }}.fillWidth().fillHeight()"##));
+                let child = Hosted::open(&format!(r##"ZStack {{
+                    ZStack {{
+                        Rect().fill("#{panel}").fillWidth().fillHeight()
+                        Media("inner").frame(width: 20, height: 20)
+                    }}.frame(width: 80, height: 40)
+                }}.fillWidth().fillHeight()"##));
+                let isolated = Hosted::open(&format!(r##"ZStack {{ Rect().fill("#{ink}").frame(width: 20, height: 20) }}.fillWidth().fillHeight()"##));
+                child.present_paper();
+                isolated.present_paper();
+                let root = |page: &Hosted| loom_bridge::with_page_snapshot(page.0, |s| s.session.instances()[1].identity.0).unwrap();
+                let mut pages = DesktopPages::default();
+                pages.frame();
+                pages.begin_at(0.);
+                assert!(pages.child(&format!("\u{1f}{}:inner", child.0), isolated.0, 0, true));
+                assert!(pages.child("base", child.0, 0, false));
+                pages.presented_scene("inner", isolated.0, root(&isolated), [0.; 2], [50., 40.], false);
+                pages.presented_scene("moving", child.0, root(&child), [0.; 2], [0.; 2], false);
+                pages.draw(host.0, Surface { width: 120., height: 100., scale: 1., effects: false }).unwrap();
+                let (scene, _) = pages.finish_frame(Scene::default(), |_| None);
+                let mut capture = Capture::open(120., 100., 1.).unwrap();
+                capture.render(Revision { session: 1, display: 1, resources: 1 }, DisplayList::default()).unwrap();
+                let image = capture.present(scene).unwrap();
+                for (x, expected) in [(25, background), (45, panel), (80, ink)] {
+                    let pixel = image.get_pixel(x, 50).0;
+                    assert_eq!(u32::from_be_bytes(pixel), u32::from_str_radix(expected, 16).unwrap() << 8 | 255, "{x} {expected}");
+                }
+            }
+        }
+
+        #[test]
         fn the_picture_of_a_pattern_is_kept_while_it_is_shown() {
             let _guard = exclusive();
             let page = Hosted::open(PAPER);
