@@ -9,3 +9,4 @@ mod picture;
 #[path = "../desktop_controls/pointer.rs"]
 mod pointer;
 mod scaled;
+mod shapes;
