@@ -61,13 +61,10 @@ final class ContentTransitionTests: DesktopTextTestCase {
 
     private func swapPicture(_ view: String, from text: String = "one", _ steps: Options.Step...) throws -> Data {
         let stage = try Stage("state text = \"\(text)\"\non turn(value) { text = value }\n\(view)")
-        let previous = (Desktop.draw, Desktop.ahead)
+        let previous = Desktop.ahead
         Desktop.ahead = 0
-        Desktop.draw = { scale in
-            stage.screen.background = Ink(1, 1, 1)
-            stage.screen.frame(stage.size, scale: scale, time: Desktop.ahead)
-        }
-        defer { (Desktop.draw, Desktop.ahead) = previous }
+        defer { Desktop.ahead = previous }
+        stage.screen.background = Ink(1, 1, 1)
         return try pictureData(stage.screen, ["--scale", "1"], steps: steps)
     }
 
