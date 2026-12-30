@@ -306,27 +306,18 @@ extension Screen: LoomViewSurface {
         guard redacted == nil ? canCapture(element) : cut == nil && hosting.map({ $0.parent.protects(around: $0.element) }) != true
             && documents.allSatisfy({ $0.captureAllowed($0.runtime.root, subtree: true) != nil }) else { return .failed }
         let bounds = CGRect(origin: .zero, size: frame.size), painter = painter
-        var area = Area(bounds)
-        if let cut, shownDocuments.isEmpty, !needsSurroundings(element) {
-            area = Area(CGRect(x: cut.minX / scale, y: cut.minY / scale, width: cut.width / scale, height: cut.height / scale))
-        }
         var shown = true
         let image = PictureSheet().draw(frame.size, scale: scale, with: painter) { canvas in
             if let cut { loom_panel_crop(Int32(cut.minX), Int32(cut.minY), UInt32(cut.width), UInt32(cut.height)) }
-            var canvas = canvas
             background.map { canvas.fill(bounds, $0) }
-            let look = painter.look(element)
-            guard !look.hidden else { return }
+            guard !painter.look(element).hidden else { return }
             if let redacted = redacted ?? (element === runtime.root && drawsRustPage ? hostedPage?.handle : nil) {
                 shown = loom_host_page_public_picture(redacted, Float(size.width), Float(size.height), Float(scale), -Float(frame.minX), -Float(frame.minY))
                 return
             }
-            canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
+            shown = false
             guard top.drawsRustPage, let page = hostedPage, let handle = page.handle,
-                  let id = page.handles([element]).first?.id, id != 0 else {
-                shown = false
-                return
-            }
+                  let id = page.handles([element]).first?.id, id != 0 else { return }
             let layer = element.layerFrame
             shown = loom_host_page_element_picture(handle, UInt64(truncatingIfNeeded: id),
                                                    Float(layer.width), Float(layer.height), Float(scale),
