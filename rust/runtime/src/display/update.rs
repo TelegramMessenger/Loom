@@ -332,6 +332,10 @@ impl PageLayout {
         self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).is_some_and(|m| m.duration > 0.)
     }
 
+    pub(crate) fn suppresses_implicit_row_motion(&self, e: u32) -> bool {
+        self.movers.updates.suppress_rows && !self.movers.updates.records && self.holds_row_motion(e)
+    }
+
     fn holds_row_motion(&self, e: u32) -> bool {
         if self.moves_itself(e) {
             return false;

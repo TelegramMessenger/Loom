@@ -596,6 +596,9 @@ impl PageLayout {
         }
         let fades = self.entrances.styles.get(&root).is_some_and(|s| matches!(s.as_ref(), "fade" | "opacity"));
         let curve = self.effects.get(&root).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.curve);
+        if !fades && self.suppresses_implicit_row_motion(root) {
+            return WayOut::None;
+        }
         if fades && curve.is_some() { WayOut::Own } else { WayOut::Timed }
     }
 
