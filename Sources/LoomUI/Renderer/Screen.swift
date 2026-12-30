@@ -213,7 +213,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                       let child = layer ?? embedded?(name), !child.isDrawn(with: frameRoot ?? self) else { continue }
                 prepare(child, for: item)
                 let place = window(item), inner = Painter.inner(CGRect(origin: .zero, size: item.frame.size), item.style.padding)
-                (child.parent, child.hostElement, child.layoutOriginAtPaint) = (self, item, place.apply(.zero))
+                switch child.inputOrigin {
+                case .pinned where child.hostElement === item && (pressedChild === child || wheelPath.taker === child): break
+                default: child.inputOrigin = .layout(place.apply(.zero))
+                }
+                (child.parent, child.hostElement) = (self, item)
                 child.placement = Affine.translation(inner.minX, inner.minY).then(place).then(placement)
                 child.beginFrame(inner.size, scale: scale, time: time, rootScreen: frameRoot ?? self, number: frameNumber)
                 defer { child.drawing = false }
@@ -679,7 +683,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public private(set) var flights: Flights?
     public weak var parent: Screen?
     private(set) weak var hostElement: Element?
-    private var layoutOriginAtPaint: CGPoint? = .zero
+    private enum InputOrigin { case layout(CGPoint), pinned(CGPoint) }
+    private var inputOrigin = InputOrigin.layout(.zero)
     var lastInputPath: [Screen]?
     var hoveredChild: Screen?
     var hoveredHolders: [Screen] = []
@@ -1335,10 +1340,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 guard let x = hits.double(), let y = hits.double() else { return nil }
                 if let e = element, let child = nested[Painter.source(e)], child.hostElement === e {
                     let inner = Painter.inner(CGRect(origin: .zero, size: e.frame.size), e.style.padding)
-                    let at = child.placement.apply(x - inner.minX, y - inner.minY), point = placement.apply(p)
-                    child.placement.tx += point.x - at.x
-                    child.placement.ty += point.y - at.y
-                    child.layoutOriginAtPaint = nil
+                    let hit = child.placement.apply(CGPoint(x: x - inner.minX, y: y - inner.minY))
+                    if let at = placement.inverse?.apply(hit) {
+                        child.inputOrigin = .pinned(CGPoint(x: at.x - p.x, y: at.y - p.y))
+                    }
                 }
             }
             guard let e = element else { continue }
@@ -1382,9 +1387,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func local(_ p: CGPoint) -> CGPoint {
         var point = p
-        if let parent, let hostElement, let layoutOriginAtPaint {
-            let origin = parent.window(hostElement).apply(.zero)
-            point = CGPoint(x: p.x + (layoutOriginAtPaint.x - origin.x), y: p.y + (layoutOriginAtPaint.y - origin.y))
+        if let parent, let hostElement {
+            switch inputOrigin {
+            case let .pinned(delta):
+                point = CGPoint(x: p.x + delta.x, y: p.y + delta.y)
+            case let .layout(at):
+                let origin = parent.window(hostElement).apply(.zero)
+                point = CGPoint(x: p.x + (at.x - origin.x), y: p.y + (at.y - origin.y))
+            }
         }
         return beforePress(placement.inverse?.apply(parent?.placement.apply(point) ?? point) ?? p)
     }

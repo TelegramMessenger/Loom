@@ -720,11 +720,43 @@ final class RowPinsTests: XCTestCase {
         for (offset, y) in [(300, 210), (500, 18), (350, 160)] {
             pair.scroll(to: CGFloat(offset))
             let point = CGPoint(x: 50, y: y)
-            XCTAssertTrue(pair.pins.child(point) === child)
-            XCTAssertEqual(child.local(point), CGPoint(x: 50, y: 10))
             XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
+            XCTAssertEqual(child.local(point), CGPoint(x: 50, y: 10))
         }
         XCTAssertEqual(points, Array(repeating: CGPoint(x: 50, y: 10), count: 3))
+    }
+
+    func testAPinnedMediaKeepsItsNestedWheelTargetAcrossFrames() throws {
+        let pair = try Pair("""
+        ZStack(alignment: .topLeading) {
+            ZStack { Media("nested").fillWidth().fillHeight() }.frame(height: 30).fillWidth().rowPin(from: 10, until: nil, line: 8)
+        }.fillWidth().fillHeight()
+        """)
+        let child = try Screen(document: LoomCompiler.compile(#"Media("inner").fillWidth().fillHeight()"#), title: "", size: Self.size, state: [:])
+        let inner = try Screen(document: LoomCompiler.compile(Self.rows), title: "", size: Self.size, state: [:])
+        pair.pins.embedded = { $0 == "nested" ? child : nil }
+        child.embedded = { $0 == "inner" ? inner : nil }
+        var points: [CGPoint] = [], probes = 0
+        child.isReached = { _ in probes += 1; return true }
+        inner.hostTakesWheel = { point, _ in points.append(point); return false }
+        pair.scroll(to: 300)
+        pair.page.scrollingByTouch = true
+        let point = CGPoint(x: 50, y: 210)
+        XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
+        XCTAssertTrue(pair.pins.wheelPath.taker === child)
+        XCTAssertTrue(child.wheelPath.taker === inner)
+        XCTAssertGreaterThan(probes, 0)
+        probes = 0
+        pair.frame()
+        XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
+        XCTAssertEqual(probes, 0)
+        XCTAssertEqual(points, Array(repeating: CGPoint(x: 50, y: 10), count: 2))
+        pair.frame()
+        XCTAssertEqual(inner.shownOffset(of: try XCTUnwrap(inner.runtime.lazyForEaches.first?.verticalListPlace?.scroll)).y, 20)
+        pair.page.scrollingByTouch = false
+        _ = pair.pins.scroll(CGPoint(x: 50, y: 245), dx: 0, dy: -10, precise: true)
+        XCTAssertTrue(pair.pins.wheelPath.taker === child)
+        XCTAssertEqual(points.last, CGPoint(x: 50, y: 45))
     }
 
     func testTheListUnderThePinsScrollsAndTakesClicks() throws {
