@@ -514,8 +514,8 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
         let widths: [CGFloat]
     }
 
-    weak var patternOwner: Painter?
-    public var palette: Palette { didSet { generation += 1; patternOwner?.releaseOldPattern() } }
+    weak var patternOwner: Screen?
+    public var palette: Palette { didSet { generation += 1; patternOwner?.painter.releaseOldPattern() } }
     private(set) var generation = 0, surface = 0, imageRevision = 0
     var looks: Int { generation - surface }
     let images: Images
