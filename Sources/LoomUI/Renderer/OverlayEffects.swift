@@ -1,13 +1,11 @@
-import CLoomHost
 import Foundation
 import LoomCore
-import LoomGeometry
 
 final class OverlayEffects {
     private weak var screen: Screen?
     var host: ((_ name: String, _ arguments: [Value], _ call: LoomCall) -> Bool)?
 
-    init(screen: Screen? = nil) {
+    init(screen: Screen) {
         self.screen = screen
     }
 

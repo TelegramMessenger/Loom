@@ -516,7 +516,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private(set) var openedSession: LoomLayoutSession?
     public var session: LoomLayoutSession { openedSession ?? open() }
     let scrollActions = ScrollActions()
-    let overlayEffects = OverlayEffects()
+    lazy var overlayEffects = OverlayEffects(screen: self)
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     public let document: Document
     private var state: [String: Value]
