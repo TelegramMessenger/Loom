@@ -1051,7 +1051,14 @@ impl NamedPictures {
         let mut absent = None;
         let host = asks.into_iter().find_map(|(name, mode)| {
             let size = if natural && !is_hosted(name) { [0.; 2] } else { [width, height] };
-            let asked = self.request(name, mode, size, scale, current, false)?;
+            let mut asked = self.request(name, mode, size, scale, current, false)?;
+            let image = asked.answer;
+            let takes_ink = request.tint_rgba.is_none() && !image.is_inked()
+                && (image.template && !request.original_colors || image.has_tint);
+            if natural && size == [0.; 2] && (image.id == 0 || image.is_hosted || takes_ink) {
+                self.owned.extend(ticket(image));
+                asked = self.request(name, mode, [width, height], scale, current, false)?;
+            }
             if asked.answer.id == 0 {
                 absent = Some(asked);
                 return None;
