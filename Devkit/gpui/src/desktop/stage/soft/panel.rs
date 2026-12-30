@@ -494,6 +494,42 @@ mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
+    fn a_picture_before_the_first_frame_redacts_private_content_without_presenting_the_page() {
+        use crate::desktop::window::{loom_host_page_element_picture, tests::page_config};
+        let _guard = exclusive();
+        reset();
+        let source = r##"ZStack(alignment: .topLeading) {
+            Rect().fill("#00ff00").frame(width: 20, height: 10)
+            Rect().fill("#ff0000").frame(width: 10, height: 10).preventsCapture()
+            CodeField(count: 4).secretField("pin").background("#0000ff").frame(width: 10, height: 10).offset(x: 10)
+        }.frame(width: 200, height: 100)"##;
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let config = page_config(1., 0, &[]);
+        let opened = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(opened.state, 0);
+        let page = opened.id;
+        let state = || loom_bridge::with_page_snapshot(page, |s| (s.revision, s.seconds, s.session.revision())).unwrap();
+        let before = state();
+        let root = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.root()).0).unwrap();
+        assert_ne!(root, 0);
+        let take = |element| loom_host_page_element_picture(page, element, 200., 100., 1., 0., 0.);
+        let drawn = panel(1, 1., || {
+            assert!(!take(root));
+            assert!(take(0));
+        });
+        assert_eq!(pixels(1, drawn).unwrap(), vec![[0, 255, 0, 255]; 200]);
+        assert_eq!(state(), before);
+        assert!(loom_bridge::with_presented_page(page, |_| ()).is_none());
+        assert!(loom_bridge::loom_bridge_free(page));
+        reset();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
     fn the_picture_of_one_element_of_a_page_comes_alone_on_clear_and_the_page_comes_whole() {
         const PAGE: &str = r##"ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { Rect().fill("#0000ff").frame(width: 2, height: 2) }.frame(width: 4, height: 2).id("art")
             Rect().fill("#0000ff").frame(width: 1, height: 1).opacity(0.5).rotation(45).offset(x: 20, y: 20).id("faint") }.frame(width: 10, height: 6).background("#ff0000").offset(x: 3, y: 2)

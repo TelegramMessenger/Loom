@@ -2394,6 +2394,19 @@ pub fn with_page_snapshot<T>(
     Some(work(snapshot))
 }
 
+pub fn with_detached_page<T>(
+    id: u64,
+    work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>) -> T,
+) -> Option<T> {
+    let handle = find::<PageHandle>(id)?;
+    let guard = handle.try_lock().ok()?;
+    let live = guard.as_ref()?;
+    let snapshot = live.page.snapshot().ok()?;
+    if live.presented.is_some() && !(live.presented == Some(0) && snapshot.revision == 0) { return None; }
+    let display = loom_runtime::display::Display::picture(snapshot.layout, snapshot.viewport, snapshot.session_id)?;
+    Some(work(loom_runtime::page::Snapshot { display: &display, ..snapshot }))
+}
+
 pub fn with_presented_page<T>(
     id: u64,
     work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>) -> T,

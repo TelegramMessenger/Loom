@@ -200,6 +200,18 @@ pub struct Display {
 }
 
 impl Display {
+    pub fn picture(layout: &PageLayout, size: Size, session_id: u64) -> Option<Self> {
+        layout.element(0)?;
+        let factor = layout.layout.interface_scale;
+        let grid = Grid { factor, backing: layout.layout.scale / factor };
+        let mut display = Self { scene_only: true, shown: Some(([0; 5], size, grid)), ..Self::default() };
+        let mut drawing = blank_scene();
+        if !layout.display_scene(&display, &mut drawing) { return None; }
+        drawing.session_id = session_id;
+        display.drawing = Some(drawing);
+        Some(display)
+    }
+
     pub fn panel(layout: &PageLayout, instance: usize, grid: Grid) -> Option<Self> {
         let root = layout.element(instance)?;
         let (size, drawing) = layout.panel_scene(root, grid)?;

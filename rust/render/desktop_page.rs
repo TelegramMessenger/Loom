@@ -1005,6 +1005,7 @@ impl Slots {
 
 #[derive(Default)]
 pub(crate) struct DesktopPage {
+    detached: bool,
     blinks: std::collections::HashMap<String, loom_render::runtime::HostedBlink>,
     dust: std::collections::HashMap<String, loom_render::word_dust::HostedDust>,
     slot_changes: u64,
@@ -1387,12 +1388,23 @@ impl DesktopPages {
     pub(crate) fn public_picture(&self, handle: u64, element: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
         surface.validate()?;
         if !super::stage(|stage| stage.layers.takes_picture(element != 0)) { return Err(Error::Resource); }
-        let (source, root, top) = self.pages.iter().find_map(|(id, _, page)| {
+        let mut picture = DesktopPage::default();
+        picture.root.redacting = true;
+        picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
+        let own = loom_bridge::with_page_snapshot(handle, |s| s.layout.shown_opacity(loom_render::runtime::InstanceId(element), s.seconds)).flatten();
+        let placing = Placing { opacity: own.unwrap_or(1.), ..placing };
+        let Some((source, root, top)) = self.pages.iter().find_map(|(id, _, page)| {
             if *id == handle { return Some((page, &page.root, true)); }
             page.children[..page.used].iter().enumerate().find_map(|(i, (_, id, native))| {
                 (*id == handle && page.active_children.has(i)).then_some((page, native, false))
             })
-        }).ok_or(Error::Resource)?;
+        }) else {
+            if self.pages.iter().any(|(_, _, page)| page.children.iter().any(|child| child.1 == handle)) {
+                return Err(Error::Resource);
+            }
+            picture.detached = true;
+            return picture.place(handle, surface, placing, &[], Split::default());
+        };
         let confirmed = |id, page: &NativePage| {
             loom_bridge::with_presented_page(id, |snapshot| {
                 (page.resources.text.revision() == Some((&snapshot).into()))
@@ -1401,11 +1413,6 @@ impl DesktopPages {
         };
         if root.presentation.is_some() { return Err(Error::Resource); }
         let leaving = if element == 0 { confirmed(handle, root).ok_or(Error::Resource)? } else { false };
-        let mut picture = DesktopPage::default();
-        picture.root.redacting = true;
-        picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
-        let own = loom_bridge::with_page_snapshot(handle, |s| s.layout.shown_opacity(loom_render::runtime::InstanceId(element), crate::desktop::window::staged_at())).flatten();
-        let placing = Placing { opacity: own.unwrap_or(1.), ..placing };
         picture.root.scenes.frames.models.clone_from(&root.scenes.frames.models);
         if leaving && top && !source.protected_history
             && source.children.is_empty() && !source.presenter.reads_below && source.presenter.hides == 0
@@ -1656,10 +1663,14 @@ impl DesktopPage {
         for (_, _, page) in &mut self.children {
             page.players.never_key = never_key;
         }
-        for page in std::iter::once(handle).chain(self.children.iter().map(|child| child.1)) {
-            loom_bridge::page_shown(page, crate::desktop::window::staged_at());
+        let redacting = self.root.redacting;
+        if !redacting {
+            for page in std::iter::once(handle).chain(self.children.iter().map(|child| child.1)) {
+                loom_bridge::page_shown(page, crate::desktop::window::staged_at());
+            }
         }
-        loom_bridge::with_painted_page(handle, |snapshot| {
+        let detached = self.detached;
+        let draw = |snapshot: Snapshot<'_, 'static>| {
             let display;
             let snapshot = match self.root.presentation {
                 Some(part) => {
@@ -1844,8 +1855,14 @@ impl DesktopPage {
                 self.pending = self.presenter.scene.clone();
                 Ok(())
             })
-        })
-        .ok_or(Error::Resource)?
+        };
+        if detached {
+            loom_bridge::with_detached_page(handle, draw)
+        } else if redacting {
+            loom_bridge::with_page_snapshot(handle, draw)
+        } else {
+            loom_bridge::with_painted_page(handle, draw)
+        }.ok_or(Error::Resource)?
     }
 
     fn token_wake(&self) -> Option<f64> {
@@ -1902,7 +1919,7 @@ impl DesktopPage {
                 composed?;
             }
         }
-        if let Some(delay) = self.token_wake() {
+        if !self.root.redacting && let Some(delay) = self.token_wake() {
             crate::desktop::window::loom_host_wake(delay);
         }
         let bounds = super::rect(placing.x, placing.y, surface.width * placing.zoom, surface.height * placing.zoom);
@@ -2032,12 +2049,12 @@ impl DesktopPage {
             stage.frame.page_text.push(self.presenter.blocks.clone());
             stage.put_arcs(scene, by);
             stage.put_parts(scene, by, outer, opacity);
-            Ok((zooms, !shown.is_empty(), stage.put_cycles(scene)))
+            Ok((zooms, !shown.is_empty(), if self.root.redacting { None } else { stage.put_cycles(scene) }))
         })?;
         if let Some(wait) = wait {
             crate::desktop::window::loom_host_wake(wait);
         }
-        if zooms {
+        if zooms && !self.root.redacting {
             super::super::loom_host_redraw();
         }
         Ok(is_seen)
@@ -2114,7 +2131,8 @@ fn borrow_children(
     let key = child_key(name, 0);
     let mut descend = |child: ChildFrame<'_>| borrow_children(rest, empty, split, active, index + 1, Some(&child), draw);
     let find = |source: &str| frames.clone().filter(|c| c.key == (*handle, source)).last();
-    let prepared = loom_bridge::with_painted_page(*handle, |snapshot| {
+    let redacting = page.redacting;
+    let prepare = |snapshot: Snapshot<'_, 'static>| {
         let display;
         let snapshot = if let Some(part) = page.presentation {
             display = part.display(&snapshot).ok_or(Error::Resource)?;
@@ -2173,7 +2191,12 @@ fn borrow_children(
             runs.read_presented(snapshot.session, snapshot.display.drawing(), snapshot.layout.raised_in_scrolls(), &projections);
         }
         Ok(descend(ChildFrame { earlier: previous, index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
-    }).unwrap_or(Err(Error::Resource));
+    };
+    let prepared = if redacting {
+        loom_bridge::with_page_snapshot(*handle, prepare)
+    } else {
+        loom_bridge::with_painted_page(*handle, prepare)
+    }.unwrap_or(Err(Error::Resource));
     match prepared {
         Ok(result) => result,
         Err(error) => descend(ChildFrame { earlier: previous, index, key, runs: &Runs::default(), content: Err(error) }),
