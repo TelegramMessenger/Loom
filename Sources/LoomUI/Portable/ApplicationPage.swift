@@ -100,3 +100,82 @@ public extension LoomView {
         }
     }
 }
+
+public final class LoomApplicationPage: PageEvents {
+    public let view: LoomView
+    public private(set) var page: Page?
+    private var base: LoomUIContext
+    public var onEvent: ((String, [LoomApp.Value]) -> Void)?
+    public var onFailure: ((PageFailure) -> Void)?
+    private let id: String
+
+    public convenience init(id: String?, document: Document, context: LoomUIContext, initialState: [String: LoomApp.Value], frame: CGRect,
+                            images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil) {
+        self.init(id: id, view: LoomView(document: document, context: context, initialState: initialState, frame: frame, images: images,
+                                        media: media, layers: layers, trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry), context: context)
+    }
+
+    public init(id: String?, view: LoomView, context: LoomUIContext) {
+        self.id = id ?? "embedded"
+        base = context
+        self.view = view
+        onEvent = view.onEmit
+        view.onEmit = { [weak self] name, args in
+            if let page = self?.page, !page.closed { page.emit(name, args) }
+            else { self?.onEvent?(name, args) }
+        }
+        connect()
+    }
+
+    private func connect() {
+        let destination = Destination { [self] page, _, _, _ in
+            try page.attach(view.runtime, reportsPresentation: false) { [weak self] environment in
+                guard let self else { return }
+                view.apply(environment, context: base.applying(environment))
+            }
+        }
+        perform { page = try Page(id, destination, [:], .init(), self) }
+    }
+
+    deinit { page?.close() }
+
+    public func update(context: LoomUIContext, themeOnly: Bool = false) {
+        let apply = { [self] in
+            if themeOnly { base.theme = context.theme; view.update(theme: context) }
+            else { base = context; view.update(context: context); view.runtime.restoreDeferredFlush() }
+        }
+        if let page, !page.closed { perform { try page.updateHost(apply) } }
+        else { apply() }
+    }
+
+    public func reload(context: LoomUIContext, document: Document, preservingInteraction: Bool = true, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
+        let old = view.runtime
+        if preservingInteraction { view.reload(context: context, document: document, bindLazyRowResources: bindLazyRowResources) }
+        else { view.update(context: context, document: document, bindLazyRowResources: bindLazyRowResources) }
+        if view.runtime !== old {
+            base = context
+            page = nil
+            connect()
+        }
+    }
+
+    private func perform(_ body: () throws -> Void) {
+        do { try body() }
+        catch let error as PageFailure { onFailure?(error) }
+        catch { onFailure?(PageFailure(.transport, .open)) }
+    }
+
+    public func set(_ values: [String: LoomApp.Value]) {
+        if let page, !page.closed, !view.runtime.answering { perform { try page.setFields(values, ignoringMissing: true) } }
+        else { for (name, value) in values { view.set(name, value) } }
+    }
+
+    public func action(_ page: Page, name: String, arguments: [LoomApp.Value]) { onEvent?(name, arguments) }
+    public func ready(_ page: Page) {}
+    public func needRows(_ page: Page, list: String, after: RowID?, limit: Int) { onEvent?("needRows", [.string(list), after.map(LoomApp.Value.string) ?? .null, .int(limit)]) }
+    public func call(_ page: Page, request: Request, library: String, function: String, arguments: [LoomApp.Value]) {}
+    public func cancel(_ page: Page, request: Request) {}
+    public func mediaNeeded(_ page: Page, ticket: Ticket, source: String, request: MediaRequest) {}
+    public func mediaReleased(_ page: Page, ticket: Ticket) {}
+    public func failed(_ page: Page, failure: PageFailure) { onFailure?(failure) }
+}
