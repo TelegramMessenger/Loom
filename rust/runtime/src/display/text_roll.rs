@@ -128,8 +128,9 @@ impl Track {
         let now = local(now);
         let run = self.run.as_ref().filter(|run| now < run.start + run.timing.duration)?;
         if self.native { return self.shown; }
-        self.waiting = now < run.start;
-        let progress = if self.waiting { 0. } else { TimingCurve::new(run.timing.curve).value((now - run.start) / run.timing.duration) };
+        let before_start = now < run.start;
+        self.waiting = before_start && spec.delay > 0.;
+        let progress = if before_start { 0. } else { TimingCurve::new(run.timing.curve).value((now - run.start) / run.timing.duration) };
         Some(TextRoll { turns: spec.turns, at: Some(spec.at), progress })
     }
 }
