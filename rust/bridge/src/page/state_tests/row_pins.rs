@@ -167,6 +167,49 @@ fn held_removed_before_new_leader_and_before_removed_identifiers_are_reused() {
 }
 
 #[test]
+fn a_settled_pin_can_follow_the_list_until_its_page_changes() {
+    let mut pair = Pair::new(r#"
+        state h = 20
+        ZStack { Rect().frame(width: 10, height: h).rowPin(from: 0, to: 20, edge: .bottom).id("photo") }.fillWidth().fillHeight()
+    "#, false);
+    let handle = crate::find::<PageHandle>(pair.overlay).unwrap();
+    let current = || {
+        let guard = handle.lock().unwrap();
+        let live = guard.as_ref().unwrap();
+        let mut next = live.surface;
+        next.now += 0.1;
+        let ready = live.page.pin_geometry_is_current(next);
+        next.viewport.height += 1.;
+        assert!(!live.page.pin_geometry_is_current(next));
+        ready
+    };
+    assert!(!current());
+    pair.at(0.);
+    assert!(current());
+    assert_eq!(pair.y("photo"), 280.);
+    pair.at(75.);
+    assert!(current());
+    ask(pair.overlay, &[text("send"), num(pair.now), list(&[int(0), int(0), int(36)])]).unwrap();
+    assert!(!current());
+    pair.at(80.);
+    assert!(current());
+    assert_eq!(pair.y("photo"), 264.);
+}
+
+#[test]
+fn following_a_settled_list_does_not_replay_a_held_effect() {
+    let mut pair = Pair::new(r#"
+        on rowPinHeld(id, held, away) { emit("held", id) }
+        ZStack { Rect().frame(width: 20, height: 20).rowPin(id: "a", from: 0, until: 7) }.fillHeight().fillWidth()
+    "#, false);
+    let effects = |result: Vec<u8>| u32::from_le_bytes(result[16..20].try_into().unwrap());
+    assert_eq!(effects(pair.at(0.)), 0);
+    assert_eq!(effects(pair.at(6.)), 1);
+    assert_eq!(effects(pair.at(7.)), 0);
+    assert_eq!(effects(pair.at(8.)), 0);
+}
+
+#[test]
 fn follows_the_window_and_recycles_only_its_keys() {
     let mut pair = Pair::new(fixture!("window"), false);
     let turn = |id| with_page_snapshot(id, |s| s.display.drawing().unwrap().turn()).unwrap();

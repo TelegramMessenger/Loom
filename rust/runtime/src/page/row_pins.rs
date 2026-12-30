@@ -119,6 +119,20 @@ struct Entry {
 }
 
 impl Page<'_> {
+    pub fn pin_geometry_is_current(&self, surface: Surface) -> bool {
+        if !self.layout.limits.draws_pins || self.host_changed || self.pin_scroll().is_none()
+            || surface.now < self.surface.now
+            || surface != (Surface { now: surface.now, ..self.surface })
+            || surface.accessibility || !self.layout.host_texts.is_empty()
+            || !self.session.effects().is_empty() || self.session.animation().is_some()
+            || self.effects.first_frame || !self.effects.running().is_empty()
+            || self.display.drawing().is_some_and(|scene| scene.passive_shader_clock || scene.physics_changed()) {
+            return false
+        }
+        let (moving, due) = self.motion_schedule();
+        !moving && surface.now < due
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let session = self.session();
         session.instances().iter().enumerate().filter_map(|(at, instance)| {

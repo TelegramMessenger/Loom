@@ -739,6 +739,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             split.draw_again();
                             None
                         }))?;
+                    } else if pins.is_some() && appearance.is_none() && events.is_empty() && scrolls.is_empty()
+                        && live.page.pin_geometry_is_current(surface) {
+                        live.surface = surface;
                     } else {
                         perform(live, surface, &events, &scrolls, Output::Advance)?;
                     }
