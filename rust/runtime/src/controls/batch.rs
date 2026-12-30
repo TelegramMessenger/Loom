@@ -1284,6 +1284,7 @@ impl Controls {
                     }
                     if let Tracking::Slider(slide) = press.tracking {
                         if let Some(slider) = SliderInput::find(scene.sliders, id) {
+                            slider.scrubber.detached = is_hidden(scene.tree.nodes, id);
                             let local = if cancelled {
                                 None
                             } else {
