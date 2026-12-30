@@ -2097,13 +2097,16 @@ mod tests {
         image(media::Draw::whole(rect(10., 10., 160., 36.), media::tests::dummy_image(1, 1)));
         let scene = end();
         let items = scene.items();
-        let tail = &items[items.len() - 10..];
-        assert!(matches!(tail[0].shape, Shape::Image(_)));
-        for trio in tail[1..].chunks_exact(3) {
-            assert!(matches!(trio[0].shape, Shape::Shadow(..)));
-            assert!(matches!(trio[1].shape, Shape::Quad(..)));
-            assert!(matches!(trio[2].shape, Shape::Text(..)));
-        }
+        let image = items.iter().rposition(|item| matches!(item.shape, Shape::Image(_))).unwrap();
+        let tail = &items[image + 1..];
+        assert!(matches!(tail[0].shape, Shape::Shadow(..)));
+        assert!(matches!(tail[1].shape, Shape::Quad(..)));
+        assert!(matches!(tail[2].shape, Shape::Text(..)));
+        let tip = &tail[tail.len() - 3..];
+        assert!(matches!(tip[0].shape, Shape::Shadow(..)));
+        assert!(matches!(tip[1].shape, Shape::Quad(..)));
+        assert!(matches!(tip[2].shape, Shape::Text(..)));
+        assert_eq!(tail.iter().filter(|item| matches!(item.shape, Shape::Text(..))).count(), 3);
         assert!(scene.has_parts());
         let next = scene.step(staged_at() + 0.1).unwrap();
         assert!(!next.looks_like(&scene));

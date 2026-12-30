@@ -106,6 +106,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         guard canvas.clips.allSatisfy({ loom_host_page_clip($0.rect.minX, $0.rect.minY, $0.rect.maxX, $0.rect.maxY, $0.radii.tl, $0.radii.tr, $0.radii.br, $0.radii.bl, $0.radii.isSmooth) }) else { return decline("too many rounded corners") }
         let tip = parent == nil ? tooltip : nil
+        if parent == nil { closeStaleMenu() }
         if frameRoot === self { painter.editMenus(on: canvas) }
         let edits = frameRoot === self ? painter.menuRows : (menus: [], rows: [], titles: [])
         guard loom_host_page_place_with_menus(page.handle, Float(size.width), Float(size.height), Float(scale), Float(canvas.t.tx), Float(canvas.t.ty),
@@ -145,7 +146,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         defer { visitPages { $0.images.endFrame(); $0.painter.watch?.end(); $0.hostingView?.didDrawEmoji() } }
         guard place(page, size, scale: scale, time: time, on: canvas) else { return false }
         (fallbackReason, drawsRustPage, awaitsFrame) = (nil, true, false)
-        if parent == nil { closeStaleMenu() }
         if frameRoot === self, flights != nil || painter.menu != nil || painter.closingMenu != nil {
             flights?.placeStills(on: canvas, in: self)
         }
