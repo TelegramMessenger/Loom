@@ -77,9 +77,13 @@ final class HostDustTests: LayerWindowTestCase {
         SpoilerDust.freeze(dust, true)
         draw()
         let still = try pixels()
+        let root = try XCTUnwrap(stage.screen.runtime.root)
+        XCTAssertTrue(try XCTUnwrap(stage.screen.picture(of: root, scale: 1)).pixels == still.pixels)
         XCTAssertFalse(asks)
         draw(after: 3)
         XCTAssertEqual(try pixels().pixels, still.pixels)
+        XCTAssertTrue(try XCTUnwrap(stage.screen.picture(of: root, scale: 1)).pixels == still.pixels)
+        XCTAssertFalse(asks)
 
         SpoilerDust.freeze(dust, false)
         draw(after: 0)
