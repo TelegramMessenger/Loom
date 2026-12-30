@@ -29,16 +29,6 @@ package struct LoomFollowedAnimations {
 
     fileprivate init(_ tracks: [String: CAAnimation]) { self.tracks = tracks }
 
-    package var isEmpty: Bool { tracks.isEmpty }
-
-    package mutating func merge(_ other: LoomFollowedAnimations) {
-        guard !tracks.isEmpty else {
-            tracks = other.tracks
-            return
-        }
-        for (key, animation) in other.tracks { tracks[key] = animation }
-    }
-
     package func prefixed(_ prefix: String) -> LoomFollowedAnimations {
         var named: [String: CAAnimation] = [:]
         for (suffix, animation) in tracks { named[prefix + suffix] = animation }
@@ -226,11 +216,11 @@ package enum LoomNativeFollow {
     }
 
     package static func mirrors(of animation: CAAnimation, from source: CALayer, to target: LoomFollowTarget, stamp: LoomFollowStamp, paths: Set<String>, opacityFactor: Float, repeating: Bool = false) -> LoomFollowedAnimations {
-        guard let geometry = LoomFollowGeometry(source: source, target: target) else { return LoomFollowedAnimations() }
+        guard source.superlayer != nil else { return LoomFollowedAnimations() }
         var result = LoomFollowedAnimations()
         if let group = animation as? CAAnimationGroup {
             for child in group.animations ?? [] {
-                for (suffix, converted) in single(child, source: source, geometry: geometry, paths: paths, factor: opacityFactor, repeating: repeating) {
+                for (suffix, converted) in single(child, source: source, paths: paths, factor: opacityFactor, repeating: repeating) {
                     guard let wrapper = group.copy() as? CAAnimationGroup else { continue }
                     wrapper.animations = [converted]
                     result.tracks[suffix] = retimed(wrapper, original: group, source: source, target: target.layer, stamp: stamp)
@@ -238,7 +228,7 @@ package enum LoomNativeFollow {
             }
             return result
         }
-        for (suffix, converted) in single(animation, source: source, geometry: geometry, paths: paths, factor: opacityFactor, repeating: repeating) {
+        for (suffix, converted) in single(animation, source: source, paths: paths, factor: opacityFactor, repeating: repeating) {
             result.tracks[suffix] = retimed(converted, original: animation, source: source, target: target.layer, stamp: stamp)
         }
         return result
@@ -256,60 +246,13 @@ package enum LoomNativeFollow {
 
     private static func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
 
-    private static func single(_ animation: CAAnimation, source: CALayer, geometry g: LoomFollowGeometry, paths: Set<String>, factor: Float, repeating: Bool) -> [(String, CAAnimation)] {
+    private static func single(_ animation: CAAnimation, source: CALayer, paths: Set<String>, factor: Float, repeating: Bool) -> [(String, CAAnimation)] {
         guard isFollowable(animation, paths: paths, repeating: repeating), let property = animation as? CAPropertyAnimation, let path = property.keyPath,
               let copy = property.copy() as? CAPropertyAnimation else { return [] }
         switch path {
         case "opacity": return opacity(copy, source: source, factor: factor)
-        case "transform": return transform(copy, source: source, geometry: g)
-        case "transform.translation.x", "position.x": return translation(copy, path: path, source: source, geometry: g, axis: .x)
-        case "transform.translation.y", "position.y": return translation(copy, path: path, source: source, geometry: g, axis: .y)
-        case "position": return point(copy, source: source, geometry: g)
-        case "transform.scale": return scale(copy, path: path, source: source, geometry: g, x: true, y: true)
-        case "transform.scale.x": return scale(copy, path: path, source: source, geometry: g, x: true, y: false)
-        case "transform.scale.y": return scale(copy, path: path, source: source, geometry: g, x: false, y: true)
-        case "transform.rotation.z", "transform.rotation": return rotation(copy, path: path, source: source, geometry: g)
-        case LoomBlur.keyPath: return [(".blur", copy)]
         default: return []
         }
-    }
-
-    private static func rotation(_ copy: CAPropertyAnimation, path: String, source: CALayer, geometry g: LoomFollowGeometry) -> [(String, CAAnimation)] {
-        guard !(copy is CASpringAnimation) else { return [] }
-        let rest = copy.isAdditive ? 0 : number(source.value(forKeyPath: path)) ?? 0
-        let stops: [Double]
-        var keys: [Double]?
-        var functions: [CAMediaTimingFunction]?
-        if let keyframes = copy as? CAKeyframeAnimation {
-            stops = (keyframes.values ?? []).compactMap(number)
-            guard stops.count == keyframes.values?.count else { return [] }
-            keys = keyframes.keyTimes?.map { $0.doubleValue }
-            functions = keyframes.timingFunctions
-        } else if let basic = copy as? CABasicAnimation, let from = number(basic.fromValue) {
-            stops = [from, number(basic.toValue) ?? rest]
-            functions = basic.timingFunction.map { [$0] }
-        } else {
-            return []
-        }
-        guard let turn = LoomFollowedTurn(stops, times: keys, from: rest, curves: (functions ?? []).map(controls)) else { return [] }
-        let a = CAKeyframeAnimation("transform", values: turn.angles.map { NSValue(caTransform3D: CATransform3D(g.turned(by: $0))) }, times: turn.times.map { NSNumber(value: $0) }, seconds: copy.duration)
-        a.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .linear), count: turn.angles.count - 1)
-        a.isAdditive = true
-        a.beginTime = copy.beginTime
-        a.repeatCount = copy.repeatCount
-        a.autoreverses = copy.autoreverses
-        a.fillMode = copy.fillMode
-        a.speed = copy.speed
-        a.timeOffset = copy.timeOffset
-        a.isRemovedOnCompletion = copy.isRemovedOnCompletion
-        return [(".rotation", a)]
-    }
-
-    private static func controls(_ function: CAMediaTimingFunction) -> LoomFollowedTurn.Controls {
-        var first: [Float] = [0, 0], second: [Float] = [1, 1]
-        function.getControlPoint(at: 1, values: &first)
-        function.getControlPoint(at: 2, values: &second)
-        return (Double(first[0]), Double(first[1]), Double(second[0]), Double(second[1]))
     }
 
     private static func opacity(_ copy: CAPropertyAnimation, source: CALayer, factor: Float) -> [(String, CAAnimation)] {
@@ -323,74 +266,6 @@ package enum LoomNativeFollow {
         } else {
             return []
         }
-        return [("", copy)]
-    }
-
-    private static func translation(_ copy: CAPropertyAnimation, path: String, source: CALayer, geometry g: LoomFollowGeometry, axis: LoomFollowAxis) -> [(String, CAAnimation)] {
-        let model = copy.isAdditive ? 0 : CGFloat(number(source.value(forKeyPath: path)) ?? 0)
-        func delta(_ value: Any?) -> NSNumber? { number(value).map { NSNumber(value: g.offset(CGFloat($0), from: model, along: axis)) } }
-        if let basic = copy as? CABasicAnimation {
-            guard let from = delta(basic.fromValue) else { return [] }
-            basic.fromValue = from
-            basic.toValue = delta(basic.toValue) ?? NSNumber(value: 0)
-            basic.byValue = nil
-        } else if let keyframes = copy as? CAKeyframeAnimation {
-            keyframes.values = keyframes.values?.map { delta($0) ?? NSNumber(value: 0) }
-        } else {
-            return []
-        }
-        copy.keyPath = axis.keyPath
-        copy.isAdditive = true
-        return [(axis.suffix, copy)]
-    }
-
-    private static func point(_ copy: CAPropertyAnimation, source: CALayer, geometry g: LoomFollowGeometry) -> [(String, CAAnimation)] {
-        guard let basic = copy as? CABasicAnimation, let from = (basic.fromValue as? NSValue)?.pointValue else { return [] }
-        let model = basic.isAdditive ? CGPoint.zero : source.position
-        let to = (basic.toValue as? NSValue)?.pointValue ?? model
-        var result: [(String, CAAnimation)] = []
-        for axis in [LoomFollowAxis.x, .y] {
-            guard let step = basic.copy() as? CABasicAnimation else { continue }
-            let rest = axis.value(of: model)
-            step.keyPath = axis.keyPath
-            step.fromValue = NSNumber(value: g.offset(axis.value(of: from), from: rest, along: axis))
-            step.toValue = NSNumber(value: g.offset(axis.value(of: to), from: rest, along: axis))
-            step.isAdditive = true
-            result.append((axis.suffix, step))
-        }
-        return result
-    }
-
-    private static func transform(_ copy: CAPropertyAnimation, source: CALayer, geometry g: LoomFollowGeometry) -> [(String, CAAnimation)] {
-        guard let basic = copy as? CABasicAnimation, let from = (basic.fromValue as? NSValue)?.caTransform3DValue else { return [] }
-        let to = (basic.toValue as? NSValue)?.caTransform3DValue ?? source.transform
-        guard LoomTransform3D(from).onlyScalesAndMoves, LoomTransform3D(to).onlyScalesAndMoves else { return [] }
-        let delta = g.relative(LoomTransform3D(CATransform3DConcat(CATransform3DInvert(to), from)))
-        guard !delta.isIdentity else { return [] }
-        basic.fromValue = NSValue(caTransform3D: CATransform3D(delta))
-        basic.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        basic.byValue = nil
-        basic.isAdditive = true
-        return [("", basic)]
-    }
-
-    private static func scale(_ copy: CAPropertyAnimation, path: String, source: CALayer, geometry g: LoomFollowGeometry, x: Bool, y: Bool) -> [(String, CAAnimation)] {
-        let rest = number(source.value(forKeyPath: path)) ?? 1
-        func matrix(_ value: Any?) -> NSValue? {
-            number(value).map { NSValue(caTransform3D: CATransform3D(g.scaled(to: $0, from: rest, x: x, y: y))) }
-        }
-        if let basic = copy as? CABasicAnimation {
-            guard let from = matrix(basic.fromValue) else { return [] }
-            basic.fromValue = from
-            basic.toValue = matrix(basic.toValue) ?? NSValue(caTransform3D: CATransform3DIdentity)
-            basic.byValue = nil
-        } else if let keyframes = copy as? CAKeyframeAnimation {
-            keyframes.values = keyframes.values?.map { matrix($0) ?? NSValue(caTransform3D: CATransform3DIdentity) }
-        } else {
-            return []
-        }
-        copy.keyPath = "transform"
-        copy.isAdditive = true
         return [("", copy)]
     }
 }
