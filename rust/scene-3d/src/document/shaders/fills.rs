@@ -658,6 +658,7 @@ impl DocumentFills {
         shader
             .passes
             .iter()
+            .filter(|step| !step.blur.is_some_and(|blur| blur.radius == [0.; 2]))
             .map(|step| {
                 let (cost, pass) = if let Some(blur) = step.blur {
                     let taps = blur.radius.map(|r| (r.min(MAX_BLUR_SIGMA) * 3.).ceil() as u64);
@@ -683,18 +684,6 @@ impl DocumentFills {
         if density.iter().any(|d| !d.is_finite() || *d <= 0.) {
             return None;
         }
-        let mut pixels = if [width, height] == [before.width, before.height] {
-            loom_pixels::floats(&before.pixels, width, height, width * 4)?
-        } else {
-            let mut scaled = Vec::with_capacity(width * height * 4);
-            for y in 0..height {
-                for x in 0..width {
-                    let uv = [(x as f32 + 0.5) / width as f32, (y as f32 + 0.5) / height as f32];
-                    scaled.extend(sample_rgba(before.width, before.height, &before.pixels, uv));
-                }
-            }
-            scaled
-        };
         let [x, y, a, b] = blur.within;
         let within = (blur.flags & 4 != 0 && x.max(0.) < (x + a).min(w) && y.max(0.) < (y + b).min(h))
             .then_some([x / w, y / h, (x + a) / w, (y + b) / h]);
@@ -707,11 +696,8 @@ impl DocumentFills {
             size: [width as f64, height as f64],
             scale: 1.,
         };
-        loom_pixels::blur(&mut pixels, width, height, &look).then(|| FillImage {
-            width,
-            height,
-            pixels: loom_pixels::bytes(&pixels).into(),
-        })
+        let pixels = loom_pixels::blur_reduced(&before.pixels, [before.width, before.height], [width, height], look)?;
+        Some(FillImage { width, height, pixels: pixels.into() })
     }
 
     #[allow(clippy::too_many_arguments)]
