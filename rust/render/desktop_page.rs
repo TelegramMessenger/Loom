@@ -1447,10 +1447,20 @@ impl DesktopPages {
         shown
     }
 
-    pub(crate) fn step_dust(&mut self, handle: u64, surface: Surface, by: gpui::Point<gpui::Pixels>, opacity: f64, elapsed: f64) -> Option<f64> {
+    pub(crate) fn step_dust(&mut self, handle: u64, hides: u32, surface: Surface, by: gpui::Point<gpui::Pixels>, opacity: f64, elapsed: f64) -> Option<f64> {
         let (_, _, page) = self.pages.iter_mut().find(|(id, seen, _)| *id == handle && *seen)?;
-        let revision = page.ready?;
-        if !loom_bridge::with_presented_page(handle, |snapshot| Revision::from(&snapshot) == revision)? { return None; }
+        let current = |id, root: &NativePage| {
+            loom_bridge::with_presented_page(id, |snapshot| {
+                root.resources.text.revision() == Some((&snapshot).into())
+            }) == Some(true)
+        };
+        if !current(handle, &page.root) || page.children[..page.used].iter().enumerate().any(|(i, (_, child, native))| {
+            page.active_children.has(i) && !native.media_only && !current(*child, native)
+        }) { return None; }
+        let part = if page.presenter.hides == hides { 0 } else {
+            page.others.iter().position(|(presenter, _)| presenter.hides == hides)? + 1
+        };
+        page.turn(part);
         let mut wait = f64::INFINITY;
         for dust in page.dust.values_mut().filter(|dust| !dust.frozen) {
             dust.time += elapsed;
@@ -1463,6 +1473,7 @@ impl DesktopPages {
             dust.time -= elapsed;
         }
         page.last = None;
+        page.turn(part);
         result.ok()?;
         let scene = page.take()?;
         let (x, y) = (f32::from(by.x), f32::from(by.y));
@@ -1980,7 +1991,7 @@ impl DesktopPage {
                 }
                 if !dust.is_empty() && !redacting && let Some(scene) = self.presenter.scene.as_mut() {
                     let moving = dust.iter().filter(|(_, layer)| layer.wait(layer.time).is_finite()).count();
-                    scene.retain_dust(handle, surface, moving);
+                    scene.retain_dust(handle, hides, surface, moving);
                 }
                 self.dust_count = dust.len();
                 self.root.reported.finish();
@@ -2573,18 +2584,23 @@ mod tests {
         let now = staged_at();
         pages.begin_at(now);
         assert!(pages.dust("dust", [100., 80.], 0xff0000ff, 0.75, false, word));
-        pages.draw(handle, Surface { width: 200., height: 100., scale: 1., effects: false }).unwrap();
-        let first = pages.take().unwrap();
+        use crate::desktop::stage;
+        stage::begin(stage::rect(0., 0., 200., 100.), 1.);
+        let surface = Surface { width: 200., height: 100., scale: 1., effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: true, background: 0 };
+        assert!(pages.place(handle, surface, placing).unwrap());
+        let first = stage::end();
         assert!(first.next_turn().is_some());
         with_dust_pages(pages, || {
+            let red = |image: &image::RgbaImage| image.pixels().any(|pixel| pixel[0] > pixel[1]);
+            let original = capture.present(first.clone()).unwrap();
+            assert!(red(&original), "initial image of {effect}");
             let moved = first.step(now + 0.25).unwrap();
+            let next = capture.present(moved.clone()).unwrap();
+            assert!(red(&next), "second image of {effect}");
+            assert!(original != next);
             let clear = moved.step(now + 1.5).unwrap();
             assert_eq!(clear.next_turn(), None);
-            let red = |image: &image::RgbaImage| image.pixels().any(|pixel| pixel[0] > pixel[1]);
-            let first = capture.present(first).unwrap();
-            let moved = capture.present(moved).unwrap();
-            assert!(red(&first) && red(&moved));
-            assert!(first != moved);
             assert!(!red(&capture.present(clear).unwrap()));
         });
         assert!(loom_bridge::loom_bridge_free(handle));

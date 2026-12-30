@@ -29,7 +29,7 @@ pub(super) enum Draw {
     #[cfg(feature = "desktop")]
     Dust(Rc<super::runtime_render::DustStep>, gpui::Point<Pixels>),
     #[cfg(feature = "desktop")]
-    DustPage(u64, loom_render::list::Surface, gpui::Point<Pixels>, f64),
+    DustPage(u64, u32, loom_render::list::Surface, gpui::Point<Pixels>, f64),
 }
 
 #[cfg(feature = "desktop")]
@@ -166,7 +166,7 @@ impl Stage {
                 Draw::Quad(step) => Draw::Quad(TimedQuad { clip, bounds: step.bounds + by, ..step.clone() }),
                 Draw::Particles(step, offset) => Draw::Particles(step.clone(), *offset + by),
                 Draw::Dust(step, offset) => Draw::Dust(step.clone(), *offset + by),
-                Draw::DustPage(handle, surface, offset, alpha) => Draw::DustPage(*handle, *surface, *offset + by, alpha * opacity),
+                Draw::DustPage(handle, hides, surface, offset, alpha) => Draw::DustPage(*handle, *hides, *surface, *offset + by, alpha * opacity),
                 Draw::Spin(step) => {
                     let placed = step.placed(by, clip);
                     if !step.current() {
@@ -375,6 +375,12 @@ impl Stage {
                 && !self.layers.reads_item(part.items.start, &area) && part.has_room(area)
                 && !part.rounds.iter().any(|round| round.trims(&area, self.scale));
         }
+        #[cfg(feature = "desktop")]
+        if matches!(part.draw, Draw::DustPage(..)) {
+            let area = layer::whole_pixels(part.clip, self.scale);
+            return part.has_room(area) && !self.layers.reads_item(part.items.start, &area)
+                && !part.rounds.iter().any(|round| round.trims(&area, self.scale));
+        }
         items.iter().all(|item| {
             matches!(item.shape, Shape::Quad(..) | Shape::Path(..) | Shape::Image(_) | Shape::Specks(_))
                 && layer::drawn(item).is_none_or(|area| !self.layers.reads_item(part.items.start, &area) && part.has_room(layer::whole_pixels(area, self.scale)))
@@ -509,8 +515,8 @@ impl Part {
             #[cfg(feature = "desktop")]
             Draw::Dust(step, by) => step.play(time, *by),
             #[cfg(feature = "desktop")]
-            Draw::DustPage(handle, surface, by, alpha) => {
-                crate::desktop::window::step_dust(*handle, *surface, *by, *alpha, time - staged_at())
+            Draw::DustPage(handle, hides, surface, by, alpha) => {
+                crate::desktop::window::step_dust(*handle, *hides, *surface, *by, *alpha, time - staged_at())
             }
             #[cfg(feature = "desktop")]
             Draw::Quad(step) => {
@@ -552,6 +558,11 @@ impl Part {
             let holds = self.wait >= 0. && s.holds(self, &frame.items);
             (frame, holds)
         });
+        #[cfg(feature = "desktop")]
+        if !holds && matches!(self.draw, Draw::DustPage(..)) {
+            self.due = f64::INFINITY;
+            return true;
+        }
         self.shown = Some(Scene::of(frame));
         (self.due, self.follows) = due(time, self.wait);
         holds
@@ -560,7 +571,7 @@ impl Part {
 
 impl Scene {
     #[cfg(feature = "desktop")]
-    pub(super) fn retain_dust(&mut self, handle: u64, surface: loom_render::list::Surface, count: usize) {
+    pub(super) fn retain_dust(&mut self, handle: u64, hides: u32, surface: loom_render::list::Surface, count: usize) {
         if count <= self.parts.iter().filter(|part| matches!(part.draw, Draw::Dust(..))).count() { return; }
         let wait = 1. / 30.;
         let (due, follows) = due(staged_at(), wait);
@@ -568,7 +579,7 @@ impl Scene {
         let items = 0..self.items().len();
         self.parts.clear();
         self.parts.push(Part {
-            number: 1, draw: Draw::DustPage(handle, surface, Default::default(), 1.), clip,
+            number: 1, draw: Draw::DustPage(handle, hides, surface, Default::default(), 1.), clip,
             rounds: Vec::new(), room: None, above: Vec::new(), items, shown: None, wait, due, follows,
         });
     }
