@@ -666,8 +666,9 @@ mod tests {
         assert_eq!(effects.running()[0].frame_at(9.), Frame { x: 17., y: 257., width: 26., height: 26. });
         effects.shown(1, 9., Some(0.5));
         let middle = effects.running()[0].frame_at(9.3);
-        assert!((middle.x + middle.width / 2. - (30. + 190. / 3.)).abs() < 0.01);
-        assert!((middle.y + middle.height / 2. - (270. - 210. / 3. + 400. / 9.)).abs() < 0.01);
+        let expected = Flight { from: [30., 270.], to: [220., 60.], elevation: 50., scale: 1. }.point(3);
+        assert!((middle.x + middle.width / 2. - expected[0]).abs() < 0.01);
+        assert!((middle.y + middle.height / 2. - expected[1]).abs() < 0.01);
         effects.expire(9.6);
         assert!(effects.moves(true));
         effects.expire(9.91);

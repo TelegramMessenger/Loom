@@ -326,6 +326,44 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_named_effects_complete_once_without_drawing_a_hidden_or_missing_target() {
+        let id = motion_tests::test_page(r#"import effects
+            state landed = 0
+            state missed = 0
+            state off = false
+            on land() { landed += 1 }
+            on hide() { off = true }
+            on play() { effects.play("effect:1", "status", ["then": "land"]) }
+            on missing() { effects.play("effect:1", "gone", ["then": "land"]) }
+            on fly() { effects.fly("sticker:1", "status", "status", ["then": "land"]) }
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 40, height: 40).offset(x: 200, y: 40).hidden(off).id("status")
+            }.frame(width: 300, height: 300)"#);
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            live.surface.renders_frames = true;
+            live.surface.draws_named_effects = true;
+        }
+        let first = at(id, 1., Some("play"), false);
+        assert_eq!(first.running.len(), 1);
+        super::effect_seen(first.running[0].0, false, true);
+        assert!(at(id, 1.1, None, false).running.is_empty());
+        assert_eq!(at(id, 1.2, None, false).counts[0], 1);
+        assert!(at(id, 2., Some("missing"), false).running.is_empty());
+        assert_eq!(at(id, 2.1, None, false).counts[0], 2);
+        assert!(at(id, 3., Some("fly"), true).running.is_empty());
+        assert_eq!(at(id, 3.1, None, true).counts[0], 3);
+        at(id, 4., Some("hide"), false);
+        assert!(at(id, 5., Some("play"), false).running.is_empty());
+        assert_eq!(at(id, 5.1, None, false).counts[0], 4);
+        assert_eq!(at(id, 6., None, false).counts[0], 4);
+        assert_eq!(effect_count(), 0);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_desktop_page_takes_named_effects_and_waits_for_the_picture_before_starting() {
         let id = page();
         {

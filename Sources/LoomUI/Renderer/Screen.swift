@@ -517,10 +517,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var session: LoomLayoutSession { openedSession ?? open() }
     let scrollActions = ScrollActions()
     let overlayEffects = OverlayEffects()
-    func hostEffects(at time: Double) -> ((Canvas) -> Double?)? {
-        overlayEffects.start(limit: OverlayEffectPlan.limit(for: runtime.trust), rightToLeft: rightToLeft, still: reducesMotion, rect: elementFrame)
-        return overlayEffects.count == 0 ? nil : { [unowned self] canvas in overlayEffects.draw(at: time) { painter.overlay($0, canvas, $1, $2) } }
-    }
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
     public let document: Document
     private var state: [String: Value]
