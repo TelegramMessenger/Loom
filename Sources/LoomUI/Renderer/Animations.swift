@@ -220,7 +220,6 @@ final class PathMaskFrame {
 }
 
 struct Shown {
-struct Shown {
     var frame: CGRect
     var opacity: Double
     var turn: Turn
