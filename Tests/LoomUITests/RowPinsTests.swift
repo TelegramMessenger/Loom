@@ -433,6 +433,8 @@ final class RowPinsTests: LoomUITestCase {
         let (list, pins, scroll) = try pair(Self.fixture("row-pin-held-headers"))
         self.scroll(list, scroll, to: 300)
         let plugin = try XCTUnwrap(pins.plugin(LoomRowPins.self))
+        var time = Date().timeIntervalSince1970 + 1
+        pins.rustPage?.clock = { time }
         XCTAssertEqual(try y("d1", in: pins), 200)
         pins.holdRowPins()
         var rows = Array(0..<40)
@@ -441,7 +443,10 @@ final class RowPinsTests: LoomUITestCase {
         pins.releaseRowPins(duration: 0.2, timing: CAMediaTimingFunction(name: .linear))
         XCTAssertTrue(plugin.changes.pendingRelease)
         XCTAssertNotNil(plugin.transition)
+        time += 0.1
+        let before = CACurrentMediaTime()
         list.updateNow()
+        let after = CACurrentMediaTime()
         XCTAssertFalse(plugin.changes.pendingRelease)
         XCTAssertNil(plugin.transition)
         XCTAssertEqual(try y("d1", in: pins), 250)
@@ -450,6 +455,12 @@ final class RowPinsTests: LoomUITestCase {
         let track = try XCTUnwrap(layer.animation(forKey: key) as? CAKeyframeAnimation)
         XCTAssertEqual(track.values?.compactMap { ($0 as? NSValue)?.pointValue.y }, [-50, 0])
         XCTAssertEqual(track.duration, 0.2)
+        let start = layer.convertTime(track.beginTime, to: nil)
+        XCTAssertGreaterThanOrEqual(start + 0.1, before - 0.001)
+        XCTAssertLessThanOrEqual(start + 0.1, after + 0.001)
+        let middle = LoomLayerPresentation.geometry(of: layer, at: start + 0.1)
+        XCTAssertEqual(250 + middle.position.y - layer.position.y, 225, accuracy: 0.01)
+        XCTAssertEqual(LoomLayerPresentation.geometry(of: layer, at: start + 0.201).position.y, layer.position.y, accuracy: 0.01)
     }
 
     func testAViewSlidesWhenItPassesFromOneLeaderToTheNext() throws {

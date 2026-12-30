@@ -45,7 +45,7 @@ extension LoomRowPins {
         }
         if !move.release.isEmpty, let transition {
             let key: String
-            if let slide = rowSlide, move.release.count == 2, abs(move.release[0].value - slide.distance) < 0.01 {
+            if let slide = rowSlide, move.release.count == 2, move.release[0].time == 0, abs(move.release[0].value - slide.distance) < 0.01 {
                 key = LoomRowMotion.positionKey
                 layer.add(slide.animation, forKey: key)
             } else {

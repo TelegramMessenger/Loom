@@ -522,8 +522,12 @@ impl RowPins {
                     let distance = old.top + old.drift(self.anchor - self.previous) - top;
                     if distance.abs() > 0.25 { motion.hop = Some((distance, HOP_DURATION)) }
                 }
-                if !surface.reduces_motion && follow.release.is_some() && let Some(old) = &self.frozen {
+                if !surface.reduces_motion && let Some(release) = &follow.release && let Some(old) = &self.frozen {
                     motion.release = old.release(entry, resting, top);
+                    if native && release.start < surface.now {
+                        let elapsed = (surface.now - release.start) / release.duration;
+                        for (time, _) in &mut motion.release { *time -= elapsed; }
+                    }
                 }
                 if native && !follow.path.is_empty() {
                     let mut turns = Vec::new();
