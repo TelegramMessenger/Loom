@@ -139,8 +139,8 @@ package final class LoomFollowHub {
         pending.removeAll()
     }
 
-    package func note(_ layer: CALayer, move: Bool = false) {
-        guard active || move else { return }
+    package func note(_ layer: CALayer) {
+        guard active else { return }
         dirty.insert(ObjectIdentifier(layer))
     }
 }
@@ -158,12 +158,6 @@ extension LoomFollowGeometry {
 }
 
 package enum LoomNativeFollow {
-    package enum Role {
-        case still
-        case motion
-        case move(follows: Bool)
-    }
-
     private static var serial: UInt64 = 0
     package static let keyPrefix = "loom.follow."
     package static let transformPaths: Set<String> = ["transform", "transform.translation.x", "transform.translation.y", "transform.scale", "transform.scale.x", "transform.scale.y"]
@@ -173,7 +167,6 @@ package enum LoomNativeFollow {
     package static let opacityPaths: Set<String> = ["opacity"]
     package static let none: Set<String> = []
     package static let matchedPositionKey = "loom.matched.position"
-    package static let moveKeys: Set<String> = ["position", "bounds"]
     package static let matchedSizeKey = "loom.matched.size"
     static let lateAge: CFTimeInterval = 0.02
 
@@ -183,11 +176,6 @@ package enum LoomNativeFollow {
     }
 
     package static func now() -> CFTimeInterval { CACurrentMediaTime() }
-
-    package static func role(of animation: CAAnimation, forKey key: String) -> Role {
-        if moveKeys.contains(key) { return .move(follows: animation.isRemovedOnCompletion && moveStep(animation) != nil) }
-        return isFollowable(animation, paths: layerPaths, repeating: true) ? .motion : .still
-    }
 
     package static func isFollowable(_ animation: CAAnimation, paths: Set<String>, repeating: Bool = false) -> Bool {
         if let group = animation as? CAAnimationGroup { return group.animations?.contains { isFollowable($0, paths: paths, repeating: repeating) } ?? false }
@@ -274,40 +262,6 @@ package enum LoomNativeFollow {
         move.add(position: from, to: source.position)
         move.add(bounds: CGRect(origin: .zero, size: startSize), to: CGRect(origin: .zero, size: endSize), anchor: source.anchorPoint)
         return additiveSteps(move, in: g, step: basic, original: basic, source: source, target: target.layer, stamp: stamp)
-    }
-
-    package static func moveStep(_ animation: CAAnimation?) -> CABasicAnimation? {
-        if let group = animation as? CAAnimationGroup {
-            guard let only = group.animations, only.count == 1 else { return nil }
-            return moveStep(only[0])
-        }
-        guard let basic = animation as? CABasicAnimation, basic.fromValue != nil, !basic.isAdditive || slidesToRest(basic) else { return nil }
-        return basic
-    }
-
-    private static func slidesToRest(_ animation: CABasicAnimation) -> Bool {
-        animation.keyPath == "position" && (animation.toValue as? NSValue)?.pointValue == .zero
-    }
-
-    package static func moveMirrors(position: CAAnimation?, bounds: CAAnimation?, source: CALayer, target: LoomFollowTarget, stamp: LoomFollowStamp, aboutCenter: Bool) -> LoomFollowedAnimations {
-        let moved = moveStep(position)
-        let sized = moveStep(bounds)
-        guard let original = moved != nil ? position : bounds, let step = moved ?? sized,
-              let g = LoomFollowGeometry(source: source, target: target) else { return LoomFollowedAnimations() }
-        var move = LoomFollowedMove()
-        if let moved {
-            guard let from = (moved.fromValue as? NSValue)?.pointValue else { return LoomFollowedAnimations() }
-            let rest = source.position
-            if moved.isAdditive {
-                move.add(position: CGPoint(x: rest.x + from.x, y: rest.y + from.y), to: rest)
-            } else {
-                move.add(position: from, to: (moved.toValue as? NSValue)?.pointValue ?? rest)
-            }
-        }
-        if let sized, let from = (sized.fromValue as? NSValue)?.rectValue {
-            move.add(bounds: from, to: (sized.toValue as? NSValue)?.rectValue ?? source.bounds, anchor: source.anchorPoint, aboutCenter: aboutCenter)
-        }
-        return additiveSteps(move, in: g, step: step, original: original, source: source, target: target.layer, stamp: stamp)
     }
 
     private static func additiveSteps(_ move: LoomFollowedMove, in g: LoomFollowGeometry, step: CABasicAnimation, original: CAAnimation, source: CALayer, target: CALayer, stamp: LoomFollowStamp) -> LoomFollowedAnimations {
