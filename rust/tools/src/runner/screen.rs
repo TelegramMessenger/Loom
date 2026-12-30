@@ -189,6 +189,7 @@ pub(super) struct Surface {
     pub palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
     pub rows: RowWindow,
     pub suspend_sources: bool,
+    pub runs_clocks: bool,
     pub record_app_actions: bool,
     pub pictures: Option<loom_runtime::host::PictureSource>,
 }
@@ -314,6 +315,9 @@ impl Screen<'_> {
             let name = f.name.as_str();
             let script = scenario.libraries.get(name);
             let source = simulate_mocks && f.kind == FunctionKind::Source;
+            if surface.runs_clocks && script.is_none() && matches!(name, "time.tick" | "time.now" | "time.frame") {
+                continue;
+            }
             let result = if f.kind != FunctionKind::Pure && !source {
                 None
             } else if let Some(v) = script {

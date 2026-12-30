@@ -314,6 +314,7 @@ pub(crate) fn run(file: &Path, env: &Environment, base: &Scenario, request: &Req
         }
     }
     page.themes = themes.into();
+    page.simulate_mocks = true;
     let beside = |given: Option<&str>, name: &str| given.map(PathBuf::from).or_else(|| nearby(file, name));
     let icons = request.icons.map(PathBuf::from).or_else(|| {
         let folders = file.ancestors().skip(1).take(4).flat_map(|folder| [folder.join("icons"), folder.join("assets/icons")]);
@@ -347,6 +348,7 @@ pub(crate) fn run(file: &Path, env: &Environment, base: &Scenario, request: &Req
         let (document, _) = compiled(file, &source, env, true)?;
         let mut long = drive::located(file, document, &libraries, env, None)?;
         long.themes = page.themes.clone();
+        long.simulate_mocks = true;
         let longer = env.strings.iter().map(|(key, text)| (key.clone(), set::longer(text))).collect();
         long.translations = super::Runner::with_strings(env, &longer)?.translations;
         let long = Check { page: &long, ..check };
@@ -417,6 +419,7 @@ impl Check<'_> {
             scale: if variant.is_some() { Some(1.) } else { self.scale },
             palette: Some(palette),
             pictures: Some(arrivals.source()),
+            runs_clocks: true,
             ..Surface::default()
         };
         Screen::run_on(self.page, &scenario, surface, |screen| {
