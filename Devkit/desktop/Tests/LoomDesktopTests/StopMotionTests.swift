@@ -79,11 +79,11 @@ final class StopMotionTests: XCTestCase {
     func testStoppedKeyframesDoNotStartOver() throws {
         try load(##"Rect().fill("#ff0000").frame(width: 40, height: 40).keyframes(opacity: [0, 1], duration: 1, curve: "linear", repeat: true).id("glass")"##)
         draw(0.5)
-        XCTAssertEqual(try shown("glass").opacity, 0.5, accuracy: 0.01)
+        XCTAssertEqual(screen.shownOpacity(of: try element("glass")), 0.5, accuracy: 0.01)
         view.removeLayerAnimations(id: "glass")
         for time in [0.6, 0.9, 1.4] {
             draw(time)
-            XCTAssertEqual(try shown("glass").opacity, 1, accuracy: 0.01, "\(time)")
+            XCTAssertEqual(screen.shownOpacity(of: try element("glass")), 1, accuracy: 0.01, "\(time)")
         }
     }
 
