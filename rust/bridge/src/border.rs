@@ -4444,8 +4444,8 @@ control_calls! {
     fn loom_overlay_limit(app:bool) -> usize = 0, {
         crate::overlay::limit(app)
     };
-    fn loom_host_keyframes(input:*const u8,count:usize,copies:bool,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        let Some(data) = lend(input, count, |input| crate::page::keyframes::frames(input?,copies)) else { return REFUSED_ANSWER };
+    fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        let Some(data) = lend(input, count, |input| crate::page::keyframes::frames(input?)) else { return REFUSED_ANSWER };
         let length = data.len();
         if length > capacity { return crate::bytes(|| Some(data)) }
         lend_mut(out, capacity, |out| {
@@ -5298,11 +5298,9 @@ control_calls! {
             }))).unwrap_or(refused)
         })
     };
-    fn loom_label_step(stack:label_stack::Stack, line:isize, remaining:isize, count:isize) -> u32 = label_stack::STOP,
-        stack.step(line, remaining, count);
-    fn loom_label_placement(stack:label_stack::Stack, lines:usize, alignment:u8,
-                            height:f64, spacing:f64, lift:f64) -> label_stack::Placement = Default::default(),
-        stack.placement(lines, alignment, height, spacing, lift);
+    fn loom_label_stack(stack:label_stack::Stack, alignment:u8, height:f64, spacing:f64, lift:f64)
+        -> label_stack::Stacking = Default::default(),
+        stack.stacking(alignment, height, spacing, lift);
     fn loom_label_lift(height:f64, spacing:f64, cap:f64, reference_height:f64, reference_cap:f64) -> f64 = 0.,
         label_stack::lift(height, spacing, cap, reference_height, reference_cap);
     fn loom_label_cut_width(width:f64, limit:f64, measured:f64, attempt:usize) -> f64 = 0.,
@@ -5615,10 +5613,6 @@ control_calls! {
     fn loom_shown_extend(start:isize,end:isize,index:isize) -> ShownRange = NO_RANGE, if index < 0 {ShownRange{start,end}} else {ShownRange{start:start.min(index),end:end.max(index)}};
 }
 
-control_calls! {
-    fn loom_access_shown_frame(clipped:bool,offscreen:bool,trusted:bool,visible:bool) -> u8 = 0, if trusted && !clipped && (offscreen || visible) {1} else if visible {2} else {0};
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn loom_access_flags(name:*const u8,length:usize) -> u8 {
     guard(1, || {
@@ -5626,8 +5620,6 @@ extern "C" fn loom_access_flags(name:*const u8,length:usize) -> u8 {
         shown_string(name,length,|s|Some(match s {
             "none"=>1,
             "sensitive"=>2,
-            "tabGroup"=>4,
-            _ if Role::exposes_children(s)=>12,
             _=>0,
         })).unwrap_or(1)
     })
@@ -5689,7 +5681,7 @@ extern "C" fn loom_access_tree(id: u64, sensitive: bool, surface: crate::page::S
 }
 
 control_calls! {
-    fn loom_access_bounds(item:crate::page::SpokenPlace,surface:crate::page::SpokenSurface,clipped:bool) -> ControlRect = ControlRect::default(), crate::page::spoken_bounds(item,surface,clipped).unwrap_or_default();
+    fn loom_access_bounds(item:crate::page::SpokenPlace,surface:crate::page::SpokenSurface,clipped:bool,part:ControlRect) -> ControlRect = ControlRect::default(), crate::page::spoken_bounds(item,surface,clipped,part).unwrap_or_default();
 }
 
 #[unsafe(no_mangle)]
