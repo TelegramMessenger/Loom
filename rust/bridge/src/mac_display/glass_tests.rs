@@ -94,16 +94,16 @@ fn an_unblended_group_leaves_the_covered_pane_in_paint_order() {
 #[test]
 fn a_covered_pane_does_not_prevent_a_later_uncovered_pane_from_joining() {
     let tree = collect(r#"ZStack(alignment: .topLeading) {
-        ZStack {}.frame(width: 40, height: 20).glass(radius: 10)
-        Rect().fill(.accent).frame(width: 60, height: 24).offsetY(40)
+        Rect().fill(.accent).frame(width: 60, height: 24)
         ZStack {}.frame(width: 40, height: 20).glass(radius: 10).offsetY(40)
+        ZStack {}.frame(width: 40, height: 20).glass(radius: 10)
         ZStack {}.frame(width: 40, height: 20).glass(radius: 10).offsetY(80)
     }.frame(width: 160, height: 120).glassGroup()"#);
     let group = &tree.nodes.iter().find(|(_, n)| n.style.kind == GLASS_GROUP).unwrap().1;
     let offsets = group.children.iter().map(|id| {
         tree.nodes.iter().find(|(node, _)| node == id).unwrap().1.style.frame[1]
     }).collect::<Vec<_>>();
-    assert_eq!(offsets, [0., 80.]);
+    assert_eq!(offsets, [40., 80.]);
     assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 40).count(), 3);
 }
 
