@@ -330,14 +330,17 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         var parent = drawn[id << 8 | UInt64(LoomMacResource.media.rawValue)]?.layer.superlayer
         var levels = LoomFollowedLevels(), fade: (CALayer, CAAnimation)?
         while let layer = parent, layer !== root, layer !== display.upperRoot, layer !== display.lowerRoot {
-            let track = layer.animation(forKey: "opacity")
+            let track = layer.animation(forKey: "opacity").flatMap { LoomNativeFollow.isFollowable($0, paths: LoomNativeFollow.opacityPaths) ? $0 : nil }
             if levels.add(layer.opacity, moves: track != nil), let track { fade = (layer, track) }
             parent = layer.superlayer
         }
-        guard let (source, track) = fade else { return }
+        guard let (source, track) = fade else {
+            if view.followedTargets.contains(target) { view.followedTargets.release(target, ownsFilters: target is LoomLayer) }
+            return
+        }
         view.followedOpacity.apply(levels.rest, to: control.view)
         let destination = LoomFollowTarget(layer: target, space: root)
-        let animations = LoomNativeFollow.mirrors(of: track, from: source, to: destination, stamp: LoomNativeFollow.stamp(), paths: LoomNativeFollow.opacityPaths, opacityFactor: levels.still, repeating: true)
+        let animations = LoomNativeFollow.mirrors(of: track, from: source, to: destination, stamp: LoomNativeFollow.stamp(), paths: LoomNativeFollow.opacityPaths, opacityFactor: levels.still)
         view.followedTargets.apply(animations.prefixed(LoomNativeFollow.keyPrefix + "opacity.\(levels.still)"), to: target, ownsFilters: target is LoomLayer)
     }
 
@@ -347,10 +350,9 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private static func trackKey(_ path: String) -> String { path == "opacity" ? LoomNativeFollow.keyPrefix + "slot.opacity" : "loom.slot." + path }
 
     private func playTracks(_ next: [ObjectIdentifier: MediaTracks]) {
-        for (key, old) in mediaTracks where old.pose != nil && next[key]?.pose == nil {
-            view.applyNativePose(.identity, to: old.control)
-        }
-        for (key, old) in mediaTracks where next[key]?.tracks != old.tracks {
+        for (key, old) in mediaTracks {
+            if old.pose != nil && next[key]?.pose == nil { view.applyNativePose(.identity, to: old.control) }
+            guard next[key]?.tracks != old.tracks else { continue }
             let layer = old.control.view.layer, mask = (view.scenePlane(of: old.control) ?? layer)?.mask
             for name in Self.trackKeys { layer?.removeAnimation(forKey: name); mask?.removeAnimation(forKey: name) }
             mask?.masksToBounds = false

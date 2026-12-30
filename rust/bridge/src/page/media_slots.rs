@@ -436,7 +436,10 @@ const MOST_SAMPLES: f64 = 2048.;
 fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame, ordinary: bool, now: f64) -> Option<Vec<Handed>> {
     let own_window = |i: usize| has_window && i == 0;
     let loops: Vec<_> = chain.iter().enumerate().map(|(i, link)| {
-        if ordinary { return layout.slot_track(link.element, now) }
+        if ordinary {
+            return layout.slot_track(link.element, now)
+                .filter(|track| i == 0 || track.span().is_some_and(|span| span[3] <= 1.))
+        }
         layout.handed_track(link.element).filter(|track| track.has(LoopPart::Matrix) || own_window(i))
     }).collect();
     let spans = loops.iter().flatten().map(|track| track.span()).collect::<Option<Vec<_>>>()?;
@@ -1519,6 +1522,30 @@ fn moment(rows: &[Vec<f64>], progress: f64) -> Vec<f64> {
 fn rest_frame(corners: [[f64; 2]; 4]) -> [f64; 4] {
     let [a, _, _, d] = corners;
     [a[0], a[1], d[0] - a[0], d[1] - a[1]]
+}
+
+#[test]
+fn a_repeating_fade_belongs_to_the_media_itself_and_not_to_its_ancestor() {
+    use super::{host, motion_tests::{change, hosted, test_document}};
+    let keys = r#".keyframes(opacity: on ? [1, 0.2] : [], duration: 2, repeat: 1000, autoreverse: true, curve: "linear")"#;
+    for own in [false, true] {
+        let media = r#"Media("a").frame(width: 50, height: 50)"#;
+        let source = format!("state on = false\nVStack {{ {media}{} }}{}", if own { keys } else { "" }, if own { "" } else { keys });
+        let id = hosted(host::tests::hosted_document(&test_document(&source), 1));
+        change(id, 0.5, false);
+        change(id, 1., true);
+        let tracks = slot_tracks(id);
+        if own {
+            let [(9, span, rows)] = &tracks[..] else { panic!("tracks: {}", tracks.len()) };
+            assert_eq!(*span, [1., 2., 1., 1000., 0.]);
+            assert_eq!(rows, &[vec![0., 1.], vec![1., 0.2]]);
+        } else {
+            assert!(tracks.is_empty());
+        }
+        change(id, 1.1, false);
+        assert!(slot_tracks(id).is_empty());
+        assert!(crate::free(id));
+    }
 }
 
 #[test]
