@@ -2,6 +2,10 @@ import Foundation
 import LoomCore
 
 final class OverlayEffects {
+    static func uses(_ document: Document) -> Bool {
+        document.functions.contains("effects.play") || document.functions.contains("effects.fly")
+    }
+
     private weak var screen: Screen?
     var host: ((_ name: String, _ arguments: [Value], _ call: LoomCall) -> Bool)?
 

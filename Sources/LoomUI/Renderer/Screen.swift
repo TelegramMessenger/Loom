@@ -864,7 +864,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func installed(in libraries: LoomLibraries) -> LoomLibraries {
-        var installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
+        var installed = scrollActions.install(in: libraries, for: document)
+        if OverlayEffects.uses(document) { installed = overlayEffects.install(in: installed, for: document) }
         if let scenes { installed = scenes.install(in: installed) }
         return installed
     }

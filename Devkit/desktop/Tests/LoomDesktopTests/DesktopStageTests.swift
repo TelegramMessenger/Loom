@@ -4488,6 +4488,34 @@ final class DesktopStageTests: LayerWindowTestCase {
         return theme
     }
 
+    func testAnImportedComponentGetsItsFirstEffectPluginAfterReload() throws {
+        let view = try shownView("Rect().frame(width: 40, height: 40).id(\"row\")",
+                                 CGRect(x: 100, y: 200, width: 100, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }))
+        var requested: [String] = []
+        view.overlayEffects = { name, _ in
+            requested.append(name)
+            return Sticker()
+        }
+        let source = """
+        import tiles from "./tiles.loom"
+        tiles.Tile()
+        """
+        let component = """
+        import effects
+        component Tile() {
+            Rect().frame(width: 40, height: 40).onTap { effects.play("burst", "row", ["size": 20]) }.id("row")
+        }
+        """
+        let document = try LoomCompiler.compile(source, modules: { path, _ in LoomModuleSource(id: path, text: component) })
+        XCTAssertTrue(document.functions.contains("effects.play"))
+        view.update(context: view.context, document: document)
+        draw()
+        try click("row", in: view)
+        XCTAssertEqual(requested, ["burst"])
+        XCTAssertEqual(shown("picture").count, 1)
+        XCTAssertEqual((view.surface as? Screen)?.overlayEffects.count, 0)
+    }
+
     func testAnEffectOfTheHostIsDrawnOverItsDocument() throws {
         let source = """
         import effects
