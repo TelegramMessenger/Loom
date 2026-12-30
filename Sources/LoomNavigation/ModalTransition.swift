@@ -100,16 +100,14 @@ public final class LoomModalTransition {
 
     private func track() -> (LoomModalTrack, [ModalMorphFrame]) {
         let scale = settings.durationScale()
-        var track = LoomModalTrack()
-        func read(_ capacity: Int) -> [ModalMorphFrame] {
-            Array(unsafeUninitializedCapacity: capacity) { frames, count in
-                guard let start = frames.baseAddress else { return }
-                track = player.use { loom_modal_track($0, scale, start, capacity) }
-                count = track.count <= capacity ? track.count : 0
-            }
+        var frames = Array(repeating: ModalMorphFrame(), count: 128)
+        func read(_ capacity: Int) -> LoomModalTrack { player.use { loom_modal_track($0, scale, &frames, capacity) } }
+        var track = read(frames.count)
+        if track.count > frames.count {
+            frames = Array(repeating: ModalMorphFrame(), count: track.count)
+            track = read(track.count)
         }
-        let frames = read(128)
-        return (track, track.count > 128 ? read(track.count) : frames)
+        return (track, Array(frames.prefix(track.count)))
     }
 
     private func play() {
