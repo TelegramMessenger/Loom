@@ -62,6 +62,7 @@ pub struct Surface {
     pub app_active: bool,
     pub draws_below: f64,
     pub renders_frames: bool,
+    pub draws_named_effects: bool,
     pub capturing: bool,
     pub layout_only: bool,
     pub fields: FieldHost,
@@ -591,13 +592,14 @@ impl<'doc> Page<'doc> {
     }
 
     #[inline(never)]
-    fn unpresented(session: Box<Session<'doc>>, surface: Surface, config: OpenConfig) -> Result<Box<Self>> {
+    fn unpresented(mut session: Box<Session<'doc>>, surface: Surface, config: OpenConfig) -> Result<Box<Self>> {
         surface.validate()?;
         if config.host_insets.is_some_and(|all| all.iter().any(|n| !(0.0..=1e7).contains(n))) {
             return Err(Error::InvalidReference);
         }
         let mut display = Box::<Display>::default();
         display.scene_only = config.scene_only;
+        session.draws_named_effects = surface.draws_named_effects;
         let facts = session.document().facts();
         display.exits = config.exits;
         display.skip_field_labels = facts.skip_field_labels;
@@ -2162,6 +2164,10 @@ impl<'doc> Page<'doc> {
 
     pub fn drain_effects(&mut self) -> Vec<u64> {
         self.effects.drain()
+    }
+
+    pub fn picture_shown(&mut self, number: u64, now: f64, length: Option<f64>) {
+        self.effects.shown(number, now, length);
     }
 
     pub fn number_effects(&mut self, begin: impl FnMut(&str, bool) -> u64, is_over: impl FnMut(u64) -> bool) -> Vec<u64> {
@@ -4859,6 +4865,7 @@ impl<'doc> Page<'doc> {
             .map(|state| state.controls.capture(&mut self.session));
         let prior = self.session.revision();
         self.layout.hear_typing(&self.session, events);
+        self.session.draws_named_effects = surface.draws_named_effects;
         self.session.step_with_more(&mut self.layout, events)?;
         self.session.keep_animation(self.host_animation.take());
         let scene_frame = surface.now > self.surface.now && self.session.scene_moving();

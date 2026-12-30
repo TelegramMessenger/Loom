@@ -1,9 +1,24 @@
 use loom_runtime::{page::Page, session::Input};
 
 pub(super) fn sync(page: &mut Page<'_>) {
-    for number in page.number_effects(crate::reels::effect_begin, |number| crate::reels::effect_note(number, 0)) {
+    let mut shown = Vec::new();
+    for number in page.number_effects(|name, flies| {
+        if crate::reels::draws(name) { crate::reels::effect_begin(name, flies) } else { crate::reels::start_effect(flies) }
+    }, |number| {
+        if let Some((now, length)) = crate::reels::take_picture(number) {
+            shown.push((number, now, length));
+        }
+        crate::reels::effect_note(number, 0)
+    }) {
         crate::reels::effect_end(number);
     }
+    for (number, now, length) in shown {
+        page.picture_shown(number, now, length);
+    }
+}
+
+pub fn picture_shown(number: u64, now: f64, length: Option<f64>) {
+    crate::reels::picture_shown(number, now, length);
 }
 
 pub fn effect_seen(number: u64, has_ended: bool, has_failed: bool) {
@@ -307,6 +322,36 @@ mod tests {
         let seen = at(id, 11., Some("aim"), false);
         assert_eq!((seen.running.len(), seen.moves, effect_count()), (0, true, 0));
         assert_eq!(at(id, 11.1, None, false).counts, [10, 0]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_desktop_page_takes_named_effects_and_waits_for_the_picture_before_starting() {
+        let id = page();
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            live.surface.renders_frames = true;
+            live.surface.draws_named_effects = true;
+        }
+        let first = at(id, 1., Some("host"), false);
+        assert!(first.hosted.is_empty());
+        assert_eq!(first.running.len(), 3);
+        assert_eq!(first.running[0].1, "sticker");
+        assert!(first.running[1].3);
+        assert_eq!(first.running[2].1, "frames:a:once");
+        let late = at(id, 9., None, false);
+        assert_eq!(late.running.len(), 2);
+        assert_eq!(late.running[1].2, first.running[1].2);
+        assert!(!late.moves);
+        picture_shown(late.running[0].0, 9., Some(0.5));
+        effect_seen(late.running[1].0, false, true);
+        let shown = at(id, 9.1, None, false);
+        assert_eq!((shown.running.len(), shown.due, shown.moves), (1, 9.5, true));
+        assert_eq!(at(id, 9.6, None, false).counts[0], 1);
+        assert_eq!(at(id, 10., None, false).counts[0], 1);
+        assert_eq!(effect_count(), 0);
         assert!(crate::free(id));
     }
 
