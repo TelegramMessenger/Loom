@@ -310,6 +310,10 @@ impl Display {
         &self.ops[first..end]
     }
 
+    pub fn empty_on_same_surface(&self) -> Self {
+        Self { shown: self.surface().map(|(size, grid)| ([0; 5], size, grid)), ..Self::default() }
+    }
+
     pub fn surface(&self) -> Option<(Size, Grid)> {
         self.shown.map(|(_, size, grid)| (size, grid))
     }
