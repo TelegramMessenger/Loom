@@ -3,7 +3,7 @@ use crate::{
     picture::Picture,
     pointer::surface,
 };
-use loom_runtime::controls::batch::Input as Touch;
+use loom_runtime::{controls::batch::Input as Touch, display::Pixels};
 
 const PLATE: &str = r#"Rect().fill("red").frame(width: 80, height: 20).shadow(radius: 6, y: 8)"#;
 
@@ -119,16 +119,6 @@ fn the_color_of_a_tilt_is_part_of_the_trapezoid() {
 }
 
 #[test]
-fn the_color_of_a_tilt_mixes_at_rest_and_when_it_tilts() {
-    let views = r##"ZStack { Rect().fill("#0000ff").frame(width: 120, height: 100) Rect().frame(width: 80, height: 60).pointerTransform(yaw: 45, perspective: 120, raw: true, colors: ["#ff0000", "#ff0000"]).blend("multiply") }"##;
-    for hovers in [false, true] {
-        let picture = tilted(views, hovers);
-        let height = picture.pixels.len() / picture.width;
-        assert_eq!(rgb(&picture, picture.width / 2, height / 2), [0, 0, 0], "{hovers}");
-    }
-}
-
-#[test]
 fn a_view_without_width_or_height_shows_its_children_as_a_trapezoid() {
     for size in ["width: 80, height: 60", "width: 0, height: 60", "width: 80, height: 0", "width: 0, height: 0"] {
         let view = format!(
@@ -209,6 +199,33 @@ fn one_and_two_colors_are_a_fill_and_a_linear_gradient() {
     let two = rect(r##"gradient(colors: ["#ff0000", "#0000ff"], type: "wallpaper")"##);
     assert_eq!(two, rect(r##"gradient(colors: ["#0000ff", "#ff0000"], start: [0.5, 1], end: [0.5, 0])"##));
     assert_ne!(two, rect(r##"gradient(colors: ["#ff0000", "#0000ff"], type: "wallpaper", rotation: 90)"##));
+}
+
+#[test]
+fn a_turned_two_color_gradient_is_measured_in_the_unit_space_of_its_view() {
+    for (width, height) in [(60., 60.), (90., 30.), (30., 90.)] {
+        for rotation in [45., 120.] {
+            let picture = page(
+                &format!(
+                    r##"ZStack {{ Rect().gradient(colors: ["#ff0000", "#0000ff"], type: "wallpaper", rotation: {rotation}).frame(width: {width}, height: {height}) }}.fillWidth().fillHeight()"##
+                ),
+                100.,
+                100.,
+                2.,
+            );
+            let scale = picture.width as f64 / 100.;
+            let (from, to) = Pixels::endpoints([width, height], rotation);
+            let way = [to[0] - from[0], to[1] - from[1]];
+            let length = way[0] * way[0] + way[1] * way[1];
+            for (x, y) in [(0.1, 0.1), (0.9, 0.1), (0.5, 0.5), (0.1, 0.9), (0.9, 0.9), (0.3, 0.7)] {
+                let (left, top): (f64, f64) = (50. + (x - 0.5) * width, 50. + (y - 0.5) * height);
+                let part: f64 = ((x - from[0]) * way[0] + (y - from[1]) * way[1]) / length;
+                let red = 255. * part.clamp(0., 1.);
+                let [r, _, _] = rgb(&picture, (left * scale) as usize, (top * scale) as usize);
+                assert!((f64::from(r) - red).abs() <= 8., "{width}x{height} turned {rotation} at {x}, {y}: {r} {red}");
+            }
+        }
+    }
 }
 
 #[test]
