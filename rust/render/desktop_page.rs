@@ -694,6 +694,7 @@ impl NativePage {
                             && !images.tiles.is_empty()
                         {
                             let origin = desktop_text::host_origin(images.size, &request).map(|v| (v * scale).round() / scale);
+                            desktop_text::clip_host_text(output);
                             return images.draw(origin, output);
                         }
                     }

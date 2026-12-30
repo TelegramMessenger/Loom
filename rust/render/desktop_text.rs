@@ -25,15 +25,20 @@ pub(super) fn place_host_text(layout: &HostTextLayout, request: &TextRequest<'_>
             || max_x > view.x + view.width + OUTSET[0]
             || max_y > view.y + view.height + OUTSET[1]
         {
-            output.set_clip(Some(Frame {
-                x: view.x - OUTSET[0],
-                y: view.y - OUTSET[1],
-                width: view.width + 2. * OUTSET[0],
-                height: view.height + 2. * OUTSET[1],
-            }));
+            clip_host_text(output);
         }
     }
     origin
+}
+
+pub(super) fn clip_host_text(output: &mut TextOutput<'_>) {
+    let view = output.view();
+    output.set_clip(Some(Frame {
+        x: view.x - OUTSET[0],
+        y: view.y - OUTSET[1],
+        width: view.width + 2. * OUTSET[0],
+        height: view.height + 2. * OUTSET[1],
+    }));
 }
 
 pub(super) fn host_origin([width, height]: [f64; 2], request: &TextRequest<'_>) -> [f64; 2] {
