@@ -207,6 +207,19 @@ extension Track where Value == CGPoint {
     }
 }
 
+final class PathMaskFrame {
+    let path: PathFrame?
+    let width: Double?
+    let trim: StrokeTrim
+
+    init(path: PathFrame?, width: Double?, trim: StrokeTrim) {
+        self.path = path
+        self.width = width
+        self.trim = trim
+    }
+}
+
+struct Shown {
 struct Shown {
     var frame: CGRect
     var opacity: Double
