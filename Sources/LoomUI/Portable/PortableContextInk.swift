@@ -9,13 +9,11 @@ public struct LoomInkScene {
     public let frame: CGRect
     public let theme: LoomTheme
     public let labels: [String: LoomCoreTextBackend.Label]
-    let page: LoomInkPage
-    package func emission(_ element: Element) -> (handle: UInt64, instance: Int)? { page.emission(element) }
+    package let session: LoomRustSession?
 }
 
 public protocol LoomInkBackend: LoomPictureBackend {
     func image(of scene: LoomInkScene, width: Int, height: Int, space: LoomColorSpace?, over previous: LoomPixelImage?) -> LoomPixelImage?
-    func draw(_ scene: LoomInkScene, in context: LoomDrawingContext, dirtyRect: CGRect) -> Bool
 }
 
 public final class LoomContextInk {
@@ -33,34 +31,43 @@ public final class LoomContextInk {
         if refonts { measurer.reset() }
         self.labels = labels
         resources &+= 1
-        page.place(state, size, scale: 2, resources: resources)
+        let colors = resolved.colors.compactMapValues { LoomTheme.srgbComponents($0).map { Value.list($0.map { .double(min(1, max(0, $0))) }) } }
+        guard page.session?.request([.string("theme"), .record(colors), .null]) != nil else { return }
+        page.place(state, size, scale: 2, resources: resources, dark: resolved.isDark)
     }
 
     private var inkBackend: LoomInkBackend? { LoomPictureBackends.current as? LoomInkBackend }
 
     var scene: LoomInkScene {
-        LoomInkScene(document: page.document, root: page.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels, page: page)
+        LoomInkScene(document: page.document, root: page.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels, session: page.session)
     }
 
     public func attachmentImage() -> LoomImage? { renderedImage(scale: 2).map { LoomImage($0, size: size) } }
 
     public func renderedImage(scale: CGFloat, colorSpace: LoomColorSpace? = nil, over previous: LoomPixelImage? = nil) -> LoomPixelImage? {
         guard let pixels = Self.renderPixels(in: CGRect(origin: .zero, size: size), scale: scale, over: previous) else { return nil }
-        return image(width: pixels.width, height: pixels.height, space: colorSpace, over: previous)
+        return inkBackend?.image(of: scene, width: pixels.width, height: pixels.height, space: colorSpace, over: previous)
     }
 
     public func renderedImage(pixelWidth: Int, pixelHeight: Int, space: LoomColorSpace, quality: LoomPictureDrawing.Quality = .automatic, isOpaque: Bool = false) -> LoomPixelImage? {
         guard size.width > 0, size.height > 0, pixelWidth > 0, pixelHeight > 0 else { return nil }
-        return image(width: pixelWidth, height: pixelHeight, space: space, over: nil)
-    }
-
-    private func image(width: Int, height: Int, space: LoomColorSpace?, over previous: LoomPixelImage?) -> LoomPixelImage? {
-        inkBackend?.image(of: scene, width: width, height: height, space: space, over: previous)
+        return inkBackend?.image(of: scene, width: pixelWidth, height: pixelHeight, space: space, over: nil)
     }
 
     @discardableResult
     public func draw(in context: LoomDrawingContext, dirtyRect: CGRect, flipped: Bool = true) -> Bool {
-        inkBackend?.draw(scene, in: context, dirtyRect: dirtyRect) == true || (context as? LoomBitmapContext)?.draw(self, dirtyRect: dirtyRect) == true
+        (context as? LoomBitmapContext)?.draw(self, dirtyRect: dirtyRect) == true
+    }
+
+    var drawnFrame: CGRect { drawnFrame(of: page.root, from: .zero) }
+
+    private func drawnFrame(of element: Element, from origin: CGPoint) -> CGRect {
+        let style = element.style, frame = element.frame.offsetBy(dx: origin.x + style.offsetX, dy: origin.y + style.offsetY)
+        guard !style.hidden else { return .null }
+        guard [.rect, .circle, .zstack, .vstack, .hstack, .spacer].contains(element.kind) || element.kind.isTransparent, style.snapshot.isPlainLeaf,
+              !LoomInkShadow.isNeeded(by: style), LoomInkTurn(style, frame: frame) == LoomInkTurn.none else { return .infinite }
+        let isDrawn = style.background != nil || style.borderWidth > 0 || element.kind == .rect || element.kind == .circle
+        return element.children.reduce(isDrawn ? frame.insetBy(dx: -1, dy: -1) : .null) { $0.union(drawnFrame(of: $1, from: element.kind.isTransparent ? origin : frame.origin)) }
     }
 
     func picture(in visible: CGRect, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {

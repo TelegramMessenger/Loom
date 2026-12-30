@@ -95,6 +95,12 @@ impl PlatformTextSystem for AndroidTextSystem {
         self.system.prewarm_fonts(fonts);
     }
 
+    fn trim_caches(&self, mode: gpui::TextCacheTrimMode) {
+        if matches!(mode, gpui::TextCacheTrimMode::Hidden) {
+            self.system.trim_caches(mode)
+        }
+    }
+
     fn font_metrics(&self, font: FontId) -> FontMetrics {
         self.system.font_metrics(font)
     }

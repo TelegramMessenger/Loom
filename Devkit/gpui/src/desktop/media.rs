@@ -70,6 +70,7 @@ const BLURRED: f32 = 1.1;
 const GROWING: Range<f32> = 1.005..1.5;
 const RETRY_FILE: Duration = Duration::from_secs(2);
 
+#[derive(Clone)]
 struct Pixmap {
     width: u32,
     height: u32,
@@ -129,7 +130,7 @@ impl StillImages {
         hash
     }
 
-    fn intern(&mut self, mut pixels: Pixmap) -> Pixmap {
+    fn record_insertion(&mut self) {
         self.insertions = self.insertions.wrapping_add(1);
         if self.insertions % 256 == 0 {
             self.by_content.retain(|_, bucket| {
@@ -138,6 +139,18 @@ impl StillImages {
             });
             self.shared.retain(|_, weak| weak.strong_count() != 0);
         }
+    }
+
+    fn share(&mut self, pixels: &Pixmap) -> Pixmap {
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.shared.entry(pixels.image.id) {
+            slot.insert(Arc::downgrade(&pixels.image));
+            self.record_insertion();
+        }
+        pixels.clone()
+    }
+
+    fn intern(&mut self, mut pixels: Pixmap) -> Pixmap {
+        self.record_insertion();
         let key = (pixels.width, pixels.height, Self::fingerprint(pixels.bytes()));
         if let Some(bucket) = self.by_content.get_mut(&key) {
             bucket.retain(|weak| weak.strong_count() != 0);
@@ -379,6 +392,7 @@ struct Media {
     handle: u64,
     ticket: u64,
     host_ticket: u64,
+    inline: Option<Box<Inline>>,
     derived_ticket: u64,
     owners: u32,
     path: String,
@@ -465,6 +479,10 @@ impl Media {
     }
 
     fn can_shrink(&self) -> bool {
+        !self.shrunk && self.can_return_to_thumbnail()
+    }
+
+    fn can_return_to_thumbnail(&self) -> bool {
         let is_shown_smaller = (1..self.size.0.max(self.size.1)).contains(&self.rest);
         self.whole && self.idle > 0 && !self.softens && self.wanted.is_none() && is_shown_smaller
     }
@@ -499,7 +517,7 @@ impl Media {
             return;
         }
         let side = if self.enlarged { u32::MAX } else { side };
-        if side < u32::MAX || self.shrunk {
+        if side < u32::MAX {
             self.rest = side;
         }
         self.wanted = Some(0);
@@ -741,6 +759,42 @@ pub fn reset() {
     }
 }
 
+struct Inline {
+    key: u64,
+    pane: u32,
+    index: u32,
+    frame: loom_render::Frame,
+    size: (u32, u32),
+}
+
+impl Inline {
+    fn matches(&self, index: u32, frame: loom_render::Frame, size: (u32, u32)) -> bool {
+        self.pane == super::panes::current() && self.index == index && self.frame == frame && self.size == size
+    }
+}
+
+pub(super) fn mount_inline(id: u32, index: u32, frame: loom_render::Frame) -> u32 {
+    STORE.with_borrow_mut(|s| {
+        let Some(media) = s.items.get_mut(id.wrapping_sub(1) as usize) else { return 0 };
+        if media.handle == hosted::HANDLE && media.host_ticket != 0
+            && media.inline.as_ref().is_none_or(|slot| !slot.matches(index, frame, media.size))
+        {
+            media.inline = Some(Box::new(Inline { key: media.host_ticket, pane: super::panes::current(), index, frame, size: media.size }));
+        }
+        media.content
+    })
+}
+
+pub(super) fn update_inline(id: u32, index: u32, frame: loom_render::Frame) -> bool {
+    let Some((key, data)) = STORE.with_borrow(|s| {
+        let media = s.items.get(id.wrapping_sub(1) as usize)?;
+        let slot = media.inline.as_ref()?.as_ref();
+        if !slot.matches(index, frame, media.size) { return None; }
+        Some((slot.key, media.pixels.as_ref()?.image.clone()))
+    }) else { return false };
+    window::update_inline(key, data)
+}
+
 pub fn still(id: u32) -> Option<Arc<RenderImage>> {
     STORE.with_borrow(|s| prepare(s.items.get(id.wrapping_sub(1) as usize)?.pixels.as_ref()?, 0))
 }
@@ -920,6 +974,11 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
 pub fn release_closed(cx: &mut App) {
     let retired = STORE.with_borrow_mut(|s| {
         s.shrink_closed(0);
+        for (index, media) in s.items.iter_mut().enumerate() {
+            if media.can_return_to_thumbnail() {
+                media.fit(s.generation, index as u32);
+            }
+        }
         let mut retired = std::mem::take(&mut s.retired);
         remove_live_retirements(s, &mut retired);
         retired
@@ -1126,7 +1185,14 @@ pub fn loom_image_paint(
     let whole = Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: unit_opacity(opacity), data };
     match strips::place(id, seen(tint), &whole) {
         Some(strips) => strips.into_iter().for_each(stage::image),
-        None => stage::image(whole),
+        None => {
+            let key = STORE.with_borrow(|s| s.items.get(id.wrapping_sub(1) as usize)?.inline.as_ref().map(|slot| slot.key));
+            if let Some(key) = key.filter(|_| seen(tint) == 0) {
+                stage::inline(key, whole);
+            } else {
+                stage::image(whole);
+            }
+        }
     }
     true
 }
@@ -2017,6 +2083,35 @@ pub mod tests {
         assert!(paint_wide(ids[0], 400., 1.) && is_reading(ids[0]));
         wait_until(|| kept(ids[0]) == Some((800, 600)));
         reset();
+    }
+
+    #[test]
+    fn memory_pressure_returns_zoomed_photos_to_their_list_size_only_after_they_leave() {
+        let _guard = exclusive();
+        reset();
+        let cx = gpui::TestAppContext::single();
+        cx.update(|cx| super::super::window::follow_memory(cx));
+        let photos = ["zoomed", "visible"].map(|name| Photo::new(name, 1600, 1200));
+        let ids = photos.each_ref().map(Photo::open);
+        wait_until(|| ids.map(|id| paint_wide(id, 100., 1.)) == [true; 2]);
+        for _ in 0..3 {
+            for id in ids {
+                assert!(paint_wide(id, 800., 1.));
+            }
+            wait_until(|| ids.map(kept) == [Some((1600, 1200)); 2]);
+            for _ in 0..2 {
+                assert!(paint_wide(ids[1], 800., 1.));
+                STORE.with_borrow_mut(retire_idle);
+            }
+            assert_eq!(cpu_bytes(), 2 * 1600 * 1200 * 4);
+            gpui::Platform::callbacks(cx.platform()).memory_warning.with(|callback| callback());
+            wait_until(|| !ids.into_iter().any(is_reading));
+            assert_eq!(cpu_bytes(), (200 * 150 + 1600 * 1200) * 4);
+            assert_eq!(ids.map(kept), [Some((200, 150)), Some((1600, 1200))]);
+            assert!(paint_wide(ids[0], 100., 1.) && !is_reading(ids[0]));
+        }
+        reset();
+        stage::reset();
     }
 
     #[test]

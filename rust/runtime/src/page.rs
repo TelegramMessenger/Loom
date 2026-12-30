@@ -43,6 +43,7 @@ pub enum ContextMenu {
 pub struct ButtonFeedback {
     pub enabled: bool,
     pub hover: bool,
+    pub keeps_size: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -253,6 +254,7 @@ pub struct Page<'doc> {
     follows_pointer: bool,
     reveals_focus: bool,
     framed_at: Option<f64>,
+    codes_shown: Option<(u64, Surface)>,
     slides: crate::layout::slides::Slides,
     session: Box<Session<'doc>>,
     layout: Box<PageLayout>,
@@ -626,6 +628,7 @@ impl<'doc> Page<'doc> {
             follows_pointer: false,
             reveals_focus: false,
             framed_at: None,
+            codes_shown: None,
             slides: Default::default(),
             session,
             layout,
@@ -2141,6 +2144,7 @@ impl<'doc> Page<'doc> {
                     budget.charge(1 + self.session.instances().len() + id.len()).ok()?;
                     let at = self.named_instance(id).filter(|_| !id.is_empty())?;
                     let laid = self.layout.laid_instance(&self.session, at)?;
+                    self.layout.element(laid as usize).filter(|&element| !self.layout.is_hidden(element))?;
                     self.inspected_frame(laid).ok()
                 }
                 effects::Place::Rect(rect) => Some(*rect),

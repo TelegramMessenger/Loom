@@ -299,27 +299,6 @@ extension Screen {
         return shownDocument(Painter.source(e)).map { [$0] } ?? painter.layers[ObjectIdentifier(e)]?.parts.compactMap { $0.document.flatMap { inLayers[$0.name] } } ?? []
     }
 
-    public func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, documentOnly: Bool = false, _ draw: () -> Void) {
-        painter.betweenFrames(holdingRaised: holdingRaised, holdingContent: holdingContent, documentOnly: documentOnly, embed: { [unowned self] name, element, canvas, rect, radii, _ in
-            if let child = raised[name] {
-                paint(child, in: rect, radii, on: canvas, betweenFrames: true)
-                return true
-            }
-            if let child = lifted[name] {
-                child.betweenFrames(holdingRaised: raised.values.contains { $0.screen === child }) { child.painter.paintLifted(on: canvas) }
-                return true
-            }
-            guard let child = shownDocument(name) else { return false }
-            withChildCanvas(in: rect, radii, on: canvas, inLayer: inLayers[name] != nil) { inner in
-                let root: Element = child.runtime.root, look = child.painter.look(root), bounds = CGRect(origin: .zero, size: rect.size)
-                inner.fill(bounds, child.paintsBackground ? child.background : .clear)
-                child.painter.hold(on: inner)
-                if !look.hidden { child.betweenFrames(holdingRaised: raised.values.contains { $0.screen === child }, holdingContent: lifted.values.contains { $0 === child }) { child.painter.draw(root, look, inner, inner.t.area(bounds)) } }
-            }
-            return true
-        }, draw)
-    }
-
     func isFlightPending(_ id: String) -> Bool { top.flights?.isPending(id) == true }
     func isFlightLanding(_ id: String) -> Bool { top.flights?.isLanding(id) == true }
     func cancelFlight(_ id: String, animated: Bool) { top.flights?.cancel(id, animated: animated, at: clock.now) }

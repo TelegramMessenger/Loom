@@ -262,7 +262,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         nests_glass: flags & 1024 != 0,
         raises_thumbs: flags & 1048576 != 0,
         overflows_viewport: flags & 524288 != 0,
-        button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0 },
+        button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0, keeps_size: flags & 2097152 != 0 },
         inactive: flags & 64 != 0,
         app_active: flags & 512 != 0,
         draws_below: match list(value)?.get(15) {
@@ -895,7 +895,7 @@ impl Hosted {
         self.reset_scratch();
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
-        host::append_title(title, size, weight, design, None, &mut self.scratch)?;
+        host::append_title(title, size, weight, design, None, false, &mut self.scratch)?;
         let body = &self.scratch[8..];
         if let Some(cache) = self.texts.get(body)
             && let Some((known, _)) = cache.find(f64::INFINITY, f64::INFINITY)
@@ -1723,13 +1723,7 @@ impl ControlResources<'_> {
 
     pub(crate) fn line_carets(&mut self, mut bytes: Vec<u8>) -> Option<Vec<f64>> {
         let host = self.hosted.as_mut()?;
-        host.asker.ask_with(host::LINE_CARETS, &mut bytes, |reply| {
-            packet(reply, |raw| {
-                let values = list(raw)?;
-                if values.len() > 130 { return None; }
-                values.iter().map(|&v| number(v).filter(|x| x.is_finite())).collect()
-            })
-        })
+        host.asker.ask_with(host::LINE_CARETS, &mut bytes, |reply| packet(reply, input::line_carets))
     }
 
     pub(crate) fn panel(&mut self, session: &Session<'_>, instance: u32) -> Option<(u32, u64)> {
@@ -1740,10 +1734,15 @@ impl ControlResources<'_> {
         Some((self.keep(bytes)?, key.finish()))
     }
 
-    pub(crate) fn store(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: u32) -> Option<u32> {
+    pub(crate) fn store(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: u32, smooth: bool) -> Option<u32> {
         let mut bytes = Vec::new();
-        host::append_title(text, size, weight, design, Some(color), &mut bytes)?;
+        host::append_title(text, size, weight, design, Some(color), smooth, &mut bytes)?;
         self.keep(bytes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn label(&self, resource: u32) -> Option<&[u8]> {
+        self.entries.get(resource.checked_sub(host::CONTROL_RESOURCE)? as usize).map(Vec::as_slice)
     }
 
     pub(crate) fn keep(&mut self, bytes: Vec<u8>) -> Option<u32> {
@@ -2392,6 +2391,19 @@ pub fn with_page_snapshot<T>(
     let guard = handle.try_lock().ok()?;
     let snapshot = guard.as_ref()?.page.snapshot().ok()?;
     Some(work(snapshot))
+}
+
+pub fn with_detached_page<T>(
+    id: u64,
+    work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>) -> T,
+) -> Option<T> {
+    let handle = find::<PageHandle>(id)?;
+    let guard = handle.try_lock().ok()?;
+    let live = guard.as_ref()?;
+    let snapshot = live.page.snapshot().ok()?;
+    if !live.shown.0.is_nan() || live.presented.is_some_and(|revision| revision != snapshot.revision) { return None; }
+    let display = loom_runtime::display::Display::picture(&snapshot)?;
+    Some(work(loom_runtime::page::Snapshot { display: &display, ..snapshot }))
 }
 
 pub fn with_presented_page<T>(
@@ -3222,6 +3234,35 @@ pub(crate) mod motion_tests {
         answer.id
     }
 
+    #[test]
+    fn only_a_current_host_placement_can_be_pictured_after_protected_content_leaves() {
+        let id = test_page(r##"state locked = true
+            ZStack {
+                Rect().fill("#00ff00").frame(width: 20, height: 20)
+                if locked { Rect().fill("#ff0000").frame(width: 20, height: 20).preventsCapture().transition("|fade") }
+            }"##);
+        let place = || {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let revision = live.page.revision().unwrap();
+            live.present(revision, true).unwrap();
+        };
+        let picture = || with_detached_page(id, |s| {
+            let drawing = s.display.drawing().unwrap();
+            (drawing.guarded, drawing.exits.is_leaving())
+        });
+        place();
+        assert_eq!(picture(), Some((true, false)));
+        change(id, 1., false);
+        assert!(picture().is_none());
+        place();
+        assert_eq!(picture(), Some((false, false)));
+        page_shown(id, 1.);
+        assert!(picture().is_none());
+        assert!(crate::free(id));
+    }
+
     pub(crate) fn touch(id: u64, time: f64, down: bool) {
         use loom_runtime::controls::{Point, actions::Tap, batch::{Input, TimedInput}};
         let handle = find::<PageHandle>(id).unwrap();
@@ -3844,13 +3885,13 @@ mod measurement_tests {
             let [one, zero] = [Input::Double(1.), Input::Double(0.)];
             let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
             surface(Input::List(&fields))
-                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass, s.renders_frames, s.layout_only, s.flat_glass])
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass, s.renders_frames, s.layout_only, s.flat_glass, s.button_feedback.keeps_size])
         };
-        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024, 4096, 8192, 65536].into_iter().enumerate() {
+        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024, 4096, 8192, 65536, 2097152].into_iter().enumerate() {
             assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
         }
-        assert_eq!((read(0), read(16)), (Some([false; 13]), Some([false; 13])));
-        assert_eq!(read(16383 | 65536), Some([true; 13]));
+        assert_eq!((read(0), read(16)), (Some([false; 14]), Some([false; 14])));
+        assert_eq!(read(16383 | 65536 | 2097152), Some([true; 14]));
     }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {

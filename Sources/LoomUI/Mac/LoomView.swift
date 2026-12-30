@@ -163,14 +163,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var scrollerInsets = NSEdgeInsets() {
         didSet {
             renderer.scrollerInsets = scrollerInsets
-            if let page = rustPage, page.isLive { page.scrollBars.show(afterStep: false); return }
-            func inset(_ e: Element) {
-                guard e.kind == .scroll, e.styleScrollerInsets == nil, let l = e.renderObject as? ScrollLayer else { return }
-                l.scrollerInsets = scrollerInsets
-                l.apply(offset: e.scrollOffset, contentSize: e.contentSize)
-            }
-            inset(runtime.root)
-            runtime.root.forEachDescendant(inset)
+            if let page = rustPage, page.isLive { page.scrollBars.show(afterStep: false) }
         }
     }
     public var shouldScroll: ((NSEvent) -> Bool)?
@@ -1089,10 +1082,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public override func viewDidEndLiveResize() { super.viewDidEndLiveResize(); endLiveResizeState(relayout: true); notifyLiveResize(false) }
 
     package func deferOffscreenRows() {
-        let rowsMayWait = LoomLiveResize.rowsMayWait(in: runtime.lazyForEaches) { scroll in
-            (scroll.renderObject as? ScrollLayer).map { $0.glideTrack != nil || $0.revealFrom != nil || $0.activeTrail != nil || $0.hasResiduals } == true
-        }
-        if rowsMayWait { layoutEngine.visibleReflowOnly = true } else { settleOffscreenRows() }
+        layoutEngine.visibleReflowOnly = true
     }
 
     func settleOffscreenRows() {
@@ -1281,7 +1271,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let t0 = CACurrentMediaTime()
         preservesScrollOffset = false
-        traceGlideUpdate("begin")
         let revealLists = pendingReveal?.isMinimal == true ? LoomListStamps(runtime) : nil
         var result = flushRuntime()
         if !result.isEmpty { placedForInput = nil }
@@ -1511,7 +1500,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard let (measured, stampSize) = controlFrame(e, in: container, raised: raisedSpace) else { continue }
             let pressedBy = pressedGlass[id]
             var rect = measured
-            let scalesNative = nativesFollowAncestorScale && container == nil && raisedSpace == nil && raisedParent == nil && e.kind == .media && hasStaticScale(from: e)
+            let followsSlot = rustPage?.slotFollowers.contains(id) == true
+            let scalesNative = !followsSlot && nativesFollowAncestorScale && container == nil && raisedSpace == nil && raisedParent == nil && e.kind == .media && hasStaticScale(from: e)
             if scalesNative { rect = unposedFrameInRoot(e) }
             if natives[id] == nil, showPreview(e) { continue }
             if releasedNatives.count > 0, natives[id] == nil, releasedNatives.contains(e) { continue }
@@ -1552,7 +1542,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if control is LoomNativeSnapshotControl { syncNativeSnapshot(control, e, id: id) }
             if let animated = control as? LoomNativeAnimatedControl { syncControlTimeline(animated, e, id: id) }
             let level = placed != nil && runtime.hasOpacity && control.followsAncestorOpacity ? rustPage?.inputLayer(e)?.mediaLevel : nil
-            if level != nil || created && !(control is LoomHostFramedControl) {
+            if !followsSlot, level != nil || created && !(control is LoomHostFramedControl) {
                 if control.followsAncestorOpacity { followStaticOpacity(control, e, container?.view, level: level) } else { followedOpacity.reset(control.view) }
             }
             let frame = control.frame(for: rect)
@@ -1603,9 +1593,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     }
                 }
             }
-            if followsTransforms {
+            if followsTransforms && !followsSlot {
                 followAncestorTransforms(control, e)
-            } else if nativesFollowAncestorScale, container == nil, raisedSpace == nil, raisedParent == nil, e.kind == .media {
+            } else if !followsSlot, nativesFollowAncestorScale, container == nil, raisedSpace == nil, raisedParent == nil, e.kind == .media {
                 if control.view.layer == nil { control.view.wantsLayer = true }
                 applyStaticScale(scalesNative ? e : nil, to: control.view)
             }
@@ -3271,7 +3261,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func waitForBackgroundWork() {
         warmQueue.sync {}
         LoomView.shapingQueue.sync {}
-        FlatRasterizer.shared.waitForPending()
         TextRasterizer.shared.waitForPending()
     }
 
@@ -3472,7 +3461,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
-        traceGlideShift(s, y - s.scrollPosition, source: heldRows.first != nil ? "held" : "anchor")
         if s.kind == .hscroll { s.scrollOffset.x = y } else { s.settleScroll(at: y) }
         s.touchToRoot()
         if updating || isApplyingScroll, natives.isEmpty, let page = anchoringPage, page.isScrolling(s), page.deferRowReport(s) { return }
