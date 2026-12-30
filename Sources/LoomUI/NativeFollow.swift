@@ -53,7 +53,7 @@ extension LoomView {
     func dropFollowMirrors(_ host: LoomHost, live: Set<ObjectIdentifier>) {
         guard let layer = host.appKitView?.layer, followedTargets.contains(layer),
               !natives.contains(where: { live.contains($0.key) && $0.value.view === host }) else { return }
-        followedTargets.apply(LoomFollowedAnimations(), to: layer, ownsFilters: layer is LoomLayer)
+        followedTargets.release(layer, ownsFilters: layer is LoomLayer)
     }
 
     func followStaticOpacity(_ control: LoomNativeControl, _ e: Element, _ container: LoomMediaScrollContainer?, level: Float? = nil) {

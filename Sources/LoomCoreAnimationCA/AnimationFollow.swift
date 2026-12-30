@@ -22,20 +22,6 @@ package struct LoomFollowTarget {
     }
 }
 
-package struct LoomFollowedAnimations {
-    fileprivate var tracks: [String: CAAnimation] = [:]
-
-    package init() {}
-
-    fileprivate init(_ tracks: [String: CAAnimation]) { self.tracks = tracks }
-
-    package func prefixed(_ prefix: String) -> LoomFollowedAnimations {
-        var named: [String: CAAnimation] = [:]
-        for (suffix, animation) in tracks { named[prefix + suffix] = animation }
-        return LoomFollowedAnimations(named)
-    }
-}
-
 package final class LoomFollowTargets {
     private let tracked = NSHashTable<CALayer>.weakObjects()
 
@@ -43,12 +29,12 @@ package final class LoomFollowTargets {
 
     package func contains(_ layer: CALayer) -> Bool { tracked.contains(layer) }
 
-    package func apply(_ animations: LoomFollowedAnimations, to layer: CALayer, ownsFilters: Bool) {
-        LoomNativeFollow.apply(animations.tracks, to: layer, tracked: tracked, ownsFilters: ownsFilters)
+    package func apply(_ animation: CAAnimation?, key: String, to layer: CALayer, ownsFilters: Bool) {
+        LoomNativeFollow.apply(animation.map { [key: $0] } ?? [:], to: layer, tracked: tracked, ownsFilters: ownsFilters)
     }
 
     package func release(_ layer: CALayer, ownsFilters: Bool) {
-        apply(LoomFollowedAnimations(), to: layer, ownsFilters: ownsFilters)
+        apply(nil, key: "", to: layer, ownsFilters: ownsFilters)
         tracked.remove(layer)
     }
 }
@@ -146,7 +132,6 @@ package enum LoomNativeFollow {
     static let rotationPaths: Set<String> = ["transform.rotation.z", "transform.rotation"]
     package static let nativeMotionPaths: Set<String> = transformPaths.union(rotationPaths).union([LoomBlur.keyPath])
     package static let layerPaths: Set<String> = nativeMotionPaths.union(["opacity"])
-    package static let opacityPaths: Set<String> = ["opacity"]
     package static let none: Set<String> = []
     package static let matchedPositionKey = "loom.matched.position"
     package static let matchedSizeKey = "loom.matched.size"
@@ -215,23 +200,20 @@ package enum LoomNativeFollow {
         target.layer.add(copy, forKey: mirrorKey)
     }
 
-    package static func mirrors(of animation: CAAnimation, from source: CALayer, to target: LoomFollowTarget, stamp: LoomFollowStamp, paths: Set<String>, opacityFactor: Float, repeating: Bool = false) -> LoomFollowedAnimations {
-        guard source.superlayer != nil else { return LoomFollowedAnimations() }
-        var result = LoomFollowedAnimations()
+    package static func opacityMirror(_ animation: CAAnimation, from source: CALayer, to target: CALayer, factor: Float) -> CAAnimation? {
+        guard source.superlayer != nil else { return nil }
+        let start = stamp()
         if let group = animation as? CAAnimationGroup {
-            for child in group.animations ?? [] {
-                for (suffix, converted) in single(child, source: source, paths: paths, factor: opacityFactor, repeating: repeating) {
-                    guard let wrapper = group.copy() as? CAAnimationGroup else { continue }
-                    wrapper.animations = [converted]
-                    result.tracks[suffix] = retimed(wrapper, original: group, source: source, target: target.layer, stamp: stamp)
-                }
+            for child in (group.animations ?? []).reversed() {
+                guard let converted = opacity(child, source: source, factor: factor),
+                      let wrapper = group.copy() as? CAAnimationGroup else { continue }
+                wrapper.animations = [converted]
+                return retimed(wrapper, original: group, source: source, target: target, stamp: start)
             }
-            return result
+            return nil
         }
-        for (suffix, converted) in single(animation, source: source, paths: paths, factor: opacityFactor, repeating: repeating) {
-            result.tracks[suffix] = retimed(converted, original: animation, source: source, target: target.layer, stamp: stamp)
-        }
-        return result
+        guard let converted = opacity(animation, source: source, factor: factor) else { return nil }
+        return retimed(converted, original: animation, source: source, target: target, stamp: start)
     }
 
     private static func retimed(_ converted: CAAnimation, original: CAAnimation, source: CALayer, target: CALayer, stamp: LoomFollowStamp) -> CAAnimation {
@@ -246,26 +228,19 @@ package enum LoomNativeFollow {
 
     private static func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
 
-    private static func single(_ animation: CAAnimation, source: CALayer, paths: Set<String>, factor: Float, repeating: Bool) -> [(String, CAAnimation)] {
-        guard isFollowable(animation, paths: paths, repeating: repeating), let property = animation as? CAPropertyAnimation, let path = property.keyPath,
-              let copy = property.copy() as? CAPropertyAnimation else { return [] }
-        switch path {
-        case "opacity": return opacity(copy, source: source, factor: factor)
-        default: return []
-        }
-    }
-
-    private static func opacity(_ copy: CAPropertyAnimation, source: CALayer, factor: Float) -> [(String, CAAnimation)] {
+    private static func opacity(_ animation: CAAnimation, source: CALayer, factor: Float) -> CAAnimation? {
+        guard let property = animation as? CAPropertyAnimation, property.keyPath == "opacity",
+              let copy = property.copy() as? CAPropertyAnimation else { return nil }
         if let basic = copy as? CABasicAnimation {
-            guard let from = number(basic.fromValue) else { return [] }
+            guard let from = number(basic.fromValue) else { return nil }
             basic.fromValue = NSNumber(value: Float(from) * factor)
             basic.toValue = NSNumber(value: Float(number(basic.toValue) ?? Double(source.opacity)) * factor)
             basic.byValue = nil
         } else if let keyframes = copy as? CAKeyframeAnimation {
             keyframes.values = keyframes.values?.map { NSNumber(value: Float(number($0) ?? 1) * factor) }
         } else {
-            return []
+            return nil
         }
-        return [("", copy)]
+        return copy
     }
 }
