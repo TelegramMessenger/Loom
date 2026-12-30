@@ -460,7 +460,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.navigation = navigation::Draft::default();
         s.is_painting = true;
         #[cfg(feature = "desktop")]
-        { s.tooltip = None; }
+        if let Some(tip) = &mut s.tooltip { tip.active = false; }
         s.scale = scale;
         s.layers.begin();
         let mut items = take(&mut s.frame.items);
@@ -2082,14 +2082,19 @@ mod tests {
         assert!(matches!(tail[3].shape, Shape::Shadow(..)));
         assert!(matches!(tail[4].shape, Shape::Quad(..)));
         assert!(matches!(tail[5].shape, Shape::Text(..)));
+        let generation = stage(|s| s.tooltip.as_ref().unwrap().generation());
         begin(viewport, 1.);
         place(c"Yesterday".into());
+        assert_eq!(stage(|s| s.tooltip.as_ref().unwrap().generation()), generation);
         place(c"".into());
         assert!(!end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
         begin(viewport, 1.);
         place(c"Yesterday".into());
         assert!(end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
+        begin(viewport, 1.);
+        place(c"Yesterday".into());
         assert!(loom_bridge::loom_bridge_free(page));
+        assert!(!end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
         begin(viewport, 1.);
         assert_eq!(end().len(), 0);
     }

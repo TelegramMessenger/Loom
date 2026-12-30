@@ -127,25 +127,33 @@ impl Tooltip {
     }
 }
 
+#[derive(Default)]
 pub(in crate::desktop) struct Overlay {
     pub handle: u64,
-    pub drawing: TooltipDrawing,
-    _block: ShapedText,
+    pub active: bool,
+    pub drawing: Option<TooltipDrawing>,
+    tooltip: Tooltip,
+    paragraphs: Paragraphs,
 }
 
 impl Overlay {
-    pub fn prepare(handle: u64, text: &str, at: [f64; 2], viewport: [f32; 2], colors: [u32; 3]) -> Option<Self> {
+    pub fn prepare(&mut self, handle: u64, text: &str, at: [f64; 2], viewport: [f32; 2], colors: [u32; 3]) -> Result<(), Error> {
         let tip = LiveTooltip {
             text,
             at: Point { x: at[0], y: at[1] },
             viewport: Size { width: viewport[0].into(), height: viewport[1].into() },
             colors,
-            resources: (handle, 0),
+            resources: (handle, crate::desktop::text::generation()),
         };
-        let mut tooltip = Tooltip::default();
-        let mut drawing = None;
-        tooltip.prepare_live(&mut drawing, &mut Paragraphs::default(), Some(tip)).ok()?;
-        Some(Self { handle, drawing: drawing?, _block: tooltip.block? })
+        self.handle = handle;
+        self.tooltip.prepare_live(&mut self.drawing, &mut self.paragraphs, Some(tip))?;
+        self.active = self.drawing.is_some();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn generation(&self) -> u64 {
+        self.tooltip.generation()
     }
 }
 
