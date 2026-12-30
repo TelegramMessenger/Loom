@@ -51,6 +51,7 @@ pub(super) struct Settling {
 }
 
 pub(super) struct MovingButton<'a> {
+    pub index: usize,
     pub clip: Frame,
     pub cut: Option<Loop>,
     pub opacity: f64,
@@ -68,6 +69,29 @@ pub(super) struct MovingButton<'a> {
     pub label_slides: [Option<Loop>; 2],
 }
 
+fn press_fade(on: bool) -> f64 {
+    if on { 0.08 } else { 0.18 }
+}
+
+fn pressed([red, green, blue, alpha]: Rgba) -> Rgba {
+    [red * 0.9, green * 0.9, blue * 0.9, alpha]
+}
+
+/// A row on its way to rest: how far it still is from there, frame by frame.
+pub struct RowSettling {
+    pub element: u32,
+    pub start: f64,
+    pub duration: f64,
+    pub offsets: Vec<f64>,
+}
+
+/// A button that the host may give an icon of its own.
+pub struct RowButton {
+    pub id: String,
+    pub color: Rgba,
+    pub icon_side: f64,
+}
+
 struct Look {
     color: Rgba,
     title: RowLabel,
@@ -75,6 +99,7 @@ struct Look {
 }
 
 pub(super) struct ShownButton<'a> {
+    pub index: usize,
     pub clip: Frame,
     pub shell: Shell,
     pub color: Rgba,
@@ -102,6 +127,11 @@ pub(crate) struct RowFlight {
     active: bool,
     hosted: bool,
     settle: Option<Settle>,
+    /// Whether the host has been asked for icons of its own, so it is asked once per set of buttons.
+    icons_given: bool,
+    lit_button: Option<usize>,
+    /// The button whose press shade fades in or out, the way it goes, and since when.
+    fade: Option<(usize, bool, f64)>,
 }
 
 impl RowFlight {
@@ -125,8 +155,14 @@ impl RowFlight {
     }
 
     /// A host that animates by itself gets the whole rest of the motion once, when the row is let go.
-    fn plan(&mut self, now: f64, hosted: bool) {
+    fn plan(&mut self, now: f64, hosted: bool, reduces: bool) {
         self.hosted = hosted;
+        if hosted && self.row.highlighted != self.lit_button {
+            let on = self.row.highlighted.is_some();
+            self.fade = self.row.highlighted.or(self.lit_button).filter(|_| !reduces).map(|i| (i, on, now));
+            self.lit_button = self.row.highlighted;
+        }
+        self.fade = self.fade.filter(|&(_, on, since)| now < since + press_fade(on));
         let run = &self.row.run;
         if hosted && self.settle.as_ref().is_some_and(|settle| settle.is_current(run.changes, now)) {
             return;
@@ -176,13 +212,18 @@ impl RowFlight {
     }
 
     fn lit(&self, i: usize) -> Rgba {
-        let mut color = self.looks[i].color;
-        if self.row.highlighted == Some(i) {
-            for component in &mut color[..3] {
-                *component *= 0.9;
-            }
-        }
-        color
+        let color = self.looks[i].color;
+        if self.row.highlighted == Some(i) && self.fade.is_none_or(|(at, ..)| at != i) { pressed(color) } else { color }
+    }
+
+    /// The press shade of a button while it fades: its color, where it ends and the way there.
+    pub(super) fn shade(&self, i: usize) -> Option<(Rgba, f64, Loop)> {
+        let (_, on, since) = self.fade.filter(|&(at, ..)| at == i)?;
+        let (from, to) = if on { (0., 1.) } else { (1., 0.) };
+        let mut tracks = super::finite::Tracks::default();
+        let curve = loom_motion::Curve::named("easeOut", press_fade(on), 0.);
+        tracks.scalar(0, since, press_fade(on), 255., |time| from + (to - from) * curve.progress(time));
+        Some((pressed(self.looks[i].color), to, tracks.play(LoopPart::Fade)))
     }
 
     /// The buttons as they rest, each with the tracks that take it there.
@@ -225,6 +266,7 @@ impl RowFlight {
             });
             let look = &self.looks[i];
             put(MovingButton {
+                index: i,
                 clip,
                 cut: cut.clone(),
                 opacity: b.opacity * opacity,
@@ -290,6 +332,7 @@ impl RowFlight {
                 .min(shape.height * 0.5);
             let [icon, title] = self.label_frames(&b);
             put(ShownButton {
+                index: i,
                 clip,
                 shell: Shell {
                     frame: shape,
@@ -511,6 +554,9 @@ impl PageLayout {
             active: true,
             hosted: false,
             settle: None,
+            icons_given: false,
+            lit_button: None,
+            fade: None,
         }))
     }
 
@@ -766,6 +812,7 @@ impl PageLayout {
                 let room = flight.layout.size;
                 flight.icons.clear();
                 flight.needs_icons = true;
+                flight.icons_given = false;
                 flight.layout =
                     row_layout(host, &flight.row.options, &[], &snapshot, instance, room, direction);
                 flight.looks = self.row_looks(&flight.row.options, &[], &flight.layout);
@@ -780,10 +827,63 @@ impl PageLayout {
         Ok(true)
     }
 
-    pub(super) fn plan_rows(&mut self, now: f64, hosted: bool) {
+    pub(super) fn plan_rows(&mut self, now: f64, hosted: bool, reduces: bool) {
         for row in &mut self.row_flights {
-            row.plan(now, hosted);
+            row.plan(now, hosted, reduces);
         }
+    }
+
+    /// How far a swiped row stands from its place, for what the host draws inside it.
+    pub fn row_offset(&self, element: u32) -> f64 {
+        self.row_flight(element).map_or(0., RowFlight::offset)
+    }
+
+    pub fn settling_rows(&self) -> Vec<RowSettling> {
+        self.row_flights.iter().filter_map(|row| {
+            let (start, duration, offsets) = row.settle.as_ref()?.offsets();
+            Some(RowSettling { element: row.element, start, duration, offsets })
+        }).collect()
+    }
+
+    /// The buttons of the open row, the first time they are shown.
+    pub fn buttons_without_icons(&self) -> Vec<RowButton> {
+        let Some(row) = self.row_flights.iter().find(|r| r.active && !r.icons_given) else {
+            return Vec::new();
+        };
+        // The height of a line of the titles is all that the side of an icon depends on besides the row.
+        let icon_side = SwipeMetrics::new(row.layout.size.height, true, 0.8, 14.).icon_side;
+        row.row.options.iter().zip(&row.looks).map(|(item, look)| RowButton { id: item.id.clone(), color: look.color, icon_side }).collect()
+    }
+
+    /// Lays the open row out again around the host's icons, `None` for a button that keeps its own.
+    pub(crate) fn give_row_icons(&mut self, icons: Vec<Option<RowIcon>>, session: &Session<'_>, host: &mut impl TextHost) -> Result<bool> {
+        let Some(at) = self.row_flights.iter().position(|r| r.active) else {
+            return Ok(false);
+        };
+        let mut flight = self.row_flights.swap_remove(at);
+        flight.icons_given = true;
+        let fits = icons.iter().any(Option::is_some) && icons.len() == flight.row.options.len();
+        let instance = self.instance(flight.element);
+        let snapshot = match instance {
+            Some(instance) if fits => Snapshot::at(session, instance, flight.rtl)?.map(|snapshot| (instance, snapshot)),
+            _ => None,
+        };
+        let relaid = snapshot.is_some();
+        if let Some((instance, snapshot)) = snapshot {
+            let (room, direction) = (flight.layout.size, flight.layout.direction);
+            flight.layout = row_layout(host, &flight.row.options, &icons, &snapshot, instance, room, direction);
+            flight.looks = self.row_looks(&flight.row.options, &icons, &flight.layout);
+            flight.icons = icons;
+            flight.settle = None;
+            let layout = &flight.layout;
+            flight.row.configure(|destructive| layout.parameters(destructive), false);
+            let element = flight.element;
+            self.row_flights.insert(at, flight);
+            self.repaint(element);
+        } else {
+            self.row_flights.insert(at, flight);
+        }
+        Ok(relaid)
     }
 
     pub(super) fn row_wake(&self, now: f64) -> Option<f64> {

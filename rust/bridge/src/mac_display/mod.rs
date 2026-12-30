@@ -494,6 +494,8 @@ fn wallpaper_axis(
     Some(axis)
 }
 
+const PICTURE: u32 = 10;
+
 /// A button of a swiped row: its title as a line the host draws itself, its icon as a picture found by name.
 fn row_label(node: &mut Node, label: &RowLabel, frame: Frame, scale: f64, resources: u64) {
     const INSET: f64 = 1.;
@@ -506,6 +508,14 @@ fn row_label(node: &mut Node, label: &RowLabel, frame: Frame, scale: f64, resour
         style.color[3] *= opacity;
         style.args = [size.into(), font_weight("medium", 0.), 0., INSET, INSET, scale];
         style.rect(Frame { x: frame.x - INSET, y: frame.y - INSET, width: frame.width + 2. * INSET, height: frame.height + 2. * INSET });
+    } else if label.text.starts_with("swipe:") {
+        // A layer that the host keeps under this name; no element of the page stands behind it.
+        style.kind = PICTURE;
+        style.flags = 64;
+        style.args[0] = opacity;
+        style.rect(frame);
+        node.instance = u32::MAX;
+        node.resource = resources;
     } else {
         style.kind = particles::IMAGE;
         style.flags = 2;

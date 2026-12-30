@@ -78,7 +78,7 @@ mod row_flight;
 mod row_settle;
 mod row_moves;
 pub(crate) use row_flight::RowFlight;
-pub use row_flight::{OpenRow, RowLabel};
+pub use row_flight::{OpenRow, RowButton, RowLabel, RowSettling};
 mod matched;
 pub(crate) use matched::Matches;
 pub use flight::FlightGroup;

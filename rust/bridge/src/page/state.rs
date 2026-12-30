@@ -357,6 +357,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     *reason = Reason::Stale;
                     super::interaction::focus_key(live, identity, key, repeats)?;
                 }
+                [Input::Text("rowIcons"), Input::List(icons)] => super::swipes::give_icons(live, icons)?,
                 [Input::Text("stepRows"), now] => super::swipes::step_rows(live, number(now)?)?,
                 [Input::Text("closeRows"), now, Input::Bool(animated), Input::Bool(drops)] => super::swipes::close_rows(live, number(now)?, animated, drops)?,
                 [Input::Text(command @ ("pointer" | "pointerWithRipples" | "pointerDown")), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age, ref external @ ..] if matches!(external, [] | [Input::Bool(_)]) => {

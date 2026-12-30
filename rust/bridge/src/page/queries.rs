@@ -1171,6 +1171,18 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let point = loom_runtime::controls::Point { x: number(x)?, y: number(y)? };
             w.byte(page.lies_on_open_row(point, slide).ok()?.into())?;
         }
+        [Input::Text("rowSettles")] => {
+            let rows = page.settling_rows();
+            let snapshot = page.snapshot().ok()?;
+            super::swipes::write_settles(&mut w, snapshot, rows)?;
+        }
+        [Input::Text("rowButtons")] => {
+            for button in page.buttons_without_icons() {
+                w.string(&button.id)?;
+                w.floats(&button.color)?;
+                w.floats(&[button.icon_side])?;
+            }
+        }
         [Input::Text("openRow")] => {
             if let Some((row, name)) = page.open_row() {
                 w.byte(1 | u8::from(row.is_active) << 1 | u8::from(row.is_open) << 2 | u8::from(row.is_tracked) << 3 | u8::from(row.clicks) << 4)?;

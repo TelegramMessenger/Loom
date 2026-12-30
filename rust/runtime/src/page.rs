@@ -1201,6 +1201,20 @@ impl<'doc> Page<'doc> {
         self.after_slide(slide, |controls, scene, _| controls.lies_on_row(scene, instance, size, point))
     }
 
+    pub fn settling_rows(&self) -> Vec<crate::display::RowSettling> {
+        self.layout.settling_rows()
+    }
+
+    pub fn buttons_without_icons(&self) -> Vec<crate::display::RowButton> {
+        self.layout.buttons_without_icons()
+    }
+
+    pub fn give_row_icons(&mut self, icons: Vec<Option<crate::controls::reveal::RowIcon>>, host: &mut impl TextHost) -> Result<bool> {
+        let changed = self.layout.give_row_icons(icons, &self.session, host)?;
+        self.host_changed |= changed;
+        Ok(changed)
+    }
+
     pub fn held_swipe(&self) -> Option<crate::controls::swipe::Held> {
         self.interaction.as_ref()?.controls.held_swipe()
     }

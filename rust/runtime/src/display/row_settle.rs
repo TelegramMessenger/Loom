@@ -49,6 +49,12 @@ impl Settle {
         self.changes == changes && now < self.end
     }
 
+    /// When the rest of the motion starts, how long it takes, and how far from its end the row is on the way.
+    pub fn offsets(&self) -> (f64, f64, Vec<f64>) {
+        let end = self.rest().offset;
+        (self.start, self.end - self.start, self.frames.iter().map(|shape| shape.offset - end).collect())
+    }
+
     pub fn rest(&self) -> &Shape {
         &self.frames[self.frames.len() - 1]
     }

@@ -11,7 +11,8 @@ use loom_runtime::{
         swipe_wheel::EventPhase,
     },
     identity::InstanceId,
-    page::{Page, Scroll},
+    layout::tree::Kind,
+    page::{Page, Scroll, Snapshot},
     session::{Input, Session},
 };
 
@@ -268,6 +269,29 @@ pub(super) fn wheel(page: &mut Page<'_>, event: &[Input<'_>], slide: Option<(u32
     Some(flags.into_iter().enumerate().fold(0, |bits, (at, on)| bits | u8::from(on) << at))
 }
 
+pub(super) fn write_settles(w: &mut Writer, page: Snapshot<'_, '_>, rows: Vec<loom_runtime::display::RowSettling>) -> Option<()> {
+    for row in rows {
+        w.floats(&[row.start, row.duration])?;
+        w.count(row.offsets.len())?;
+        w.floats(&row.offsets)?;
+        let layout = page.layout;
+        let media: Vec<_> = page.session.instances().iter().enumerate().filter(|(i, item)| {
+            item.kind == Kind::Media as u8 && layout.element(*i).is_some_and(|e| e == row.element || layout.is_inside(e, row.element))
+        }).map(|(_, item)| item.identity.0).collect();
+        w.count(media.len())?;
+        for identity in media {
+            w.u64(identity)?;
+        }
+    }
+    Some(())
+}
+
+pub(super) fn give_icons(live: &mut super::LivePage, icons: &[Input<'_>]) -> Option<()> {
+    let icons = icons.iter().map(|&row| icon(row)).collect::<Option<Vec<_>>>()?;
+    live.page.give_row_icons(icons, &mut live.metrics).ok()?;
+    Some(())
+}
+
 pub(super) fn step_rows(live: &mut super::LivePage, now: f64) -> Option<()> {
     let steps = live.page.take_row_steps();
     let inputs: Vec<_> = steps.into_iter().map(|step| TimedInput { time: now, event: Control::StepRow(step) }).collect();
@@ -435,6 +459,58 @@ mod tests {
         row.wheel(-1., 0., CHANGED, 0);
         let taken = shown(&row);
         assert!(taken > lifted + 10., "{lifted} {taken}");
+    }
+
+    #[test]
+    fn a_live_view_in_the_row_is_told_the_way_the_row_settles() {
+        let mut row = Row(Stage::ready(&PAGE.replace("Rect().fill(.card).frame(width: 200, height: 62)", r#"ZStack { Media("clip").frame(width: 20, height: 20) }.frame(width: 200, height: 62)"#)));
+        row.0.page(|live| {
+            live.surface.renders_frames = false;
+            live.page.set_exits(loom_runtime::display::Exits::Hosted);
+        });
+        crate::page::motion_tests::hosted(row.0.id);
+        row.swipe(-60.);
+        let bytes = query(row.0.id, &[Text("rowSettles")]).unwrap();
+        let number = |at: usize| f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        let count = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+        let media = u32::from_le_bytes(bytes[20 + 8 * count..24 + 8 * count].try_into().unwrap());
+        assert!(number(8) > 0.2 && count > 24, "{} {count}", number(8));
+        assert!(number(20).abs() > 10. && number(12 + 8 * count).abs() < 0.5);
+        assert_eq!(media, 1);
+    }
+
+    #[test]
+    fn the_host_icons_take_the_place_of_the_named_ones() {
+        let mut row = Row::open();
+        row.swipe(-130.);
+        let asked = |row: &Row| !query(row.0.id, &[Text("rowButtons")]).unwrap().is_empty();
+        assert!(asked(&row));
+        row.0.ask(&[Text("rowIcons"), List(&[List(&[Text("swipe:1:pin"), Double(40.), Double(40.), Double(0.), Bool(false)]), Null])]);
+        assert!(!asked(&row));
+        row.0.ask(&[Text("stepRows"), Double(row.0.time)]);
+        assert!(crate::mac_display::painted_names(row.0.id).contains(&(10, "swipe:1:pin".to_owned())));
+    }
+
+    #[test]
+    fn a_pressed_button_fades_its_shade_in() {
+        let mut row = Row::open();
+        row.0.page(|live| {
+            live.surface.renders_frames = false;
+            live.page.set_exits(loom_runtime::display::Exits::Hosted);
+        });
+        crate::page::motion_tests::hosted(row.0.id);
+        row.swipe(-130.);
+        row.0.ask(&[Text("stepRows"), Double(row.0.time + 3.)]);
+        row.0.time += 3.;
+        assert!(crate::mac_display::painted_tracks(row.0.id).is_empty());
+        row.0.press([110., 31.]);
+        row.0.page(|live| {
+            live.surface.renders_frames = false;
+            live.page.set_exits(loom_runtime::display::Exits::Hosted);
+        });
+        crate::page::motion_tests::hosted(row.0.id);
+        row.0.ask(&[Text("stepRows"), Double(row.0.time)]);
+        assert_eq!(crate::mac_display::painted_tracks(row.0.id), [0]);
     }
 
     #[test]

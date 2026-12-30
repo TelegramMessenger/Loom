@@ -4618,7 +4618,10 @@ impl Traversal<'_> {
         }
         if is_settling && let Some(row) = self.row_flight(e) {
             pen.close(above_row);
-            row.moving_buttons(frame, paint.opacity, |button| play_button(&mut pen, button));
+            row.moving_buttons(frame, paint.opacity, |button| {
+                let shade = row.shade(button.index);
+                play_button(&mut pen, button, shade);
+            });
         } else if is_swiped && let Some(row) = self.row_flight(e) {
             row.buttons(frame, |button| {
                 let level = pen.into.open.len();
@@ -4626,6 +4629,7 @@ impl Traversal<'_> {
                 color[3] *= paint.opacity;
                 pen.open(Effect::Clip(Shell { frame: button.clip, radii: [0.; 4], smooth: false }));
                 pen.put(Step::Fill { shell: button.shell, color });
+                play_shade(&mut pen, button.shell, color[3], row.shade(button.index));
                 pen.open(Effect::Transform(button.turn));
                 for (label, frame, opacity) in button.labels.into_iter().flatten() {
                     if opacity > 0. {
@@ -6701,7 +6705,7 @@ fn culled_empty_spacer_preserves_scene_seen_while_offscreen_child_breaks() {
 }
 
 /// One button of a settling row: its tracks are on groups around parts that are drawn as they rest.
-fn play_button(pen: &mut Pen<'_>, button: MovingButton<'_>) {
+fn play_button(pen: &mut Pen<'_>, button: MovingButton<'_>, shade: Option<(Rgba, f64, super::Loop)>) {
     let still = Affine::scaled(1., 1.);
     let level = pen.level();
     if let Some(cut) = button.cut {
@@ -6727,6 +6731,7 @@ fn play_button(pen: &mut Pen<'_>, button: MovingButton<'_>) {
         pen.play(fill, [0.; 2]);
     }
     pen.put(Step::Fill { shell: button.shell, color });
+    play_shade(pen, button.shell, opacity, shade);
     pen.open(Effect::Transform(button.turn));
     let mut title_fade = button.title_fade;
     for (at, (label, slide)) in button.labels.into_iter().zip(button.label_slides).enumerate() {
@@ -6754,5 +6759,15 @@ fn play_button(pen: &mut Pen<'_>, button: MovingButton<'_>) {
         pen.put(Step::RowLabel { label: pen.into.row_labels.len() as u32 - 1, frame });
         pen.close(group);
     }
+    pen.close(level);
+}
+
+fn play_shade(pen: &mut Pen<'_>, shell: Shell, opacity: f64, shade: Option<(Rgba, f64, super::Loop)>) {
+    let Some((mut color, rest, fade)) = shade else { return };
+    color[3] *= opacity;
+    let level = pen.level();
+    pen.play(fade, [0.; 2]);
+    pen.open(Effect::Opacity(rest));
+    pen.put(Step::Fill { shell, color });
     pen.close(level);
 }
