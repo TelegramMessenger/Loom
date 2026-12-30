@@ -215,6 +215,31 @@ fn glass_markers_are_named_and_disabled_controls_keep_their_ordinary_opacity() {
 }
 
 #[test]
+fn the_top_of_a_segment_label_stays_above_its_stem() {
+    fn label(text: &str, _: f32, scale: f32, [x, y]: [f32; 2], _: bool, read: bool) -> Option<(f32, Option<Coverage>)> {
+        let mask = (text == "T" && read).then(|| Coverage {
+            pixels: (0..20).flat_map(|row| (0..20).map(move |column| {
+                if row < 4 || (8..12).contains(&column) { 255 } else { 0 }
+            })).collect(),
+            bounds: [(x * scale) as i32, (y * scale) as i32 - 20, 20, 20],
+        });
+        Some((10., mask))
+    }
+
+    let screen = Surface { effects: true, ..surface(166., 40., 2.) };
+    let picture = |title: &str| {
+        let source = format!(r##"ZStack {{ Rect().fill("#34c759").frame(width: 166, height: 40) Segments(titles: ["{title}", "B"], selected: 1, glassSize: "xl").frame(width: 166, height: 40) }}"##);
+        let drawing = labelled_scene(&source, screen, false, false, Some(label)).unwrap();
+        paint(screen, drawing.list(), &drawing.content).unwrap()
+    };
+    let (letter, empty) = (picture("T"), picture("A"));
+    let rows = letter.bgra().chunks_exact(332 * 4).zip(empty.bgra().chunks_exact(332 * 4))
+        .map(|(a, b)| a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(p, q)| p != q).count())
+        .filter(|&n| n > 0).collect::<Vec<_>>();
+    assert!(rows.first().unwrap() > &(2 * rows.last().unwrap()), "{rows:?}");
+}
+
+#[test]
 fn a_sized_control_is_one_lens_with_its_letters_inside() {
     fn block(_: &str, font: f32, scale: f32, [x, y]: [f32; 2], _: bool, read: bool) -> Option<(f32, Option<Coverage>)> {
         assert_eq!((font, scale), (13., 2.));

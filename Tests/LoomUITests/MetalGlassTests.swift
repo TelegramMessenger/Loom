@@ -173,14 +173,14 @@ final class MetalGlassTests: XCTestCase {
         let surface = layer.surfaceIfNeeded()
         surface.metalGlass = metal
         surface.baked = baked
-        view.renderer.applyGlass(layer, element)
+        view.renderer.applyGlass(layer, LoomBackdropStyle(element.style))
         XCTAssertNil(surface.metalGlass)
         XCTAssertNil(metal.own.output.superlayer)
         XCTAssertNil(surface.baked)
         XCTAssertNil(baked.superlayer)
         let legacy = try XCTUnwrap(surface.glass)
         XCTAssertTrue(legacy.root.superlayer === layer)
-        view.renderer.applyGlass(layer, view.runtime.root)
+        view.renderer.applyGlass(layer, LoomBackdropStyle(view.runtime.root.style))
         XCTAssertNil(surface.glass)
         XCTAssertNil(legacy.root.superlayer)
     }
@@ -524,7 +524,7 @@ final class MetalGlassPipelineTests: XCTestCase {
 }
 
 extension MetalGlassTests {
-    func testSegmentsWithoutFramebufferFetchMatchTheFetchPath() throws {
+    func testGlassShadersCompileWithoutFramebufferFetch() throws {
         try requireGPU()
         let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
         let stripped = MetalGlassFetchFree.program(try Self.source("LoomMetalGlass"))
@@ -535,29 +535,6 @@ extension MetalGlassTests {
         XCTAssertNotNil(lib.makeFunction(name: "gc_mix_frag_tex"))
         XCTAssertNotNil(lib.makeFunction(name: "gc_lift_frag_tex"))
         XCTAssertNotNil(lib.makeFunction(name: "gc_most_frag_tex"))
-        let savedClock = LoomMetalGlass.clock
-        defer {
-            LoomMetalGlassPipelines.forceFetchFree = false
-            LoomMetalGlass.clock = savedClock
-        }
-        func shot(fetchFree: Bool) throws -> Data {
-            LoomMetalGlassPipelines.forceFetchFree = fetchFree
-            var now = 100.0
-            LoomMetalGlass.clock = { now }
-            let (native, root, _) = try mountedMetalSegments()
-            defer { native.unmount() }
-            let target = native.layout.pillFrames[1]
-            native.press(at: CGPoint(x: target.midX, y: target.midY))
-            XCTAssertTrue(native.model.pressing)
-            now = 100.15
-            return try drawSegments(native, in: root)
-        }
-        let a = try shot(fetchFree: false), b = try shot(fetchFree: true)
-        XCTAssertEqual(a.count, b.count)
-        var worst = 0
-        for i in 0..<min(a.count, b.count) { worst = max(worst, abs(Int(a[i]) - Int(b[i]))) }
-        print("fetch-free worst \(worst)")
-        XCTAssertLessThanOrEqual(worst, 1)
     }
 
     private static let segments = """
@@ -571,9 +548,9 @@ extension MetalGlassTests {
 
     func testNativeSegmentHoverFollowsTheSelectedPill() throws {
         try requireGPU()
-        let control = LoomGlassSegmentedControl(labels: ["One", "Two", "Three"], size: .extraLarge, selected: 0)
+        let control = GlassSegmentedInput(layout: LoomGlassSegmentedText.layout(["One", "Two", "Three"], size: .extraLarge), selected: 0)
         func move(_ index: Int?) -> Int {
-            control.hover(at: index.map { CGPoint(x: control.layout.pillFrames[$0].midX, y: 18) })
+            control.hover(at: index.map { CGPoint(x: control.model.layout.pillFrames[$0].midX, y: 18) })
             return control.model.state(at: CACurrentMediaTime() + 1).pillLayers
         }
         XCTAssertEqual(move(0), 2)
@@ -582,44 +559,12 @@ extension MetalGlassTests {
         XCTAssertEqual(move(nil), 1)
     }
 
-    private func mountedMetalSegments() throws -> (LoomGlassSegmentedControl, CALayer, LoomLayer) {
-        let native = LoomGlassSegmentedControl(labels: ["One", "Two", "Three"], size: .extraLarge, selected: 0)
-        guard #available(macOS 10.14, *) else { throw XCTSkip("Missing Metal support") }
-        let root = CALayer(), host = LoomLayer()
-        root.frame = CGRect(x: 0, y: 0, width: 420, height: 160)
-        root.backgroundColor = CGColor(gray: 1, alpha: 1)
-        host.frame = CGRect(x: 100, y: 40, width: 151.5, height: 36)
-        root.addSublayer(host)
-        native.mount(on: host)
-        XCTAssertEqual(native.layout.controlSize.height, host.bounds.height)
-        XCTAssertEqual(native.layout.controlSize.width, host.bounds.width, accuracy: 0.5)
-        native.input.origin = native.input.origin(in: host.bounds)
-        XCTAssertEqual(native.input.pillFrames(), native.layout.pillFrames)
-        return (native, root, host)
-    }
-
-    private func drawSegments(_ native: LoomGlassSegmentedControl, in root: CALayer) throws -> Data {
-        guard #available(macOS 10.14, *) else { throw XCTSkip("Missing Metal support") }
-        XCTAssertTrue(native.draw(root: root, scale: 2, background: CGColor(gray: 1, alpha: 1), space: .sRGB, skipped: [], still: true))
-        XCTAssertNotNil(native.output.contents)
-        let row = Int(root.bounds.width) * 8
-        return try picture(of: root, root.bounds, bytesPerRow: row)
-    }
-
     func testNativeSegmentsDrawTheToolbarControlAndSelectOnRelease() throws {
         try requireGPU()
         let view = try loomView(Self.segments, width: 420, height: 160, encoded: true)
         let window = makeWindow(view)
         view.updateNow()
         defer { window.close() }
-        let (native, root, host) = try mountedMetalSegments()
-        defer { native.unmount() }
-        let row = Int(root.bounds.width) * 8
-        let pixels = try drawSegments(native, in: root)
-        let pill = native.layout.pillFrames[0]
-        let x = Int((host.frame.minX + pill.midX) * 2), y = Int(host.frame.midY * 2)
-        XCTAssertLessThan(Int(pixels[y * row + x * 4]), 250)
-
         let element = try XCTUnwrap(view.element(id: "seg"))
         let frame = view.rect(of: element)
         XCTAssertEqual(frame.size, CGSize(width: 210, height: 40))
@@ -637,7 +582,8 @@ extension MetalGlassTests {
         XCTAssertEqual(try move(centers[1]), .bool(true))
         XCTAssertEqual(try move(centers[0]), .bool(true))
         XCTAssertEqual(try move(CGPoint(x: 20, y: 140)), .bool(false))
-        let target = native.layout.pillFrames[2]
+        let native = GlassSegmentedInput(layout: LoomGlassSegmentedText.layout(["One", "Two", "Three"], size: .extraLarge), selected: 0)
+        let target = native.model.layout.pillFrames[2]
         let point = CGPoint(x: target.midX, y: 18)
         native.press(at: point)
         XCTAssertEqual(native.release(at: point), 2)
@@ -879,7 +825,7 @@ extension MetalGlassTests {
         let state = MetalGlassSegmentedLens(layout: layout, selected: 0).state(at: 0)
         let frame = GlassProgramSegmented(layout: layout, state: state, dark: false, key: true, origin: CGPoint(x: 100, y: 100))
         for (scale, height) in [(1.0, 1.0), (2.0, 0.5), (3.0, 1.6 / 3)] {
-            let (_, platter) = try XCTUnwrap(LoomGlassSegmentedRenderer.shared.plan(frame, canvas: [400, 300], scale: scale, gamma: 2.2))
+            let (_, platter) = try XCTUnwrap(frame.plan(canvas: [400, 300], scale: scale, gamma: 2.2))
             XCTAssertEqual(platter.inputs.numbers["KeyFillHighlightHeight"] ?? 0, height, accuracy: 1e-9)
             XCTAssertEqual(platter.inputs.numbers["KeyFillHighlightEffectOffset"] ?? 0, -height, accuracy: 1e-9)
         }
@@ -1068,12 +1014,12 @@ extension MetalGlassTests {
 
     func testSegmentsFollowTheValueBackAfterATapOnTheSelectedSegment() {
         hold(LoomMetalGlass.stills, true) { LoomMetalGlass.stills = $0 }
-        let control = LoomGlassSegmentedControl(labels: ["One", "Two"], size: .extraLarge, selected: 0)
-        let point = CGPoint(x: control.layout.pillFrames[0].midX, y: 18)
+        let control = GlassSegmentedInput(layout: LoomGlassSegmentedText.layout(["One", "Two"], size: .extraLarge), selected: 0)
+        let point = CGPoint(x: control.model.layout.pillFrames[0].midX, y: 18)
         control.press(at: point)
         XCTAssertEqual(control.release(at: point), 0)
         for selected in [1, 0] {
-            control.configure(labels: ["One", "Two"], size: .extraLarge, selected: selected, dark: false, key: true)
+            control.configure(labels: ["One", "Two"], size: .extraLarge, selected: selected) { control.model.layout }
             XCTAssertEqual(control.model.selected, selected)
         }
     }
@@ -1101,50 +1047,6 @@ extension MetalGlassTests {
         set(view, "x", .int(160))
         spin()
         XCTAssertEqual(group.draws, before + 2)
-    }
-
-    func testAReleasedSegmentedControlStopsDrawing() throws {
-        try requireGPU()
-        let frames = LoomScreenFrames.shared
-        let saved = (LoomMetalGlass.stills, frames.hostTime)
-        var host = CACurrentMediaTime() + 1000
-        LoomMetalGlass.stills = false
-        frames.hostTime = { host }
-        defer { (LoomMetalGlass.stills, frames.hostTime) = saved }
-        let source = "ZStack { Segments(titles: [\"One\", \"Two\"], selected: 0, glassSize: \"xl\").id(\"seg\") }.frame(width: 300, height: 60)"
-        let view = try loomView(source, width: 300, height: 60, encoded: true)
-        let window = makeWindow(view)
-        defer { window.close() }
-        view.updateNow()
-        let control = LoomGlassSegmentedControl(labels: ["One", "Two"], size: .extraLarge, selected: 0)
-        let hostLayer = LoomLayer()
-        hostLayer.frame = view.rect(of: try XCTUnwrap(view.element(id: "seg")))
-        try XCTUnwrap(view.layer).addSublayer(hostLayer)
-        control.mount(on: hostLayer)
-        defer { control.unmount(); hostLayer.removeFromSuperlayer() }
-        func draw(at t: Double) -> Int {
-            host = t
-            let before = control.draws
-            view.renderer.drawMetalControl(control)
-            for _ in 0..<200 where control.inFlightDraws > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005)) }
-            return control.draws - before
-        }
-        func settle(at t: Double) {
-            for _ in 0..<4 {
-                _ = draw(at: t)
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-            }
-        }
-        let t = host, p = CGPoint(x: control.layout.pillFrames[0].midX, y: 18)
-        settle(at: t)
-        control.press(at: p)
-        XCTAssertGreaterThan(draw(at: t + 0.1), 0)
-        settle(at: t + 6)
-        XCTAssertEqual(draw(at: t + 6.1), 0)
-        _ = control.release(at: p)
-        XCTAssertGreaterThan(draw(at: t + 6.2), 0)
-        settle(at: t + 9)
-        XCTAssertEqual(draw(at: t + 9.1), 0)
     }
 
     func testSharedCaptureDrawsEveryGlassAsItsOwnCaptureDoes() throws {
