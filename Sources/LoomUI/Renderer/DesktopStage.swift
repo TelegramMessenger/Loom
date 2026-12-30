@@ -322,7 +322,15 @@ extension Screen: LoomViewSurface {
                 return
             }
             canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
-            betweenFrames(documentOnly: true) { painter.draw(element, look, canvas, area, raised: painter.isPresented(element)) }
+            guard top.drawsRustPage, let page = hostedPage, let handle = page.handle,
+                  let id = page.handles([element]).first?.id, id != 0 else {
+                shown = false
+                return
+            }
+            let layer = element.layerFrame
+            shown = loom_host_page_element_picture(handle, UInt64(truncatingIfNeeded: id),
+                                                   Float(layer.width), Float(layer.height), Float(scale),
+                                                   Float(layer.minX - frame.minX), Float(layer.minY - frame.minY))
         }
         return shown ? image : .failed
     }
