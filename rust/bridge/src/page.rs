@@ -2533,6 +2533,9 @@ pub fn page_shown(id: u64, host_time: f64) {
     {
         let clock = host_clock(live, host_time);
         live.page.set_host_clock(clock);
+        if live.surface.draws_named_effects && live.page.effect_needs_turn(crate::reels::effect_needs_turn) {
+            effects::sync(&mut live.page);
+        }
     }
 }
 
