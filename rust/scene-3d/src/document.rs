@@ -36,6 +36,10 @@ impl EmitterSpec {
     }
 }
 
+fn kept(name: &str) -> String {
+    loom_runtime::letters::characters(name).take(200).collect()
+}
+
 #[derive(Clone, Copy)]
 struct Record<'a> {
     values: Values<'a>,
@@ -78,7 +82,7 @@ impl<'a> Record<'a> {
             Value::String(id) => self.values.string(id).ok(),
             _ => None,
         });
-        texts.filter(|text| !text.is_empty()).take(limit).map(|text| text.chars().take(200).collect()).collect()
+        texts.filter(|text| !text.is_empty()).take(limit).map(kept).collect()
     }
     fn number(self, value: Option<Value>, fallback: f32) -> f32 {
         value
@@ -363,51 +367,6 @@ impl DocumentScene {
         (blur > 0. && (focus > band || focus + band < 1.)).then_some([focus, band, blur, scale])
     }
 
-    pub fn supports_native(session: &Session<'_>, supports_ascii: bool) -> bool {
-        let mut ascii = false;
-        let mut models = false;
-        let mut count = 0;
-        let mut glyphs = 0;
-        let mut linear = false;
-        for n in session.instances() {
-            let Some(props) = n.properties.slice(session.properties()) else { continue };
-            let config = property(props, key::SCENE3D);
-            if config != Value::Null {
-                let r = Record::new(session.values(), config);
-                count += 1;
-                linear |= r.boolean("linear", false);
-                ascii |= r.ascii_style().is_some();
-                if count > Driver::MAX_SCENES || (ascii && !supports_ascii) {
-                    return false;
-                }
-            }
-            let value = property(props, key::NODE3D);
-            if value == Value::Null { continue; }
-            let node = Record::new(session.values(), value);
-            match node.text("kind") {
-                Some("mesh" | "voxels" | "terrain") => {
-                    let material = Record::new(node.values, node.get("material").unwrap_or(Value::Null));
-                    match material.text("case").or_else(|| node.text("material")) {
-                        Some("shader" | "gloss" | "water") => return false,
-                        Some("glyphs") => glyphs += 1,
-                        _ => (),
-                    }
-                }
-                Some("model") => {
-                    models = true;
-                    if ["material", "mix", "events"]
-                        .iter().any(|k| node.get(k).is_some()) {
-                        return false;
-                    }
-                }
-                Some("group" | "light" | "navgrid") => (),
-                _ => return false,
-            }
-        }
-        count > 0 && glyphs <= 128 && (!linear || glyphs == 0)
-            && (!ascii || (!models && !linear && glyphs == 0))
-    }
-
     pub fn visit_files(session: &Session<'_>, mut request: impl FnMut(&str, bool)) {
         for n in session.instances() {
             let Some(props) = n.properties.slice(session.properties()) else { continue };
@@ -510,7 +469,7 @@ impl DocumentScene {
     }
     fn part_id(&mut self, name: &str, part: &str) -> Result<u32, loom_raster_3d::Error> {
         let whole = self.model_id(name)?;
-        let key = (whole, part.chars().take(200).collect::<String>());
+        let key = (whole, kept(part));
         if let Some(id) = self.model_parts.get(&key) {
             return Ok(*id);
         }
@@ -763,6 +722,7 @@ impl DocumentScene {
             "panel" => {
                 let pr = Record::new(r.values, property(props, key::PANEL3D));
                 let mat = Record::new(r.values, r.get("material").unwrap_or(Value::Null));
+                let is_solid = pr.text("mode") == Some("texture");
                 item.panel = Some(PanelStyle {
                     element: element.index,
                     width: pr.float("width", 0.).clamp(0., 1000.),
@@ -773,11 +733,11 @@ impl DocumentScene {
                         Some("back") => 2,
                         _ => 0,
                     },
-                    texture: pr.text("mode") == Some("texture"),
+                    texture: true,
                     color: r.color(mat.get("_0").or_else(|| mat.get("color")), color),
-                    lit: mat.text("case").or_else(|| r.text("material")) != Some("unlit"),
-                    casts: r.boolean("castShadow", true),
-                    receives: r.boolean("receiveShadow", true),
+                    lit: is_solid && mat.text("case").or_else(|| r.text("material")) != Some("unlit"),
+                    casts: is_solid && r.boolean("castShadow", true),
+                    receives: is_solid && r.boolean("receiveShadow", true),
                 });
             }
             "emitter" => {
@@ -833,7 +793,11 @@ impl DocumentScene {
                 } else if kind == "terrain" {
                     self.driver.picture.terrain.insert(element.key);
                     let terrain = Record::new(r.values, r.get("terrain").unwrap_or(Value::Null));
-                    Some(self.land(element.key, terrain, land).ok_or(DocumentError::InvalidGeometry)?)
+                    if self.has_room_for_land(terrain) {
+                        Some(self.land(element.key, terrain, land).ok_or(DocumentError::InvalidGeometry)?)
+                    } else {
+                        None
+                    }
                 } else if custom {
                     geometry::custom(r).and_then(|data| self.upload(element.key, data))
                 } else {
@@ -850,7 +814,7 @@ impl DocumentScene {
                     .or_else(|| r.text("material"))
                     .unwrap_or("lambert");
                 if kind == "shader" {
-                    if let Some(program) = material::MaterialProgram::read(mat, &mut self.programs)
+                    if let Some(program) = material::MaterialProgram::read(mat, &mut self.programs, self.trust)
                     {
                         self.driver.materials.insert(element.key, program);
                     }
@@ -1116,7 +1080,7 @@ impl DocumentScene {
         let mut changes = Vec::new();
         let values = session.values();
         if self.stamp.is_none_or(|s| s.0 != session_id) {
-            self.programs.begin(values, session.document().meta);
+            self.programs.begin(values, session.document().meta, self.trust);
             self.driver.glyphs.clear();
             self.layers = Default::default();
         }
@@ -1151,6 +1115,7 @@ impl DocumentScene {
                 && matches!(property(props,48), Value::String(id) if values.string(id)==Ok(name))
         };
         let config_changed = dirty.is_none_or(|d| d.contains(&(root as u32)));
+        let has_new_arguments = dirty.is_some_and(|d| d.contains(&(root as u32)));
         let mut full = true;
         if let Some(dirty) = dirty.filter(|_| !config_changed || !follow) {
             full = false;
@@ -1290,8 +1255,12 @@ impl DocumentScene {
         }
         self.resolve_targets();
         self.driver.waters.resolve(|name| self.grid_sources.key(name));
+        self.driver.grass.resolve(|name| self.grid_sources.key(name));
         self.driver.scene.sways().resolve(|name| self.grid_sources.key(name));
         self.release_parts();
+        if has_new_arguments {
+            self.driver.scene.bodies().resume();
+        }
         if full || config_changed {
             let key = if follow {
                 self.scope
@@ -1366,31 +1335,33 @@ impl GameCamera {
         rig.shake_decay = camera.float("shakeDecay", 1.6).clamp(0.01, 20.);
         self.rigged = follow && (dead_zone.is_some() || look_ahead.is_some() || bounds.is_some());
     }
+}
 
-    pub fn configure_follow(&mut self, values: Values<'_>, value: Value, seed: u64, active: bool, reset: bool) {
-        if reset {
-            let previous = self.override_view;
-            *self = Self::default();
-            self.override_view = previous;
+#[cfg(test)]
+mod tests {
+    use super::kept;
+
+    #[test]
+    fn a_name_keeps_its_first_200_characters() {
+        for whole in [
+            format!("cafe\u{301}-{}", "e\u{301}".repeat(150)),
+            "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}".repeat(40),
+            "\u{e1c}\u{e49}\u{e32}".repeat(70),
+            "\u{1f1eb}\u{1f1f7}".repeat(101),
+            "x".repeat(200),
+            "bo\u{302}is".to_owned(),
+        ] {
+            assert_eq!(kept(&whole), whole);
         }
-        let camera = Record::new(values, value);
-        let ortho = camera.text("case") == Some("ortho")
-            || matches!(value, Value::String(index) if values.string(index) == Ok("ortho"));
-        let follow = camera.text("case") == Some("follow");
-        self.camera = camera.lens(ortho, follow);
-        if ortho {
-            self.camera.fov = Camera::default().fov;
-        } else if follow {
-            self.camera.position = Camera::default().position;
+        for (name, scalars, bytes) in [
+            (format!("{}e\u{301}tail", "x".repeat(199)), 201, 202),
+            (format!("{}\u{1f44d}\u{1f3fd}tail", "x".repeat(198)), 201, 207),
+            ("\u{e9}".repeat(201), 200, 400),
+            ("x".repeat(201), 200, 200),
+        ] {
+            let cut = kept(&name);
+            assert_eq!((cut.chars().count(), cut.len()), (scalars, bytes));
+            assert!(name.starts_with(&cut));
         }
-        let settings = if follow { camera } else { Record::new(values, Value::Null) };
-        self.configure_rig(settings, active);
-        self.rig.seed(seed);
-        self.rig.smoothing = settings.float("smoothing", 0.15).clamp(0., 5.);
-        self.follow = active.then(|| Follow {
-            id: Id { index: 0, generation: 0 },
-            offset: camera.vector("offset", [0., 7., 7.]),
-            smoothing: self.rig.smoothing,
-        });
     }
 }

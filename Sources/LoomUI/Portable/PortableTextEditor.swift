@@ -19,7 +19,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     public var onProcessEditing: ((NSRange) -> Void)?
 
     override var draggedRange: NSRange? { didSet { if oldValue != nil, draggedRange == nil { Self.dragsText("") } } }
-    let typeset: TextEditorTypesetterLayout
+    let typeset: TextEditorLines
     public private(set) lazy var editedText: LoomEditorText = {
         let text = LoomEditorText(typeset)
         text.refresh = { [weak self] in self?.refreshAll() }
@@ -37,7 +37,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
 
     public init(attributes: [NSAttributedString.Key: Any]? = nil) {
         let attributes = attributes ?? [.font: LoomFont.systemFont(ofSize: LoomFont.systemFontSize), .foregroundColor: LoomColor.black]
-        typeset = TextEditorTypesetterLayout()
+        typeset = TextEditorLines()
         page = LoomView(document: LoomAttributedTextDocument.document, trust: .app, rendersInitially: false, hostTextRegistry: texts, usesContextInk: true)
         (page.isEventLess, page.acceptsFocus, page.allowsHitTest) = (true, false, { _ in false })
         page.backgroundToken = "clear"
@@ -177,7 +177,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     override func announceSelectionChange() { requestReading() }
 
     private func requestReading() {
-        if view?.window != nil { LoomHostMotion.requestFrame() }
+        if view?.window != nil { LoomHostMotion.requestFrame(reason: 122) }
     }
 
     override func checkingResults(in range: NSRange, spelling: Bool, grammar _: Bool, typingAt caret: Int?) -> [LoomTextCheckingSession.CheckResult] {
@@ -265,7 +265,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
 
     private func showText(at origin: CGPoint, in view: LoomView) {
         let area = view.bounds.offsetBy(dx: -origin.x, dy: -origin.y), id = "text"
-        let drawing = typeset.drawing(in: area, scale: view.backingScaleFactor)
+        let drawing = typeset.drawing(in: area, scale: view.backingScaleFactor, live: true)
         page.performPresentationUpdate {
             guard let drawing else {
                 page.publish(LoomAttributedTextDocument.Slot.content, .list([]))

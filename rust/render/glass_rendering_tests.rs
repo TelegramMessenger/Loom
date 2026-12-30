@@ -1359,7 +1359,7 @@ mod capture_tests {
                 config.len(),
                 1,
                 Some(measure_callback),
-            );
+            ).answer;
             assert_eq!((opened.state, opened.reason), (0, 0));
             let mut page = Self { id: opened.id, size, flat, now: 0. };
             page.request(&[text("send"), num(0.), list(&[int(2), int(0)]), flag(false)]);
@@ -1407,7 +1407,7 @@ mod capture_tests {
             window::loom_host_scene_parts(false);
             window::loom_host_page_part(0, 0);
             let [w, h] = self.size.map(|v| v as f32);
-            assert!(window::loom_host_page_place(self.id, w, h, 1., 0., 0., 1., 1., self.flat, DAY_BG, c"".into(), 0., 0., 0, 0, 0));
+            assert!(window::loom_host_page_place(self.id, w, h, 1., 0., 0., 1., 1., self.flat, DAY_BG, c"".into(), 0., 0., 0, 0, 0, None));
         }
     }
 

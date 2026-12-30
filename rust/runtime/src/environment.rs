@@ -8,7 +8,8 @@ use crate::builtins::{
 use crate::model::Value;
 use crate::session::Input;
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STATE_BYTES, STRING_BYTES, Values};
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Answer<'a> {
@@ -40,8 +41,8 @@ pub struct Query<'a> {
 }
 
 pub use crate::builtins::color::{Adjustment, Blend, Color, cube_root_inputs, hsl, lms, pack_components};
-pub use crate::builtins::locale::locale_name;
 pub use crate::builtins::format_batch::FormatBatch;
+pub use crate::builtins::system::{SystemFacts, SystemHost, system_fields, system_library};
 pub use crate::builtins::locale_integer::LocaleInteger;
 
 pub trait FactHost: Sync {
@@ -68,6 +69,8 @@ impl FactProvider<'_> {
 
 pub struct Translations(HashMap<Box<str>, Box<str>>);
 
+type TranslationTable<'a> = HashMap<Cow<'a, str>, (&'a str, &'a str)>;
+
 fn charge_string(key: &str, value: &str, budget: &mut usize) -> Result<()> {
     if key.len() > STRING_BYTES || value.len() > STRING_BYTES {
         return Err(Error::Limit("environment string"));
@@ -78,20 +81,37 @@ fn charge_string(key: &str, value: &str, budget: &mut usize) -> Result<()> {
     Ok(())
 }
 
+fn translation_table<'a>(
+    pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Result<TranslationTable<'a>> {
+    let mut spellings = HashSet::new();
+    let mut strings = TranslationTable::new();
+    let mut remaining = STATE_BYTES;
+    for (key, value) in pairs {
+        if spellings.len() == COLLECTION_LIMIT {
+            return Err(Error::Limit("environment entries"));
+        }
+        charge_string(key, value, &mut remaining)?;
+        if !spellings.insert(key) {
+            return Err(Error::InvalidReference);
+        }
+        match strings.entry(loom_strings::canonical(key)) {
+            Entry::Vacant(entry) => {
+                entry.insert((key, value));
+            }
+            Entry::Occupied(mut entry) if key < entry.get().0 => {
+                entry.insert((key, value));
+            }
+            Entry::Occupied(_) => (),
+        }
+    }
+    Ok(strings)
+}
+
 impl Translations {
     pub fn new<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Self> {
-        let mut strings = HashMap::new();
-        let mut remaining = STATE_BYTES;
-        for (key, value) in pairs {
-            if strings.len() == COLLECTION_LIMIT {
-                return Err(Error::Limit("environment entries"));
-            }
-            charge_string(key, value, &mut remaining)?;
-            if strings.insert(key.into(), value.into()).is_some() {
-                return Err(Error::InvalidReference);
-            }
-        }
-        Ok(Self(strings))
+        let strings = translation_table(pairs)?;
+        Ok(Self(strings.into_iter().map(|(key, (_, value))| (key.into(), value.into())).collect()))
     }
 }
 
@@ -118,7 +138,7 @@ pub struct Environment<'a> {
     supplied: [u64; 4],
     answered: [u64; 4],
     libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
-    strings: HashMap<&'a str, &'a str>,
+    strings: TranslationTable<'a>,
     translations: Option<std::sync::Arc<Translations>>,
     lookup: Option<std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>>,
     formatting: Option<std::sync::Arc<Formatting>>,
@@ -142,17 +162,13 @@ impl<'a> Environment<'a> {
     }
 
     pub fn new(strings: &[(&'a str, &'a str)], facts: &[Fact<'a>]) -> Result<Self> {
-        let mut env = Self::default();
-        let mut budget = STATE_BYTES;
         if strings.len() > COLLECTION_LIMIT || facts.len() > COLLECTION_LIMIT {
             return Err(Error::Limit("environment entries"));
         }
-        for &(key, value) in strings {
-            charge_string(key, value, &mut budget)?;
-            if env.strings.insert(key, value).is_some() {
-                return Err(Error::InvalidReference);
-            }
-        }
+        let mut env = Self {
+            strings: translation_table(strings.iter().copied())?,
+            ..Self::default()
+        };
         for fact in facts {
             if fact.opcode > 112 || fact.arguments.len() > 255 {
                 return Err(Error::InvalidReference);
@@ -224,10 +240,14 @@ impl<'a> Environment<'a> {
     }
 
     pub(crate) fn translation(&self, key: &str) -> Option<&str> {
+        if self.strings.is_empty() && self.translations.is_none() {
+            return None;
+        }
+        let key = loom_strings::canonical(key);
         self.strings
-            .get(key)
-            .copied()
-            .or_else(|| self.translations.as_ref()?.0.get(key).map(Box::as_ref))
+            .get(key.as_ref())
+            .map(|&(_, value)| value)
+            .or_else(|| self.translations.as_ref()?.0.get(key.as_ref()).map(Box::as_ref))
     }
 
     pub fn with_canonical_forms(mut self, pairs: &[(&str, &str)]) -> Result<Self> {
@@ -977,6 +997,54 @@ mod image_size_tests {
             } else {
                 assert_eq!(value, Value::Null);
             }
+        }
+    }
+
+    #[test]
+    fn a_translation_answers_to_its_key_in_either_spelling_of_an_accent() {
+        let table = |pairs: &[(&str, &str)]| Translations::new(pairs.iter().copied()).map(std::sync::Arc::new);
+        let shared = table(&[("Caf\u{e9}.Titre", "Coffee"), ("pie\u{300}ge", "Trap"), ("plain", "Plain")]).unwrap();
+        let own = [("h\u{e9}ros", "Hero"), ("mode\u{300}le", "Model")];
+        let env = Environment::new(&own, &[]).unwrap().with_translations(shared);
+        for (key, text) in [
+            ("Caf\u{e9}.Titre", Some("Coffee")),
+            ("Cafe\u{301}.Titre", Some("Coffee")),
+            ("pi\u{e8}ge", Some("Trap")),
+            ("pie\u{300}ge", Some("Trap")),
+            ("he\u{301}ros", Some("Hero")),
+            ("h\u{e9}ros", Some("Hero")),
+            ("mod\u{e8}le", Some("Model")),
+            ("plain", Some("Plain")),
+            ("Cafe.Titre", None),
+            ("caf\u{e9}.Titre", None),
+            ("pi\u{e9}ge", None),
+            ("heros", None),
+        ] {
+            assert_eq!(env.translation(key), text, "{key:?}");
+        }
+        let c = Constants::default();
+        let mut arena = Arena::default();
+        let name = arena.string("Cafe\u{301}.Titre".to_owned()).unwrap();
+        let label = env.localize(&c, &mut arena, Request { opcode: 13, arguments: &[name] }).unwrap();
+        assert_eq!(Values { constants: &c, arena: &arena }.text(label).unwrap(), "Coffee");
+
+        for pairs in [[("pi\u{e8}ge", "one letter"), ("pie\u{300}ge", "two")], [("pie\u{300}ge", "two"), ("pi\u{e8}ge", "one letter")]] {
+            let env = Environment::default().with_translations(table(&pairs).unwrap());
+            assert_eq!(env.translation("pi\u{e8}ge"), Some("two"));
+            assert_eq!(Environment::new(&pairs, &[]).unwrap().translation("pie\u{300}ge"), Some("two"));
+        }
+        assert!(table(&[("pi\u{e8}ge", "a"), ("pi\u{e8}ge", "b")]).is_err());
+        assert!(Environment::new(&[("pie\u{300}ge", "a"), ("pie\u{300}ge", "b")], &[]).is_err());
+    }
+
+    #[test]
+    fn a_canonical_alias_cannot_hide_a_duplicate_translation_key() {
+        let duplicate = "pi\u{e8}ge";
+        let alias = "pie\u{300}ge";
+        for keys in [[alias, duplicate, duplicate], [duplicate, alias, duplicate]] {
+            let pairs = keys.map(|key| (key, "Trap"));
+            assert!(matches!(Translations::new(pairs), Err(Error::InvalidReference)));
+            assert!(matches!(Environment::new(&pairs, &[]), Err(Error::InvalidReference)));
         }
     }
 }

@@ -9,6 +9,10 @@ enum Usage {
     Keyframe,
     Weight,
     Alignment,
+    Cursor,
+    Blend,
+    Truncation,
+    Design,
 }
 
 const TIMINGS: &[&str] = &["linear", "easeIn", "easeOut", "easeInOut", "default"];
@@ -16,7 +20,53 @@ const CURVES: &[&str] =
     &["linear", "easeIn", "easeOut", "easeInOut", "default", "spring", "smooth", "bouncy", "snappy", "interactive"];
 pub(crate) const WEIGHTS: &[&str] =
     &["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"];
-const ALIGNMENTS: &[&str] = &["leading", "center", "trailing", "natural"];
+pub(crate) const ALIGNMENTS: &[&str] = &["leading", "center", "trailing", "natural"];
+pub(crate) const CURSORS: &[&str] = &[
+    "arrow",
+    "pointingHand",
+    "iBeam",
+    "iBeamVertical",
+    "crosshair",
+    "openHand",
+    "closedHand",
+    "resizeLeftRight",
+    "resizeUpDown",
+    "resizeLeft",
+    "resizeRight",
+    "resizeUp",
+    "resizeDown",
+    "operationNotAllowed",
+    "dragCopy",
+    "dragLink",
+    "contextualMenu",
+];
+pub(crate) const BLEND_MODES: &[&str] = &[
+    "multiply",
+    "screen",
+    "overlay",
+    "darken",
+    "lighten",
+    "colorDodge",
+    "colorBurn",
+    "softLight",
+    "hardLight",
+    "difference",
+    "exclusion",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+    "linearBurn",
+    "linearDodge",
+    "plusL",
+    "subtract",
+    "divide",
+    "sourceOut",
+    "destinationOut",
+    "copy",
+];
+pub(crate) const TRUNCATIONS: &[&str] = &["tail", "middle", "head", "balance", "clip"];
+pub(crate) const FONT_DESIGNS: &[&str] = &["default", "rounded", "serif", "monospaced", "app"];
 
 fn bezier(text: &str) -> bool {
     let Some((name, rest)) = text.split_once('(') else { return false };
@@ -59,6 +109,47 @@ fn advice(text: &str, names: &[&str]) -> String {
 }
 
 impl Usage {
+    fn unknown(self, text: &str) -> Option<String> {
+        let (names, others, what): (_, &[&str], _) = match self {
+            Self::Cursor => (
+                CURSORS,
+                &[
+                    "pointer",
+                    "hand",
+                    "text",
+                    "ibeam",
+                    "ew",
+                    "resizeHorizontal",
+                    "resizeVertical",
+                    "resizeNorthWestSouthEast",
+                    "resizeNorthEastSouthWest",
+                    "disappearingItem",
+                    "default",
+                    "none",
+                ],
+                ("cursor", "shows the arrow"),
+            ),
+            Self::Blend => (
+                BLEND_MODES,
+                &["plusD", "sourceAtop", "sourceIn", "sourceOver", "normal", "none"],
+                ("blend mode", "draws without blending"),
+            ),
+            Self::Truncation => (TRUNCATIONS, &["start", "end"], ("truncation", "cuts the end of the line")),
+            Self::Design => (FONT_DESIGNS, &["mono", "none"], ("font design", "keeps the inherited one")),
+            _ => return None,
+        };
+        let known = |name: &str| names.contains(&name) || others.contains(&name);
+        let filter = matches!(self, Self::Blend)
+            && text.strip_suffix("BlendMode").is_some_and(|mode| {
+                names.contains(&mode) && !matches!(mode, "plusL" | "sourceOut" | "destinationOut" | "copy")
+            });
+        if known(text) || filter || parse_double(text).is_some() {
+            return None;
+        }
+        let (noun, effect) = what;
+        Some(format!("doesn't know the {noun} \"{text}\" and {effect}{}", advice(text, names)))
+    }
+
     fn problem(self, text: &str) -> Option<String> {
         if text.is_empty() {
             return None;
@@ -107,6 +198,7 @@ impl Usage {
             Self::Keyframe => {
                 Some(format!("doesn't know the curve \"{text}\" and runs with \"linear\"{}", advice(text, TIMINGS)))
             }
+            Self::Cursor | Self::Blend | Self::Truncation | Self::Design => self.unknown(text),
         }
     }
 }
@@ -123,7 +215,7 @@ fn leaves(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
 }
 
 impl Codegen<'_> {
-    pub(super) fn report_input(&mut self, message: String, loc: Location, scope: &Scope, strict: bool) {
+    fn push_input(&mut self, message: String, loc: Location, scope: &Scope, strict: bool, lint: Option<&'static str>) {
         if !self.lints {
             return;
         }
@@ -135,8 +227,12 @@ impl Codegen<'_> {
             let mut warning = error(message, Some(loc));
             warning.file = imported;
             warning.strict = strict;
-            self.warnings.push(warning);
+            self.warnings.push(if let Some(lint) = lint { warning.linted(lint) } else { warning });
         }
+    }
+
+    pub(super) fn report_input(&mut self, message: String, loc: Location, scope: &Scope, strict: bool) {
+        self.push_input(message, loc, scope, strict, None);
     }
 
     fn lint_constant(
@@ -155,7 +251,7 @@ impl Codegen<'_> {
                 _ => None,
             };
             if let Some(problem) = problem {
-                self.report_input(format!("{subject} {problem}"), loc, scope, false);
+                self.push_input(format!("{subject} {problem}"), loc, scope, false, Some("bad-constant"));
             }
         });
     }
@@ -194,6 +290,10 @@ impl Codegen<'_> {
             PropKey::FontWeight => Some(Usage::Weight),
             PropKey::TextAlign => Some(Usage::Alignment),
             PropKey::Animation | PropKey::ColorAnimation => Some(Usage::Animation),
+            PropKey::Cursor => Some(Usage::Cursor),
+            PropKey::Blend => Some(Usage::Blend),
+            PropKey::Truncation => Some(Usage::Truncation),
+            PropKey::FontDesign => Some(Usage::Design),
             _ => None,
         };
         if let Some(usage) = usage {

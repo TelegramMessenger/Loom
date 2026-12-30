@@ -284,6 +284,7 @@ pub(super) struct Moment {
     weekday: i64,
     second: i64,
     millis: i64,
+    fractional: bool,
     offset: i64,
 }
 
@@ -311,19 +312,21 @@ fn date(day: i64) -> (i64, i64, i64) {
 }
 
 pub(super) fn day(year: i64, month: i64, day: i64) -> Result<Option<i64>> {
+    if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Ok(None);
+    }
     let named = (year, month, day);
     let at = if named < (1582, 10, 15) {
         zones::julian_days(year, month, day)
     } else {
         zones::days(year, month, day)
     };
-    since(at * 86_400, OLDEST)?;
     Ok((date(at) == named).then_some(at))
 }
 
 impl Moment {
     pub(super) fn new(seconds: f64, zone: &Zone) -> Result<Self> {
-        let millis = (seconds * 1000.0 + 0.5).floor() as i64;
+        let (millis, fractional) = crate::date::milliseconds(seconds);
         let at = millis.div_euclid(1000);
         let offset = zone.offset(at);
         let local = since(at + offset, OLDEST)?;
@@ -344,6 +347,7 @@ impl Moment {
             weekday: (days + 4).rem_euclid(7),
             second: local.rem_euclid(86_400),
             millis: millis.rem_euclid(1000),
+            fractional,
             offset,
         })
     }
@@ -462,13 +466,13 @@ impl Moment {
         Ok(made)
     }
 
-    pub(super) fn iso(&self, fraction: bool) -> String {
+    pub(super) fn iso(&self) -> String {
         let (hour, minute, second) = (self.second / 3_600, self.second / 60 % 60, self.second % 60);
         let mut made = format!(
             "{:04}-{:02}-{:02}T{hour:02}:{minute:02}:{second:02}",
             self.year, self.month, self.day
         );
-        if fraction {
+        if self.fractional {
             made.push_str(&format!(".{:03}", self.millis));
         }
         if self.offset == 0 {
@@ -816,6 +820,24 @@ pub(super) fn relative(
 #[cfg(test)]
 mod tests {
     use super::{Language, Moment, Zone};
+
+    #[test]
+    fn day_start_rejects_out_of_range_fields_before_arithmetic() {
+        for (year, month, day) in [
+            (0, 1, 1),
+            (10000, 1, 1),
+            (i64::MAX, 1, 1),
+            (i64::MIN, 1, 1),
+            (2026, i64::MAX, 1),
+            (2026, 1, i64::MIN),
+            (2026, 13, 1),
+            (2026, 2, 32),
+        ] {
+            assert_eq!(super::day(year, month, day).unwrap(), None);
+        }
+        assert!(super::day(1, 1, 1).unwrap().is_some());
+        assert!(super::day(9999, 12, 31).unwrap().is_some());
+    }
 
     #[test]
     fn region_and_script_fallbacks_do_not_change_unrelated_locales() {

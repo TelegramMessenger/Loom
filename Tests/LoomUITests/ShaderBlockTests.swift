@@ -120,7 +120,7 @@ final class ShaderBlockTests: XCTestCase {
         let portable = ShaderBlockTests.red.replacingOccurrences(of: "solid", with: "solidLoomOnly")
         let (loomView, window) = try view(portable + "\nMetalView(\"solidLoomOnly\", \"red\").frame(width: 10, height: 10)", trust: .app)
         defer { window.close() }
-        let key = try XCTUnwrap(loomView.shaderLibraryKey)
+        let key = try XCTUnwrap(loomView.renderer.shaderLibrary)
         let deadline = Date().addingTimeInterval(10)
         while LoomShaders.shared.pipeline("solidLoomOnly", library: key) == nil, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -129,7 +129,7 @@ final class ShaderBlockTests: XCTestCase {
         let raw = ShaderBlockTests.metalRed.replacingOccurrences(of: "solid", with: "solidRawMetal")
         let (rawView, rawWindow) = try view(raw + "\nMetalView(\"solidRawMetal\", \"red\").frame(width: 10, height: 10)", trust: .app)
         defer { rawWindow.close() }
-        XCTAssertNil(rawView.shaderLibraryKey)
+        XCTAssertNil(rawView.renderer.shaderLibrary)
     }
 
     func view(_ source: String, trust: LoomTrust) throws -> (LoomView, NSWindow) {
@@ -166,7 +166,7 @@ final class ShaderBlockTests: XCTestCase {
         try LoomShaderBuild.embedLibrary(&doc, file: "portable.loom")
         var info = try XCTUnwrap(LoomShaderCode.shaders(in: doc.meta).first)
         info.source = "LOOM_FILL(solidPortable) { return half4(0, 1, 0, 1); }"
-        XCTAssertEqual(LoomShaderCode.portable(info)?.source, LoomShaderCode.shaders(in: doc.meta).first?.source)
+        XCTAssertEqual(LoomShaderCode.portable(info).map { LoomShaderCode.program([$0]) }, LoomShaderCode.program(Array(LoomShaderCode.shaders(in: doc.meta).prefix(1))))
         info.name = "solidPortable) { } fragment half4 x("
         XCTAssertNil(LoomShaderCode.portable(info))
     }
@@ -210,14 +210,6 @@ final class ShaderBlockTests: XCTestCase {
         XCTAssertNil(shaded(v, "n"))
         LoomShaders.shared.tripped.removeAll()
         w.close()
-    }
-
-    func testFormatterKeepsShaderSourceVerbatim() throws {
-        let source = "VStack {\nText(\"a\")\n}\nshader dim \"\"\"\nLOOM_COLOR_EFFECT(dim) {\n        return color;\n}\n\"\"\"\n"
-        let formatted = LoomFormatter.format(source)
-        XCTAssertTrue(formatted.contains("    Text(\"a\")"))
-        XCTAssertTrue(formatted.contains("\n        return color;\n"))
-        XCTAssertEqual(LoomShaderCode.shaders(in: try LoomCompiler.compile(formatted).meta).first?.source, LoomShaderCode.shaders(in: try LoomCompiler.compile(source).meta).first?.source)
     }
 
     func testShadersTopicIsServed() {

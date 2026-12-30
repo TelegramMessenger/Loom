@@ -116,7 +116,7 @@ impl Page<'_> {
         self.session.instances().iter().enumerate().find_map(|(at, node)| {
             if self.secret_name(at)? != name { return None; }
             let element = self.layout.live(node.identity)?;
-            (!self.layout.is_left_out(element, true)).then_some((at as u32, element))
+            (!self.layout.is_out_of_sight(element)).then_some((at as u32, element))
         })
     }
 
@@ -417,6 +417,9 @@ impl Page<'_> {
             }
             next
         } else { text };
+        if kind == Some(Kind::TokenField) && self.layout.native_loops {
+            self.layout.type_tokens(&self.session, at, text)?;
+        }
         self.run_field(at, &[(ON_CHANGE, Input::Text(text))], Some(text), surface, host)?;
         Ok(true)
     }

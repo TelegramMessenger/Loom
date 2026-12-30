@@ -281,6 +281,7 @@ pub struct Shader {
     pub(super) glides: bool,
     pub(super) lit_moves: bool,
     animated: bool,
+    unresolved: bool,
     fills: bool,
     still: bool,
     trusted: bool,
@@ -995,7 +996,7 @@ fn read_instances(
     Ok(Some(Arc::from(out)))
 }
 
-fn read_textures(
+pub fn read_textures(
     values: Values<'_>,
     value: Value,
     trusted: bool,
@@ -1315,7 +1316,7 @@ impl Shader {
         } else {
             None
         };
-        let raw_textures = if fills && placed.is_none() {
+        let raw_textures = if placed.is_none() && (fills || name != "mosaic") {
             fields.find("textures")?.filter(|&v| v != Value::Null)
         } else {
             None
@@ -1368,7 +1369,7 @@ impl Shader {
                 || (!passes.is_empty() && BUILTIN_FILLS.contains(&name))
                 || partial_textures;
         } else if !fills && name != "mosaic" {
-            is_partial |= given("textures")?;
+            is_partial |= partial_textures || glyph_atlas.is_some();
         }
         let clamped_limit = if (fills && (BUILTIN_FILLS.contains(&name) || is_builtin_instanced))
             || (!fills && BUILTIN_EFFECTS.contains(&name))
@@ -1383,6 +1384,7 @@ impl Shader {
             animates_arguments: truthy("animatesArgs")?,
             glides: false,
             lit_moves: false,
+            unresolved: false,
             animated: truthy("animated")? && !(fills && name == "gradient"),
             fills,
             still: truthy("still")?,
@@ -1397,6 +1399,19 @@ impl Shader {
             glyph_atlas,
             is_partial,
         }))
+    }
+
+    pub(super) fn resolve_animation(&mut self, session: &crate::session::Session<'_>) -> Result<()> {
+        if !self.animated || !self.fills || self.replaces_fill() || matches!(&*self.name, "atlas" | "quad") {
+            return Ok(());
+        }
+        let values = session.values();
+        let mut fields = Fields { values, record: session.document().meta.unwrap_or(Value::Null) };
+        fields.record = fields.find("shaders")?.unwrap_or(Value::Null);
+        fields.record = fields.find(&self.name)?.unwrap_or(Value::Null);
+        let kind = if self.instances.is_some() || self.placed.is_some() { "instance" } else { "fill" };
+        self.unresolved = fields.input("kind")?.text() != Some(kind);
+        Ok(())
     }
 
     pub(super) fn can_glide(&self) -> bool {
@@ -1443,7 +1458,9 @@ impl Shader {
         let (elapsed, moving, wake) = pen
             .shader_clock(view, clock_name, false)
             .sample(self.clock.as_ref(), frame, running, f64::NEG_INFINITY, f64::INFINITY);
-        if moving {
+        if self.unresolved {
+            pen.into.passive_shader_clock |= running;
+        } else if moving {
             pen.endless(FRAME);
         } else if let Some(wait) = wake {
             pen.again(wait);
@@ -1457,7 +1474,7 @@ impl Shader {
             name: self.name.clone(),
             arguments: self.arguments,
             seconds,
-            moving: moving || self.glides || self.lit_moves,
+            moving: (moving && !self.unresolved) || self.glides || self.lit_moves,
             passes: self.passes.clone(),
             blurs: self.blurs.clone(),
             starts: Vec::new(),
@@ -1539,7 +1556,7 @@ impl Shader {
             blurs: self.blurs.clone(),
             starts,
             columns,
-            textures: [None, None],
+            textures: self.textures.clone(),
             instances: None,
             placed: None,
             glyph_atlas: None,
@@ -2253,7 +2270,8 @@ mod tests {
         shader.set_argument(1, [1.0, 2.0, 3.0, 4.0]);
         assert!(!shader.needs_argument(1, [1.0, 2.0, 3.0, 4.0]));
         assert_eq!(shader.arguments[1], [1.0, 2.0, 3.0, 4.0]);
+        let before = shader.arguments;
         shader.set_argument(8, [9.0, 9.0, 9.0, 9.0]);
-        assert_eq!(shader.arguments[1], [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(shader.arguments, before);
     }
 }

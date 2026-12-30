@@ -221,7 +221,7 @@ fn docs_know_the_functions_and_the_pages_of_the_host() {
         assert!(text.contains(found), "{topic}: {text}");
     }
     assert_eq!(text("checkout"), "# Checkout guide\n\nShow the currency.\n");
-    assert!(text("prelude").starts_with("No host profile is loaded"));
+    assert!(text("prelude").starts_with("The loaded host has no guide to its prelude."));
     assert!(text("library/shop.sell").is_empty());
 
     let parcel = repo.0.join("parcel.json");
@@ -478,6 +478,19 @@ fn ambiguous_partial_and_equivalent_edits_leave_history_untouched() {
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert!(!path.with_extension("loom.history").exists());
     }
+}
+
+#[test]
+fn check_shows_the_first_200_characters_of_the_failing_line() {
+    let repo = Repo::new("check-long-line");
+    let start = "    Text(missing + \"👍🏽 caf\u{65}\u{301} 🇫🇷 ";
+    let source = format!("VStack {{\n{start}{}\")\n}}\n", "x".repeat(240));
+    let broken = repo.tool("check", &format!("{{\"source\":{}}}", docs::quote(&source)));
+    let issue = &broken.field("errors").as_list().unwrap()[0];
+    assert_eq!(issue.integer("line"), Some(2));
+    let shown = issue.string("text").unwrap();
+    assert_eq!(shown, format!("{start}{}", "x".repeat(171)));
+    assert_eq!(loom_strings::characters(shown).count(), 200);
 }
 
 #[test]
@@ -1935,14 +1948,11 @@ fn docs_reference_uses_default_vocabulary_without_themes_json() {
     let repo = Repo::new("reference-default-vocab");
     let text = repo.tool("docs", r#"{"topic":"reference"}"#);
     let body = text.string("text").unwrap();
-    let expected = crate::docs::lookup_with_components(
-        "reference",
-        true,
-        &fs::read_to_string(repo.0.join("prelude.loom")).unwrap(),
-        String::new,
-    )
-    .unwrap();
-    assert_eq!(body, expected.as_ref());
+    let prelude = fs::read_to_string(repo.0.join("prelude.loom")).unwrap();
+    assert_eq!(
+        body,
+        crate::docs::reference(&prelude, "", &Default::default())
+    );
     assert!(!body.contains("## Images"));
 }
 
@@ -2261,3 +2271,578 @@ fn baseline_falls_back_to_loom_when_loomb_is_corrupt() {
     assert_eq!(written_res.field("ok"), &Value::Bool(true), "{written_res:?}");
     assert_eq!(written_res.integer("version"), Some(1), "{written_res:?}");
 }
+
+#[test]
+fn a_finding_is_one_line_whatever_line_break_its_message_quotes() {
+    let repo = Repo::new("finding-one-line");
+    for (weight, told) in [
+        ("semi\u{2028}bold", "semi bold"),
+        ("semi\u{2029}bold", "semi bold"),
+        ("semi\u{85}bold", "semi bold"),
+        ("semi\rbold", "semi bold"),
+        ("semi\u{b}bo\u{c}ld", "semi bo ld"),
+        ("semi\r\r\u{2028}bold\u{2029}", "semi bold "),
+        ("semi\\nbold", "semi bold"),
+        ("semi\r\\nbold", "semi bold"),
+        ("semi\\n\\nbold\\n", "semi bold "),
+        ("semi bold", "semi bold"),
+        ("semi  bold\\t", "semi  bold\t"),
+    ] {
+        let source = format!("Text(\"Hello\").fontWeight(\"{weight}\")\n");
+        let args = crate::protocol::encode(&object([("source", Value::string(&source))]));
+        let report = repo.tool("check", &args);
+        let findings = report.field("findings").as_list().unwrap();
+        assert_eq!(findings.len(), 1, "{weight:?}");
+        assert_eq!(
+            findings[0].string("message").unwrap(),
+            format!(
+                ".fontWeight doesn't know the weight \"{told}\" and shows regular text (did you mean semibold?)"
+            ),
+            "{weight:?}"
+        );
+    }
+}
+
+struct TestTextHost;
+
+impl loom_runtime::layout::page::TextHost for TestTextHost {
+    fn text(
+        &mut self,
+        item: loom_runtime::layout::page::TextItem<'_>,
+        _: f64,
+    ) -> loom_runtime::layout::engine::TextAnswer {
+        let chars = item.text.chars().count().max(1) as f64;
+        loom_runtime::layout::engine::TextAnswer {
+            size: loom_runtime::layout::box_model::Size {
+                width: chars * 8.,
+                height: 16.,
+            },
+            reusable: true,
+        }
+    }
+
+    fn image(&mut self, _: &str) -> loom_runtime::layout::box_model::Size {
+        loom_runtime::layout::box_model::Size::default()
+    }
+}
+
+struct TestBindings<'a> {
+    layout: &'a loom_render::runtime::PageLayout,
+    entries: Vec<(u32, [loom_render::list::TextLine; 1])>,
+}
+
+impl loom_render::runtime::Bindings for TestBindings<'_> {
+    fn layout(&self) -> Option<&loom_render::runtime::PageLayout> {
+        Some(self.layout)
+    }
+
+    fn text(
+        &self,
+        layer: &loom_render::runtime::DisplayLayer,
+        _: loom_render::Frame,
+        _: loom_render::runtime::Rgba,
+        _: loom_render::runtime::Align,
+    ) -> std::result::Result<&[loom_render::list::TextLine], loom_render::list::Error> {
+        if let Some((_, lines)) = self
+            .entries
+            .iter()
+            .find(|(element, _)| *element == layer.element)
+        {
+            Ok(lines)
+        } else {
+            Ok(&[])
+        }
+    }
+}
+
+struct TestGlyphs(Vec<(loom_render::Frame, loom_render::runtime::Rgba)>);
+
+impl loom_render::software::GlyphSource for TestGlyphs {
+    fn glyphs(
+        &self,
+        line: loom_render::list::TextLine,
+        scale: f32,
+        draw: &mut dyn FnMut(
+            loom_render::software::Glyph<'_>,
+        ) -> std::result::Result<(), loom_render::software::PaintError>,
+    ) -> std::result::Result<(), loom_render::software::PaintError> {
+        let Some(&(frame, color)) = self.0.get(line.block as usize) else {
+            return Ok(());
+        };
+        let x = (frame.x as f32 * scale).round() as i32;
+        let y = (frame.y as f32 * scale).round() as i32;
+        let width = ((frame.width as f32 * scale).round() as usize).max(1);
+        let height = ((frame.height as f32 * scale).round() as usize).max(1);
+        let coverage = vec![u8::MAX; width * height];
+        draw(
+            loom_render::software::GlyphMask {
+                origin: [x, y],
+                width,
+                coverage: &coverage,
+                rgba: color.map(|channel| channel as f32),
+            }
+            .into(),
+        )
+    }
+}
+
+fn host_paint(
+    surface: loom_render::list::Surface,
+    snapshot: crate::runner::shot::PageSnapshot<'_, '_>,
+) -> Result<loom_render::picture_layer::PictureLayer> {
+    let mut entries = Vec::new();
+    let mut blocks = Vec::new();
+    for (index, layer) in snapshot.display.layers.iter().enumerate() {
+        for op in snapshot.display.ops(index) {
+            if let loom_render::runtime::Op::Text { frame, color, .. } = *op {
+                let block = blocks.len() as u32;
+                blocks.push((frame, color));
+                entries.push((
+                    layer.element,
+                    [loom_render::list::TextLine {
+                        block,
+                        line: 0,
+                        x: frame.x as f32,
+                        baseline: frame.y as f32,
+                        scale: 1.,
+                        opacity: 1.,
+                        tint: None,
+                    }],
+                ));
+                break;
+            }
+        }
+    }
+    let bindings = TestBindings {
+        layout: snapshot.layout,
+        entries,
+    };
+    let glyphs = TestGlyphs(blocks);
+    let runtime = loom_render::runtime::RuntimeFrame {
+        display: snapshot.display,
+        resources: &bindings,
+    };
+    let viewport = loom_render::Frame {
+        width: f64::from(surface.width),
+        height: f64::from(surface.height),
+        ..loom_render::Frame::default()
+    };
+    let pixels = if let Some(scene) = snapshot.display.drawing() {
+        let drawing = loom_render::scene_drawing::SceneDrawing::new(
+            scene,
+            viewport,
+            &bindings,
+            snapshot.display,
+        )
+        .map_err(|error| format!("could not prepare screenshot: {error:?}"))?;
+        loom_render::software::paint_with_text(
+            surface,
+            drawing.list(),
+            drawing.frame(runtime),
+            &glyphs,
+        )
+    } else {
+        let count = snapshot.display.layers.len() as u32;
+        let commands = [loom_render::list::Command::Layers(loom_render::TableRange {
+            start: 0,
+            count,
+        })];
+        let list = loom_render::list::DisplayList {
+            commands: if count == 0 { &[] } else { &commands },
+            ..Default::default()
+        };
+        loom_render::software::paint_with_text(surface, list, runtime, &glyphs)
+    };
+    pixels.map_err(|error| format!("could not paint screenshot: {error:?}"))
+}
+
+fn decode_png_rgba(png: &[u8]) -> (u32, u32, Vec<u8>) {
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let mut cursor = 8;
+    let mut width = 0;
+    let mut height = 0;
+    let mut idat = Vec::new();
+    while cursor + 12 <= png.len() {
+        let length = u32::from_be_bytes(png[cursor..cursor + 4].try_into().unwrap()) as usize;
+        let kind = &png[cursor + 4..cursor + 8];
+        let payload = &png[cursor + 8..cursor + 8 + length];
+        if kind == b"IHDR" {
+            width = u32::from_be_bytes(payload[0..4].try_into().unwrap());
+            height = u32::from_be_bytes(payload[4..8].try_into().unwrap());
+        } else if kind == b"IDAT" {
+            idat.extend_from_slice(payload);
+        }
+        cursor += 12 + length;
+    }
+    let stride = width as usize * 4;
+    let expected = (stride + 1) * height as usize;
+    let raw = loom_wire_bytes::inflate_zlib(&idat, expected).unwrap();
+    assert_eq!(raw.len(), expected);
+    let mut rgba = Vec::with_capacity(stride * height as usize);
+    for row in raw.chunks_exact(stride + 1) {
+        assert_eq!(row[0], 0);
+        rgba.extend_from_slice(&row[1..]);
+    }
+    (width, height, rgba)
+}
+
+impl Repo {
+    fn render_hosted(&self, args: &str) -> Value {
+        let (text, ok) = command_with_desktop(
+            "tool",
+            &[
+                "loom_render".into(),
+                args.into(),
+                "--repo".into(),
+                self.0.display().to_string(),
+                "--overrides".into(),
+                self.0.join("overrides").display().to_string(),
+                "--profile".into(),
+                self.0.display().to_string(),
+            ],
+            |_| Err("loom_previews requires the desktop-tools build of loom-tools".into()),
+            crate::runner::Fonts::Host(|_| Box::new(TestTextHost)),
+            Some(&host_paint),
+        )
+        .unwrap();
+        let value = json::read(text.as_bytes(), json::NODE_LIMIT, json::DEPTH_LIMIT, false).unwrap();
+        assert_eq!(value.field("ok"), &Value::Bool(ok));
+        value
+    }
+}
+
+#[test]
+fn render_draws_label_pixels_distinct_from_blank_view_through_host_renderer() {
+    let repo = Repo::new("render-label-pixels");
+    let plain_text = repo.tool(
+        "render",
+        r#"{"source":"Text(\"Hello\")","width":120,"height":40,"theme":"light"}"#,
+    );
+    assert_eq!(plain_text.field("ok"), &Value::Bool(false), "{plain_text:?}");
+    assert_eq!(
+        plain_text.string("error"),
+        Some("screenshot cannot draw text")
+    );
+
+    let blank = repo.render_hosted(
+        r#"{"source":"VStack {}","width":120,"height":40,"theme":"light"}"#,
+    );
+    let label = repo.render_hosted(
+        r#"{"source":"Text(\"Hello\")","width":120,"height":40,"theme":"light"}"#,
+    );
+    assert_eq!(blank.field("ok"), &Value::Bool(true), "{blank:?}");
+    assert_eq!(label.field("ok"), &Value::Bool(true), "{label:?}");
+
+    let decode_image = |reply: &Value| {
+        let encoded = reply
+            .field("images")
+            .as_list()
+            .unwrap()
+            .first()
+            .unwrap()
+            .string("base64")
+            .unwrap();
+        let png = loom_wire_bytes::decode_base64(encoded.as_bytes()).unwrap();
+        decode_png_rgba(&png)
+    };
+    let (blank_w, blank_h, blank_rgba) = decode_image(&blank);
+    let (label_w, label_h, label_rgba) = decode_image(&label);
+    assert_eq!((blank_w, blank_h), (240, 80));
+    assert_eq!((label_w, label_h), (240, 80));
+    assert!(blank_rgba.iter().all(|&byte| byte == 0));
+    let differing_pixels = blank_rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(label_rgba.as_chunks::<4>().0.iter())
+        .filter(|(a, b)| a != b && b[3] > 0)
+        .count();
+    assert!(differing_pixels > 0);
+
+    let used_desktop = std::cell::Cell::new(false);
+    let args = [
+        "tool".into(),
+        "loom_render".into(),
+        r#"{"source":"Text(\"Hello\")","width":60,"height":24}"#.into(),
+        "--repo".into(),
+        repo.0.display().to_string(),
+        "--overrides".into(),
+        repo.0.join("overrides").display().to_string(),
+        "--profile".into(),
+        repo.0.display().to_string(),
+    ];
+    let status = crate::driver::run_with_desktop(
+        &args,
+        |run| {
+            used_desktop.set(true);
+            run(
+                crate::runner::Fonts::Host(|_| Box::new(TestTextHost)),
+                Some(&host_paint),
+            )
+        },
+        |_| Err("unexpected shot".into()),
+        |_| Err("unexpected previews".into()),
+    );
+    assert_eq!(status, std::process::ExitCode::SUCCESS);
+    assert!(used_desktop.get());
+}
+
+#[test]
+fn render_validates_host_themes_and_rejects_unknown_names() {
+    let repo = Repo::new("render-themes");
+    let unknown_default = repo.tool(
+        "render",
+        r#"{"source":"Text(\"Hi\")","theme":"sepia"}"#,
+    );
+    assert_eq!(unknown_default.field("ok"), &Value::Bool(false));
+    assert_eq!(
+        unknown_default.string("error"),
+        Some("unknown theme sepia; themes: light, dark")
+    );
+
+    fs::create_dir_all(repo.0.join("overrides/theme")).unwrap();
+    fs::write(
+        repo.0.join("overrides/theme/themes.json"),
+        r##"{"order":["Day","Night"],"Day":{"colors":{"accent":"#112233","text":"#000000"},"isDark":false},"Night":{"colors":{"accent":"#445566","text":"#ffffff"},"isDark":true}}"##,
+    )
+    .unwrap();
+
+    let unknown_host = repo.tool(
+        "render",
+        r#"{"source":"Text(\"Hi\")","theme":"dark"}"#,
+    );
+    assert_eq!(unknown_host.field("ok"), &Value::Bool(false));
+    assert_eq!(
+        unknown_host.string("error"),
+        Some("unknown theme dark; themes: Day, Night")
+    );
+
+    let matched = repo.render_hosted(
+        r#"{"source":"Text(\"Hi\").foreground(.accent)","width":40,"height":24,"theme":"night"}"#,
+    );
+    assert_eq!(matched.field("ok"), &Value::Bool(true), "{matched:?}");
+    assert_eq!(matched.string("theme"), Some("Night"));
+    assert!(matched.integer("layers").unwrap_or(0) > 0, "{matched:?}");
+}
+
+#[test]
+fn render_records_app_actions_and_captures_state_events_and_notes() {
+    let repo = Repo::new("render-app-actions");
+    let source = "import shop\nimport events\nstate opened = 0\nVStack {\n    Button(\"Open\") { shop.buy(\"tea\"); shop.buy(\"tea\"); events.send(\"tapped\", 1); emit(\"tapped\", 7); opened = 1 }.id(\"go\")\n}\n";
+    let args = crate::protocol::encode(&object([
+        ("source", Value::string(source)),
+        ("width", Value::Int(120)),
+        ("height", Value::Int(60)),
+        (
+            "actions",
+            Value::list(vec![object([("tap", Value::string("go"))])]),
+        ),
+    ]));
+    let result = repo.render_hosted(&args);
+    assert_eq!(result.field("ok"), &Value::Bool(true), "{result:?}");
+    assert!(!result.contains("errors"), "{result:?}");
+    assert_eq!(
+        result.field("skippedActions"),
+        &list(["shop.buy"].into_iter()),
+        "{result:?}"
+    );
+    assert_eq!(result.field("state").integer("opened"), Some(1), "{result:?}");
+    let notes = result.field("notes").as_list().unwrap();
+    assert!(
+        notes
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|note| note == "previews don't run app actions; skipped: shop.buy"),
+        "{notes:?}"
+    );
+    let events = result.field("events").as_list().unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].string("event"), Some("tapped"));
+    assert_eq!(events[0].field("args"), &Value::list(vec![Value::Int(7)]));
+    assert!(result.integer("layers").unwrap_or(0) > 0, "{result:?}");
+    assert!(!result.field("tree").as_list().unwrap().is_empty());
+}
+
+#[test]
+fn render_redacts_secrets_in_events_and_state_and_handles_actions() {
+    let repo = Repo::new("render-redact-actions");
+    let source = "state secret = \"hunter2\"\nstate emptySecret = \"\"\nstate note = \"clean\"\nstate count = 0\nVStack {\n    TextField(\"Password\", text: $secret).secure(true).id(\"pw\")\n    TextField(\"Empty\", text: $emptySecret).secure(true).id(\"empty\")\n    Button(\"Trigger\") { emit(\"sent\", secret, \"code hunter2\", 42); note = \"leaked hunter2\" }.id(\"trigger\")\n    Scroll {\n        VStack {\n            Rect().height(200)\n            Rect().height(200)\n        }\n    }.height(80).id(\"scroller\")\n}\n";
+    let args = crate::protocol::encode(&object([
+        ("source", Value::string(source)),
+        ("width", Value::Int(160)),
+        ("height", Value::Int(180)),
+        (
+            "actions",
+            Value::list(vec![
+                object([("tap", Value::string("does-not-exist"))]),
+                object([("tap", Value::string("trigger"))]),
+                object([("set", object([("count", Value::Int(9))]))]),
+                object([("scroll", Value::Int(40))]),
+            ]),
+        ),
+    ]));
+    let result = repo.render_hosted(&args);
+    assert_eq!(result.field("ok"), &Value::Bool(true), "{result:?}");
+    let encoded = crate::protocol::encode(&result);
+    assert!(!encoded.contains("hunter2"), "{encoded}");
+    let state = result.field("state");
+    assert_eq!(state.string("secret"), Some("<redacted>"));
+    assert_eq!(state.string("emptySecret"), Some(""));
+    assert_eq!(state.string("note"), Some("<redacted>"));
+    assert_eq!(state.integer("count"), Some(9));
+    let events = result.field("events").as_list().unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].string("event"), Some("sent"));
+    assert_eq!(
+        events[0].field("args"),
+        &Value::list(vec![
+            Value::string("<redacted>"),
+            Value::string("<redacted>"),
+            Value::Int(42),
+        ])
+    );
+    let notes = result.field("notes").as_list().unwrap();
+    assert!(
+        notes
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|note| note == "nothing tappable matches \"does-not-exist\""),
+        "{notes:?}"
+    );
+    assert!(!result.contains("skippedActions"), "{result:?}");
+
+    let edited = repo.render_hosted(
+        r#"{"id":"shop.home","edits":[{"old":"\"Tea\"","new":"\"Mint\""}],"width":120,"height":80}"#,
+    );
+    assert_eq!(edited.field("ok"), &Value::Bool(true), "{edited:?}");
+    assert!(crate::protocol::encode(edited.field("tree")).contains("Mint"));
+
+    let broken = repo.tool("render", r#"{"source":"Text("}"#);
+    assert_eq!(broken.field("ok"), &Value::Bool(true), "{broken:?}");
+    assert!(!broken.field("errors").as_list().unwrap().is_empty());
+}
+
+#[test]
+fn scenario_recording_start_step_stop_and_replay_with_anonymize() {
+    let repo = Repo::new("scenario-recording");
+    let tools = schemas("");
+    let tool_names: Vec<_> = tools
+        .as_list()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t.string("name"))
+        .collect();
+    for required in [
+        "loom_record_start",
+        "loom_record_stop",
+        "loom_replay",
+        "loom_step",
+    ] {
+        assert!(tool_names.contains(&required), "{tool_names:?}");
+    }
+
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    fs::write(
+        screens.join("shop.counter.loom"),
+        "state title = \"Amélie\"\nstate count = 0\nVStack {\n    Text(title).id(\"name\")\n    Text(str(count)).id(\"count\")\n    Button(\"Add\") { count = count + 1 }.id(\"add\")\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        screens.join("shop.counter.mock.json"),
+        r#"{"actions":[{"tap":"add"},{"tap":"add"}]}"#,
+    )
+    .unwrap();
+
+    let live = repo.tool("record_start", r#"{"screen":"shop.counter","mode":"live"}"#);
+    assert_eq!(live.field("ok"), &Value::Bool(false));
+    assert_eq!(
+        live.string("error"),
+        Some("Live capture needs an unlocked, visible Debug screen and recording enabled")
+    );
+
+    let bad_seconds = repo.tool("record_start", r#"{"screen":"shop.counter","seconds":0}"#);
+    assert_eq!(bad_seconds.field("ok"), &Value::Bool(false));
+    assert_eq!(
+        bad_seconds.string("error"),
+        Some("Recording requires a non-sensitive screen and a duration of 1 to 60 seconds")
+    );
+
+    let started = repo.tool("record_start", r#"{"screen":"shop.counter"}"#);
+    assert_eq!(started.field("ok"), &Value::Bool(true), "{started:?}");
+    assert_eq!(started.string("mode"), Some("mock"), "{started:?}");
+    assert_eq!(started.field("recording"), &Value::Bool(false), "{started:?}");
+    let total_frames = started.integer("frames").unwrap();
+    assert!(total_frames >= 3, "{started:?}");
+
+    let at_zero = repo.tool("replay", r#"{"screen":"shop.counter","step":0}"#);
+    assert_eq!(at_zero.field("ok"), &Value::Bool(true), "{at_zero:?}");
+    assert_eq!(at_zero.field("matched"), &Value::Bool(true), "{at_zero:?}");
+    assert_eq!(at_zero.integer("step"), Some(0));
+    assert_eq!(at_zero.field("state").integer("count"), Some(0));
+
+    let back_err = repo.tool("step", r#"{"screen":"shop.counter","direction":"back"}"#);
+    assert_eq!(back_err.field("ok"), &Value::Bool(false));
+    assert!(
+        back_err.string("error").unwrap().contains("No frame at step -1"),
+        "{back_err:?}"
+    );
+
+    let step_one = repo.tool("step", r#"{"screen":"shop.counter","direction":"forward"}"#);
+    assert_eq!(step_one.field("ok"), &Value::Bool(true), "{step_one:?}");
+    assert_eq!(step_one.integer("step"), Some(1));
+    assert_eq!(step_one.field("matched"), &Value::Bool(true));
+    assert_eq!(step_one.field("state").integer("count"), Some(1));
+
+    let step_two = repo.tool("step", r#"{"screen":"shop.counter"}"#);
+    assert_eq!(step_two.field("ok"), &Value::Bool(true), "{step_two:?}");
+    assert_eq!(step_two.integer("step"), Some(2));
+    assert_eq!(step_two.field("state").integer("count"), Some(2));
+
+    let step_back = repo.tool("step", r#"{"screen":"shop.counter","direction":"back"}"#);
+    assert_eq!(step_back.field("ok"), &Value::Bool(true), "{step_back:?}");
+    assert_eq!(step_back.integer("step"), Some(1));
+    assert_eq!(step_back.field("state").integer("count"), Some(1));
+
+    let stopped = repo.tool("record_stop", r#"{"screen":"shop.counter","anonymize":true}"#);
+    assert_eq!(stopped.field("ok"), &Value::Bool(true), "{stopped:?}");
+    assert_eq!(stopped.field("recording"), &Value::Bool(false));
+    let export_path = stopped.string("export").unwrap();
+    let exported = fs::read_to_string(export_path).unwrap();
+    let _ = fs::remove_file(export_path);
+    assert!(exported.contains("\"anonymized\":true"), "{exported}");
+    assert!(!exported.contains("Amélie"), "{exported}");
+    assert!(exported.contains("xxxxxx"), "{exported}");
+
+    let anonymized = repo.tool(
+        "replay",
+        r#"{"screen":"shop.counter","step":-1,"anonymize":true}"#,
+    );
+    assert_eq!(anonymized.field("ok"), &Value::Bool(true), "{anonymized:?}");
+    assert_eq!(anonymized.field("matched"), &Value::Bool(true), "{anonymized:?}");
+    assert_eq!(anonymized.field("anonymized"), &Value::Bool(true));
+    assert_eq!(anonymized.field("state").string("title"), Some("xxxxxx"));
+    assert_eq!(anonymized.field("state").integer("count"), Some(2));
+    assert!(
+        !crate::protocol::encode(&anonymized).contains("Amélie"),
+        "{anonymized:?}"
+    );
+
+    let discarded = repo.tool("record_stop", r#"{"screen":"shop.counter","discard":true}"#);
+    assert_eq!(discarded.field("ok"), &Value::Bool(true), "{discarded:?}");
+    let after_discard = repo.tool("replay", r#"{"screen":"shop.counter"}"#);
+    assert_eq!(after_discard.field("ok"), &Value::Bool(false));
+    assert_eq!(after_discard.string("error"), Some("Start a recording first"));
+
+    for index in 0..5 {
+        let name = format!("shop.rec{index}");
+        fs::write(screens.join(format!("{name}.loom")), "Text(\"ok\")\n").unwrap();
+        let res = repo.tool("record_start", &format!(r#"{{"screen":"{name}"}}"#));
+        if index < 4 {
+            assert_eq!(res.field("ok"), &Value::Bool(true), "{index}: {res:?}");
+        } else {
+            assert_eq!(res.field("ok"), &Value::Bool(false), "{index}: {res:?}");
+            assert_eq!(res.string("error"), Some("Discard an existing recording first"));
+        }
+    }
+}
+

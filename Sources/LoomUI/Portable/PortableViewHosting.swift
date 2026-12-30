@@ -29,7 +29,7 @@ public extension LoomView {
             return update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         }
         let field = focusedFieldId, selection = field == nil ? nil : surface.fieldSelection
-        for scroll in scrolling.moves.compactMap(\.scroll) { scroll.scrollOffset.y = restingScrollOffset(of: scroll) }
+        for scroll in scrollReplies.entries.compactMap(\.scroll) { scroll.scrollOffset.y = restingScrollOffset(of: scroll) }
         let state = LoomReloadState(runtime)
         if field != nil { fieldFocused(nil) }
         update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
@@ -80,7 +80,7 @@ public extension LoomView {
         if let root = runtime.root {
             switch LoomShakeMotion.plan(id: id, in: root, silent: silent) {
             case let .input(element, _), let .element(element, _):
-                if let input = slots?.control(of: element) as? LoomNativeTextInput {
+                if let input = slots?.control(of: pageSlot(element) ?? element) as? LoomNativeTextInput {
                     return silent ? input.shake(silent: true) : input.shake()
                 }
             default:

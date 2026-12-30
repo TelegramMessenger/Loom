@@ -3,12 +3,13 @@ use gpui::{App, Bounds, ContentMask, CornerCurve, ImageId, Pixels, Point, Window
 use std::rc::Rc;
 
 pub(super) const MIN_ITEMS: usize = 4;
+pub(super) const MAX_ROW_PIXELS: f32 = 262_144.;
 const MAX_ITEMS: usize = 4 * 1024 * 1024 / (size_of::<Item>() * 2);
 
 pub(super) struct Row {
     items: Box<[Item]>,
     outer: Bounds<Pixels>,
-    ink: Bounds<Pixels>,
+    pub(super) ink: Bounds<Pixels>,
     inner: Option<Bounds<Pixels>>,
     pub(super) pictures: Box<[ImageId]>,
     pub(super) texts: usize,
@@ -21,9 +22,9 @@ impl PartialEq for Row {
     }
 }
 
-pub(super) fn same_layer(left: &[Item], right: &[Item]) -> bool {
+pub(super) fn same_layer(left: &[Item], right: &[Item], equal: impl Fn(&Item, &Item) -> bool) -> bool {
     left.len() == right.len() && left.iter().zip(right).all(|(a, b)| {
-        if a == b { return true; }
+        if equal(a, b) { return true; }
         let (Shape::Row(first, x), Shape::Row(second, y)) = (&a.shape, &b.shape) else { return false };
         a.clip == b.clip && a.curve == b.curve && x == y && first.outer == second.outer
             && first.ink == second.ink && first.items == second.items
@@ -77,6 +78,16 @@ impl Stage {
 }
 
 impl Row {
+    pub(super) fn opaque_band(&self, by: Point<Pixels>, viewport: Bounds<Pixels>, scale: f32) -> Option<Bounds<Pixels>> {
+        let item = self.items.first()?;
+        let Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) = item.shape else { return None };
+        let area = bounds + by;
+        (item.clip == self.outer && color.a == 1. && radii == Default::default() && edges == Default::default()
+            && area.left() == viewport.left() && area.right() == viewport.right() && !area.is_empty()
+            && f32::from(by.y).abs() * scale <= MAX_ROW_PIXELS && f32::from(area.size.height) * scale <= MAX_ROW_PIXELS
+            && super::layer::is_on_grid(&area, scale)).then_some(area)
+    }
+
     pub(super) fn extent(&self, by: Point<Pixels>, viewport: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         self.items.iter().find_map(|item| {
             let Shape::Quad(bounds, _, Fill::Solid(color), ..) = item.shape else { return None };
@@ -139,9 +150,9 @@ fn a_repacked_row_keeps_its_layer_only_with_the_same_paint_and_position() {
     let original = packed(0x4477aaff);
     let mut repeat = packed(0x4477aaff);
     assert!(original != repeat);
-    assert!(same_layer(&original, &repeat));
-    assert!(!same_layer(&original, &packed(0x884411ff)));
+    assert!(same_layer(&original, &repeat, PartialEq::eq));
+    assert!(!same_layer(&original, &packed(0x884411ff), PartialEq::eq));
     let Shape::Row(_, offset) = &mut repeat[0].shape else { unreachable!() };
     offset.y = gpui::px(1.);
-    assert!(!same_layer(&original, &repeat));
+    assert!(!same_layer(&original, &repeat, PartialEq::eq));
 }

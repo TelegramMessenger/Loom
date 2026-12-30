@@ -279,14 +279,14 @@ impl Keyframes {
     }
 
     pub(super) fn plays_in_window(&self, kind: Kind) -> bool {
-        let [Numbers { channel, values, peak, .. }] = &*self.numbers else { return false };
-        let plays = match (kind, channel) {
-            (Kind::Image, Channel::Rotation) => true,
-            (Kind::Rect, Channel::ScaleX | Channel::ScaleY) => values.iter().all(|v| (f64::EPSILON..=MOST_STRETCH).contains(v)) && values.contains(peak),
+        let stretches = |Numbers { values, peak, .. }: &Numbers| values.iter().all(|v| (f64::EPSILON..=MOST_STRETCH).contains(v)) && values.contains(peak);
+        let plays = match (kind, &*self.numbers) {
+            (Kind::Image, [Numbers { channel: Channel::Rotation, values, .. }]) => values.len() == 2 && values[0] != values[1],
+            (Kind::Rect, [known @ Numbers { channel: Channel::ScaleX | Channel::ScaleY, values, .. }]) => values.len() == 2 && values[0] != values[1] && stretches(known),
+            (Kind::Circle, tracks) => tracks.iter().all(|known| known.channel == Channel::Opacity || known.channel == Channel::Scale && stretches(known)),
             _ => false,
         };
-        plays && values.len() == 2 && values[0] != values[1]
-            && self.colors.is_empty() && self.gradients.is_none() && self.letters.is_none()
+        plays && self.colors.is_empty() && self.gradients.is_none() && self.letters.is_none()
             && self.options.repeat_count == f32::INFINITY && self.is_only_numbers() && self.plays_plainly()
     }
 
@@ -358,6 +358,14 @@ impl Keyframes {
 
     pub(super) fn shades(&self) -> bool {
         self.gradients.is_some()
+    }
+
+    pub(super) fn shades_gradient(&self, shades: &Shades) -> bool {
+        let count = shades.given.as_deref().unwrap_or(&shades.stops).len();
+        self.gradients.as_ref().is_some_and(|tracks| {
+            tracks.colors.as_ref().is_some_and(|row| row.frames[0].len() == count)
+                || tracks.places.as_ref().is_some_and(|row| row.frames[0].len() == count)
+        })
     }
 
     pub(super) fn shades_angle(&self) -> bool {
@@ -751,7 +759,12 @@ impl Playing {
     }
 
     pub fn progress(&self, now: f64) -> Option<f64> {
-        self.clock.progress(self.pause.time(now))
+        self.delayed_progress(now, 0.)
+    }
+
+    pub fn delayed_progress(&self, played: f64, delay: f64) -> Option<f64> {
+        let held = if self.is_paused() { delay } else { 0. };
+        self.clock.progress(self.pause.time(played) - held)
     }
 
     pub fn moment(&mut self, timeline: Option<Timeline>, own: Option<f64>, now: f64) -> Option<Moment> {

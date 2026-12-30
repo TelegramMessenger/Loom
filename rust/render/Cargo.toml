@@ -15,8 +15,10 @@ loom-raster-3d = { path = "../raster-3d" }
 loom-motion = { path = "../motion" }
 loom-runtime = { path = "../runtime" }
 loom-pixels = { path = "../pixels" }
+loom-strings = { path = "../strings" }
 loom-text-tools = { path = "../text-tools" }
 loom-vectors = { path = "../vectors" }
 
 [dev-dependencies]
 loom-compiler = { path = "../compiler" }
+loom-shader-program = { path = "../shader-program" }

@@ -15,8 +15,6 @@ public struct LoomScenario: Equatable {
 
     public init() {}
 
-    @_spi(LoomDesktop) public var expectsCalls: Bool { actions.contains { (try? LoomRecordFields($0)["expectCall"]) != nil } }
-
     fileprivate init(_ value: Value) throws {
         let item = try LoomRecordFields(value)
         state = item["state"]?.fixtureFields ?? [:]
@@ -72,14 +70,6 @@ public struct LoomScenarioFile {
             throw LoomToolError("invalid scenario data")
         }
         return value
-    }
-
-    init(json: Value) throws {
-        try self.init(request: ["input": json.json])
-    }
-
-    init(loom source: String) throws {
-        try self.init(request: ["source": source])
     }
 
     private init(request: [String: Any]) throws {

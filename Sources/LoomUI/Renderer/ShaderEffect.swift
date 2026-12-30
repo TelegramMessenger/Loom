@@ -122,10 +122,9 @@ struct EffectShade {
         var passes = ShaderEffect.passes(of: spec.passes) ?? []
         let clock = painter.effectClock(e, starts: spec.animatesArgs || !passes.isEmpty)
         transitioning = clock?.time.motion(spec.name, e, painter, tween: spec.animatesArgs, scale: c.scale, args: &aimed, passes: &passes) ?? false
-        painter.tilts.aim(&aimed, of: e)
         arguments = aimed
         self.passes = passes
-        inputs = program == nil ? [] : painter.portableFills.textures.bind(spec.textures, for: e, size: size, magnitude: Double(c.t.magnitude * c.scale), scale: c.scale, in: painter)
+        inputs = program == nil ? [] : painter.portableFills.textures.bind(spec.textures, for: e, size: size, magnitude: Double(c.t.magnitude * c.scale), turn: painter.turn, in: painter)
         if effect == .grayscale, passes.isEmpty, !transitioning, arguments.values[0].x <= 0 { return nil }
         area = c.t.area(bounds)
         let spread = passes.contains { $0.within != nil } ? Double(max(size.width, size.height)) : passes.reduce(0) { $0 + 3 * Double(max($1.radius, $1.radiusY)) }
@@ -178,8 +177,6 @@ final class EffectClock {
 }
 
 extension Painter {
-    func shownEffectFrames(_ e: Element) -> Int { effectClock(e, starts: false)?.frames ?? 0 }
-
     fileprivate func effectClock(_ e: Element, starts: Bool) -> EffectClock? {
         let id = ObjectIdentifier(e)
         if let known = effectClocks[id], known.owner === e { return known }

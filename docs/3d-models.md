@@ -32,7 +32,7 @@ Scene3D(camera: .perspective(fov: 45, position: [0, 2.2, 5], target: [0, 1, 0]))
 }.frame(height: 420)
 ```
 
-`hero.usdz` here is the engine's demo character: a host or test makes it available with `DemoCharacter3D.register()`. `DemoGLTF3D` builds `robot.glb`, a glTF demo with `idle`, `walk`, `run`, `wave`, `dance` and `jump` clips.
+`hero.usdz` here is the engine's demo character: a host or test makes it available with `ModelLibrary.register(name: "hero.usdz", payload: DemoCharacter3D.payload())`. `DemoGLTF3D` builds `robot.glb`, a glTF demo with `idle`, `walk`, `run`, `wave`, `dance` and `jump` clips.
 
 ## Pipeline
 
@@ -56,13 +56,13 @@ Model3DAsset (shared, cached in ModelLibrary) ──▶ AnimationPlayer3D (per n
 | API | Use |
 |---|---|
 | `LoomView(…, models:)` (a `LoomModelAssetSource`: `modelAssetScope`, `modelPayloadData(named:)`) | Per-view source, set when the view is created; used for plugin packages. When set, it is the only source for that view; assets are cached under its scope (a package digest, for example). |
-| `Loom3D.registerModel(name:payload:)`, `Loom3D.registerModelPayload(name:data:)` | Registers a model for app-trusted documents. |
+| `ModelLibrary.register(name:payload:)`, `ModelLibrary.registerPayload(name:data:)` | Registers a model for app-trusted documents. |
 | `Loom3D.modelLoader` | Asynchronous loader for app-trusted documents: called with a name, answers with payload bytes. At most 64 requests per scene; the scene redraws when the model arrives. LoomDesktop asks it too. |
-| `Loom3D.unregisterModel(name:)`, `Loom3D.clearModelCache()` | Removes a registration or empties the shared cache. |
+| `ModelLibrary.unregister(name:)`, `ModelLibrary.clearCache()` | Removes a registration or empties the shared cache. |
 
 Model names are 1–200 bytes. Below app trust, a view without a `models` source resolves no models.
 
-Without `LoomView`, supply the same `LoomModelAssetSource` to `SceneDriver3D(trust:models:)` or set `Options.models` in LoomDesktop. The [desktop CLI](../Devkit/desktop/README.md) accepts `--models` with a JSON map of names to payload files. A source resolves names within its own scope. If it has no entry, that model stays absent even if an app registered the same name globally.
+Without `LoomView`, set `Options.models` in LoomDesktop. The [desktop CLI](../Devkit/desktop/README.md) accepts `--models` with a JSON map of names to payload files. A source resolves names within its own scope. If it has no entry, that model stays absent even if an app registered the same name globally.
 
 ## Payload format (`LoomModelPayload`)
 
@@ -124,6 +124,7 @@ Every decode rejects:
 | `KHR_draco_mesh_compression` (required or optional) | The indices and the listed attributes of a primitive are decompressed when it is read. If the extension is optional and the file has uncompressed data, that data is read instead. |
 | Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` multiplies them in every pixel, or is averaged into them when it can't be used as a map. |
 | `normalTexture` with `scale`, `occlusionTexture` with `strength`, `metallicRoughnessTexture` | Maps for lit materials. Occlusion, roughness and metalness share one RGBA8 texture. A map is used when it has the same UV set, transform and wrap modes as the base colour, every mesh of the material has these UVs, and the limits have room; base colour and emissive textures come first. A normal map without blue, such as BC5, gets it from red and green. `TANGENT` isn't read: the tangent comes from the positions and UVs of the triangle. A node's own `.material(…)` replaces roughness, metalness and occlusion, and keeps the normal map. Scenes with `linear: true` use the same maps, and `.gloss` counts as a material there. |
+| `KHR_materials_transmission` in the Rust importer | Thin glass uses blending without refraction. The factor and the red channel of the transmission map control how much shows through. A darker base colour factor lets less light through. Fully metallic areas stay opaque. Clear glass keeps 4% opacity. Cut-outs keep their mask. A transmission map on its own can select a UV set and transform. An incompatible mapping, a dropped metalness map or a full texture or payload budget leaves the original material in place. |
 | `alphaMode` and `alphaCutoff` | `MASK` drops the pixels below the cutoff, also in shadows. `BLEND` mixes with what is behind, see [Cut-outs and blending](#cut-outs-and-blending). |
 | `emissiveFactor`, `emissiveTexture`, `KHR_materials_emissive_strength` | Added after the light and before the fog, at most white. Emissive textures are loaded after all base colour textures, so they never push one out of the limits. One that can't be read or uses other UVs than the base colour is dropped with its factor. |
 | `COLOR_0` | Multiplied with the base colour, eight bits per channel. Colours that can't be read are ignored. Their alpha counts when the material’s `alphaMode` is `MASK` or `BLEND`. |

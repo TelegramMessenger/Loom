@@ -98,6 +98,72 @@ test "old calendar" {{
 }
 
 #[test]
+fn large_integers_keep_every_digit_and_respect_the_limit() {
+    let folder = folder("large-integers");
+    let page = r#"import format
+VStack {
+    Text(format.number(9007199254740993)).id("odd")
+    Text(format.number(-9007199254740993)).id("negative")
+    Text(format.number(999999999999999999)).id("large")
+    Text(format.number(9007199254740992)).id("power53")
+    Text(format.number(576460752303423488)).id("power59")
+    Text(format.number(-576460752303423488)).id("negative-power59")
+    Text(format.number(1000000000000000000) ?? "nil").id("limit")
+    Text(format.number(-1000000000000000000) ?? "nil").id("negative-limit")
+    Text(format.number(9223372036854775807) ?? "nil").id("max-int")
+    Text(format.number(-9223372036854775808) ?? "nil").id("min-int")
+    Text(format.number(1234)).id("small")
+    Text(format.number(1234.0)).id("small-double")
+}
+"#;
+    let test = r#"test "numbers" {
+    expect(element("odd").text == "9,007,199,254,740,993")
+    expect(element("negative").text == "-9,007,199,254,740,993")
+    expect(element("large").text == "999,999,999,999,999,999")
+    expect(element("power53").text == "9,007,199,254,740,992")
+    expect(element("power59").text == "576,460,752,303,423,488")
+    expect(element("negative-power59").text == "-576,460,752,303,423,488")
+    expect(element("limit").text == "nil")
+    expect(element("negative-limit").text == "nil")
+    expect(element("max-int").text == "nil")
+    expect(element("min-int").text == "nil")
+    expect(element("small").text == "1,234")
+    expect(element("small").text == element("small-double").text)
+}
+"#;
+    let output = shown(&folder, page, test, &[("LOOM_LOCALE", "en_US")]);
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(output.trim(), "1 passed, 0 failed");
+}
+
+#[test]
+fn runtime_dates_match_foundation_at_millisecond_boundaries() {
+    let folder = folder("date-boundaries");
+    let page = r#"state times = [0.0005, -0.0015, 0.00000001, 16847999.9995, 1710498030]
+VStack {
+    Text(dateFormat(["seconds": times[0]])).id("after")
+    Text(dateFormat(["seconds": times[1]])).id("before")
+    Text(dateFormat(["seconds": times[2]])).id("epoch")
+    Text(dateFormat(["seconds": times[3]], "UTC")).id("midnight")
+    Text(formatDatePattern(times[3], "dd MMMM yyyy", "en", "UTC", "current")).id("day")
+    Text(dateFormat(["seconds": times[4]], "GMT+3")).id("zoned")
+}
+"#;
+    let test = r#"test "dates" {
+    expect(element("after").text == "1970-01-01T00:00:00.000Z")
+    expect(element("before").text == "1969-12-31T23:59:59.998Z")
+    expect(element("epoch").text == "1970-01-01T00:00:00Z")
+    expect(element("midnight").text == "1970-07-15T00:00:00.000Z")
+    expect(element("day").text == "15 July 1970")
+    expect(element("zoned").text == "2024-03-15T13:20:30+03:00")
+}
+"#;
+    let output = shown(&folder, page, test, &[]);
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(output.trim(), "1 passed, 0 failed");
+}
+
+#[test]
 fn library_dates_follow_a_non_english_clock_locale() {
     let folder = folder("library-non-english");
     let page = r#"import format
@@ -126,21 +192,16 @@ VStack {
 fn a_page_shows_the_time_of_the_computer() {
     let directory = loom_tools::windows_system_directory().unwrap();
     assert!(directory.is_absolute());
-    let answer = Command::new(directory.join("reg.exe"))
-        .args([
-            "query",
-            r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation",
-        ])
-        .args(["/v", "ActiveTimeBias"])
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let local =
+        format!(r"[DateTimeOffset]::FromUnixTimeSeconds({now}).ToLocalTime().ToString('HH\:mm')");
+    let answer = Command::new(directory.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", &local])
         .output()
         .unwrap();
     assert!(answer.status.success());
-    let answer = String::from_utf8_lossy(&answer.stdout);
-    let (_, minutes) = answer.trim().rsplit_once("0x").unwrap();
-    let behind = i64::from(u32::from_str_radix(minutes, 16).unwrap() as i32);
-    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
-    let minute = (now / 60 - behind).rem_euclid(1_440);
-    let shown_time = format!("{:02}:{:02}", minute / 60, minute % 60);
+    let shown_time = String::from_utf8(answer.stdout).unwrap();
+    let shown_time = shown_time.trim();
 
     let folder = folder("computer");
     let page = format!(

@@ -16,7 +16,7 @@ On Windows messages go to the terminal it is started from. A start from Explorer
 
 Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it when `FFMPEG_BIN` was set for [the build](#build). Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
-On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device: the built-in sounds and the document's own. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
+On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device: the built-in sounds and the document's own. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` makes no sound. On macOS LoomDesktop has no sound yet.
 
 `--sounds sounds.json` names the document's own sounds, such as `{"ding":"ding.wav"}` for `audio.play("ding")`. In an app they come from the package, from `LoomAudio.register` or from `LoomAudio.soundLoader`. File paths are relative to the manifest. Without the option LoomDesktop looks for `sounds/sounds.json` beside the screen and in the folders above it, like `media/media.json`. A file found this way may only name files in its folder. If it does more or isn't such a map, stderr says so and it isn't used. `--sounds folder` takes every sound file of a folder under its name with and without the extension, as in a plugin package. The files are decoded by [`LoomAudioPayload.decodeFile`](../../docs/audio.md), without `ffmpeg`, in the background from the start. A sound has one or two channels at 8 to 48 kHz. There can be up to 256 files of up to 32 MiB and ten minutes, and 128 MiB of decoded sound in all, which is almost six minutes of stereo at 48 kHz. A changed file is read again after a restart. A name without a file, and a file that can't be read, is reported once on stderr and stays silent. `builtin:` names always mean the built-in sounds.
 
@@ -62,7 +62,7 @@ It follows the screen and every card opened over it: their files, modules and SV
 
 The document is compiled in the background, and the current one works until the new one takes over by the rules of `LoomView.reload`. State slots keep their values, except secret ones, so a new initial value of a known slot shows only after a restart. New slots start with their own, and `appear` handlers run again, so a page that opens a card in `onAppear` opens one more after every save. A list keeps its first visible row, other scroll views with an `id` their offset, and the focused field its focus and selection. Open cards stay. A popover finds its control again by `id`. In an edited mock only the slots whose value was changed are set again.
 
-An edit that doesn't compile is printed as `file:line:column: message` and the current screen goes on working. The next save is tried again, and an error that stays the same is printed once. `desktop.json`, `--icons`, `--media` and `--models` are read once, and a module removed from the prelude's `modules` stays until a restart. `--watch` needs a window, so it can't be combined with `--shot` or `--bench`. Without it nothing is read again. On macOS LoomDesktop doesn't have it: it says so and exits.
+An edit that doesn't compile is printed as `file:line:column: message` and the current screen goes on working. The next save is tried again, and an error that stays the same is printed once. `desktop.json`, `--icons`, `--media` and `--models` are read once, and a module removed from the prelude's `modules` stays until a restart. `--watch` needs a window, so it can't be combined with `--shot`. Without it nothing is read again. On macOS LoomDesktop doesn't have it: it says so and exits.
 
 ## Modals and popovers
 
@@ -339,9 +339,9 @@ On Windows the program needs a manifest that declares it DPI aware. Without one 
 linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608", "-Xlinker", "/MANIFEST:EMBED", "-Xlinker", "/MANIFESTUAC:NO", "-Xlinker", "/MANIFESTINPUT:" + manifest])]
 ```
 
-With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray or another window is open, and the program goes on. Menus and tooltips don't count as windows. Everything that activates the program brings the window back at its place, or on another monitor if its own is gone: a click on the icon, its menu, a second start. Without an icon the program ends with its last window, also while the first one is hidden. When the panel that shows the icon is gone, a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
+With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray or another window is open, and the program goes on. Menus and tooltips don't count as windows. Everything that activates the program brings the window back at its place, or on another monitor if its own is gone: a click on the icon, its menu, a second start. Without an icon the program ends with its last window, also while the first one is hidden. When the panel that shows the icon is gone, a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland the window is minimized instead where the compositor offers that. Elsewhere, as in Sway, it is taken away as on X11, and the compositor chooses its place when it comes back. A minimized window that is asked to close once more closes. On macOS the setting does nothing.
 
-A program that calls `loom_host_start_hidden(true)` before `run` (together with `staysInTray`) starts with its first window hidden, so a start at login shows nothing. On X11 and Windows the window is opened unmapped and is shown by the first thing that activates the program: a click on the icon, its menu, a second start, a notification. On Wayland, where a window can't be left unmapped, it opens shown and is minimized at once where the compositor offers minimize; on one that doesn't, and on the Mac, the first window is shown as in an ordinary start, so no window is ever left that nothing can bring back. If no icon is there after ten seconds, the window is shown. `loom_host_start_hidden` can be called from Swift as it is, since `CLoomHost` is imported.
+A program that calls `loom_host_start_hidden(true)` before `run` (together with `staysInTray`) starts with its first window hidden, so a start at login shows nothing. On X11 and Windows the window is opened unmapped and is shown by the first thing that activates the program: a click on the icon, its menu, a second start, a notification. On Wayland it opens shown and is minimized at once where the compositor offers minimize; on one that doesn't, and on the Mac, the first window is shown as in an ordinary start, so no window is ever left that nothing can bring back. If no icon is there after ten seconds, the window is shown. `loom_host_start_hidden` can be called from Swift as it is, since `CLoomHost` is imported.
 
 Services that the program put into `Platform.current` before `LoomHostProgram` stay in use. The window adds those that it has itself, such as the clipboard, dialogs and notifications, and takes the others from the program: the sound of `PlatformAudio`, speech, encoders, film editing or protection from screen capture. `HostServices` lists them. On Windows the helper programs beside the `.exe` always answer `isolatedService`.
 
@@ -449,14 +449,16 @@ On Linux x86_64 the package has the host library twice: for every processor, and
 
 ## Check
 
-A capture-enabled build can run [document tests](../../Sources/LoomCompiler/Docs/testing.md) without a window. Pass a screen, its test file or a directory. Each test starts with fresh state, a virtual clock and its own screen. The runner reports failures by file, line and test name. A failed test or an empty selection sets exit status 1.
+Run [document tests](../../Sources/LoomCompiler/Docs/testing.md) with the Rust compiler. Pass a screen, its test file or a directory. Each test starts with fresh state and a virtual clock. A failed test or an empty selection sets exit status 1.
 
 ```sh
-./LoomDesktop --test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
-./LoomDesktop --test my.loom --scenario offline --prelude prelude.loom --strings en.lproj/Localizable.strings
+loomc test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
+loomc test my.loom --scenario offline --prelude prelude.loom --strings en.lproj/Localizable.strings
 ```
 
-Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. The runner uses the desktop renderer’s measurements. `--strings` names the file with the texts of `l10n(…)`, in UTF-8 or UTF-16; without it a test sees the keys, unless a `Localizable.strings` lies in the folder of the screen or up to three folders above. Use `--fixture` and `--element` with `--shot` separately from `--test`.
+Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.libraries.json` beside `name.loom`, including in subdirectories. Pass a UTF-8 or UTF-16 catalog with `--strings`. By default, app tests look for `Localizable.strings` beside each screen and up to three folders above it.
+
+To inspect a tree use `loomc tree`. To save a journal use `loomc run screen.loom --journal out.json`. The compiler also provides `validate`, `budget`, `record`, `profile` and `contract-test`. Use `--fixture` and `--element` with `--shot` for desktop captures.
 
 `--shot` draws without a window and saves a PNG. The steps before it go through GPUI's event dispatch in order:
 
@@ -506,22 +508,6 @@ python3 Tests/clock/check.py dist/LoomDesktop
 
 `--swipe x,y,dx` moves two fingers sideways on a trackpad over the point and lifts them, so a row with `.reveal` opens or runs its option. `--scroll` alone leaves the fingers down.
 
-`--bench` plays one scene of [LoomLayoutBench](../../Benchmarks/LoomLayoutBench/README.md) in a window and saves the time of every frame, the processor time and the peak memory. The [perf arena](../../tools/arena/README.md) uses it on Linux and Windows:
-
-```sh
-./LoomDesktop --bench chat-fling-live --frames 240 --json out.json
-```
-
-`--size 1280x720` plays the scene in a window no larger than that. The clicks and the pointer move along. `stages` in the result says what every frame spent on the main thread, in processor time (`cpuMs`) and in time on the clock (`wallMs`), in the order of `names`. A stage inside another one takes only its own time. `frame` is what the host does around the document, `idle` everything else, for now also GPUI and its renderer, and `bench` the pictures that the bench makes itself. `switches` times `switchMs` is what the measuring cost. `graphics` names the graphics card and its driver.
-
-On Linux, check that the grid paints a resized photo. The command exits with status 0 at the first image paint or 1 if the scene finishes without one. Run it from the packaged directory. Leave out the debugger for timing.
-
-```sh
-xvfb-run -a -s '-screen 0 1920x1440x24' gdb -nx -batch \
-    -ex 'set breakpoint pending on' -ex 'set $_hit_bpnum = 0' -ex 'break loom_image_paint' \
-    -ex run -ex 'quit $_hit_bpnum != 1' --args ./LoomDesktop --bench media-grid-fling --frames 12 --json /dev/null
-```
-
 Surface lifetime is covered without a desktop session. Resize updates the surface and keeps coverage. A minimized window skips redraws until it is restored at the same size. Losing the surface, closing, and opening again resets text and image counts, and the last close leaves zero live surfaces:
 
 ```sh
@@ -533,10 +519,10 @@ swift test --filter LoomDesktopTests
 
 Put `libloom_gpui` on the library search path for `swift test`. Build it with `--features capture,loom-bridge/language-server` for `LoomDesktopTests` so the Rust bridge records the profiler’s evaluation counts.
 
-`Tests/parity/check.py` draws every screen fixture of a Telegram checkout with Core Animation and with GPUI, day and night, and compares the pictures. A picture matches when at most 2% of its pixels differ by more than 40 in a channel. Core Animation's pictures are kept and drawn again when a screen, the prelude, the theme, the strings or the command line tool changes. `--glass metal` compares the glass that GPUI draws with LoomUI's Metal glass, and `--sheets` saves both pictures with their difference:
+`Tests/parity/check.py` draws every screen fixture of a Telegram checkout with Core Animation and with GPUI, day and night, and compares the pictures. A picture matches when at most 2% of its pixels differ by more than 40 in a channel. Core Animation's pictures are kept and drawn again when a screen, the prelude, the theme, the strings or the command line tool changes. The desktop draws the pages without glass effects. `--sheets` saves both pictures with their difference:
 
 ```sh
-python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --desktop dist/LoomDesktop --work out/parity --glass metal --sheets
+python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --desktop dist/LoomDesktop --work out/parity --sheets
 ```
 
 `--fixture` draws a mock the way `loom shot` does: at the state the mock leaves, with animations at rest and the same stand-ins for missing pictures.
@@ -554,7 +540,7 @@ beleive: believe, believed, believer, believes, beehive
 
 `LoomSpelling` reads Hunspell dictionaries, a `.dic` and an `.aff` file with the same name. LoomDesktop has none of its own, and on Windows it needs none. It looks in the folders of `DICPATH`, and on Linux also in `hunspell` and `myspell` of the system's data folders, where packages like `hunspell-en-us` and `hunspell-ru` install them. A field loads a dictionary in the background when the first word in its script is typed. `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` choose the languages, and English words are always right in Latin letters if their dictionary is installed. If the first of your languages in a script, English aside, has no dictionary, the script is not checked at all, because another dictionary would mark your whole text. For a script that none of the languages uses, up to three installed ones count together. Words in a script without a dictionary are left out, and so are Thai, Lao, Khmer, Burmese, Chinese and Japanese, which put no spaces between words. `--verbose` prints the names of the dictionaries that `--spell` used.
 
-Links, addresses, paths, names with `@`, tags, more than 256 letters without a space, words with digits and capital abbreviations of up to five letters are not checked, and neither are secure and secret fields. `--shot` marks words only when `DICPATH` is set (on Windows, a folder without dictionaries there makes it ask Windows), `--fixture` and `--bench` never do. `Desktop.installSpeller` gives a `LoomSpellingChecker` to the fields and to the `LoomTypesetEditor` of a host, which marks words when its `isContinuousSpellCheckingEnabled` is on. Without one nothing is checked.
+Links, addresses, paths, names with `@`, tags, more than 256 letters without a space, words with digits and capital abbreviations of up to five letters are not checked, and neither are secure and secret fields. `--shot` marks words only when `DICPATH` is set (on Windows, a folder without dictionaries there makes it ask Windows), `--fixture` never does. `Desktop.installSpeller` gives a `LoomSpellingChecker` to the fields and to the `LoomTypesetEditor` of a host, which marks words when its `isContinuousSpellCheckingEnabled` is on. Without one nothing is checked.
 
 Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check and no automatic correction.
 
@@ -707,7 +693,7 @@ On both systems the state includes the local address the system would use for th
 
 `Platform.current.application` reports the light or dark mode for apps and the accent color of Windows. `Platform.current.accessibility` reports reduced motion when "Animation effects" is off, and reduced transparency when "Transparency effects" is off. The Rust host reads them from `UISettings`, and a change in the Windows settings arrives on the main thread. If Windows doesn't answer, the appearance is light, without an accent color or reduced effects. `voiceOverEnabled` reports a running screen reader from `SPI_GETSCREENREADER`, a running Narrator and active UI Automation access, updates on `WM_SETTINGCHANGE`, when Narrator starts or stops and on access state changes, and `announce(_:)` speaks through `UiaRaiseNotificationEvent` on the app's own window.
 
-An open window switches between the `Day` and `Night` themes with the system, and `motion.reduced()`, `env.reduceMotion` and `env.reduceTransparency` follow it. While the system reduces transparency, glass is drawn as the flat panel and a backdrop material as an opaque plate. A theme from `--theme`, `desktop.json` or the mock data stays, and so does `Day` from a theme file without `Night`. `--shot` and `--bench` don't follow the system. `--verbose` prints the settings at startup and after each change.
+An open window switches between the `Day` and `Night` themes with the system, and `motion.reduced()`, `env.reduceMotion` and `env.reduceTransparency` follow it. While the system reduces transparency, glass is drawn as the flat panel and a backdrop material as an opaque plate. A theme from `--theme`, `desktop.json` or the mock data stays, and so does `Day` from a theme file without `Night`. `--shot` doesn't follow the system. `--verbose` prints the settings at startup and after each change.
 
 ## Windows tray icon
 
@@ -846,7 +832,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev
 cd Devkit/webkit && cargo build --release
 ```
 
-The program draws a page off screen and sends the changed pixels. `gpui/src/desktop/webkit.rs` keeps the picture of each page, and `DesktopStage` draws it in the place of the `WebPane`, so Loom can draw over a page and clip it. The pointer, the wheel and the keys go back as events. When the program ends, its pages fail with an error, and the next page starts it again. A page keeps its data where Windows does, in `Web` in the folder named after the id of the app, below `~/.local/share`. Only its user can open that folder. `HostWebViews` moves the folder of an earlier version there.
+The program draws a page off screen and sends the changed pixels. `gpui/src/desktop/webkit` keeps the picture and the state of each page, and `DesktopStage` draws it in the place of the `WebPane`, so Loom can draw over a page and clip it. The pointer, the wheel and the keys go back as events. When the program ends, its pages fail with an error, and the next page starts it again. A page keeps its data where Windows does, in `Web` in the folder named after the id of the app, below `~/.local/share`. Only its user can open that folder. `HostWebViews` moves the folder of an earlier version there.
 
 The popup of a `<select>` is a Loom menu with the chosen row over the field. Input methods and dead keys work as in Loom's own fields: the helper reports the caret of the focused field, the unfinished text is drawn there, and only the finished text goes to the page, so a page gets no `compositionupdate` events.
 
@@ -1070,7 +1056,7 @@ For the native test, set `LOOM_PROGRAMS_SMOKE` to the process number of a progra
 
 ## Linux clipboard
 
-`Platform.current.pasteboard` on Linux shares text, HTML, files, links and pictures with other programs through `DesktopPasteboard`. On Wayland the Rust host uses `ext_data_control_v1` or `wlr_data_control_v1`, so it needs neither focus nor a click. GNOME offers neither, and there the host goes through Xwayland. An X11 session uses the `CLIPBOARD` selection, with `INCR` for large data. Copy and Paste in LoomDesktop take the same way. Without any of these the installed pasteboard stays and GPUI keeps copying text.
+`Platform.current.pasteboard` on Linux shares text, HTML, files, links and pictures with other programs through `DesktopPasteboard`. On Wayland the Rust host uses `ext_data_control_v1` or `wlr_data_control_v1`, so it needs neither focus nor a click. GNOME offers neither, and there the host goes through Xwayland. An X11 session uses the `CLIPBOARD` selection, with `INCR` for large data. Copy and Paste in LoomDesktop take the same way. Where a Wayland desktop offers none of these, as to a sandboxed program without X11, the host uses the connection of the GPUI window. The formats are the same, but a copy needs the focus and a press or a key, and what other programs copy is seen when a window gets the focus.
 
 An owner that doesn't answer for 2 seconds is given up. What was copied is gone when the program quits, unless the desktop has a clipboard manager. Pasting by middle click still goes through GPUI. A window whose app selects text itself, as a chat does, returns it from `LoomViewWindow.selectedText`, and a press or a key that changes this selection offers it to the middle click.
 

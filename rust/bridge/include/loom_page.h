@@ -2,42 +2,50 @@
 #define LOOM_PAGE_H
 
 #include "loom_bridge.h"
+#include "loom_vectors.h"
 
 LoomBridgeAnswer loom_page_model_pixels(uint64_t page, float w, float h, size_t width, size_t height, const uint8_t *_Nonnull data, size_t length);
 LoomBridgeAnswer loom_page_fill(uint64_t arguments, const uint8_t *_Nonnull strings, size_t length);
 LoomBridgeAnswer loom_page_compile_plan(uint64_t name_length, const uint8_t *_Nonnull plan, size_t length);
-LoomBridgeAnswer loom_page_open(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length);
 typedef void (*LoomPageAsk)(uint64_t host, uint32_t kind, uint64_t request, size_t length);
 typedef struct { uint8_t digits[9]; } LoomColorHex;
 LoomColorHex loom_color_hex(uint32_t value);
 uint64_t loom_color_short(uint64_t mode, uint64_t head, uint64_t tail, size_t size);
 uint32_t loom_color_parse(uint64_t mode, const char *_Nonnull text, size_t length, uint8_t *_Nonnull output, size_t capacity);
 LoomBridgeAnswer loom_color_transform(uint64_t reserved, const uint8_t *_Nonnull input, size_t length);
-typedef struct { uint64_t value; size_t offset; LoomBridgeAnswer failure; } LoomBinaryRead;
+typedef struct { size_t prefix_end, offset; bool failed; LoomBridgeAnswer output; } LoomBinaryRead;
+typedef struct { size_t bytes; int64_t nodes, expressions, strings, collection, shapes; size_t depth; } LoomReadLimits;
 typedef struct {
     uint32_t bytes, nodes, expressions, strings, collection, shapes, states, functions, depth, bundled;
     uint16_t version;
 } LoomBinaryLimits;
 LoomBinaryLimits loom_binary_limits(void);
-LoomBinaryRead loom_binary_prefix(const uint8_t *_Nonnull bytes, size_t length);
-LoomBinaryRead loom_binary_long(const uint8_t *_Nonnull bytes, size_t length, size_t start);
-LoomBinaryRead loom_binary_children(const uint8_t *_Nonnull bytes, size_t length, size_t start, uint32_t nodes, size_t count, int32_t *_Nonnull output, size_t slots);
-uint64_t loom_document_fingerprint(const uint8_t *_Nonnull bytes, size_t count, size_t start, size_t end);
-bool loom_document_equal(const uint8_t *_Nonnull bytes, size_t count, size_t a, size_t b, size_t length);
-typedef struct { size_t slots, capacity, words; } LoomPropPlan;
-typedef struct { int32_t index; uint32_t remaining; size_t end; } LoomPropReuse;
-LoomPropPlan loom_prop_plan(size_t nodes, size_t used);
-LoomPropReuse loom_prop_list(const uint8_t *_Nonnull bytes, size_t count, uint32_t *_Nonnull state, size_t length, size_t start, size_t end, size_t properties, size_t budget, size_t node);
+LoomBinaryRead loom_binary_prefix(const uint8_t *_Nonnull bytes, size_t length, LoomReadLimits limits);
+LoomBinaryRead loom_document_validate(const uint8_t *_Nonnull bytes, size_t length, LoomReadLimits limits, LoomVectorLimits vectors);
+/* One word for each node, after the tables of `loom_document_validate`; then one word for each state slot, then the calls of functions:
+ * their number (or all bits set) and, for each, the function and how it is called. */
+/* Last, two words with one bit for each kind that a node of the document has. */
+enum {
+    LOOM_NODE_HOLDS_TOOLTIP = 1u << 0,
+    LOOM_NODE_HOLDS_APPEARANCE = 1u << 1,
+    LOOM_NODE_CHANGES_CONTENT = 1u << 2,
+    LOOM_NODE_SWAPS_CONTENT = 1u << 3,
+    LOOM_NODE_ANIMATES = 1u << 4,
+    LOOM_NODE_MATCHES_GEOMETRY = 1u << 5,
+    LOOM_NODE_TIMED = 1u << 6,
+    LOOM_NODE_CUBE = 1u << 7,
+    LOOM_NODE_TILTS = 1u << 8,
+    LOOM_NODE_HOLDS_SCROLLS = 1u << 9,
+    LOOM_NODE_ROWS_SIZED = 1u << 10,
+    LOOM_NODE_ROW_KEY_IS_LOCAL = 1u << 11,
+    LOOM_NODE_LIVE_SCROLL_STYLE = 1u << 12,
+};
 typedef struct { uint32_t instructions, actions; uint8_t builtin, each, high; } LoomBinaryUses;
 typedef struct { size_t take, pad; } LoomHandlerArguments;
 LoomHandlerArguments loom_handler_arguments(size_t parameters, size_t supplied);
 bool loom_document_async(bool exclusive, uint32_t actions);
 uint16_t loom_document_run(const int32_t *_Nonnull children, size_t count);
 uint16_t loom_binary_version(uint16_t requested, LoomBinaryUses uses, bool asynchronous, bool shapes, bool vectors);
-bool loom_binary_instruction(uint16_t version, uint8_t tag, uint8_t operand);
-bool loom_binary_action(uint16_t version, uint8_t tag);
-bool loom_binary_timer(uint8_t kind, bool keyed);
-size_t loom_document_matching(const uint16_t *_Nonnull fields, size_t count, const uint16_t *_Nonnull keys, size_t length, int32_t *_Nonnull output, size_t capacity);
 #define LOOM_HOST_DENIED ((uint8_t)255)
 #define LOOM_HOST_SENSITIVE ((uint8_t)254)
 double loom_host_blur_limit(uint8_t trust);
@@ -45,20 +53,13 @@ LoomBridgeAnswer loom_host_reason(uint8_t code);
 bool loom_host_allows(uint8_t trust, uint8_t access);
 bool loom_host_restricted(uint8_t access);
 uint64_t loom_host_grants(uint8_t kind, uint8_t access, bool sensitive);
-bool loom_document_valid_name(const char *_Nonnull name, size_t count, size_t limit, bool dotted);
-int64_t loom_document_validate(const int32_t *_Nonnull input, size_t count, int32_t root, size_t limit);
-uint32_t loom_document_branches(const int32_t *_Nonnull input, size_t count, uint8_t *_Nonnull output, size_t capacity);
-uint32_t loom_document_secrets(const int32_t *_Nonnull input, size_t count, uint8_t *_Nonnull output, size_t capacity);
 typedef struct { size_t linear, shared, orders, slots; } LoomShapePolicy;
 typedef struct { uint32_t next; uint8_t slot; bool shared, remember; } LoomShapePlan;
 LoomShapePolicy loom_shape_policy(void);
 LoomShapePlan loom_shape_plan(size_t count, size_t stored, uint32_t next);
 size_t loom_shape_recent(size_t count);
 size_t loom_shape_pair_slot(size_t occupied, uint32_t id);
-uint8_t loom_list_lookup(size_t inserted, size_t oldCount);
-size_t loom_list_retention(intptr_t *_Nonnull matched, size_t count, intptr_t *_Nonnull removed, size_t capacity);
-size_t loom_list_patch_limit(size_t old_count, size_t new_count);
-uint32_t loom_list_placements(const intptr_t *_Nonnull removed, size_t count, const intptr_t *_Nonnull pairs, size_t length, intptr_t *_Nonnull output, size_t capacity);
+size_t loom_list_merge(intptr_t *_Nonnull matched, size_t count, intptr_t *_Nonnull removed, size_t old_count, intptr_t *_Nonnull places, size_t length);
 uint16_t loom_style_features(const uint8_t *_Nonnull input, size_t length);
 LoomBridgeAnswer loom_style_feature_names(uint16_t id);
 typedef struct {
@@ -90,15 +91,6 @@ double loom_style_page_distance(double height, double top, double bottom);
 bool loom_style_scrolls(uint8_t kind, bool pager, bool disabled, double width, double height, double contentWidth, double contentHeight);
 size_t loom_style_page_index(double value, size_t count);
 bool loom_style_order_rows(const int64_t *_Nonnull indices, size_t count, size_t *_Nonnull order);
-double loom_style_row_estimate(double estimate);
-uint8_t loom_format_locale(const char *_Nonnull text, size_t length);
-bool loom_format_names_zone(const char *_Nonnull text, size_t length);
-intptr_t loom_format_digits(intptr_t digits);
-double loom_format_degrees(double celsius, bool fahrenheit);
-LoomColorComponents loom_format_lms(double r, double g, double b);
-LoomBridgeAnswer loom_format_fields(const char *_Nonnull text, size_t length);
-LoomBridgeAnswer loom_format_replacing(const char *_Nonnull text, size_t length, const uint8_t *_Nonnull fields, size_t bytes);
-uint8_t loom_format_zone_field(const char *_Nonnull text, size_t length);
 uint8_t loom_style_rtl_align(uint8_t value, bool natural);
 bool loom_style_toggle(uint16_t key, bool missing, bool enabled);
 uint8_t loom_style_layers(bool enabled, bool inScroll);
@@ -113,16 +105,37 @@ uint16_t loom_style_kind_flags(uint8_t id);
 uint8_t loom_style_property_flags(uint16_t id);
 uint8_t loom_style_anchor(const char *_Nonnull name, size_t length, bool rtl);
 LoomBridgeAnswer loom_property_aliases(uint64_t reserved, const uint8_t *_Nonnull input, size_t length);
-LoomBridgeAnswer loom_document_function_uses(uint64_t reserved, const uint8_t *_Nonnull document, size_t length);
-LoomBridgeAnswer loom_expression_prepare(uint64_t reserved, const uint8_t *_Nonnull document, size_t length);
-LoomBridgeAnswer loom_expression_evaluate(uint64_t id, uint32_t expression, bool app, const uint8_t *_Nonnull input, size_t length, LoomPageAsk _Nonnull ask);
-LoomBridgeAnswer loom_page_open_hosted(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length, uint64_t host, LoomPageAsk _Nonnull ask);
+LoomBridgeAnswer loom_expression_evaluate(const uint8_t *_Nonnull program, size_t program_length, uint32_t expression, bool app, const uint8_t *_Nonnull input, size_t length, LoomPageAsk _Nonnull ask);
+enum {
+    LOOM_FACT_WATCHES_CHANGES = 1u << 0,
+    LOOM_FACT_PAGES = 1u << 1,
+    LOOM_FACT_DECLINES_FOCUS = 1u << 2,
+    LOOM_FACT_LOADS_MORE = 1u << 3,
+    LOOM_FACT_BINDS_GEOMETRY = 1u << 4,
+    LOOM_FACT_BLOCKS_PAGING = 1u << 5,
+    LOOM_FACT_SWALLOWS_SCROLL = 1u << 6,
+    LOOM_FACT_HAS_DRAG_THRESHOLDS = 1u << 7,
+    LOOM_FACT_BUSY = 1u << 8,
+    LOOM_FACT_ALWAYS_BUSY = 1u << 9,
+    LOOM_FACT_HAS_TRANSITIONS = 1u << 10,
+    LOOM_FACT_HAS_OPACITY = 1u << 11,
+    LOOM_FACT_HAS_ADJUSTABLES = 1u << 12,
+    LOOM_FACT_HEARS_HOVER = 1u << 13,
+    LOOM_FACT_HEARS_SCRUB = 1u << 14,
+    LOOM_FACT_HEARS_PRESS = 1u << 15,
+    LOOM_FACT_TAKES_DROPS = 1u << 16,
+    LOOM_FACT_HEARS_PINCH = 1u << 17,
+    LOOM_FACT_HEARS_SCROLL = 1u << 18,
+    LOOM_FACT_HEARS_LOOK = 1u << 19,
+};
+/* The page, and what its document uses: the bits above. */
+typedef struct { LoomBridgeAnswer answer; uint32_t facts; LoomBridgeAnswer refusal; } LoomPageOpening;
+LoomPageOpening loom_page_open_hosted(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length, uint64_t host, LoomPageAsk _Nonnull ask);
 bool loom_page_answer(uint64_t request, const uint8_t *_Nonnull answer, size_t length);
 LoomBridgeAnswer loom_page_element(uint64_t id, uint32_t instance);
 LoomBridgeAnswer loom_page_motion(uint64_t id);
 LoomBridgeAnswer loom_page_accessibility_action(uint64_t id, uint64_t revision, uint32_t row, uint32_t action, const uint8_t *_Nonnull input, size_t length);
-LoomBridgeAnswer loom_page_accessibility(uint64_t id);
-LoomBridgeAnswer loom_page_told(uint64_t id, bool sensitive, double x, double y, double width, double height);
+LoomBridgeAnswer loom_page_told(uint64_t id, bool sensitive, double x, double y, double width, double height, const uint32_t *_Nullable recited, size_t count);
 LoomBridgeAnswer loom_page_observe(uint64_t id, const uint8_t *_Nonnull request, size_t length);
 LoomBridgeAnswer loom_page_input(uint64_t id, const uint8_t *_Nonnull commands, size_t length);
 LoomBridgeAnswer loom_page_point_out(uint64_t id, const uint8_t *_Nonnull commands, size_t length);

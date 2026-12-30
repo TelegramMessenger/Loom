@@ -1,0 +1,28 @@
+meta framesPerSecond = 0
+state wallpaper = nil
+state view = ["panes": [], "handle": nil, "backdrop": nil, "trailing": nil, "trailingCorner": 0, "moves": false]
+
+on step { emit("step") }
+
+ZStack(alignment: .topLeading) {
+    if wallpaper != nil {
+        Rect().gradient(colors: nil, type: "wallpaper", rotation: 0, phase: wallpaper.phase, pattern: "", intensity: 50, invert: wallpaper.invert, canvas: nil)
+            .fillWidth().fillHeight().accessibility(role: "none").id("wallpaper")
+    }
+    for pane in view.panes key pane.slot {
+        Media(pane.slot).frame(width: pane.frame[2], height: pane.frame[3]).offset(x: pane.frame[0], y: pane.frame[1])
+            .accessibility(role: "none").zIndex(pane.z).id(pane.slot)
+    }
+    if view.backdrop != nil {
+        Rect().fill("#000000").opacity(view.backdrop.alpha).frame(width: 100000, height: 100000).offset(x: view.backdrop.x)
+            .accessibility(role: "none").onTap { emit("dismiss") }.aboveNatives().id("backdrop")
+    }
+    if view.handle != nil {
+        Rect().frame(width: view.handle[2], height: view.handle[3]).offset(x: view.handle[0], y: view.handle[1])
+            .accessibility(role: "none").dragThreshold(0).onDrag { emit("drag", ended, began, x, y, dx, dy) }.onTap { emit("release") }.aboveNatives().id("handle")
+    }
+    if view.trailing != nil {
+        Media("trailing").frame(width: view.trailing[2], height: view.trailing[3]).offset(x: view.trailing[0], y: view.trailing[1])
+            .cornerRadius(view.trailingCorner, curve: "continuous").accessibility(role: "none").aboveNatives().id("trailing")
+    }
+}.fillWidth().fillHeight().layoutDirection(.leftToRight)

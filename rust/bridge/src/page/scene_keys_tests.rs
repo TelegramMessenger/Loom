@@ -176,3 +176,104 @@ VStack {
         }
     }
 }
+
+#[test]
+fn a_hidden_world_answers_queries_but_only_a_visible_world_gets_new_presses() {
+    let source = r#"
+import g3d
+state shown = false
+state place = 0
+on key(name, down) { }
+on query() { place = g3d.position("box")[0] }
+VStack {
+    Spinner()
+    Scene3D(gravity: [0, 0, 0]) {
+        Mesh(.box).position([1, 2, 3]).body3d(.custom, mass: 2).id("box")
+    }.frame(width: 60, height: 40).hidden(!shown)
+}
+"#;
+    for mac in [false, true] {
+        let mut game = Game(Pointer::open(source), ScenePictures::default());
+        let key = (0, "a");
+        for shown in [false, true, false, true] {
+            game.show(shown);
+            let surface = game.0.surface;
+            game.0
+                .page
+                .step(
+                    &[Event::Handler("query", &[])],
+                    &[],
+                    surface,
+                    &mut super::pointer_tests::Host,
+                )
+                .unwrap();
+            assert_eq!(game.0.state()[1], "1");
+            assert!(game.0.page.snapshot().unwrap().display.drawing().is_some());
+            let answer = game.press(mac, key, false);
+            assert_eq!(
+                answer,
+                if shown {
+                    "offered to the page"
+                } else {
+                    "left to the app"
+                }
+            );
+            let page = game.0.page.snapshot().unwrap();
+            assert_eq!(
+                page.session.scene_keys().unwrap()[1].names().contains("a"),
+                shown
+            );
+            if mac {
+                command(page, "g3d.keys", &[Input::Int(0)]).unwrap();
+            } else {
+                named(page, &[Input::Text("a")]).unwrap();
+            }
+            assert!(
+                game.0
+                    .page
+                    .snapshot()
+                    .unwrap()
+                    .session
+                    .scene_keys()
+                    .unwrap()[1]
+                    .names()
+                    .is_empty()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_owner_of_a_press_gets_one_release_even_if_the_scene_disappears() {
+    use Input::{Int, Text};
+    let source = r#"
+state shown = false
+on key(name, down) { }
+VStack {
+    Text("app")
+    Scene3D(camera: .ortho(size: 8)) { Mesh(.box) }.frame(height: 120).hidden(!shown)
+}
+"#;
+    for mac in [true, false] {
+        for (shown, after, pass) in [(false, true, false), (true, false, false), (true, true, true), (false, false, false), (true, true, false)] {
+            let mut game = Game(Pointer::open(source), ScenePictures::default());
+            game.show(shown);
+            let key = (0, "a");
+            assert_eq!(game.press(mac, key, false), if shown { "offered to the page" } else { "left to the app" });
+            if pass {
+                game.pass(mac, key);
+            }
+            game.show(after);
+            for owed in [shown && !pass, false] {
+                let page = game.0.page.snapshot().unwrap();
+                let reply = if mac {
+                    command(page, "g3d.keys", &[Int(0)]).unwrap()
+                } else {
+                    named(page, &[Text("a")]).unwrap()
+                };
+                assert_eq!(reply[0] != 0, owed, "{mac} {shown} {after} {pass}");
+                assert!(game.0.page.snapshot().unwrap().session.scene_keys().unwrap()[1].names().is_empty());
+            }
+        }
+    }
+}

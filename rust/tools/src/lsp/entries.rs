@@ -45,9 +45,33 @@ impl Parameter {
     }
 }
 
+impl From<&Value> for Parameter {
+    fn from(value: &Value) -> Self {
+        let some = |key| value.string(key).map(str::to_owned);
+        Self {
+            name: value.string("name").unwrap_or_default().into(),
+            ty: some("type"),
+            default: some("default"),
+            is_optional: *value.field("optional") == Value::Bool(true),
+            summary: some("summary"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    Module(String),
+    Prelude(std::ops::Range<usize>, String),
+    Page(String, String),
+    Library(String, Option<String>),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     pub declaration: Option<std::ops::Range<usize>>,
+    pub place: Option<Place>,
+    pub qualified: Option<String>,
+    pub shape: Option<String>,
     pub name: String,
     pub category: String,
     pub kind: &'static str,
@@ -113,11 +137,12 @@ impl Entry {
                 .map(|p| {
                     let name = p.string("name").unwrap_or_default();
                     let label = p.string("label").unwrap_or_default();
+                    let default = p.string("default").map(str::to_owned);
                     Parameter {
                         name: name.into(),
                         ty: p.string("type").map(str::to_owned),
-                        default: p.string("default").map(str::to_owned),
-                        is_optional: label[name.len().min(label.len())..].starts_with('?'),
+                        is_optional: default.is_some() || label[name.len().min(label.len())..].starts_with('?'),
+                        default,
                         summary: p.string("summary").map(str::to_owned),
                     }
                 })
@@ -130,7 +155,17 @@ impl Entry {
             example: value.string("example").map(str::to_owned),
             insert: value.string("insert").map(str::to_owned),
             declaration: None,
+            place: value
+                .string("topic")
+                .zip(value.string("section"))
+                .map(|(topic, section)| Place::Page(topic.into(), section.into())),
+            qualified: (badge == "modifier").then(|| format!(".{}", text("name"))),
+            shape: None,
         }
+    }
+
+    pub fn title(&self) -> &str {
+        self.qualified.as_deref().unwrap_or(&self.name)
     }
 
     fn trust(&self) -> Option<String> {
@@ -325,6 +360,7 @@ impl Library {
             detail,
             example: Some(call.clone()),
             insert: Some(self.name.clone()),
+            place: Some(Place::Library(self.name.clone(), None)),
             ..Entry::new(&self.name, "library", "Libraries", call, summary)
         }
     }
@@ -435,6 +471,8 @@ impl Function {
             detail: detail.clone(),
             example: Some(example),
             insert: Some(Parameter::call(name, needed)),
+            qualified: Some(name.clone()),
+            place: Some(Place::Library(library.name.clone(), Some(name.clone()))),
             ..Entry::new(
                 leaf,
                 self.kind.name(),
@@ -447,58 +485,331 @@ impl Function {
 }
 
 pub fn prelude(source: &str, host: &str, docs: &str) -> Vec<Entry> {
-    prelude_locations(source, host, docs).into_iter().map(|(entry, _)| entry).collect()
+    const LINES: usize = 12;
+    let units = Units::new(source);
+    let place = |(entry, range): (Entry, std::ops::Range<usize>)| {
+        if entry.kind != "component" {
+            return entry;
+        }
+        let text = units.text(range.clone());
+        let lines: Vec<_> = crate::documentation::lines(&text).take(LINES + 1).collect();
+        let shown = if lines.len() > LINES {
+            format!("{}\n    …", lines[..LINES].join("\n"))
+        } else {
+            text
+        };
+        Entry {
+            place: Some(Place::Prelude(range, shown)),
+            ..entry
+        }
+    };
+    prelude_locations(source, host, docs).into_iter().map(place).collect()
 }
 
-pub fn prelude_locations(source: &str, host: &str, docs: &str) -> Vec<(Entry, std::ops::Range<usize>)> {
+fn skip_block(tokens: &[crate::Token], from: usize, default_end: usize) -> (usize, usize) {
+    use super::units::end;
+    if !tokens.is_symbol(from, "{") {
+        return (from, default_end);
+    }
+    let mut depth = 1usize;
+    let mut j = from + 1;
+    let mut to = end(&tokens[from]);
+    while j < tokens.len() && depth > 0 {
+        match tokens.symbol(j) {
+            Some("{") => depth += 1,
+            Some("}") => {
+                depth -= 1;
+                to = end(&tokens[j]);
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    (j, to)
+}
+
+fn starts_prelude_declaration(tokens: &[crate::Token], i: usize) -> bool {
+    let i = i + usize::from(tokens.is_ident(i, "export"));
+    match tokens.ident(i) {
+        Some("component") => tokens.ident(i + 1).is_some(),
+        Some("type" | "enum") => tokens.ident(i + 1).is_some() && tokens.is_symbol(i + 2, "{"),
+        Some("func") => {
+            tokens.ident(i + 1).is_some()
+                && (tokens.is_symbol(i + 2, "(") || tokens.is_symbol(i + 2, "<"))
+        }
+        Some("let") => {
+            tokens.ident(i + 1).is_some()
+                && (tokens.is_symbol(i + 2, ":") || tokens.is_symbol(i + 2, "="))
+        }
+        _ => false,
+    }
+}
+
+fn skip_initializer(tokens: &[crate::Token], from: usize, default_end: usize) -> (usize, usize) {
+    use super::units::end;
+    let mut j = from;
+    let mut to = default_end;
+    let (mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize);
+    while j < tokens.len() {
+        if paren == 0 && bracket == 0 && brace == 0 {
+            if tokens.is_symbol(j, ";") {
+                j += 1;
+                break;
+            }
+            if !tokens.is_symbol(j.saturating_sub(1), ".") && starts_prelude_declaration(tokens, j) {
+                break;
+            }
+        }
+        match tokens.symbol(j) {
+            Some("(") => paren += 1,
+            Some(")") => paren = paren.saturating_sub(1),
+            Some("[") => bracket += 1,
+            Some("]") => bracket = bracket.saturating_sub(1),
+            Some("{") => brace += 1,
+            Some("}") => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+        to = end(&tokens[j]);
+        j += 1;
+    }
+    (j, to)
+}
+
+fn prelude_locations(source: &str, host: &str, docs: &str) -> Vec<(Entry, std::ops::Range<usize>)> {
     use super::units::{start, end};
     let docs = table(docs);
     let tokens = &produced(source)[..];
     let source = Units::new(source);
     let mut out = Vec::new();
     let mut i = 0;
-    while i + 1 < tokens.len() {
-        let Some(name) = tokens
-            .ident(i + 1)
-            .filter(|_| tokens.is_ident(i, "component"))
-        else {
+    let mut depth = 0usize;
+    while i < tokens.len() {
+        if depth > 0 {
+            match tokens.symbol(i) {
+                Some("{") => depth += 1,
+                Some("}") => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            i += 1;
+            continue;
+        }
+        if tokens.is_symbol(i, "{") {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        let Some(keyword) = tokens.ident(i) else {
             i += 1;
             continue;
         };
-        let (found, mut j) = super::symbols::read_parameters(tokens, i + 2, &source, true);
+        let Some(name) = tokens.ident(i + 1) else {
+            i += 1;
+            continue;
+        };
         let from = start(&tokens[i]);
-        let mut to = tokens.get(j).map(end).unwrap_or(from);
-        if tokens.is_symbol(j, "{") {
-            let mut depth = 1;
-            j += 1;
-            while j < tokens.len() && depth > 0 {
-                match tokens.symbol(j) {
-                    Some("{") => depth += 1,
-                    Some("}") => { depth -= 1; to = end(&tokens[j]); }
-                    _ => {}
-                }
-                j += 1
+        match keyword {
+            "component" => {
+                let (found, j) = super::symbols::read_parameters(tokens, i + 2, &source, true);
+                let (j, to) = skip_block(tokens, j, tokens.get(j).map(end).unwrap_or(from));
+                let parameters: Vec<_> = found.into_iter().map(|(p, _)| p).collect();
+                let body = docs
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{host} prelude component."));
+                let signature = format!("{name}({})", Parameter::labels(&parameters));
+                let needed: Vec<_> = parameters
+                    .iter()
+                    .filter(|p| !p.is_optional)
+                    .map(|p| format!("{}: …", p.name))
+                    .collect();
+                out.push((Entry {
+                    detail: body.clone(),
+                    example: Some(format!("{name}({})", needed.join(", "))),
+                    insert: Some(Parameter::call(name, &parameters)),
+                    parameters,
+                    ..Entry::new(name, "component", "Prelude", signature, one_line(&body))
+                }, from..to.min(source.len()).max(from + 1)));
+                i = j.max(i + 1);
             }
+            "type" if tokens.is_symbol(i + 2, "{") => {
+                let mut fields = Vec::new();
+                let mut j = i + 3;
+                let mut to = end(&tokens[i + 2]);
+                let mut block = 1usize;
+                while j < tokens.len() && block > 0 {
+                    if tokens.is_symbol(j, "{") {
+                        block += 1;
+                        j += 1;
+                        continue;
+                    }
+                    if tokens.is_symbol(j, "}") {
+                        block -= 1;
+                        to = end(&tokens[j]);
+                        j += 1;
+                        continue;
+                    }
+                    if block == 1
+                        && let Some(field) = tokens.ident(j).filter(|_| tokens.is_symbol(j + 1, ":"))
+                    {
+                        let (ty, after) = super::symbols::read_type(tokens, j + 2, &source);
+                        fields.push((field.to_owned(), ty.unwrap_or_else(|| "any".into())));
+                        j = after;
+                        if tokens.is_symbol(j, ",") {
+                            j += 1;
+                        }
+                        continue;
+                    }
+                    j += 1;
+                }
+                let list = fields
+                    .iter()
+                    .map(|(field, ty)| format!("{field}: {ty}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let signature = format!("type {name} {{ {list} }}");
+                let body = docs
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{host} prelude record type."));
+                out.push((Entry {
+                    detail: body.clone(),
+                    insert: Some(name.into()),
+                    ..Entry::new(name, "type", "Prelude", signature, one_line(&body))
+                }, from..to.min(source.len()).max(from + 1)));
+                i = j.max(i + 1);
+            }
+            "enum" if tokens.is_symbol(i + 2, "{") => {
+                let mut cases = Vec::new();
+                let mut j = i + 3;
+                let mut to = end(&tokens[i + 2]);
+                let mut block = 1usize;
+                while j < tokens.len() && block > 0 {
+                    if tokens.is_symbol(j, "{") {
+                        block += 1;
+                        j += 1;
+                        continue;
+                    }
+                    if tokens.is_symbol(j, "}") {
+                        block -= 1;
+                        to = end(&tokens[j]);
+                        j += 1;
+                        continue;
+                    }
+                    if block == 1 && let Some(case) = tokens.ident(j) {
+                        j += 1;
+                        if tokens.is_symbol(j, "(") {
+                            let (ty, after) = super::symbols::read_type(tokens, j + 1, &source);
+                            j = after;
+                            if tokens.is_symbol(j, ")") {
+                                j += 1;
+                            }
+                            cases.push(match ty {
+                                Some(ty) => format!("{case}({ty})"),
+                                None => case.to_owned(),
+                            });
+                        } else {
+                            cases.push(case.to_owned());
+                        }
+                        if tokens.is_symbol(j, ",") {
+                            j += 1;
+                        }
+                        continue;
+                    }
+                    j += 1;
+                }
+                let signature = format!("enum {name} {{ {} }}", cases.join(", "));
+                let body = docs
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{host} prelude enum."));
+                out.push((Entry {
+                    detail: body.clone(),
+                    insert: Some(name.into()),
+                    ..Entry::new(name, "type", "Prelude", signature, one_line(&body))
+                }, from..to.min(source.len()).max(from + 1)));
+                i = j.max(i + 1);
+            }
+            "func" => {
+                let mut list = i + 2;
+                if tokens.is_symbol(list, "<") {
+                    let mut close = list + 1;
+                    while tokens.ident(close).is_some() && tokens.is_symbol(close + 1, ",") {
+                        close += 2;
+                    }
+                    if tokens.ident(close).is_some()
+                        && tokens.is_symbol(close + 1, ">")
+                        && close + 2 < tokens.len()
+                    {
+                        list = close + 2;
+                    }
+                }
+                if !tokens.is_symbol(list, "(") {
+                    i += 1;
+                    continue;
+                }
+                let (found, mut j) = super::symbols::read_parameters(tokens, list, &source, false);
+                let mut returns = None;
+                if tokens.is_symbol(j, "->") {
+                    (returns, j) = super::symbols::read_type(tokens, j + 1, &source);
+                }
+                let default_end = tokens.get(j.saturating_sub(1)).map(end).unwrap_or(from);
+                let (j, to) = if tokens.is_symbol(j, "{") {
+                    skip_block(tokens, j, default_end)
+                } else if tokens.is_symbol(j, "=") {
+                    skip_initializer(tokens, j + 1, end(&tokens[j]))
+                } else {
+                    (j, default_end)
+                };
+                let parameters: Vec<_> = found.into_iter().map(|(p, _)| p).collect();
+                let mut signature = format!("func {name}({})", Parameter::labels(&parameters));
+                if let Some(ty) = &returns {
+                    signature.push_str(&format!(" -> {ty}"));
+                }
+                let body = docs
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{host} prelude function."));
+                let names: Vec<_> = parameters.iter().map(|p| p.name.as_str()).collect();
+                out.push((Entry {
+                    detail: body.clone(),
+                    example: Some(format!("{name}({})", names.join(", "))),
+                    insert: Some(format!("{name}()")),
+                    parameters,
+                    returns,
+                    ..Entry::new(name, "pure", "Prelude", signature, one_line(&body))
+                }, from..to.min(source.len()).max(from + 1)));
+                i = j.max(i + 1);
+            }
+            "let" => {
+                let mut j = i + 2;
+                let mut ty = None;
+                if tokens.is_symbol(j, ":") {
+                    (ty, j) = super::symbols::read_type(tokens, j + 1, &source);
+                }
+                let default_end = tokens.get(j.saturating_sub(1)).map(end).unwrap_or(from);
+                let (j, to) = if tokens.is_symbol(j, "=") {
+                    skip_initializer(tokens, j + 1, end(&tokens[j]))
+                } else {
+                    (j, default_end)
+                };
+                let signature = match &ty {
+                    Some(ty) => format!("let {name}: {ty}"),
+                    None => format!("let {name}"),
+                };
+                let body = docs
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{host} prelude constant."));
+                out.push((Entry {
+                    detail: body.clone(),
+                    returns: ty,
+                    insert: Some(name.into()),
+                    ..Entry::new(name, "value", "Prelude", signature, one_line(&body))
+                }, from..to.min(source.len()).max(from + 1)));
+                i = j.max(i + 1);
+            }
+            _ => i += 1,
         }
-        let parameters: Vec<_> = found.into_iter().map(|(p, _)| p).collect();
-        let body = docs
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| format!("{host} prelude component."));
-        let signature = format!("{name}({})", Parameter::labels(&parameters));
-        let needed: Vec<_> = parameters
-            .iter()
-            .filter(|p| !p.is_optional)
-            .map(|p| format!("{}: …", p.name))
-            .collect();
-        out.push((Entry {
-            detail: body.clone(),
-            example: Some(format!("{name}({})", needed.join(", "))),
-            insert: Some(Parameter::call(name, &parameters)),
-            parameters,
-            ..Entry::new(name, "component", "Prelude", signature, one_line(&body))
-        }, from..to.min(source.len()).max(from + 1)));
-        i = j.max(i + 1)
     }
     out
 }

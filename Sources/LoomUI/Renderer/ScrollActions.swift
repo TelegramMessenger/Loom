@@ -14,7 +14,7 @@ final class ScrollActions {
             result.implementAction(name) { [weak self] args, _ in
                 guard let self, let request = parse(args) else { return }
                 self.requests.append(request)
-                loom_host_redraw()
+                requestHostFrame(262)
             }
         }
         return result
@@ -36,29 +36,14 @@ final class ScrollActions {
         if animated { movingPage = page } else { _ = page.adoptFrames(page, placed: true) }
     }
 
-    func turn(_ e: Element, _ action: Access.Action, toPercent percent: Double, in screen: Screen) {
-        let target: Value
-        switch action {
-        case .increment: target = .string("increment")
-        case .decrement: target = .string("decrement")
-        case .edit where percent.isFinite: target = .double(percent)
-        default: return
-        }
-        let page = screen.runtime
-        guard let id = e.scrollInstance, page.request([.string("turnScrollBar"), .int(Int(truncatingIfNeeded: id)), target, .double(screen.clock.now)], observing: true) != nil else { return }
-        screen.painter.scrolled = (e, screen.clock.now)
-        movingPage = page
-    }
-
     func submit(_ screen: Screen) {
         guard !requests.isEmpty, let page = screen.runtime.pageSession, let handle = page.handle else { return }
         let pending = requests
         requests.removeAll()
         screen.finishOpening()
-        func jump(_ name: String, _ kind: UInt8, _ anchor: String, _ value: CGFloat, _ animated: Bool) -> Bool {
-            let id = Array(name.utf8), key = Array(anchor.utf8)
-            return loom_scroll_enqueue(handle.id, id, id.count, kind, key, key.count, value, animated, true).taken
+        for request in pending where request.submit(to: handle.id, queues: true).taken {
+            movingPage = page
+            page.dirty = true
         }
-        for request in pending where request.enqueue(jump) { page.dirty = true }
     }
 }

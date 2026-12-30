@@ -1,7 +1,8 @@
 use super::fills::FillImage;
+use loom_raster_3d::{Filter, Texture, WrapMode, metal};
 use loom_runtime::display::{ShaderTexture, TextureFilter, TextureSource, TextureWrap};
 use loom_shader_program::Detail;
-use std::{array::from_fn, sync::Arc};
+use std::{array::from_fn, sync::{Arc, OnceLock}};
 
 const MAX_SIDE: usize = 2048;
 const MAX_PIXELS: usize = 1 << 20;
@@ -12,7 +13,8 @@ type Color = [f32; 4];
 struct Level {
     columns: usize,
     rows: usize,
-    colors: Vec<[u8; 4]>,
+    colors: Arc<[[u8; 4]]>,
+    texture: OnceLock<Option<Texture>>,
 }
 
 impl Level {
@@ -39,7 +41,7 @@ impl Level {
                 })
             }));
         }
-        Some(Self { columns, rows, colors })
+        Some(Self { columns, rows, colors: colors.into(), texture: OnceLock::new() })
     }
 }
 
@@ -86,7 +88,7 @@ impl FillPicture {
         if !Self::fits(columns, rows) || rgba.len() != columns * rows * 4 {
             return None;
         }
-        let mut levels = vec![Level { columns, rows, colors: rgba.as_chunks::<4>().0.to_vec() }];
+        let mut levels = vec![Level { columns, rows, colors: rgba.as_chunks::<4>().0.into(), texture: OnceLock::new() }];
         while is_reduced && let Some(next) = levels.last().and_then(Level::smaller) {
             levels.push(next);
         }
@@ -95,6 +97,15 @@ impl FillPicture {
 
     pub fn bytes(&self) -> usize {
         self.0.iter().map(|level| level.colors.len() * 4).sum()
+    }
+
+    pub fn levels(&self) -> impl Iterator<Item = (usize, usize, Arc<[[u8; 4]]>)> + '_ {
+        self.0.iter().map(|level| (level.columns, level.rows, level.colors.clone()))
+    }
+
+    fn texture(&self) -> Option<&Texture> {
+        let levels = || self.0.iter().map(|level| ([level.columns, level.rows], level.colors.as_flattened().to_vec()));
+        self.0[0].texture.get_or_init(|| Texture::levelled(levels()).ok()).as_ref()
     }
 
     pub(super) fn is_reduced(&self) -> bool {
@@ -206,7 +217,26 @@ pub(super) fn sample_layer(image: &FillImage, at: [f32; 2], size: [f32; 2]) -> C
     color
 }
 
-pub(super) fn sample(texture: Option<&ShaderTexture>, picture: Option<&FillPicture>, uv: [f32; 2], detail: Detail) -> Color {
+pub(crate) fn bound(texture: &ShaderTexture, numbers: Option<&metal::Numbers>, picture: Option<&FillPicture>) -> Option<metal::Bound> {
+    let image = match numbers {
+        Some(numbers) => metal::Resource::Numbers(numbers.clone()),
+        None => metal::Resource::Texture(picture?.texture()?.clone()),
+    };
+    let wrap = match texture.wrap {
+        TextureWrap::Clamp => WrapMode::Clamp,
+        TextureWrap::Repeat => WrapMode::Repeat,
+        TextureWrap::Mirror => WrapMode::Mirror,
+        TextureWrap::Zero => WrapMode::Zero,
+    };
+    let filter = match texture.filter {
+        TextureFilter::Nearest => Filter::Nearest,
+        TextureFilter::Linear => Filter::Linear,
+        TextureFilter::Trilinear => Filter::Trilinear,
+    };
+    Some(metal::Bound { image, sampler: metal::Sampler::map(wrap, filter) })
+}
+
+pub(crate) fn sample(texture: Option<&ShaderTexture>, picture: Option<&FillPicture>, uv: [f32; 2], detail: Detail) -> Color {
     let Some(texture) = texture.filter(|_| uv.iter().all(|v| v.is_finite())) else { return [0.; 4] };
     match &texture.source {
         TextureSource::Numbers { width, height, values } if *width > 0 && *height > 0 => {
@@ -241,7 +271,7 @@ mod tests {
         let rgba: Vec<u8> = [[255, 0, 0, 255], [0, 0, 0, 0], [0, 255, 0, 255]].concat();
         let picture = FillPicture::new(3, 1, &rgba, true).unwrap();
         assert_eq!(picture.0.iter().map(|level| [level.columns, level.rows]).collect::<Vec<_>>(), [[3, 1], [1, 1]]);
-        assert_eq!(picture.0[1].colors, [[85, 85, 0, 170]]);
+        assert_eq!(&*picture.0[1].colors, [[85, 85, 0, 170]]);
         assert_eq!(picture.bytes(), 16);
         let texture = element(TextureWrap::Clamp, TextureFilter::Trilinear);
         let at = |detail| sample(Some(&texture), Some(&picture), [0., 0.5], detail);

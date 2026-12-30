@@ -10,7 +10,6 @@ typedef struct { double distance, velocity, time; bool back, moved; } LoomSwipeS
 double loom_route_width(LoomStageInput stage);
 double loom_route_duration(LoomStageInput stage, double base);
 double loom_route_x(double x, double width, double container, bool rtl);
-double loom_route_retreat(double width, double depth, bool full, double shift);
 LoomRoutePositions loom_route_transition(LoomStageInput stage, bool push, LoomRouteInput incoming, LoomRouteInput outgoing, double from, double interactive, double shift);
 LoomSwipePositions loom_route_swipe(double width, double depth, double delta, double active, double previous, bool full);
 bool loom_swipe_begins(double x, double y);
@@ -80,7 +79,6 @@ LoomBackPlan loom_nav_back_plan(LoomStageInput stage, LoomRouteInput active, Loo
 typedef struct { double reserved, bottom, top, overflow; } LoomHeaderStep;
 LoomHeaderStep loom_nav_header(double reserved, double bottom, double height, double realHeight);
 bool loom_nav_moves(double width, double height);
-bool loom_nav_morph(bool reduced, bool content, LoomControlRect control, LoomControlRect modal);
 typedef struct { intptr_t low, high; } LoomRowRange;
 typedef struct { intptr_t index; double x, y; } LoomRowHit;
 LoomRowRange loom_row_range(intptr_t index, intptr_t count, intptr_t reach, intptr_t first, const uint8_t *_Nonnull rows, size_t n, bool lazy, const size_t *_Nonnull headers, size_t h);

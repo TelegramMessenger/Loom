@@ -5,9 +5,11 @@ use crate::{
     runtime::Snapshot,
     turns::OpenTurns,
 };
+pub use loom_raster_3d::metal;
 use loom_raster_3d::Renderer;
+use loom_raster_3d::metal::{Draw, Frames, Shot};
 pub use loom_raster_3d::{GrassBlade, Texture as PanelTexture};
-pub use loom_scene_3d::{Alphabet, ParticleSettings, particle_budget};
+pub use loom_scene_3d::{PanelImage, Alphabet, ParticleSettings, particle_budget};
 pub use loom_scene_3d::{Dust, Meadow, RigSpec};
 pub use loom_scene_3d::{GameCamera, GameCommand, BodyPiece, BodySetup, InstalledBody, InstalledJoint, frame_rotation, Vehicle, Walker};
 pub use loom_scene_3d::{Bounds, Camera, Projection, look_at, ortho, perspective, planes};
@@ -25,11 +27,10 @@ pub use loom_scene_3d::{AtlasCell, FillPicture, GlyphAtlas, ModelResource, Docum
 use loom_scene_3d::{Driver, FillPictures, NoPhysics, Rest};
 use std::sync::{Arc, Mutex};
 mod world;
-pub mod metal;
 mod preview;
 pub use preview::model_pixels;
 mod ascii;
-pub use ascii::GlyphMask;
+pub use ascii::{GlyphMask, letter};
 use world::{Live, World};
 
 pub type GlyphAtlasBuilder = fn(&ShaderGlyphAtlas, f64) -> Option<GlyphAtlas>;
@@ -55,6 +56,20 @@ pub struct SceneImage {
     pub height: usize,
     pub pixels: Arc<[u8]>,
 }
+
+pub struct SceneList {
+    pub instance: u32,
+    pub identity: u64,
+    pub draw: Arc<Draw>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Wanted<'a> {
+    Pipelines(u64),
+    Program(&'a metal::Program),
+}
+
+pub type Pipelines = Arc<dyn Fn(Wanted<'_>) -> bool + Send + Sync>;
 
 #[derive(Default)]
 struct SceneInputs(Vec<u8>);
@@ -171,9 +186,9 @@ impl SceneClock {
         elapsed
     }
 
-    fn painted(&mut self, now: f64, seconds: f64, capture: bool) {
-        let limit = if capture { 60. } else { 0.5 / seconds.max(1e-6) };
-        let rate = [60., 30., 20., 10.]
+    fn painted(&mut self, now: f64, seconds: f64, capture: bool, most: f64) {
+        let limit = if capture { 60. } else { 0.5 / seconds.max(1e-6) }.min(most);
+        let rate = [most, 60., 30., 20., 10.]
             .into_iter()
             .find(|&rate| rate <= limit)
             .unwrap_or_else(|| 10. / (10. / limit).ceil());
@@ -197,7 +212,6 @@ fn new_scene(session: &Session<'_>) -> Live {
     };
     Live {
         document: new_document(trust),
-        draw: None,
         clock: SceneClock { last: 0., interval: 0. },
         size: [0.; 2],
         moved: false,
@@ -210,8 +224,12 @@ fn new_scene(session: &Session<'_>) -> Live {
         fixed: None,
         origin: [0.; 2],
         press: None,
+        is_touched: false,
+        used: f64::NEG_INFINITY,
+        camera: None,
         hover: String::new(),
         opened: std::time::Instant::now(),
+        unseen: false,
     }
 }
 
@@ -231,10 +249,34 @@ struct Retained {
     world: Arc<World>,
     alone: bool,
     raster: Renderer,
+    frames: Frames,
+    listed: f64,
+    is_refused: bool,
     ascii: Option<Box<ascii::Pass>>,
     sprites: Vec<String>,
     models: usize,
     dark: bool,
+}
+
+impl Retained {
+    fn new(identity: u64, world: Arc<World>, dark: bool) -> Self {
+        Self {
+            visible: false,
+            inputs: SceneInputs::default(),
+            alone: false,
+            drawn: None,
+            identity,
+            raster: Renderer::default(),
+            frames: Frames::default(),
+            listed: 0.,
+            is_refused: false,
+            ascii: None,
+            sprites: Vec::new(),
+            models: 0,
+            dark,
+            world,
+        }
+    }
 }
 
 struct Drawn {
@@ -247,6 +289,7 @@ pub struct DocumentEffect {
     pub name: Arc<str>,
     pub words: Vec<u32>,
     pub reaches: bool,
+    pub inputs: std::collections::HashMap<u32, crate::shader_texture::Inputs>,
 }
 
 #[derive(Default)]
@@ -257,29 +300,58 @@ pub struct ScenePictures {
     pub draw_seconds: Option<f64>,
     pub leaves_files: bool,
     pub models: Vec<(String, Arc<ModelResource>)>,
-    revision: Option<(Revision, u64)>,
+    pub pipelines: Option<Pipelines>,
+    revision: Option<(Revision, u64, bool)>,
     session: Option<u64>,
     has_scene3d: bool,
-    native_3d: bool,
+    asks_scenes: bool,
     fills_active: bool,
     awaits: bool,
     sharpens: bool,
     retained: Vec<Retained>,
+    unseen: Vec<Retained>,
     scratch: SceneInputs,
     fills: loom_scene_3d::DocumentFills,
     atlases: Vec<(ShaderGlyphAtlas, u64, Option<GlyphAtlas>)>,
     images: Vec<SceneImage>,
+    lists: Vec<SceneList>,
     effects: Vec<DocumentEffect>,
 }
 
-fn dimensions(frame: Frame, scale: f64) -> Option<[usize; 2]> {
+const MOST_PIXELS: f64 = 2048.;
+const MOST_LIST_PIXELS: f64 = 4096.;
+
+fn dimensions(frame: Frame, scale: f64, most: f64) -> Option<[usize; 2]> {
     let w = frame.width * scale;
     let h = frame.height * scale;
     if !w.is_finite() || !h.is_finite() || w < 1. || h < 1. {
         return None;
     }
-    let fit = (2048. / w.max(h)).min(1.);
+    let fit = (most / w.max(h)).min(1.);
     Some([w, h].map(|n| (n * fit).round().max(1.) as usize))
+}
+
+fn holds_key(session: &Session<'_>) -> bool {
+    session.scene_keys().is_some_and(|keys| !keys[1].names().is_empty())
+}
+
+fn has_ticks(session: &Session<'_>) -> bool {
+    session.has_handler("tick") || session.has_handler("fixedTick")
+}
+
+fn fitting([width, height]: [usize; 2], trust: Trust, is_ascii: bool, has_shadow: bool, has_tilt: bool) -> [usize; 2] {
+    let layers = if is_ascii {
+        3.
+    } else if cfg!(target_arch = "aarch64") {
+        0.
+    } else {
+        32.
+    };
+    let pixel = 12. + layers + if has_tilt { 4. / 3. } else { 0. };
+    let shadow = if has_shadow { 4 << 20 } else { 0 };
+    let room = trust.limits().texture_bytes.saturating_sub(shadow).max(1 << 20) as f64;
+    let part = (room / (width as f64 * height as f64 * pixel)).sqrt().min(1.);
+    [width, height].map(|side| ((side as f64 * part) as usize).max(1))
 }
 
 impl ScenePictures {
@@ -289,6 +361,17 @@ impl ScenePictures {
 
     pub fn images(&self) -> &[SceneImage] {
         &self.images
+    }
+
+    pub fn lists(&self) -> &[SceneList] {
+        &self.lists
+    }
+
+    pub fn refuse(&mut self, list: &Arc<Draw>) {
+        for scene in &mut self.retained {
+            scene.is_refused |= scene.frames.shown().is_some_and(|shown| Arc::ptr_eq(shown, list));
+        }
+        self.revision = None;
     }
 
     pub fn effects(&self) -> &[DocumentEffect] {
@@ -306,18 +389,48 @@ impl ScenePictures {
                         program: 0,
                         words: effect.words.as_slice().into(),
                         reaches: effect.reaches,
+                        inputs: effect.inputs.clone(),
                     }
                 })
             })
             .collect()
     }
 
-    fn keep_effect(&mut self, session: &Session<'_>, name: &Arc<str>) {
-        if self.effects.iter().any(|effect| effect.name == *name) {
-            return;
+    fn named_pictures(
+        awaits: &mut bool,
+        consumer: u32,
+        textures: &[Option<ShaderTexture>; 2],
+        size: [f64; 2],
+        magnitude: f64,
+        named_texture: &mut impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
+    ) -> Result<(FillPictures, bool), Error> {
+        let mut pictures = FillPictures::default();
+        let mut shows_element = false;
+        for (shown, texture) in pictures.shown.iter_mut().zip(textures) {
+            let Some(ShaderTexture { source, filter, .. }) = texture else { continue };
+            let (id, asset) = match source {
+                TextureSource::Element(id) => (id, None),
+                TextureSource::Asset(name) => (name, Some(FillPicture::asked(size, magnitude))),
+                TextureSource::Numbers { .. } => continue,
+            };
+            let is_reduced = *filter == TextureFilter::Trilinear;
+            if let Some(found) = named_texture(NamedTexture { consumer, id, is_reduced, asset })? {
+                *shown = found.picture;
+                pictures.is_moving |= found.is_moving;
+                *awaits |= found.is_awaited;
+                shows_element |= asset.is_none();
+            }
+        }
+        Ok((pictures, shows_element))
+    }
+
+    fn keep_effect(&mut self, session: &Session<'_>, name: &Arc<str>) -> &mut DocumentEffect {
+        if let Some(at) = self.effects.iter().position(|effect| effect.name == *name) {
+            return &mut self.effects[at];
         }
         let (words, reaches) = self.fills.effect(session, name).unwrap_or_default();
-        self.effects.push(DocumentEffect { name: name.clone(), words, reaches });
+        self.effects.push(DocumentEffect { name: name.clone(), words, reaches, inputs: Default::default() });
+        self.effects.last_mut().unwrap()
     }
 
     pub fn independent(&self, snapshot: &Snapshot<'_, '_>, index: usize) -> Option<f64> {
@@ -336,7 +449,9 @@ impl ScenePictures {
         let instance = image.instance as usize;
         let identity = snapshot.session.instances().get(instance)?.identity.0;
         let state = self.retained.iter_mut().find(|r| r.identity == identity)?;
+        let has_ticks = has_ticks(snapshot.session);
         let mut world = state.world.0.lock().ok()?;
+        world.is_touched |= holds_key(snapshot.session);
         if !world.lively { return Some(f64::INFINITY); }
         let interval = interval?;
         let elapsed = world.clock.tick(now);
@@ -349,7 +464,8 @@ impl ScenePictures {
         let next = state.raster.draw_progressive(drawn.picture, image.width, image.height).ok()?;
         image.pixels = Arc::from(next.pixels);
         state.drawn = Some(Drawn { pixels: image.pixels.clone(), time, is_rough: state.raster.refining() });
-        world.clock.painted(now, self.draw_seconds.unwrap_or_else(|| start.elapsed().as_secs_f64()), false);
+        let most = world.rate(now, has_ticks).min(60.);
+        world.clock.painted(now, self.draw_seconds.unwrap_or_else(|| start.elapsed().as_secs_f64()), false, most);
         world.lively = lively;
         Some(if lively { world.clock.interval } else { f64::INFINITY })
     }
@@ -413,34 +529,65 @@ impl ScenePictures {
         scale: f64,
         capture: bool,
         mut panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
+        sprite: impl FnMut(&str) -> Option<PanelTexture>,
+        named_texture: impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
+    ) -> Result<bool, Error> {
+        self.prepare_with_panel_images(
+            snapshot,
+            scale,
+            capture,
+            |instance, scale, _| {
+                Ok(panel(instance, scale)?.map(|texture| {
+                    Arc::new(PanelImage {
+                        texture,
+                        key: Vec::new(),
+                    })
+                }))
+            },
+            sprite,
+            named_texture,
+        )
+    }
+
+    pub fn prepare_with_panel_images(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        scale: f64,
+        capture: bool,
+        mut panel: impl FnMut(
+            usize,
+            f64,
+            Option<&Arc<PanelImage>>,
+        ) -> Result<Option<Arc<PanelImage>>, Error>,
         mut sprite: impl FnMut(&str) -> Option<PanelTexture>,
         mut named_texture: impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
     ) -> Result<bool, Error> {
-        let stamp = (Revision::from(snapshot), scale.to_bits());
-        let native = snapshot.session.native_3d() && !capture;
-        if self.revision == Some(stamp) && self.native_3d == native && !self.refining() && !self.needs_draw() {
+        let ready = self.pipelines.clone().filter(|_| !capture);
+        let stamp = (Revision::from(snapshot), scale.to_bits(), ready.is_some());
+        if self.revision == Some(stamp) && !self.refining() && !self.needs_draw() {
             return Ok(false);
         }
         self.revision = None;
         self.awaits = false;
         self.sharpens = false;
         self.images.clear();
-        self.native_3d = native;
+        for effect in &mut self.effects {
+            effect.inputs.clear();
+        }
+        self.lists.clear();
         for state in &mut self.retained {
             state.visible = false;
         }
         if self.session != Some(snapshot.session_id) {
             self.retained.clear();
+            self.unseen.clear();
             self.fills = Default::default();
             self.effects.clear();
             self.session = Some(snapshot.session_id);
-            self.has_scene3d = snapshot
-                .session
-                .document()
-                .tree
-                .nodes
-                .iter()
-                .any(|node| node.kind == Kind::Scene3D as u8);
+            let document = snapshot.session.document();
+            self.has_scene3d = document.tree.nodes.iter().any(|node| node.kind == Kind::Scene3D as u8);
+            self.asks_scenes = self.has_scene3d
+                && document.functions.iter().any(|&id| document.constants.string(id).is_some_and(|name| name.starts_with("g3d.")));
             self.fills_active = false;
         }
         if let Some(scene) = snapshot.display.drawing() {
@@ -459,8 +606,22 @@ impl ScenePictures {
                     self.fills_active = !scene.shaders.is_empty();
                 }
                 let mut prepare = |index: usize, cmd: &loom_runtime::display::Command| -> Result<(), Error> {
-                if let Step::Group { effect: Effect::Shader { shader, .. }, .. } = cmd.step {
-                    self.keep_effect(snapshot.session, &scene.shaders.get(shader as usize).ok_or(Error::Index)?.name);
+                if let Step::Group { effect: Effect::Shader { shell, shader }, .. } = cmd.step {
+                    let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
+                    let inputs = if program.textures.iter().any(Option::is_some) {
+                        let magnitude = turns.scale(scene, snapshot.layout, window, scale);
+                        let size = [shell.frame.width, shell.frame.height];
+                        let (pictures, _) = Self::named_pictures(&mut self.awaits, cmd.element, &program.textures, size, magnitude, &mut named_texture)?;
+                        Some(std::array::from_fn(|i| {
+                            crate::shader_texture::Texture::from_input(program.textures[i].as_ref()?, pictures.shown[i].as_ref())
+                        }))
+                    } else {
+                        None
+                    };
+                    let effect = self.keep_effect(snapshot.session, &program.name);
+                    if let Some(inputs) = inputs {
+                        effect.inputs.insert(shader, inputs);
+                    }
                 }
                 turns.enter(scene, index);
                 if let Step::Group { effect, end } = cmd.step && !matches!(effect,
@@ -483,23 +644,7 @@ impl ScenePictures {
                         .as_ref()
                         .and_then(|spec| self.atlas(spec, scale));
                     let element = snapshot.session.instances().get(cmd.instance as usize).map(|v| v.identity);
-                    let mut pictures = FillPictures::default();
-                    let mut shows_element = false;
-                    for (shown, texture) in pictures.shown.iter_mut().zip(&program.textures) {
-                        let Some(ShaderTexture { source, filter, .. }) = texture else { continue };
-                        let (id, asset) = match source {
-                            TextureSource::Element(id) => (id, None),
-                            TextureSource::Asset(name) => (name, Some(FillPicture::asked(size, magnitude))),
-                            TextureSource::Numbers { .. } => continue,
-                        };
-                        let is_reduced = *filter == TextureFilter::Trilinear;
-                        if let Some(found) = named_texture(NamedTexture { consumer: cmd.element, id, is_reduced, asset })? {
-                            *shown = found.picture;
-                            pictures.is_moving |= found.is_moving;
-                            self.awaits |= found.is_awaited;
-                            shows_element |= asset.is_none();
-                        }
-                    }
+                    let (mut pictures, shows_element) = Self::named_pictures(&mut self.awaits, cmd.element, &program.textures, size, magnitude, &mut named_texture)?;
                     if shows_element && self.fills.changes(element, program, size, magnitude, &pictures) {
                         pictures.is_moving = true;
                     }
@@ -537,16 +682,18 @@ impl ScenePictures {
                     return Ok(());
                 }
                 let magnitude = turns.scale(scene, snapshot.layout, window, scale);
-                let Some([width, height]) = dimensions(frame, magnitude) else {
+                let Some(picture_size) = dimensions(frame, magnitude, MOST_PIXELS) else {
                     return Ok(());
                 };
-                let roots = containers.get_or_insert_with(|| {
-                    DocumentScene::containers(
+                let (roots, first) = containers.get_or_insert_with(|| {
+                    let roots = DocumentScene::containers(
                         snapshot.session,
                         0,
                         self.retained.first().map(|r| r.identity),
                         Driver::MAX_SCENES,
-                    )
+                    );
+                    let first = roots.iter().min().copied();
+                    (roots, first)
                 });
                 self.retained.retain(|r| roots.iter().any(|&i| {
                     snapshot.session.instances().get(i).is_some_and(|v| v.identity.0 == r.identity)
@@ -565,39 +712,29 @@ impl ScenePictures {
                 let slot = self.retained.iter().position(|r| r.identity == identity);
                 let i = slot.unwrap_or_else(|| {
                     let origin = snapshot.layout.element_origin(cmd.element);
-                    let world = snapshot.session.opening_scene(identity)
-                        .and_then(|world| (world as Arc<dyn std::any::Any + Send + Sync>).downcast::<World>().ok())
-                        .unwrap_or_else(|| Arc::new(World(Mutex::new(new_scene(snapshot.session)))));
-                    if let Ok(mut live) = world.0.lock() {
+                    let unseen = self.unseen.iter().position(|scene| scene.identity == identity);
+                    let state = unseen.map(|at| self.unseen.swap_remove(at)).unwrap_or_else(|| {
+                        let world = snapshot.session.opening_scene(identity)
+                            .and_then(|world| (world as Arc<dyn std::any::Any + Send + Sync>).downcast::<World>().ok())
+                            .unwrap_or_else(|| Arc::new(World(Mutex::new(new_scene(snapshot.session)))));
+                        Retained::new(identity, world, snapshot.layout.theme.dark)
+                    });
+                    if let Ok(mut live) = state.world.0.lock() {
                         live.document.mount(snapshot.session_id);
                         live.clock.last = now;
                         live.origin = origin;
+                        live.unseen = false;
                     }
-                    self.retained.push(Retained {
-                        visible: false,
-                        inputs: SceneInputs::default(),
-                        alone: false,
-                        drawn: None,
-                        identity,
-                        raster: Renderer::default(),
-                        ascii: None,
-                        sprites: Vec::new(),
-                        models: 0,
-                        dark: snapshot.layout.theme.dark,
-                        world,
-                    });
+                    self.retained.push(state);
                     self.retained.len() - 1
                 });
                 let state = &mut self.retained[i];
                 state.visible = true;
                 let mut world = state.world.0.lock().map_err(|_| Error::Resource)?;
                 let world = &mut *world;
-                if native && state.drawn.take().is_some() {
-                    state.raster = Renderer::default();
-                    state.ascii = None;
-                }
-                if !native {
-                    world.draw = None;
+                let ready = ready.as_ref().filter(|_| !state.is_refused);
+                if ready.is_none() {
+                    state.frames = Frames::default();
                 }
                 world.draw_seconds = self.draw_seconds;
                 let size = [frame.width as f32, frame.height as f32];
@@ -606,25 +743,30 @@ impl ScenePictures {
                     world.moved = true;
                 }
                 state.models = self.models.len();
+                let has_ticks = has_ticks(snapshot.session);
+                world.is_touched |= holds_key(snapshot.session);
                 let elapsed = world.clock.tick(now);
+                let was_listed = std::mem::replace(&mut world.document.driver.lists, ready.is_some());
                 let mut is_captured = false;
+                let primary = *first == Some(cmd.instance as usize);
+                let changed =
+                    std::mem::replace(&mut world.document.driver.holds_panels, primary)
+                        != primary;
                 let is_same = !std::mem::take(&mut world.moved)
+                    && !changed
                     && !state.inputs.0.is_empty()
                     && (elapsed == 0. || !world.lively)
                     && size == world.size
-                    && world.document.driver.raster_size == Some([width, height])
                     && {
                         is_captured = self.scratch.capture(snapshot, cmd.instance as usize).is_some();
                         is_captured
                     }
                     && self.scratch.0 == state.inputs.0;
-                world.document.driver.native_surface = native;
-                world.document.driver.glyphs_available = native || self.glyph_mask.is_some();
+                world.document.driver.glyphs_available = self.glyph_mask.is_some();
                 world.document.driver.glyph_mask = self.glyph_mask;
-                world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
                 world.origin = snapshot.layout.element_origin(cmd.element);
-                let panels: Vec<_> = {
+                let (is_ascii, panels): (_, Vec<_>) = {
                     let drawn = world
                         .document
                         .frame(
@@ -636,13 +778,29 @@ impl ScenePictures {
                             &mut Rest,
                         )
                         .map_err(|_| Error::Resource)?;
-                    drawn
-                        .panels
-                        .iter()
-                        .filter(|v| v.pixels.is_some())
-                        .map(|v| (v.id, v.element, v.scale))
-                        .collect()
+                    let panels = drawn.panels.iter().filter(|v| v.pixels.is_some());
+                    (drawn.picture.view.ascii, panels.map(|v| (v.id, v.element, v.scale)).collect())
                 };
+                let has_letters = is_ascii && ready.is_some_and(|ready| ready(Wanted::Pipelines(metal::ASCII)));
+                let has_programs = ready.is_some_and(|ready| {
+                    let mut programs = world.document.driver.programs().filter(|_| !is_ascii).peekable();
+                    programs.peek().is_none()
+                        || ready(Wanted::Pipelines(metal::PLAIN))
+                            && programs.fold(true, |all, program| ready(Wanted::Program(program)) && all)
+                });
+                let is_listed = has_programs && is_ascii == has_letters;
+                let list_size = dimensions(frame, magnitude, MOST_LIST_PIXELS).filter(|_| is_listed).map(|list_size| {
+                    let has_tilt = DocumentScene::tilt_shift(snapshot.session, cmd.instance as usize, 1.).is_some();
+                    let driver = &world.document.driver;
+                    fitting(list_size, driver.trust(), is_ascii, driver.shadows, has_tilt)
+                });
+                let [width, height] = list_size.unwrap_or(picture_size);
+                let driver = &mut world.document.driver;
+                let is_same =
+                    is_same && driver.raster_size == Some([width, height]) && driver.native_surface == has_letters && was_listed == is_listed;
+                driver.lists = is_listed;
+                driver.raster_size = Some([width, height]);
+                driver.native_surface = has_letters;
                 if state.dark != snapshot.layout.theme.dark {
                     for old in state.sprites.drain(..) {
                         world.document.driver.texture(&old, None);
@@ -673,15 +831,24 @@ impl ScenePictures {
                         has_other_sprites = true;
                     }
                 }
-                let independent = index >= composed_until && panels.is_empty() && state.sprites.is_empty() && state.models == 0 && world.fixed.is_none() && !world.host_ticks;
-                if !panels.is_empty() {
-                    let mut pictures = Vec::with_capacity(panels.len());
-                    for (id, element, scale) in panels {
-                        pictures.push((id, panel(element, scale)?));
-                    }
-                    for (id, picture) in &pictures {
-                        world.document.driver.panel_pictures(&[(*id, picture.as_ref())]);
-                    }
+                let mut has_material_inputs = false;
+                let mut material_changed = false;
+                for (textures, current) in world.document.driver.material_textures() {
+                    has_material_inputs = true;
+                    let (pictures, _) = Self::named_pictures(
+                        &mut self.awaits, cmd.element, textures, [frame.width, frame.height], magnitude, &mut named_texture,
+                    )?;
+                    self.sharpens |= pictures.is_moving;
+                    material_changed |= current.as_ref().is_none_or(|old| old.shown != pictures.shown);
+                    *current = Some(pictures);
+                }
+                let independent = !has_material_inputs && index >= composed_until
+                    && panels.is_empty() && state.sprites.is_empty() && state.models == 0
+                    && world.fixed.is_none() && !world.host_ticks;
+                for (id, element, scale) in panels {
+                    let driver = &mut world.document.driver;
+                    let image = panel(element, scale, driver.panel_image(id))?;
+                    driver.set_panel_image(id, image);
                 }
                 let drawn = world
                     .document
@@ -698,36 +865,62 @@ impl ScenePictures {
                 let lively = drawn.lively;
                 state.alone = independent && !drawn.snapshot.has_bodies() && !drawn.picture.view.ascii && !drawn.reads_time &&
                     !["tick", "fixedTick", "animationEvent", "hover3d", "contact3d", "collision3d"].iter().any(|h| snapshot.session.has_handler(h));
-                let is_same = is_same && (elapsed == 0. || !lively);
-                if native {
+                let is_same = is_same && !material_changed && (elapsed == 0. || !lively);
+                if let Some(ready) = ready
+                    && is_listed
+                    && Draw::describes(drawn.picture)
+                {
                     let picture = drawn.picture;
                     let motion = picture.view.clouds_moving && picture.view.light.clouds.is_some()
                         || picture.detail.grass.iter().any(|field| field.sway != 0.);
-                    world.lively = lively || motion;
-                    world.raster_motion = motion;
-                    if is_same && world.draw.is_some() && !has_other_sprites && !drawn.reads_time {
+                    let is_drawn =
+                        is_same && !has_other_sprites && (!drawn.reads_time || state.listed == picture.detail.time) && state.frames.shown().is_some();
+                    if !is_drawn {
+                        state.listed = picture.detail.time;
+                        let mut shot = Shot { size: [width, height], moves: lively || motion, ..Shot::default() };
+                        if has_letters {
+                            let mask = self.glyph_mask.ok_or(Error::Resource)?;
+                            let ascii = drawn.ascii.as_ref().ok_or(Error::Resource)?;
+                            let pass = state.ascii.get_or_insert_with(Default::default);
+                            shot.ascii = Some(pass.describe(picture, shot.size, ascii, mask)?);
+                        }
+                        let scale = width as f32 / size[0];
+                        shot.tilt = DocumentScene::tilt_shift(snapshot.session, cmd.instance as usize, scale);
+                        if state.frames.draw(picture, &shot).is_err() {
+                            state.frames = Frames::default();
+                        }
+                    }
+                    if let Some(draw) = state.frames.shown().filter(|draw| ready(Wanted::Pipelines(draw.pipelines()))) {
+                        self.lists.push(SceneList { instance: cmd.instance, identity, draw: draw.clone() });
+                        if state.drawn.take().is_some() {
+                            state.raster = Renderer::default();
+                            state.ascii = None;
+                        }
+                        state.alone = false;
+                        world.lively = lively || motion;
+                        world.raster_motion = motion;
+                        if !is_drawn {
+                            let seconds = self.draw_seconds.unwrap_or_else(|| start.elapsed().as_secs_f64());
+                            let most = world.rate(now, has_ticks);
+                            world.clock.painted(now, seconds, capture, most);
+                            state.inputs.0.clear();
+                            if is_captured || self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
+                                std::mem::swap(&mut state.inputs, &mut self.scratch);
+                            }
+                        }
                         return Ok(());
                     }
-                    let draw = world.draw.get_or_insert_with(Default::default);
-                    let tilt = if picture.view.ascii { None } else {
-                        DocumentScene::tilt_shift(snapshot.session, cmd.instance as usize, width as f32 / size[0])
-                    };
-                    draw.encode_with_glyphs(picture, [width, height], tilt, drawn.glyph_scalars)
-                        .map_err(|_| Error::Resource)?;
-                    if picture.view.ascii {
-                        let ascii = drawn.ascii.ok_or(Error::Resource)?;
-                        let grid = ascii.grid;
-                        draw.ascii([grid.cell, grid.size, grid.scene], ascii.fog, picture, &ascii.rects, ascii.level, |bytes| {
-                            ascii.style.write(bytes)
-                        }).map_err(|_| Error::Resource)?;
-                    }
-                    world.clock.painted(now, self.draw_seconds.unwrap_or_else(|| start.elapsed().as_secs_f64()), capture);
-                    state.inputs.0.clear();
-                    if is_captured || self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
-                        std::mem::swap(&mut state.inputs, &mut self.scratch);
-                    }
-                    return Ok(());
                 }
+                let drawn = if is_listed {
+                    world.document.driver.lists = false;
+                    world
+                        .document
+                        .frame(snapshot, cmd.instance as usize, 0., size, &mut NoPhysics, &mut Rest)
+                        .map_err(|_| Error::Resource)?
+                } else {
+                    drawn
+                };
+                let [width, height] = picture_size;
                 let refine = is_same && state.raster.refining() && !drawn.picture.view.ascii;
                 let time = drawn.picture.detail.time;
                 let kept = state.drawn.as_ref().filter(|old| {
@@ -759,7 +952,8 @@ impl ScenePictures {
                 world.raster_motion = state.raster.animates_grass() || state.raster.animates_clouds();
                 world.lively = lively || world.raster_motion;
                 if !is_kept && (!refine || state.raster.refining()) {
-                    world.clock.painted(now, self.draw_seconds.unwrap_or(duration), capture);
+                    let most = world.rate(now, has_ticks).min(60.);
+                    world.clock.painted(now, self.draw_seconds.unwrap_or(duration), capture, most);
                 }
                 if !is_kept {
                     let is_rough = refine || state.raster.refining();
@@ -788,12 +982,17 @@ impl ScenePictures {
                 if let Some(error) = failure { return Err(error); }
             }
         }
-        self.retained.retain(|r| r.visible);
+        self.keep_unseen(snapshot)?;
+        let hosts: Vec<_> = self.retained.iter().chain(&self.unseen).map(|state| {
+            (state.identity, Arc::downgrade(&state.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>)
+        }).collect();
+        if !hosts.is_empty() {
+            snapshot
+                .session
+                .bind_scenes(hosts, !self.retained.is_empty())
+                .map_err(|_| Error::Resource)?;
+        }
         if let Some((first, others)) = self.retained.split_first() {
-            let hosts = self.retained.iter().map(|state| {
-                (state.identity, Arc::downgrade(&state.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>)
-            }).collect();
-            snapshot.session.bind_scenes(hosts).map_err(|_| Error::Resource)?;
             let more = self.refining() || others.iter().any(|other| {
                 other.world.0.lock().is_ok_and(|w| w.lively && !w.document.driver.paused)
             });
@@ -802,13 +1001,53 @@ impl ScenePictures {
         self.revision = (!self.awaits).then_some(stamp);
         Ok(true)
     }
+
+    fn keep_unseen(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
+        let hidden = self.retained.extract_if(.., |scene| !scene.visible);
+        self.unseen.extend(hidden.map(|scene| Retained { raster: Renderer::default(), frames: Frames::default(), ascii: None, drawn: None, ..scene }));
+        if self.unseen.is_empty() && !self.asks_scenes {
+            return Ok(());
+        }
+        let session = snapshot.session;
+        let mut known = std::mem::take(&mut self.unseen);
+        for root in DocumentScene::containers(session, 0, self.retained.first().map(|r| r.identity), Driver::MAX_SCENES) {
+            let identity = session.instances().get(root).ok_or(Error::Index)?.identity.0;
+            if self.retained.iter().any(|scene| scene.identity == identity)
+                || self.leaves_files && DocumentScene::needs_files(session, root)
+            {
+                continue;
+            }
+            let mut state = match known.iter().position(|scene| scene.identity == identity) {
+                Some(at) => known.swap_remove(at),
+                None if self.asks_scenes => {
+                    Retained::new(identity, Arc::new(World(Mutex::new(new_scene(session)))), snapshot.layout.theme.dark)
+                }
+                None => continue,
+            };
+            let mut world = state.world.0.lock().map_err(|_| Error::Resource)?;
+            world.document.driver.clear_panel_images();
+            world.unseen = true;
+            let is_read = self.scratch.capture(snapshot, root).is_some() && self.scratch.0 == state.inputs.0;
+            if self.asks_scenes && (std::mem::take(&mut world.moved) || !is_read) {
+                let frame = snapshot.layout.element(root).map(|element| snapshot.layout.layout.tree.n(element).frame);
+                let size = frame.map_or(world.size, |frame| [frame.width as f32, frame.height as f32]);
+                world.size = size;
+                world.document.mount(snapshot.session_id);
+                world.document.frame(snapshot, root, 0., size, &mut NoPhysics, &mut Rest).map_err(|_| Error::Resource)?;
+                std::mem::swap(&mut state.inputs, &mut self.scratch);
+            }
+            drop(world);
+            self.unseen.push(state);
+        }
+        Ok(())
+    }
 }
 
 #[test]
 fn scene_clock_tracks_the_drawing_budget_and_keeps_fractional_steps() {
     let mut clock = SceneClock { last: 0., interval: 0. };
     for (seconds, rate) in [(0.008, 60.), (0.010, 30.), (0.020, 20.), (0.035, 10.), (0.120, 10. / 3.)] {
-        clock.painted(1., seconds, false);
+        clock.painted(1., seconds, false, 60.);
         assert_eq!(clock.interval, 1. / rate);
         assert_eq!(clock.tick(1. + 0.89 / rate), 0.);
         assert!((clock.tick(1. + 0.91 / rate) - 0.91 / rate).abs() < 1e-12);
@@ -816,9 +1055,33 @@ fn scene_clock_tracks_the_drawing_budget_and_keeps_fractional_steps() {
 }
 
 #[test]
+fn a_list_keeps_to_the_memory_of_its_trust() {
+    for (trust, most) in [(Trust::Untrusted, 24 << 20), (Trust::User, 96 << 20), (Trust::App, 256 << 20)] {
+        for (is_ascii, has_shadow, has_tilt) in [(false, false, false), (true, true, false), (false, true, true)] {
+            assert_eq!(fitting([300, 200], trust, is_ascii, has_shadow, has_tilt), [300, 200]);
+            let [width, height] = fitting([8000, 6000], trust, is_ascii, has_shadow, has_tilt);
+            let layers = if is_ascii { 3 } else if cfg!(target_arch = "aarch64") { 0 } else { 32 };
+            let used = width * height * (12 + layers) + width * height * 4 / 3 * usize::from(has_tilt) + (usize::from(has_shadow) << 22);
+            assert!(used <= most && used > most * 95 / 100, "{used} of {most}");
+            assert!((width as f64 / height as f64 - 4. / 3.).abs() < 0.01);
+        }
+    }
+    assert_eq!(fitting([usize::MAX >> 40, 1], Trust::Untrusted, false, false, false)[1], 1);
+}
+
+#[test]
+fn a_calm_scene_keeps_to_its_rate_and_a_slow_one_goes_below_it() {
+    let mut clock = SceneClock { last: 0., interval: 0. };
+    for (seconds, most, rate) in [(0.001, 120., 120.), (0.001, 60., 60.), (0.001, 45., 45.), (0.006, 120., 60.), (0.012, 45., 30.), (0.120, 120., 10. / 3.)] {
+        clock.painted(1., seconds, false, most);
+        assert!((clock.interval - 1. / rate).abs() < 1e-12, "{seconds} {most}");
+    }
+}
+
+#[test]
 fn capture_uses_the_frame_clock_independently_of_drawing_speed() {
     let mut clock = SceneClock { last: 0., interval: 0. };
-    clock.painted(0., 0.25, true);
+    clock.painted(0., 0.25, true, 120.);
     assert_eq!(clock.tick(1. / 120.), 0.);
     assert_eq!(clock.tick(1. / 60.), 1. / 60.);
 }

@@ -199,10 +199,18 @@ impl GridSources {
         }
     }
 }
+fn sorted<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut kept = std::collections::BTreeMap::new();
+    for name in names {
+        kept.entry(loom_model_payload::clip_key(name)).or_insert(name);
+    }
+    kept.into_values().collect()
+}
+
 #[derive(Default)]
 struct Labels {
     by_key: HashMap<u64, (usize, std::sync::Arc<str>)>,
-    entries: HashMap<std::sync::Arc<str>, std::collections::BTreeMap<usize, u64>>,
+    entries: HashMap<Box<str>, std::collections::BTreeMap<usize, u64>>,
 }
 impl Labels {
     fn clear(&mut self) {
@@ -214,26 +222,31 @@ impl Labels {
             return;
         }
         if let Some((old, previous)) = self.by_key.remove(&key) {
-            if let Some(set) = self.entries.get_mut(&previous) {
+            let previous = loom_model_payload::clip_key(&previous);
+            if let Some(set) = self.entries.get_mut(&*previous) {
                 set.remove(&old);
                 if set.is_empty() {
-                    self.entries.remove(&previous);
+                    self.entries.remove(&*previous);
                 }
             }
         }
         if let Some(s) = label {
-            let name = self
-                .entries
-                .get_key_value(s)
-                .map(|p| p.0.clone())
-                .unwrap_or_else(|| std::sync::Arc::from(s));
-            self.entries.entry(name.clone()).or_default().insert(i, key);
-            self.by_key.insert(key, (i, name));
+            let name = loom_model_payload::clip_key(s);
+            if !self.entries.contains_key(&*name) {
+                self.entries
+                    .insert(name.as_ref().into(), Default::default());
+            }
+            if let Some(set) = self.entries.get_mut(&*name) {
+                set.insert(i, key);
+            }
+            self.by_key.insert(key, (i, s.into()));
         }
     }
+    fn all(&self, label: &str) -> Option<&std::collections::BTreeMap<usize, u64>> {
+        self.entries.get(&*loom_model_payload::clip_key(label))
+    }
     fn first(&self, label: &str) -> Option<(usize, u64)> {
-        self.entries
-            .get(label)?
+        self.all(label)?
             .first_key_value()
             .map(|(&i, &key)| (i, key))
     }
@@ -326,6 +339,29 @@ impl DocumentScene {
             _ => soft.release(),
         };
         held.unwrap_or_else(|| bodies.pointer(phase, ray))
+    }
+
+    pub fn panels(&self) -> Vec<loom_runtime::host::ScenePanel> {
+        let panels = &self.driver.panels.views;
+        if panels.is_empty() {
+            return Vec::new();
+        }
+        let s = self.driver.scene.snapshot();
+        let placed = |panel: &crate::PanelView| {
+            let identity = s.key(panel.id)?;
+            let [a, b, _, c] = panel.placement.matrix.map(|column| column.map(f64::from));
+            Some(loom_runtime::host::ScenePanel {
+                image: self.driver.panels.image(panel.id),
+                scale: panel.scale,
+                identity,
+                pose: [a[0], a[1], a[3], b[0], b[1], b[3], c[0], c[1], c[3]],
+                depth: [a[2], b[2], c[2]],
+                takes_hits: panel.pixels.is_some()
+                    && panel.placement.hittable()
+                    && !self.grid_sources.hover_blocked.contains(&identity),
+            })
+        };
+        panels.iter().filter_map(placed).collect()
     }
 
     pub fn pointer_hit(&self, point: [f64; 2], hover: bool) -> Option<(String, [f64; 3])> {
@@ -633,7 +669,7 @@ impl DocumentScene {
             }
             "g3d.grounded" => snapshot.grounded(named(0)?).map(GameAnswer::Flag),
             "g3d.overlap" => {
-                let mut names = std::collections::BTreeSet::new();
+                let mut names = Vec::new();
                 if let Some(centre) = args.first().and_then(|&v| components(values, v))
                     && let Some(radius) = args.get(1).and_then(|&v| values.double(v)).filter(|r| r.is_finite())
                 {
@@ -641,7 +677,7 @@ impl DocumentScene {
                     let found = snapshot.overlap_sphere(centre, radius.clamp(0.001, 1000.) as f32, mask);
                     names.extend(found.map(|id| self.name_of(&snapshot, id)).filter(|name| !name.is_empty()));
                 }
-                Some(GameAnswer::Names(names.into_iter().take(64).map(str::to_owned).collect()))
+                Some(GameAnswer::Names(sorted(names.into_iter()).into_iter().take(64).map(str::to_owned).collect()))
             }
             "g3d.pointQuery" | "g3d.regionQuery" => {
                 let a = pos(0)?;
@@ -649,12 +685,13 @@ impl DocumentScene {
                 let low = std::array::from_fn(|i| a[i].min(b[i]));
                 let high = std::array::from_fn(|i| a[i].max(b[i]));
                 let soft = self.driver.deformables.within(low, high);
-                let names: std::collections::BTreeSet<_> = snapshot
-                    .overlap_box(low, high)
-                    .chain(soft)
-                    .filter_map(|id| self.grid_sources.names.by_key.get(&snapshot.key(id)?))
-                    .map(|(_, name)| name.as_ref())
-                    .collect();
+                let names = sorted(
+                    snapshot
+                        .overlap_box(low, high)
+                        .chain(soft)
+                        .filter_map(|id| self.grid_sources.names.by_key.get(&snapshot.key(id)?))
+                        .map(|(_, name)| name.as_ref()),
+                );
                 if name == "g3d.pointQuery" {
                     return names.first().map(|&name| GameAnswer::Node(name.to_owned()));
                 }
@@ -718,7 +755,7 @@ impl DocumentScene {
             }
             "g3d.hit" => {
                 let src = named(0)?;
-                let group = self.grid_sources.tags.entries.get(text(1)?)?;
+                let group = self.grid_sources.tags.all(text(1)?)?;
                 let hit = snapshot.hit_in(
                     src,
                     float(2).unwrap_or(0.),
@@ -802,5 +839,76 @@ Scene3D(camera: .perspective(position: [0, 14, 14])) {
         furnish(6.);
         let moved = furnish(5.5);
         assert!(moved > 0 && moved < 1600 / 2, "{moved}");
+    }
+
+    #[test]
+    fn a_node_answers_to_its_id_and_tag_in_either_spelling_of_an_accent() {
+        let options = Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let source = "state hero = \"he\u{301}ros\"
+state trap = \"pie\u{300}ge\"
+state same = \"h\u{e9}ros\"
+state sameTrap = \"pi\u{e8}ge\"
+state plain = \"heros\"
+state other = \"pi\u{e9}ge\"
+Scene3D(camera: .perspective(position: [0, 14, 14])) {
+    Mesh(.box).size([1, 1, 1]).position([2, 0.5, 0]).id(\"h\u{e9}ros\")
+    Mesh(.box).size([1, 1, 1]).position([2.5, 0.5, 0]).id(\"mur\").tag(\"pi\u{e8}ge\")
+    Mesh(.box).size([1, 1, 1]).position([9, 0.5, 0]).id(\"he\u{301}ros\")
+}.frame(height: 200)";
+        let bytes = compile(source, &options).unwrap().document.encoded().unwrap();
+        let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let session = Session::open(document, loom_runtime::model::Trust::App).unwrap();
+        let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+        let mut scene = DocumentScene::new(Trust::User);
+        scene
+            .frame_session(&session, 1, root, 0., [400., 200.], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        let state = session.state();
+        let mut ask = |name: &str, args: &[usize]| {
+            let args: Vec<_> = args.iter().map(|&slot| state[slot]).collect();
+            scene.query(&session, 1, name, &args, 0.)
+        };
+        let here = Some(super::GameAnswer::Point([2., 0.5, 0.]));
+        assert_eq!(ask("g3d.position", &[2]), here);
+        assert_eq!(ask("g3d.position", &[0]), here);
+        assert_eq!(ask("g3d.position", &[4]), None);
+        let wall = Some(super::GameAnswer::Node("mur".into()));
+        assert_eq!(ask("g3d.hit", &[2, 3]), wall);
+        assert_eq!(ask("g3d.hit", &[2, 1]), wall);
+        assert_eq!(ask("g3d.hit", &[0, 1]), wall);
+        assert_eq!(ask("g3d.hit", &[0, 3]), wall);
+        assert_eq!(ask("g3d.hit", &[2, 5]), None);
+        assert_eq!(ask("g3d.hit", &[4, 3]), None);
+    }
+
+    #[test]
+    fn names_of_a_query_are_sorted_and_merged_as_strings() {
+        for (names, expected) in [
+            (&["cafz", "cafe\u{301}"][..], &["cafz", "cafe\u{301}"][..]),
+            (&["cafe\u{301}", "cafz"], &["cafz", "cafe\u{301}"]),
+            (&["cafz", "caf\u{e9}"], &["cafz", "caf\u{e9}"]),
+            (&["\u{1112}\u{1161}\u{11ab}", "\u{3042}"], &["\u{3042}", "\u{1112}\u{1161}\u{11ab}"]),
+            (&["\u{d55c}", "\u{3042}"], &["\u{3042}", "\u{d55c}"]),
+            (&["caf\u{e9}", "cafe\u{301}", "cafe"], &["cafe", "caf\u{e9}"]),
+            (&["cafe\u{301}", "caf\u{e9}", "cafe"], &["cafe", "cafe\u{301}"]),
+            (&["A\u{30a}ngstrom", "Zebra", "\u{c5}land"], &["Zebra", "\u{c5}land", "A\u{30a}ngstrom"]),
+            (&["o\u{308}l", "oz", "p"], &["oz", "p", "o\u{308}l"]),
+            (&["wall", "Wall", "door", "door2", "\u{e9}cole"], &["Wall", "door", "door2", "wall", "\u{e9}cole"]),
+            (&["a\u{323}\u{302}", "a\u{302}\u{323}", "b"], &["b", "a\u{323}\u{302}"]),
+            (&["\u{2126}", "\u{3a9}", "\u{3a8}", "\u{3b1}"], &["\u{3a8}", "\u{2126}", "\u{3b1}"]),
+            (&["\u{fb01}", "fi", "fj"], &["fi", "fj", "\u{fb01}"]),
+            (&["\u{1f600}", "\u{ffe5}", "z"], &["z", "\u{ffe5}", "\u{1f600}"]),
+            (&["b", "a", "b"], &["a", "b"]),
+        ] {
+            assert_eq!(super::sorted(names.iter().copied()), expected, "{names:?}");
+        }
     }
 }

@@ -1,5 +1,6 @@
 #import <QuartzCore/QuartzCore.h>
 #import "LoomRustCalls.h"
+#import "LoomSceneLayer.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -23,6 +24,9 @@ id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding m
 id _Nullable LoomMacKeptPaint(CALayer *layer);
 id _Nullable LoomMacKeptMedia(CALayer *layer);
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint);
+
+typedef struct { double distance, bounce; uint32_t scroll; bool missing, vertical; } LoomMacSlideMove;
+typedef struct { double distance; uint32_t scroll; bool slid, render, due; } LoomMacSlideTurn;
 
 @interface LoomMacDisplay : NSObject
 - (void)reviveArcs;
@@ -59,7 +63,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic) BOOL providesTextFields;
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);
 @property (nonatomic, copy, nullable) void (^glassPress)(CALayer *layer, CGFloat scale, CGFloat dx, CGFloat dy);
-@property (nonatomic, copy, nullable) void (^thumbLens)(CALayer *host, CGRect frame, CGFloat progress, CGFloat scale);
+@property (nonatomic, copy, nullable) void (^thumbLens)(CALayer *host, CGRect frame, CGFloat progress, CGFloat scale, uint32_t flags, CGRect bounds, CGRect mask, CGFloat cornerRadius);
 @property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, uint32_t textFlags);
 @property (nonatomic, copy, nullable) void (^mediaOpacity)(CALayer *layer, CGFloat own, float shown, CGFloat sampled);
 @property (nonatomic, copy, nullable) void (^loopChanged)(CALayer *layer, BOOL playing);
@@ -67,7 +71,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic, copy, nullable) void (^detachInline)(id slot);
 @property (nonatomic, copy, nullable) void (^bindDeferredPaint)(NSInteger job, CALayer *layer);
 - (NSArray<CALayer *> *)layersInsidePage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(layers(page:node:ordinal:));
-- (BOOL)slidePage:(uint64_t)page scroll:(uint32_t)scroll distance:(double)distance scale:(CGFloat)scale NS_SWIFT_NAME(slide(page:scroll:distance:scale:));
+- (LoomMacSlideTurn)slidePage:(uint64_t)page moves:(const LoomMacSlideMove *)moves count:(NSUInteger)count slid:(uint32_t)slid shown:(double)shown scale:(CGFloat)scale now:(double)now NS_SWIFT_NAME(slide(page:moves:count:slid:shown:scale:now:));
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale NS_SWIFT_NAME(present(page:scale:));
 @end
 

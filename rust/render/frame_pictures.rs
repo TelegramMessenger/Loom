@@ -1,3 +1,4 @@
+use crate::desktop::window::picture_time;
 use super::{named_pictures::HostPicture, still};
 use loom_render::motion::{FrameAsk, FrameInfo, FrameShown, FrameStore, MAX_KEY_BYTES, frame_key};
 use safer_ffi::prelude::*;
@@ -5,14 +6,20 @@ use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     collections::HashSet,
-    sync::{
-        OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Instant,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-struct Picture(still::DerivedImage);
+pub(super) struct Picture(still::DerivedImage);
+
+impl Picture {
+    pub fn empty() -> Self {
+        Self(still::loom_image_derive([0u8; 4].as_slice().into(), 1))
+    }
+
+    pub fn slot(&self, [width, height]: [u32; 2]) -> HostPicture {
+        HostPicture { id: self.0.id, width: f64::from(width), height: f64::from(height), has_tint: true, ..Default::default() }
+    }
+}
 
 impl Drop for Picture {
     fn drop(&mut self) {
@@ -40,18 +47,12 @@ pub fn arrived() -> u64 {
     ARRIVED.get()
 }
 
-fn now() -> f64 {
-    if cfg!(test) { return crate::desktop::window::now(); }
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64()
-}
-
 pub fn age() {
-    STORE.with_borrow_mut(|store| store.age(now()));
+    STORE.with_borrow_mut(|store| store.age(picture_time()));
 }
 
 pub fn begin(owner: u64, is_active: bool) {
-    let (now, generation) = (now(), super::GENERATION.load(Ordering::Acquire));
+    let (now, generation) = (picture_time(), super::GENERATION.load(Ordering::Acquire));
     STORE.with_borrow_mut(|store| {
         if FORGOTTEN.replace(generation) != generation {
             store.retain_pixels(|picture| still::loom_image_derived_exists(picture.0));
@@ -85,14 +86,35 @@ pub(crate) struct ResidentLoop {
 
 impl ResidentLoop {
     pub fn new(owner: u64, element: u64) -> Self {
-        Self { owner, element, start: now() }
+        Self { owner, element, start: picture_time() }
+    }
+
+    pub fn address(self) -> (u64, u64) {
+        (self.owner, self.element)
+    }
+
+    pub fn shared(self) -> bool {
+        STORE.with_borrow(|store| store.shares_loop(self.owner, self.element))
+    }
+
+    pub fn retain(self) {
+        STORE.with_borrow_mut(|store| store.retain_clip(self.owner, self.element));
     }
 
     pub fn sample(self, elapsed: f64) -> Option<(u32, f64)> {
-        STORE.with_borrow(|store| {
-            let (picture, wait) = store.loop_frame(self.owner, self.element, self.start + elapsed)?;
-            Some((picture.0.id, wait))
-        })
+        let (id, wait, asked) = STORE.with_borrow_mut(|store| {
+            let time = self.start + elapsed;
+            let started = store.start_loop(self.owner, self.element, time);
+            if let Some((picture, wait, asked)) = store.stream_frame(self.owner, self.element, time) {
+                return Some((picture.0.id, wait, asked || started == Some(true)));
+            }
+            started.map(|asked| {
+                let id = store.pixels(self.owner, self.element).map_or(0, |picture| picture.0.id);
+                (id, f64::INFINITY, asked)
+            })
+        })?;
+        if asked { crate::desktop::window::loom_host_signal(); }
+        Some((id, wait))
     }
 }
 
@@ -119,9 +141,15 @@ pub fn is_never_key(page: u64) -> bool {
     NEVER_KEY.with_borrow(|pages| pages.contains(&page))
 }
 
-fn answered() {
+fn answered(watching: &[(u64, u64)], delivered: bool) {
+    if watching.is_empty() { return; }
+    if crate::desktop::window::received_frames(watching, delivered) { return; }
     ARRIVED.set(ARRIVED.get().wrapping_add(1));
-    crate::desktop::window::loom_host_redraw();
+    if delivered {
+        crate::desktop::window::redraw_from_host(114);
+    } else {
+        crate::desktop::window::redraw_for(114);
+    }
 }
 
 #[derive_ReprC]
@@ -173,21 +201,29 @@ fn text<'a>(key: &'a c_slice::Ref<'_, u8>) -> &'a str {
 #[ffi_export]
 pub fn loom_frames_opened(key: c_slice::Ref<'_, u8>, width: u32, height: u32, frames: u32, rate: u32, tintable: bool) {
     let info = FrameInfo { width, height, frames: frames as usize, rate, tintable };
-    STORE.with_borrow_mut(|store| store.opened(text(&key), info));
-    answered();
+    let watching = STORE.with_borrow_mut(|store| {
+        store.opened(text(&key), info);
+        store.watching(text(&key))
+    });
+    answered(&watching, false);
 }
 
 #[ffi_export]
 pub fn loom_frames_open_failed(key: c_slice::Ref<'_, u8>) {
-    STORE.with_borrow_mut(|store| store.open_failed(text(&key)));
-    answered();
+    let watching = STORE.with_borrow_mut(|store| {
+        store.open_failed(text(&key));
+        store.watching(text(&key))
+    });
+    answered(&watching, false);
 }
 
 #[ffi_export]
 pub fn loom_frames_deliver(request: u64, row_bytes: u32, bytes: c_slice::Ref<'_, u8>) -> bool {
     let row_bytes = row_bytes as usize;
-    let accepted = STORE.with_borrow_mut(|store| {
-        store.deliver_with(request, row_bytes, &bytes, |frame, pixels| {
+    let (accepted, retained, watching) = STORE.with_borrow_mut(|store| {
+        let watching = store.awaiting(request);
+        let pending = store.retained_request(request);
+        let accepted = store.deliver_animation(request, row_bytes, &bytes, |frame, pixels| {
             let row = frame.width as usize * 4;
             let tight: Cow<'_, [u8]> = if row_bytes == row {
                 pixels.into()
@@ -196,25 +232,38 @@ pub fn loom_frames_deliver(request: u64, row_bytes: u32, bytes: c_slice::Ref<'_,
             };
             let image = still::loom_image_derive((&tight[..]).into(), frame.width);
             (image.id != 0).then(|| Picture(image))
-        })
+        }, |a, b| {
+            let (Some(a), Some(b)) = (super::still(a.0.id), super::still(b.0.id)) else { return false };
+            a.as_bytes(0).is_some_and(|bytes| b.as_bytes(0) == Some(bytes))
+        });
+        (accepted, accepted && pending.is_some_and(|(owner, element)| store.retain_clip(owner, element)), watching)
     });
-    answered();
+    if !retained { answered(&watching, accepted); }
     accepted
 }
 
 #[ffi_export]
 pub fn loom_frames_failed(request: u64) {
-    STORE.with_borrow_mut(|store| store.frames_failed(request));
-    answered();
+    let watching = STORE.with_borrow_mut(|store| {
+        let watching = store.awaiting(request);
+        store.frames_failed(request);
+        watching
+    });
+    answered(&watching, false);
 }
 
 #[cfg(test)]
 pub fn answer_two_frames() {
+    answer_frames(2, 10);
+}
+
+#[cfg(test)]
+pub fn answer_frames(frames: u32, rate: u32) {
     loop {
         let mut key = [0u8; 16];
         let ask = loom_frames_take_ask(key.as_mut_slice().into());
         match ask.kind {
-            1 => loom_frames_opened(key[..ask.key_length as usize].into(), 16, 16, 2, 10, false),
+            1 => loom_frames_opened(key[..ask.key_length as usize].into(), 16, 16, frames, rate, false),
             2 => {
                 let mut pixels = Vec::new();
                 for at in 0..ask.count {

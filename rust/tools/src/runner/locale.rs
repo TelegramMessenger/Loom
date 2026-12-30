@@ -22,7 +22,6 @@ use std::{
 use zones::Zone;
 
 const SYMBOL: u8 = Builtin::SymbolAvailable as u8;
-const SIZE: u8 = Builtin::ImageSize as u8;
 const NUMBER: u8 = Builtin::FormatNumber as u8;
 const CURRENCY: u8 = Builtin::FormatCurrency as u8;
 const DATE: u8 = Builtin::FormatDate as u8;
@@ -120,8 +119,8 @@ pub(super) struct Formats {
 }
 
 impl Formats {
-    pub(super) const OPCODES: [u8; 20] = [
-        SYMBOL, SIZE, NUMBER, CURRENCY, DATE, RELATIVE, FILE_SIZE, DURATION, ISO, DAY, PARTS,
+    pub(super) const OPCODES: [u8; 19] = [
+        SYMBOL, NUMBER, CURRENCY, DATE, RELATIVE, FILE_SIZE, DURATION, ISO, DAY, PARTS,
         SHORT_TIME, CLOCK, TEMPLATE, PERCENT, UNITS, COMPACT, PATTERN, OKLCH, CURRENCY_NAME,
     ];
 
@@ -193,7 +192,6 @@ impl Formats {
         };
         let made = match query.opcode {
             SYMBOL => return batch.push(&[Input::Bool(false)]),
-            SIZE => None,
             OKLCH => match cube_root_inputs(values, argument(0)) {
                 Ok([l, m, s]) => {
                     let roots = [l, m, s, l.cbrt(), m.cbrt(), s.cbrt()];
@@ -326,9 +324,7 @@ impl Formats {
                     None => Some(Zone::Fixed(0)),
                 };
                 match zone {
-                    Some(zone) if query.opcode == ISO => {
-                        Some(Moment::new(seconds, &zone)?.iso(seconds.fract() != 0.0))
-                    }
+                    Some(zone) if query.opcode == ISO => Some(Moment::new(seconds, &zone)?.iso()),
                     Some(zone) => {
                         let at = dates::whole(seconds);
                         dates::checked(at + zone.offset(at) - 86_400)?;

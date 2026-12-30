@@ -44,7 +44,7 @@ use loom_runtime::{
     session::{EvaluatedProperty, Event, Input, Session},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::{
         Arc,
@@ -177,12 +177,19 @@ pub(super) enum RowWindow {
     Deferred,
 }
 
+fn standard_libraries() -> &'static loom_compiler::libraries::Libraries {
+    static STANDARD: std::sync::OnceLock<loom_compiler::libraries::Libraries> =
+        std::sync::OnceLock::new();
+    STANDARD.get_or_init(loom_compiler::libraries::Libraries::standard)
+}
+
 #[derive(Default)]
 pub(super) struct Surface {
     pub scale: Option<f64>,
     pub palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
     pub rows: RowWindow,
     pub suspend_sources: bool,
+    pub record_app_actions: bool,
 }
 
 pub(super) struct Screen<'a> {
@@ -196,6 +203,9 @@ pub(super) struct Screen<'a> {
     pub events: Vec<(String, Vec<Value>)>,
     pub calls: Vec<(String, Vec<Value>)>,
     record_calls: bool,
+    record_app_actions: bool,
+    pub(super) skipped_actions: Vec<String>,
+    pub(super) emitted_events: Vec<(String, Vec<Value>)>,
     scenario: &'a Scenario,
     mocks: &'a Mocks<'a>,
     lookup: std::cell::RefCell<super::lookup::Lookup>,
@@ -210,6 +220,8 @@ pub(super) struct Screen<'a> {
     pub opened: std::time::Instant,
     observer: Option<Observer>,
     pub styles: Option<&'a TextStyles>,
+    private_edits: BTreeSet<usize>,
+    pub(super) secret_values: std::collections::HashMap<InstanceId, String>,
 }
 
 /// Called at the points where a window would redraw: once the page is open and after every mocked reply.
@@ -318,7 +330,8 @@ impl Screen<'_> {
             };
             functions.push((f, result));
         }
-        with_inputs(&values, |inputs| {
+        host.set_theme_pictures(project.and_then(|theme| theme.pictures.as_deref()));
+        let result = with_inputs(&values, |inputs| {
             let initial = slots
                 .into_iter()
                 .zip(inputs.iter().copied())
@@ -329,6 +342,8 @@ impl Screen<'_> {
                     .filter_map(|(f, i)| Some((f.name.as_ref(), inputs[(*i)?]))),
                 letters,
                 host.text_queries(),
+                host.image_dimensions(),
+                dark,
             );
             let bindings = functions
                 .iter()
@@ -412,6 +427,9 @@ impl Screen<'_> {
                 calls: vec![],
                 record_calls: p.journal.is_none()
                     || scenario.actions.iter().any(|a| a.contains("expectCall")),
+                record_app_actions: surface.record_app_actions,
+                skipped_actions: vec![],
+                emitted_events: vec![],
                 scenario,
                 mocks: &mocks,
                 lookup: Default::default(),
@@ -426,6 +444,8 @@ impl Screen<'_> {
                 opened: std::time::Instant::now(),
                 observer: p.observer.clone(),
                 styles,
+                private_edits: BTreeSet::new(),
+                secret_values: std::collections::HashMap::new(),
             };
             match surface.rows {
                 RowWindow::Standard => {}
@@ -447,7 +467,8 @@ impl Screen<'_> {
                     .step(&[Event::Set(slot, Input::Bool(true))])
                     .map_err(|e| error(doc, e))?;
                 screen.collect()?;
-                screen.events.clear()
+                screen.events.clear();
+                screen.emitted_events.clear();
             }
             if simulate_mocks {
                 mocks.start()
@@ -460,7 +481,9 @@ impl Screen<'_> {
             screen.updated()?;
             screen.advance(0.)?;
             play(&mut screen)
-        })
+        });
+        host.set_theme_pictures(None);
+        result
     }
 
     fn reduces_motion(&self) -> bool {
@@ -521,7 +544,10 @@ impl Screen<'_> {
             self.viewport
                 .show(&mut self.runtime, self.time / 1000., reduces_motion)?;
             if revision != self.runtime.revision() {
-                self.collect_from(known)?
+                let queued_scroll = self.collect_from(known)?;
+                if queued_scroll {
+                    continue;
+                }
             }
             if !self
                 .runtime
@@ -641,26 +667,170 @@ impl Screen<'_> {
         journal.fault(message);
         Ok(())
     }
-    fn hide_secrets(&self, journal: &Log) {
-        let secure = |i: &usize| self.flag(*i, PropKey::Secure);
-        let bound = |i| Some(self.prop(i, PropKey::Binding)?.binding?.0 as usize);
-        let shown = (0..self.runtime.instances().len()).filter(secure);
-        let fixed = super::profile::secret_slots(self.doc);
-        journal.hide(shown.filter_map(bound).chain(fixed))
+    fn secret_slots(&self) -> BTreeSet<usize> {
+        let mut slots = super::profile::secret_slots(self.doc);
+        slots.extend(&self.private_edits);
+        for i in 0..self.runtime.instances().len() {
+            if self.flag(i, PropKey::Secure)
+                && let Some(slot) = [PropKey::Binding, PropKey::Text]
+                    .iter()
+                    .find_map(|&key| self.prop(i, key)?.binding)
+            {
+                slots.insert(slot.0 as usize);
+            }
+        }
+        slots
+    }
+    pub(super) fn redactor(&self) -> super::run::Redactor {
+        super::run::Redactor {
+            typed: !self.private_edits.is_empty(),
+            ..super::run::Redactor::from_slots(
+                self.runtime.values(),
+                self.runtime.state(),
+                self.secret_slots().into_iter(),
+            )
+        }
+    }
+    pub(super) fn redacted_state(&self) -> Result<crate::Record, String> {
+        let secrets = self.secret_slots();
+        let redactor = self.redactor();
+        let values = self.runtime.values();
+        let mut out = crate::Record::empty();
+        for (index, slot) in self.doc.state.iter().enumerate() {
+            let value = match self.runtime.state().get(index) {
+                Some(&v) => export(values, v)?,
+                None => Value::Null,
+            };
+            let shown = if secrets.contains(&index) {
+                match &value {
+                    Value::Null => Value::Null,
+                    Value::String(text) if text.is_empty() => value,
+                    _ => Value::string("<redacted>"),
+                }
+            } else {
+                redactor.value(value)
+            };
+            out.set(&slot.name, shown);
+        }
+        Ok(out)
+    }
+    pub(super) fn find_tappable(&mut self, query: &str) -> Result<Option<usize>, String> {
+        let drawn = self.drawn()?;
+        let lower = query.to_lowercase();
+        let count = self.runtime.instances().len();
+        let mut active = vec![false; count];
+        let mut matches = Vec::new();
+        for i in 0..count {
+            let parent_active = self.parent(i).is_none_or(|p| active[p]);
+            let is_active = parent_active && self.viewport.active(i);
+            active[i] = is_active;
+            if !is_active || matches.len() >= 64 {
+                continue;
+            }
+            let id = self
+                .property(i, PropKey::Id)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let matched = if id == query {
+                true
+            } else {
+                let secure = self.flag(i, PropKey::Secure)
+                    || self
+                        .property(i, PropKey::SecretField)
+                        .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()));
+                if secure {
+                    false
+                } else {
+                    let text = self.text(i);
+                    !text.is_empty() && text.to_lowercase().contains(&lower)
+                }
+            };
+            if matched {
+                matches.push(i);
+            }
+        }
+        self.lookup.borrow_mut().update(self);
+        for m in matches {
+            if self.ancestors(m).any(|n| self.hidden(n)) {
+                continue;
+            }
+            if let Some(target) = self.ancestors(m).find(|&n| drawn[n].interactive) {
+                return Ok(Some(target));
+            }
+            let mut descendant = None;
+            let lookup = self.lookup.borrow();
+            lookup.visit(self, m, |n| {
+                if descendant.is_some() || !active[n] {
+                    return;
+                }
+                let concealed = self
+                    .ancestors(n)
+                    .take_while(|&a| a != m)
+                    .any(|a| self.hidden(a));
+                if !concealed && drawn[n].interactive {
+                    descendant = Some(n);
+                }
+            });
+            if let Some(target) = descendant {
+                return Ok(Some(target));
+            }
+        }
+        Ok(None)
+    }
+    pub(super) fn with_input_privacy<T>(
+        &mut self,
+        i: usize,
+        input: &str,
+        edit: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if input.is_empty() || !self.flag(i, PropKey::Secure) {
+            return edit(self);
+        }
+        let code = self.runtime.instances()[i].kind == loom_compiler::NodeKind::CodeField as u8;
+        let before = self.runtime.state().to_vec();
+        if let Some(log) = &self.journal {
+            log.editing(true);
+        }
+        let result = edit(self);
+        let values = self.runtime.values();
+        for (slot, (old, new)) in before.iter().zip(self.runtime.state()).enumerate() {
+            if old != new
+                && let loom_runtime::model::Value::String(id) = new
+                && let Ok(text) = values.string(*id)
+                && !text.is_empty()
+                && (code || text.contains(input) || input.contains(text))
+            {
+                self.private_edits.insert(slot);
+            }
+        }
+        if let Some(log) = &self.journal {
+            log.editing(false);
+            log.hide(self.secret_slots().into_iter());
+        }
+        result
     }
     fn collect(&mut self) -> Result<(), String> {
-        self.collect_from(0)
+        self.collect_from(0).map(|_| ())
     }
-    fn collect_from(&mut self, mut known: usize) -> Result<(), String> {
+    fn collect_from(&mut self, mut known: usize) -> Result<bool, String> {
+        let mut queued_scroll = false;
         let mut immediate = Vec::new();
         for _ in 0..10000 {
             if let Some(journal) = &self.journal {
-                self.hide_secrets(journal)
+                journal.hide(self.secret_slots().into_iter())
             }
-            self.collect_effects(known, &mut immediate)?;
+            let emitted_before = self.events.len();
+            queued_scroll |= self.collect_effects(known, &mut immediate)?;
+            if self.record_app_actions && self.events.len() > emitted_before {
+                let redactor = self.redactor();
+                for (name, args) in &self.events[emitted_before..] {
+                    let redacted = args.iter().map(|v| redactor.value(v.clone())).collect();
+                    self.emitted_events.push((name.clone(), redacted));
+                }
+            }
             known = 0;
             if immediate.is_empty() {
-                return Ok(());
+                return Ok(queued_scroll);
             }
             let args = immediate
                 .iter()
@@ -686,7 +856,8 @@ impl Screen<'_> {
         &mut self,
         known: usize,
         immediate: &mut Vec<(SlotId, u64, Value)>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        let mut queued_scroll = false;
         if let Err(message) = self.mocks.take(&mut self.calls) {
             self.fault(message)?
         }
@@ -705,6 +876,16 @@ impl Screen<'_> {
                 }
                 Effect::Action { function, args, .. } => {
                     let name = &self.doc.functions[*function as usize];
+                    if self.record_app_actions
+                        && standard_libraries()
+                            .function_of_kind(name, FunctionKind::Action)
+                            .is_none()
+                    {
+                        if !self.skipped_actions.iter().any(|existing| existing == &**name) {
+                            self.skipped_actions.push(name.to_string());
+                        }
+                        continue;
+                    }
                     if name.starts_with("scroll.")
                         && !self.scenario.libraries.contains_key(&**name)
                         && let Some(request) =
@@ -712,6 +893,7 @@ impl Screen<'_> {
                                 .map_err(reason)?
                     {
                         self.viewport.page.scroll_to(request);
+                        queued_scroll = true;
                     }
                     (*function, args, None)
                 }
@@ -721,11 +903,33 @@ impl Screen<'_> {
                     request,
                     args,
                     ..
-                } => (
-                    *function,
-                    args,
-                    Some(Target::Reply(*request, *branch, false)),
-                ),
+                } => {
+                    let name = &self.doc.functions[*function as usize];
+                    if self.record_app_actions
+                        && standard_libraries()
+                            .function_of_kind(name, FunctionKind::Async)
+                            .is_none()
+                    {
+                        if !self.skipped_actions.iter().any(|existing| existing == &**name) {
+                            self.skipped_actions.push(name.to_string());
+                        }
+                        self.pending.push(
+                            self.time,
+                            order,
+                            Pending {
+                                target: Target::Reply(*request, *branch, true),
+                                value: Value::string(&format!("{name} is not run in a preview")),
+                                call: None,
+                            },
+                        );
+                        continue;
+                    }
+                    (
+                        *function,
+                        args,
+                        Some(Target::Reply(*request, *branch, false)),
+                    )
+                }
                 Effect::Subscribe {
                     slot,
                     function,
@@ -852,7 +1056,7 @@ impl Screen<'_> {
                 return Err("too many mock responses".into());
             }
         }
-        Ok(())
+        Ok(queued_scroll)
     }
     fn next_runtime_delivery(&self) -> Option<ClockDeadline> {
         let (seconds, order) = self.runtime.test_clock_deadline()?;
@@ -1326,12 +1530,7 @@ impl Screen<'_> {
         if field.is_some() && matches!(name, "a" | "c" | "x" | "z") {
             return Ok(false);
         }
-        let alias = (chord.modifiers & SHIFT == 0).then(|| match name {
-            "f" => Some("search".to_owned()),
-            s if "rt0123456789".contains(s) => Some(format!("cmd{}", s.to_ascii_uppercase())),
-            _ => None,
-        });
-        for candidate in alias.flatten().as_deref().into_iter().chain([name]) {
+        for candidate in input_keys::shortcut_keys(name, chord.modifiers) {
             if self.offers_key(candidate, field, false, modifiers)? {
                 return Ok(true);
             }
@@ -1499,11 +1698,7 @@ impl Screen<'_> {
                 kind,
                 LayoutKind::TextField | LayoutKind::SearchField | LayoutKind::KeyEntry
             ) && self.doc.handlers.iter().any(|h| &*h.name == "fieldKey")
-                && let Some(field_key) = if chord.code == 48 {
-                    Some("tab")
-                } else {
-                    nav.filter(|&name| name != "space")
-                }
+                && let Some(field_key) = input_keys::field_key_code(chord.code)
                 && self.field_id(index).is_some()
             {
                 let send = matches!(chord.code, 36 | 76)
@@ -1840,8 +2035,12 @@ impl Screen<'_> {
                 self.invoke(function, args.get(1).and_then(Value::as_list).unwrap_or_default())
             }
             "imageSize" if self.function(name).is_none() => {
-                super::steps::identifier(name, args, &[], false)?;
-                Ok(Value::Null)
+                let id = super::steps::identifier(name, args, &[], false)?;
+                let code = vec![
+                    Instr::Push(Value::string(id)),
+                    Instr::Call(loom_compiler::Builtin::ImageSize, 1),
+                ];
+                super::values::compute_in(code, Environment::default().with_pure_host(self.mocks))
             }
             _ => self.invoke(name, args),
         }
@@ -1913,6 +2112,140 @@ VStack {
             screen.key("tab")?;
             screen.key("space")?;
             assert_eq!(screen.events.last().map(|(n, _)| n.as_str()), Some("accept"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn editor_page<'a>(env: &'a Environment, file: &str) -> Prepared<'a> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Tests/Fixtures/editor")
+            .join(file);
+        let source = std::fs::read_to_string(&path).unwrap();
+        let compiled =
+            super::super::compiled_with(&path, &source, env, &env.libraries, false).unwrap();
+        prepare(
+            compiled.document,
+            &env.libraries,
+            env,
+            compiled.document_functions,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_toolbar_enables_install_and_emits_its_action_once() {
+        let env = Environment::default();
+        let page = editor_page(&env, "toolbar.loom");
+        let tests = crate::fixture::parse(
+            r#"test "install" {
+    expect(state("runState") == "idle")
+    expect(state("testState") == "idle")
+    expect(state("testBadge") == "")
+    expect(state("buildState") == "idle")
+    expect(state("exportState") == "idle")
+    expect(state("installState") == "disabled")
+    expect(state("installTitle") == "Install")
+    expect(!element("tb.install").exists)
+    set(installState: "idle", installTitle: "Apply", testState: "passed", testBadge: "3/3")
+    expect(state("installTitle") == "Apply")
+    expect(state("testBadge") == "3/3")
+    expect(state("testState") == "passed")
+    tap("tb.install")
+}"#,
+            "test",
+        )
+        .unwrap();
+        Screen::run(&page, &Scenario::default(), |screen| {
+            for step in &tests[0].steps {
+                screen.command(step)?;
+            }
+            assert_eq!(
+                screen.events,
+                [("action".into(), vec![Value::string("install")])]
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn library_browser_routes_keys_clicks_and_divider_drag() {
+        let env = Environment::default();
+        let page = editor_page(&env, "libraryBrowser.loom");
+        let mut scenario = Scenario::default();
+        let fields = crate::json::parse(r#"{"state":{
+            "rows": [
+                {"id":"h0","header":true,"title":"DOCUMENT","count":2},
+                {"id":"e1","header":false,"name":"probeLeft","kind":{"text":"state"}},
+                {"id":"e2","header":false,"name":"probeRight","kind":{"text":"state"}}
+            ],
+            "order":[1,2],"selected":1,"insertEnabled":true,
+            "detail":{"title":"probeLeft","kind":{"text":"state"},"signature":"probeLeft","body":"A state","example":"","snippet":""}
+        }}"#).unwrap();
+        scenario.apply(fields.as_record().unwrap()).unwrap();
+        let tabs = crate::editor_window::FILTER_TABS;
+        scenario.state.insert(
+            "filters".into(),
+            Value::list(tabs.iter().map(|tab| Value::string(tab.0)).collect()),
+        );
+        Screen::run(&page, &scenario, |screen| {
+            assert_eq!(screen.index("row-0"), None);
+            assert!(
+                (0..screen.runtime.instances().len())
+                    .filter(|&i| screen.flag(i, PropKey::Selectable))
+                    .count()
+                    >= 3
+            );
+            for (key, selected) in [("down", 2), ("up", 1), ("up", 1)] {
+                screen.key(key)?;
+                assert_eq!(
+                    screen.events.pop(),
+                    Some(("select".into(), vec![Value::Int(selected)]))
+                );
+            }
+            let mut click = |id: &str, action, name: &str, args| -> Result<(), String> {
+                let target = screen.index(id).unwrap_or_else(|| panic!("missing {id}"));
+                screen.activate(target, action, &[])?;
+                assert_eq!(screen.events.pop(), Some((name.into(), args)), "{id}");
+                Ok(())
+            };
+            click("row-2", PropKey::OnTap, "select", vec![Value::Int(2)])?;
+            click("row-2", PropKey::OnDoubleTap, "insert", vec![])?;
+            for index in 0..tabs.len() {
+                click(
+                    &format!("lib.tab.{index}"),
+                    PropKey::OnTap,
+                    "filter",
+                    vec![Value::Int(index as i64)],
+                )?;
+            }
+            click("lib.insert", PropKey::OnTap, "insert", vec![])?;
+            click("lib.close", PropKey::OnTap, "close", vec![])?;
+            let divider = screen.index("lib.divider").unwrap();
+            let area = Input::Record(&[("width", Input::Int(400)), ("height", Input::Int(800))]);
+            screen.step(&[
+                Event::Set(slot(screen.doc, "area")?, area),
+                Event::ActivateWith {
+                    instance: divider as u32,
+                    property: PropKey::OnDrag as u16,
+                    arguments: &[
+                        Input::Double(0.),
+                        Input::Double(100.),
+                        Input::Bool(false),
+                        Input::Double(1.),
+                        Input::Double(1.),
+                        Input::Double(0.),
+                        Input::Double(0.),
+                        Input::Bool(true),
+                        Input::List(&[]),
+                    ],
+                },
+            ])?;
+            assert_eq!(
+                screen.resolve("state", &[Value::string("listHeight")])?,
+                Value::Double(500.)
+            );
             Ok(())
         })
         .unwrap();

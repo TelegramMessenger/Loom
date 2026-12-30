@@ -103,14 +103,20 @@ impl Trace<'_, '_> {
                         ]))?;
                         continue;
                     }
-                    let Some((i, scroll)) = self
-                        .controls
-                        .iter()
-                        .enumerate()
-                        .find(|(_, item)| item.visible && item.actions.contains(&"scroll"))
+                    let Some(scroll) = super::report::containing_scroll(&self.controls, arg)
+                        .or_else(|| {
+                            self.controls
+                                .iter()
+                                .find(|item| item.visible && item.actions.contains(&"scroll"))
+                        })
                     else {
                         break;
                     };
+                    let i = self
+                        .controls
+                        .iter()
+                        .position(|item| item.path == scroll.path)
+                        .unwrap();
                     let index = self.rows[i].index;
                     let (frame, _) = self.screen.viewport.bounds(index);
                     let by = direction
@@ -259,9 +265,14 @@ fn run_at_scale(
                         .cloned()
                         .collect::<Vec<_>>();
                     session.effects.clear();
-                    let action = session
-                        .act(step)
-                        .map_err(|e| format!("step {n} {} failed, {e}", json(step)))?;
+                    let action = session.act(step).map_err(|e| {
+                        let action = if step.as_record().is_some_and(|r| r.get("type").is_some()) {
+                            "type".into()
+                        } else {
+                            json(step)
+                        };
+                        format!("step {n} {action} failed, {e}")
+                    })?;
                     findings.extend(
                         super::validation::all(session.screen, &session.rows)
                             .into_iter()
@@ -387,6 +398,37 @@ pub fn command(args: &[String]) -> Result<String, String> {
         return survey::command(args);
     }
     command_with_fonts(args, Fonts::Fixed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_to_uses_the_container_of_the_target() {
+        let path =
+            std::env::temp_dir().join(format!("loom-drive-scroll-{}.loom", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"VStack {
+    ScrollView { Text("First").frame(height: 500) }.frame(height: 80)
+    ScrollView {
+        VStack {
+            Text("Top").frame(height: 200)
+            Button("Target") {}.id("target")
+        }
+    }.frame(height: 80)
+}"#,
+        )
+        .unwrap();
+        let result = command(&[
+            path.display().to_string(),
+            "--steps".into(),
+            r#"[{"scrollTo":"target"},{"press":"target"}]"#.into(),
+        ]);
+        std::fs::remove_file(path).unwrap();
+        assert!(result.is_ok(), "{result:?}");
+    }
 }
 
 pub(crate) fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String, String> {

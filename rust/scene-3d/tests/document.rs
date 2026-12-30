@@ -932,6 +932,115 @@ Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background
     }
 }
 
+struct Rain {
+    session: Session<'static>,
+    scene: DocumentScene,
+}
+
+impl Rain {
+    fn over(nodes: &str, options: &str) -> Self {
+        let source = format!(
+            r#"state lift = 0.0
+            Scene3D(gravity: [0, 0, 0], camera: .ortho(size: 8, position: [0, 0, 10], target: [0, 0, 0])) {{
+                {nodes}
+                Particles3D(count: 400, at: [0, 3, 0], area: [2, 0.1, 2], velocity: [0, -4, 0], life: 1.5, size: 0.1, glyphs: "o"{options})
+            }}.frame(width: 100, height: 100)"#
+        );
+        let document = decode(compile(&source).leak(), DecodeProfile::Bundled).unwrap();
+        let session = Session::open(document, loom_runtime::model::Trust::App).unwrap();
+        Self { session, scene: DocumentScene::new(Trust::App) }
+    }
+
+    fn cards(&mut self, seconds: f64) -> Vec<loom_raster_3d::ParticleCard> {
+        let root = DocumentScene::containers(&self.session, 0, None, 4)[0];
+        let frame = self.scene.frame_session(&self.session, 1, root, seconds, [100.; 2], &mut NoPhysics, &mut Rest).unwrap();
+        frame.picture.detail.particles.clone()
+    }
+
+    fn floor(&mut self, seconds: f64) -> f32 {
+        self.cards(seconds).iter().map(|card| card.centre[1]).fold(f32::MAX, f32::min)
+    }
+}
+
+#[test]
+fn falling_particles_stop_at_the_first_shown_terrain_and_at_what_casts_a_shadow() {
+    let plate = "Mesh(.box).size([4, 0.2, 4]).position([0, 0.9, 0])";
+    let row = "[0, 0, 0, 0, 0]";
+    let low = &format!("Terrain(height: .grid([[0, 0, 0, 0, 3], {row}, {row}, {row}, {row}])).position([0, -1, 0])");
+    let high = "Terrain(size: [8, 8], height: .flat(2))";
+    for (nodes, options, floor) in [
+        (String::new(), "", -3.05),
+        (plate.to_owned(), "", -3.05),
+        (String::new(), ", collide: true", 0.),
+        (plate.to_owned(), ", collide: true", 1.),
+        (format!("Group {{ {plate} }}.position([0, 0.5, 0])"), ", collide: true", 1.5),
+        (format!("{plate}.visible(false)"), ", collide: true", 0.),
+        (format!("{plate}.castShadow(false)"), ", collide: true", 0.),
+        (format!("{plate}.position([3.5, 0.9, 0])"), ", collide: true", 0.),
+        (low.clone(), ", collide: true", -1.),
+        (format!("{low}; {plate}"), ", collide: true", 1.),
+        (format!("{low}; {high}"), ", collide: true", -1.),
+        (format!("{high}.visible(false); {low}"), ", collide: true", -1.),
+        (format!("{low}.scale(0); {plate}"), ", collide: true", 1.),
+        ("Mesh(.sphere).size(3).position([0, 0.5, 0]).body3d(.soft)".to_owned(), ", collide: true", 2.),
+    ] {
+        let lowest = Rain::over(&nodes, options).floor(0.);
+        assert!((floor..floor + 0.1).contains(&lowest), "{nodes} {options} {lowest}");
+    }
+}
+
+#[test]
+fn a_particle_that_lands_hops_or_splashes() {
+    let plate = "Mesh(.box).size([4, 0.2, 4]).position([0, 0.9, 0])";
+    let landed = |options: &str| Rain::over(plate, &format!(", collide: true{options}")).cards(0.);
+    let plain = landed("");
+    let hopping = landed(", bounce: 1");
+    assert!(hopping.len() > plain.len() + 40, "{} {}", hopping.len(), plain.len());
+    assert!(hopping.iter().all(|card| card.centre[1] >= 0.99));
+    let (marks, drops): (Vec<_>, Vec<_>) = landed(r#", splash: ["glyphs": "+", "count": 2, "life": 0.3]"#).into_iter().partition(|card| card.code == b'+');
+    assert_eq!(drops.len(), plain.len());
+    assert!(marks.len() > 40, "{}", marks.len());
+    assert!(marks.iter().all(|card| (1.019..1.061).contains(&card.centre[1])));
+}
+
+#[test]
+fn falling_particles_notice_a_moved_plate_in_a_quarter_of_a_second() {
+    let mut rain = Rain::over("Mesh(.box).size([4, 0.2, 4]).position([0, lift - 0.1, 0])", ", collide: true");
+    assert!((0. ..0.1).contains(&rain.floor(0.)));
+    rain.session.step(&[Event::Set(SlotId(0), Input::Double(1.5))]).unwrap();
+    assert_eq!([0.1; 3].map(|seconds| rain.floor(seconds) > 1.499), [false, false, true]);
+}
+
+#[test]
+fn a_model_stops_falling_particles_unless_it_casts_no_shadow() {
+    for (look, floor) in [("", 0.7), (".castShadow(false)", 0.)] {
+        let mut rain = Rain::over(&format!(r#"Model("sign").rotation([90, 0, 0]).scale(2).position([0, 0.7, 0]){look}"#), ", collide: true");
+        let payload = card(SIGN, true);
+        let model = loom_model_payload::decode(&payload, Trust::App.payload_limits()).unwrap();
+        rain.scene.model_asset("sign", Some(loom_scene_3d::ModelAsset::prepare(&model, Trust::App).unwrap())).unwrap();
+        let lowest = rain.floor(0.);
+        assert!((floor - 0.001..floor + 0.1).contains(&lowest), "{look} {lowest}");
+    }
+}
+
+#[test]
+fn particles_that_follow_the_camera_stay_around_its_target() {
+    let document = compile(
+        r#"Scene3D(camera: .perspective(position: [0, 6, 12], target: [3, 1, 0])) {
+            Particles3D(follow: "camera", count: 200, area: 2, life: 60, size: 0.1)
+        }.frame(width: 100, height: 100)"#,
+    );
+    let session = Session::open(decode(&document, DecodeProfile::Bundled).unwrap(), loom_runtime::model::Trust::App).unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 4)[0];
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene.frame_session(&session, 1, root, 0., [100.; 2], &mut NoPhysics, &mut Rest).unwrap();
+    let cards = &frame.picture.detail.particles;
+    assert!(cards.len() > 100, "{}", cards.len());
+    for card in cards {
+        assert!((0..3).all(|axis| (card.centre[axis] - [3., 1., 0.][axis]).abs() < 1.1), "{:?}", card.centre);
+    }
+}
+
 #[test]
 fn placed_sprite_shader_nodes_composite_in_order_in_each_depth_layer() {
     let document = compile(
@@ -2119,4 +2228,386 @@ fn document_fills_reuses_compiled_programs_and_invalidates_across_documents() {
         )
         .unwrap();
     assert_eq!(&switched.pixels[..4], &[0, 255, 0, 255]);
+}
+
+#[test]
+fn the_trust_of_a_page_bounds_the_particles_of_its_scene() {
+    let source = r#"
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) {
+    for i in range(60) { Particles3D(count: 500, life: 60, size: 0.01, area: 1).position([0, 0, 0 - i * 0.1]) }
+}.frame(width: 100, height: 100)
+"#;
+    for (trust, limit) in [(Trust::Untrusted, 3000), (Trust::User, 8000), (Trust::App, 20000)] {
+        let document = compile(source);
+        let session = match trust {
+            Trust::Untrusted => Session::open_restricted(&document, loom_runtime::model::Trust::Untrusted, &[], &[]).unwrap(),
+            Trust::User => Session::open_restricted(&document, loom_runtime::model::Trust::User, &[], &[]).unwrap(),
+            Trust::App => Session::open(decode(&document, DecodeProfile::Bundled).unwrap(), loom_runtime::model::Trust::App).unwrap(),
+        };
+        let root = DocumentScene::containers(&session, 0, None, 1)[0];
+        let mut scene = DocumentScene::new(trust);
+        let frame = scene.frame_session(&session, 1, root, 0., [100.; 2], &mut NoPhysics, &mut Rest).unwrap();
+        assert_eq!(frame.picture.detail.particles.len(), limit);
+    }
+}
+
+fn drawn<R>(nodes: &str, trust: Trust, read: impl FnOnce(&loom_raster_3d::Scene) -> R) -> R {
+    let camera = "camera: .perspective(fov: 50, position: [0, 2, 10], target: [0, 1, 0])";
+    let document = compile(&format!(
+        "Scene3D({camera}) {{ {nodes} }}.frame(width: 100, height: 100)"
+    ));
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 1)[0];
+    let mut scene = DocumentScene::new(trust);
+    read(
+        scene
+            .frame_session(&session, 1, root, 0., [100.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap()
+            .picture,
+    )
+}
+
+#[test]
+fn the_particles_nearest_to_the_camera_are_drawn_first_and_the_farthest_not_at_all() {
+    let nodes = r#"Particles3D(count: 100, at: [0, 1, 400], area: 0.1, life: 60)
+        for i in range(70) { Particles3D(count: 100, at: [0, 1, i - 69], area: 0.1, life: 60) }
+        Particles3D(count: 50, follow: "camera", area: [10, 4, 1], life: 60)"#;
+    let mut places = drawn(nodes, Trust::App, |scene| {
+        scene
+            .detail
+            .particles
+            .iter()
+            .map(|card| card.centre[2].round())
+            .collect::<Vec<_>>()
+    });
+    assert!(places[..50].iter().all(|&z| z.abs() < 6.), "{:?}", &places[..50]);
+    places.drain(..50);
+    assert_eq!(places.len(), 4700);
+    places.dedup();
+    assert_eq!(places, (0..47).map(|i| 0. - i as f32).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_letter_outside_ascii_has_one_code_in_all_nodes_of_a_scene() {
+    let nodes = r##"Particles3D(count: 40, glyphs: "₿*$", collide: true, splash: "°.", life: 60)
+        Mesh(.box).material(.glyphs("#fff", alphabet: "█▓₿"))
+        GlyphGrass(area: [2, 2], glyphs: "↑/")"##;
+    let sorted = |codes: &mut Vec<u8>| {
+        codes.sort_unstable();
+        codes.dedup();
+    };
+    drawn(nodes, Trust::App, |scene| {
+        let mut codes: Vec<_> = scene
+            .detail
+            .particles
+            .iter()
+            .map(|card| card.code)
+            .collect();
+        sorted(&mut codes);
+        assert_eq!(codes, [b'$', b'*', 128, 129]);
+        assert_eq!(scene.detail.glyphs[0].codes, [130, 131, 128]);
+        let mut codes: Vec<_> = scene.detail.grass[0]
+            .blades
+            .iter()
+            .map(|blade| blade.glyph as u8)
+            .collect();
+        sorted(&mut codes);
+        assert_eq!(codes, [b'/', 132]);
+    });
+    let letters: Vec<_> = ('\u{2800}'..'\u{2850}').collect();
+    let boxes: String = letters
+        .chunks(16)
+        .map(|part| {
+            format!(
+                "Mesh(.box).material(.glyphs(\"#fff\", alphabet: \"{}\"))\n",
+                part.iter().collect::<String>()
+            )
+        })
+        .collect();
+    drawn(&boxes, Trust::App, |scene| {
+        let codes: Vec<_> = scene
+            .detail
+            .glyphs
+            .iter()
+            .map(|look| look.codes.clone())
+            .collect();
+        assert_eq!(codes[..4].concat(), (128..192).collect::<Vec<u8>>());
+        assert_eq!(codes[4], loom_raster_3d::GlyphMaterial::default().codes);
+    });
+}
+
+#[test]
+fn grass_leaves_its_holes_and_paths_clear_and_keeps_to_the_budget_of_its_page() {
+    let grass = |arguments: &str, trust| {
+        drawn(&format!("GlyphGrass({arguments})"), trust, |scene| {
+            let blades = scene.detail.grass.iter().flat_map(|field| &field.blades);
+            blades
+                .map(|blade| (blade.root, blade.glyph as u8))
+                .collect::<Vec<_>>()
+        })
+    };
+    let field = "area: [20, 20], density: 16, patches: 0, holes: [[4, 4, 2]], paths: [[-10, -5, 10, -5, 2]]";
+    let blades = grass(field, Trust::App);
+    assert!(blades.len() > 20 * 20 * 16 * 8 / 10, "{}", blades.len());
+    for &([x, _, z], letter) in &blades {
+        assert!(
+            (x - 4.).hypot(z - 4.) > 2. * 0.85 - 1e-4 && (z + 5.).abs() > 0.85 - 1e-4,
+            "{x} {z}"
+        );
+        assert!(br"/\|".contains(&letter));
+    }
+    assert!(blades == grass(field, Trust::App));
+    let patchy = grass("area: [20, 20], density: 16, patches: 0.5", Trust::App).len();
+    assert!(
+        (blades.len() / 5..blades.len() * 3 / 4).contains(&patchy),
+        "{patchy}"
+    );
+    assert_eq!(
+        grass(
+            "area: [100, 100], density: 16, patches: 0",
+            Trust::Untrusted
+        )
+        .len(),
+        20_000
+    );
+}
+
+#[test]
+fn a_tilt_shift_is_clamped_and_off_without_a_blur_or_a_blurred_edge() {
+    let document = compile(
+        "state lens = null\nScene3D(tiltShift: lens) { Mesh(.box) }.frame(width: 100, height: 100)",
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 1)[0];
+    let list = |values: &[f64]| {
+        values
+            .iter()
+            .map(|&value| Input::Double(value))
+            .collect::<Vec<_>>()
+    };
+    for (lens, shift) in [
+        (
+            Input::List(&list(&[0.55, 0.12, 6.])),
+            Some([0.55, 0.12, 6., 2.]),
+        ),
+        (
+            Input::List(&list(&[f64::NAN, f64::INFINITY, 5.])),
+            Some([0.5, 0.1, 5., 2.]),
+        ),
+        (
+            Input::List(&list(&[2., 0.9, 99.])),
+            Some([1., 0.5, 24., 2.]),
+        ),
+        (Input::List(&list(&[-1., -1., 3.])), Some([0., 0., 3., 2.])),
+        (Input::Null, None),
+        (Input::Double(6.), None),
+        (Input::List(&list(&[0.5, 0.1])), None),
+        (Input::List(&list(&[0.5, 0.1, 0.])), None),
+        (Input::List(&list(&[0.5, 0.5, 6.])), None),
+    ] {
+        session.step(&[Event::Set(SlotId(0), lens)]).unwrap();
+        assert_eq!(
+            DocumentScene::tilt_shift(&session, root, 2.),
+            shift,
+            "{lens:?}"
+        );
+    }
+}
+
+#[test]
+fn one_look_of_letters_is_kept_once_for_all_its_nodes() {
+    let nodes = r##"Mesh(.box).material(.glyphs("#a08060", alphabet: "stone"))
+        Mesh(.sphere).position([2, 0, 0]).material(.glyphs("#405060", alphabet: "stone"))
+        Mesh(.box).position([-2, 0, 0]).material(.glyphs("#a08060", alphabet: "wood", scale: 2))
+        Mesh(.box).position([0, 2, 0]).color("#ffffff")"##;
+    drawn(nodes, Trust::App, |scene| {
+        let used: Vec<_> = scene
+            .instances
+            .iter()
+            .map(|instance| instance.surface.glyph)
+            .collect();
+        assert_eq!(used, [Some(0), Some(0), Some(1), None]);
+        let [stone, wood] = &scene.detail.glyphs[..] else {
+            panic!("{}", scene.detail.glyphs.len())
+        };
+        assert_eq!(wood.cell, stone.cell.map(|side| side * 2.));
+    });
+    let custom = r##"for look in [["letters": "ab😀c", "fill": 3]] key look.letters {
+            Mesh(.box).material(.glyphs("#fff", alphabet: look.letters, fill: look.fill))
+        }"##;
+    drawn(custom, Trust::App, |scene| {
+        assert_eq!(
+            (
+                &scene.detail.glyphs[0].codes[..],
+                scene.detail.glyphs[0].fill
+            ),
+            (&b"abc"[..], 1.)
+        );
+    });
+}
+
+#[test]
+fn live_letters_take_their_shares_from_the_page() {
+    for (live, shares) in [
+        ("", [0.; 4]),
+        (", live: false", [0.; 4]),
+        (", live: true", [0.15, 1., 1., 0.]),
+        (r#", live: ["rate": 2, "light": 3]"#, [2., 1., 1., 3.]),
+    ] {
+        drawn(
+            &format!(r##"Mesh(.box).material(.glyphs("#ffffff"{live}))"##),
+            Trust::App,
+            |scene| {
+                let found = scene.detail.glyphs[0].live;
+                assert_eq!(
+                    [found.rate, found.motion, found.wind, found.light],
+                    shares,
+                    "{live}"
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn a_new_gust_is_eased_over_two_seconds() {
+    let document = compile(
+        "state gust = 1\nScene3D(camera: .ortho(size: 4), gust: gust) { Mesh(.box) }.frame(width: 100, height: 100)",
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 1)[0];
+    let mut scene = DocumentScene::new(Trust::App);
+    let mut wind = |session: &Session<'_>, dt| {
+        scene
+            .frame_session(session, 1, root, dt, [100.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        scene.driver.phases
+    };
+    let start = wind(&session, 0.);
+    let calm = wind(&session, 0.02);
+    session
+        .step(&[Event::Set(SlotId(0), Input::Double(2.5))])
+        .unwrap();
+    let next = wind(&session, 0.02);
+    assert!(next.gust > 1. && next.gust < 1.2, "{}", next.gust);
+    let (before, after) = (calm.turns - start.turns, next.turns - calm.turns);
+    assert!(before > 0. && after < before * 1.2, "{before} {after}");
+    let last = (0..40).map(|_| wind(&session, 0.1)).last().unwrap();
+    assert!((last.gust - 2.5).abs() < 0.01, "{}", last.gust);
+}
+
+#[test]
+fn camera_commands_bound_each_coordinate_and_refuse_nonfinite_vectors() {
+    use loom_scene_3d::GameCommand;
+    let document =
+        compile("state eye = [0, 0, 0]\nstate target = [1, 2, 3]\nScene3D { Mesh(.box) }");
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    for x in [f64::MAX, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let eye = [x, -x, 0.125].map(Input::Double);
+        session
+            .step(&[Event::Set(SlotId(0), Input::List(&eye))])
+            .unwrap();
+        let command =
+            GameCommand::read("g3d.setCamera", session.state(), session.values(), |_| None);
+        let Some(GameCommand::SetCamera(camera)) = command else {
+            panic!()
+        };
+        if x.is_finite() {
+            let camera = camera.unwrap();
+            assert_eq!(camera.eye, [1e7, -1e7, 0.125]);
+            assert_eq!(camera.target, [1., 2., 3.]);
+        } else {
+            assert!(camera.is_none());
+        }
+    }
+}
+
+#[test]
+fn a_mesh_keeps_valid_indices_when_its_primitive_name_changes() {
+    let document = compile(
+        r#"state shape = "box"
+Scene3D(camera: .ortho(size: 6)) {
+    if shape == "box" { Mesh(.box) }
+    if shape == "sphere" { Mesh(.sphere) }
+    if shape == "plane" { Mesh(.plane) }
+    if shape == "cylinder" { Mesh(.cylinder) }
+}.frame(width: 40, height: 40)"#,
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 1)[0];
+    let mut scene = DocumentScene::new(Trust::App);
+    let names = ["box", "sphere", "plane", "cylinder"];
+    for name in names.into_iter().cycle().take(20_000) {
+        session
+            .step(&[Event::Set(SlotId(0), Input::Text(name))])
+            .unwrap();
+        let frame = scene
+            .frame_session(&session, 1, root, 0., [40.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        let [part] = &frame.picture.instances[..] else {
+            panic!("{name}")
+        };
+        let mesh = &part.mesh;
+        assert!(!mesh.indices().is_empty());
+        assert!(
+            mesh.indices()
+                .iter()
+                .all(|&i| (i as usize) < mesh.vertices().len())
+        );
+    }
+}
+
+#[test]
+fn an_untrusted_page_keeps_five_hundred_boxes_and_drops_the_last_two_hundred() {
+    let bytes = compile(
+        "Scene3D(camera: .ortho(size: 8)) { for i in range(700) key i { Mesh(.box).position([i, 0, 0]) } }.frame(height: 100)",
+    );
+    let session =
+        Session::open_restricted(&bytes, loom_runtime::model::Trust::Untrusted, &[], &[]).unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 1)[0];
+    let mut scene = DocumentScene::new(Trust::Untrusted);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [100.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let nodes: Vec<_> = session
+        .instances()
+        .iter()
+        .filter(|instance| {
+            instance
+                .properties
+                .slice(session.properties())
+                .unwrap()
+                .iter()
+                .any(|prop| prop.key == loom_runtime::layout::style::key::NODE3D)
+        })
+        .collect();
+    assert_eq!(nodes.len(), 700);
+    assert_eq!(frame.snapshot.added.len(), 500);
+    for (i, node) in nodes.iter().enumerate() {
+        assert_eq!(
+            frame.snapshot.authored(node.identity.0).is_some(),
+            i < 500,
+            "{i}"
+        );
+    }
 }

@@ -1,4 +1,6 @@
 #if LOOM_PORTABLE
+import CLoomBridge
+import LoomBridge
 import LoomCompiler
 import LoomCore
 import LoomCoreAnimation
@@ -280,8 +282,17 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         return frame
     }
 
-    private func motion(opening: Bool, control: CGRect, modal: CGRect) -> ModalMotion {
-        ModalMotion(control: control, modal: modal, opening: opening)
+    private struct SharedMotion {
+        let player: LoomBridgeObject, duration: Double
+
+        func sample(at fraction: Double) -> ModalMorphFrame { player.use { loom_modal_advance($0, duration * fraction, true, 0).frame } }
+    }
+
+    private func motion(opening: Bool, control: CGRect, modal: CGRect) -> SharedMotion {
+        let style = ModalMorphStyle(cornerRadius: 0, controlCornerRadius: 0, controlCorners: 0, borderWidth: 0, backgroundAlpha: 1, hasControl: false)
+        let player = try! LoomBridgeObject(loom_modal_player(style, .init(control), .init(modal), opening, .init(modal), false, .init(width: modal.width, height: modal.height), .init(), .init(), false))
+        var frame = ModalMorphFrame()
+        return SharedMotion(player: player, duration: player.use { loom_modal_track($0, 1, &frame, 0).duration })
     }
 
     private let control = CGRect(x: 40, y: 500, width: 80, height: 30)
@@ -566,6 +577,24 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         XCTAssertEqual(bubble.maskedCorners, .all)
         window.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         XCTAssertEqual(boxes(of: modal).map(\.frame.size), [CGSize(width: 900, height: 700), CGSize(width: 900, height: 700)])
+    }
+
+    func testStackedModalsPassTheDimAndTheBlurOn() throws {
+        let hands = "state blurShown = true\nstate hands = []\non handOver(visible, other, seconds) { hands = hands + [[visible, other, seconds]] }"
+        func open(blurs: Bool = false) throws -> LoomDocumentModal {
+            let chrome = Self.chrome.replacingOccurrences(of: "state blurShown = true", with: hands).replacingOccurrences(of: "state blur = false", with: "state blur = \(blurs)")
+            let modal = LoomDocumentModal(content: TestModalContent(try LoomCompiler.compile(chrome)), window: window, animated: false)
+            modal.show()
+            return modal
+        }
+        let dimmed = try open(), lower = try open(blurs: true), upper = try open(blurs: true), top = try open()
+        XCTAssertEqual([lower, upper].map { $0.rootView.value("blurShown") }, [false, true])
+        XCTAssertEqual(dimmed.rootView.value("hands"), .list([.list([false, 0.3, 0])]))
+        upper.dismiss(.noneDelayed(duration: 0))
+        XCTAssertEqual(lower.rootView.value("blurShown"), true)
+        top.dismiss()
+        XCTAssertEqual(dimmed.rootView.value("hands"), .list([.list([false, 0.3, 0]), .list([true, 0.3, 0.25])]))
+        XCTAssertEqual(upper.rootView.value("hands"), .list([]))
     }
 
     func testAModalLandsOnTheLiveLayerOfItsSource() throws {

@@ -108,6 +108,41 @@ fn drawn_instances_take_the_curve_of_the_update_unless_they_have_their_own() {
 }
 
 #[test]
+fn gradient_tracks_wake_only_for_rows_that_fit_the_gradient() {
+    let gradient = r##".gradient(colors: ["#ffffff", "#000000"])"##;
+    let places = "gradientStops: [[0], [1]]";
+    let colors = r##"gradientColors: [["#ff0000", "#000000", "#ffffff"], ["#0000ff", "#000000", "#ffffff"]]"##;
+    let valid_places = "gradientStops: [[0, 0.5], [0.5, 1]]";
+    let valid_colors = r##"gradientColors: [["#ff0000", "#000000"], ["#0000ff", "#000000"]]"##;
+    for (base, rows, moves) in [
+        (gradient, places.to_owned(), false),
+        (gradient, colors.to_owned(), false),
+        (gradient, format!("{places}, {colors}"), false),
+        (gradient, valid_places.to_owned(), true),
+        (gradient, valid_colors.to_owned(), true),
+        (gradient, format!("{places}, {valid_colors}"), true),
+        (gradient, format!("{valid_places}, {colors}"), true),
+        (r##".gradient(colors: ["#ffffff"])"##, r##"gradientColors: [["#ff0000"], ["#0000ff"]]"##.to_owned(), true),
+    ] {
+        let mut stage = Stage::open(&format!(r#"Rect().frame(width: 40, height: 40){base}.keyframes({rows}, duration: 1, curve: "linear").id("box")"#));
+        let stops = |stage: &Stage| stage.page(|live| {
+            let snapshot = live.page.snapshot().unwrap();
+            snapshot.display.drawing().unwrap().stops.clone()
+        });
+        let started = stage.draw(2., &[]);
+        let first = stops(&stage);
+        let middle = stage.draw(2.5, &[]);
+        let halfway = stops(&stage);
+        assert_eq!(stage.draw(3.1, &[]), None, "{rows}");
+        let end = stops(&stage);
+        assert_eq!(first != halfway, moves, "{rows}");
+        assert_eq!(first != end, moves, "{rows}");
+        assert_eq!(started.is_some(), moves, "{rows}");
+        assert_eq!(middle.is_some(), moves, "{rows}");
+    }
+}
+
+#[test]
 fn an_animated_update_moves_resizes_fades_and_recolors() {
     let mut stage = turning(r##"
         ZStack(alignment: .topLeading) {
@@ -133,6 +168,27 @@ fn an_animated_update_moves_resizes_fades_and_recolors() {
     assert_eq!((last.frame, wake), (Frame { x: 60., y: 0., width: 80., height: 40. }, None));
     assert_eq!(stage.draw(3., &[]), None);
     assert!(!stage.look("box").covers);
+}
+
+#[test]
+fn stroke_changes_only_wake_a_drawable_line() {
+    for (shape, draws) in [
+        ("Rect()", false),
+        (r##"Rect().border("#ff0000", 2)"##, false),
+        (r##"Rect().border("#ff0000", 2, dash: [4, 4])"##, true),
+        (r##"Path("M0 0 H100").border("#ff0000", 2)"##, true),
+        (r##"Svg("""<svg viewBox="0 0 100 10"><path d="M0 5 H100" stroke="#ff0000"/></svg>""")"##, true),
+    ] {
+        let mut stage = Stage::open(&format!(r#"state on = false
+            {shape}.animation(duration: 1, curve: "linear").stroke(end: on ? 1 : 0.25).frame(width: 100, height: 10).id("box")"#));
+        assert_eq!(stage.draw(2., &[]), None, "{shape}");
+        assert_eq!(stage.draw(3., &[("on", Bool(true))]).is_some(), draws, "{shape}");
+        assert_eq!(stage.draw(3.5, &[]).is_some(), draws, "{shape}");
+        if draws {
+            assert_eq!(stage.look("box").trim, Some(0.625), "{shape}");
+        }
+        assert_eq!(stage.draw(4.1, &[]), None, "{shape}");
+    }
 }
 
 #[test]
@@ -220,6 +276,32 @@ fn only_an_animated_update_that_changes_something_moves_a_view() {
     assert_eq!(stage.paint(2., &[]).0.offset[0], 100.);
     stage.turn();
     assert!(stage.paint(3., &[]).1.is_some());
+}
+
+#[test]
+fn a_numeric_animation_uses_the_duration_limit_of_the_document() {
+    use loom_compiler::Trust;
+    let source = r##"state on = false
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 40, height: 40).offset(x: on ? 100 : 0).animation(1000).id("box")
+        }.fillWidth().fillHeight()"##;
+    for (trust, access, limit) in [(Trust::Untrusted, 0, 10.), (Trust::User, 1, 600.), (Trust::App, 2, 600.)] {
+        let document = super::form_tests::compiled(source, trust).unwrap().document;
+        let mut stage = Stage::open_document(source, document, access);
+        assert_eq!(stage.draw(0., &[]), None);
+        assert!(stage.draw(1., &[("on", Bool(true))]).is_some());
+        let (after, wake) = stage.paint(12., &[]);
+        if limit == 10. {
+            within(after.offset[0], 100., 0.01);
+            assert_eq!(wake, None);
+        } else {
+            assert!(after.offset[0] < 50.);
+            assert!(wake.is_some());
+        }
+        let (end, wake) = stage.paint(1. + limit, &[]);
+        within(end.offset[0], 100., 0.01);
+        assert_eq!(wake, None);
+    }
 }
 
 #[test]
@@ -355,6 +437,31 @@ fn an_animated_update_follows_the_clock_of_its_container_and_runs_with_reduced_m
     stage.paint(1., &[]);
     near(stage.paint(2., &[]).0.offset[0], 100. * eased(0.5));
     assert_eq!(stage.paint(3., &[]).1, None);
+}
+
+#[test]
+fn the_same_palette_does_not_interrupt_a_running_move() {
+    let source = r#"state on = false
+        on turn() { withAnimation(1) { on = !on } }
+        Rect().fill("card").frame(width: 40, height: 40).offset(x: on ? 50 : 0).id("box")"#;
+    let palette = [("card", DAY)];
+    let mut stage = Stage::open(source);
+    stage.wear(&palette);
+    stage.draw(0., &[]);
+    stage.turn();
+    stage.wear(&palette);
+    assert!(stage.draw(1., &[]).is_some());
+    assert_eq!(stage.look("box").offset[0], 0.);
+    stage.wear(&palette);
+    assert!(stage.draw(1.5, &[]).is_some());
+    let offset = stage.look("box").offset[0];
+    assert!(offset > 0. && offset < 50.);
+    assert_eq!(stage.draw(2.1, &[]), None);
+    assert_eq!(stage.look("box").offset[0], 50.);
+    assert_eq!(stage.look("box").fill, DAY);
+    stage.wear(&[("card", NIGHT)]);
+    stage.draw(3., &[]);
+    assert_eq!(stage.look("box").fill, NIGHT);
 }
 
 #[test]
@@ -495,5 +602,35 @@ fn a_click_goes_through_a_leaving_view() {
         assert_eq!(query(stage.id, &[Input::Text("transitioning")]).unwrap()[0] != 0, !fill.is_empty(), "{exit}");
         stage.time = 0.;
         assert_eq!(stage.click([100., 50.]), ["under"], "{exit}");
+    }
+}
+
+#[test]
+fn an_instance_stops_under_reduced_motion_while_its_opacity_follows_the_document() {
+    for (before, wake) in [(1., None), (0.9, Some(1. / 60.))] {
+        let source = format!(r#"
+            state position = 12
+            MetalView("quad", "red", instances: [["x": position, "y": 30, "width": 10, "height": 10]])
+                .frame(width: 96, height: 96).animation(duration: 1, curve: "linear").speed(1)
+                .opacity(env.reduceMotion ? 1 : {before}).id("box")
+        "#);
+        let mut stage = Stage::open(&source);
+        stage.size = [96.; 2];
+        assert_eq!(stage.draw(0., &[]), None);
+        assert_eq!(stage.draw(1., &[("position", Int(48))]), Some(1. / 60.));
+        assert_eq!(stage.draw(1.5, &[]), Some(1. / 60.));
+        assert_eq!(stage.drawn_instance(), 30.);
+        assert_eq!(stage.draw(2.1, &[]), None);
+        assert_eq!(stage.draw(3., &[("position", Int(80))]), Some(1. / 60.));
+        stage.set("env.reduceMotion", Bool(true));
+        stage.reduces_motion = true;
+        assert_eq!(stage.draw(3.1, &[]), wake);
+        assert_eq!(stage.drawn_instance(), 80.);
+        near(stage.look("box").opacity, before);
+        assert_eq!(stage.draw(3.6, &[]), wake);
+        assert_eq!(stage.drawn_instance(), 80.);
+        near(stage.look("box").opacity, (1. + before) * 0.5);
+        assert_eq!(stage.draw(4.2, &[]), None);
+        near(stage.look("box").opacity, 1.);
     }
 }

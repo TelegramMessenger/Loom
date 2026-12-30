@@ -1,7 +1,7 @@
 use super::super::super::swap;
 use crate::desktop::{media::runtime_samples::{copy, dimensions}, shader_fill};
 use super::super::{Batch, DisplayList, Stage, runtime_batch, soft::panel};
-use super::{Error, NativePage, Prepared, resources::{DecodedPicture, Face, NamedPictures, ShapedText}};
+use super::{Error, NativePage, PageResources, Prepared, TextureHosts, resources::{DecodedPicture, Face, NamedPictures, ShapedText}};
 use crate::desktop::media::named_pictures::StandIns;
 use loom_render::{
     Kind,
@@ -10,7 +10,10 @@ use loom_render::{
     glyph_atlas::{self, Measurement, Plan},
     list::TextLine,
     runtime::{Display, Grid, packed},
-    scene_pictures::{FillPicture, GlyphAtlas, NamedTexture, PanelTexture, ShaderGlyphAtlas, ShownTexture},
+    scene_pictures::{
+        FillPicture, GlyphAtlas, NamedTexture, PanelImage, PanelTexture, ShaderGlyphAtlas,
+        ShownTexture, letter,
+    },
 };
 use loom_render::{runtime::Snapshot, scene_pictures::ScenePictures};
 use safer_ffi::prelude::*;
@@ -135,18 +138,33 @@ impl DesktopScenes {
 
     pub fn assets_changed(&self) -> bool {
         self.files.has_arrived()
+            || self.files.is_due(std::time::Instant::now())
             || self.assets.iter().any(|asset| crate::desktop::media::loom_image_stamp(asset.image.0) != asset.image.1)
     }
 
     pub(super) fn request_models(&mut self, snapshot: &Snapshot<'_, '_>) {
         let owner = self.owner;
-        self.files.prepare(snapshot, &mut self.frames, false, || true, |name, _, file| {
+        self.files.prepare(std::time::Instant::now(), snapshot, &mut self.frames, false, || true, |name, _, file| {
             let source = MODEL_SOURCE.get()?;
             let name = char_p::Box::try_from(name.to_owned()).ok()?;
             let ticket = loom_bridge::scene_files::Ticket::new(owner, file);
             source(name.as_ref().into(), ticket.id());
             Some(ticket)
         });
+    }
+
+    pub(super) fn invalidate_textures(&mut self) {
+        if !self.elements.held.is_empty() { self.frames.await_sprite(); }
+    }
+
+    pub(super) fn prepare_hosted(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        pictures: &mut NamedPictures,
+        resources: &mut PageResources,
+        hosts: TextureHosts<'_>,
+    ) -> Result<(), Error> {
+        self.prepare(false, snapshot, pictures, &mut resources.scene_pictures, &mut resources.shader_text, &mut resources.effects, &mut None, hosts)
     }
 
     pub fn prepare(
@@ -158,10 +176,12 @@ impl DesktopScenes {
         shader_text: &mut Vec<(u32, Vec<TextLine>)>,
         effects: &mut Vec<SceneEffect>,
         missing: &mut Option<String>,
+        hosts: TextureHosts<'_>,
     ) -> Result<(), Error> {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.density();
         #[cfg(feature = "capture")]
         { self.frames.draw_seconds = crate::desktop::window::SCENE_DRAW_SECONDS.get(); }
+        if hosts.changed { self.invalidate_textures(); }
         if self.assets_changed() { self.frames.await_sprite(); }
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
@@ -176,12 +196,15 @@ impl DesktopScenes {
         let mut awaiting = false;
         let updated =
             self.frames
-                .prepare_with_sprites(
+                .prepare_with_panel_images(
                     snapshot,
                     scale,
                     capture || !crate::desktop::window::plays_scenes(),
-                    |instance, backing| {
-                        texture(snapshot, instance, [scale, backing], capture, stands_in.clone(), &mut missing.borrow_mut()).map(Some)
+                    |instance, backing, previous| {
+                        texture(
+                            snapshot, instance, [scale, backing], capture, stands_in.clone(),
+                            &mut missing.borrow_mut(), previous,
+                        ).map(Some)
                     },
                     |name| {
                         pictures
@@ -194,7 +217,7 @@ impl DesktopScenes {
                             let image = pictures.borrow_mut().texture(asked.id, size, scale, accent);
                             return Ok(Some(app_picture(assets, asked, image, turn)));
                         }
-                        match elements.texture(snapshot, asked, scale, capture, stands_in.clone()) {
+                        match elements.texture(snapshot, asked, scale, capture, stands_in.clone(), hosts) {
                             Err((name, error)) if capture => {
                                 **missing.borrow_mut() = Some(name);
                                 Err(error)
@@ -236,6 +259,7 @@ impl DesktopScenes {
                     program,
                     words: effect.words.as_slice().into(),
                     reaches: effect.reaches,
+                    inputs: effect.inputs.clone(),
                 });
             }
         }
@@ -363,6 +387,7 @@ impl HeldTexture {
         capture: bool,
         stands_in: Option<StandIns>,
         depth: usize,
+        hosts: TextureHosts<'_>,
     ) -> Result<Option<panel::PanelPicture>, (String, Error)> {
         let failed = |error| ("element texture".to_owned(), error);
         let Some(size) = self.display.show_texture(snapshot.layout, element, Grid { factor: 1., backing: scale }) else {
@@ -371,6 +396,12 @@ impl HeldTexture {
         let [width, height] = [size.width, size.height].map(|side| (side * scale).ceil());
         if !(width >= 1. && height >= 1.) || !FillPicture::fits(width as usize, height as usize) {
             return Ok(None);
+        }
+        if !hosts.guarded.is_empty() {
+            let paint = loom_render::page_paint::PagePaint::new(snapshot.session);
+            for media in paint.presented_media(snapshot.layout, &self.display) {
+                if hosts.guarded.contains(&media.map_err(failed)?.0.instance) { return Ok(None); }
+            }
         }
         if holds_scene(&self.display) {
             return Err(failed(Error::Resource));
@@ -381,8 +412,14 @@ impl HeldTexture {
         self.page.scenes.elements.depth = depth + 1;
         self.page.pictures.stands_in = stands_in;
         let inner = Snapshot { display: &self.display, ..*snapshot };
-        self.page.prepare_resources(&inner, capture)?;
-        let prepared = self.page.resources.scene(&inner, Prepared::default());
+        self.page.prepare_resources(&inner, super::window_active(&inner, capture), capture, Some(hosts))?;
+        let prepared = self.page.resources.scene(&inner, Prepared {
+            hosted: hosts.pages,
+            hosted_parts: hosts.parts,
+            hosted_pictures: hosts.pictures,
+            hosted_samplings: hosts.samplings,
+            ..Default::default()
+        });
         let mut stage = PanelStage(Stage { scale: scale as f32, ..Stage::default() });
         swap(&mut stage.0);
         self.panel.begin((width / scale) as f32, (height / scale) as f32);
@@ -393,6 +430,10 @@ impl HeldTexture {
 }
 
 impl ElementTextures {
+    fn bytes(&self) -> usize {
+        self.held.iter().filter_map(|held| held.picture.as_ref()).map(FillPicture::bytes).sum()
+    }
+
     fn texture(
         &mut self,
         snapshot: &Snapshot<'_, '_>,
@@ -400,6 +441,7 @@ impl ElementTextures {
         scale: f64,
         capture: bool,
         stands_in: Option<StandIns>,
+        hosts: TextureHosts<'_>,
     ) -> Result<Option<ShownTexture>, (String, Error)> {
         let Some(element) = loom_render::runtime::texture_source(snapshot, asked.consumer, asked.id).filter(|_| self.depth < MOST_NESTED_TEXTURES)
         else {
@@ -424,7 +466,7 @@ impl ElementTextures {
         let mut is_moving = false;
         if held.turn != self.turn {
             held.turn = self.turn;
-            match held.draw(snapshot, element, scale, capture, stands_in, self.depth) {
+            match held.draw(snapshot, element, scale, capture, stands_in, self.depth, hosts) {
                 Ok(Some(panel::PanelPicture::Unchanged)) => {}
                 Ok(Some(panel::PanelPicture::Drawn(width, height, rgba))) => {
                     held.picture = FillPicture::new(width, height, &rgba, asked.is_reduced);
@@ -436,14 +478,20 @@ impl ElementTextures {
                     failed?;
                 }
             }
-            let mut bytes = 0;
-            for held in &mut self.held {
-                bytes += held.picture.as_ref().map_or(0, FillPicture::bytes);
-                if bytes > MOST_TEXTURE_BYTES {
+            let mut bytes = self.bytes();
+            if bytes > MOST_TEXTURE_BYTES {
+                for held in self.held.iter_mut().filter(|held| held.turn != self.turn) {
+                    if bytes <= MOST_TEXTURE_BYTES { break; }
+                    bytes -= held.picture.as_ref().map_or(0, FillPicture::bytes);
                     (held.picture, held.panel) = Default::default();
+                }
+                if bytes > MOST_TEXTURE_BYTES {
+                    (self.held[at].picture, self.held[at].panel) = Default::default();
                 }
             }
         }
+        #[cfg(test)]
+        assert!(self.bytes() <= MOST_TEXTURE_BYTES);
         Ok(self.held[at].picture.clone().map(|picture| ShownTexture { picture: Some(picture), is_moving, is_awaited: false }))
     }
 
@@ -492,7 +540,8 @@ fn texture(
     capture: bool,
     stands_in: Option<StandIns>,
     missing: &mut Option<String>,
-) -> Result<PanelTexture, Error> {
+    previous: Option<&Arc<PanelImage>>,
+) -> Result<Arc<PanelImage>, Error> {
     let grid = Grid {
         factor: 1.,
         backing,
@@ -508,7 +557,7 @@ fn texture(
     };
     let mut page = NativePage::default();
     page.pictures.stands_in = stands_in;
-    page.prepare_resources(&inner, capture)
+    page.prepare_resources(&inner, super::window_active(&inner, capture), capture, Some(TextureHosts::default()))
         .map_err(|(name, error)| {
             *missing = Some(name);
             error
@@ -525,25 +574,34 @@ fn texture(
     panel::loom_panel_begin(size.width as f32, size.height as f32);
     let mut batch = Batch::new(DisplayList::default(), false);
     runtime_batch::submit(prepared.frame(), &mut batch, None)?;
-    let (width, height, pixels) = panel::finish_texture(backing as f32).ok_or(Error::Resource)?;
-    PanelTexture::new(width, height, pixels).map_err(|_| Error::Resource)
+    let key = previous.map(|image| {
+        (
+            image.key.as_slice(),
+            [image.texture.width() as u32, image.texture.height() as u32],
+        )
+    });
+    let (picture, key) = panel::finish_image(backing as f32, key).ok_or(Error::Resource)?;
+    match picture {
+        panel::PanelPicture::Unchanged => previous.cloned().ok_or(Error::Resource),
+        panel::PanelPicture::Drawn(w, h, pixels) => {
+            let texture = PanelTexture::new(w, h, pixels).map_err(|_| Error::Resource)?;
+            Ok(Arc::new(PanelImage { texture, key }))
+        }
+    }
 }
 
-fn glyph_mask(c: char, [width, height]: [usize; 2], bold: bool) -> Option<Vec<u8>> {
+fn glyph_mask(c: char, size: [usize; 2], bold: bool) -> Option<Vec<u8>> {
+    letter(c, size, || draw_letter(c, size, bold))
+}
+
+fn draw_letter(c: char, [width, height]: [usize; 2], bold: bool) -> Option<Vec<u8>> {
     use crate::desktop::{glass, text};
-    if !(2..=256).contains(&width)
-        || !(2..=256).contains(&height)
-        || c.len_utf16() != 1
-        || c.is_control()
-    {
-        return None;
-    }
-    if c == ' ' {
-        return Some(vec![0; width * height]);
-    }
-    if c.is_whitespace()
-        || matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{200b}'..='\u{200f}' | '\u{feff}')
-    {
+    use icu_properties::{
+        CodePointMapData,
+        props::{GeneralCategory, GeneralCategoryGroup},
+    };
+    let unseen = GeneralCategoryGroup::Other.union(GeneralCategoryGroup::Separator);
+    if unseen.contains(CodePointMapData::<GeneralCategory>::new().get(c)) {
         return None;
     }
     let mut face = super::resources::Face {
@@ -808,11 +866,167 @@ mod tests {
     use crate::desktop::{
         media::{loom_image_stamp, reset, tests::{Photo, exclusive, wait_until}},
         stage::runtime_render::DesktopMeasurer,
+        text,
     };
     use loom_render::{
         list::Trust,
         runtime::{Page, PageSurface, Size},
     };
+
+    fn texture_document(body: &str) -> Vec<u8> {
+        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
+        let options = Options {
+            trust: CompileTrust::App, prelude: None, libraries: &Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let source = format!(r#"
+shader paint """
+LOOM_FILL(paint) {{ return half4(inputs.sample0(position / u.size)); }}
+"""
+shader wide """
+LOOM_FILL(wide) {{ return half4(inputs.sample0(position / u.size * float2(2.0, 1.0))); }}
+"""
+{body}
+"#);
+        loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap()
+    }
+
+    #[test]
+    fn one_picture_is_shared_until_its_color_size_or_use_changes() {
+        use loom_render::runtime::{PageEvent, SlotId, StateInput};
+        let _guard = exclusive();
+        let data = texture_document(r##"
+state far = false
+state shows = true
+state side = 10
+HStack(spacing: 0) {
+    ZStack { Rect().fill(far ? "#00FF00" : "#FF0000").frame(width: side, height: 10) }.frame(width: 20, height: 20).id("art")
+    if shows {
+        MetalView("paint", textures: [["element": "art"]]).frame(width: 20, height: 20)
+        MetalView("wide", textures: [["element": "art"]]).frame(width: 20, height: 20)
+    }
+}
+"##);
+        let mut host = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 60., height: 20. }, renders_frames: true, ..Default::default() };
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let mut native = NativePage::default();
+        let mut drawn = 0;
+        let mut time = 0.;
+        let mut paint = |frames: usize, event: Option<PageEvent<'_>>| {
+            let mut open = 0;
+            for index in 0..frames {
+                time += 1. / 60.;
+                let events = if index == 0 { event.as_slice() } else { &[] };
+                let snapshot = page.step(events, &[], PageSurface { now: time, ..surface }, &mut host).unwrap();
+                let previous = native.scenes.elements.turn;
+                native.prepare(&snapshot, |_| false).unwrap();
+                let textures = &native.scenes.elements;
+                open = textures.held.len();
+                if previous != textures.turn {
+                    drawn += textures.held.iter().filter(|held| held.changed == Some(textures.turn)).count();
+                }
+            }
+            [drawn, open]
+        };
+        assert_eq!(paint(5, None), [1, 1]);
+        assert_eq!(paint(5, Some(PageEvent::Set(SlotId(0), StateInput::Bool(true)))), [2, 1]);
+        assert_eq!(paint(5, Some(PageEvent::Set(SlotId(2), StateInput::Double(12.)))), [3, 1]);
+        assert_eq!(paint(303, Some(PageEvent::Set(SlotId(1), StateInput::Bool(false)))), [3, 0]);
+        assert_eq!(paint(2, Some(PageEvent::Set(SlotId(1), StateInput::Bool(true)))), [4, 1]);
+    }
+
+    #[test]
+    fn nine_mipmapped_pictures_fit_six_and_then_four() {
+        use loom_render::runtime::{PageEvent, SlotId, StateInput};
+        let _guard = exclusive();
+        let data = texture_document(r##"
+state from = 0
+ZStack {
+    for i in range(9) { Rect().fill(i % 2 == 0 ? "#FF0000" : "#0000FF").frame(width: 1000, height: 1000).id("art\(i)") }
+    for i in range(9) { if i >= from { MetalView("paint", textures: [["element": "art\(i)", "filter": "trilinear"]]).frame(width: 20, height: 20) } }
+}
+"##);
+        let mut host = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 1000., height: 1000. }, renders_frames: true, ..Default::default() };
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let mut native = NativePage::default();
+        for frame in 0..7 {
+            let from = if frame < 3 { 0 } else { 5 };
+            let events = [PageEvent::Set(SlotId(0), StateInput::Int(from))];
+            let snapshot = page.step(&events, &[], PageSurface { now: f64::from(frame) / 60., ..surface }, &mut host).unwrap();
+            native.prepare(&snapshot, |_| false).unwrap();
+            let held = &native.scenes.elements.held;
+            let open = held.iter().filter(|item| item.picture.is_some()).count();
+            assert!(native.scenes.elements.bytes() <= 32 << 20);
+            if frame == 2 { assert_eq!([held.len(), open], [9, 6]); }
+            if frame == 6 { assert_eq!([held.len(), open], [4, 4]); }
+        }
+    }
+
+    #[test]
+    fn a_letter_of_a_scene_fits_its_cell_and_keeps_its_baseline() {
+        let _guard = exclusive();
+        text::install(text::tests::bundled());
+        assert_eq!(glyph_mask(' ', [6, 10], false), Some(vec![0; 60]));
+        for c in ['\0', '\n', '\u{378}', '\u{200d}', '\u{1f600}'] {
+            assert_eq!(glyph_mask(c, [12, 20], false), None, "{c:?}");
+        }
+        for size in [[1, 10], [6, 0], [257, 12], [12, 257], [usize::MAX; 2]] {
+            assert_eq!(glyph_mask(' ', size, false), None, "{size:?}");
+        }
+        let top = |c| glyph_mask(c, [18, 30], false).unwrap().iter().position(|&a| a > 0).unwrap() / 18;
+        assert!(top('.') > top('-'));
+        for (c, size, bold) in [('#', [6, 10], false), ('\u{2248}', [12, 20], true), ('M', [8, 32], true)] {
+            let mask = glyph_mask(c, size, bold).unwrap();
+            assert_eq!(mask.len(), size[0] * size[1]);
+            assert!(mask.iter().any(|&a| a != 0), "{c}");
+        }
+    }
+
+    #[test]
+    fn only_a_moving_source_repaints_each_frame() {
+        let _guard = exclusive();
+        let still = r##"
+HStack(spacing: 0) {
+    ZStack {
+        HStack(spacing: 0) {
+            Rect().fill("#FF0000").frame(width: 10, height: 20)
+            Rect().fill("#0000FF").frame(width: 10, height: 20)
+        }.frame(width: 20, height: 20).id("art")
+    }.opacity(0)
+    MetalView("paint", textures: [["element": "art"]]).frame(width: 20, height: 20)
+}
+"##;
+        let moving = r##"
+shader pulse """
+LOOM_FILL(pulse) { return half4(half(fract(u.time * 7.0)), 0.0h, 0.0h, 1.0h); }
+"""
+HStack(spacing: 0) {
+    ZStack { MetalView("pulse", animated: true).frame(width: 20, height: 20) }.id("art")
+    MetalView("paint", textures: [["element": "art"]]).frame(width: 20, height: 20)
+}
+"##;
+        for (body, expected) in [(still, [0, 1]), (moving, [4, 4])] {
+            let data = texture_document(body);
+            let mut host = DesktopMeasurer::new(1.);
+            let surface = PageSurface { viewport: Size { width: 40., height: 20. }, renders_frames: true, ..Default::default() };
+            let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+            let mut native = NativePage::default();
+            let mut redraws = 0;
+            let mut wakes = 0;
+            for step in 1..=4 {
+                let snapshot = page.step(&[], &[], PageSurface { now: f64::from(step) / 60., ..surface }, &mut host).unwrap();
+                let previous = native.scenes.elements.turn;
+                native.prepare(&snapshot, |_| false).unwrap();
+                let textures = &native.scenes.elements;
+                assert_eq!(textures.held.len(), 1);
+                redraws += usize::from(previous != textures.turn && textures.held[0].changed == Some(textures.turn));
+                wakes += usize::from(snapshot.moves_on || native.plays());
+            }
+            assert_eq!([wakes, redraws], expected);
+        }
+    }
 
     #[test]
     fn a_picture_of_the_app_is_read_once_until_it_changes() {
@@ -886,21 +1100,47 @@ mod tests {
             })
             .unwrap();
         let mut missing = None;
-        let at_page_scale = texture(&snapshot, instance, [2., 2.], true, None, &mut missing).unwrap();
-        let at_unit_scale = texture(&snapshot, instance, [1., 2.], true, None, &mut missing).unwrap();
-        assert_eq!([at_page_scale.width(), at_page_scale.height()], [132, 132]);
-        assert_ne!(at_page_scale.rgba(), at_unit_scale.rgba());
+        let at_page_scale = texture(
+            &snapshot,
+            instance,
+            [2., 2.],
+            true,
+            None,
+            &mut missing,
+            None,
+        )
+        .unwrap();
+        let at_unit_scale = texture(
+            &snapshot,
+            instance,
+            [1., 2.],
+            true,
+            None,
+            &mut missing,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            [
+                at_page_scale.texture.width(),
+                at_page_scale.texture.height()
+            ],
+            [132, 132]
+        );
+        assert_ne!(at_page_scale.texture.rgba(), at_unit_scale.texture.rgba());
         let mut scenes = DesktopScenes::default();
         let mut pictures = super::super::resources::NamedPictures::default();
         let (mut handles, mut shader_text, mut effects) = (Vec::new(), Vec::new(), Vec::new());
         scenes
-            .prepare(true, &snapshot, &mut pictures, &mut handles, &mut shader_text, &mut effects, &mut missing)
+            .prepare(true, &snapshot, &mut pictures, &mut handles, &mut shader_text, &mut effects, &mut missing, TextureHosts::default())
             .unwrap();
         assert_eq!(handles.len(), 1);
         let prepared = scenes.frames.images()[0].pixels.clone();
         let mut expected = loom_render::scene_pictures::ScenePictures::default();
         expected
-            .prepare_panels(&snapshot, 2., true, |_, _| Ok(Some(at_page_scale.clone())))
+            .prepare_panels(&snapshot, 2., true, |_, _| {
+                Ok(Some(at_page_scale.texture.clone()))
+            })
             .unwrap();
         assert_eq!(&*prepared, &*expected.images()[0].pixels);
     }
@@ -998,5 +1238,395 @@ mod tests {
             (inner, depth) = (&held.page, depth + 1);
         }
         assert_eq!(depth, MOST_NESTED_TEXTURES);
+    }
+
+    #[cfg(feature = "capture")]
+    fn sampled_element(reader: &str, child: Option<bool>, hidden: bool) -> [[u8; 4]; 2] {
+        let opacity = if child.is_some() { 1 } else { 0 };
+        let art = if child.is_some() {
+            r#"ZStack { Media("child").frame(width: 20, height: 20) }"#
+        } else {
+            r##"HStack(spacing: 0) {
+                Rect().fill("#FF0000").frame(width: 10, height: 20).id("red")
+                Rect().fill("#0000FF").frame(width: 10, height: 20).id("blue")
+            }"##
+        };
+        let hide = if hidden { ".hidden(true)" } else { "" };
+        let source = format!(r##"
+shader glaze """
+LOOM_MATERIAL(glaze) {{ return half4(inputs.sample0(float2(0.75, 0.5)).rgb, 1); }}
+"""
+shader tint """
+LOOM_COLOR_EFFECT(tint) {{ return half4(inputs.sample0(position / u.size)) * color.a; }}
+"""
+shader over """
+LOOM_LAYER_EFFECT(over) {{ return half4(inputs.sample0(position / u.size)) * layer.sample(position).a; }}
+"""
+HStack(spacing: 0) {{
+    ZStack {{
+        {art}.frame(width: 20, height: 20).id("art"){hide}
+    }}.frame(width: 20, height: 20).opacity({opacity})
+    {reader}
+}}.frame(width: 40, height: 20).background("#000000")
+"##);
+        let rgba = captured_row(&source, child);
+        [25, 35].map(|x| rgba[x])
+    }
+
+    #[cfg(feature = "capture")]
+    fn captured_row(source: &str, child: Option<bool>) -> [[u8; 4]; 40] {
+        use super::super::{DesktopPages, Placing, Surface};
+        use crate::desktop::{stage, window::tests::page_config};
+        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
+
+        let _guard = exclusive();
+        let options = Options {
+            trust: CompileTrust::App, prelude: None, libraries: &Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let mut config = page_config(1., 0, &[]);
+        config[15..23].copy_from_slice(&40f64.to_le_bytes());
+        config[24..32].copy_from_slice(&20f64.to_le_bytes());
+        let open = |source: &str| {
+            let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+            let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+            assert_eq!(page.state, 0);
+            page.id
+        };
+        let page = open(source);
+        let mut pages = DesktopPages::default();
+        pages.confirm_shield(true);
+        let surface = Surface { width: 40., height: 20., scale: 1., effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        pages.frame();
+        pages.begin_at(10.);
+        let hosted = child.map(|guarded| {
+            let protect = if guarded { ".preventsCapture()" } else { "" };
+            let id = open(&format!(r##"Rect().fill("#00FF00").frame(width: 20, height: 20){protect}"##));
+            assert!(pages.child(&format!("\u{1f}{page}:child"), id, 0, false));
+            id
+        });
+        stage::begin(stage::rect(0., 0., surface.width, surface.height), surface.scale);
+        panel::loom_panel_begin(surface.width, surface.height);
+        let placed = pages.place(page, surface, placing);
+        let picture = panel::finish_texture(surface.scale);
+        stage::end();
+        if let Some(id) = hosted {
+            assert!(loom_bridge::loom_bridge_free(id));
+        }
+        assert!(loom_bridge::loom_bridge_free(page));
+        assert_eq!(placed, Ok(true));
+        let (width, height, rgba) = picture.unwrap();
+        assert_eq!((width, height), (40, 20));
+        if child.is_some() {
+            assert_eq!(rgba.as_chunks::<4>().0[10 * width + 5], [0, 255, 0, 255]);
+        }
+        std::array::from_fn(|x| rgba.as_chunks::<4>().0[10 * width + x])
+    }
+
+    #[cfg(feature = "capture")]
+    fn fill_row(fill: &str, passes: &str) -> [[u8; 4]; 40] {
+        let source = format!(r##"
+shader halves """
+LOOM_FILL(halves) {{ return {fill}; }}
+"""
+shader mirror """
+LOOM_LAYER_EFFECT(mirror) {{ return layer.sample(float2(u.size.x - position.x, position.y)); }}
+"""
+shader interior """
+LOOM_LAYER_EFFECT(interior) {{ return layer.sample(float2(clamp(u.size.x - position.x, 1.0, u.size.x - 1.0), position.y)); }}
+"""
+MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
+"##);
+        captured_row(&source, None)
+    }
+
+    #[cfg(feature = "capture")]
+    fn edge_row(passes: &str) -> [[u8; 4]; 40] {
+        fill_row("position.x < u.size.x * 0.5 ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1)", passes)
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_blur_keeps_its_edge_between_two_mirrors() {
+        for passes in [
+            r#"["blur": 3, "edge": "extend"]"#,
+            r#"["shader": "mirror"], ["blur": 3, "edge": "extend"], ["shader": "mirror"]"#,
+        ] {
+            let row = edge_row(passes);
+            assert_eq!(row[2], [255, 0, 0, 255], "{passes}");
+            assert_eq!(row[37], [0, 0, 255, 255], "{passes}");
+            let [red, _, blue, _] = row[19];
+            assert!((110..=150).contains(&red) && (105..=145).contains(&blue), "{passes}: {:?}", row[19]);
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_blur_before_the_first_mirror_follows_its_scale_and_light() {
+        let row = edge_row(r#"["blur": 3, "edge": "extend"], ["shader": "mirror"]"#);
+        assert_eq!(row[1], [0, 0, 255, 255]);
+        let [red, _, blue, _] = row[20];
+        assert!((108..=148).contains(&red) && (253..=257).contains(&(u16::from(red) + u16::from(blue))), "{:?}", row[20]);
+        let scaled = edge_row(r#"["blur": [3, 0], "edge": "extend", "scale": [0.5, 0.25]], ["shader": "mirror"]"#);
+        assert_eq!(scaled[1], row[1]);
+        assert!(scaled[20][0] > 100 && scaled[20][2] > 80, "{:?}", scaled[20]);
+        let light = edge_row(r#"["blur": 3, "edge": "extend", "linear": true], ["shader": "mirror"]"#);
+        assert!(light[20][0] > red && light[20][2] > blue, "{:?}", light[20]);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_zero_blur_keeps_the_input_and_ignores_its_rectangle_and_scale() {
+        let plain = edge_row(r#"["shader": "mirror"]"#);
+        let zero = edge_row(r#"["blur": 0, "within": [0, 0, 20, 20], "scale": 0.25], ["shader": "mirror"]"#);
+        assert_eq!(plain, zero);
+        let tiny = edge_row(r#"["blur": 0.004, "within": [0, 0, 20, 20], "scale": 0.25], ["shader": "mirror"]"#);
+        assert_eq!(plain, tiny);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_scaled_blur_counts_each_column_in_the_requested_light() {
+        let stripes = "fract(position.x * 0.5) < 0.5 ? half4(0, 0, 0, 1) : half4(1, 1, 1, 1)";
+        for (linear, grey) in [(false, 128u8), (true, 188u8)] {
+            let passes = format!(r#"["blur": 3, "scale": 0.5, "edge": "extend", "linear": {linear}], ["shader": "mirror"]"#);
+            let row = fill_row(stripes, &passes);
+            assert_eq!(row[20][3], 255);
+            let interior = fill_row(stripes, &passes.replace("mirror", "interior"));
+            assert!(interior.iter().all(|c| c[0].abs_diff(grey) <= 6 && c[3] == 255), "{passes}: {interior:?}");
+            for [red, green, blue, alpha] in row {
+                let expected = (f32::from(grey) * f32::from(alpha) / 255.).round() as u8;
+                assert!(alpha > 0 && red.abs_diff(expected) <= 6 && red == green && green == blue, "{passes}: {row:?}");
+            }
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn element_input_reaches_color_and_layer_effects() {
+        let expected = [[255, 0, 0, 255], [0, 0, 255, 255]];
+        for effect in [r#"colorEffect("tint""#, r#"layerEffect("over""#] {
+            let reader = format!(r##"Rect().fill("#FFFFFF").frame(width: 20, height: 20).{effect}, textures: [["element": "art"]])"##);
+            assert_eq!(sampled_element(&reader, None, false), expected, "{effect}");
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn two_layers_with_the_same_shader_use_their_own_picture() {
+        let reader = r##"HStack(spacing: 0) {
+            Rect().fill("#FFFFFF").frame(width: 10, height: 20).layerEffect("over", textures: [["element": "blue"]])
+            Rect().fill("#FFFFFF").frame(width: 10, height: 20).layerEffect("over", textures: [["element": "red"]])
+        }"##;
+        assert_eq!(sampled_element(reader, None, false), [[0, 0, 255, 255], [255, 0, 0, 255]]);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn effects_do_not_sample_a_protected_child() {
+        for effect in [r#"colorEffect("tint""#, r#"layerEffect("over""#] {
+            let reader = format!(r##"Rect().fill("#FFFFFF").frame(width: 20, height: 20).{effect}, textures: [["element": "art"]])"##);
+            assert_eq!(sampled_element(&reader, Some(true), false), [[0, 0, 0, 255]; 2], "{effect}");
+            assert_eq!(sampled_element(&reader, Some(false), false), [[0, 255, 0, 255]; 2], "{effect}");
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    const MATERIAL: &str = r#"Scene3D(camera: ["position": [0, 0, 3], "target": [0, 0, 0]]) {
+        Mesh(.box).size([9, 9, 1]).material(.shader("glaze", textures: [["element": "art", "wrap": "zero"]]))
+    }.frame(width: 20, height: 20)"#;
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn element_input_reaches_the_material_of_a_scene() {
+        assert_eq!(sampled_element(MATERIAL, None, false), [[0, 0, 255, 255]; 2]);
+        assert_eq!(sampled_element(MATERIAL, None, true), [[0, 0, 0, 255]; 2]);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_material_cannot_sample_a_protected_child() {
+        assert_eq!(sampled_element(MATERIAL, Some(true), false), [[0, 0, 0, 255]; 2]);
+        assert_eq!(sampled_element(MATERIAL, Some(false), false), [[0, 255, 0, 255]; 2]);
+    }
+
+    #[cfg(feature = "capture")]
+    fn open_shader_page(source: &str, width: f64, scale: usize) -> u64 {
+        use crate::desktop::window::tests::page_config;
+        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
+
+        let options = Options {
+            trust: CompileTrust::App, prelude: None, libraries: &Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let mut config = page_config(1., 0, &[]);
+        config[15..23].copy_from_slice(&width.to_le_bytes());
+        config[51..59].copy_from_slice(&(scale as f64).to_le_bytes());
+        let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(page.state, 0);
+        page.id
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_folded_view_with_a_blend_reuses_its_shader_fill_for_70_redraws() {
+        use super::super::{DesktopPages, Placing, Surface};
+        use crate::desktop::stage;
+
+        let _guard = exclusive();
+        let root = open_shader_page(r##"
+shader plain """
+LOOM_FILL(plain) { return half4(0, 0, 1, 1); }
+"""
+state shown = 1.0
+ZStack {
+    ZStack {
+        MetalView("plain").fillWidth().fillHeight()
+        ZStack { Rect().fill("#00ff00").blend("plusL") }.frame(width: 24, height: 20).opacity(shown)
+    }.frame(width: 80, height: 60).rotation3D(40, axis: "y").rotation(20)
+}.fillWidth().fillHeight()
+"##, 100., 1);
+        let mut pages = DesktopPages::default();
+        let surface = Surface { width: 100., height: 100., scale: 1., effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        let mut paint = || {
+            pages.frame();
+            pages.begin_at(10.);
+            stage::begin(stage::rect(0., 0., surface.width, surface.height), surface.scale);
+            let placed = pages.place(root, surface, placing);
+            stage::end();
+            assert_eq!(placed, Ok(true));
+            let draws = loom_bridge::with_page_snapshot(root, |snapshot| {
+                snapshot.display.drawing().unwrap().fill_draws.load(std::sync::atomic::Ordering::Relaxed)
+            }).unwrap();
+            let handles = &pages.last().unwrap().root.resources.scene_pictures;
+            assert_eq!(handles.len(), 1);
+            (draws, handles[0])
+        };
+        let first = paint();
+        assert!(first.0 > 0);
+        assert_eq!(paint(), first);
+        for _ in 0..70 {
+            assert_eq!(paint(), first);
+        }
+        assert!(loom_bridge::loom_bridge_free(root));
+    }
+
+    #[cfg(feature = "capture")]
+    fn check_shader_planes(scale: usize, moving: bool, guarded: bool) {
+        use super::super::{DesktopPages, Placing, Surface};
+        use crate::desktop::stage;
+
+        let _guard = exclusive();
+        let open = |source: &str| open_shader_page(source, 200., scale);
+        let root = open(r##"
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Media("child").frame(width: 16, height: 16)
+            Media("lifted").frame(width: 16, height: 16).offset(x: 20)
+            Media("raised").frame(width: 16, height: 16).offset(x: 40)
+        }.frame(width: 56, height: 12).clip().offset(x: 2, y: 2)
+        Rect().fill("#ffffff").frame(width: 4, height: 4).offset(x: 16, y: 6)
+    }.frame(width: 60, height: 16).background("#000000").id("art").offset(x: 8, y: 8)
+    MetalView("paint", textures: [["element": "art"]]).frame(width: 60, height: 16).offset(x: 88, y: 8)
+}.frame(width: 200, height: 100)
+
+shader paint """
+LOOM_FILL(paint) { return half4(inputs.sample0(position / u.size)); }
+"""
+"##);
+        let motion = if moving { r#".keyframes(x: [0, 8], duration: 2, curve: "linear", repeat: true)"# } else { "" };
+        let protection = if guarded { ".preventsCapture()" } else { "" };
+        let child = open(&format!(r##"
+ZStack(alignment: .topLeading) {{
+    Rect().fill("#ff0000").frame(width: 8, height: 4).belowNatives(){motion}
+    Rect().fill("#00ff00").frame(width: 8, height: 4).offset(y: 4){motion}
+    Rect().fill("#0000ff").frame(width: 8, height: 8).offset(y: 8).aboveNatives(){motion}
+}}.frame(width: 16, height: 16){protection}
+"##));
+        let mut pages = DesktopPages::default();
+        pages.confirm_shield(guarded);
+        let surface = Surface { width: 200., height: 100., scale: scale as f32, effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        let mut mismatches = Vec::new();
+        for time in [10_f64, 11.] {
+            let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+            for page in [root, child] {
+                assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+            }
+            pages.frame();
+            pages.begin_at(time);
+            assert!(pages.child(&format!("\u{1f}{root}:child"), child, 0, false));
+            assert!(pages.child(&format!("\u{1e}{child}:1:lifted"), 0, 0, false));
+            assert!(pages.child(&format!("\u{1e}{child}:2:raised"), 0, 0, false));
+            stage::begin(stage::rect(0., 0., surface.width, surface.height), surface.scale);
+            panel::loom_panel_begin(surface.width, surface.height);
+            let placed = pages.place(root, surface, placing);
+            let picture = panel::finish_texture(surface.scale);
+            stage::end();
+            assert_eq!(placed, Ok(true));
+            let (width, height, rgba) = picture.unwrap();
+            assert_eq!((width, height), (200 * scale, 100 * scale));
+            let pixel = |x: usize, y: usize| rgba.as_chunks::<4>().0[(y * width + x) * scale];
+            let black = [0, 0, 0, 255];
+            let moved = moving && time == 11.;
+            assert_eq!(pixel(26, 16), [255; 4], "live marker at {time}s");
+            if !guarded {
+                assert_eq!(pixel(106, 16), [255; 4], "shader marker at {time}s");
+            }
+            for (plane, offset, y, color) in [
+                ("child", 2, 11, [255, 0, 0, 255]),
+                ("lifted", 22, 15, [0, 255, 0, 255]),
+                ("raised", 42, 19, [0, 0, 255, 255]),
+            ] {
+                let samples = |origin: usize| {
+                    let x = origin + offset;
+                    [pixel(x + 2, y), pixel(x + 6, y), pixel(x + 10, y), pixel(x + 6, y + 2), pixel(x + 6, y + 4)]
+                };
+                let expected = if moved { [black, color, color, color, black] } else { [color, color, black, color, black] };
+                assert_eq!(samples(8), expected, "live {plane} at {time}s");
+                if guarded {
+                    assert!(samples(88).iter().all(|pixel| pixel[..3] == [0; 3]), "protected {plane} at {time}s");
+                } else if samples(88) != expected {
+                    mismatches.push((plane, time, samples(88), expected));
+                }
+            }
+        }
+        assert!(loom_bridge::loom_bridge_free(child));
+        assert!(loom_bridge::loom_bridge_free(root));
+        assert!(mismatches.is_empty(), "shader input at {scale}x: {mismatches:?}");
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_clips_the_child_and_lifted_and_raised_planes_at_rest_1x() {
+        check_shader_planes(1, false, false);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_clips_the_child_and_lifted_and_raised_planes_at_rest_2x() {
+        check_shader_planes(2, false, false);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_clips_the_moving_child_and_lifted_and_raised_planes_1x() {
+        check_shader_planes(1, true, false);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_clips_the_moving_child_and_lifted_and_raised_planes_2x() {
+        check_shader_planes(2, true, false);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_cannot_copy_a_protected_child_even_in_a_shielded_window() {
+        check_shader_planes(1, false, true);
     }
 }

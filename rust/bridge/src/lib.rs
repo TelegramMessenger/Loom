@@ -1,6 +1,5 @@
 #![deny(unsafe_code)]
 
-mod ascii_3d;
 mod asset_values;
 mod audio;
 mod border;
@@ -13,7 +12,6 @@ mod editor_history;
 mod language_server;
 mod mac_display;
 pub mod scene_files;
-mod nav_grid;
 mod markdown;
 mod mixer;
 mod page;
@@ -26,7 +24,7 @@ pub use loom_runtime::{
     },
     identity::InstanceId,
 };
-pub use page::{TypingHost, window_pointer, window_scroll, effect_seen, page_presented, page_shown, page_wait, set_typing_host, with_detached_page, with_page_snapshot, with_painted_page, with_presented_page};
+pub use page::{TypingHost, window_pointer, window_scroll, effect_seen, picture_shown, page_presented, page_shown, page_wait, set_typing_host, with_detached_page, with_page_snapshot, with_painted_page, with_presented_page};
 mod morph;
 mod pixels;
 mod dust;
@@ -34,7 +32,6 @@ mod overlay;
 mod pose;
 mod radial;
 mod reels;
-mod raster;
 mod signatures;
 mod split;
 mod segments;
@@ -43,23 +40,18 @@ mod shader;
 mod shader_chain;
 mod shapes;
 mod spelling;
+mod text_editor;
 mod text_morph;
 mod text_tools;
 mod wire_bytes;
 mod svg;
 mod vectors;
-mod tab_lens;
 mod terrain_particles;
 
 #[doc(hidden)]
-pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_page_open, physics_2d_kernels};
+pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_page_open, physics_2d_kernels, physics_kernels};
 #[doc(hidden)]
 pub use border::{loom_bridge_read, loom_page_answer, loom_page_input, loom_page_motion, loom_page_observe, loom_page_open_hosted, loom_page_point_out};
-pub use border::{
-    loom_physics_deformable_create, loom_physics_deformable_destroy, loom_physics_deformable_exec,
-    loom_physics_deformable_read_out, loom_physics_stateless_exec, loom_physics_world_destroy,
-    loom_physics_world_read_out, physics_kernels,
-};
 
 use std::{
     any::Any,
@@ -107,6 +99,20 @@ pub struct LoomBridgeAnswer {
     length: usize,
     pub state: u32,
     pub reason: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoomPageOpening {
+    pub answer: LoomBridgeAnswer,
+    pub facts: u32,
+    pub refusal: LoomBridgeAnswer,
+}
+
+impl LoomPageOpening {
+    const fn without_page(answer: LoomBridgeAnswer) -> Self {
+        Self { answer, facts: 0, refusal: LoomBridgeAnswer::empty(DONE) }
+    }
 }
 
 impl LoomBridgeAnswer {
@@ -255,5 +261,4 @@ mod flight;
 pub use flight::drop_look;
 mod access;
 mod navigation;
-mod glass;
 mod gltf;

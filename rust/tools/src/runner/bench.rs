@@ -3,6 +3,7 @@ use crate::{
     Record, Value,
     arguments::{Arguments, OPTIONS},
     files, json,
+    process_clock::process_instructions,
     protocol::object,
     scenario::{Scenario, Scenarios},
 };
@@ -20,6 +21,7 @@ const FRAME: f64 = 1000. / 120.;
 
 struct Report {
     runs: i64,
+    process_samples: Option<(i64, i64)>,
     screens: BTreeMap<String, Vec<Value>>,
     failed: BTreeMap<String, String>,
 }
@@ -33,6 +35,7 @@ pub(crate) fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String
     options.extend(["--runs", "--fixture", "--snapshots", "--output"]);
     let parsed = Arguments::parse("bench", args, &options, &[])?;
     let configured = parsed.runtime_environment()?.measured_with(fonts);
+    let before = process_instructions();
     let (runs, targets) = targets(
         &parsed.words,
         parsed.values.get("--runs").copied(),
@@ -47,7 +50,8 @@ pub(crate) fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String
         .map_err(|e| e.to_string())?
         .map(|file| file.with_extension("").with_extension("loom"));
     let runner = Runner::new(&configured.env)?;
-    let report = measure(&targets, fixture.as_deref(), &runner, runs);
+    let mut report = measure(&targets, fixture.as_deref(), &runner, runs);
+    report.process_samples = before.zip(process_instructions());
     if let Some(output) = parsed.values.get("--output") {
         save(Path::new(output), &crate::export::pretty(&report.value()))?;
     }
@@ -93,7 +97,21 @@ pub fn targets<'a>(
             targets.push((path, (!scenario.is_empty()).then_some(scenario)));
         }
     }
+    validate_keys(&targets)?;
     Ok((runs, targets))
+}
+
+fn validate_keys(targets: &[(PathBuf, Option<&str>)]) -> Result<(), String> {
+    let mut keys = std::collections::BTreeSet::new();
+    for (file, scenario) in targets {
+        let key = screen_id(file, *scenario);
+        if !keys.insert(key.clone()) {
+            return Err(format!(
+                "duplicate bench report key {key}; choose distinct screen names"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn mocked(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -119,15 +137,70 @@ fn mocked(folder: &Path, found: &mut Vec<PathBuf>) {
 }
 
 pub(super) fn save(path: &Path, text: &str) -> Result<(), String> {
-    let mut name = path.file_name().ok_or("Invalid path")?.to_owned();
-    name.push(format!(".{}", std::process::id()));
-    let temporary = path.with_file_name(name);
-    fs::write(&temporary, text)
+    use std::io::Write;
+    let name = path.file_name().ok_or("Invalid path")?;
+    let mut created = None;
+    for attempt in 0..128 {
+        let mut candidate = name.to_owned();
+        candidate.push(format!(".{}.{attempt}", std::process::id()));
+        let temporary = path.with_file_name(candidate);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => {
+                created = Some((temporary, file));
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+    }
+    let (temporary, mut file) = created.ok_or("Cannot create a temporary report file")?;
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    written
         .and_then(|_| fs::rename(&temporary, path))
         .map_err(|e| {
             let _ = fs::remove_file(&temporary);
             format!("{}: {e}", path.display())
         })
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    #[test]
+    fn save_preserves_existing_temporary_siblings() {
+        let dir = std::env::temp_dir().join(format!("loom-report-save-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let output = dir.join("report.json");
+        let existing = dir.join(format!("report.json.{}", std::process::id()));
+        let collision = dir.join(format!("report.json.{}.0", std::process::id()));
+        fs::write(&existing, "unrelated").unwrap();
+        fs::write(&collision, "also unrelated").unwrap();
+        save(&output, "report").unwrap();
+        assert_eq!(fs::read_to_string(&output).unwrap(), "report");
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "unrelated");
+        assert_eq!(fs::read_to_string(&collision).unwrap(), "also unrelated");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_report_has_both_process_readings_or_none() {
+    let mut report = Report {
+        runs: 1,
+        process_samples: Some((14, 56)),
+        screens: BTreeMap::new(),
+        failed: BTreeMap::new(),
+    };
+    let samples = r#""processSamples":[{"instructions":14},{"instructions":56}]"#;
+    assert!(crate::protocol::encode(&report.value()).contains(samples));
+    report.process_samples = None;
+    assert!(!crate::protocol::encode(&report.value()).contains("processSamples"));
 }
 
 impl Report {
@@ -158,7 +231,7 @@ impl Report {
             .screens
             .iter()
             .map(|(id, runs)| (id.as_str().into(), Value::list(runs.clone())));
-        Record::from_pairs([
+        let mut fields = Record::from_pairs([
             ("schema".into(), Value::Int(1)),
             ("backend".into(), Value::string("rust")),
             ("model".into(), known(model)),
@@ -168,12 +241,66 @@ impl Report {
             ("failed".into(), self.failures()),
             ("leakedBlocksPerOpen".into(), Value::Null),
             ("maxCommitsInFrame".into(), Value::Null),
-        ])
+        ]);
+        if let Some((before, after)) = self.process_samples {
+            let sample = |n| object([("instructions", Value::Int(n))]);
+            fields.set(
+                "processSamples",
+                Value::list(vec![sample(before), sample(after)]),
+            );
+        }
+        fields
     }
 
     fn value(&self) -> Value {
         Value::Record(self.fields())
     }
+}
+
+fn screen_id(file: &Path, name: Option<&str>) -> String {
+    let mut id = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    if let Some(name) = name {
+        id.push('@');
+        id.push_str(name);
+    }
+    id
+}
+
+fn screen_runner<'a>(runner: &Runner<'a>, file: &Path) -> Result<Runner<'a>, String> {
+    match super::strings::nearby(file, runner.env) {
+        Some(path) => Runner::with_catalog(runner.env, &path),
+        None => Ok(runner.clone()),
+    }
+}
+
+pub fn hosted(
+    env: &crate::check::Environment,
+    targets: &[(PathBuf, Option<&str>)],
+    fixture: Option<&Path>,
+    runs: i64,
+) -> Result<Value, String> {
+    validate_keys(targets)?;
+    let report = measure(targets, fixture, &Runner::new(env)?, runs);
+    let snapshots = targets.iter().filter_map(|(path, scenario)| {
+        let id = screen_id(path, *scenario);
+        report.screens.contains_key(&id).then(|| {
+            object([
+                ("id", Value::string(&id)),
+                ("file", Value::string(&path.to_string_lossy())),
+                (
+                    "scenario",
+                    scenario.map(Value::string).unwrap_or(Value::Null),
+                ),
+            ])
+        })
+    });
+    let mut fields = report.fields();
+    fields.set("targets", Value::list(snapshots.collect()));
+    Ok(Value::Record(fields))
 }
 
 fn measure(
@@ -184,20 +311,14 @@ fn measure(
 ) -> Report {
     let mut report = Report {
         runs,
+        process_samples: None,
         screens: BTreeMap::new(),
         failed: BTreeMap::new(),
     };
     let mut sources = Vec::new();
     let mut documents = Vec::new();
     for (file, name) in targets {
-        let mut id = file
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        if let Some(name) = name {
-            id += &format!("@{name}");
-        }
+        let id = screen_id(file, *name);
         let source = fs::read_to_string(file).map_err(|e| e.to_string());
         let loaded = source.and_then(|source| {
             let (compiled, libraries) = compiled(file, &source, runner.env, false)?;
@@ -205,11 +326,12 @@ fn measure(
             let scenarios = Scenarios::load(fixture.unwrap_or(file))?;
             let scenario = scenarios.resolve(name.unwrap_or("default"))?.clone();
             scenario.validate(&document, &libraries)?;
-            Ok((document, libraries, scenario))
+            let screen_runner = screen_runner(runner, file)?;
+            Ok((document, libraries, scenario, screen_runner))
         });
         match loaded {
-            Ok((document, libraries, scenario)) => {
-                sources.push((id, libraries, scenario));
+            Ok((document, libraries, scenario, screen_runner)) => {
+                sources.push((id, libraries, scenario, screen_runner));
                 documents.push(document);
             }
             Err(error) => {
@@ -218,8 +340,8 @@ fn measure(
         }
     }
     let mut ready = Vec::new();
-    for ((id, libraries, scenario), document) in sources.iter().zip(documents) {
-        let opened = runner
+    for ((id, libraries, scenario, screen_runner), document) in sources.iter().zip(documents) {
+        let opened = screen_runner
             .prepare(document, libraries, Default::default())
             .and_then(|page| time(&page, scenario).map(|_| page));
         match opened {
@@ -379,4 +501,40 @@ fn machine() -> (Option<String>, Option<String>) {
         field("/proc/cpuinfo", "model name", ':'),
         field("/etc/os-release", "PRETTY_NAME", '='),
     )
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    #[test]
+    fn nearby_catalog_errors_are_not_silently_ignored() {
+        let dir = std::env::temp_dir().join(format!("loom-bench-catalog-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let catalog = dir.join("Localizable.strings");
+        fs::write(&catalog, "\"key\" = ").unwrap();
+        let env = crate::check::Environment::default();
+        let runner = Runner::new(&env).unwrap();
+        assert!(screen_runner(&runner, &dir.join("page.loom")).is_err());
+        fs::write(&catalog, "\"key\" = \"translated\";").unwrap();
+        assert!(screen_runner(&runner, &dir.join("page.loom")).is_ok());
+        fs::remove_file(catalog).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_colliding_report_keys() {
+        let result = targets(&["a", "b"], None, |name| {
+            Some(PathBuf::from(format!("{name}/card.loom")))
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn accepts_distinct_scenarios() {
+        let result = targets(&["a@first", "b@second"], None, |name| {
+            Some(PathBuf::from(format!("{name}/card.loom")))
+        });
+        assert!(result.is_ok());
+    }
 }

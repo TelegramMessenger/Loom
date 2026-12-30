@@ -719,8 +719,13 @@ struct RareLayout: StylePart {
         if let i = b.v.interact, i.v.hoverColor != nil || i.v.pressColor != nil || i.v.ripple != nil || !i.v.hoverImage.isEmpty || !i.v.pressImage.isEmpty || i.v.hoverTint != nil || i.v.pressTint != nil { return false }
         return true
     }
+    package var pageTextFlow: (align: Align, indentsFromRight: Bool) {
+        guard rare?.v.layoutDirection == Style.rightToLeftDirection else { return (textAlign, false) }
+        let align = Align(rawValue: loom_style_rtl_align(textAlign.rawValue, naturalTextAlignment)) ?? textAlign
+        return (align, (rare?.v.text?.v.firstLineIndent ?? 0) > 0 && !naturalTextAlignment)
+    }
     package var isDirectText: Bool {
-        guard isPlainLeaf, rare?.v.layoutDirection != Style.rightToLeftDirection else { return false }
+        guard isPlainLeaf else { return false }
         guard let t = rare?.v.text else { return true }
         return t.v.counter.isEmpty && t.v.roll == .null && t.v.alongPath == .null && t.v.glyphRange == .null
     }
@@ -751,31 +756,11 @@ struct RareLayout: StylePart {
         return f.v.contentTransition.hasPrefix("push")
     }
 
-    public var drawsInFrame: Bool {
-        guard let b = rare else { return true }
-        if b.v.offsetX != 0 || b.v.offsetY != 0 || b.v.scale != 1 || b.v.scaleX != 1 || b.v.scaleY != 1 || b.v.rotation != 0 || b.v.animation != 0 { return false }
-        if let f = b.v.fx {
-            func null(_ v: Value) -> Bool {
-                if case .null = v { return true }
-                return false
-            }
-            if f.v.maskContent || f.v.preventsCapture || f.v.hidesBackface || f.v.cube != .null || !null(f.v.transform) || !null(f.v.alphaMorphology) || !null(f.v.pointerTransform) || !null(f.v.rotation3D) || !null(f.v.mask) || !null(f.v.physics) || !null(f.v.body) || !null(f.v.game) || !null(f.v.shader) || !null(f.v.particles) || !null(f.v.replicate) { return false }
-        }
-        if let m = b.v.motion, m.v.keyframes != nil || !m.v.matchedGeometry.isEmpty || (!m.v.transition.isEmpty && m.v.transition != "none") { return false }
-        return true
-    }
-
     public var hasStateContent: Bool {
         guard let i = rare?.v.interact else { return false }
         return !i.v.hoverImage.isEmpty || !i.v.pressImage.isEmpty || i.v.hoverTint != nil || i.v.pressTint != nil
     }
     public static let rightToLeftDirection: UInt8 = 2
-    public var layoutBox: (margin: Insets?, width: CGFloat?, height: CGFloat?)? {
-        guard let l = rare?.v.layout else { return nil }
-        let m = l.v.margin, w = l.v.widthPercent, h = l.v.heightPercent
-        if m == nil && w == nil && h == nil { return nil }
-        return (m, w, h)
-    }
     public var hasBoxShape: Bool {
         guard let b = rare else { return false }
         if let l = b.v.layout, l.v.corners != .null || l.v.borderSides != .null { return true }

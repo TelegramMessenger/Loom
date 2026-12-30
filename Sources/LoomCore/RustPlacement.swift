@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomGeometry
 
 public final class LoomHostLayout {
@@ -49,7 +50,7 @@ public final class LoomHostLayout {
     public func placePage(_ runtime: LoomRustSession, in size: CGSize, realizedRowsOnly: Bool = false, keeping: [Element] = [], later: Bool = false, step: Int = 0, margin: CGFloat? = nil, rowKeep: CGFloat? = nil, curve: LoomCurve? = nil) -> Bool {
         guard runtime.prepareLayout(self) else { return false }
         defer { runtime.measuring = nil }
-        var surface: [Value] = [.double(size.width), .double(size.height), .double(runtime.windowClock?.now() ?? LoomHostClock.now), .double(interfaceScale), .double(scale / interfaceScale), .int(rightToLeft ? 2 : 0), rowKeep.map { .double(Double($0)) } ?? .null, .int(runtime.layoutRevision &+ mediaGeneration)]
+        var surface: [Value] = [.double(size.width), .double(size.height), .double(runtime.pageTime), .double(interfaceScale), .double(scale / interfaceScale), .int(rightToLeft ? 2 : 0), rowKeep.map { .double(Double($0)) } ?? .null, .int(runtime.layoutRevision &+ mediaGeneration)]
         var rows: [Value] = []
         var deferRetirement = false
         defer { if deferRetirement { runtime.retirePageRows(afterProjection: true) } }
@@ -90,7 +91,7 @@ public final class LoomHostLayout {
             surface.append(.list(rows))
         }
         let hints: [Value] = runtime.rowHeightHint == nil ? [] : runtime.lazyForEaches.compactMap { list in
-            guard runtime.document.nodes[Int(list.node)].prop(.rowHeight) == nil else { return nil }
+            guard !runtime.document.node(list.node, is: LOOM_NODE_ROWS_SIZED) else { return nil }
             return .list([.int(Int(list.node)), .list(list.lazyState.rowHeights.map { .double(Double($0)) })])
         }
         let options: Value = .list([.bool(holdsHiddenPages), .bool(visibleResizeOnly), .bool(visibleReflowOnly), .double(resizeMargin), .int(leastPassLimit), .int(measuresPerView), .bool(fractionalFrames), .list(hints), curve.map { .list($0.event) } ?? .null])
@@ -137,6 +138,16 @@ extension LoomRustSession {
         path += [.int(Int(item.node)), .int(ordinal), keyed ? item.key : .null]
         paths[key] = path
         return path
+    }
+
+    package func handles(_ elements: [Element], observe: ([Value]) -> LoomRustReader?) -> [(id: Int, index: Int, element: Element)] {
+        var known: [ObjectIdentifier: [Value]] = [:]
+        let paths = elements.compactMap { pagePath(to: $0, &known).map(Value.list) }
+        guard !paths.isEmpty, paths.count == elements.count, var reply = observe([.string("rowHandles"), .list(paths)]) else { return [] }
+        return elements.compactMap { e in
+            guard let id = reply.integer(8), let index = reply.count(), index != UInt32.max else { return nil }
+            return (Int(truncatingIfNeeded: id), index, e)
+        }
     }
 
     package func adoptFrames(_ runtime: LoomRustSession, placed: Bool = false) -> Bool {

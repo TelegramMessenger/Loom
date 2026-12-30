@@ -99,7 +99,7 @@ extension Screen {
         let point = RenderWindows.isActive && showsTooltip ? p : nil
         let tip = point.flatMap { hit($0) { !$0.style.tooltip.isEmpty } }
         tooltips.aim(at: tip?.element ?? point.flatMap(hostTooltip), p)
-        if pointerChangesPicture { loom_host_redraw() }
+        if pointerChangesPicture { requestHostFrame(176) }
     }
 
     func exitChildren(at point: CGPoint?, where leaves: (Screen) -> Bool = { _ in true }) {
@@ -130,7 +130,6 @@ extension Screen {
         }
         painter.presses.track(inside: false, at: clock.now)
         painter.leftPress = painter.pressed
-        painter.ripples.end(at: clock.now)
     }
 
     func hoverAfterScroll(_ p: CGPoint) {

@@ -22,10 +22,37 @@ pub fn profile_change<'a>(mut slots: impl Iterator<Item = (&'a str, &'a Value)>)
             Value::Bool(value) => Value::Bool(!value),
             Value::String(text) => Value::string(&format!("{text} …")),
             Value::Int(value) => Value::Int(value.checked_add(1)?),
+            Value::Double(value) if value.is_finite() => {
+                let next = value + 1.0;
+                let next = if next.is_finite() && next != *value {
+                    next
+                } else {
+                    value / 2.0
+                };
+                Value::Double(next)
+            }
             _ => return None,
         };
         Some((name.to_owned(), changed))
     })
+}
+
+#[cfg(test)]
+mod profile_change_tests {
+    use super::*;
+
+    #[test]
+    fn profiling_changes_finite_double_state() {
+        for value in [0.0, 0.5, -1.0, f64::MAX, -f64::MAX] {
+            let original = Value::Double(value);
+            let (name, changed) = profile_change([("amount", &original)].into_iter()).unwrap();
+            let Value::Double(changed) = changed else { panic!("expected double") };
+            assert_eq!(name, "amount");
+            assert!(changed.is_finite() && changed != value);
+        }
+        let invalid = Value::Double(f64::NAN);
+        assert!(profile_change([("invalid", &invalid)].into_iter()).is_none());
+    }
 }
 
 pub fn profile_scroll(at_end: bool) -> [f64; 8] {
@@ -96,7 +123,19 @@ fn action(v: &Value) -> Result<(), String> {
                     && (!value.contains("args") || value.field("args").as_list().is_some())
         }
         "tap" | "focus" | "key" | "menu" => value.as_str().is_some(),
-        "type" | "swipe" | "select" | "move" => value.as_list().is_some_and(|a| a.len() == 2),
+        "type" | "swipe" => value.as_list().is_some_and(|a| {
+            a.len() == 2 && a[0].as_str().is_some() && a[1].as_str().is_some()
+        }),
+        "select" => value.as_list().is_some_and(|a| {
+            a.len() == 2 && a[0].as_str().is_some() && a[1].as_finite_double().is_some()
+        }),
+        "move" => value.as_list().is_some_and(|a| {
+            a.len() == 2
+                && a[0].as_str().is_some()
+                && a[1]
+                    .as_finite_double()
+                    .is_some_and(|index| index.fract() == 0. && index.abs() < 1e9)
+        }),
         "scroll" | "advance" => {
             value.as_double().is_some()
                 || value
@@ -321,6 +360,26 @@ impl Scenario {
 #[derive(Debug)]
 pub struct Scenarios(BTreeMap<String, Scenario>);
 
+#[cfg(test)]
+mod loading_tests {
+    use super::*;
+
+    #[test]
+    fn loom_sidecars_use_the_supplied_reader() {
+        let dir = std::env::temp_dir().join(format!("loom-mock-reader-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let screen = dir.join("screen.loom");
+        std::fs::write(screen.with_extension("mock.loom"), "").unwrap();
+        let result = Scenarios::load_if_present(
+            &screen,
+            |_| Err("reader refused".into()),
+            |_| panic!("parser must not run"),
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(result.unwrap_err().contains("reader refused"));
+    }
+}
+
 impl Scenarios {
     pub(crate) fn build(
         input: &Record,
@@ -359,13 +418,14 @@ impl Scenarios {
                 screen.file_name().unwrap_or_default().to_string_lossy()
             ));
         }
-        let loaded = if file.extension().is_some_and(|ext| ext == "json") {
-            read(&file).and_then(|bytes| Self::json(&bytes))
-        } else {
-            std::fs::read_to_string(&file)
-                .map_err(|error| error.to_string())
-                .and_then(|source| parse(source.trim_start_matches('\u{feff}')))
-        };
+        let loaded = read(&file).and_then(|bytes| {
+            if file.extension().is_some_and(|ext| ext == "json") {
+                Self::json(&bytes)
+            } else {
+                let source = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+                parse(source.trim_start_matches('\u{feff}'))
+            }
+        });
         loaded.map(Some).map_err(|message| format!("{}: {message}", file.display()))
     }
 

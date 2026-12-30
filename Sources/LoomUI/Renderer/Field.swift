@@ -13,6 +13,7 @@ final class FieldTexts {
     }
 
     private var kept: [Key: String] = [:]
+    private var told: [Key: String] = [:]
     private var searches: [SearchDraft] = []
 
     struct SearchDraft {
@@ -31,11 +32,18 @@ final class FieldTexts {
     static func value(_ text: String, for e: Element) -> String { e.kind == .codeField ? LoomCodeEntry.sanitized(text, limit: Field.limit(e)) : text }
 
     subscript(key: Key) -> String {
-        get { kept[key] ?? "" }
-        set { kept[key] = newValue }
+        get { told[key] ?? kept[key] ?? "" }
+        set { (kept[key], told[key]) = (newValue, nil) }
     }
 
-    private func source(_ e: Element) -> String { Self.key(e).flatMap { kept[$0] } ?? e.style.text }
+    func hear(_ text: String, from name: String) { told[.id(name)] = text }
+
+    func forgetHidden(in screen: Screen) {
+        guard !told.isEmpty else { return }
+        screen.forEachVisibleField { if Field.secret($0) { told[.id($0.style.id)] = nil } }
+    }
+
+    private func source(_ e: Element) -> String { Self.key(e).flatMap { told[$0] ?? kept[$0] } ?? e.style.text }
 
     func text(_ e: Element) -> String { search(e)?.text ?? source(e) }
 
@@ -53,6 +61,7 @@ final class FieldTexts {
     }
 
     func drafts(in screen: Screen, _ way: (Element) -> [Value]?) -> [Value] {
+        forgetHidden(in: screen)
         let active = screen.painter.field
         guard !kept.isEmpty || !searches.isEmpty || active?.element?.kind == .searchField else { return [] }
         var drafts: [Value] = []
@@ -105,26 +114,22 @@ public final class Field {
     var editor: LoomFieldEditor {
         get { contents }
         _modify {
-            let before = spot != nil || token != nil ? (contents.edit.anchor, contents.edit.caret, contents.text) : nil
+            let before = spot != nil ? (contents.edit.anchor, contents.edit.caret, contents.text) : nil
             defer {
                 if let (anchor, caret, text) = before, anchor != contents.edit.anchor || caret != contents.edit.caret || !text.utf16.elementsEqual(contents.text.utf16) {
-                    (spot, token) = (nil, nil)
+                    spot = nil
                 }
             }
             yield &contents
         }
     }
     private(set) var spot: FieldSpot?
-    var token: UInt32?
     private(set) var synced: String
     var shift = 0.0
     var scroll = 0.0
     var revealed: [CGSize] = []
     var since: Double
     var blinks = true
-    #if LOOM_PORTABLE
-    var spelling = FieldSpelling()
-    #endif
 
     init(_ element: Element, texts: FieldTexts = FieldTexts(), session: UInt32, since: Double) {
         self.element = element
@@ -132,14 +137,14 @@ public final class Field {
         self.texts = texts
         self.since = since
         let draft = texts.search(element)
-        synced = draft?.binding.text ?? (KeyEntry.holds(element) ? "" : texts.text(element))
+        synced = draft?.binding.text ?? texts.text(element)
         contents = LoomFieldEditor(text: draft?.text ?? synced, multiline: LoomFieldStep.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
         editor.edit.allow = element.style.allow
     }
 
     static let kinds: Set<NodeKind> = [.textField, .searchField, .tokenField, .codeField, .keyEntry]
     static func takes(_ e: Element) -> Bool { kinds.contains(e.kind) }
-    static func takesKeys(_ e: Element) -> Bool { KeyEntry.holds(e) || e.kind == .codeField }
+    static func takesKeys(_ e: Element) -> Bool { e.kind == .keyEntry || e.kind == .codeField }
     static func opens(_ e: Element) -> Bool { !e.style.disabled || takesKeys(e) }
     static func secret(_ e: Element) -> Bool { e.style.secure || !e.style.secretField.isEmpty }
     static func limit(_ e: Element) -> Int { e.kind == .codeField ? max(1, e.style.columns) : max(0, e.style.limit) }
@@ -206,7 +211,6 @@ public final class Field {
     func place(_ spot: FieldSpot, extending: Bool = false) {
         edit.place(spot.offset, extending: extending)
         self.spot = edit.caret == spot.offset ? spot : nil
-        token = nil
     }
 
     func whole(_ spot: FieldSpot) -> FieldSpot { FieldSpot(offset: edit.character(at: spot.offset), line: spot.line, isAtGlyph: spot.isAtGlyph) }
@@ -214,7 +218,7 @@ public final class Field {
     public var session: UInt32 { UInt32(truncatingIfNeeded: editor.sessionID) }
 
     func sync() -> Bool {
-        guard let element, !KeyEntry.holds(element) else { return false }
+        guard let element else { return false }
         edit.limit = Self.limit(element)
         edit.multiline = LoomFieldStep.takesLines(element)
         edit.allow = element.style.allow

@@ -147,8 +147,6 @@ extension Screen {
         return sequence(first: element, next: \.parent).compactMap { moves.pose(of: $0, at: now)?.shift }.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
     }
 
-    public func drawsLayer(of element: Element) -> Bool { painter.layers[ObjectIdentifier(element)]?.element === element }
-
     public func movesItself(_ element: Element) -> Bool { movingParts([element]).contains(ObjectIdentifier(element)) }
 
     public func movingParts(_ parts: [Element]) -> Set<ObjectIdentifier> {
@@ -164,7 +162,7 @@ extension Screen {
         #if LOOM_PORTABLE
         if drawsRustPage { hostedPage?.slide(row, by: offset, fades: fades, from: height, duration: duration, curve: curve, at: clock.now) }
         #endif
-        if !painter.rowMoves.isEmpty { loom_host_redraw() }
+        if !painter.rowMoves.isEmpty { requestHostFrame(185) }
     }
 
     public func ghost(of row: Element) -> AnyObject? {
@@ -185,12 +183,12 @@ extension Screen {
         #if LOOM_PORTABLE
         if let ghost = ghost as? RustHostedPage.RowGhost {
             hostedPage?.fade(ghost, as: id, at: frame.origin, duration: duration, start: clock.now)
-            loom_host_redraw()
+            requestHostFrame(186)
             return
         }
         #endif
         guard let picture = ghost as? FlightPicture else { return }
         painter.rowMoves.add(picture, as: id, in: frame, duration: duration, at: clock.now)
-        loom_host_redraw()
+        requestHostFrame(187)
     }
 }

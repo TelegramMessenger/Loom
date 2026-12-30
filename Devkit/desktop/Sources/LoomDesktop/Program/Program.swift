@@ -49,44 +49,18 @@ public enum LoomDesktopProgram {
                 }
             }
             #if LOOM_CAPTURE
-            if let path = options.tests {
-                let report = try DesktopDocumentTests.run(path, options: options)
-                print(report.summary)
-                exit(report.failed == 0 ? 0 : 1)
-            }
-            func reportJSON(_ value: Any, checking: Bool = false) throws -> Never {
+            func reportJSON(_ value: Any) throws -> Never {
                 print(try DesktopDocumentTests.jsonString(value))
-                exit(!checking || (value as? [String: Any])?["passed"] as? Bool == true ? 0 : 1)
+                exit(0)
             }
             if let screen = options.screen {
                 if options.drive {
                     try DesktopDocumentTests.drive(screen, options: options)
                     exit(0)
                 }
-                if options.inspect {
-                    let elements = try DesktopDocumentTests.inspect(screen, options: options)
-                    if options.question != nil { try reportJSON(elements) }
-                    print(LoomElementInspector.describeTree(elements))
-                    exit(0)
-                }
                 if let predicate = options.query { try reportJSON(DesktopDocumentTests.query(screen, predicate: predicate, options: options)) }
-                if options.validate { try reportJSON(DesktopDocumentTests.validate(screen, options: options)) }
-                if options.budget { try reportJSON(DesktopDocumentTests.budget(screen, options: options), checking: true) }
-                if options.record { try reportJSON(DesktopDocumentTests.record(screen, options: options)) }
             }
-            if let contracts = options.contractTest { try reportJSON(DesktopDocumentTests.contractTest(contracts, options: options), checking: true) }
             if let variants = options.previews { try reportJSON(DesktopDocumentTests.previews(options.screen, variantsText: variants, options: options)) }
-            if let output = options.journal, let screen = options.screen {
-                let journal = try DesktopDocumentTests.journal(screen, writing: output, options: options)
-                let errors = journal.entries.filter { $0.kind == "error" }.map { $0.value?.asString ?? $0.name }
-                print((["Recorded \(journal.entries.count) entries in \(output.path)"] + errors.prefix(8)).joined(separator: "\n"))
-                exit(0)
-            }
-            if options.profile, let screen = options.screen {
-                let report = try DesktopDocumentTests.profile(screen, options: options)
-                print(report.summary(top: options.top ?? 15, unavailableReason: "hardware instruction counters are only available on macOS", countUnit: "elements"))
-                exit(0)
-            }
             if options.check, let screen = options.screen {
                 do {
                     let report = try ScreenCheck.run(screen, options: options)
@@ -146,31 +120,17 @@ public enum LoomDesktopProgram {
                 })
             }
             #endif
-            if options.shot == nil, options.bench == nil {
+            if options.shot == nil {
                 SoundFiles.advice = ", --sounds can name its file"
                 options.sounds?.prepare()
                 HostAudio.install()
                 Desktop.followMainQueue()
             }
-            if options.bench == nil, !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
+            if !options.isFixture, options.shot == nil || ProcessInfo.processInfo.environment["DICPATH"] != nil {
                 Desktop.installSpeller(Speller.make(inBackground: options.shot == nil))
             }
-            let screen: Screen
-            if let name = options.bench {
-                #if LOOM_CAPTURE
-                guard let report = options.report else { throw Failure("--bench needs --json") }
-                let bench = try Bench(name, frames: options.frames, output: report, limit: options.size)
-                Desktop.draw = bench.frame
-                Desktop.tick = bench.tick
-                loom_host_on_tick { Desktop.tick?() ?? 0 }
-                screen = bench.screen
-                #else
-                throw Failure("this build cannot measure \(name)")
-                #endif
-            } else {
-                if options.shot != nil { Desktop.beginShot() }
-                screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
-            }
+            if options.shot != nil { Desktop.beginShot() }
+            let screen = try options.home ? Desktop.start(options) : Desktop.start(with: Screen(options))
             if options.watch { Desktop.follow(screen) }
             let finished = try Desktop.run(screen, options)
             exit(finished ? 0 : 1)

@@ -50,7 +50,7 @@ final class PageTests: XCTestCase, PageEvents {
     }
 
     func testOpenSetActionAndClose() throws {
-        let bytes = Data([0, 127, 255])
+        let encoded: LoomApp.Value = .record(["\0bytes": .string("AH//")])
         let page = try start("""
             state first = 0
             state second = false
@@ -61,21 +61,23 @@ final class PageTests: XCTestCase, PageEvents {
         XCTAssertEqual(readyCount, 1)
         XCTAssertEqual(view.value(of: "first"), .int(8))
         let revision = view.runtime.changeCount
-        try page.set(["first": .bytes(bytes), "second": .null])
+        try page.set(["first": encoded, "second": .null])
         XCTAssertEqual(view.runtime.changeCount, revision + 1)
         XCTAssertTrue(view.handle("show"))
         XCTAssertEqual(actions.first?.0, "show")
-        XCTAssertEqual(actions.first?.1, [.bytes(bytes), .null])
+        XCTAssertEqual(actions.first?.1, [encoded, .null])
         fails(.missing, try page.set(["first": .int(1), "unknown": .null]))
         fails(.invalid, try page.set(["first": .double(.infinity)]))
         fails(.resourceLimit, try page.set(["first": .string(String(repeating: "a", count: 1048577))]))
         XCTAssertTrue(view.handle("show"))
         XCTAssertEqual(actions.last?.1, actions.first?.1)
         XCTAssertEqual(readyCount, 1)
-        let reserved = LoomApp.Value.record(["\0bytes": .string("AQ=="), "\0\0bytes": .int(Int64.max)])
-        try page.set(["first": reserved, "second": .list([.bytes(Data()), .int(Int64.min)])])
+        let reserved = LoomShapeBuilder(["\0bytes", "\0\0bytes"]).make([.string("AQ=="), .int(Int.max)])
+        try page.set(["first": reserved, "second": .list([.record(["\0bytes": .string("")]), .int(Int.min)])])
+        fails(.resourceLimit, try page.set(["first": .spans(.init(plain: String(repeating: "a", count: 1048577)))]))
+        XCTAssertThrowsError(try start("state first = 0\nText(\"ready\")", ["first": .double(.infinity)]))
         view.handle("show")
-        XCTAssertEqual(actions.last?.1, [reserved, .list([.bytes(Data()), .int(Int64.min)])])
+        XCTAssertEqual(actions.last?.1, [reserved, .list([.record(["\0bytes": .string("")]), .int(Int.min)])])
         page.close()
         page.close()
         fails(.stale, try page.set([:]))
@@ -225,21 +227,26 @@ final class PageTests: XCTestCase, PageEvents {
             state key = 1
             state live = 0 from api.observe(key)
             on show() { emit("value", live) }
+            on load() { emit("needRows", "live", nil, 8) }
             Text("test")
             """, libraries: bindings, trust: .app)
         var context = LoomUIContext(theme: .light, localize: { _ in "a" })
         context.libraries = bindings
-        let host = try LoomApplicationPage(id: "test", document: doc, context: context, initialState: ["key": .int(3)], frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
-        var seen: [LoomCore.Value] = []
-        host.onEvent = { _, args in seen += args }
+        let host = LoomApplicationPage(id: "test", document: doc, context: context, initialState: ["key": .int(3)], frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        var seen: [LoomApp.Value] = [], demands: [[LoomApp.Value]] = []
+        host.onEvent = { name, args in if name == "needRows" { demands.append(args) } else { seen += args } }
         host.view.startSources()
         host.view.updateNow()
         host.view.handle("show")
-        try host.page.set(["key": .int(4)])
+        let page = try XCTUnwrap(host.page)
+        try page.set(["key": .int(4)])
         host.view.handle("show")
         XCTAssertEqual(seen, [.int(3), .int(4)])
-        host.page.close()
-        host.page.close()
+        host.view.handle("load")
+        host.view.handle("load")
+        XCTAssertEqual(demands, [[.string("live"), .null, .int(8)]])
+        page.close()
+        page.close()
         XCTAssertEqual(stopped, 2)
     }
 

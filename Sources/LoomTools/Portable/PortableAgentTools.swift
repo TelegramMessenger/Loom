@@ -95,11 +95,6 @@ public class LoomReadingTools {
     class var catalog: LoomToolSpec.Catalog { reading }
     public class var specs: [LoomToolSpec] { catalog.bound }
 
-    static var hostTopicsDescription: String {
-        let data = try? LoomToolSpec.Catalog("topics").data(schemas: false)
-        return String(decoding: data ?? Data(), as: UTF8.self)
-    }
-
     public class var schemas: String {
         guard let raw = try? catalog.data(schemas: true), let values = try? JSONSerialization.jsonObject(with: raw),
               let data = try? JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]) else { return "" }
@@ -131,9 +126,7 @@ public class LoomReadingTools {
         switch name {
         case "loom_docs":
             guard let topic = args["topic"] as? String, !topic.isEmpty else { return ["topics": LoomDocs.topics] }
-            let whole = Self.docsText(topic, host: host)
-            let result = whole.map { LoomDocs.bounded(topic, $0) } ?? LoomDocs.lookup(topic) { Self.topicText($0, host: host) }
-            guard let text = result else { throw LoomToolError("nothing named \(topic) in the docs; \"search \(topic)\" finds lines that mention it. Topics: \(LoomDocs.topics.joined(separator: ", ")); also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"") }
+            guard let text = Self.docsText(topic, host: host) else { throw LoomToolError("nothing named \(topic) in the docs; \"search \(topic)\" finds lines that mention it. Topics: \(LoomDocs.topics.joined(separator: ", ")); also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"") }
             return ["text": text]
         case "loom_strings":
             let query = try string(args, "query")
@@ -173,10 +166,11 @@ public class LoomReadingTools {
         case "loom_graph":
             let query = try string(args, "query")
             let screens = host.screens().map(\.id).filter { host.moduleImporters(of: $0) == nil }
+            lazy var prelude = fullPrelude
             return try LoomProjectGraph.slice(query, screens: screens, contracts: contracts, offset: count(args, "offset") ?? 0,
                                               limit: min(40, count(args, "limit") ?? 40), batch: 32) { id in
                 guard let source = host.source(of: id) else { throw LoomToolError("Missing " + id) }
-                return try compile(source, id: id, useCurrentSource: true)
+                return try compile(source, id: id, useCurrentSource: true, prelude: prelude)
             }
         default:
             throw LoomToolError("unknown tool \(name); tools: \(type(of: self).specs.map { $0.name }.joined(separator: ", "))")
@@ -196,15 +190,8 @@ public class LoomReadingTools {
         return id
     }
 
-    public static let noPreludeText = LoomPortableCommandLine.noPreludeText
-
-    public static func docsText(_ topic: String, host: LoomReadingHost) -> String? {
-        topicText(topic, host: host) ?? (topic == "prelude" ? noPreludeText : nil)
-    }
-
-    private static func topicText(_ topic: String, host: LoomReadingHost) -> String? {
-        LoomDocs.text(topic, prelude: host.prelude, components: topic == "reference" ? host.components() : nil,
-                      host: host.vocabulary, libraries: host.libraries)
+    static func docsText(_ topic: String, host: LoomReadingHost) -> String? {
+        LoomDocs.answer(topic, prelude: host.prelude, components: host.components(), host: host.vocabulary, libraries: host.libraries)
     }
 
     func string(_ args: [String: Any], _ key: String) throws -> String {

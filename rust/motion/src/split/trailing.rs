@@ -1,4 +1,6 @@
-use super::{BACKDROP_COVER, Drawing, Insets, Rect, SHOWING, Size, Split, Step, TimingCurve, Tween, max, min};
+use super::{
+    BACKDROP_COVER, Drawing, DrawnPane, Insets, Rect, SHOWING, Size, Split, Step, TimingCurve, Tween, max, min,
+};
 
 const REPLACING: TimingCurve = TimingCurve::new([0.25, 0.1, 0.25, 1.]);
 
@@ -17,7 +19,6 @@ pub struct Docked {
     pub is_covered: bool,
     pub has_current: bool,
     pub sees_current: bool,
-    pub has_requested: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -55,6 +56,7 @@ pub(super) struct Dock {
     pub showing: Option<Tween>,
     replacing: Option<Tween>,
     slot: Option<Rect>,
+    frame_size: Size,
     backdrop: Option<Rect>,
     backdrop_opacity: f64,
 }
@@ -74,7 +76,7 @@ impl Split {
         self.columns.available - width >= content_minimum
     }
 
-    pub fn holds(&self, pane: u64) -> bool {
+    pub(super) fn holds(&self, pane: u64) -> bool {
         let dock = &self.dock;
         let queued = dock.queued.and_then(|request| request.pane);
         [dock.current, dock.hiding, dock.outgoing, queued].contains(&Some(pane))
@@ -88,11 +90,19 @@ impl Split {
         self.dock.current.or(self.dock.hiding)
     }
 
-    pub fn take_queued(&mut self) -> Option<Request> {
+    pub(super) fn queued(&self) -> Option<u64> {
+        self.dock.queued.and_then(|request| request.pane)
+    }
+
+    pub(super) fn dock_size(&self) -> Size {
+        self.dock.frame_size
+    }
+
+    pub(super) fn take_queued(&mut self) -> Option<Request> {
         self.dock.queued.take()
     }
 
-    pub fn request(&mut self, request: Request, docked: Docked) {
+    pub(super) fn request(&mut self, request: Request, docked: Docked) {
         let dock = &mut self.dock;
         let closes = request.pane.is_none();
         let is_empty = dock.current.is_none() && dock.hiding.is_none() && dock.outgoing.is_none();
@@ -140,7 +150,7 @@ impl Split {
             if was_suspended {
                 self.dock.shown = request.width;
                 self.dock.target = request.width;
-                if docked.has_requested {
+                if self.mounted.contains(&pane) {
                     self.push(Step::WillAppear(pane, false));
                     self.push(Step::DidAppear(pane, false));
                 }
@@ -235,7 +245,7 @@ impl Split {
         }
     }
 
-    pub fn trailing(&self) -> Trailing {
+    pub(super) fn trailing(&self) -> Trailing {
         let reserved = self.reserved();
         Trailing {
             pane: self.dock.pane().filter(|_| reserved > 0.),
@@ -245,7 +255,7 @@ impl Split {
         }
     }
 
-    pub fn dock(&mut self, host: TrailingHost) -> Rect {
+    pub(super) fn dock(&mut self, host: TrailingHost) -> Rect {
         let (edges, insets, shown) = (self.shown_edges(), host.insets, self.dock.shown);
         let top = if host.is_split { insets.top } else { max(0., insets.top - host.top) };
         let x = if self.host.right_to_left {
@@ -256,11 +266,12 @@ impl Split {
         };
         let width = max(0., self.dock.shown_width - insets.leading - insets.trailing);
         let frame = Rect::new(x, top, width, max(0., host.size.height - top - insets.bottom));
+        self.dock.frame_size = frame.size;
         self.dock.slot = host.is_split.then_some(frame);
         frame
     }
 
-    pub fn undock(&mut self) -> bool {
+    pub(super) fn undock(&mut self) -> bool {
         self.dock.slot.take().is_some()
     }
 
@@ -272,7 +283,7 @@ impl Split {
         self.dock.backdrop
     }
 
-    pub fn replace(&mut self) {
+    pub(super) fn replace(&mut self) {
         let dock = &mut self.dock;
         let Some(outgoing) = dock.outgoing.filter(|_| dock.replacing.is_none()) else {
             return;
@@ -311,7 +322,7 @@ impl Split {
         }
     }
 
-    pub fn shift(&self, pane: u64, width: f64) -> f64 {
+    pub(super) fn shift(&self, pane: u64, width: f64) -> f64 {
         let dock = &self.dock;
         let width = if self.host.right_to_left { -width } else { width };
         let parallax = -self.tokens.parallax;
@@ -322,20 +333,32 @@ impl Split {
         }
     }
 
-    pub fn draw(&mut self) -> Option<Drawing> {
+    pub(super) fn draw(&mut self) -> Option<Drawing> {
         if !self.handle.is_down() {
             self.handle.drawn = self.columns.handle;
         }
         let handle = self.handle.drawn;
+        let panes: Vec<_> = self
+            .panes
+            .iter()
+            .enumerate()
+            .filter(|(_, pane)| pane.insets.is_some())
+            .map(|(order, pane)| DrawnPane { pane: pane.id, order, frame: self.shown_frame(pane) })
+            .collect();
+        for drawn in &panes {
+            self.panes[drawn.order].drawn = drawn.frame.size;
+        }
         let next = Drawing {
-            panes: self.panes.iter().filter(|pane| pane.insets.is_some()).map(|pane| pane.id).collect(),
+            panes,
             handle: (self.mode.has_handle() && handle.width() > 0. && handle.height() > 0.).then_some(handle),
             backdrop: self.dock.backdrop.map(|rect| {
                 let reaches_end = rect.max_x() >= self.host.size.width;
                 let x = if reaches_end { rect.min_x() } else { rect.max_x() - BACKDROP_COVER };
                 (x, self.tokens.dim * self.dock.backdrop_opacity)
             }),
-            docks: self.dock.slot.is_some(),
+            dock: self.dock.slot,
+            dock_corner: self.tokens.corner,
+            moves: self.runs,
         };
         if self.drawing.as_ref() == Some(&next) {
             return None;

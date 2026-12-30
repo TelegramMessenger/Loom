@@ -6,6 +6,11 @@ use loom_render::{
 };
 use std::collections::HashMap;
 
+#[path = "path_capture_tests.rs"]
+mod path_capture_tests;
+#[path = "vector_shot_tests.rs"]
+mod vector_shot_tests;
+
 #[derive(Default)]
 struct NativeHost {
     blocks: HashMap<u32, resources::ShapedText>,
@@ -239,6 +244,60 @@ fn a_shot_needs_no_pictures_and_views_of_the_app_and_a_comparison_refuses_the_pa
         assert!(pixels[side(30.) * side(20.)..side(40.) * side(20.)].iter().all(|p| *p == [255, 0, 0, 255]), "{scale}");
         assert!(pixels[side(40.) * side(20.)..].iter().all(|p| *p == [0, 255, 0, 255]), "{scale}");
     }
+}
+
+#[test]
+fn a_shot_measures_and_draws_the_pictures_of_the_theme_folder() {
+    use loom_render::software::paint_on_background;
+    let options = loom_compiler::Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &loom_compiler::libraries::Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let source = r##"VStack(spacing: 0) {
+        Image("mark")
+        Image("mark").tint("#ff0000")
+        Image("mark").flipsForRightToLeft()
+        Image("unavailablethemeicon").symbol(size: 4, fallback: "mark").frame(width: 4, height: 2).tint("#ff0000")
+    }"##;
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let _guard = media::tests::exclusive();
+    let folder = std::env::temp_dir().join(format!("loom-theme-shot-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let halves = |x, _| image::Rgba(if x < 4 { [0, 0, 255, 255] } else { [0, 255, 0, 128] });
+    image::RgbaImage::from_fn(8, 4, halves).save(folder.join("mark.png")).unwrap();
+    image::RgbaImage::from_pixel(8, 4, image::Rgba([255, 0, 0, 255])).save(folder.join("unavailablethemeicon.png")).unwrap();
+    for (scale, right_to_left) in [(1f32, false), (2., false), (2., true)] {
+        let size = Size { width: 4., height: 8. };
+        let mut surface = PageSurface { viewport: size, right_to_left, ..Default::default() };
+        surface.grid.backing = scale.into();
+        let mut host = DesktopMeasurer::new(scale.into());
+        host.proof(false);
+        host.set_theme_pictures(Some(&folder));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let image = with_glyphs(|glyphs| {
+            let mut native = NativePage::default();
+            let prepared = native.shot_scene(&snapshot).unwrap();
+            let runtime = prepared.frame();
+            let commands = [Command::Layers(TableRange { start: 0, count: runtime.display.layers.len() as u32 })];
+            let list = DisplayList { commands: &commands, ..Default::default() };
+            let screen = Surface { width: 4., height: 8., scale, effects: true };
+            paint_on_background(screen, list, runtime, glyphs, &DesktopPictures, None).unwrap()
+        });
+        let pixels = image.bgra().as_chunks::<4>().0;
+        let side = |points: f32| (points * scale) as usize;
+        let row = |y: f32| [0.5, 3.5].map(|x| pixels[side(y) * side(4.) + side(x)]);
+        let [plain, tinted] = [[[255, 0, 0, 255], [0, 128, 0, 128]], [[0, 0, 255, 255], [0, 0, 128, 128]]];
+        let last = if right_to_left { [plain[1], plain[0]] } else { plain };
+        assert_eq!([row(1.), row(3.), row(5.), row(7.)], [plain, tinted, last, tinted], "{scale} {right_to_left}");
+    }
+    DesktopMeasurer::new(1.).set_theme_pictures(None);
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
@@ -2981,6 +3040,59 @@ fn rows_that_only_move_are_drawn_from_the_frame_before() {
 }
 
 #[test]
+fn nested_blends_paint_placed_and_clipped_content_once_with_or_without_capture() {
+    use loom_render::{bindings::PageScene, page_paint::PagePaint};
+    use scene_batch::{BLEND_CAPTURE, MEDIA_DRAWS};
+    let _guard = media::tests::exclusive();
+    let mut host = NativeHost::default();
+    let surface = PageSurface { viewport: Size { width: 48., height: 28. }, ..Default::default() };
+    let bytes = scroll_document(r##"ZStack {
+        Rect().fill("#ff0000").frame(width: 48, height: 28)
+        Rect().fill("#00ff00").frame(width: 24, height: 12)
+    }.frame(width: 48, height: 28)"##);
+    let probe = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let snapshot = probe.snapshot().unwrap();
+    let mut native = NativePage::default();
+    let child = native.proof_scene(&snapshot).unwrap();
+    let paint = |blend: &str, opacity: f64, clip: &str, x: i32, capture_blend: bool| {
+        let bytes = scroll_document(&format!(r##"ZStack {{
+            Rect().fill("#0000ff").frame(width: 60, height: 40)
+            ZStack {{
+                Media("probe").frame(width: 48, height: 28){blend}
+            }}.frame(width: 30, height: 20).cornerRadius(5){clip}.offset(x: {x}, y: 3).opacity({opacity}){blend}
+        }}.frame(width: 60, height: 40)"##));
+        let surface = PageSurface { viewport: Size { width: 60., height: 40. }, ..Default::default() };
+        let mut host = NativeHost::default();
+        let mut window = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        window.set_scene_only(true);
+        let parent = window.step(&[], &[], surface, &mut host).unwrap();
+        let mut pages = Vec::new();
+        PagePaint::new(parent.session).hosted_pages(parent.display, &mut pages, |_, _| Ok(Some(child.frame()))).unwrap();
+        assert_eq!(pages.len(), 1);
+        let scene = PageScene::new(&parent, Prepared { hosted: &pages, ..Default::default() });
+        let mut capture = Capture::open(60., 40., 1.).unwrap();
+        BLEND_CAPTURE.set(capture_blend);
+        MEDIA_DRAWS.replace(Some(Vec::new()));
+        let result = capture.render(scene.revision(), scene.frame());
+        BLEND_CAPTURE.set(true);
+        let draws = MEDIA_DRAWS.take().unwrap();
+        let pixels = result.unwrap().unwrap();
+        assert_eq!(draws, [(capture_blend, 1., opacity)], "{blend} {opacity} {clip} {x}");
+        pixels
+    };
+    let multiply = r#".blend("multiply")"#;
+    let plain = |opacity| paint("", opacity, ".clip()", 5, false);
+    for opacity in [1., 0.5] {
+        let expected = plain(opacity);
+        assert!(paint(multiply, opacity, ".clip()", 5, false) == expected);
+        assert!(paint(multiply, opacity, ".clip()", 5, true) != expected);
+        assert!(paint("", opacity, "", 5, false) != expected);
+        assert!(paint("", opacity, ".clip()", 0, false) != expected);
+    }
+    assert!(plain(1.) != plain(0.5));
+}
+
+#[test]
 fn a_nested_scroll_replays_the_same_rows_as_a_standalone_page() {
     use loom_render::{bindings::PageScene, page_paint::PagePaint};
     let _guard = media::tests::exclusive();
@@ -3061,6 +3173,85 @@ fn a_hosted_page_does_not_inherit_the_parent_scroll_view() {
             let shot = capture.expose().unwrap();
             let factor = scale as u32;
             assert_eq!([3, 10, 16].map(|y| shot.get_pixel(30 * factor, (top + y) * factor).0), [red, green, blue]);
+        }
+    }
+}
+
+#[test]
+fn a_carried_picture_moves_only_the_mask_when_attached_to_the_viewport() {
+    use loom_render::presentation::Motion;
+
+    let _guard = media::tests::exclusive();
+    let pixels: Vec<u8> = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]].iter().flat_map(|band| band.repeat(60 * 20)).collect();
+    let picture = resources::DecodedPicture::rgba(60, 60, &pixels).unwrap();
+    let viewport = rect(0., 0., 60., 60.);
+    let mut capture = Capture::open(60., 60., 1.).unwrap();
+    capture.render(Revision { session: 1, display: 1, resources: 1 }, DisplayList::default()).unwrap();
+    let draw = |offset: f64| {
+        crate::desktop::stage::begin(viewport, 1.);
+        let strip = stage(|s| s.begin_strip(0., 80.)).unwrap();
+        let area = Frame { x: 0., y: 0., width: 60., height: 60. };
+        let pictures = [0., 30.].map(|x| Picture {
+            handle: picture.handle().unwrap(), time: 0., tint: None, opacity: 1., grows: 0.,
+            shape: BoxShape { frame: Frame { x, y: 20. - offset, width: 30., height: 40. }, ..Default::default() },
+            image: Frame { y: if x == 0. { 0. } else { -offset }, ..area },
+        });
+        let list = DisplayList {
+            commands: &[Command::Picture(0), Command::Picture(1)], pictures: &pictures,
+            attached: &[(0, area)], ..Default::default()
+        };
+        Batch::new(list, true).draw(list.commands, 1.).unwrap();
+        stage(|s| s.end_strip(strip));
+        crate::desktop::stage::end()
+    };
+    let mut scene = draw(0.);
+    let motion = Motion::to(1., 0., 0., 20., 0.25).unwrap();
+    scene.carry(ScrollBand { generation: 3, items: 0..2, viewport, prepared: 0. ..=20., origin: 0., motion }, 1.).unwrap();
+    let shown = capture.present(scene.step(1.25).unwrap()).unwrap();
+    assert_ne!(shown.get_pixel(10, 10), shown.get_pixel(40, 10));
+    assert!(shown == capture.present(draw(20.)).unwrap());
+}
+
+#[test]
+fn a_prepared_pin_takes_a_new_picture_and_follows_its_limits_through_a_flight() {
+    use crate::desktop::stage;
+    use loom_render::{drawing::PinBounds, presentation::Motion};
+
+    let _guard = media::tests::exclusive();
+    let cold = resources::DecodedPicture::rgba(4, 4, &[250, 250, 250, 255].repeat(16)).unwrap();
+    let ready = resources::DecodedPicture::rgba(4, 4, &[10, 100, 220, 255].repeat(16)).unwrap();
+    let cold = media::still(cold.handle().unwrap()).unwrap();
+    let ready = media::still(ready.handle().unwrap()).unwrap();
+    let viewport = rect(0., 0., 60., 60.);
+    let pins = [
+        PinBounds { start: 68.25, end: 110., height: 12., line: 24. },
+        PinBounds { start: -20., end: 66., height: 12., line: 6. },
+    ];
+    for scale in [1., 2.] {
+        let mut capture = Capture::open(60., 60., scale).unwrap();
+        capture.render(Revision { session: 1, display: 1, resources: 1 }, DisplayList::default()).unwrap();
+        let draw = |offset: f64, first| {
+            stage::begin(viewport, scale);
+            let strip = stage(|s| s.begin_strip(0., 180.)).unwrap();
+            stage::image(media::Draw::whole(rect(0., -offset as f32, 4., 8.), ready.clone()));
+            stage(|s| s.end_strip(strip));
+            for (pin, x, image) in [(pins[0], 4., first), (pins[1], 36., ready.clone())] {
+                let y = pin.placement(offset, scale.into(), 60., std::iter::empty()).shift;
+                let start = stage(|s| s.begin_pin()).unwrap();
+                stage::image(media::Draw::whole(rect(x, y as f32, 12., 12.), image));
+                stage(|s| s.end_pin(start, pin, y));
+            }
+            stage::end()
+        };
+        let mut scene = draw(0., cold.clone());
+        let motion = Motion::to(1., 0., 0., 120., 1.).unwrap();
+        scene.carry(ScrollBand { generation: 3, items: 0..1, viewport, prepared: 0. ..=120., origin: 0., motion }, 1.).unwrap();
+        assert!(scene.replace_picture(cold.id, &ready, [0.; 4]).is_some());
+        for tick in 1..=100 {
+            let time = 1. + f64::from(tick) / 100.;
+            let actual = capture.present(scene.step(time).unwrap()).unwrap();
+            let fresh = capture.present(draw(motion.sample(time).position, ready.clone())).unwrap();
+            assert!(actual == fresh, "tick {tick} scale {scale}");
         }
     }
 }
@@ -3541,6 +3732,48 @@ fn same_pixels_after_reusing_rounded_blurred_rows() {
 }
 
 #[test]
+fn digit_roll_keeps_the_colors_background_and_inline_picture() {
+    use safer_ffi::prelude::char_p;
+    use super::super::loom_host_page_inline_media;
+    thread_local! { static FRAMES: std::cell::RefCell<Vec<[f64; 4]>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    extern "C" fn supply(_: u64, _: u32, _: u32, _: u32, _: char_p::Raw, x: f64, y: f64, width: f64, height: f64, _: bool) {
+        FRAMES.with_borrow_mut(|frames| frames.push([x, y, width, height]));
+    }
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let shot = |first: &str, last: &str, roll: &str, now: f64| {
+        let bytes = scroll_document(&format!(r##"VStack(alignment: .leading) {{ Text(spans: [["text": "{first} ", "color": "#ff0000", "size": 20], ["emoji": "7", "text": "7"], ["text": "{last}", "weight": "bold", "background": "#00ff0080"]]).font(size: 30, design: .monospaced){roll} }}.padding(20)"##));
+        let surface = PageSurface { viewport: Size { width: 320., height: 160. }, now, ..Default::default() };
+        let mut measure = DesktopMeasurer::new(1.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.step(&[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        let mut capture = Capture::open(320., 160., 1.).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        (capture.expose().unwrap(), FRAMES.take())
+    };
+    for host in [false, true] {
+        loom_host_page_inline_media(host.then_some(supply));
+        let pending = shot("12", "+34", ".roll(pending: true, at: 0)", 0.);
+        let half = shot("26", "+08", r#".roll(at: 10, duration: 1, turns: 0, curve: "linear")"#, 10.5);
+        let zero = shot("00", "+00", "", 0.);
+        let plain = shot("12", "+34", "", 0.);
+        let expected = shot("13", "+04", "", 0.);
+        loom_host_page_inline_media(None);
+        assert!(plain.0 != zero.0);
+        if host {
+            assert_eq!(pending.1.len(), 1);
+            assert!(pending.1[0][2] > 0. && pending.1[0][3] > 0.);
+            assert_eq!(pending.1, zero.1);
+            assert_eq!(half.1, expected.1);
+        }
+        assert!(pending.0 == zero.0, "pending host={host}");
+        assert!(half.0 == expected.0, "half host={host}");
+    }
+}
+
+#[test]
 fn a_roll_turns_the_digits_in_and_ends_as_the_plain_text() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 
@@ -3598,6 +3831,40 @@ fn a_roll_turns_the_digits_in_and_ends_as_the_plain_text() {
     let (finished, moves_on) = hosted_frame(2., &[]);
     assert!(!moves_on && finished == plain);
     assert!(hosted_frame(3., &[]) == (plain, false));
+}
+
+#[test]
+fn a_reveal_of_changing_letters_uses_the_text_underneath() {
+    let _guard = media::tests::exclusive();
+    let drawn = |text: &str, tracks: &str| {
+        let source = format!(r##"ZStack {{ Text("{text}").font(24).background("#ffff00").frame(width: 160, height: 60).keyframes({tracks}, duration: 1).scrub(by: 0.5) }}.frame(width: 200, height: 100)"##);
+        let bytes = scroll_document(&source);
+        let mut capture = Capture::open_on(200., 100., 1., Some(0xffffffff)).unwrap();
+        let mut measure = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 200., height: 100. }, renders_frames: true, ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.step(&[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        let text_instance = snapshot.session.instances().iter().position(|item| item.kind == loom_render::Kind::Text as u8).unwrap();
+        let bands = scene.frame().resources.reveal_bands(text_instance as u32).unwrap().map(<[Frame]>::to_vec);
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        (capture.expose().unwrap(), bands)
+    };
+    let letters = r#"text: ["MMMM", "WWWW"]"#;
+    let combined = format!("{letters}, reveal: [0, 4]");
+    let hidden = drawn("iiii", "opacity: [0, 0]").0;
+    let (plain, bands) = drawn("iiii", "reveal: [0, 4]");
+    let part = bands.unwrap().last().copied().unwrap();
+    let edge = part.x + part.width;
+    let half = format!("{letters}, maskRect: [[0, 0, {edge}, 60], [0, 0, {edge}, 60]]");
+    let changed = drawn("iiii", &combined).0;
+    let clipped = drawn("iiii", &half).0;
+    let empty = drawn("", letters).0;
+    let empty_revealed = drawn("", &combined).0;
+    assert!(changed != plain);
+    assert!(empty != hidden);
+    assert_eq!((changed == clipped, empty_revealed == hidden), (true, true));
 }
 
 #[test]
@@ -3696,6 +3963,42 @@ fn a_blurred_picture_keeps_its_round_corners_and_the_background_of_its_view() {
         assert_eq!([beside, background, picture], [white, green, red]);
         assert_ne!(vector, white);
     }
+}
+
+#[test]
+fn a_glyph_range_fades_between_only_the_visible_parts() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let _guard = media::tests::exclusive();
+    let bytes = scroll_document(r##"state text = "AAA111"
+        Text(text).font(20).color("#ff0000").glyphRange(0, 3).contentTransition("textMorph")
+            .frame(width: 160, height: 40, alignment: .topLeading)"##);
+    let mut capture = Capture::open(160., 40., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 160., height: 40. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut native = NativePage::default();
+    let mut show = |now, value: &str| {
+        surface.now = now;
+        let change = PageEvent::Set(SlotId(0), StateInput::Text(value));
+        let snapshot = page.step(&[change], &[], surface, &mut measure).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        let fade = snapshot.display.layers.iter().find_map(|layer| scene.frame().resources.text_parts(layer).ok()?.dissolved);
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        (capture.expose().unwrap(), fade)
+    };
+    let before = show(1., "AAA111").0;
+    let start = show(2., "BBB222").0;
+    let (middle, fade) = show(2.06, "BBB222");
+    let after = show(3., "BBB222").0;
+    assert!(start == before);
+    assert!(fade.is_some_and(|p| p > 0. && p < 1.));
+    assert!(middle != before && middle != after && before != after);
+    show(4., "AAA");
+    assert!(show(5., "AAA").0 == before);
+    show(6., "BBB");
+    assert!(show(6.06, "BBB").0 == middle);
+    assert!(show(7., "BBB").0 == after);
 }
 
 #[test]
@@ -3897,6 +4200,31 @@ fn changing_note() -> Vec<u8> {
 }
 
 #[test]
+fn registering_text_waits_for_a_layout_before_remeasuring_a_row() {
+    use loom_render::page_text::host_text::{HostTextEntry, HostTextLayout};
+
+    let _guard = media::tests::exclusive();
+    let surface = PageSurface { viewport: Size { width: 140., height: 44. }, now: 1., ..Default::default() };
+    let mut measure = DesktopMeasurer::new(1.);
+    let bytes = changing_note();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let layout = || HostTextEntry::Ready(HostTextLayout {
+        size: Size { width: 130., height: 40. }, baseline: None, lines: 1, steps: Vec::new(),
+    });
+
+    assert!(page.set_host_texts(&["note"]).is_empty());
+    page.step(&[], &[], surface, &mut measure).unwrap();
+    assert_eq!(page.needed_host_texts(), &[("note".to_owned(), 0)]);
+    assert_eq!(page.put_host_text_layouts(vec![("note".into(), 0, layout())]).len(), 1);
+    page.step(&[], &[], surface, &mut measure).unwrap();
+    assert!(page.needed_host_texts().is_empty());
+    assert!(page.set_host_texts(&["note", "next"]).is_empty());
+    assert_eq!(page.set_host_texts(&["next"]).len(), 1);
+    page.put_host_text_layouts(vec![("note".into(), 0, layout())]);
+    assert_eq!(page.set_host_texts(&["note", "next"]).len(), 1);
+}
+
+#[test]
 fn a_selection_shows_in_a_text_that_moves_its_letters() {
     use loom_render::{
         page_text::host_text::{HostTextEntry, HostTextFont, HostTextLayout, HostTextPiece, HostTextStep},
@@ -3968,6 +4296,50 @@ fn hidden_words_that_the_app_has_laid_out_are_moving_dust() {
 }
 
 #[test]
+fn replacing_a_hosted_layout_settles_its_words_while_the_same_registration_keeps_moving() {
+    use loom_render::{
+        page_text::host_text::{HostTextEntry, HostTextFont, HostTextLayout, HostTextPiece, HostTextStep},
+        runtime::{PageEvent, SlotId, StateInput},
+    };
+
+    let _guard = media::tests::exclusive();
+    let bytes = scroll_document(r#"state text = []
+        Text(spans: text).contentTransition("textMorph")"#);
+    let mut surface = PageSurface { viewport: Size { width: 140., height: 44. }, ..Default::default() };
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut capture = Capture::open(140., 44., 1.).unwrap();
+    for (name, generation) in [("note", 2), ("next", 1)] {
+        surface.now = 0.;
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        page.set_host_texts(&["note", "next"]);
+        let mut show = |now, id: &str, version, text: &str| {
+            surface.now = now;
+            let fields = [("gen", StateInput::Int(version)), ("host", StateInput::Text(id)), ("text", StateInput::Text(text))];
+            let spans = [StateInput::Record(&fields)];
+            let events = [PageEvent::Set(SlotId(0), StateInput::List(&spans))];
+            let font = HostTextFont { family: String::new(), size: 13., weight: 400., features: String::new() };
+            let piece = HostTextPiece { text: text.into(), font, kern: 0., flags: 0, color: Some([1.; 4]), x: 0., baseline: 14. };
+            let layout = HostTextLayout {
+                size: Size { width: 130., height: 40. }, baseline: None, lines: 1, steps: vec![HostTextStep::Letters(piece)],
+            };
+            page.put_host_text_layouts(vec![(id.into(), version, HostTextEntry::Ready(layout))]);
+            let snapshot = page.step(&events, &[], surface, &mut measure).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            capture.expose().unwrap()
+        };
+        let old = show(1., "note", 0, "at nine");
+        let start = show(2., "note", 1, "at about nine");
+        let moving = show(2.06, "note", 1, "at about nine");
+        let replaced = show(2.1, name, generation, "at about nine");
+        let settled = show(3., name, generation, "at about nine");
+        assert!(old == start && moving != old && moving != settled);
+        assert!(replaced == settled, "{name} {generation}");
+    }
+}
+
+#[test]
 fn a_changed_text_that_the_app_has_laid_out_moves_its_letters() {
     use loom_render::{
         page_text::host_text::{HostTextEntry, HostTextFont, HostTextLayout, HostTextPiece, HostTextStep},
@@ -4012,6 +4384,23 @@ fn a_changed_text_that_the_app_has_laid_out_moves_its_letters() {
         let [_, still, start, .., rest] = show(old(), new(), moves, reduces_motion);
         assert!(still == before && start == after && rest == after, "{moves} {reduces_motion}");
     }
+
+    let marked = |mut steps: Vec<HostTextStep>| {
+        steps.push(HostTextStep::Fill { rect: loom_render::Frame { x: 0., y: 20., width: 40., height: 3. }, color: red });
+        steps
+    };
+    let ink = |picture: &image::RgbaImage| picture.pixels().map(|p| u32::from(p[0].saturating_sub(p[1]))).sum::<u32>();
+    let [_, before, start, middle, gone, end] = show(marked(old()), new(), true, false);
+    assert!(ink(&before) > 80 * 255);
+    assert_eq!(ink(&start), ink(&before));
+    assert!(0 < ink(&middle) && ink(&middle) < ink(&start));
+    assert!(gone == second);
+    assert_eq!(ink(&end), 0);
+    let [_, _, start, waiting, middle, end] = show(old(), marked(new()), true, false);
+    assert!(waiting == first);
+    assert_eq!(ink(&start), 0);
+    assert!(0 < ink(&middle) && ink(&middle) < ink(&end));
+    assert_eq!(ink(&end), ink(&before));
 
     let styled = || {
         vec![
@@ -4202,6 +4591,41 @@ fn a_view_leaves_inside_a_small_or_turned_container() {
     near(leave([0.5, 90.], [0.5, 90.], [0.5, 90.]), small_turned);
     near(leave([0.5, 0.], [0.5, 0.], [1., 90.]), large_turned);
     near(leave([1., 90.], [1., 90.], [0.5, 0.]), small);
+}
+
+#[test]
+fn a_tilted_wallpaper_keeps_its_blended_pattern_on_the_window() {
+    let _guard = media::tests::exclusive();
+    let paint = |pattern: &str, turn: &str, child: &str, shade| {
+        let wall = format!(r##"Rect().gradient(colors: ["#6080a0", "#6080a0"], type: "wallpaper"{pattern}).frame(width: 120, height: 100)"##);
+        let view = if child.is_empty() { wall } else { format!("ZStack {{ {wall}{child} }}") };
+        let bytes = scroll_document(&format!("ZStack {{ {view}{turn} }}.frame(width: 160, height: 120)"));
+        let surface = PageSurface { viewport: Size { width: 160., height: 120. }, ..Default::default() };
+        let mut capture = Capture::open(160., 120., 1.).unwrap();
+        let shared = if shade == 0 { 0 } else { shared_image(shade) };
+        HOST_IMAGES.set(HostImages { shared, ..Default::default() });
+        media::named_pictures::loom_host_page_image_source(Some(host_image));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut NativeHost::default()).unwrap();
+        let mut native = NativePage::default();
+        let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        media::named_pictures::loom_host_page_image_source(None);
+        capture.expose().unwrap()
+    };
+    let turn = r#".rotation3D(30, axis: "y")"#;
+    let stars = r#", pattern: "stars""#;
+    let absent = r#", pattern: "missing""#;
+    let missing = paint(absent, turn, "", 0);
+    let shown = paint(stars, turn, "", 255);
+    assert!(shown != missing);
+    for image in [&shown, &missing] {
+        let background = image.get_pixel(0, 60);
+        let width = (0..160).filter(|&x| image.get_pixel(x, 60) != background).count();
+        assert!((103..=105).contains(&width), "{width}");
+    }
+    assert!(missing != paint("", turn, "", 0));
+    let rotated = ".rotation(20)";
+    assert!(paint(absent, turn, rotated, 0) == paint("", turn, rotated, 0));
 }
 
 #[test]
@@ -5482,11 +5906,12 @@ fn each_field_tells_its_text_and_the_edited_one_its_places() {
     }
     let mut dots = TextEdit::new("••••", 0, false);
     dots.select(0, 4);
-    for edit in [None, Some(&dots)] {
-        let (told, unseen, _) = told("Secure", edit);
-        assert!(told.is_none() && unseen.is_none());
+    for name in ["Secure", "Secret"] {
+        for edit in [None, Some(&dots)] {
+            let (told, unseen, _) = told(name, edit);
+            assert!(told.is_none() && unseen.is_none(), "{name}");
+        }
     }
-    assert!(page.snapshot().unwrap().access.iter().all(|node| node.label != "Secret"));
 }
 
 #[test]
@@ -6731,7 +7156,7 @@ fn taken_ask() -> (u32, u64, Vec<u8>) {
 
 fn shown_frames(players: &mut resources::MediaPlayers, is_shown: bool) -> u32 {
     players.begin(0., true, [7].into_iter());
-    let image = is_shown.then(|| players.frame_picture(7, 0, "frames:k:loop", [2, 2], false));
+    let image = is_shown.then(|| players.frame_picture(7, 0, "frames:k:loop", [2, 2], false, true));
     players.finish_frames();
     image.map_or(0, |image| image.id)
 }
@@ -6764,7 +7189,7 @@ fn identical_loop_frames_only_keep_pace_when_the_player_emits_events() {
     let mut players = resources::MediaPlayers::default();
     let mut show = |name, emits| {
         players.begin(0., true, [7].into_iter());
-        let id = players.frame_picture(7, 0, name, [2, 2], emits).id;
+        let id = players.frame_picture(7, 0, name, [2, 2], emits, true).id;
         players.finish_frames();
         (id, players.moves(), players.waits(true))
     };
@@ -6791,6 +7216,50 @@ fn identical_loop_frames_only_keep_pace_when_the_player_emits_events() {
         let (id, moves, waits) = show(name, true);
         assert_ne!(id, 0);
         assert_eq!((moves, waits), (true, false));
+        if frames > 4 {
+            crate::desktop::window::set_test_time(Some(crate::desktop::window::now() + 2.5));
+            show(name, false);
+            let (kind, request, _) = taken_ask();
+            assert_eq!(kind, 2);
+            assert!(loom_frames_deliver(request, stride, pixels[..row * 2].into()));
+            let (_, moves, waits) = show(name, false);
+            assert!(!moves && waits);
+            assert!(show(name, true).1);
+            crate::desktop::window::set_test_time(None);
+        }
+    }
+}
+
+#[test]
+fn only_the_frames_in_the_selected_range_and_rate_need_to_be_equal() {
+    use media::frame_pictures::{loom_frames_deliver, loom_frames_opened};
+    let _guard = media::tests::exclusive();
+    let mut players = resources::MediaPlayers::default();
+    let mut show = |name, emits| {
+        players.begin(0., true, [7].into_iter());
+        let id = players.frame_picture(7, 0, name, [2, 2], emits, true).id;
+        players.finish_frames();
+        (id, players.moves())
+    };
+    for (name, key, count, changes) in [
+        ("frames:even:loop:rate=30", b"even".as_slice(), 3, false),
+        ("frames:late:loop:from=3", b"late".as_slice(), 3, false),
+        ("frames:one:loop:from=2:to=2", b"one".as_slice(), 1, false),
+        ("frames:last:loop:rate=30", b"last".as_slice(), 3, true),
+    ] {
+        assert_eq!(show(name, false).0, 0);
+        assert_eq!(taken_ask(), (1, 0, key.to_vec()));
+        loom_frames_opened(key.into(), 2, 2, 6, 60, false);
+        assert_eq!(show(name, false).0, 0);
+        let (kind, request, _) = taken_ask();
+        assert_eq!(kind, 2);
+        let mut pixels = vec![255; count * 16];
+        if changes { pixels[(count - 1) * 16] = 0; }
+        assert!(loom_frames_deliver(request, 8, pixels.as_slice().into()), "{name}");
+        let (id, moves) = show(name, false);
+        assert_ne!(id, 0);
+        assert_eq!(moves, changes, "{name}");
+        assert!(show(name, true).1, "{name}");
     }
 }
 
@@ -6844,7 +7313,7 @@ fn a_frames_picture_takes_a_tint_only_when_its_source_says_so() {
         let mut players = resources::MediaPlayers::default();
         let mut show = |players: &mut resources::MediaPlayers| {
             players.begin(0., true, [7].into_iter());
-            let image = players.frame_picture(7, 0, &name, [2, 2], false);
+            let image = players.frame_picture(7, 0, &name, [2, 2], false, true);
             players.finish_frames();
             image
         };
@@ -7138,6 +7607,30 @@ fn a_reused_list_keeps_its_measured_strip() {
 }
 
 #[test]
+fn window_batches_reuse_resources_only_until_a_document_change() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let bytes = scroll_band_document();
+    let mut rows = KeptRows::open(&bytes, 0);
+    rows.page.with_session(|session| {
+        let id = session.instances().iter().find(|i| session.lazy_rows(i.identity).is_some()).unwrap().identity;
+        let start = session.revision();
+        session.step(&[PageEvent::Rows(id, 0..6)])?;
+        session.step(&[PageEvent::Rows(id, 0..8)])?;
+        assert!(session.only_row_windows_since(start));
+        session.step(&[PageEvent::Set(SlotId(1), StateInput::Int(3))])?;
+        assert!(!session.only_row_windows_since(start));
+        let changed = session.revision();
+        session.step(&[PageEvent::Rows(id, 0..10)])?;
+        assert!(session.only_row_windows_since(changed));
+        assert!(!session.only_row_windows_since(start));
+        Ok(())
+    }).unwrap();
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
 fn a_fling_places_one_instance_per_unchanged_row_and_matches_a_fresh_page() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
     let _guard = media::tests::exclusive();
@@ -7302,6 +7795,72 @@ fn a_released_page_moves_the_rows_and_the_indicator_under_both_glass_bars() {
 }
 
 #[test]
+fn a_returning_row_shows_the_edit_new_avatar_and_current_loop_frame() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    use crate::desktop::window::set_test_time;
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let bytes = scroll_document(r##"
+        state title = "before"
+        state items = range(60)
+        ScrollView {
+            List(spacing: 0) {
+                for i in items key i {
+                    ZStack(alignment: .topLeading) {
+                        Rect().fill("#abcdef").frame(width: 200, height: 40)
+                        if i == 0 { Image("avatar").frame(width: 16, height: 16) }
+                        Text(i == 0 ? title : "row \(i)").font(size: 14).color("#222222").offset(x: 25)
+                        Media("frames:return:loop").frame(width: 16, height: 16).offset(x: 160)
+                    }.frame(width: 200, height: 40)
+                }.rowHeight(40)
+            }
+        }.frame(width: 200, height: 120)
+    "##);
+    let mut rows = KeptRows::open(&bytes, 0);
+    rows.surface.viewport = Size { width: 200., height: 120. };
+    rows.surface.renders_frames = true;
+    let instance = {
+        let s = rows.page.snapshot().unwrap();
+        (0..s.session.instances().len()).find(|&i| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll)).unwrap() as u32
+    };
+    let mut capture = Capture::open(200., 120., 1.).unwrap();
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(70));
+    let mut seen = Vec::new();
+    for tick in 0..=12 {
+        let distance = match tick { 4 => 720., 8 => -720., _ => 0. };
+        if tick == 5 {
+            HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(190));
+            media::named_pictures::loom_host_page_registered_image_changed();
+        }
+        let edits = [PageEvent::Set(SlotId(0), StateInput::Text(if tick == 5 { "edited" } else { "before" }))];
+        let events = if matches!(tick, 5 | 12) { &edits[..] } else { &[] };
+        rows.surface.now = 1. + tick as f64 * 0.024;
+        set_test_time(Some(rows.surface.now));
+        let s = rows.page.step(events, &[Scroll { instance, distance }], rows.surface, &mut rows.host).unwrap();
+        let first = s.session.instances().iter().find(|i| i.row_index == Some(0)).map(|i| i.identity);
+        let scene = rows.native.proof_scene(&s).unwrap();
+        capture.render(scene.revision(), scene.frame()).unwrap();
+        let pixels = capture.expose().unwrap();
+        if matches!(tick, 3 | 8 | 12) {
+            let label = image::imageops::crop_imm(&pixels, 24, 0, 128, 38).to_image();
+            seen.push((first.unwrap(), pixels[(5, 5)].0, label, pixels[(164, 4)].0));
+        } else if tick == 5 {
+            assert!(first.is_none());
+        }
+        answer_two_frames();
+    }
+    set_test_time(None);
+    media::named_pictures::loom_host_page_image_source(None);
+    let [before, back, restored] = seen.as_slice() else { unreachable!() };
+    assert_ne!(before.0, back.0);
+    assert_eq!((before.1[2], back.1[2], restored.1[2]), (70, 190, 190));
+    assert!(before.2 != back.2 && before.2 == restored.2);
+    assert_eq!(before.3, [0, 255, 0, 255]);
+    assert_eq!(back.3, [0, 0, 255, 255]);
+    assert_eq!(restored.3, before.3);
+}
+
+#[test]
 fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
     use loom_render::{motion::Edges, presentation::{Motion, FlingCurve}};
     let _guard = media::tests::exclusive();
@@ -7311,10 +7870,13 @@ fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
     assert_ne!(list, transparent);
     let clipped = transparent.replace(".onTap { selected = i }", ".clip().onTap { selected = i }");
     assert_ne!(clipped, transparent);
-    for source in [&clipped[..], list, include_str!("scroll-messages.loom"), &transparent] {
+    let messages = include_str!("scroll-messages.loom");
+    let cases = [&clipped[..], list, messages, &transparent].map(|source| (source, 4250., false));
+    for (source, speed, sliced) in cases.into_iter().chain([list, messages].into_iter().flat_map(|source| [(source, 4250., true), (source, -4250., true)])) {
         let bytes = scroll_document(source);
         let mut rows = KeptRows::open(&bytes, 0);
         let mut reference = KeptRows::open(&bytes, 0);
+        rows.page.set_looks_ahead(sliced);
         HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(70));
         let surface = Surface { width: 360., height: 800., scale: 2., effects: true };
         let instance = {
@@ -7337,16 +7899,23 @@ fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
             rows.presenter.scene.clone().unwrap()
         };
         for rows in [&mut rows, &mut reference] {
-            stage(rows, 869., 0.01, &mut capture);
-            stage(rows, 7., 0.02, &mut capture);
-            stage(rows, 8., 0.03, &mut capture);
+            if speed < 0. {
+                stage(rows, 6550., 0.005, &mut capture);
+                stage(rows, -950., 0.01, &mut capture);
+                stage(rows, -7., 0.02, &mut capture);
+                stage(rows, -8., 0.03, &mut capture);
+            } else {
+                stage(rows, 869., 0.01, &mut capture);
+                stage(rows, 7., 0.02, &mut capture);
+                stage(rows, 8., 0.03, &mut capture);
+            }
         }
         let mut scene = rows.presenter.scene.clone().unwrap();
         let at = gpui::point(px(170.), px(420.));
         let mut last = scene.indicator_offset().unwrap();
         let mut previous = last;
         let edges = Edges { furthest: scene.scroll_limit().unwrap(), length: 800., bounces_at_start: false, bounces_at_end: false };
-        let motion = Motion::fling(0.03, last, 4250., edges, 2., FlingCurve::Android).unwrap();
+        let motion = Motion::fling(0.03, last, speed, edges, 2., FlingCurve::Android).unwrap();
         let band = scene.strip(at, 5, |_| Some(motion)).unwrap();
         assert!(!band.prepared.contains(&motion.target()));
         scene.carry(band, 0.03).unwrap();
@@ -7357,9 +7926,12 @@ fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
             frames += 1;
             let time = 0.03 + f64::from(frames) * interval;
             let sample = motion.sample(time);
+            let planned = scene.refill_at(5, interval, true);
             scene = scene.step(time).unwrap_or_else(|| panic!("gap at frame {frames} offset {}", sample.position));
             assert_eq!(scene.scroll_sample(5), Some(sample));
-            let refill = scene.refill_at(5, interval).is_some();
+            let refill = scene.refill_at(5, interval, false).is_some();
+            assert_eq!(planned.is_some(), refill);
+            if let Some(planned) = planned { assert!((time - planned).abs() < 1e-9); }
             if refill || sample.finished || frames == 1 || frames % 12 == 0 {
                 reference.presenter = Presenter::default();
                 reference.native = NativePage::default();
@@ -7370,16 +7942,128 @@ fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
             }
             if sample.finished { break; }
             if refill {
-                scene = stage(&mut rows, sample.position - last, time, &mut capture);
+                let old = scene;
+                let mut record = || stage(&mut rows, sample.position - last, time, &mut capture);
+                scene = if sliced {
+                    let travel = old.refill_travel(5, time, interval).unwrap();
+                    assert!(travel * speed > 0.);
+                    loom_render::refill::Refill::new(travel).run(record)
+                } else {
+                    record()
+                };
+                if sliced && source == list {
+                    assert!(scene.items().iter().any(|item| {
+                        let Shape::Row(now, _) = &item.shape else { return false };
+                        old.items().iter().any(|i| matches!(&i.shape, Shape::Row(before, _) if std::rc::Rc::ptr_eq(before, now)))
+                    }), "no layer survived at frame {frames}, speed {speed}");
+                }
                 last = sample.position;
                 let band = scene.strip(at, 5, |_| Some(motion)).unwrap_or_else(|| panic!("refill at {last}"));
                 scene.carry(band, time).unwrap();
                 refills += 1;
             }
         }
-        assert!(motion.target() - 884. > 1000.);
+        if speed > 0. {
+            assert!(motion.target() - 884. > 1000.);
+        } else {
+            assert!(5585. - motion.target() > 1000.);
+        }
         assert_eq!(frames, 145);
         assert!(refills > 1 && refills <= 12);
         media::named_pictures::loom_host_page_image_source(None);
     }
+}
+
+fn step_hosted_ring(source: &str, side: f32, background: u32, start: f64, paced: Option<f64>, part: bool, advance: bool) -> Option<image::RgbaImage> {
+    use crate::desktop::{stage, window::staged_at};
+    use desktop_page::{DesktopPage, Placing};
+    let _guard = media::tests::exclusive();
+    let bytes = scroll_document(source);
+    let viewport = Size { width: side.into(), height: side.into() };
+    let mut surface = PageSurface { viewport, renders_frames: true, ..Default::default() };
+    let mut capture = Capture::open(side, side, 1.).unwrap();
+    let mut host = DesktopMeasurer::new(1.);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut presenter = Presenter::default();
+    let bounds = stage::rect(0., 0., side, side);
+    let screen = Surface { width: side, height: side, scale: 1., effects: false };
+    let place = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: true, background };
+    let mut draw = |capture: &mut Capture, now| {
+        surface.now = now;
+        page.step(&[], &[], surface, &mut host).unwrap();
+        page.set_host_clock(staged_at() - now);
+        let snapshot = page.snapshot().unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), scene.frame()).unwrap();
+        presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+        stage::begin(bounds, 1.);
+        assert!(DesktopPage::default().put(presenter.scene.as_ref().unwrap(), bounds, place).unwrap());
+        let ring = stage::end();
+        if now == start || advance && now == start + 0.3 {
+            let scene = snapshot.display.drawing().unwrap();
+            let plays = ring.visible_parts().next().is_some();
+            assert_eq!((scene.wake, scene.next_wake(), plays), (paced, paced.or(part.then_some(1. / 60.)), part), "{source}");
+            let (frame, due) = page.schedule_without(true);
+            assert_eq!(frame, paced.is_some(), "{source}");
+            if let Some(wait) = paced {
+                assert!(now < due && due <= now + wait, "{source}: {due}");
+            } else {
+                assert_eq!(due, f64::INFINITY, "{source}");
+            }
+        }
+        ring
+    };
+    draw(&mut capture, 0.);
+    let ring = draw(&mut capture, start);
+    if !advance { return None; }
+    let before = capture.present(ring.clone()).unwrap();
+    let moved = if part {
+        let stepped = ring.step(ring.time + 0.3).unwrap();
+        assert_eq!(stepped.visible_parts().map(|part| part.wait).collect::<Vec<_>>(), [1. / 60.]);
+        stepped
+    } else {
+        draw(&mut capture, start + 0.3)
+    };
+    let picture = capture.present(moved).unwrap();
+    assert_ne!(picture, before);
+    let fresh = draw(&mut capture, start + 0.3);
+    assert_eq!(picture, capture.present(fresh).unwrap());
+    Some(picture)
+}
+
+fn check_radial_ring(marks: &str, advance: bool) {
+    let source = format!(r#"ZStack {{ RadialProgress("impossible", progress: 0.3{marks} }}.frame(width: 60, height: 60)"#);
+    let _ = step_hosted_ring(&source, 60., 0, 1.5, Some(1. / 60.), false, advance);
+}
+
+#[test]
+fn the_host_turns_the_radial_ring_without_the_screen() {
+    check_radial_ring(", clockwise: false)", true);
+}
+
+#[test]
+fn the_cutout_ring_asks_for_frames() {
+    check_radial_ring(", cutout: true)", false);
+}
+
+#[test]
+fn the_host_turns_the_ring_without_the_screen() {
+    let source = r##"state progress = nil
+ZStack(alignment: .topLeading) { InfiniteProgress(nil, lineWidth: 8).color("#ff0000").frame(width: 100, height: 100) }.frame(width: 100, height: 100)"##;
+    let picture = step_hosted_ring(source, 100., 0xffffffff, 0.6, None, true, true).unwrap();
+    let red: Vec<_> = (0..720).map(|step| {
+        let angle = (f64::from(step) / 2. - 90.).to_radians();
+        let x = (50. + angle.cos() * 46.) as u32;
+        let y = (50. + angle.sin() * 46.) as u32;
+        let [r, g, b, _] = picture.get_pixel(x, y).0;
+        r > 150 && g < 110 && b < 110
+    }).collect();
+    let gap = red.iter().position(|&on| !on).unwrap();
+    let first = (gap..gap + 720).find(|at| red[at % 720]).unwrap();
+    let cap = (8.0_f64 / 4. / 46.).asin().to_degrees() * 2.;
+    let start = (first as f64 / 2. + cap) % 360.;
+    let length = red.iter().filter(|&&on| on).count() as f64 / 2. - 2. * cap;
+    assert!((start - 69.).abs() <= 3., "start {start}");
+    assert!((length - 194.9).abs() <= 6., "length {length}");
 }

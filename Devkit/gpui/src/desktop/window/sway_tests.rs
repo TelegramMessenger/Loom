@@ -1,4 +1,4 @@
-use super::{super::{activation, awake, notifications, portal, tray}, *};
+use super::{super::{activation, awake, notifications, portal, stay, tray}, *};
 use std::{
     collections::HashMap,
     env,
@@ -109,8 +109,7 @@ extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
 extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
 extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
-extern "C" fn located<T>(_: char_p::Raw, _: T) {}
-extern "C" fn answered(_: u32, _: u32, _: u32, _: char_p::Raw) {}
+extern "C" fn answered<T>(_: T) {}
 
 extern "C" fn attend() {
     if OPEN.swap(false, Ordering::SeqCst) {
@@ -124,15 +123,15 @@ extern "C" fn attend() {
     }
 }
 
-extern "C" fn notified(kind: u32, _: u32, _: u32, _: char_p::Raw) {
-    match kind {
-        3 => SHOWN.store(true, Ordering::SeqCst),
-        5 => tell(&RAISE),
+extern "C" fn notified(event: notifications::LoomNotificationEvent) {
+    match event.kind {
+        notifications::LoomNotificationEventKind::Shown => SHOWN.store(true, Ordering::SeqCst),
+        notifications::LoomNotificationEventKind::Invoked => tell(&RAISE),
         _ => {}
     }
 }
 
-extern "C" fn picked(kind: u32, _: i32) {
+extern "C" fn picked(kind: u32, _: c_slice::Raw<u8>) {
     if kind == 2 {
         tell(&RAISE);
     }
@@ -156,6 +155,11 @@ fn is_raised(time: Duration) -> bool {
         let workspaces = Command::new("swaymsg").args(["-p", "-t", "get_workspaces"]).output().unwrap();
         String::from_utf8(workspaces.stdout).unwrap().contains("Workspace 1 (focused)")
     })
+}
+
+fn is_open() -> bool {
+    let tree = Command::new("swaymsg").args(["-r", "-t", "get_tree"]).output().unwrap();
+    String::from_utf8(tree.stdout).unwrap().contains(r#""name": "Activation""#)
 }
 
 fn sway(command: &str) {
@@ -190,11 +194,15 @@ fn check() {
     let server = session(NOTIFICATIONS).serve_at("/org/freedesktop/Notifications", Server).unwrap().build().unwrap();
     let _portal = session("org.freedesktop.portal.Desktop").serve_at("/org/freedesktop/portal/desktop", Opener(send.clone())).unwrap().build().unwrap();
     let _files = session(FILES).serve_at("/org/freedesktop/FileManager1", Files(send)).unwrap().build().unwrap();
-    assert!(notifications::loom_notifications_connect(notified));
-    assert!(portal::loom_portal_connect(answered, located));
+    let alerts = notifications::loom_notifications_connect(notified);
+    assert_ne!(alerts, 0);
+    assert!(portal::loom_portal_connect(answered));
     assert!(tray::loom_tray_connect(picked));
     tray::loom_tray_register();
-    assert!(notifications::loom_notifications_send(1, 0, c"Title".into(), c"Text".into()));
+    let actions = [notifications::LoomNotificationAction { key: c"default".into(), title: c"".into() }];
+    assert!(notifications::loom_notifications_send(
+        alerts, 1, 0, c"Title".into(), c"Text".into(), c"telegram".into(), actions.as_slice().into(), [].as_slice().into(),
+    ));
     assert!(within(PATIENCE, || SHOWN.load(Ordering::SeqCst)) && is_raised(PATIENCE));
 
     let open = || {
@@ -202,7 +210,8 @@ fn check() {
         tokens.recv_timeout(PATIENCE).unwrap()
     };
     assert_eq!(open(), "");
-    click(&Connection::connect_to_env().unwrap());
+    let mouse = Connection::connect_to_env().unwrap();
+    click(&mouse);
     let link = open();
     assert!(portal::loom_portal_open_file(c"/dev/null".into(), false));
     let file = tokens.recv_timeout(PATIENCE).unwrap();
@@ -260,6 +269,32 @@ fn run(check: fn()) {
         assert!(loom_host_run(c"Activation".into(), 480., 320., frame, mouse, scroll, key));
         checked.join().unwrap().unwrap();
     });
+}
+
+fn check_close() {
+    assert!(within(PATIENCE, is_open));
+    stay::icon_shown(true);
+    for _ in 0..3 {
+        sway(r#"[title="Activation"] kill"#);
+        assert!(within(PATIENCE, || !is_open()));
+        thread::sleep(MOMENT);
+        assert!(!is_open());
+        tell(&RAISE);
+        assert!(within(PATIENCE, is_open) && is_raised(PATIENCE));
+    }
+    sway(r#"[title="Activation"] kill"#);
+    assert!(within(PATIENCE, || !is_open()));
+    stay::icon_shown(false);
+    assert!(within(PATIENCE, is_open));
+}
+
+#[test]
+#[ignore = "requires a session bus and a private headless sway with focus_on_window_activation focus, and GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY"]
+fn a_closed_main_window_comes_back_while_the_program_has_an_icon() {
+    assert_eq!(env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), env::var("WAYLAND_DISPLAY").unwrap());
+    let _guard = media::tests::exclusive();
+    stay::loom_host_stay_in_tray(true);
+    run(check_close);
 }
 
 fn is_dark() -> bool {

@@ -10,7 +10,6 @@ use loom_scene_3d::Camera;
 struct Scene {
     screen: Screen,
     pictures: ScenePictures,
-    held: bool,
 }
 
 impl Scene {
@@ -18,7 +17,6 @@ impl Scene {
         let mut scene = Self {
             screen: Screen::open(source, surface(400., 300.)),
             pictures: ScenePictures::default(),
-            held: false,
         };
         scene.show();
         scene
@@ -32,11 +30,10 @@ impl Scene {
 
     fn tell(&mut self, phase: u32, [x, y]: [f64; 2]) {
         let page = &mut self.screen.page;
-        let mut items = page.session().instances().iter();
-        let scene = items.find(|item| item.kind == 24).unwrap().identity.0;
-        if let Some((event, id, place)) = page.scene_pointer(scene, phase, [x, y])
-            && !event.is_empty()
-        {
+        for (event, id, place) in page.scene_input(phase, at(x, y)).unwrap() {
+            if event.is_empty() {
+                continue;
+            }
             let [x, y, z, _] = place.map(Input::Double);
             let event = Event::Handler(event, &[Input::Text(&id), x, y, z]);
             page.step(&[event], &[], self.screen.surface, &mut Host)
@@ -45,40 +42,24 @@ impl Scene {
         self.show();
     }
 
-    fn is_covered(&mut self, [x, y]: [f64; 2]) -> bool {
-        self.screen.page.control_hit(at(x, y)).unwrap().is_some()
-    }
-
     fn hover(&mut self, place: [f64; 2]) {
-        let place = if self.is_covered(place) {
-            [-1.; 2]
-        } else {
-            place
-        };
         self.tell(3, place);
     }
 
     fn down(&mut self, [x, y]: [f64; 2]) {
-        self.held = !self.is_covered([x, y]);
-        if self.held {
-            self.tell(0, [x, y]);
-        }
+        self.tell(0, [x, y]);
         self.screen.down(x, y);
         self.show();
     }
 
     fn drag(&mut self, [x, y]: [f64; 2]) {
-        if self.held {
-            self.tell(1, [x, y]);
-        }
+        self.tell(1, [x, y]);
         self.screen.drag_to(x, y);
         self.show();
     }
 
     fn up(&mut self, [x, y]: [f64; 2]) {
-        if self.held {
-            self.tell(2, [x, y]);
-        }
+        self.tell(2, [x, y]);
         self.screen.up(x, y);
         self.show();
     }
@@ -209,7 +190,6 @@ Scene3D(camera: .ortho(size: 8, position: [camX, 10, 0.01], target: [camX, 0, 0]
     assert_ne!(scene.state("camX"), "0");
     assert_eq!(scene.state("seen"), "[a]");
     scene.up([x - 200., y]);
-    scene.hover([x, y]);
     assert_eq!(scene.state("seen"), "[a][b]");
     scene.set("paused", Input::Bool(true));
     scene.set("camX", Input::Double(0.));
@@ -218,7 +198,7 @@ Scene3D(camera: .ortho(size: 8, position: [camX, 10, 0.01], target: [camX, 0, 0]
     }
     assert_eq!(scene.state("seen"), "[a][b]");
     scene.set("paused", Input::Bool(false));
-    scene.hover([x, y]);
+    scene.screen.frame_at(1.);
     assert_eq!(scene.state("seen"), "[a][b][a]");
 }
 
@@ -256,4 +236,320 @@ ZStack(alignment: .topLeading) {
         scene.hover(place);
         assert_eq!(scene.state("seen"), seen, "{place:?}");
     }
+}
+
+#[test]
+fn the_scene_under_the_pointer_handles_the_tap_and_leaves_before_the_next_enter() {
+    let mut scene = Scene::open(
+        r#"
+state seen = ""
+state taps = ""
+on hover3d(id, x, y, z) { seen = seen + "[" + id + "]" }
+on tap3d(id, x, y, z) { taps = taps + id }
+HStack(spacing: 0) {
+    Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {
+        Mesh(.box).size(2).id("left")
+    }.frame(width: 200, height: 300)
+    Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {
+        Mesh(.box).size(2).id("right")
+    }.frame(width: 200, height: 300)
+}
+"#,
+    );
+    let left = [100., 150.];
+    let right = [300., 150.];
+    scene.hover(right);
+    scene.down(right);
+    scene.hover(left);
+    assert_eq!(scene.state("seen"), "[right]");
+    scene.up(right);
+    assert_eq!(scene.state("taps"), "right");
+    scene.hover(left);
+    scene.click(left);
+    assert_eq!(
+        scene.states(["seen", "taps"]),
+        ["[right][][left]", "rightleft"]
+    );
+}
+
+#[test]
+fn a_draggable_body_owns_the_drag_even_without_a_tap_handler() {
+    let mut scene = Scene::open(
+        r#"
+state drags = 0
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), gravity: [0, 0, 0]) {
+    Mesh(.box).size(1).body3d(.dynamic, drag: true).id("cube")
+}.onDrag { drags += 1 }.frame(width: 400, height: 300)
+"#,
+    );
+    scene.down([200., 150.]);
+    assert!(scene.screen.page.holds_scene());
+    scene.drag([230., 150.]);
+    scene.up([240., 150.]);
+    assert!(!scene.screen.page.holds_scene());
+    assert_eq!(scene.state("drags"), "0");
+    scene.down([20., 20.]);
+    assert!(!scene.screen.page.holds_scene());
+    scene.drag([70., 30.]);
+    scene.up([80., 30.]);
+    assert_ne!(scene.state("drags"), "0");
+}
+
+#[test]
+fn fields_pickers_and_physics_above_a_scene_keep_the_press() {
+    for element in [
+        r#"TextField("Name", text: $name)"#,
+        r##"ColorPicker(color: "#2481cc")"##,
+        "Physics { Circle().frame(width: 20, height: 20).body(.dynamic) }",
+    ] {
+        let mut scene = Scene::open(&format!(
+            r#"
+state name = ""
+state taps = 0
+on tap3d(id, x, y, z) {{ taps += 1 }}
+ZStack {{
+    Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {{
+        Mesh(.box).size(4).id("cube")
+    }}.frame(width: 400, height: 300)
+    {element}.frame(width: 160, height: 80)
+}}
+"#
+        ));
+        scene.down([200., 150.]);
+        assert!(!scene.screen.page.holds_scene(), "{element}");
+        scene.up([200., 150.]);
+        assert_eq!(scene.state("taps"), "0", "{element}");
+        scene.click([200., 90.]);
+        assert_eq!(scene.state("taps"), "1", "{element}");
+    }
+}
+
+#[test]
+fn only_interactive_content_in_a_hittable_panel_keeps_the_press() {
+    for (action, modifier, expected) in [
+        ("", "", ["behind", "0", "behind"]),
+        (".onTap { clicks += 1 }", "", ["", "1", ""]),
+        (
+            ".onTap { clicks += 1 }",
+            ".hoverable(false)",
+            ["behind", "0", "behind"],
+        ),
+    ] {
+        let mut scene = Scene::open(&format!(
+            r#"
+state taps = ""
+state seen = ""
+state clicks = 0
+on tap3d(id, x, y, z) {{ taps = taps + id }}
+on hover3d(id, x, y, z) {{ seen = seen + id }}
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {{
+    Mesh(.box).size(3).position([0, 0, -2]).id("behind")
+    Panel3D(.texture, width: 2) {{
+        Rect().frame(width: 60, height: 60){action}
+    }}.frame(width: 100, height: 100){modifier}.id("panel")
+}}.frame(width: 400, height: 300)
+"#
+        ));
+        scene.hover([200., 150.]);
+        scene.click([200., 150.]);
+        assert_eq!(
+            scene.states(["taps", "clicks", "seen"]),
+            expected,
+            "{action} {modifier}"
+        );
+    }
+}
+
+fn panel_scene(source: &str) -> Scene {
+    let mut scene = Scene {
+        screen: Screen::open(source, surface(400., 300.)),
+        pictures: ScenePictures::default(),
+    };
+    scene.screen.frame();
+    scene
+}
+
+#[test]
+fn a_press_after_a_tick_reaches_the_back_panel_only_through_clear_pixels() {
+    for (open, close) in [("", ""), ("Group {", "}")] {
+        let mut scene = panel_scene(&format!(
+            r#"
+state clicks = 0
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {{
+    {open}
+    Panel3D(.texture, width: 2) {{
+        Rect()
+    }}.frame(width: 100, height: 100).position([0, 0, 1]).id("cover")
+    {close}
+    Panel3D(.texture, width: 2) {{
+        Button("Back") {{ clicks += 1 }}.frame(width: 100, height: 100)
+    }}.frame(width: 100, height: 100)
+}}.frame(width: 400, height: 300)
+"#
+        ));
+        let cover = scene.screen.page.named_instance("cover").unwrap() as usize;
+        let shown = scene.screen.page.snapshot().unwrap();
+        let mut pixels = vec![255; 100 * 100 * 4];
+        for row in pixels.chunks_exact_mut(400) {
+            row[..200].fill(0);
+        }
+        let mask = loom_raster_3d::Texture::new(100, 100, pixels).unwrap();
+        let button = loom_raster_3d::Texture::new(100, 100, vec![255; 40000]).unwrap();
+        scene
+            .pictures
+            .prepare_panels(&shown, 1., true, |id, _| {
+                Ok(Some(if id == cover {
+                    mask.clone()
+                } else {
+                    button.clone()
+                }))
+            })
+            .unwrap();
+        scene.screen.frame_at(0.1);
+        scene.screen.click(240., 150.);
+        assert_eq!(scene.state("clicks"), "0", "{open}");
+        scene.screen.click(160., 150.);
+        assert_eq!(scene.state("clicks"), "1", "{open}");
+    }
+}
+
+#[test]
+fn the_button_takes_the_press_only_where_it_is_in_front() {
+    let mut results = Vec::new();
+    for (cover, button) in [("0, 0, 0", "0.8, 0, 0.01"), ("0.8, 0, 0.01", "0, 0, 0")] {
+        let mut scene = panel_scene(&format!(
+            r#"
+state clicks = 0
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {{
+    Panel3D(.texture, width: 2) {{
+        Rect()
+    }}.frame(width: 100, height: 100).position([{cover}]).id("cover").material(.unlit)
+    Panel3D(.texture, width: 2) {{
+        Button("Press") {{ clicks += 1 }}.frame(width: 100, height: 100)
+    }}.frame(width: 100, height: 100).position([{button}]).material(.unlit)
+}}.frame(width: 400, height: 300)
+"#
+        ));
+        let cover = scene.screen.page.named_instance("cover").unwrap() as usize;
+        let shown = scene.screen.page.snapshot().unwrap();
+        scene
+            .pictures
+            .prepare_panels(&shown, 1., true, |id, _| {
+                let rgba = if id == cover {
+                    [255; 4]
+                } else {
+                    [0, 255, 0, 255]
+                };
+                Ok(Some(
+                    loom_raster_3d::Texture::new(100, 100, rgba.repeat(10000)).unwrap(),
+                ))
+            })
+            .unwrap();
+        let image = &scene.pictures.images()[0];
+        let pixel = 4 * (150 * image.width + 240);
+        let color = image.pixels[pixel..pixel + 4].to_vec();
+        scene.screen.frame_at(0.1);
+        scene.screen.click(240., 150.);
+        results.push((color, scene.state("clicks")));
+    }
+    assert_eq!(
+        results,
+        [
+            (vec![0, 255, 0, 255], "1".into()),
+            (vec![255; 4], "0".into())
+        ]
+    );
+}
+
+#[test]
+fn the_first_scene_in_the_current_tree_owns_the_panel() {
+    let view = |name| {
+        format!(
+            r#"
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), background: .clear) {{
+    Panel3D(.texture, width: 2) {{ Rect() }}.frame(width: 100, height: 100).id("{name}")
+}}.frame(width: 400, height: 150)
+"#
+        )
+    };
+    let mut scene = panel_scene(&format!(
+        "state show = false\nVStack(spacing: 0) {{ if show {{ {} }} {} }}",
+        view("top"),
+        view("bottom")
+    ));
+    for show in [false, true, false] {
+        scene.screen.set("show", Input::Bool(show));
+        scene.screen.frame();
+        let owner = if show { "top" } else { "bottom" };
+        let expected = scene.screen.page.named_instance(owner).unwrap() as usize;
+        let shown = scene.screen.page.snapshot().unwrap();
+        let mut calls = Vec::new();
+        scene
+            .pictures
+            .prepare_panels(&shown, 1., true, |id, _| {
+                calls.push(id);
+                Ok(Some(
+                    loom_raster_3d::Texture::new(100, 100, vec![255; 40000]).unwrap(),
+                ))
+            })
+            .unwrap();
+        let alpha: Vec<_> = scene
+            .pictures
+            .images()
+            .iter()
+            .map(|i| i.pixels[4 * (i.height / 2 * i.width + i.width / 2) + 3])
+            .collect();
+        assert_eq!(calls, [expected]);
+        assert_eq!(alpha, if show { vec![255, 0] } else { vec![255] });
+    }
+}
+
+#[test]
+fn hover_follows_a_moving_camera_without_another_pointer_event() {
+    let mut scene = Scene::open(
+        r#"
+state seen = ""
+state shift = 0
+on hover3d(id, x, y, z) { seen = seen + "[" + id + "]" }
+Scene3D(camera: .ortho(size: 4, position: [shift, 0, 10], target: [shift, 0, 0])) {
+    Mesh(.box).size(1).id("a")
+    Mesh(.box).size(1).position([2, 0, 0]).id("b")
+}.frame(width: 400, height: 300)
+"#,
+    );
+    scene.hover([200., 150.]);
+    assert_eq!(scene.state("seen"), "[a]");
+    scene.set("shift", Input::Int(2));
+    scene.screen.frame_at(0.1);
+    scene.screen.frame_at(0.2);
+    assert_eq!(scene.state("seen"), "[a][b]");
+}
+
+#[test]
+fn an_empty_corner_of_the_top_scene_does_not_pick_the_scene_behind_it() {
+    let mut scene = Scene::open(
+        r#"
+state taps = ""
+state seen = ""
+on tap3d(id, x, y, z) { taps = taps + "[" + id + "]" }
+on hover3d(id, x, y, z) { seen = seen + "[" + id + "]" }
+ZStack(alignment: .topLeading) {
+    Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {
+        Mesh(.box).size([7, 5, 1]).id("barn")
+    }.frame(width: 400, height: 300)
+    Scene3D(camera: .ortho(size: 2, position: [0, 0, 5])) {
+        Mesh(.box).size(1).id("tool")
+    }.frame(width: 120, height: 120).offset(x: 260, y: 160)
+}.frame(width: 400, height: 300)
+"#,
+    );
+    scene.click([320., 220.]);
+    assert_eq!(scene.state("taps"), "[tool]");
+    scene.click([200., 150.]);
+    scene.click([266., 166.]);
+    assert_eq!(scene.state("taps"), "[tool][barn]");
+    scene.hover([320., 220.]);
+    scene.hover([200., 150.]);
+    scene.hover([320., 220.]);
+    assert_eq!(scene.state("seen"), "[tool][][barn][][tool]");
 }

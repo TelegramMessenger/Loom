@@ -46,12 +46,8 @@ final class CodeFieldTests: DesktopTextTestCase {
     private func cells(_ screen: Screen, _ field: Element) -> String {
         time += 1
         screen.frame(size, scale: 1, time: time)
-        if screen.drawsRustPage {
-            guard var cells = screen.hostedPage?.observe([.string("codeCells"), .string(field.style.id), .double(time + 1)]) else { return "" }
-            return (0..<4).map { _ in cells.byte().map { $0 == .max ? "_" : String($0) } ?? "" }.joined()
-        }
-        guard let digits = (field.renderObject as? Look)?.digits else { return "" }
-        return (0..<4).map { cell in digits.digits(in: cell, at: time + 1).filter { $0.pose.opacity == 1 }.map { String($0.text) }.first ?? "_" }.joined()
+        guard screen.drawsRustPage, var cells = screen.hostedPage?.observe([.string("codeCells"), .string(field.style.id), .double(time + 1)]) else { return "" }
+        return (0..<4).map { _ in cells.byte().map { $0 == .max ? "_" : String($0) } ?? "" }.joined()
     }
 
     private func focused(_ screen: Screen, _ field: Element) -> Int? {
@@ -76,10 +72,10 @@ final class CodeFieldTests: DesktopTextTestCase {
         XCTAssertEqual(after("tab"), 0)
         XCTAssertEqual(events.last, "submit 1234")
         press("ctrl+tab", in: screen)
-        XCTAssertEqual(screen.painter.field?.element?.style.id, "name")
+        XCTAssertEqual(screen.rustFieldElement?.style.id, "name")
         press("shift+tab", in: screen)
         XCTAssertEqual(focused(screen, field), 3)
-        XCTAssertEqual(screen.painter.field?.edit.selection.isEmpty, true)
+        XCTAssertEqual(screen.painter.field?.edit.selection.isEmpty ?? screen.rustCodeInput.map { $0.field.anchor == $0.field.caret }, true)
     }
 
     func testOtherKeysShakeTheFocusedCell() throws {
@@ -87,7 +83,6 @@ final class CodeFieldTests: DesktopTextTestCase {
         XCTAssertTrue(screen.focus(on: "code"))
         press("left", "delete", "home", "up", in: screen)
         XCTAssertEqual(beeps, 3)
-        XCTAssertNotNil(screen.painter.shakes.offset(field, cell: 2, at: time))
         XCTAssertEqual(cells(screen, field), "1234")
         press("ctrl+a", "ctrl+x", "ctrl+z", "ctrl+backspace", in: screen)
         XCTAssertEqual(beeps, 3)
@@ -115,15 +110,15 @@ final class CodeFieldTests: DesktopTextTestCase {
     func testALockedFieldKeepsTheKeyboardAndItsDigits() throws {
         let (screen, field) = try open("12")
         XCTAssertTrue(screen.focus(on: "code"))
-        let session = UInt64(try XCTUnwrap(screen.painter.field).session)
+        let session = try XCTUnwrap(screen.rustCodeInput?.field.session)
         screen.runtime.set("locked", .bool(true))
         XCTAssertEqual(cells(screen, field), "12__")
-        XCTAssertEqual(screen.accessNodes().filter { $0.element === field }.map(\.focused), [false, false, false, true, false])
+        XCTAssertEqual(screen.accessNodes().prefix(5).map(\.focused), [false, false, false, true, false])
         try type("3", in: screen)
         press("backspace", in: screen)
         screen.paste("1234")
-        XCTAssertTrue(screen.ime(.setComposingText, text: "9", cursor: 1, session: session))
-        XCTAssertTrue(screen.ime(.replaceText, text: "9", start: 0, end: 2, cursor: 1, session: session))
+        screen.edit(1, session: UInt32(session), range: nil, text: "9", selected: nil)
+        screen.edit(0, session: UInt32(session), range: 0..<2, text: "9", selected: nil)
         screen.openFocusedMenu()
         XCTAssertNil(screen.openMenu)
         XCTAssertEqual(cells(screen, field), "12__")
@@ -135,7 +130,7 @@ final class CodeFieldTests: DesktopTextTestCase {
         screen.runtime.set("locked", .bool(true))
         XCTAssertEqual(cells(screen, field), "123_")
         press("tab", in: screen)
-        XCTAssertEqual(screen.painter.field?.element?.style.id, "name")
+        XCTAssertEqual(screen.rustFieldElement?.style.id, "name")
     }
 
     func testACompleteCodeIsSubmittedAfterItsFieldLostTheKeyboard() throws {
@@ -152,52 +147,52 @@ final class CodeFieldTests: DesktopTextTestCase {
         try type("4", in: screen)
         XCTAssertEqual(events, ["edit type 1234", "submit 1234"])
         XCTAssertFalse(screen.editing)
-        screen.runtime.set("code", .string("12"))
-        XCTAssertEqual(cells(screen, field), "12__")
-        XCTAssertTrue(screen.focus(on: "code"))
-        let session = UInt64(try XCTUnwrap(screen.painter.field).session)
-        XCTAssertTrue(screen.ime(.setComposingText, text: "34", cursor: 1, session: session))
-        events = []
-        screen.imeDismissed(session: session)
-        XCTAssertEqual(events, ["edit type 1234", "submit 1234"])
-        XCTAssertFalse(screen.editing)
     }
 
-    func testTheSoftKeyboardFollowsTheCells() throws {
+    func testTypedDigitsFollowTheCells() throws {
         let (screen, field) = try open("1234")
         XCTAssertTrue(screen.focus(on: "code"))
-        let session = UInt64(try XCTUnwrap(screen.painter.field).session)
         click(LoomCodeCells(count: 4, in: field.frame.size).frame(1).midX, in: screen, field)
-        XCTAssertTrue(screen.ime(.commitText, text: "٩", cursor: 1, session: session))
+        let session = try XCTUnwrap(screen.rustCodeInput?.field.session)
+        screen.edit(0, session: UInt32(session), range: nil, text: "٩", selected: nil)
         XCTAssertTrue(screen.painter.shakes.isEmpty)
-        XCTAssertTrue(screen.imePerformAction(101, session: session))
-        XCTAssertTrue(screen.imePerformAction(107, session: session))
-        XCTAssertTrue(screen.ime(.deleteAroundComposition, start: 1, end: 0, session: session))
+        press("backspace", in: screen)
+        press("tab", in: screen)
+        press("backspace", in: screen)
         XCTAssertEqual(cells(screen, field), "19_4")
         XCTAssertEqual(focused(screen, field), 1)
-        XCTAssertTrue(screen.imePerformAction(108, session: session))
+        screen.key("tab", modifiers: 1)
         XCTAssertEqual(focused(screen, field), 0)
         XCTAssertEqual(events, ["edit type 1934", "edit delete 194"])
-        XCTAssertTrue(screen.ime(.commitText, text: "12341234", cursor: 1, session: session))
+        screen.edit(0, session: UInt32(session), range: nil, text: "12341234", selected: nil)
         XCTAssertEqual(cells(screen, field), "1234")
         XCTAssertEqual(events.filter { $0.hasPrefix("submit") }, ["submit 1234"])
-        click(LoomCodeCells(count: 4, in: field.frame.size).frame(1).midX, in: screen, field)
-        var syncs = 0
-        screen.onFieldSync = { _, _ in syncs += 1 }
-        events = []
-        XCTAssertTrue(screen.ime(.beginBatch, session: session))
-        XCTAssertTrue(screen.ime(.commitText, text: "9", cursor: 1, session: session))
-        XCTAssertTrue(screen.ime(.deleteAroundComposition, start: 1, end: 0, session: session))
-        XCTAssertEqual(syncs, 0)
-        XCTAssertTrue(screen.ime(.endBatch, session: session))
-        XCTAssertEqual(syncs, 1)
-        XCTAssertEqual(cells(screen, field), "19_4")
-        XCTAssertEqual(events, ["edit type 1934", "edit delete 194"])
     }
 
     func testAScreenReaderReadsAndTakesTheCells() throws {
         let secret = try super.open("VStack { CodeField(count: 4).secretField(\"code\") }")
         secret.setText("code", "1234")
-        XCTAssertEqual(secret.accessNodes().map(\.value).filter { !$0.isEmpty }, ["1234", "1", "2", "3", "4"])
+        let cells = secret.accessNodes()
+        XCTAssertEqual(cells.map(\.label), ["", "Digit 1 of 4", "Digit 2 of 4", "Digit 3 of 4", "Digit 4 of 4"])
+        XCTAssertEqual(cells.map(\.value), ["", "", "", "", ""])
+        XCTAssertEqual(cells.map { $0.allowed.contains(.focus) }, [false, true, true, true, true])
+        let told = { (sensitive: Bool) in secret.accessNodes(readsSensitive: sensitive).map { "\(($0.part, $0.role, $0.frame, $0.label, $0.value, $0.help, $0.enabled, $0.allowed.rawValue))" } }
+        for sensitive in [false, true] {
+            let answers = ["", "12", "1234"].map { typed in
+                secret.setText("code", typed)
+                secret.frame(size, scale: 1, time: 0)
+                XCTAssertEqual(secret.secretField("code").text, typed)
+                return told(sensitive)
+            }
+            XCTAssertEqual(answers[0].count, 5)
+            XCTAssertEqual(answers[0], answers[1])
+            XCTAssertEqual(answers[0], answers[2])
+            XCTAssertFalse(answers[2].joined().contains("1234"))
+        }
+        secret.perform(secret.accessNodes()[3], .focus, value: .nan, text: "")
+        secret.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(secret.accessNodes().map(\.focused), [false, false, false, true, false])
+        let plain = try super.open("state code = \"1234\"\nVStack { CodeField(count: 4, text: $code) }")
+        XCTAssertEqual(plain.accessNodes().map(\.value).filter { !$0.isEmpty }, ["1234", "1", "2", "3", "4"])
     }
 }

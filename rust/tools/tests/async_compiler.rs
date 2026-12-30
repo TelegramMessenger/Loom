@@ -539,3 +539,76 @@ Text(title)"#
         );
     }
 }
+
+#[test]
+fn local_action_notify_executes_alongside_unaliased_pure_notify_import() {
+    use loom_compiler::{ModuleSource, Options, compile};
+    use loom_runtime::{binary::DecodeProfile, document::decode};
+
+    let libs = Libraries::standard();
+    let module = "func notify(x: int) -> int = x + 1";
+    let resolver = |path: &str, _: Option<&str>| match path {
+        "./m.loom" => Ok(ModuleSource {
+            id: path.to_owned(),
+            text: module.to_owned(),
+        }),
+        other => Err(format!("missing {other}")),
+    };
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libs,
+        resolver: Some(&resolver),
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+
+    for source in [
+        "import \"./m.loom\"\nstate count = 0\nfunc notify() { count += 1 }\non go() { notify() }\nText(\"\\(count):\\(notify(41))\")",
+        "import \"./m.loom\"\nstate count = 0\nfunc notify() { count += 1 }\nfunc wrapper() { notify() }\non go() { wrapper() }\nText(\"\\(count):\\(notify(41))\")",
+        "import \"./m.loom\"\nstate count = 0\nfunc notify() { count += 1 }\nfunc dispatch() {\n  let step = 1\n  notify()\n}\non go() { dispatch() }\nText(\"\\(count):\\(notify(41))\")",
+    ] {
+        let bytes = compile(source, &options).unwrap().document.encoded().unwrap();
+        let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let mut session = Session::open(doc, model::Trust::App).unwrap();
+        session.step(&[Event::Handler("go", &[])]).unwrap();
+        assert_eq!(language::text(&session, 0), "1:42", "{source}");
+    }
+}
+
+#[test]
+fn async_timer_let_compound_event_param_and_unbound_param_parity() {
+    for change in ["t = \"bad\"", "t += 1", "t.toggle()", "t.append(1)", "t[0] = 1", "t.f = 1"] {
+        let source = format!(
+            "import api\nstate t: int = 0\nButton(\"Go\") {{\n    await api.fetch(1)\n    let t = after(0.1) {{ emit(\"done\") }}\n    {change}\n}}"
+        );
+        rejects(&source, "6:5: t is a let; declare it with var to change it");
+    }
+
+    rejects(
+        "import api\non run(x) {\n    await api.fetch(1)\n    x += 1\n}\nText(\"\")",
+        "4:5: x is a let; declare it with var to change it",
+    );
+    rejects(
+        "import api\non run(x) {\n    x += await api.fetch(1)\n}\nText(\"\")",
+        "3:5: x is a let; declare it with var to change it",
+    );
+
+    for body in [
+        "await api.fetch(1)\n        count = \"bad\"",
+        "await api.fetch(1)\n        count += \"bad\"",
+        "await api.fetch(1)\n        count.toggle()",
+        "count = await api.fetch(1)",
+    ] {
+        let source = format!(
+            "import api\nstate count: int = 0\ncomponent Row(count) {{\n    Button(\"Go\") {{\n        {body}\n    }}\n}}\nRow(count: 1)"
+        );
+        let error = build(&source, Trust::App).unwrap_err().to_string();
+        assert!(
+            error.contains("count was not given a $binding, so an action cannot change it; pass $slot"),
+            "{body}: {error}"
+        );
+    }
+}
+

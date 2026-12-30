@@ -1,4 +1,5 @@
 use super::swipe::{Buttons, Motion, Resume, Run};
+use std::sync::Arc;
 use crate::{
     builtins::color::Color,
     model::Value,
@@ -501,6 +502,7 @@ pub struct RowIcon {
 #[derive(Clone, Debug)]
 pub struct RowState {
     pub identity: crate::identity::InstanceId,
+    pub sides: Arc<[Vec<Item>; 2]>,
     pub active: bool,
     pub rtl: bool,
     pub direction: f64,
@@ -518,9 +520,10 @@ pub struct RowState {
 }
 
 impl Row<loom_motion::SwipeMotion> {
-    pub(crate) fn state(&self, identity: crate::identity::InstanceId, active: bool, rtl: bool) -> RowState {
+    pub(crate) fn state(&self, identity: crate::identity::InstanceId, active: bool, rtl: bool, sides: Arc<[Vec<Item>; 2]>) -> RowState {
         RowState {
             identity,
+            sides,
             active,
             rtl,
             direction: self.run.direction,

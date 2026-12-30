@@ -3,35 +3,25 @@ import LoomCore
 import LoomCoreAnimationCA
 
 package extension MTLRenderPipelineColorAttachmentDescriptor {
-    func blendOver(adds: Bool = false) {
+    func blendOver() {
         isBlendingEnabled = true
         sourceRGBBlendFactor = .one
         sourceAlphaBlendFactor = .one
-        destinationRGBBlendFactor = adds ? .one : .oneMinusSourceAlpha
-        destinationAlphaBlendFactor = destinationRGBBlendFactor
+        destinationRGBBlendFactor = .oneMinusSourceAlpha
+        destinationAlphaBlendFactor = .oneMinusSourceAlpha
     }
 }
 
 package extension MTLDevice {
-    func pipeline(_ vertex: MTLFunction?, _ fragment: MTLFunction?, _ colors: [MTLPixelFormat] = [.bgra8Unorm], blends: Bool = false, depth: Bool = false, samples: Int = 1) -> MTLRenderPipelineState? {
+    func pipeline(_ vertex: MTLFunction?, _ fragment: MTLFunction?, blends: Bool = false) -> MTLRenderPipelineState? {
         guard let vertex else { return nil }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = vertex
         d.fragmentFunction = fragment
-        for (i, format) in colors.enumerated() { d.colorAttachments[i].pixelFormat = format }
+        d.colorAttachments[0].pixelFormat = .bgra8Unorm
         if blends { d.colorAttachments[0].blendOver() }
-        if depth { d.depthAttachmentPixelFormat = .depth32Float }
-        d.rasterSampleCount = samples
         return try? makeRenderPipelineState(descriptor: d)
     }
-}
-
-package extension MTLLibrary {
-    func pipeline(_ vertex: String, _ fragment: String, _ colors: [MTLPixelFormat] = [.bgra8Unorm], blends: Bool = false, depth: Bool = true, samples: Int = 1) -> MTLRenderPipelineState? {
-        makeFunction(name: fragment).flatMap { device.pipeline(makeFunction(name: vertex), $0, colors, blends: blends, depth: depth, samples: samples) }
-    }
-
-    func shadowPipeline(_ vertex: String) -> MTLRenderPipelineState? { device.pipeline(makeFunction(name: vertex), nil, [], depth: true) }
 }
 
 public final class LoomShaders {
@@ -60,7 +50,6 @@ public final class LoomShaders {
     private var scatterVertex: MTLFunction?
     private var pipelines: [String: MTLRenderPipelineState] = [:]
     private var missing: Set<String> = []
-    private var spriteBuffers: [Int: MTLBuffer] = [:]
     private var documentLibraries: [Int: MTLLibrary] = [:] {
         didSet { if documentLibraries.count > LoomShaders.maxDocumentLibraries { evict() } }
     }
@@ -80,8 +69,6 @@ public final class LoomShaders {
         return LoomShaderChain.Builtins(blur: blur, copy: copy)
     }()
     static let internalFunctions: Set<String> = ["loom_pass_blur", "loom_pass_copy", "pass_blur", "pass_copy",
-                                                 "loom_glasswave_content", "loom_glasswave_multiply", "loom_glasswave_mask", "loom_glasswave_displacement",
-                                                 "glasswave_content", "glasswave_multiply", "glasswave_mask", "glasswave_displacement",
                                                  "canvas_vert", "glass_frag",
                                                  "tint_frag", "rim_frag", "foreground_frag", "glass_frag_sdf", "tint_frag_sdf", "rim_frag_sdf", "foreground_frag_sdf", "gc_vert", "gc_vibrant_frag", "gc_vibrant_off_frag", "gc_soften_frag", "gc_over_frag", "gc_over_p_frag", "gc_group_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_most_frag", "gc_clip_frag", "loom_glass_diff_frag", "loom_glass_diff_keep_frag", "loom_glass_under_frag", "loom_glass_diff_frag_merged", "loom_glass_diff_keep_frag_merged", "tint_frag_merged", "tint_frag_sdf_merged", "rim_frag_merged", "rim_frag_sdf_merged", "loom_glass_over_frag", "loom_glass_stack_frag",
                                                  "lg_capture", "lg_copy_base", "lg_copy_blur", "lg_downsample", "lg_level_vert", "lg_level_back", "lg_capture_frag", "lg_copy_base_frag", "lg_copy_blur_frag", "lg_downsample_frag",
@@ -189,7 +176,6 @@ public final class LoomShaders {
             let prefix = "\(oldest):"
             pipelines = pipelines.filter { !$0.key.hasPrefix(prefix) }
             missing = missing.filter { !$0.hasPrefix(prefix) }
-            spritePipelines = spritePipelines.filter { $0.key.library != oldest }
         }
     }
 
@@ -208,48 +194,12 @@ public final class LoomShaders {
 
     private lazy var instanceVertex: MTLFunction? = function("loom_instance_vertex")
 
-    package static func materialFunction(_ name: String, library key: Int?) -> MTLFunction? {
-        let s = shared
-        return key.flatMap { s.documentLibraries[$0]?.makeFunction(name: name) } ?? s.function(name)
-    }
-
     package static func pack(_ values: [Value], theme: LoomTheme) -> [Float] {
         LoomShaderState.pack(values, theme: theme)
     }
 
-    package static var placeholderTexture: MTLTexture? { shared.placeholder }
-
-    package static var placeholderSampler: MTLSamplerState? { shared.defaultSampler }
-
-    private struct SpriteKey: Hashable { let name: String; let place: String; let library: Int; let samples: Int }
-    private var spritePipelines: [SpriteKey: MTLRenderPipelineState] = [:]
-
-    package static func spritePipeline(_ name: String, place: String, library key: Int?, samples: Int) -> MTLRenderPipelineState? {
-        let s = shared, cacheKey = SpriteKey(name: name, place: place, library: key ?? 0, samples: samples)
-        if let known = s.spritePipelines[cacheKey] { return known }
-        guard let made = s.instancePipeline(name, library: key, place: place, samples: samples, depth: true) else { return nil }
-        if s.spritePipelines.count >= 32 { s.spritePipelines.removeAll() }
-        s.spritePipelines[cacheKey] = made
-        return made
-    }
-
-    package static func spriteInstances(_ count: Int) -> MTLBuffer? {
-        let s = shared
-        if let buffer = s.spriteBuffers[count] { return buffer }
-        let defaults = Array(repeating: LoomShaderInstance(values: LoomShaderInstanceSpec.defaults), count: count)
-        guard let buffer = LoomShaderChain.instanceBuffer(LoomShaderInstance.pack(defaults, shown: [], atlas: nil)) else { return nil }
-        if s.spriteBuffers.count >= 8 { s.spriteBuffers.removeAll() }
-        s.spriteBuffers[count] = buffer
-        return buffer
-    }
-
-    package static func encodeSprites(_ encoder: MTLRenderCommandEncoder, _ pipeline: MTLRenderPipelineState, size: SIMD2<Float>, scale: Float, time: Float, args: [Float], target: SIMD2<Float>, instances: MTLBuffer, count: Int) {
-        let uniforms = [size.x, size.y, time, scale] + args + [scale, scale, target.x, target.y]
-        LoomShaderChain.encodeInstances(encoder, pipeline, uniforms: uniforms, instances: instances, count: count, inputs: [])
-    }
-
-    func instancePipeline(_ name: String, library key: Int? = nil, place: String? = nil, samples: Int = 1, depth: Bool = false) -> MTLRenderPipelineState? {
-        let cacheKey = (key.map { "\($0):" } ?? "") + "instance:" + name + (place.map { "@" + $0 } ?? "") + (samples > 1 || depth ? "#\(samples)\(depth ? "d" : "")" : "")
+    func instancePipeline(_ name: String, library key: Int? = nil, place: String? = nil) -> MTLRenderPipelineState? {
+        let cacheKey = (key.map { "\($0):" } ?? "") + "instance:" + name + (place.map { "@" + $0 } ?? "")
         if let p = pipelines[cacheKey] { return p }
         guard !missing.contains(cacheKey), let device else { return nil }
         if let key, documentLibraries[key] == nil { return nil }
@@ -260,9 +210,9 @@ public final class LoomShaders {
             return nil
         }
         let own = key.flatMap { documentLibraries[$0]?.makeFunction(name: name) }
-        if key != nil && own == nil { return place == nil ? instancePipeline(name, library: nil, samples: samples, depth: depth) : nil }
+        if key != nil && own == nil { return place == nil ? instancePipeline(name, library: nil) : nil }
         let fragment = own ?? function(name, prefixed: true)
-        guard fragment != nil, let p = device.pipeline(vertex, fragment, blends: true, depth: depth, samples: samples) else {
+        guard fragment != nil, let p = device.pipeline(vertex, fragment, blends: true) else {
             missing.insert(cacheKey)
             return nil
         }
@@ -274,15 +224,6 @@ public final class LoomShaders {
         guard let device else { return nil }
         return LoomShaders.builtinBundle().flatMap { try? device.makeDefaultLibrary(bundle: $0) }
     }
-
-    private(set) lazy var glassWave: LoomGlassWavePipelines? = {
-        guard let device, let library = builtinLibrary(),
-              let kernel = library.makeFunction(name: "loom_glasswave_crests").flatMap({ try? device.makeComputePipelineState(function: $0) }),
-              let radii = library.makeFunction(name: "loom_glasswave_radii").flatMap({ try? device.makeComputePipelineState(function: $0) }),
-              let content = builtinPipeline("loom_glasswave_content"), let multiply = builtinPipeline("loom_glasswave_multiply"),
-              let mask = builtinPipeline("loom_glasswave_mask"), let displacement = builtinPipeline("loom_glasswave_displacement") else { return nil }
-        return LoomGlassWavePipelines(crests: kernel, radii: radii, content: content, multiply: multiply, mask: mask, displacement: displacement)
-    }()
 
     private func builtinPipeline(_ function: String) -> MTLRenderPipelineState? {
         guard let device, let vertex, let fragment = builtinLibrary()?.makeFunction(name: function) else { return nil }
@@ -711,9 +652,6 @@ final class LoomShaderState {
     var nextTick: Double = 0
     var software = false
     private let softwareWork = LoomSoftwarePassWork()
-    var contents: Any?
-    var background: CGColor?
-    var borderWidth: CGFloat = 0
     private var texture: MTLTexture?
     private var signature: Int?
     private var drawnSize = CGSize.zero
@@ -928,7 +866,7 @@ final class LoomShaderState {
 
     func captureIfNeeded() {
         guard needsCapture, let owner = owner else { return }
-        if pending(source) || (contents == nil && (owner as? TextLayer).map { $0.box != nil && !$0.hasGlyphs } == true) { return }
+        if pending(source) { return }
         guard preparedSize == LoomShaderState.pixelSize(owner) else {
             LoomShaders.scheduleCaptures()
             return
@@ -951,17 +889,10 @@ final class LoomShaderState {
     private func mirror(_ owner: LoomLayer) {
         if source.frame != owner.bounds { source.frame = owner.bounds }
         if !fill {
-            source.backgroundColor = background
-            source.borderWidth = borderWidth
-            source.borderColor = owner.borderColor
             source.cornerRadius = owner.cornerRadius
             source.loomCopyCornerCurve(from: owner)
             source.masksToBounds = owner.masksToBounds
-            source.contents = contents
-            source.contentsGravity = owner.contentsGravity
             source.contentsScale = owner.contentsScale
-            source.contentsRect = owner.contentsRect
-            source.contentsCenter = owner.contentsCenter
         }
         let radius = fill ? owner.cornerRadius : 0
         for layer in [stillLayer, frameLayer] where layer.cornerRadius != radius {
@@ -1402,62 +1333,6 @@ final class LoomShaderState {
     private var rendererSpace: CGColorSpace?
 }
 
-enum LoomLayerRedirects {
-    private static var subclasses: [ObjectIdentifier: AnyClass] = [:]
-    private static var bases: [ObjectIdentifier: AnyClass] = [:]
-
-    @inline(__always)
-    static func isClass(_ l: CALayer, _ cls: AnyClass) -> Bool {
-        let t = ObjectIdentifier(type(of: l))
-        return t == ObjectIdentifier(cls) || (shadedAny && baseIs(t, cls))
-    }
-
-    private(set) static var shadedAny = false
-
-    private static func baseIs(_ t: ObjectIdentifier, _ cls: AnyClass) -> Bool {
-        guard let base = bases[t] else { return false }
-        return ObjectIdentifier(base) == ObjectIdentifier(cls)
-    }
-
-    static func shade(_ layer: LoomLayer) {
-        guard let cls = object_getClass(layer), bases[ObjectIdentifier(cls)] == nil, let sub = subclass(of: cls) else { return }
-        object_setClass(layer, sub)
-    }
-
-    static func unshade(_ layer: LoomLayer) {
-        guard let isa = object_getClass(layer), let base = bases[ObjectIdentifier(isa)] else { return }
-        object_setClass(layer, base)
-    }
-
-    private static func subclass(of cls: AnyClass) -> AnyClass? {
-        if let sub = subclasses[ObjectIdentifier(cls)] { return sub }
-        let contents = #selector(setter: CALayer.contents)
-        let background = #selector(setter: CALayer.backgroundColor)
-        let border = #selector(setter: CALayer.borderWidth)
-        let classSelector = NSSelectorFromString("class")
-        guard let sub = objc_allocateClassPair(cls, "LoomShaded_\(NSStringFromClass(cls))", 0) else { return nil }
-        let contentsBlock: @convention(block) (LoomLayer, AnyObject?) -> Void = { layer, value in
-            layer.redirectContents(value)
-        }
-        let backgroundBlock: @convention(block) (LoomLayer, CGColor?) -> Void = { layer, value in
-            layer.redirectBackground(value)
-        }
-        let borderBlock: @convention(block) (LoomLayer, CGFloat) -> Void = { layer, value in
-            layer.redirectBorder(value)
-        }
-        let classBlock: @convention(block) (AnyObject) -> AnyClass = { _ in cls }
-        for (selector, block) in [(contents, contentsBlock as Any), (background, backgroundBlock as Any), (border, borderBlock as Any), (classSelector, classBlock as Any)] {
-            guard let method = class_getInstanceMethod(cls, selector) else { continue }
-            class_addMethod(sub, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
-        }
-        objc_registerClassPair(sub)
-        subclasses[ObjectIdentifier(cls)] = sub
-        bases[ObjectIdentifier(sub)] = cls
-        shadedAny = true
-        return sub
-    }
-}
-
 extension LoomSoftwarePasses {
     static func capture(_ layer: CALayer, width: Int, height: Int, scale: CGFloat) -> CGImage? {
         guard width > 0, height > 0, width <= maxPixels / height,
@@ -1473,49 +1348,24 @@ extension LoomSoftwarePasses {
 }
 
 extension LoomLayer {
-    fileprivate func redirectContents(_ value: AnyObject?) {
-        guard let shader else { super.contents = value; return }
-        shader.contents = value
-        LoomShaders.contentsChanged()
-    }
-
-    fileprivate func redirectBackground(_ value: CGColor?) {
-        guard let shader else { super.backgroundColor = value; return }
-        shader.background = value
-    }
-
-    fileprivate func redirectBorder(_ value: CGFloat) {
-        guard let shader else { super.borderWidth = value; return }
-        shader.borderWidth = value
-    }
-
-    var paintHost: CALayer { shader?.source ?? self }
-
-    var paintedContents: Any? { shader.map { $0.contents } ?? super.contents }
-
     func beginShading() -> LoomShaderState {
         if let s = shader { return s }
         let s = LoomShaderState(owner: self)
-        (s.contents, s.background, s.borderWidth) = (super.contents, super.backgroundColor, super.borderWidth)
         for sub in sublayers ?? [] { s.source.addSublayer(sub) }
         s.source.frame = bounds
         shader = s
-        (super.contents, super.backgroundColor, super.borderWidth) = (nil, nil, 0)
-        LoomLayerRedirects.shade(self)
         return s
     }
 
     func endShading() {
         guard let s = shader else { return }
         shader = nil
-        LoomLayerRedirects.unshade(self)
         s.metalLayer?.removeFromSuperlayer()
         s.stillLayer.removeFromSuperlayer()
         s.frameLayer.removeFromSuperlayer()
         s.dropStill()
         s.dropFrames()
         for sub in s.source.sublayers ?? [] { addSublayer(sub) }
-        (super.contents, super.backgroundColor, super.borderWidth) = (s.contents, s.background, s.borderWidth)
         LoomShaderTicker.shared.remove(s)
     }
 }
@@ -1666,7 +1516,7 @@ final class LoomShaderTicker: NSObject {
         guard observers.isEmpty else { return }
         let wakeUp: (Notification) -> Void = { [weak self] _ in self?.wake() }
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: LoomWindowActivity.occlusionChange, object: nil, queue: .main, using: wakeUp))
+        observers.append(center.addObserver(forName: LoomNativeWindowChanges.occlusion, object: nil, queue: .main, using: wakeUp))
         if #available(macOS 12.0, *) {
             observers.append(center.addObserver(forName: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: wakeUp))
         }
@@ -1679,8 +1529,4 @@ final class LoomShaderTicker: NSObject {
         displayMonitor?.cancel()
         displayMonitor = nil
     }
-}
-
-extension LoomView {
-    package var shaderLibraryKey: Int? { renderer.shaderLibrary }
 }

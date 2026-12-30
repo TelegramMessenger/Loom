@@ -228,7 +228,7 @@ struct Tables {
     model_slots: Vec<Option<u32>>,
     model_bounds: std::collections::HashMap<u32, Bounds>,
     model_changes: Vec<(Id, Bounds)>,
-    posed: Vec<(u64, Bounds)>,
+    posed: Vec<(u64, Option<Bounds>)>,
     surfaces: Vec<Option<Surface>>,
     links: Vec<Link>,
     nodes: Vec<Node>,
@@ -373,8 +373,11 @@ impl Snapshot<'_> {
         best.map(|(t, id)| (id, add(o, scale(d, t))))
     }
     pub(crate) fn ground(&self, key: u64, x: f32, z: f32) -> Option<(f32, V)> {
+        self.on_ground(key, |ground| ground.surface(x, z))
+    }
+    pub(crate) fn on_ground<T>(&self, key: u64, ask: impl FnOnce(&Ground<'_, '_>) -> Option<T>) -> Option<T> {
         let matrix = self.get(self.authored(key)?)?.instance;
-        self.data.lands.get(&key)?.read(|ground| ground.placed(matrix)?.surface(x, z))
+        self.data.lands.get(&key)?.read(|terrain| ask(&terrain.placed(matrix)?))
     }
     pub(crate) fn has_ground(&self, key: u64) -> bool {
         self.data.lands.contains_key(&key)
@@ -463,7 +466,7 @@ impl Scene {
     pub fn authored(&self, key: u64) -> Option<Id> {
         self.data.authored.get(&key).copied()
     }
-    pub(crate) fn pose(&mut self, key: u64, bounds: Bounds) {
+    pub(crate) fn pose(&mut self, key: u64, bounds: Option<Bounds>) {
         self.data.posed.push((key, bounds));
     }
     pub fn new(trust: Trust) -> Self {
@@ -536,8 +539,18 @@ impl Scene {
         }
         d.model_changes.clear();
         poses.evaluate(dt, &d.models, &mut d.model_changes);
-        for (key, bounds) in d.posed.drain(..) {
-            d.model_changes.extend(d.authored.get(&key).map(|&id| (id, bounds)));
+        for (key, bounds) in std::mem::take(&mut d.posed) {
+            match (bounds, d.authored.get(&key).copied()) {
+                (Some(bounds), Some(id)) => d.model_changes.push((id, bounds)),
+                (None, Some(id)) => {
+                    d.model_changes.retain(|change| change.0 != id);
+                    if let Some(i) = d.resolve(id) {
+                        d.nodes[i].shape = None;
+                        d.queue(i);
+                    }
+                }
+                _ => {}
+            }
         }
         let changes = std::mem::take(&mut d.model_changes);
         d.reshape(&changes);
@@ -1067,3 +1080,6 @@ impl Tables {
         }
     }
 }
+
+#[cfg(test)]
+mod transfer;

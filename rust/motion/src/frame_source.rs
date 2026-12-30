@@ -16,6 +16,7 @@ pub const SHOWN_RATE: u32 = 60;
 pub const STORE_BYTES: usize = 64 << 20;
 pub const MAX_KEY_BYTES: usize = 4096;
 const BATCH_BYTES: usize = 1 << 20;
+const CLIP_FRAMES: usize = 64;
 const KEEP_SECONDS: f64 = 2.;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -102,8 +103,27 @@ enum ClockId {
     Own(u64, u64),
 }
 
+#[derive(Clone, Copy)]
+struct Clip {
+    first: usize,
+    last: usize,
+    end: usize,
+    step: usize,
+    passes: u32,
+    retained: bool,
+}
+
+impl Clip {
+    fn hold(self, ahead: &mut Vec<usize>) {
+        ahead.clear();
+        ahead.extend((self.first..=self.last).step_by(self.step));
+        if !ahead.contains(&self.end) { ahead.push(self.end); }
+    }
+}
+
 #[derive(Default)]
 struct Clock {
+    clip: Option<Clip>,
     clock: MediaClock,
     at: f64,
     shown: Option<MediaShown>,
@@ -186,23 +206,39 @@ fn batch_capacity(frame: &FrameKey) -> usize {
     MAX_BATCH_FRAMES.min((BATCH_BYTES / bytes).max(1))
 }
 
-fn upcoming(from: usize, step: usize, (first, last): (usize, usize), repeats: bool, count: usize) -> Vec<usize> {
-    let mut list = vec![from];
-    let mut index = from;
-    while list.len() < count {
-        index += step;
-        if index > last {
-            if !repeats {
-                break;
+impl Clip {
+    fn upcoming<P>(
+        self, from: usize, plays: bool, repeats: bool, frame: &FrameKey, pictures: &mut Pictures<P>,
+        ahead: &mut Vec<usize>, request: &mut u64, asks: &mut VecDeque<FrameAsk>,
+    ) {
+        let capacity = if plays { batch_capacity(frame) } else { 1 };
+        let depth = if plays { capacity + capacity / 2 + 1 } else { 1 };
+        ahead.clear();
+        ahead.push(from);
+        let mut index = from;
+        while ahead.len() < depth {
+            index += self.step;
+            if index > self.last {
+                if !repeats { break; }
+                index = self.first;
             }
-            index = first;
+            if ahead.contains(&index) { break; }
+            ahead.push(index);
         }
-        if list.contains(&index) {
-            break;
+        if plays && !repeats && ahead.len() < depth && !ahead.contains(&self.end) {
+            ahead.push(self.end);
         }
-        list.push(index);
+        if pictures.failed || pictures.asked.is_some() { return; }
+        let ready = ahead.iter().take_while(|at| pictures.frames.contains_key(at)).count();
+        if ready > capacity.div_ceil(2) || ready == ahead.len() { return; }
+        let first = ahead[ready];
+        let step = self.step.min(MAX_BATCH_STEP);
+        let count = if self.step > MAX_BATCH_STEP { 1 } else { capacity.min((self.last - first) / step + 1) };
+        let count = (0..count).take_while(|number| !pictures.frames.contains_key(&(first + number * step))).count();
+        *request += 1;
+        pictures.asked = Some(Batch { request: *request, first, count, step });
+        asks.push_back(FrameAsk::Frames { request: *request, frame: frame.clone(), first, count, step });
     }
-    list
 }
 
 impl FrameStore {
@@ -265,7 +301,9 @@ impl<P> FrameStore<P> {
             (pictures.loops, pictures.total) = (pictures.loops || source.repeats(), info.frames);
             let holds = self.is_reduced && source.repeats();
             let every = stride(info.rate, &source);
+            let clip = Clip { first, last: range.1, end: end_frame(&source, range), step: every, passes: source.passes(), retained: false };
             let waits = !self.clocks.contains_key(&id) && !pictures.frames.contains_key(&first);
+            let mut kept = None;
             let (wanted, plays) = if waits {
                 let resting = source.resting(range);
                 let stands = resting.is_some() || ["paused", "manual"].iter().any(|flag| source.has(flag));
@@ -280,6 +318,9 @@ impl<P> FrameStore<P> {
                         media
                     }
                 };
+                let retained = clock.clip.is_some_and(|clip| clip.retained);
+                clock.clip = (media.moves && !holds).then_some(clip);
+                if retained { kept = clock.clip; }
                 shown.events = media.events;
                 shown.events.retain(|event| !matches!(event, MediaEvent::Loaded { .. }));
                 let is_done = is_over(&source, range, info.rate, clock.clock.elapsed(now)) || source.resting(range).is_some();
@@ -290,36 +331,19 @@ impl<P> FrameStore<P> {
                 };
                 (wanted, media.moves && !holds)
             };
-            let capacity = if plays { batch_capacity(&frame) } else { 1 };
-            let depth = if plays { capacity + capacity / 2 + 1 } else { 1 };
-            ahead = upcoming(wanted, every, range, source.repeats(), depth);
-            let end = end_frame(&source, range);
-            if plays && !source.repeats() && ahead.len() < depth && !ahead.contains(&end) {
-                ahead.push(end);
-            }
+            clip.upcoming(wanted, plays, source.repeats(), &frame, pictures, &mut ahead, &mut self.request, asks);
             if pictures.frames.contains_key(&wanted) {
                 (index, shown.moves) = (Some(wanted), plays);
-                shown.identical_frames = source.repeats() && pictures.identical_frames && pictures.frames.len() == info.frames;
+                let steps = (range.1 - first) / every + 1;
+                shown.identical_frames = source.repeats() && (steps == 1 || pictures.identical_frames
+                    && (pictures.frames.len() == info.frames || pictures.frames.len() >= steps
+                        && (first..=range.1).step_by(every).all(|at| pictures.frames.contains_key(&at))));
             } else {
                 let shared = pictures.latest.filter(|latest| pictures.frames.contains_key(latest)).or(pictures.on_screen);
                 index = index.filter(|own| pictures.frames.contains_key(own)).or(shared.filter(|_| source.repeats()));
+                shown.moves = plays && index.is_some() && !waits && !pictures.failed;
             }
-            let ready = ahead.iter().take_while(|at| pictures.frames.contains_key(at)).count();
-            if !pictures.failed && pictures.asked.is_none() && ready <= capacity.div_ceil(2) && ready < ahead.len() {
-                let start = ahead[ready];
-                let step = every.min(MAX_BATCH_STEP);
-                let count = if every > MAX_BATCH_STEP { 1 } else { capacity.min((range.1 - start) / step + 1) };
-                let count = (0..count).take_while(|number| !pictures.frames.contains_key(&(start + number * step))).count();
-                self.request += 1;
-                pictures.asked = Some(Batch { request: self.request, first: start, count, step });
-                asks.push_back(FrameAsk::Frames {
-                    request: self.request,
-                    frame: frame.clone(),
-                    first: start,
-                    count,
-                    step,
-                });
-            }
+            if let Some(clip) = kept { clip.hold(&mut ahead); }
         }
         if total.is_none() {
             let starts = |at: &usize| source.repeats() || source.has("still") || source.has("last") || *at == 0;
@@ -384,26 +408,30 @@ impl<P> FrameStore<P> {
         let mut seen: HashSet<&ClockId> = HashSet::new();
         self.swept = true;
         let mut held: HashSet<(&FrameKey, usize)> = HashSet::new();
-        let mut frames: HashSet<&FrameKey> = HashSet::new();
+        #[derive(Default)]
+        struct VisibleFrame {
+            wanted: bool,
+            replay: bool,
+        }
+        let mut frames: HashMap<&FrameKey, VisibleFrame> = HashMap::new();
         for element in self.elements.values() {
             seen.insert(&element.clock);
-            frames.insert(&element.frame);
+            frames.entry(&element.frame).or_default().wanted = true;
             if !element.ahead.is_empty() && !self.pictures.get(&element.frame).is_some_and(|pictures| pictures.loops) {
                 held.extend(element.ahead.iter().map(|&index| (&element.frame, index)));
             }
             if let Some((frame, index)) = &element.picture {
-                frames.insert(frame);
+                frames.entry(frame).or_default();
                 held.insert((frame, *index));
             }
         }
-        let keys: HashSet<&str> = frames.iter().map(|frame| frame.key.as_str()).collect();
+        let keys: HashSet<&str> = frames.keys().map(|frame| frame.key.as_str()).collect();
         for (key, source) in &mut self.sources {
             source.visible = keys.contains(key.as_str());
             if source.visible {
                 source.used = now;
             }
         }
-        let wanted: HashSet<&FrameKey> = self.elements.values().map(|element| &element.frame).collect();
         let mut unsent: HashSet<String> = HashSet::new();
         self.asks.retain(|ask| match ask {
             FrameAsk::Open { key } => {
@@ -414,7 +442,7 @@ impl<P> FrameStore<P> {
                 keeps
             }
             FrameAsk::Frames { request, frame, .. } => {
-                let keeps = wanted.contains(frame);
+                let keeps = frames.get(frame).is_some_and(|visible| visible.wanted);
                 if !keeps
                     && let Some(pictures) = self.pictures.get_mut(frame)
                 {
@@ -425,12 +453,19 @@ impl<P> FrameStore<P> {
             FrameAsk::Close { .. } => true,
         });
         let sources = &self.sources;
+        let room_for_replays = self.bytes <= STORE_BYTES - BATCH_BYTES;
         self.clocks.retain(|id, clock| {
-            if !seen.contains(id) {
+            let visible = seen.contains(id);
+            if !visible {
                 clock.clock.leave_sight(clock.at);
+            } else if room_for_replays && let ClockId::Own(owner, element) = id
+                && clock.clip.is_some_and(|clip| clip.passes > 1 && !clip.retained && clip.step <= MAX_BATCH_STEP)
+                && let Some(item) = self.elements.get(&(*owner, *element))
+            {
+                frames.entry(&item.frame).or_default().replay = true;
             }
             match id {
-                ClockId::Own(..) => seen.contains(id),
+                ClockId::Own(..) => visible,
                 ClockId::Shared(name) => frame_key(name)
                     .and_then(|key| sources.get(key))
                     .is_some_and(|source| now - source.used <= KEEP_SECONDS),
@@ -438,14 +473,17 @@ impl<P> FrameStore<P> {
         });
         let bytes = &mut self.bytes;
         self.pictures.retain(|frame, pictures| {
-            let is_seen = frames.contains(frame);
+            let visible = frames.get(frame);
+            let is_seen = visible.is_some();
             pictures.visible = is_seen;
             if is_seen {
                 pictures.used = now;
             } else {
                 (pictures.failed, pictures.asked) = (false, None);
             }
-            if !pictures.loops {
+            let replay = visible.is_some_and(|active| active.replay) && !pictures.failed && pictures.total <= CLIP_FRAMES
+                && pictures.frames.values().all(|(_, size)| size.saturating_mul(pictures.total) <= BATCH_BYTES);
+            if !pictures.loops && !replay {
                 pictures.frames.retain(|&index, (_, size)| {
                     let keeps = if is_seen {
                         held.contains(&(frame, index))
@@ -525,11 +563,22 @@ impl<P> FrameStore<P> {
     }
 
     pub fn deliver_with(&mut self, request: u64, row_bytes: usize, bytes: &[u8], make: impl FnMut(&FrameKey, &[u8]) -> Option<P>) -> bool {
-        self.deliver_counted(request, row_bytes, bytes, false, make)
+        self.deliver_counted(request, row_bytes, bytes, false, make, None)
+    }
+
+    pub fn deliver_animation(
+        &mut self,
+        request: u64,
+        row_bytes: usize,
+        bytes: &[u8],
+        make: impl FnMut(&FrameKey, &[u8]) -> Option<P>,
+        same: fn(&P, &P) -> bool,
+    ) -> bool {
+        self.deliver_counted(request, row_bytes, bytes, false, make, Some(same))
     }
 
     pub fn deliver_tight(&mut self, request: u64, row_bytes: usize, bytes: &[u8], make: impl FnMut(&FrameKey, &[u8]) -> Option<P>) -> bool {
-        self.deliver_counted(request, row_bytes, bytes, true, make)
+        self.deliver_counted(request, row_bytes, bytes, true, make, None)
     }
 
     fn deliver_counted(
@@ -539,13 +588,14 @@ impl<P> FrameStore<P> {
         bytes: &[u8],
         is_tight: bool,
         mut make: impl FnMut(&FrameKey, &[u8]) -> Option<P>,
+        same: Option<fn(&P, &P) -> bool>,
     ) -> bool {
         self.swept = false;
         let Some((frame, batch, compares_frames)) = self.pictures.iter_mut().find_map(|(frame, pictures)| {
             let batch = pictures.asked.filter(|batch| batch.request == request)?;
             pictures.asked = None;
-            pictures.identical_frames = false;
             let compares_frames = pictures.loops && batch.first == 0 && batch.step == 1 && batch.count > 1 && batch.count == pictures.total;
+            pictures.identical_frames &= same.is_some() && !compares_frames;
             Some((frame.clone(), batch, compares_frames))
         }) else {
             return false;
@@ -577,6 +627,10 @@ impl<P> FrameStore<P> {
                 pictures.failed = true;
                 return false;
             };
+            if !compares_frames && pictures.loops && let Some(same) = same {
+                pictures.identical_frames = (pictures.frames.len() == 1 || pictures.identical_frames)
+                    && pictures.frames.values().next().is_some_and(|(first, _)| same(first, &made));
+            }
             self.bytes += kept;
             if let Some((_, old)) = pictures.frames.insert(index, (made, kept)) {
                 self.bytes -= old;
@@ -664,23 +718,127 @@ impl<P> FrameStore<P> {
         }
     }
 
-    pub fn loop_frame(&self, owner: u64, element: u64, now: f64) -> Option<(&P, f64)> {
+    pub fn retain_clip(&mut self, owner: u64, element: u64) -> bool {
+        let Some(item) = self.elements.get_mut(&(owner, element)) else { return false };
+        if matches!(item.clock, ClockId::Shared(_)) { return false; }
+        let Some(clip) = self.clocks.get_mut(&item.clock).and_then(|clock| clock.clip.as_mut()) else { return false };
+        let Some(pictures) = self.pictures.get_mut(&item.frame) else { return false };
+        clip.retained = false;
+        if pictures.failed { return false; }
+        let frame = &item.frame;
+        let bytes = frame.width as usize * frame.height as usize * 4;
+        if clip.step > MAX_BATCH_STEP || pictures.total > CLIP_FRAMES || bytes.saturating_mul(pictures.total) > BATCH_BYTES
+            || self.bytes + bytes * pictures.total.saturating_sub(pictures.frames.len()) > STORE_BYTES { return false; }
+        clip.retained = true;
+        if !pictures.loops { clip.hold(&mut item.ahead); }
+        if pictures.asked.is_none() {
+            let start = (clip.first..=clip.last).step_by(clip.step).find(|at| !pictures.frames.contains_key(at))
+                .or_else(|| (!pictures.frames.contains_key(&clip.end)).then_some(clip.end));
+            if let Some(first) = start {
+                let step = clip.step;
+                let count = (first..=clip.last).step_by(step).take(batch_capacity(frame))
+                    .take_while(|at| !pictures.frames.contains_key(at)).count();
+                self.request += 1;
+                let request = self.request;
+                pictures.asked = Some(Batch { request, first, count, step });
+                self.asks.push_back(FrameAsk::Frames { request, frame: frame.clone(), first, count, step });
+            }
+        }
+        true
+    }
+
+    pub fn retained_request(&self, request: u64) -> Option<(u64, u64)> {
+        let (frame, _) = self.pictures.iter().find(|(_, p)| p.asked.is_some_and(|batch| batch.request == request))?;
+        let mut attached = self.elements.iter().filter(|(_, item)| item.frame == *frame);
+        let (&key, item) = attached.next()?;
+        let clip = self.clocks.get(&item.clock)?.clip?;
+        (clip.retained && attached.next().is_none()).then_some(key)
+    }
+
+    pub fn watching(&self, key: &str) -> Vec<(u64, u64)> {
+        self.elements.iter().filter_map(|(&id, item)| (item.frame.key == key).then_some(id)).collect()
+    }
+
+    pub fn awaiting(&self, request: u64) -> Vec<(u64, u64)> {
+        let Some((frame, _)) = self.pictures.iter().find(|(_, p)| p.asked.is_some_and(|ask| ask.request == request)) else {
+            return Vec::new();
+        };
+        self.elements.iter().filter_map(|(&id, item)| (item.frame == *frame).then_some(id)).collect()
+    }
+
+    pub fn start_loop(&mut self, owner: u64, element: u64, now: f64) -> Option<bool> {
         let item = self.elements.get(&(owner, element))?;
         let ClockId::Shared(name) = &item.clock else { return None };
-        let pictures = self.pictures.get(&item.frame)?;
-        let info = self.info(&item.frame.key)?;
-        if pictures.frames.len() != info.frames || pictures.identical_frames { return None; }
-        let source = MediaSource::read(name)?;
-        let (first, last) = source.range(info.frames)?;
-        let every = stride(info.rate, &source);
+        if item.picture.is_some() || self.info(&item.frame.key).is_none() { return None; }
+        let (name, width, height) = (name.clone(), item.frame.width, item.frame.height);
+
+        let request = self.request;
+        let previous = (self.now, self.is_active, self.is_reduced);
+        (self.now, self.is_active, self.is_reduced) = (now, true, false);
+        self.show(owner, element, &name, width, height);
+        (self.now, self.is_active, self.is_reduced) = previous;
+        Some(self.request != request)
+    }
+
+    pub fn shares_loop(&self, owner: u64, element: u64) -> bool {
+        let Some(item) = self.elements.get(&(owner, element)) else { return false };
+        matches!(item.clock, ClockId::Shared(_))
+            && self.elements.values().all(|other| other.frame != item.frame || other.clock == item.clock)
+    }
+
+    pub fn loop_frame(&self, owner: u64, element: u64, now: f64) -> Option<(&P, f64)> {
+        let item = self.elements.get(&(owner, element))?;
+        let (index, wait) = self.next_picture(item, now, true)?;
+        Some((self.picture(&item.frame, index)?, wait))
+    }
+
+    pub fn stream_frame(&mut self, owner: u64, element: u64, now: f64) -> Option<(&P, f64, bool)> {
+        let item = self.elements.get(&(owner, element))?;
+        let Some((index, wait)) = self.next_picture(item, now, false) else {
+            return self.pixels(owner, element).map(|picture| (picture, f64::INFINITY, false));
+        };
+        if item.index == Some(index) {
+            return Some((self.picture(&item.frame, index)?, wait, false));
+        }
+        let request = self.request;
+        let item = self.elements.get_mut(&(owner, element))?;
+        let pictures = self.pictures.get_mut(&item.frame)?;
+        if pictures.frames.len() < pictures.total && !pictures.failed {
+            let clip = self.clocks.get(&item.clock)?.clip?;
+            if !clip.retained {
+                clip.upcoming(index, wait.is_finite(), matches!(item.clock, ClockId::Shared(_)), &item.frame, pictures,
+                    &mut item.ahead, &mut self.request, &mut self.asks);
+                self.swept = false;
+            }
+        }
+        if pictures.frames.contains_key(&index) {
+            item.index = Some(index);
+            if let Some((frame, last)) = &mut item.picture && *frame == item.frame { *last = index; }
+        }
+        let picture = pictures.frames.get(&item.index?)?;
+        Some((&picture.0, wait, self.request != request))
+    }
+
+    fn next_picture(&self, item: &Element, now: f64, resident: bool) -> Option<(usize, f64)> {
         let clock = self.clocks.get(&item.clock)?;
-        if clock.shown.as_ref().is_none_or(|shown| !shown.moves) { return None; }
+        let info = self.info(&item.frame.key)?;
+        let clip = clock.clip?;
+        let (first, last, every) = (clip.first, clip.last, clip.step);
+        if matches!(item.clock, ClockId::Shared(_)) {
+            let pictures = self.pictures.get(&item.frame)?;
+            if pictures.identical_frames && pictures.frames.len() == pictures.total { return None; }
+            if resident && !(first..=last).step_by(every).all(|at| pictures.frames.contains_key(&at)) { return None; }
+        }
         let length = last - first + 1;
         let rate = f64::from(info.rate);
-        let position = (clock.clock.elapsed(now) * rate + 1e-9).rem_euclid(length as f64);
+        let position = clock.clock.elapsed(now) * rate + 1e-9;
+        if matches!(item.clock, ClockId::Own(..)) && position >= length as f64 * f64::from(clip.passes) {
+            return Some((clip.end, f64::INFINITY));
+        }
+        let position = position.rem_euclid(length as f64);
         let at = position as usize / every * every;
         let wait = ((at + every).min(length) as f64 - position) / rate;
-        Some((self.picture(&item.frame, first + at)?, wait))
+        Some((first + at, wait))
     }
 
     pub fn pixels(&self, owner: u64, element: u64) -> Option<&P> {
@@ -767,6 +925,85 @@ mod tests {
     }
 
     #[test]
+    fn two_turns_share_pixels_without_looping_after_the_stop() {
+        for (name, end) in [
+            ("frames:a:once:count=2:end=first:rate=30:tint", 0),
+            ("frames:a:once:count=2:end=last:rate=30:tint", 15),
+        ] {
+            let mut host = Host::started(16, 16, name);
+            host.see(0., &[(1, name)]);
+            assert!(host.answer());
+            for tick in 0..=32 {
+                let frame = if tick == 32 { end } else { tick % 16 };
+                assert_eq!(host.see(tick as f64 / 16., &[(1, name)]), [Some(frame)]);
+                if tick % 2 == 1 {
+                    host.answer();
+                }
+            }
+            assert_eq!(host.log(), ["0+4/1", "4+4/1", "8+4/1", "12+4/1"]);
+            assert_eq!(host.store.bytes(), 256);
+            assert!(host.store.loop_frame(0, 1, 3.).is_none());
+            assert_eq!(host.see(3., &[(1, name)]), [Some(end)]);
+            assert!(host.log().is_empty());
+        }
+    }
+
+    #[test]
+    fn pictures_for_a_second_turn_can_make_room_or_leave_early() {
+        let name = "frames:a:once:count=2";
+        let mut host = Host::started(32, 32, name);
+        host.see(0., &[(1, name)]);
+        assert!(host.answer());
+        for tick in 0..=18 {
+            host.see(tick as f64 / 32., &[(1, name)]);
+            host.answer();
+        }
+        assert!(host.store.bytes() >= 19 * 256);
+        host.store.make_room(STORE_BYTES - 8 * 256);
+        assert!(host.store.bytes() <= 8 * 256);
+        assert_eq!(host.see(19. / 32., &[(1, name)]), [Some(19)]);
+        host.see(0.7, &[]);
+        assert_eq!(host.store.bytes(), 256);
+    }
+
+    #[test]
+    fn large_replays_do_not_keep_an_earlier_pass() {
+        let name = "frames:a:once:count=2";
+        for (frames, row) in [(5000, 32), (32, 8192)] {
+            let mut host = Host::started(frames, 32, name);
+            host.see(0., &[(1, name)]);
+            for tick in 0..=18 {
+                if let Some((request, _, _, count, _)) = host.waiting.pop_front() {
+                    assert!(host.store.deliver(request, row, &vec![0; row * 8 * count]));
+                }
+                assert_eq!(host.see(tick as f64 / 32., &[(1, name)]), [Some(tick)]);
+            }
+            assert!(host.store.bytes() <= 7 * row * 8);
+        }
+    }
+
+    #[test]
+    fn replay_leaves_room_to_retain_another_clip() {
+        let mut store: FrameStore = FrameStore::default();
+        for tick in 0..2 {
+            draw(&mut store, tick as f64 / 30., &[(99, 4064)]);
+        }
+        let first = (1, "frames:a:once:count=2", 60);
+        let second = (2, "frames:a:once", 62);
+        pass(&mut store, 0.1, &[first]);
+        store.opened("a", FrameInfo { width: 60, height: 60, frames: 60, rate: 30, tintable: false });
+        for tick in 4..20 {
+            pass(&mut store, tick as f64 / 30., &[first]);
+            answer(&mut store);
+        }
+        for tick in 20..24 {
+            pass(&mut store, tick as f64 / 30., &[first, second]);
+            answer(&mut store);
+        }
+        assert!(store.retain_clip(0, 2));
+    }
+
+    #[test]
     fn equal_pictures_open_once_ask_one_batch_and_keep_one_copy() {
         let mut host = Host::new(30, 30);
         let many: Vec<(u64, &str)> = (0..500).map(|element| (element, LOOP)).collect();
@@ -781,6 +1018,62 @@ mod tests {
         assert_eq!(host.see(0.003, &many), vec![Some(0); 500]);
         assert_eq!(host.store.bytes(), 4 * 256);
         assert_eq!(host.store.pixels(0, 499).map(|pixels| pixels.bytes[0]), Some(0));
+    }
+
+    #[test]
+    fn a_small_once_picture_can_finish_inside_the_scene_across_page_updates() {
+        let once = "frames:a:once:count=2";
+        let mut host = Host::started(60, 30, once);
+        host.see(0., &[(1, once)]);
+        assert!(host.answer());
+        assert_eq!(host.see(1., &[(1, once)]), [Some(0)]);
+        assert!(host.store.retain_clip(0, 1));
+        let mut batches = 0;
+        while let Some(FrameAsk::Frames { request, first, count, step, .. }) = host.store.take_ask() {
+            assert_eq!(host.store.retained_request(request), Some((0, 1)));
+            batches += 1;
+            assert!(batches <= 14);
+            let pixels: Vec<_> = (0..count).flat_map(|i| [(first + i * step) as u8; 256]).collect();
+            assert!(host.store.deliver(request, 32, &pixels));
+            assert!(host.store.retain_clip(0, 1));
+        }
+        assert_eq!(batches, 14);
+        for tick in 0..=360 {
+            let time = 1. + f64::from(tick) / 90.;
+            let (picture, wait) = host.store.loop_frame(0, 1, time).unwrap();
+            assert_eq!(picture.bytes, [if tick == 360 { 59 } else { (tick / 3 % 60) as u8 }; 256]);
+            assert_eq!(wait.is_finite(), tick < 360);
+            if tick == 50 {
+                assert_eq!(host.see(time, &[(1, once)]), [Some(16)]);
+                assert!(host.store.retain_clip(0, 1));
+            }
+        }
+        assert!(host.waiting.is_empty());
+        assert!(host.store.take_ask().is_none());
+        host.see(6., &[]);
+        assert!(host.store.loop_frame(0, 1, 6.).is_none());
+        assert!(host.store.bytes <= 256);
+    }
+
+    #[test]
+    fn a_fresh_or_shared_reply_still_notifies_the_page() {
+        let once = "frames:a:once";
+        let mut host = Host::started(60, 30, once);
+        host.see(0., &[(1, once)]);
+        assert_eq!(host.store.retained_request(host.waiting[0].0), None);
+        assert!(host.answer());
+        host.see(1., &[(1, once), (2, once)]);
+        assert!(host.store.retain_clip(0, 1));
+        let Some(FrameAsk::Frames { request, .. }) = host.store.take_ask() else { panic!() };
+        assert_eq!(host.store.retained_request(request), None);
+        host.draw(1.01, false, false, &[(1, once)]);
+        assert!(!host.store.retain_clip(0, 1));
+        assert!(host.store.loop_frame(0, 1, 1.01).is_none());
+        let mut large = Host::started(65, 30, once);
+        large.see(0., &[(1, once)]);
+        assert!(large.answer());
+        large.see(1., &[(1, once)]);
+        assert!(!large.store.retain_clip(0, 1));
     }
 
     #[test]
@@ -801,6 +1094,86 @@ mod tests {
         assert!(host.store.loop_frame(0, 1, 2.).is_none());
         host.see(3., &[]);
         assert!(host.store.loop_frame(0, 1, 3.).is_none());
+    }
+
+    #[test]
+    fn a_long_clip_streams_past_a_delayed_batch_and_keeps_its_last_picture() {
+        let name = "frames:a:once";
+        let mut host = Host::started(90, 30, name);
+        host.see(0., &[(1, name)]);
+        assert!(host.answer());
+        assert_eq!(host.see(1., &[(1, name)]), [Some(0)]);
+        assert!(!host.store.retain_clip(0, 1));
+        let mut pending = None;
+        for tick in 0..=95 {
+            if tick == 7 || tick > 7 && tick % 2 == 0 {
+                if let Some((request, first, count)) = pending.take() {
+                    let bytes: Vec<_> = (first..first + count).flat_map(|i| [i as u8; 256]).collect();
+                    assert!(host.store.deliver(request, 32, &bytes));
+                }
+            }
+            let now = 1. + f64::from(tick) / 30.;
+            let (picture, wait, asked) = host.store.stream_frame(0, 1, now).unwrap();
+            let expected = if (4..7).contains(&tick) { 3 } else { tick.min(89) };
+            assert_eq!(picture.bytes[0], expected as u8, "tick {tick}");
+            assert_eq!(wait.is_finite(), tick < 90);
+            if asked {
+                let Some(FrameAsk::Frames { request, first, count, .. }) = host.store.take_ask() else { panic!() };
+                assert!(pending.replace((request, first, count)).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_stream_advances_and_requests_the_next_batch_without_showing_the_page_again() {
+        let mut host = Host::started(60, 30, LOOP);
+        host.see(0., &[(1, LOOP), (2, LOOP)]);
+        assert!(host.answer());
+        assert_eq!(host.see(1., &[(1, LOOP), (2, LOOP)]), [Some(0), Some(0)]);
+        assert!(host.store.shares_loop(0, 1));
+        let mut batches = 0;
+        for tick in 0..180 {
+            let now = 1. + f64::from(tick) / 90.;
+            let (frame, wait, asked) = host.store.stream_frame(0, 1, now).unwrap();
+            assert_eq!(frame.bytes[0], (tick / 3) as u8);
+            assert!((wait - f64::from(3 - tick % 3) / 90.).abs() < 1e-8);
+            let (other, _, again) = host.store.stream_frame(0, 2, now).unwrap();
+            assert_eq!(other.bytes[0], (tick / 3) as u8);
+            assert!(!again);
+            if asked {
+                let Some(FrameAsk::Frames { request, frame, first, count, step }) = host.store.take_ask() else { panic!() };
+                host.waiting.push_back((request, frame, first, count, step));
+                assert!(host.answer());
+                batches += 1;
+            }
+            assert!(host.store.take_ask().is_none());
+        }
+        assert_eq!(batches, 14);
+        assert_eq!(host.see(3., &[(1, LOOP), (2, "frames:a:still")]), [Some(0), Some(0)]);
+        assert!(!host.store.shares_loop(0, 1));
+    }
+
+    #[test]
+    fn a_loop_is_resident_with_only_the_pictures_it_shows() {
+        for (name, shown) in [("frames:a:loop:rate=30", &[0u8, 2, 4][..]), ("frames:a:loop:from=1:rate=30", &[1, 3, 5]),
+            ("frames:a:loop:rate=25", &[0, 3]), ("frames:a:loop:from=2:to=2", &[2])]
+        {
+            let mut host = Host::started(6, 60, name);
+            host.see(0., &[(1, name)]);
+            for tick in 1..9 {
+                while host.answer() {}
+                host.see(f64::from(tick) / 60., &[(1, name)]);
+            }
+            assert!(host.store.bytes() < 6 * 256, "{name}");
+            let mut seen: Vec<u8> = (0..60)
+                .map(|tick| host.store.loop_frame(0, 1, 1. + f64::from(tick) / 120.).expect(name).0.bytes[0])
+                .collect();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen, shown, "{name}");
+            host.store.retain_pixels(|picture| picture.bytes[0] != *shown.last().unwrap());
+            assert!(host.store.loop_frame(0, 1, 1.).is_none(), "{name}");
+        }
     }
 
     #[test]
@@ -827,6 +1200,10 @@ mod tests {
         assert_eq!(host.see(0.072, &[(1, LOOP), (2, LOOP)]), [Some(2), Some(2)]);
         host.answer();
         assert_eq!(host.see(0.105, &[(1, LOOP), (2, LOOP)]), [Some(3), Some(3)]);
+        assert!(host.store.shares_loop(0, 1));
+        host.see(0.11, &[(1, LOOP), (2, "frames:a:still")]);
+        assert!(!host.store.shares_loop(0, 1));
+        assert!(!host.store.shares_loop(0, 2));
     }
 
     #[test]

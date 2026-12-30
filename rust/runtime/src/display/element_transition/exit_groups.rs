@@ -44,10 +44,16 @@ struct Place {
     id: u64,
 }
 
+pub struct Lift {
+    pub index: usize,
+    zoom: Option<(f64, [f64; 2])>,
+}
+
 pub struct Source {
     pub scope: usize,
     pub is_unseen: bool,
     scale: Option<ExitScale>,
+    lift_zoom: Option<(f64, [f64; 2])>,
     motion: Option<ExitMotion>,
     host: Host,
     parent: Host,
@@ -65,7 +71,7 @@ pub struct Source {
     pub end: usize,
     pub element: u32,
     pub lifts: bool,
-    pub lifted: Vec<usize>,
+    pub lifted: Vec<Lift>,
     frame: Frame,
     anchor: [f64; 2],
     departure: Arc<Departure>,
@@ -194,6 +200,7 @@ struct Active {
     anchor: [f64; 2],
     host: Host,
     scale: Option<ExitScale>,
+    lift_zoom: Option<(f64, [f64; 2])>,
     motion: Option<ExitMotion>,
     parent: Host,
     carrier: Host,
@@ -316,6 +323,36 @@ impl Source {
 }
 
 impl PageLayout {
+    fn lift_zoom(&self, view: &Source, block: u32) -> Option<(f64, [f64; 2])> {
+        let tree = &self.layout.tree;
+        let mut center = [view.frame.x + view.frame.width / 2., view.frame.y + view.frame.height / 2.];
+        let mut scale = 1.;
+        let mut at = tree.n(view.element).parent;
+        let stop = tree.n(block).parent;
+        let mut leaving = true;
+        while at != NIL {
+            if at == stop {
+                if scale == 1. { return None; }
+                leaving = false;
+            }
+            let turn = self.turn(at);
+            if turn.angle != 0. || turn.scale[0] != turn.scale[1] || turn.scale[0] <= 0. {
+                return None;
+            }
+            if turn.scale[0] != 1. {
+                let [x, y] = self.still_place(at);
+                let frame = Frame { x, y, ..tree.n(at).frame };
+                let [u, v] = self.pivot(at, frame);
+                let factor = turn.scale[0];
+                center = [u + (center[0] - u) * factor, v + (center[1] - v) * factor];
+                if leaving { scale *= factor; }
+            }
+            at = tree.n(at).parent;
+        }
+        (scale != 1. && scale.is_finite() && scale.recip().is_finite() && center.iter().all(|v| v.is_finite()))
+            .then_some((scale.recip(), center))
+    }
+
     pub(crate) fn has_exit_styles(&self) -> bool {
         !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates || !self.row_moves.watched.is_empty()
     }
@@ -499,6 +536,17 @@ impl PageLayout {
         }
         let parent = self.layout.tree.n(element).parent;
         self.exit_owner(parent, None).map(|_| moving)
+    }
+
+    pub fn entering_fade(&self, element: u32) -> Option<(loom_motion::element_transition::EnteringOpacity, f64, f64)> {
+        let motion = self.entrances.active.get(&element)?;
+        if motion.travels() { return None; }
+        let time = self.entrances.time;
+        Some((motion.fade_in(time)?, time, motion.end()))
+    }
+
+    pub fn transition_pose(&self, element: u32) -> Option<loom_motion::element_transition::Pose> {
+        self.entrances.pose(element)
     }
 
     pub fn entering(&self, element: u32, [x, y]: [f64; 2]) -> Option<(f64, f64, Affine)> {
@@ -988,6 +1036,11 @@ impl ExitGroups {
                 self.out_of_sight.push(source.id);
                 continue;
             }
+            if moved.is_none() && source.row.is_some() && page.movers.updates.suppresses_structural_rows()
+                && matches!(source.departure.style, ExitStyle::Fade(None))
+            {
+                continue;
+            }
             if !places_sorted {
                 places.sort_by_key(|place| place.start);
                 places_sorted = true;
@@ -1018,6 +1071,7 @@ impl ExitGroups {
                 anchor: source.anchor,
                 host: source.host,
                 scale: source.scale.take(),
+                lift_zoom: if is_lifted { source.lift_zoom } else { None },
                 motion: source.motion.take(),
                 parent: source.parent,
                 carrier: source.carrier,
@@ -1119,7 +1173,7 @@ impl ExitGroups {
                             };
                             self.samples.push(Sample {
                                 host: active.host.filter(|_| inside.is_none()).map(|(e, _)| e),
-                                zoom: active.scale.as_ref().and_then(|scale| scale.sample(now)),
+                                zoom: active.scale.as_ref().and_then(|scale| scale.sample(now)).or(active.lift_zoom),
                                 geometry,
                                 time: now,
                                 id,
@@ -1510,10 +1564,12 @@ impl ExitGroups {
             let (start, end) = (view.start, view.end);
             let mut at = tree.n(view.element).parent;
             while at != NIL {
-                if let Some(block) = self.sources.get_mut(self.memory.source(at)).filter(|block| block.element == at) {
+                let owner = self.memory.source(at);
+                if let Some(block) = self.sources.get(owner).filter(|block| block.element == at) {
                     let is_outer = block.departure.lifts_out();
                     if !block.is_unseen && block.start <= start && end <= block.end {
-                        block.lifted.push(index);
+                        let zoom = page.lift_zoom(&self.sources[index], at);
+                        self.sources[owner].lifted.push(Lift { index, zoom });
                         self.sources[index].lifts = true;
                     }
                     if is_outer {
@@ -1531,7 +1587,7 @@ impl ExitGroups {
             Vec::new()
         } else {
             former.iter().filter(|outer| !outer.lifted.is_empty() && page.concealed.sources.iter().any(|key| key.0 == outer.id))
-                .flat_map(|outer| outer.lifted.iter().copied()).collect()
+                .flat_map(|outer| outer.lifted.iter().map(|lift| lift.index)).collect()
         };
         for index in 0..former.len() {
             let block = &former[index];
@@ -1546,15 +1602,16 @@ impl ExitGroups {
                 continue;
             }
             let (id, host, parent, carrier, origin) = (block.id, block.host, block.parent, block.carrier, block.carrier_origin);
-            for view in std::mem::take(&mut former[index].lifted) {
-                if concealed.contains(&view) {
+            for lift in std::mem::take(&mut former[index].lifted) {
+                if concealed.contains(&lift.index) {
                     continue;
                 }
-                let view = &mut former[view];
+                let view = &mut former[lift.index];
                 if page.present(view.element, view.id) {
                     continue;
                 }
                 (view.host, view.parent, view.carrier, view.carrier_origin) = (host, parent, carrier, origin);
+                view.lift_zoom = lift.zoom;
                 lifted.push(view.id);
                 self.taken_parts.push((id, view.element, None));
             }
@@ -1906,6 +1963,10 @@ impl ExitGroups {
         if self.sources.len() >= LIMIT || matches!(node.kind, Kind::Media) {
             return None;
         }
+        let parent = page.layout.tree.host(element);
+        if parent.is_some_and(|host| page.swaps_children(host)) {
+            return None;
+        }
         let id = page.identity(element).0;
         if self.active.iter().any(|entry| entry.is_front && entry.exit.id() == id) && !page.watches_leaving(element) {
             return None;
@@ -1913,7 +1974,7 @@ impl ExitGroups {
         let instance = page.instance(element)? as usize;
         let index = self.sources.len();
         let departure = self.memory.departure(page, element, instance, index)?;
-        let parent = page.layout.tree.host(element).map(|e| (e, page.identity(e).0));
+        let parent = parent.map(|e| (e, page.identity(e).0));
         let parent_origin = parent.map_or([0.; 2], |(parent, _)| self.origin(page, parent));
         let shown_pose = page.movers.shown_pose(element);
         let arriving = page.matching.arriving_frame(element);
@@ -1964,6 +2025,7 @@ impl ExitGroups {
         let row = self.row_around(page, element);
         self.sources.push(Source {
             scale,
+            lift_zoom: None,
             motion,
             scope,
             is_unseen: is_unseen && commands[range.start].element == element,

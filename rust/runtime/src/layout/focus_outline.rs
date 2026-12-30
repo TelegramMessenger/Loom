@@ -82,12 +82,17 @@ impl PageLayout {
         }
     }
 
-    pub(crate) fn follow_field_text(&mut self, typing: &mut Typing, rules: &impl crate::controls::characters::Characters) -> Result<()> {
-        let Some(FocusOutline::Field { active, .. }) = &mut self.outline else { return Ok(()) };
+    pub(crate) fn follow_field_text(&mut self, session: &Session<'_>, typing: &mut Typing, rules: &impl crate::controls::characters::Characters) -> Result<()> {
+        let Some(FocusOutline::Field { active, instance }) = &mut self.outline else { return Ok(()) };
         let edit = &typing.editor.edit;
         let text = active.edit.text();
-        if typing.identity != active.identity || typing.secure() || edit.marked().is_some()
-            || std::ptr::eq(text, edit.text()) || text == edit.text() { return Ok(()) }
+        if typing.identity != active.identity || typing.secure() || edit.marked().is_some() { return Ok(()) }
+        if std::ptr::eq(text, edit.text()) || text == edit.text() {
+            if edit.selection() != active.edit.selection() && session.instances()[*instance as usize].kind == Element::TokenField as u8 {
+                typing.editor.edit.select(active.edit.anchor(), active.edit.caret());
+            }
+            return Ok(());
+        }
         typing.follow(rules, text).map_err(|_| crate::values::Error::InvalidReference)?;
         let edit = &typing.editor.edit;
         if active.edit.selection() != edit.selection() {
@@ -143,7 +148,12 @@ impl PageLayout {
 
     pub(crate) fn tab_in_time(&mut self, forward: bool) -> bool {
         let moved = self.time_entry().is_some_and(|entry| !entry.tabs_out(forward) && entry.select(entry.neighbor(forward)));
+        // A picker that is the only stop keeps the focus, and starts over at the hours.
+        if !moved && self.time_entry().is_some_and(|entry| entry.select(0)) {
+            self.redraw();
+        }
         if moved {
+            self.leave_held_token(None);
             self.redraw();
         }
         moved
@@ -274,6 +284,7 @@ impl PageLayout {
         if left.is_none() && self.open_searches.is_empty() {
             return Ok(());
         }
+        self.emptied_searches.retain(|&id| Some(id) != focused);
         let mut open = Vec::new();
         for id in self.open_searches.iter().copied().chain(left.filter(|id| !self.open_searches.contains(id))) {
             if let Some(e) = self.live(id)
@@ -281,11 +292,12 @@ impl PageLayout {
                 && self.layout.tree.n(e).kind == Element::SearchField
                 && !self.is_hidden(e)
                 && let Some(instance) = self.instance(e)
-                && !self.content(session, instance)?.0.is_empty()
+                && (self.emptied_searches.contains(&id) || !self.content(session, instance)?.0.is_empty())
             {
                 open.push(id);
             }
         }
+        self.emptied_searches.retain(|id| open.contains(id));
         if open != self.open_searches {
             self.open_searches = open;
             self.redraw();
@@ -393,7 +405,8 @@ impl PageLayout {
             controls.sync(session, self)?;
             if let Some(scene) = controls.scene()
                 && let Some(target) = scene.targets.get(instance as usize)
-                && !target.control.disabled
+                // A locked code field keeps the keyboard, so its cell stays the focused one.
+                && (!target.control.disabled || session.instances()[instance as usize].kind == Element::CodeField as u8)
             {
                 if target.control.kind == Kind::Field {
                     return self.focus_field(session, instance, time, update, window, typing);
@@ -520,7 +533,8 @@ impl PageLayout {
             Cow::Owned(TextEdit::new(masked.as_deref().unwrap_or(&typed), 0, multiline))
         };
         let waiting = self.tokens.waiting.take_if(|(field, _)| *field == identity).map(|(_, token)| token);
-        let held = old.filter(|old| old.edit.stands_as(&edit)).and_then(|old| old.token);
+        let native = self.native_loops;
+        let held = old.filter(|old| if native { old.edit.text() == edit.text() } else { old.edit.stands_as(&edit) }).and_then(|old| old.token);
         let token = match waiting.or(held) {
             Some(token) => token_keys(session, instance)?.contains(&token).then_some(token),
             None => None,
@@ -534,7 +548,7 @@ impl PageLayout {
                 && takes_removal(session, instance)
         };
         if let Some((typing, system)) = typing
-            && typing.identity == identity && (typing.secure() != secure || refilled(typing))
+            && (waiting.is_some() || typing.identity == identity && (typing.secure() != secure || refilled(typing)))
         {
             *typing = Typing::field(identity, &typed, edit.multiline, typing.editor.edit.limit, system, secure);
             let (anchor, caret) = if secure { edit.unmasked_selection(&typed) } else { (edit.anchor(), edit.caret()) };
@@ -574,7 +588,7 @@ impl PageLayout {
         let edit = edit.into_owned();
         let is_pressed = self.tokens.pressed.take_if(|field| *field == identity).is_some();
         let is_edited = self.active_field(instance).is_some_and(|f| f.identity == identity && f.edit != edit);
-        if (is_pressed || is_edited) && self.has_tokens(session, instance) {
+        if (is_pressed || is_edited) && !native && self.has_tokens(session, instance) {
             let keys = token_keys(session, instance)?;
             self.reveal_token(session, instance, token.and_then(|token| keys.iter().position(|key| *key == token)));
         }
@@ -601,6 +615,7 @@ impl PageLayout {
         if scene.focused_field_seen
             && let Some(FocusOutline::Field { active, instance }) = &self.outline
             && let Some(now) = self.movers.time
+            && !(self.native_loops && self.element(*instance as usize).is_some_and(|e| self.layout.tree.n(e).kind == Element::TokenField))
             && let Some(delay) = active.wake(now)
         {
             if self.answers.is_paused && self.element(*instance as usize)

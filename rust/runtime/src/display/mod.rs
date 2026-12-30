@@ -45,6 +45,8 @@ pub use fire_timer::{Marks as FireTimerMarks, Motion as FireTimerMotion, Timer a
 mod code_digits;
 pub use code_digits::{CodeFieldDigit, CodeFieldSample};
 pub(crate) use code_digits::DecimalCharacters;
+mod token_field;
+pub use token_field::{TokenChip, TokenFieldSample};
 mod color_picker;
 pub use color_picker::RGB as PickerRGB;
 mod radial;
@@ -89,7 +91,7 @@ pub(crate) use element_transition::Partings;
 pub(crate) use row_moves::RowMoves;
 mod row_slides;
 pub use row_slides::RowSlide;
-pub use motion::{ExitColor, ExitSlides, Slid, SlidEdge, SlidSides, Uneven};
+pub use motion::{ExitColor, ExitSlides, FadeTurn, Slid, SlidEdge, SlidSides, Uneven};
 pub use voice_blob::{LeavingWave, VoiceBand, VoicePlayback};
 mod keyframes;
 mod loops;
@@ -175,7 +177,7 @@ pub(crate) use scene::EffectTable;
 pub use shader::{
     EffectFrames,
     SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderPass, ShaderPlacement, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
-    effect_reach, scatter_dimensions, scatter_limit,
+    effect_reach, read_textures, scatter_dimensions, scatter_limit,
 };
 pub use space::GradientSpace;
 pub(crate) use space::{GradientSpaces, Source as GradientSource};

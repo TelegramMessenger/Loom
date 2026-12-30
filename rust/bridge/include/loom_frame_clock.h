@@ -43,7 +43,6 @@ typedef struct { LoomRateChoice choice; double timer; int64_t divisor; float nat
 LoomClockSchedule loom_clock_schedule(float screen, float cap, float threshold, bool automatic, double rate, bool capped, int64_t divisor, bool fast, const double *_Nonnull intervals, size_t count, bool low_power, bool scroll);
 double loom_clock_clamp_period(double delta);
 double loom_clock_requested_fps(double rate, bool untrusted);
-int64_t loom_clock_bench_rate(int64_t requested);
 
 typedef struct { double duration, delay, stiffness, damping; } LoomSpringResponse;
 LoomSpringResponse loom_clock_spring(double response, double bounce, double delay);
@@ -59,34 +58,28 @@ double loom_residual_elapsed(double begin, double now);
 bool loom_residual_disturbs(const uint8_t *path, size_t length);
 double loom_clock_preset(uint8_t preset, double duration, double time);
 
-typedef struct { intptr_t width, height; } LoomModalPixels;
-LoomControlRect loom_modal_screen_rect(LoomControlRect rect, bool known, double height);
-LoomModalPixels loom_modal_pixels(double width, double height, double scale);
+typedef struct { LoomControlRect screen; intptr_t width, height; } LoomModalCapture;
+LoomModalCapture loom_modal_capture(LoomControlRect rect, bool known, double height, double scale);
 bool loom_modal_blank(const uint8_t *_Nonnull pixels, size_t count, intptr_t width, intptr_t height, intptr_t stride, uint8_t threshold);
 
-typedef struct { bool visualEffect, contentBelow, redirectsMouse, releasesPointerLock, stripBorder, blocksScroll, acceptsChrome, acceptsContent, repositions; } LoomModalPresentation;
-typedef struct { bool installWindowCloseObserver, tryWindowEscapeHandler, monitorKeys, monitorPresses; } LoomModalEvents;
-typedef struct { bool presented, blocksInput, canClose, tryMorph; } LoomModalVisibility;
-typedef struct { bool selectRegion, restoreContainer, holdView, holdRegion; } LoomModalSource;
-LoomModalPresentation loom_modal_presentation(bool effect, bool below, bool redirects, bool passive, bool full, bool sheet);
-LoomModalEvents loom_modal_events(bool bound, bool overlay, bool window, bool passive, bool redirects);
-LoomModalVisibility loom_modal_visibility(bool attached, bool closing, bool passive, bool common);
-LoomModalSource loom_modal_source(bool started, bool view, bool region);
-bool loom_modal_delays_close(double duration);
+typedef struct { bool visualEffect, contentBelow, redirectsMouse, releasesPointerLock, stripBorder, blocksScroll, acceptsChrome, acceptsContent, repositions, monitorsKeys, monitorsPresses, bindsEscape, morphs, grows; } LoomModalPresentation;
+typedef struct { bool animated, rises, reduced; } LoomModalEntrance;
+typedef struct { bool selectRegion, restoreContainer, holdView, holdRegion, resumes; double dim, fade; } LoomModalFlight;
+LoomModalPresentation loom_modal_presentation(bool effect, bool below, bool redirects, bool passive, bool full, bool sheet, LoomModalEntrance entrance);
+LoomModalFlight loom_modal_flight(bool started, bool view, bool region, bool live);
 
-typedef struct { double omega, damping; } LoomModalSpring;
-typedef struct { double from, to; LoomModalSpring spring; double tolerance, initial_velocity; } LoomModalChannel;
-typedef struct {
-    LoomModalChannel tracks[4];
-    LoomControlRect target;
-    double duration, width, height, fraction;
-} LoomModalMotion;
-typedef struct { LoomControlRect rect; double fraction; } LoomModalSample;
-typedef struct { double duration; size_t count; } LoomModalPlayback;
-LoomModalMotion loom_modal_motion(LoomControlRect control, LoomControlRect modal, bool opening, LoomControlRect start);
-LoomModalSample loom_modal_sample(LoomModalMotion motion, double fraction);
+typedef struct { bool here, shown, closing, blocks, attached, full, blur, setsBlur; double alpha; } LoomModalMember;
+typedef struct { intptr_t keys, top, blur, dimmed; } LoomModalOrder;
+LoomModalOrder loom_modal_order(LoomModalMember *_Nonnull members, size_t count, intptr_t changing, bool closing);
+typedef struct { uint64_t window, main, source; } LoomModalOverlay;
+typedef struct { uint64_t window, parent, key, keyParent; bool visible; } LoomModalOverlayRequest;
+typedef struct { intptr_t existing; bool creates; } LoomModalOverlayChoice;
+LoomModalOverlayChoice loom_modal_overlay(const LoomModalOverlay *_Nonnull overlays, size_t count, LoomModalOverlayRequest request);
 
 typedef struct { double width, height; } LoomModalSize;
+typedef struct { LoomModalSize bounds; LoomControlRect current; bool bordered, sheet, top, bottom; } LoomModalPlace;
+typedef struct { LoomModalSize content; LoomControlRect container; double duration; bool animates, moves; } LoomModalResize;
+LoomModalResize loom_modal_resize(LoomModalSize size, bool animated, bool opening, LoomModalPlace place);
 typedef struct { double x, y; } LoomModalPoint;
 typedef struct {
     double radius, controlRadius, border, alpha, shadow;
@@ -106,24 +99,16 @@ typedef struct {
     bool landed, valid;
 } LoomModalFrame;
 typedef struct { bool restore, show, remove, outdated; } LoomModalEnding;
-typedef struct {
-    bool isOpening, removesBubble, finished, started;
-    LoomModalMotion motion;
-    uint64_t generation;
-} LoomModalRun;
-LoomModalRun loom_modal_run(bool opening, bool lands);
-LoomModalMotion loom_modal_retarget(LoomModalRun run, LoomControlRect modal, double now, double begin, double scale);
-LoomModalPlayback loom_modal_run_play(LoomModalRun *_Nonnull run, LoomModalMotion motion, double scale);
-LoomModalEnding loom_modal_run_finish(LoomModalRun *_Nonnull run, uint64_t generation, bool cancel);
 typedef struct { LoomModalFrame frame; LoomModalEnding finish; bool completed; } LoomModalTick;
+typedef struct { double duration; size_t count; uint64_t generation; } LoomModalTrack;
+typedef struct { LoomControlRect frame, viewport; LoomModalPoint origin, unit; bool live; } LoomModalLanding;
 
-LoomModalFrame loom_modal_frame(LoomModalStyle style, LoomControlRect control, LoomControlRect modal, LoomModalSize content, LoomModalPoint anchor, LoomControlRect landing, LoomControlRect viewport, bool live, LoomModalPoint center, double fraction, LoomModalSample sample);
 LoomControlRect loom_modal_displayed(LoomControlRect bounds, LoomModalSize layer, LoomModalPoint anchor, double a, double b, double c, double d, double tx, double ty);
-LoomModalSize loom_modal_content(LoomModalSize size);
-LoomBridgeAnswer loom_modal_player(LoomModalStyle style, LoomControlRect control, LoomControlRect modal, bool opening, LoomControlRect start, bool starting, LoomModalSize size, LoomControlRect viewport, bool live, bool reduced);
+LoomBridgeAnswer loom_modal_player(LoomModalStyle style, LoomControlRect control, LoomControlRect modal, bool opening, LoomControlRect start, bool starting, LoomModalSize size, LoomModalPoint anchor, LoomModalLanding landing, bool reduced);
+LoomModalTrack loom_modal_track(uint64_t id, double scale, LoomModalFrame *_Nonnull frames, size_t capacity);
 LoomModalFrame loom_modal_redirect(uint64_t id, LoomControlRect modal, LoomModalSize size, double now, double shadow);
 LoomModalTick loom_modal_advance(uint64_t id, double now, bool running, double shadow);
-LoomModalEnding loom_modal_cancel(uint64_t id);
+LoomModalEnding loom_modal_end(uint64_t id, uint64_t generation, bool cancelled);
 
 
 #define LOOM_ROLL_DIGIT_LIMIT 32
@@ -142,12 +127,6 @@ void loom_roll_progress(double a, double b, double c, double d, double *_Nonnull
 LoomRollPose loom_roll_pose(double distance, double height);
 bool loom_roll_frames(size_t step, size_t steps, double height, const double *_Nonnull progress, size_t count, LoomRollPose *_Nonnull output);
 
-size_t loom_follow_turn(const double *_Nonnull stops, size_t count, const double *_Nullable times, size_t keys, double rest, const double (*_Nullable curves)[4], size_t segments, double *_Nullable angles, double *_Nullable moments, size_t length);
-
-typedef struct { double radius, length; } LoomTextPathMeasure;
-typedef struct { double point[2], angle; } LoomTextPathPoint;
-LoomTextPathMeasure loom_text_path_measure(LoomVectorRect rect, double radius);
-LoomTextPathPoint loom_text_path_place(LoomVectorRect rect, double radius, double distance, double inset);
 size_t loom_text_path_frames(LoomVectorTextPath input, bool animated);
 
 #endif

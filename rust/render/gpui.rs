@@ -7,6 +7,7 @@ use crate::desktop::{glass, media, text};
 use gpui::{App, CornerCurve, Edges, Window, px, rgba};
 pub use loom_render::{Frame, TableRange, list::*, presentation};
 pub use super::ScrollBand;
+pub(in crate::desktop) use super::part::DustPage;
 pub use crate::desktop::window::{release_scroll, scroll_sample};
 
 pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, RuntimeFrame};
@@ -68,6 +69,7 @@ mod desktop_dust;
 #[path = "runtime_batch.rs"]
 mod runtime_batch;
 use runtime_batch::desktop_field;
+pub(super) use runtime_batch::DustStep;
 #[path = "token_batch.rs"]
 mod token_batch;
 #[path = "scene_batch.rs"]
@@ -85,6 +87,41 @@ pub(crate) use desktop_page::{DesktopPages, Placing, Split, plan_atlas};
 use desktop_page::DesktopPage;
 #[cfg(any(feature = "capture", feature = "desktop-tools"))]
 pub use desktop_page::{DesktopMeasurer, NativePage};
+
+pub(super) use desktop_page::desktop_edit_menu::HostedMenu;
+
+pub(in crate::desktop) fn queue_edit_menus(handle: u64, edits: Option<&crate::desktop::window::LoomHostEditMenus<'_>>, place: [f32; 3], alpha: f64) {
+    let menus = edits.and_then(|edits| HostedMenu::from_host(handle, edits, place, alpha).ok()).unwrap_or_default();
+    stage(|s| {
+        s.edit_menus.retain(|menu| menu.handle != handle);
+        s.edit_menus.extend(menus);
+    });
+}
+
+pub(super) fn draw_edit_menus() {
+    for mut menu in stage(|s| std::mem::take(&mut s.edit_menus)) {
+        let start = stage(|s| s.frame.items.len());
+        let wait = draw_edit_menu(&mut menu, 0.);
+        if wait.is_finite() {
+            stage(|s| s.keep_edit_menu(start, menu, wait));
+        }
+    }
+}
+
+pub(super) fn draw_edit_menu(menu: &mut HostedMenu, elapsed: f64) -> f64 {
+    if !loom_bridge::is_kept(menu.handle) { return f64::INFINITY; }
+    let Some(wait) = menu.advance(elapsed) else { return f64::INFINITY };
+    let list = menu.drawing.list();
+    let mut retained = text::batch::Retained::default();
+    retained.replace(list.text.iter().map(|line| line.block));
+    let mut batch = Batch::new(list, false);
+    let single = stage(|s| std::mem::replace(&mut s.is_single, true));
+    let drawn = batch.exact(menu.drawing.transform.then(menu.transform), batch.list.commands, menu.drawing.opacity * menu.alpha);
+    stage(|s| s.is_single = single);
+    if drawn.is_err() { return f64::INFINITY; }
+    stage(|s| s.frame.page_text.push(std::rc::Rc::new(retained)));
+    wait
+}
 
 pub(super) use desktop_page::desktop_tooltip::Overlay;
 
@@ -210,6 +247,7 @@ impl Recovery {
 
 #[derive(Default)]
 pub struct Presenter {
+    page_cuts: Option<Box<super::navigation::PageCuts>>,
     recovery: Recovery,
     pose: Pose,
     clips: Vec<RoundedRect>,
@@ -400,7 +438,7 @@ impl Presenter {
         self.grouped_images = batch.grouped_images.into_inner();
         let mut effect_frames = batch.effect_frames;
         let (sources, swapped, is_refused) = (batch.sources, batch.swapped, batch.is_refused.get());
-        let spins = batch.spins;
+        let window_tracks = batch.window_tracks;
         let turns = stage(|s| s.take_turns(is_refused));
         self.reads_below = stage(|s| s.layers.reads_below());
         media::runtime_samples::swap(&mut self.samples);
@@ -408,7 +446,7 @@ impl Presenter {
         self.rows.swap(0, 1);
         let committed = compiled.map(|()| {
             let next = super::end();
-            self.turns = !is_refused && spins.is_some_and(|n| n == 0 || n == next.spin_count())
+            self.turns = !is_refused && window_tracks.is_some_and(|n| n == 0 || n == next.window_track_count())
                 && (!turns || next.frame.as_ref().is_some_and(|f| !f.arcs.is_empty() || !f.cycles.is_empty()));
             self.exits.commit(list, &next, sources);
             self.swaps.commit(next.frame.clone(), swapped);
@@ -433,6 +471,7 @@ impl Presenter {
             effect_frames.sort_unstable_by_key(Arc::as_ptr);
             effect_frames.dedup_by(|a, b| Arc::ptr_eq(a, b));
             self.effect_frames = effect_frames;
+            self.page_cuts = stage(|s| s.navigation.page_cuts());
             self.scene = Some(next);
             self.awaits = AWAITS_PICTURE.get();
             self.last = (!self.awaits).then_some((surface, revision));
@@ -617,7 +656,7 @@ struct Batch<'a> {
     turn: std::cell::Cell<Option<Turn>>,
     arc: std::cell::Cell<Option<(loom_render::drawing::Endless, [f64; 2])>>,
     is_refused: std::cell::Cell<bool>,
-    spins: Option<usize>,
+    window_tracks: Option<usize>,
     recovery: Option<Recovery>,
     hosted_depth: usize,
     host_path: Vec<u32>,
@@ -685,7 +724,7 @@ impl<'a> Batch<'a> {
             turn: Default::default(),
             arc: Default::default(),
             is_refused: Default::default(),
-            spins: Some(0),
+            window_tracks: Some(0),
             recovery: None,
             hosted_depth: 0,
             host_path: Vec::new(),
@@ -814,7 +853,7 @@ impl<'a> Batch<'a> {
                     self.text(t, opacity)?;
                 }
                 Command::Picture(i) => {
-                    self.picture(self.sampled(i, 1.), opacity)?;
+                    self.list_picture(i, self.sampled(i, 1.), opacity)?;
                 }
                 Command::Pixels(_) => return Err(Error::Effect),
                 Command::ShaderFill(i) => {
@@ -923,6 +962,7 @@ impl<'a> Batch<'a> {
                     any_zoom
                 });
                 if any_zoom {
+                    crate::desktop::frame_log::source(113);
                     crate::desktop::window::loom_host_redraw();
                 }
                 return Ok(());
@@ -985,6 +1025,17 @@ impl<'a> Batch<'a> {
 
     fn departing(&self, picture: Picture) -> Result<(), Error> {
         self.picture(if self.pose.t == loom_render::geometry::Affine::IDENTITY { picture } else { picture.transformed(self.pose.t) }, self.pose.alpha)
+    }
+
+    fn list_picture(&self, index: u32, picture: Picture, opacity: f64) -> Result<(), Error> {
+        let attached = self.list.attached.iter().any(|&(at, _)| at == index as usize);
+        if !attached { return self.picture(picture, opacity); }
+        let start = stage(|s| s.preparing.map(|_| s.frame.items.len()));
+        self.picture(picture, opacity)?;
+        if let Some(start) = start {
+            stage(|s| s.viewport_images.extend(start..s.frame.items.len()));
+        }
+        Ok(())
     }
 
     fn sampled(&self, index: u32, magnitude: f64) -> Picture {
@@ -1423,7 +1474,7 @@ impl<'a> Batch<'a> {
                 result
             }
             Layer::Shader { bounds, shader } => {
-                let effect = self.list.shaders[shader as usize];
+                let effect = &self.list.shaders[shader as usize];
                 let starts = effect.starts.slice(self.list.shader_floats).ok_or(Error::Index)?;
                 let passes = effect.passes.slice(self.list.shader_floats).ok_or(Error::Index)?;
                 let (code, temporary) = match effect.kind {
@@ -1456,6 +1507,7 @@ impl<'a> Batch<'a> {
                 for pass in passes.chunks_exact(loom_render::passes::VALUES) {
                     soft::loom_effect_pass(pass[0], pass[1], pass[2] as u32, pass[3], pass[4], pass[5], pass[6]);
                 }
+                crate::desktop::shader_texture::bind(&effect.inputs);
                 let _ = soft::loom_effect_end(
                     code,
                     effect.time,

@@ -18,9 +18,9 @@ pub(super) enum Write<'a> {
 }
 
 pub(super) struct Update {
-    values: Vec<(usize, Value)>,
+    pub(super) values: Vec<(usize, Value)>,
     reads: Vec<(usize, Reads)>,
-    local: Option<locals::Update>,
+    pub(super) local: Option<locals::Update>,
 }
 
 impl Update {
@@ -55,10 +55,13 @@ impl FrameState {
         std::mem::swap(&mut self.hovered, &mut other.hovered);
         std::mem::swap(&mut self.dragged, &mut other.dragged);
         std::mem::swap(&mut self.pressed, &mut other.pressed);
+        std::mem::swap(&mut self.pinched, &mut other.pinched);
         std::mem::swap(&mut self.moved, &mut other.moved);
         std::mem::swap(&mut self.pending, &mut other.pending);
         std::mem::swap(&mut self.timers, &mut other.timers);
+        std::mem::swap(&mut self.clocks, &mut other.clocks);
         std::mem::swap(&mut self.subscriptions, &mut other.subscriptions);
+        std::mem::swap(&mut self.passed, &mut other.passed);
     }
 
     pub(super) fn apply(&mut self, update: Update, constants: &crate::binary::Constants<'_>) {
@@ -86,7 +89,7 @@ impl FrameState {
             let consumer = self.dependencies.consumer(id);
             let old = &mut self.properties[consumer.property];
             let new = EvaluatedProperty { value, ..*old };
-            if old.key != 38 && !changes::same_property(values, &new, old, &mut remaining) {
+            if !matches!(old.key, 38 | changes::WATCHED) && !changes::same_property(values, &new, old, &mut remaining) {
                 self.paint_only &= !crate::layout::page::resizes(self.instances[consumer.instance as usize].kind, old.key)
                     || old.key == 125 && crate::builtins::spans::highlight::paint_only(values, old.value, value).unwrap_or(false);
                 changed.push(consumer.instance);

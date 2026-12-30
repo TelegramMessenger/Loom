@@ -30,6 +30,7 @@ use loom_runtime::model::Frame;
 use loom_runtime::number::parse_double;
 pub use query::{command as query, tool as query_tool};
 pub use record::command as record;
+pub(crate) use record::SavedRecording;
 pub use report::Finding;
 use std::{
     io::{BufRead, Read, Write},
@@ -247,74 +248,6 @@ pub(super) fn bounds(screen: &Screen<'_>) -> Frame {
     }
 }
 
-fn secrets(screen: &Screen<'_>) -> Vec<String> {
-    let mut slots = super::profile::secret_slots(screen.doc);
-    for i in 0..screen.runtime.instances().len() {
-        if screen.flag(i, PropKey::Secure)
-            && let Some(slot) = screen
-                .prop(i, PropKey::Binding)
-                .or_else(|| screen.prop(i, PropKey::Text))
-                .and_then(|p| p.binding)
-                .map(|s| s.0 as usize)
-            && slot < screen.doc.state.len()
-        {
-            slots.insert(slot);
-        }
-    }
-    for node in &screen.doc.nodes {
-        if node.kind == NodeKind::TextField
-            && node.props.iter().any(|p| {
-                p.key == PropKey::Secure
-                    && !matches!(&p.value, loom_compiler::PropValue::Constant(v) if !v.is_truthy())
-            })
-            && let Some(slot) = node.props.iter().rev().find_map(|p| match (p.key, &p.value) {
-                (PropKey::Text, loom_compiler::PropValue::Binding(slot)) => Some(*slot as usize),
-                _ => None,
-            })
-            && slot < screen.doc.state.len()
-        {
-            slots.insert(slot);
-        }
-    }
-    slots
-        .into_iter()
-        .filter_map(|slot| {
-            let loom_runtime::model::Value::String(id) = screen.runtime.state().get(slot)? else {
-                return None;
-            };
-            let s = screen.runtime.values().string(*id).ok()?;
-            (!s.is_empty()).then(|| s.to_owned())
-        })
-        .collect()
-}
-fn hides(secrets: &[String], text: &str) -> bool {
-    !text.is_empty()
-        && secrets.iter().any(|secret| {
-            text == secret
-                || (text.contains(secret.as_str())
-                    && loom_strings::characters(secret).nth(2).is_some())
-        })
-}
-fn redact_value(secrets: &[String], value: Value) -> Value {
-    if secrets.is_empty() {
-        return value;
-    }
-    match value {
-        Value::String(text) if hides(secrets, &text) => Value::string("<redacted>"),
-        Value::List(items) => Value::list(
-            items
-                .iter()
-                .map(|item| redact_value(secrets, item.clone()))
-                .collect(),
-        ),
-        Value::Record(fields) => Value::Record(Record::from_pairs(
-            fields
-                .iter()
-                .map(|(name, item)| (name.clone(), redact_value(secrets, item.clone()))),
-        )),
-        value => value,
-    }
-}
 fn rows(screen: &mut Screen<'_>) -> Result<Vec<Row>, String> {
     let query = Query {
         limit: 5000,
@@ -355,8 +288,8 @@ pub(super) fn inspected_rows(
     query: &Query<'_>,
 ) -> Result<Vec<Row>, String> {
     let drawn = screen.drawn()?;
-    let secrets = secrets(screen);
-    let redact = |s: &str| hides(&secrets, s);
+    let secrets = screen.redactor();
+    let redact = |s: &str| secrets.hides(s);
     let mut result = Vec::<Row>::new();
     let nodes = screen.runtime.instances();
     let mut tree = Vec::<Place>::with_capacity(nodes.len().min(query.limit));
@@ -453,7 +386,7 @@ pub(super) fn inspected_rows(
         }
         for (name, key) in [("id", PropKey::Id), ("role", PropKey::AccessibilityRole)] {
             let v = string(screen, i, key);
-            if !v.is_empty() {
+            if !v.is_empty() && !redact(&v) {
                 fields.set(name, Value::string(&v))
             }
         }
@@ -494,7 +427,7 @@ pub(super) fn inspected_rows(
                     v => v,
                 };
                 if value.as_str().is_none_or(|s| !redact(s)) {
-                    fields.set("value", redact_value(&secrets, value))
+                    fields.set("value", secrets.value(value))
                 }
             }
         }
@@ -881,9 +814,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn redacting_names_preserves_every_field_and_existing_labels() {
+        let input = Value::Record(Record::from_pairs([
+            ("<redacted>".into(), Value::Int(1)),
+            ("<redacted 2>".into(), Value::Int(2)),
+            ("first hidden".into(), Value::Int(3)),
+            ("second hidden".into(), Value::Int(4)),
+        ]));
+        let output = crate::runner::run::Redactor {
+            secrets: vec!["hidden".into()],
+            ..Default::default()
+        }
+        .value(input);
+        let fields = output.as_record().unwrap();
+        assert_eq!(fields.len(), 4);
+        assert_eq!(fields.get("<redacted>"), Some(&Value::Int(1)));
+        assert_eq!(fields.get("<redacted 2>"), Some(&Value::Int(2)));
+        assert_eq!(fields.get("<redacted 3>"), Some(&Value::Int(3)));
+        assert_eq!(fields.get("<redacted 4>"), Some(&Value::Int(4)));
+        assert!(!printed(&output).contains("hidden"));
+    }
+
+    #[test]
     fn redact_value_scrubs_lists_and_records_recursively() {
         let secrets = vec!["hunter2".to_owned(), "a\u{0301}b".to_owned()];
         let input = Value::Record(Record::from_pairs([
+            ("token hunter2".into(), Value::string("safe")),
             ("safe".into(), Value::string("visible")),
             ("exact".into(), Value::string("a\u{0301}b")),
             ("short_inside".into(), Value::string("keep a\u{0301}b here")),
@@ -899,7 +855,12 @@ mod tests {
                 ]),
             ),
         ]));
-        let redacted = redact_value(&secrets, input);
+        let redacted = crate::runner::run::Redactor {
+            secrets,
+            ..Default::default()
+        }
+        .value(input);
+        assert!(!crate::protocol::printed(&redacted).contains("hunter2"));
         let record = redacted.as_record().unwrap();
         assert_eq!(record.get("safe").and_then(Value::as_str), Some("visible"));
         assert_eq!(

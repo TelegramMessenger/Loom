@@ -30,7 +30,8 @@ pub struct MediaPlayers {
     now: f64,
     is_active: bool,
     moves: bool,
-    loops: Vec<(u32, frame_pictures::ResidentLoop)>,
+    loops: Vec<(u32, frame_pictures::ResidentLoop, bool)>,
+    reserved: HashMap<u64, frame_pictures::Picture>,
     retained: bool,
     generation: u64,
     owner: u64,
@@ -105,7 +106,7 @@ impl MediaPlayers {
         }
     }
 
-    pub fn frame_picture(&mut self, element: u64, instance: u32, name: &str, [width, height]: [u32; 2], emits: bool) -> HostPicture {
+    pub fn frame_picture(&mut self, element: u64, instance: u32, name: &str, [width, height]: [u32; 2], emits: bool, in_view: bool) -> HostPicture {
         if self.owner == 0 {
             self.owner = frame_pictures::owner();
             frame_pictures::begin(self.owner, self.is_active || self.never_key);
@@ -120,7 +121,7 @@ impl MediaPlayers {
         self.shown.insert(element);
         if shown.moves && (emits || !shown.identical_frames) {
             if !emits && image.id != 0 {
-                self.loops.push((image.id, frame_pictures::ResidentLoop::new(self.owner, element)));
+                self.loops.push((image.id, frame_pictures::ResidentLoop::new(self.owner, element), in_view));
             } else {
                 self.moves = true;
             }
@@ -128,9 +129,25 @@ impl MediaPlayers {
         image
     }
 
+    pub(crate) fn reserve_frame(&mut self, element: u64, name: &str, size: [u32; 2]) -> HostPicture {
+        if !(self.is_active || self.never_key)
+            || !MediaSource::read(name).is_some_and(|source| source.has("loop") && !source.has("tint") && !source.has("paused"))
+        {
+            return HostPicture::default();
+        }
+        let image = self.reserved.entry(element).or_insert_with(|| {
+            self.generation = self.generation.wrapping_add(1);
+            frame_pictures::Picture::empty()
+        }).slot(size);
+        if image.id != 0 {
+            self.loops.push((image.id, frame_pictures::ResidentLoop::new(self.owner, element), true));
+        }
+        image
+    }
+
     pub fn effect_picture(&mut self, number: u64, name: &str, size: [u32; 2]) -> (HostPicture, bool, bool) {
         let before = self.events.len();
-        let image = self.frame_picture(number, 0, name, size, true);
+        let image = self.frame_picture(number, 0, name, size, true, true);
         let (mut has_ended, mut has_failed) = (false, false);
         for (_, event) in self.events.drain(before..) {
             has_ended |= matches!(event, MediaEvent::Ended { .. });
@@ -146,6 +163,7 @@ impl MediaPlayers {
         }
         let shown = &self.shown;
         self.frames.retain(|element, _| shown.contains(element));
+        self.reserved.retain(|element, _| self.frames.get(element) == Some(&0));
         frame_pictures::end(self.owner);
     }
 
@@ -205,14 +223,28 @@ impl MediaPlayers {
         self.generation
     }
 
-    pub(crate) fn retain_loops(&mut self, mut play: impl FnMut(u32, frame_pictures::ResidentLoop, f64) -> bool) {
-        self.retained = !self.moves && self.loops.iter().all(|&(id, cycle)| {
-            cycle.sample(0.).is_some_and(|(current, wait)| current == id && play(id, cycle, wait))
-        });
+    pub(crate) fn retain_loops(&mut self, is_staged: impl Fn(u32) -> bool, mut play: impl FnMut(u32, frame_pictures::ResidentLoop, f64) -> bool) {
+        let mut playing = HashSet::new();
+        self.retained = true;
+        for &(id, cycle, in_view) in &self.loops {
+            if !in_view && !is_staged(id) { continue; }
+            self.retained &= if !playing.insert(id) {
+                cycle.shared()
+            } else if self.reserved.contains_key(&cycle.address().1) {
+                play(id, cycle, f64::INFINITY)
+            } else {
+                let wait = match cycle.sample(0.) {
+                    Some((current, wait)) if current == id => wait,
+                    Some(_) => 0.,
+                    None => f64::INFINITY,
+                };
+                play(id, cycle, wait)
+            };
+        }
     }
 
     pub fn moves(&self) -> bool {
-        self.moves || !self.loops.is_empty() && !self.retained
+        self.moves || !self.retained && self.loops.iter().any(|(_, cycle, _)| !self.reserved.contains_key(&cycle.address().1))
     }
 
     pub fn waits(&self, is_active: bool) -> bool {
@@ -225,4 +257,34 @@ impl MediaPlayers {
                         && super::read(p.image, |m| (m.ticket, m.stamp)) == (p.ticket, p.stamp)
             })
     }
+}
+
+#[test]
+fn players_read_every_frame_time_and_keep_only_the_shown_timeline() {
+    use super::{loom_image_close, loom_image_open, tests};
+    let _guard = tests::exclusive();
+    super::reset();
+    let open = |name| {
+        let path = safer_ffi::char_p::new(tests::fixture(name));
+        let id = loom_image_open(path.as_ref());
+        tests::wait_until(|| loom_image_state(id) == 1);
+        id
+    };
+    let pin = open("anim_pin.json");
+    let wave = open("sample.gif");
+    let mut players = MediaPlayers::default();
+    players.begin(0., true, [7].into_iter());
+    players.time(7, 0, "lottie:pin", pin, false);
+    let initial = &players.timelines[&pin].1;
+    assert_eq!(initial.starts.len(), 3600);
+    assert!((initial.starts[1800] - 30.).abs() <= 1e-6);
+    assert!((initial.duration - 60.).abs() <= 1e-6);
+    for now in [0., 1.] {
+        players.begin(now, true, [7].into_iter());
+        players.time(7, 0, "gif:wave", wave, false);
+    }
+    assert_eq!(players.timelines.len(), 1);
+    assert_eq!(players.timelines[&wave].1.starts, [0., 0.1, 0.3, 0.6]);
+    loom_image_close(pin);
+    loom_image_close(wave);
 }

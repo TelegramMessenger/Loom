@@ -141,7 +141,7 @@ pub(super) fn translate_glass(effect: &gpui::BackdropEffect, by: Point<gpui::Sca
                         shift(&mut bindings[2], CANVAS_ORIGIN, -1.);
                         shift(&mut bindings[6], TARGET_ORIGIN, 1.);
                     }
-                    "glass_frag" | "glass_rim_frag" | "tint_frag" | "rim_frag" | "foreground_frag" => {
+                    "glass_frag" | "glass_rim_frag" | "slide_glass" | "tint_frag" | "rim_frag" | "foreground_frag" => {
                         if frame { shift(&mut bindings[2], CANVAS_ORIGIN, -1.); }
                         if *fragment == "foreground_frag" && matches!(bindings[0], EffectBinding::Frame) {
                             shift(&mut bindings[3], FOREGROUND_ORIGIN, -1.);
@@ -164,13 +164,9 @@ pub(super) fn place_glass(glass: &crate::desktop::glass::Glass, by: Point<Pixels
     glass.place(key, |effect| translate_glass(effect, by.scale(scale)))
 }
 
-pub(super) fn fade_glass(glass: &mut crate::desktop::glass::Glass, factor: f64) -> bool {
-    use gpui::{BackdropEffect, EffectBinding, EffectBlend, EffectContents, EffectFormat, EffectImage, EffectStep, EffectTarget, EffectTexture, ScaledPixels, size};
+pub(super) fn mix_glass(glass: &mut crate::desktop::glass::Glass, alpha: f32) -> bool {
+    use gpui::{BackdropEffect, EffectBinding, EffectStep};
 
-    let alpha = factor.clamp(0., 1.) as f32;
-    if alpha >= 1. {
-        return true;
-    }
     let effect = &glass.effect;
     if effect.steps.iter().any(|s| matches!(s, EffectStep::Draw { fragment: "mix_frag", .. })) {
         let mut steps = effect.steps.clone();
@@ -178,12 +174,25 @@ pub(super) fn fade_glass(glass: &mut crate::desktop::glass::Glass, factor: f64) 
             if let EffectStep::Draw { fragment: "mix_frag", bindings, .. } = step
                 && let Some(EffectBinding::Uniform(values)) = bindings.get_mut(2)
             {
-                Rc::make_mut(values)[2] *= alpha;
+                let alpha_value = &mut Rc::make_mut(values)[2];
+                *alpha_value = (*alpha_value * alpha).clamp(0., 1.);
             }
         }
         glass.replace_effect(Rc::new(BackdropEffect { bounds: effect.bounds, textures: effect.textures.clone(), steps }), alpha);
         return true;
     }
+    false
+}
+
+pub(super) fn fade_glass(glass: &mut crate::desktop::glass::Glass, factor: f64) -> bool {
+    use gpui::{BackdropEffect, EffectBinding, EffectBlend, EffectContents, EffectFormat, EffectImage, EffectStep, EffectTarget, EffectTexture, ScaledPixels, size};
+
+    let alpha = factor.clamp(0., 1.) as f32;
+    if alpha >= 1. {
+        return true;
+    }
+    if mix_glass(glass, alpha) { return true; }
+    let effect = &glass.effect;
     let Some(area) = effect.steps.iter().filter_map(|step| match step {
         EffectStep::Draw { target: EffectTarget::Frame, area, .. } => *area,
         _ => None,
@@ -403,6 +412,7 @@ pub(super) fn loom_replay(number: u32, start: u32, end: u32, dx: f32, dy: f32) -
         (shown, s.frame.items[items..].iter().any(|item| matches!(item.shape, Shape::Text(_, _, _, _, _, true, ..))))
     });
     if zooms {
+        crate::desktop::frame_log::source(113);
         loom_host_redraw();
     }
     shown
@@ -868,6 +878,20 @@ mod tests {
     }
 
     #[test]
+    fn a_covered_inline_reply_is_accepted_without_turning_the_page() {
+        use crate::desktop::{media::tests::dummy_image, stage::inline};
+        let _guard = exclusive();
+        let mut covered = frame(|| {
+            inline(17, Draw::whole(rect(20., 20., 16., 16.), dummy_image(16, 16)));
+            loom_quad(10., 10., 40., 40., 0., 0., 0., 0., 0x888888ff, 0., 0);
+        });
+        assert_eq!(covered.update_inline(17, dummy_image(16, 16), 1., false), Some(false));
+        assert_eq!((covered.next_turn(), covered.next_look()), (None, None));
+        assert_eq!(covered.update_inline(18, dummy_image(16, 16), 1., false), None);
+        reset();
+    }
+
+    #[test]
     fn replay_moves_an_inline_texture_between_its_selection_and_its_cover() {
         use crate::desktop::{media::tests::dummy_image, stage::inline};
         let _guard = exclusive();
@@ -883,7 +907,7 @@ mod tests {
         let number = loom_replay_number();
         let mut replayed = frame(|| assert!(loom_replay(number, row.start, row.end, 0., 12.).whole));
         let next = dummy_image(16, 16);
-        assert!(replayed.update_inline(17, next.clone(), 1., true));
+        assert_eq!(replayed.update_inline(17, next.clone(), 1., true), Some(true));
         let (range, picture) = replayed.parts_in(&(0..4)).next().unwrap();
         assert_eq!(range, &(2..3));
         let Shape::Image(shown) = &picture.items()[0].shape else { panic!() };

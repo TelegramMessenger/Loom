@@ -46,6 +46,10 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     private func pieces(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(pieces) }
+    private func inked(_ view: LoomView, _ element: Element) -> Int {
+        let place = view.rect(of: element).insetBy(dx: -1, dy: -1)
+        return view.rustPage?.shownContent.map(pieces)?.filter { $0.contents != nil && place.contains($0.convert($0.bounds, to: view.content)) }.count ?? 0
+    }
     private func flush(_ view: LoomView) { view.rustPage?.flushPendingSync(); view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }; CATransaction.flush() }
     private func apply(_ theme: LoomTheme, to view: LoomView) { view.theme = theme; view.updateNow(); flush(view) }
     private func scrollAndFlush(_ view: LoomView, _ element: Element, to offset: CGFloat) { view.scroll(element, toOffset: offset, animated: false); flush(view) }
@@ -168,7 +172,7 @@ final class RustPageChangeTests: XCTestCase {
             code.focus(2); view.theme = .dark; window.setContentSize(CGSize(width: 380, height: 100)); view.updateNow(); flush(view)
             XCTAssertTrue(code.isFocused); XCTAssertEqual(code.focusedCell, 2)
             XCTAssertEqual(pieces(try XCTUnwrap(view.rustPage?.shownContent)).filter { $0.cornerRadius == 10 }.map(\.borderWidth), [0, 0, 1, 0, 0])
-            XCTAssertNotNil((view.rustPage?.inputField(id: "time")?.renderObject as? TimePickerLayer)?.inkPlace)
+            XCTAssertEqual(inked(view, try XCTUnwrap(view.rustPage?.inputField(id: "time"))), 3)
             XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(view.renderPasses, 0)
         }
     }
@@ -220,7 +224,7 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(try open("ZStack { Rect().frame(width: 40, height: 20).scrollPath(offset: 0, at: [0, 200], y: [100, 0]) }", CGSize(width: 100, height: 160)).renderPasses, 0)
             let secure = try open(Self.fixture("rust-page-secure-time"), CGSize(width: 220, height: 100))
             XCTAssertEqual(secure.fields.values.first?.frame.width, 170 - 2 * secure.textFieldInset); XCTAssertEqual(secure.renderPasses, 0)
-            XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("\tdraw.piece.textField")); XCTAssertNotNil((secure.element(id: "time")?.renderObject as? TimePickerLayer)?.inkPlace)
+            XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("\tdraw.piece.textField")); XCTAssertEqual(inked(secure, try XCTUnwrap(secure.element(id: "time"))), 3)
             XCTAssertEqual(try open(Self.fixture("rust-page-list-geometry"), CGSize(width: 200, height: 120)).value(of: "height"), .int(120))
             let feed = try open(Self.fixture("rust-page-observers"), CGSize(width: 200, height: 120))
             XCTAssertEqual(feed.renderPasses, 0)
@@ -349,11 +353,13 @@ final class RustPageChangeTests: XCTestCase {
         }
         let inner = try XCTUnwrap(page.wheelHit(CGPoint(x: 80, y: 250), horizontal: false, bouncing: false))
         XCTAssertFalse(inner === outer)
+        let segmentWheel = wheel(dx: 1)
         for offset in [CGFloat(0), 80, 120, 0] {
             scrollAndFlush(view, outer, to: offset)
             XCTAssertEqual(shown(offset) { page.wheelHit($0, horizontal: false, bouncing: false) === inner }, [210, 250, 290], "scroll view, \(offset)")
             XCTAssertEqual(shown(offset) { page.target(of: .swipe, at: $0) != nil }, [330], "swipe, \(offset)")
-            XCTAssertEqual(shown(offset) { page.segments(at: $0) != nil }, [370], "segments, \(offset)"); XCTAssertEqual(shown(offset) { page.target(of: .scroll, at: $0) != nil }, [410], "handler, \(offset)")
+            XCTAssertEqual(shown(offset) { page.segmentsWheel(segmentWheel, at: $0).consumed }, [370], "segments, \(offset)")
+            XCTAssertEqual(shown(offset) { page.target(of: .scroll, at: $0) != nil }, [410], "handler, \(offset)")
             XCTAssertEqual(shown(offset) { page.blocksWheel($0, paging: false) }, [450], "swallowed, \(offset)")
         }
         XCTAssertTrue(view.rustDeferredLayout)
@@ -822,8 +828,8 @@ final class RustPageChangeTests: XCTestCase {
             let (view, _) = try makeHostedView(Self.fixture("token-field"), state: [:], size: CGSize(width: 260, height: 160))
             var seen: [Value?] = [], shown = [try picture(view)]
             func note() throws { view.updateNow(); flush(view); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6)); view.updateNow(); flush(view); seen += ["q", "removed", "count"].map { view.value(of: $0) }; shown.append(try picture(view)) }
-            let tokens = try XCTUnwrap(view.natives.values.compactMap { ($0 as? LoomTokenFieldControl)?.field }.first), host = try XCTUnwrap(tokens.input.superview), bob = try XCTUnwrap(tokens.rect(forToken: 2))
-            let cross = view.convert(CGPoint(x: tokens.frame.minX + bob.maxX - 12, y: tokens.frame.minY + bob.midY), from: host)
+            let tokens = try XCTUnwrap(view.natives.values.compactMap { $0 as? LoomTokenFieldControl }.first), bob = try XCTUnwrap(view.tokenRect(try XCTUnwrap(view.element(id: "tokens")), token: 2))
+            let cross = CGPoint(x: bob.maxX - 12, y: bob.midY)
             try mouse(view, .leftMouseDown, cross.x, cross.y); try mouse(view, .leftMouseUp, cross.x, cross.y); try note()
             tokens.input.insertText("ab", replacementRange: tokens.input.selectedRange()); try note()
             view.publish("more", .bool(true)); try note()
@@ -843,8 +849,8 @@ final class RustPageChangeTests: XCTestCase {
             let view = LoomView(document: try LoomCompiler.compile(TokenFieldTests.source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 400, height: 200), trust: .app), window = makeWindow(frame: view.frame)
             window.contentView = view; defer { window.close() }
             view.updateNow()
-            let fields = view.natives.values.compactMap { ($0 as? LoomTokenFieldControl)?.field }, field = try XCTUnwrap(fields.first)
-            XCTAssertEqual(fields.count, 1); XCTAssertTrue(view.tokenField(at: CGPoint(x: field.frame.minX + 20, y: field.frame.minY + 20)) === field); XCTAssertTrue(field.layer.superlayer is FieldLayer || !rust); XCTAssertNotNil(field.layer.superlayer)
+            let fields = view.natives.values.compactMap { $0 as? LoomTokenFieldControl }, field = try XCTUnwrap(fields.first), chip = try XCTUnwrap(view.tokenRect(try XCTUnwrap(view.element(id: "t")), token: 1))
+            XCTAssertEqual(fields.count, 1); XCTAssertTrue(view.tokenField(at: CGPoint(x: chip.midX, y: chip.midY)) === field); XCTAssertTrue(field.input.superview === view)
         }
     }
 
@@ -1485,12 +1491,12 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertEqual(emitters.count, 1)
         let emitter = try XCTUnwrap(emitters.first), scroll = try XCTUnwrap(view.firstScroll())
         XCTAssertEqual(emitter.speed, 1); XCTAssertEqual(emitter.emitterCells?.count, 1)
-        scrollAndFlush(view, scroll, to: 10); XCTAssertEqual(emitter.speed, 1)
-        scrollAndFlush(view, scroll, to: 50); XCTAssertEqual(emitter.speed, 0)
-        scrollAndFlush(view, scroll, to: 0); XCTAssertEqual(emitter.speed, 1)
+        for (offset, speed) in [(10, 1), (50, 0), (0, 1)] { scrollAndFlush(view, scroll, to: CGFloat(offset)); XCTAssertEqual(emitter.speed, Float(speed)) }
+        let cover = CALayer(); cover.backgroundColor = NSColor.black.cgColor; emitter.superlayer?.addSublayer(cover)
+        for (pad, speed) in [(0, 1), (200, 0)] { cover.frame = emitter.frame.insetBy(dx: -CGFloat(pad), dy: -CGFloat(pad)); view.refreshParticlePlayback(); XCTAssertEqual(emitter.speed, Float(speed)) }
+        cover.removeFromSuperlayer(); view.refreshParticlePlayback(); XCTAssertEqual(emitter.speed, 1)
         view.isHidden = true; XCTAssertEqual(emitter.speed, 0); view.isHidden = false
-        view.effectBudget = .plugin
-        view.updateNow(); flush(view)
+        view.effectBudget = .plugin; view.updateNow(); flush(view)
         XCTAssertFalse(view.rustDeferredLayout)
     }
 
@@ -2076,8 +2082,23 @@ final class RustPageChangeTests: XCTestCase {
         let paths = shapes.compactMap(\.path); XCTAssertFalse(paths.isEmpty)
         var now = Date().timeIntervalSince1970; page.clock = { now }
         view.publish("level", .double(1)); view.updateNow(); flush(view)
-        now += 0.25; page.sync(.motion); flush(view)
+        for isActive in [true, false, true] {
+            hold(LoomView.appIsActive, { isActive }) { LoomView.appIsActive = $0 }
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil); flush(view); XCTAssertEqual(view.frameClock?.subscriberCount, isActive ? 1 : 0)
+            let still = shapes.compactMap(\.path); now += 0.25; page.sync(.motion); flush(view)
+            XCTAssertEqual(shapes.compactMap(\.path) != still, isActive)
+        }
         XCTAssertTrue(shapes.contains { $0.superlayer != nil }); XCTAssertNotEqual(shapes.compactMap(\.path), paths)
+    }
+
+    func testTheHostTurnsTheGlassOfAWaveOff() throws {
+        for isOn in [true, false] {
+            hold(LoomGlassWaves.enabled, { isOn }) { LoomGlassWaves.enabled = $0 }
+            let (view, _) = try makeHostedView("GlassWave(level: 1, rest: 32, seed: 5).frame(width: 200, height: 80)", state: [:], size: CGSize(width: 200, height: 80))
+            let layers = pieces(try XCTUnwrap(view.rustPage?.shownContent))
+            XCTAssertGreaterThan(layers.count, 1)
+            XCTAssertEqual(layers.contains { $0.compositingFilter as? String == "multiplyBlendMode" }, isOn && LoomGlassWaves.available, "\(isOn)")
+        }
     }
 
     func testAPictureThatArrivesLaterIsShownWithoutTheSwiftRenderer() throws {
@@ -2559,11 +2580,8 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     private func fieldLayers(_ view: LoomView) throws -> [(name: String, layer: CALayer)] {
-        try ["search", "tokens"].map { id in
-            let element = try XCTUnwrap(view.element(id: id)), control = view.nativeControl(for: element)
-            let layer = (control as? LoomSearchFieldControl)?.search.layer ?? (control as? LoomTokenFieldControl)?.field.layer
-            return (id, try XCTUnwrap(layer))
-        }
+        let search = view.nativeControl(for: try XCTUnwrap(view.element(id: "search"))) as? LoomSearchFieldControl
+        return [("search", try XCTUnwrap(search?.search.layer))]
     }
 
     private func assertFieldsAreSeen(_ view: LoomView, live: Bool = true, _ step: String, line: UInt = #line) throws {
@@ -4049,7 +4067,7 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertTrue(view.openSegmentMenu(segments, index: 0))
         view.updateNow(); flush(view)
         XCTAssertEqual(view.runtime.value(of: "picked"), .int(0))
-        XCTAssertTrue(view.hasOwnParts(segments)); XCTAssertNil(view.shownControl(segments))
+        XCTAssertTrue(segments.style.overlapping && view.rustPage?.isLive == true); XCTAssertNil(view.shownControl(segments))
         view.runtime.set("hide", .bool(true)); view.updateNow(); flush(view)
         XCTAssertEqual(group.accessibilityChildren()?.count, 0)
         XCTAssertTrue(view.rustDeferredLayout)

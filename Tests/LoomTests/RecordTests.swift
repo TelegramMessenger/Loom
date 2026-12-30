@@ -352,10 +352,10 @@ final class RecordTests: XCTestCase {
     func testFieldReadsFollowShapeChanges() {
         let field = Instr.field("name")
         XCTAssertTrue(String(reflecting: field).hasSuffix("field(\"name\")"))
-        let program = RustExpressions([Expr(code: [.slot(0), field])], slots: 1)
+        let program = Document.expressionBytes([Expr(code: [.slot(0), field])])
         func read(_ record: LoomRecord) -> Value {
             var work = 0
-            return program.evaluate(0, slots: [.record(record)], locals: [], env: nil, work: &work)
+            return VM.eval(program, index: 0, slots: [.record(record)], locals: [], env: nil, work: &work)
         }
         let p = LoomRecord(["name": "p", "id": 1])
         let q = LoomRecord(["name": "q", "title": "t", "id": 2])
@@ -454,11 +454,7 @@ final class RecordTests: XCTestCase {
         """)
         let valid = [UInt8](doc.encoded())
         XCTAssertNoThrow(try Document(data: Data(valid)))
-        var r = Reader(valid, limits: DecodeLimits())
-        r.pos = 6
-        let strings = try r.uint()
-        for _ in 0..<strings { r.pos += try r.uint() }
-        let table = r.pos
+        let table = try Document.prepareBinaryPrefix(Data(valid)).stringTableEnd
         XCTAssertEqual(valid[table], 1)
         XCTAssertEqual(valid[table + 1], 2)
         var unsorted = valid

@@ -179,37 +179,38 @@ pub fn run_with_desktop(
             }
         });
     }
+    if let [cmd, args @ ..] = args
+        && matches!(cmd.as_str(), "tool" | "tools")
+    {
+        if matches!(
+            Arguments::for_host(cmd, args, "loomc", &[], true),
+            Ok((_, true))
+        ) {
+            eprint!("{}", loom_compiler::command::USAGE);
+            return ExitCode::from(2);
+        }
+        let finish = |result| verdict(&[], result);
+        return if cmd == "tool" && args.iter().any(|arg| arg == "loom_render") {
+            desktop(&|fonts, paint| {
+                finish(crate::agent::command_with_desktop(
+                    cmd, args, &previews, fonts, paint,
+                ))
+            })
+        } else {
+            finish(crate::agent::command_with_desktop(
+                cmd,
+                args,
+                &previews,
+                Fonts::Fixed,
+                None,
+            ))
+        };
+    }
     let measured = |run: &dyn Fn(Fonts) -> ExitCode| desktop(&|fonts, _| run(fonts));
     match args {
-        [cmd, args @ ..]
-            if matches!(cmd.as_str(), "tool" | "tools")
-                && matches!(
-                    Arguments::for_host(cmd, args, "loomc", &[], true),
-                    Ok((_, true))
-                ) =>
-        {
-            eprint!("{}", loom_compiler::command::USAGE);
-            ExitCode::from(2)
-        }
-        [cmd, args @ ..] if matches!(cmd.as_str(), "tool" | "tools" | "task") => {
-            let result = if cmd == "task" {
-                crate::agent::task::command(args)
-            } else {
-                crate::agent::command_with_captures(cmd, args, previews, shot)
-            };
-            match result {
-                Ok((text, ok)) => {
-                    println!("{text}");
-                    if ok {
-                        ExitCode::SUCCESS
-                    } else {
-                        ExitCode::FAILURE
-                    }
-                }
-                Err(e) if cmd == "task" => command_result(args, Err(e)),
-                Err(e) => command_result(&[], Err(e)),
-            }
-        }
+        [cmd, args @ ..] if cmd == "task" => measured(&|fonts| {
+            verdict(args, crate::agent::task::command_with_fonts(args, fonts))
+        }),
         [cmd, args @ ..] if cmd == "export-profile" => {
             if args.first().is_none_or(|dir| dir.starts_with('-')) {
                 eprint!("{}", loom_compiler::command::USAGE);
@@ -315,7 +316,7 @@ pub fn run_with_desktop(
             let json = args.iter().any(|s| s == "--json");
             let test = |fonts| {
                 let mut options = OPTIONS.to_vec();
-                options.extend(["--filter", "--scenario"]);
+                options.extend(["--filter", "--scenario", "--strings"]);
                 let parsed = Arguments::parse("test", args, &options, &[])?;
                 parsed.require("test", 1..=1)?;
                 let configured = parsed.runtime_environment()?.measured_with(fonts);
@@ -332,6 +333,7 @@ pub fn run_with_desktop(
                     &configured.env,
                     parsed.values.get("--filter").copied(),
                     parsed.values.get("--scenario").copied(),
+                    parsed.values.get("--strings").copied(),
                 )
             };
             measured(&|fonts| match test(fonts) {

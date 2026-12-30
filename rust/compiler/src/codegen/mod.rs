@@ -26,7 +26,7 @@ mod shaders;
 mod timeline_end;
 mod types;
 mod value_lint;
-pub(crate) use value_lint::WEIGHTS;
+pub(crate) use value_lint::{ALIGNMENTS as TEXT_ALIGNMENTS, BLEND_MODES, CURSORS, FONT_DESIGNS, TRUNCATIONS, WEIGHTS};
 mod vector;
 mod views;
 
@@ -46,13 +46,13 @@ use crate::syntax::{
 
 pub use modules::{ModuleSource, builtin_module};
 pub(crate) use modules::{ModuleGraph, is_module};
-pub(crate) use modifiers::event_names;
+pub(crate) use modifiers::{event_names, event_param_type, event_point_names};
 use modules::PRELUDE_MODULE;
 
 pub(crate) type Result<T> = std::result::Result<T, CompileError>;
 
 pub(crate) fn loads_only_modules(source: &str, resolver: Resolver, id: Option<&str>) -> Result<bool> {
-    let (file, _, _) = crate::parser::document(source, false, false)?;
+    let (file, ..) = crate::parser::document(source, false, false)?;
     if !file.game_assets.is_empty() {
         return Ok(false);
     }
@@ -81,6 +81,7 @@ pub(crate) struct ScopeData {
     locals: RefCell<BTreeMap<String, i32>>,
     local_types: RefCell<BTreeMap<String, LoomType>>,
     params: RefCell<BTreeMap<String, (Rc<Ast>, Scope)>>,
+    stored: RefCell<Option<(String, i32)>>,
     value_numbers: RefCell<BTreeMap<String, i32>>,
     component_slots: RefCell<Option<Rc<ComponentSlots>>>,
     caller: RefCell<Option<Scope>>,
@@ -101,6 +102,7 @@ impl Scope {
             locals: RefCell::default(),
             local_types: RefCell::default(),
             params: RefCell::default(),
+            stored: RefCell::default(),
             value_numbers: RefCell::default(),
             component_slots: RefCell::default(),
             caller: RefCell::default(),
@@ -272,6 +274,30 @@ impl Scope {
         param
     }
 
+    pub(crate) fn storing(&self, name: &str) -> Scope {
+        let inner = self.child();
+        let name = loom_strings::canonical(name).into_owned();
+        *inner.0.stored.borrow_mut() = Some((name, self.local_count()));
+        inner.set_local_count(self.local_count() + 1);
+        inner
+    }
+
+    pub(crate) fn lookup_stored(&self, name: &str) -> Option<i32> {
+        let name = &*loom_strings::canonical(name);
+        let mut scope = self;
+        loop {
+            if let Some((stored, local)) = &*scope.0.stored.borrow()
+                && stored == name
+            {
+                return Some(*local);
+            }
+            if scope.0.locals.borrow().contains_key(name) || scope.0.params.borrow().contains_key(name) {
+                return None;
+            }
+            scope = scope.0.parent.as_ref()?;
+        }
+    }
+
     pub(crate) fn slots_in_scope(&self) -> Option<Rc<ComponentSlots>> {
         if let Some(slots) = self.0.component_slots.borrow().as_ref() {
             return Some(slots.clone());
@@ -404,11 +430,14 @@ pub(crate) struct Codegen<'a> {
     shader_info: HashMap<String, shaders::Block>,
     textures: shaders::TextureSources,
     pure_index: HashMap<String, usize>,
+    promoted_functions: HashMap<String, PureFunction>,
     nodes: Vec<Node>,
     exprs: Vec<Expr>,
     expr_index: HashMap<Vec<Instr>, i32>,
     lifted_loops: i32,
     unrolling: usize,
+    list_binds: HashSet<i32>,
+    in_action: bool,
     uses_focus: bool,
     actions: Vec<Action>,
     action_indices: HashMap<Action, i32>,
@@ -470,6 +499,7 @@ pub(crate) struct Codegen<'a> {
     lengths: Vec<f64>,
     pixel_lets: HashMap<String, Ast>,
     notes: Option<Notes>,
+    completing: bool,
     view_sites: Option<ViewSites>,
     retain_expressions: bool,
     timelines: Vec<timeline_end::TimelinePlace>,
@@ -691,17 +721,26 @@ pub(crate) fn compile<'a>(
         *steps = codegen.work.get().saturating_add(codegen.expansions);
     }
     codegen.spend(0, None)?;
-    let document = result.map_err(|mut e| {
-        if codegen.source_is_module && e.line == 0 && e.message == "no views" && e.file.is_none() {
-            codegen.warnings.truncate(before_codegen);
-            e.module_warnings = Some(std::mem::take(&mut codegen.warnings).into_boxed_slice());
+    let document = match result {
+        Ok(document) => {
+            if scans {
+                let found = scans::warnings(original.as_ref().unwrap_or(&codegen.file), source, &codegen);
+                codegen.warnings.extend(found);
+            }
+            document
         }
-        codegen.placed(e)
-    })?;
-    if scans {
-        let found = scans::warnings(original.as_ref().unwrap_or(&codegen.file), source, &codegen);
-        codegen.warnings.extend(found);
-    }
+        Err(mut e) => {
+            if codegen.source_is_module && e.line == 0 && e.message == "no views" && e.file.is_none() {
+                codegen.warnings.truncate(before_codegen);
+                if scans {
+                    let found = scans::warnings(original.as_ref().unwrap_or(&codegen.file), source, &codegen);
+                    codegen.warnings.extend(found);
+                }
+                e.set_module_warnings(std::mem::take(&mut codegen.warnings));
+            }
+            return Err(codegen.placed(e));
+        }
+    };
     let mut document_functions = BTreeMap::new();
     let mut symbols = None;
     if let Some(sites) = codegen.view_sites.take().filter(|_| codegen.retain_expressions) {
@@ -758,7 +797,7 @@ fn codegen<'a>(
     if trust != crate::Trust::App && source.len() > 1 << 20 {
         return Err(CompileError::new("source is larger than 1 MiB", 1, 1));
     }
-    let (mut file, warnings, tokens) = crate::parser::document(source, lints, record_spans)?;
+    let (mut file, warnings, tokens, completing) = crate::parser::document(source, lints, record_spans)?;
     let original = (scans && (pixels || prelude.is_some() || !file.module_imports.is_empty())).then(|| file.clone());
     let source_is_module = modules::is_module(&file);
     let mut pixel_lets = HashMap::new();
@@ -841,6 +880,7 @@ fn codegen<'a>(
     codegen.prelude = selection;
     codegen.prelude_types_only = prelude_types_only;
     codegen.pixels = pixels;
+    codegen.completing = completing;
     codegen.scale_slot = codegen.file.state.len() as i32;
     codegen.pixel_lets = pixel_lets;
     Ok((codegen, original))
@@ -871,11 +911,14 @@ impl<'a> Codegen<'a> {
                 .collect(),
             file: Rc::new(file),
             pure_index,
+            promoted_functions: HashMap::new(),
             nodes: Vec::new(),
             exprs: Vec::new(),
             expr_index: HashMap::new(),
             lifted_loops: 0,
             unrolling: 0,
+            list_binds: HashSet::new(),
+            in_action: false,
             uses_focus: false,
             actions: Vec::new(),
             action_indices: HashMap::new(),
@@ -937,6 +980,7 @@ impl<'a> Codegen<'a> {
             lengths: Vec::new(),
             pixel_lets: HashMap::new(),
             notes: None,
+            completing: false,
             view_sites: None,
             retain_expressions: false,
             timelines: Vec::new(),
@@ -956,7 +1000,10 @@ impl<'a> Codegen<'a> {
     }
 
     fn pure_declaration(&self, name: &str) -> Option<&PureFunction> {
-        self.pure_index.get(name).map(|&i| &self.file.functions[i])
+        self.pure_index
+            .get(name)
+            .map(|&i| &self.file.functions[i])
+            .or_else(|| self.promoted_functions.get(name))
     }
 
     fn symbol(&self, name: &str, module: i32) -> String {
@@ -986,13 +1033,21 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    pub(super) fn is_module_alias(&self, library: &str, module: i32) -> bool {
+        self.modules.as_ref().and_then(|m| m.aliases.get(&module)).is_some_and(|names| names.contains(library))
+    }
+
+    pub(super) fn missing_module_export(name: &str, library: &str, l: Location) -> CompileError {
+        error(
+            format!("{name} is not a function {library} exports: a module exports pure functions only, whose body is an expression or lets and ifs where every path returns"),
+            Some(l),
+        )
+    }
+
     fn host_function(&mut self, name: &str, argc: usize, kind: FunctionKind, l: Location, module: i32) -> Result<i32> {
         let (library, member) = name.split_once('.').unwrap_or((name, ""));
-        if self.modules.as_ref().and_then(|m| m.aliases.get(&module)).is_some_and(|names| names.contains(library)) {
-            return Err(error(
-                format!("{name} is not a function {library} exports: a module exports pure functions only, whose body is an expression or lets and ifs where every path returns"),
-                Some(l),
-            ));
+        if self.is_module_alias(library, module) {
+            return Err(Self::missing_module_export(name, library, l));
         }
         if !self.imports_library(library, module) {
             return Err(error(format!("add `import {library}` to use {name}"), Some(l)));
@@ -1169,7 +1224,7 @@ impl<'a> Codegen<'a> {
             return Err(error("no views", None));
         }
         let root_views = self.views(&file.roots, &global)?;
-        let root = if root_views.len() == 1 {
+        let root = if self.is_one_view(&root_views) {
             root_views[0]
         } else {
             self.add(Node::new(NodeKind::Vstack, vec![], root_views))
@@ -1381,6 +1436,7 @@ impl<'a> Codegen<'a> {
     fn compile_functions(&mut self) -> Result<()> {
         let file = self.file.clone();
         let mut promoted = Vec::new();
+        self.promoted_functions.clear();
         let mut actions = file.action_functions.clone();
         let mut known = HashMap::new();
         for (name, action) in &file.action_readings {
@@ -1407,11 +1463,17 @@ impl<'a> Codegen<'a> {
                             ready.push(name.clone());
                         }
                     }
-                    crate::syntax::Stmt::CallAction { name: callee, .. } => {
-                        let linked = self.symbol(callee, self.origin(name));
+                    crate::syntax::Stmt::CallAction { name: callee, args, .. } => {
+                        let module = self.origin(name);
+                        let linked = if module == 0 && self.resolved_action_functions.contains_key(callee) {
+                            callee.clone()
+                        } else {
+                            self.symbol(callee, module)
+                        };
                         if Builtin::named(callee).is_some()
                             || EachOp::named(callee).is_some()
                             || known_pure.contains(linked.as_str())
+                            || self.enum_constructor(callee, args, &Scope::root(module)).is_some()
                         {
                             ready.push(name.clone());
                         } else if file.action_functions.contains_key(&linked) {
@@ -1426,12 +1488,14 @@ impl<'a> Codegen<'a> {
                 match &action.body[0] {
                     crate::syntax::Stmt::Host(callee, args, loc)
                     | crate::syntax::Stmt::CallAction { name: callee, args, loc } => {
-                        promoted.push(PureFunction {
+                        let function = PureFunction {
                             name: name.clone(),
                             params: action.params.clone(),
                             body: Ast::Call(callee.clone(), args.clone(), *loc).into(),
                             loc: action.loc,
-                        });
+                        };
+                        self.promoted_functions.insert(name.clone(), function.clone());
+                        promoted.push(function);
                     }
                     _ => {}
                 }
@@ -1440,6 +1504,8 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
+        let modules = self.modules.as_deref();
+        self.resolved_action_functions.retain(|name, _| modules.map_or(0, |m| m.origin(name)) == 0);
         pure_functions.extend(&promoted);
         pure_functions.sort_by_key(|f| (f.loc.offset >= PRELUDE_BASE, f.loc.offset % PRELUDE_BASE));
         for af in self.resolved_action_functions.values() {

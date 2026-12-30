@@ -16,8 +16,22 @@ pub fn parse(text: &str) -> Option<Value> {
 }
 
 pub fn read(bytes: &[u8], nodes: usize, depth: usize, unique_keys: bool) -> Option<Value> {
+    read_with(bytes, nodes, depth, unique_keys, false)
+}
+
+pub fn read_exact(bytes: &[u8], nodes: usize, depth: usize, unique_keys: bool) -> Option<Value> {
+    read_with(bytes, nodes, depth, unique_keys, true)
+}
+
+fn read_with(
+    bytes: &[u8],
+    nodes: usize,
+    depth: usize,
+    unique_keys: bool,
+    exact_numbers: bool,
+) -> Option<Value> {
     let start = if bytes.starts_with(&[0xef, 0xbb, 0xbf]) { 3 } else { 0 };
-    let mut reader = Reader { bytes, cursor: start, nodes, unique_keys };
+    let mut reader = Reader { bytes, cursor: start, nodes, unique_keys, exact_numbers };
     let value = reader.value(depth)?;
     reader.skip_whitespace();
     (reader.cursor == bytes.len()).then_some(value)
@@ -28,6 +42,7 @@ struct Reader<'a> {
     cursor: usize,
     nodes: usize,
     unique_keys: bool,
+    exact_numbers: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -267,6 +282,9 @@ impl<'a> Reader<'a> {
         if !scalar.is_finite() {
             return None;
         }
+        if self.exact_numbers {
+            return Some(Value::Double(scalar));
+        }
         if scalar == 0.0 {
             return Some(Value::Int(0));
         }
@@ -462,6 +480,28 @@ pub(crate) fn write_with(value: &Value, out: &mut String, double: fn(f64, &mut S
     }
 }
 
+/// JSON as `JSONSerialization` writes it on this system: sorted keys, and on a Mac 17 digits for a double.
+pub fn printed(value: &Value) -> String {
+    let mut out = String::new();
+    write_with(value, &mut out, if cfg!(target_os = "macos") { write_long } else { write_double });
+    out
+}
+
+fn write_long(number: f64, out: &mut String) {
+    let scientific = format!("{number:.16e}");
+    let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent = exponent.parse::<i32>().unwrap_or(0);
+    let short = |text: &str| text.trim_end_matches('0').trim_end_matches('.').to_owned();
+    if (-4..17).contains(&exponent) {
+        let places = (16 - exponent) as usize;
+        let text = format!("{number:.places$}");
+        out.push_str(&if places > 0 { short(&text) } else { text });
+    } else {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        out.push_str(&format!("{}e{sign}{:02}", short(digits), exponent.abs()));
+    }
+}
+
 pub fn matches(value: &Value, schema: &Value, depth: isize) -> bool {
     if depth < 0 {
         return false;
@@ -525,6 +565,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn long_doubles_are_written_as_the_mac_does() {
+        for (number, text) in [
+            (33.34, "33.340000000000003"),
+            (0.1, "0.10000000000000001"),
+            (12345678.9, "12345678.9"),
+            (0.5, "0.5"),
+            (200., "200"),
+            (-0., "-0"),
+            (0.0001, "0.0001"),
+            (1e-5, "1.0000000000000001e-05"),
+            (1e16, "10000000000000000"),
+            (1e17, "1e+17"),
+            (1e300, "1.0000000000000001e+300"),
+            (5e-324, "4.9406564584124654e-324"),
+            (f64::MAX, "1.7976931348623157e+308"),
+        ] {
+            let mut out = String::new();
+            write_long(number, &mut out);
+            assert_eq!(out, text);
+        }
+    }
+
+    #[test]
     fn numbers_keep_their_kind() {
         assert_eq!(parse("12"), Some(Value::Int(12)));
         assert_eq!(parse("-0"), Some(Value::Int(0)));
@@ -583,5 +646,59 @@ mod tests {
             assert_eq!(out, text);
             assert_eq!(out.parse::<f64>().unwrap().to_bits(), d.to_bits());
         }
+    }
+
+    #[test]
+    fn read_exact_preserves_negative_zero_and_float_tokens() {
+        assert_eq!(read_exact(b"0", 4, 4, false), Some(Value::Int(0)));
+        assert_eq!(read_exact(b"-0", 4, 4, false), Some(Value::Int(0)));
+        assert_eq!(read_exact(b"12", 4, 4, false), Some(Value::Int(12)));
+        assert_eq!(read_exact(b"9223372036854775807", 4, 4, false), Some(Value::Int(i64::MAX)));
+        assert_eq!(read_exact(b"-9223372036854775808", 4, 4, false), Some(Value::Int(i64::MIN)));
+
+        let Some(Value::Double(neg_zero)) = read_exact(b"-0.0", 4, 4, false) else {
+            panic!("expected negative zero double");
+        };
+        assert_eq!(neg_zero.to_bits(), (-0.0f64).to_bits());
+        assert_eq!(printed(&Value::Double(neg_zero)), "-0");
+
+        let Some(Value::Double(neg_exp_zero)) = read_exact(b"-0e5", 4, 4, false) else {
+            panic!("expected negative exponent zero double");
+        };
+        assert_eq!(neg_exp_zero.to_bits(), (-0.0f64).to_bits());
+
+        let Some(Value::Double(pos_zero)) = read_exact(b"0.0", 4, 4, false) else {
+            panic!("expected positive zero double");
+        };
+        assert_eq!(pos_zero.to_bits(), (0.0f64).to_bits());
+        assert_eq!(printed(&Value::Double(pos_zero)), "0");
+
+        for (token, expected, formatted) in [
+            ("1e17", 1e17, "1e+17"),
+            ("1e+17", 1e17, "1e+17"),
+            ("-1e+17", -1e17, "-1e+17"),
+            ("1e16", 1e16, "10000000000000000"),
+            ("1e15", 1e15, "1000000000000000"),
+            ("100.0", 100.0, "100"),
+            ("1.5e1", 15.0, "15"),
+            ("9223372036854775807.0", 9223372036854775807.0, "9.223372036854776e+18"),
+            ("-9223372036854775808.0", -9223372036854775808.0, "-9.223372036854776e+18"),
+            ("18446744073709551615", 18446744073709551615.0, "1.8446744073709552e+19"),
+        ] {
+            let value = read_exact(token.as_bytes(), 4, 4, false).expect(token);
+            let Value::Double(actual) = value else {
+                panic!("expected double for {token}");
+            };
+            assert_eq!(actual.to_bits(), f64::to_bits(expected), "{token}");
+            if !cfg!(target_os = "macos") || expected.abs() < 1e18 {
+                assert_eq!(printed(&value), formatted, "{token}");
+            }
+        }
+
+        assert_eq!(read(b"-0.0", 4, 4, false), Some(Value::Int(0)));
+        assert_eq!(read(b"1e17", 4, 4, false), Some(Value::Int(100_000_000_000_000_000)));
+        assert_eq!(read_exact(b"1e400", 4, 4, false), None);
+        assert_eq!(read_exact(b"01", 4, 4, false), None);
+        assert_eq!(read_exact(r#"{"é":1,"e\u0301":2}"#.as_bytes(), 16, 4, true), None);
     }
 }

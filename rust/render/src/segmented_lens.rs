@@ -81,8 +81,8 @@ pub fn segment_program_with_titles(
         advances.push(f64::from(advance));
     }
     let layout = SegmentedLayout::new(&advances, size);
-    let left = ((frame.width - layout.control_size.width) / 2.).round();
-    let top = ((frame.height - layout.control_size.height) / 2.).round();
+    let inset = layout.origin(Rect::new(0., 0., frame.width, frame.height));
+    let (left, top) = (inset.x, inset.y);
     let origin = Point::new(frame.x + left, frame.y + top);
     let state = lens(&layout).unwrap_or_else(|| SegmentedLens::new(layout.clone(), selected).state(0.));
     let control = Segmented {
@@ -133,7 +133,7 @@ pub fn segment_program_with_titles(
         return None;
     }
     let origin = loom_runtime::controls::Point { x: left, y: top };
-    Some((bytes, GlassTitles { layout: control.layout, origin }))
+    Some((bytes, GlassTitles { key: titles.glass_key, layout: control.layout, origin }))
 }
 
 #[test]

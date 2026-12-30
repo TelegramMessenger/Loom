@@ -251,7 +251,10 @@ impl Codegen<'_> {
                 } else if let Some(local) = scope.lookup_local(name) {
                     code.push(Instr::Local(local));
                 } else if let Some((ast, s)) = scope.lookup_param(name) {
-                    self.emit(&ast, &s, code)?;
+                    match scope.lookup_stored(name).filter(|_| !self.in_action) {
+                        Some(local) => code.push(Instr::Local(local)),
+                        None => self.emit(&ast, &s, code)?,
+                    }
                 } else if let Some(length) = self.pixel_lets.get(name).filter(|_| scope.module() == 0).cloned() {
                     self.emit(&length, &Scope::root(0), code)?;
                 } else if let Some(&slot) = self.slots.get(name).filter(|_| scope.module() == 0) {
@@ -597,7 +600,9 @@ impl Codegen<'_> {
             code.push(Instr::Host(index, args.len().min(255) as u8));
             return Ok(());
         }
-        if let Some(af) = self.resolved_action_functions.get(name) {
+        if scope.module() == 0
+            && let Some(af) = self.resolved_action_functions.get(name)
+        {
             let message = if af.is_async {
                 format!("{name} is async; call it with `await` inside an action")
             } else {

@@ -159,7 +159,7 @@ impl Reader {
 
     fn rows(&self) -> Vec<Row> {
         let [x, y, width, height] = self.area();
-        let answer = super::accessibility_in(self.id, self.sensitive, Frame { x, y, width, height });
+        let answer = super::accessibility_in(self.id, self.sensitive, Frame { x, y, width, height }, &[]);
         assert_eq!(answer.state, crate::DONE);
         let tree = crate::find::<Vec<u8>>(answer.id).unwrap();
         assert!(crate::free(answer.id));
@@ -205,17 +205,20 @@ impl Reader {
     }
 
     fn perform(&mut self, row: &Row, action: i64, value: Option<f64>) -> bool {
-        let name = value.filter(|_| action == NAMED).and_then(|index| row.names.get(index as usize));
-        self.send(row, action, value, name.map_or("", |name| name))
+        if action != NAMED {
+            return self.send(row, action, value, Words(""));
+        }
+        let offers: Vec<_> = row.names.iter().map(|name| Words(name)).collect();
+        self.send(row, action, value, List(&offers))
     }
 
     fn write(&mut self, row: &Row, given: &str) -> bool {
-        self.send(row, EDIT, None, given)
+        self.send(row, EDIT, None, Words(given))
     }
 
-    fn send(&mut self, row: &Row, action: i64, value: Option<f64>, given: &str) -> bool {
+    fn send(&mut self, row: &Row, action: i64, value: Option<f64>, given: Input<'_>) -> bool {
         let [x, y, width, height] = self.area().map(Double);
-        let data = sent(&[Int(row.identity), Bool(self.sensitive), Int(action), value.map_or(Null, Double), Words(given), x, y, width, height, Double(self.now)]);
+        let data = sent(&[Int(row.identity), Bool(self.sensitive), Int(action), value.map_or(Null, Double), given, x, y, width, height, Double(self.now)]);
         let answer = accessibility_action(self.id, row.revision, row.part, 14, Some(&data));
         let done = answer.state == crate::DONE;
         if done {
@@ -370,7 +373,22 @@ fn secret_inputs_are_marked() {
             TextField("Name", text: $code)
         }
     "#);
-    assert!(page.rows().iter().all(|row| row.label != "Secret code"));
+    let secret = |page: &Reader| page.all(|row| (row.label, row.value, row.help, row.rights & SECRET != 0))[..5].to_vec();
+    let quiet = ["Secret code", "Digit 1 of 4", "Digit 2 of 4", "Digit 3 of 4", "Digit 4 of 4"].map(|label| (label.to_owned(), String::new(), String::new(), true));
+    let told = |page: &Reader| page.all(|row| format!("{:?}{:?}", (row.identity, row.part, row.role, row.rights, row.enabled, row.on, row.frame), (row.range, row.label, row.value, row.help, row.names, row.link)));
+    for sensitive in [false, true] {
+        page.sensitive = sensitive;
+        let answers = ["", "12", "1234"].map(|typed| {
+            query(page.id, &[Words("secretField"), Words("secret"), Words(typed)]).unwrap();
+            let kept = query(page.id, &[Words("secretField"), Words("secret")]).unwrap();
+            assert_eq!(kept, [&(typed.len() as u32).to_le_bytes()[..], typed.as_bytes()].concat());
+            assert_eq!(secret(&page), quiet, "{sensitive} {}", typed.len());
+            assert_eq!(page.values()[5..10], ["12", "1", "2", "", ""]);
+            told(&page)
+        });
+        assert_eq!(answers[0], answers[1], "{sensitive}");
+        assert_eq!(answers[0], answers[2], "{sensitive}");
+    }
     page.sensitive = true;
     let marked = page.all(|row| row.rights & SECRET != 0);
     assert_eq!(marked, [vec![true; 5], vec![false; 5], vec![true, false]].concat());
@@ -956,6 +974,26 @@ fn controls_report_and_take_values() {
     assert_eq!((rows[2].role, rows[2].value.as_str()), (Secret as u32, ""));
     assert!(!rows[2].has(Allowed::EDIT) && !page.write(&rows[2], "open"));
     assert_eq!(page.state("secret"), "pass");
+}
+
+#[test]
+fn a_strip_names_its_moves_earlier_and_later_before_its_other_actions() {
+    let mut page = Reader::open(r#"
+        HStack(spacing: 0) {
+            for chip in ["One", "Two"] key chip {
+                Text(chip).frame(width: 100, height: 40).accessibilityAction("Open") { emit("open", chip) }
+            }.onMove { emit("move", from, to) }
+        }
+    "#);
+    let moves = [["Move Later", "Open"], ["Move Earlier", "Open"]];
+    assert_eq!(page.names(), moves);
+    assert!(page.give("Two", NAMED, 1.) && page.give("Two", NAMED, 0.));
+    assert_eq!(page.events, ["open Two", "move 1 0"]);
+    assert_eq!(page.labels(), ["Two", "One"]);
+    page.input(&[List(&[Int(0), Int(100), Int(100), Int(1)])]);
+    assert_eq!(page.names(), [["Open"], ["Open"]]);
+    page.input(&[List(&[Int(1), Int(100), Int(100), Null, Bool(false)])]);
+    assert_eq!(page.names(), moves);
 }
 
 #[test]

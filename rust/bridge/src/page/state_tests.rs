@@ -2,7 +2,7 @@ mod chat_selection_layout;
 mod keyed_rows;
 mod patched_reads;
 
-use super::{Output, host, motion_tests, open, open_hosted, requirements, step};
+use super::{Input, Output, host, motion_tests, open, open_hosted, requirements, step};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const PAGE: &str = r#"
@@ -14,7 +14,6 @@ on more() { rows.append(["id": 7, "text": "made here"]) }
 
 #[test]
 fn flat_tabs_do_not_enable_the_switch_lens() {
-    use super::Input;
     for (flags, raised) in [(0, false), (2048, false), (1048576, true), (1048576 | 2048, true)] {
         let settings = [200, 100, 0, 1, 1, flags, 0, 0].map(Input::Int);
         assert_eq!(super::surface(Input::List(&settings)).unwrap().raises_thumbs, raised);
@@ -122,6 +121,26 @@ fn state_changes_report_only_ordered_slot_numbers_since_a_page_revision() {
 }
 
 #[test]
+fn ordered_action_calls_reach_the_first_read_together() {
+    let doc = r#"
+        state name = ""
+        Rect().frame(width: 20, height: 20)
+        on apply(letter) { name = name + letter }
+    "#;
+    let page = motion_tests::test_page(doc);
+    let call = |id, letter| list(&[int(9), int(id), list(&[text(letter)])]);
+    let run = |calls: &[Vec<u8>]| ask(page, &[text("send"), int(1), list(calls)]);
+    let name = || ask(page, &[text("read"), int(0)]).unwrap();
+    assert!(run(&[call(0, "a"), call(1, "b")]).is_none());
+    assert!(run(&[call(0, "a"), list(&[int(0), int(0), text("b")])]).is_none());
+    assert_eq!(name(), text(""));
+    let calls = ["s", "h", "i", "f", "t"].map(|letter| call(0, letter));
+    run(&calls).unwrap();
+    assert_eq!(name(), text("shift"));
+    assert!(crate::free(page));
+}
+
+#[test]
 fn a_handler_can_return_the_updated_slot_in_one_turn() {
     let page = motion_tests::test_page(PAGE);
     let run = |slot| ask(page, &[text("rule"), int(1), text("more"), list(&[]), int(slot)]);
@@ -173,7 +192,6 @@ fn matching_keys_reuse_the_last_presented_rows_only_until_the_next_observation()
 
 #[test]
 fn element_updates_distinguish_drawing_sizing_and_branch_changes_across_trust_levels() {
-    use super::Input;
     let document = motion_tests::test_document(
         "state alpha = 1\nstate width = 5\nstate visible = false\nVStack { Rect().opacity(alpha).frame(width: width) if visible { Rect() } }",
     );
@@ -194,7 +212,6 @@ fn element_updates_distinguish_drawing_sizing_and_branch_changes_across_trust_le
 
 #[test]
 fn the_element_tree_does_not_carry_the_rows_that_have_no_element() {
-    use super::Input;
     let told = |count: usize| {
         let page = motion_tests::test_page("state rows = []\nScrollView { List { for row in rows key row.id { Rect().frame(height: 20).id(row.text) } } }.frame(width: 80, height: 40)");
         let send = |event: &[Vec<u8>]| { ask(page, &[text("send"), int(1), list(event)]).unwrap(); };
@@ -217,7 +234,6 @@ fn the_element_tree_does_not_carry_the_rows_that_have_no_element() {
 
 #[test]
 fn reporting_without_changing_the_view_does_not_request_another_layout() {
-    use super::Input;
     let document = motion_tests::test_document("state page = 1\nRect().frame(width: page)\non report() { emit(\"seen\", page) }");
     for access in [0, 2] {
         let page = open(Some(&document), access, Some(&motion_tests::packet(None, None)));
@@ -399,7 +415,6 @@ fn a_scroll_order_goes_out_after_passes_that_send_no_elements() {
 
 #[test]
 fn spoken_text_is_read_without_the_element_list() {
-    use super::Input;
     let mut shown = Shown::open(
         r#"
             state hidden = 0
@@ -435,6 +450,108 @@ fn a_protection_stays_owed_to_the_reader_after_a_pass_that_changes_nothing() {
     assert!(update.len() > 24 && shown.since > since);
     assert!(update.windows(3).any(|part| part == [164, 0, 2]));
     assert!(crate::free(shown.page));
+}
+
+#[test]
+fn a_watched_value_runs_its_handlers_without_sending_the_elements() {
+    let mut shown = Shown::open(
+        r#"
+            state y = 0
+            state seen = []
+            state label = "top"
+            on scroll(to) { y = to }
+            VStack { for i in range(50) { Rect().accessibilityLabel(label).height(20) } }
+                .onChange(of: y) { seen.append([oldValue, newValue]) }
+                .onChange(of: y > 25) { if newValue { label = "below" } }
+        "#,
+    );
+    let scroll = |to| ask(shown.page, &[text("send"), int(1), list(&[int(1), text("scroll"), list(&[int(to)])])]).unwrap();
+    let page = shown.page;
+    let since = shown.since;
+    for to in [10, 20] {
+        scroll(to);
+        assert_eq!(super::queries::query(page, &[super::Input::Text("elements"), super::Input::Int(since)]).unwrap().len(), 24, "{to}");
+    }
+    let pair = |from, to| list(&[int(from), int(to)]);
+    assert_eq!(ask(page, &[text("read"), int(1)]), Some(list(&[pair(0, 10), pair(10, 20)])));
+    scroll(30);
+    assert!(holds(&shown.again(), "below"));
+    assert_eq!(ask(page, &[text("read"), int(1)]), Some(list(&[pair(0, 10), pair(10, 20), pair(20, 30)])));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_watched_value_leaves_what_a_whole_new_page_leaves() {
+    use loom_runtime::{binary::DecodeProfile, document::decode, model::{SlotId, Trust}, session::{Event, Session}};
+    let source = motion_tests::test_document(
+        r#"
+            state y = 0
+            state mode = 0
+            state log = []
+            state label = "none"
+            state shows = false
+            state far = 0
+            state rows = [["id": 1, "n": 0], ["id": 2, "n": 0]]
+            VStack {
+                Text("\(y)").frame(width: 10 + y).onChange(of: y) { log.append(["text", oldValue, newValue]) }
+                    .onChange(of: y > 2) { log.append(["past", oldValue, newValue]) }
+                if shows { Text(label).onChange(of: y) { log.append(["inner", oldValue, newValue]) } }
+                HStack {
+                    let twice = far * 2
+                    Text("\(twice)").onChange(of: twice) { log.append(["twice", oldValue, newValue]) }
+                }
+                List { for row in rows key row.id { Text("\(row.n)").onChange(of: row.n + y) { log.append([row.id, oldValue, newValue]) } } }
+            }
+            .onChange(of: y) {
+                if mode == 1 { label = "at \(newValue)" }
+                if mode == 2 { shows = !shows }
+                if mode == 3 { rows.append(["id": 10 + newValue, "n": newValue]) }
+                if mode == 4 { rows.remove(0) }
+                if mode == 5 && newValue < 100 { y = newValue + 1 }
+                if mode == 6 { far = newValue }
+                if mode == 7 { y = oldValue }
+                if mode == 8 { withAnimation(0.3) { label = "slow" } }
+                if mode == 9 { shows = true; y = 2 }
+            }
+            .onChange(of: far) { log.append(["far", oldValue, newValue]); label = "far" }
+        "#,
+    );
+    let open = || Session::open(decode(&source, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let read = |page: &Session<'_>| {
+        let state: Vec<_> = page.state().iter().map(|&value| page.values().text(value).unwrap()).collect();
+        let mut elements = Vec::new();
+        (0..page.instances().len()).for_each(|at| host::append_element(page, at as u32, &mut elements).unwrap());
+        (state, elements, page.animation_ms())
+    };
+    let set = |slot, value| Event::Set(SlotId(slot), Input::Int(value));
+    for first in 0..10 {
+        let (mut page, mut whole) = (open(), open());
+        for (at, y) in [1, 2, 5, 5, 3, 8, 0, 4].into_iter().enumerate() {
+            let mode = if at % 3 == 1 { first } else { (first + at as i64) % 10 };
+            for events in [vec![set(1, mode)], vec![set(0, y)]] {
+                page.step(&events).unwrap();
+                whole.step(&[&events[..], &[Event::Refresh]].concat()).unwrap();
+                assert_eq!(read(&page), read(&whole), "mode {mode}, {y} after {at} steps from {first}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_watching_handlers_of_a_skin_share_the_limit_of_one_step() {
+    use loom_runtime::{binary::DecodeProfile, document::decode, model::{SlotId, Trust}, session::{Event, Session}, values::Error};
+    let work = "sum = count(filter(range(9000), i => i > sum)); ".repeat(36);
+    let source = motion_tests::test_document(&format!(
+        "state y = 0\nstate sum = 0\nRect().onChange(of: y) {{ {work} if newValue < 8 {{ y = newValue + 1 }} }}"
+    ));
+    let limit = Err(Error::Limit("frame work"));
+    for (trust, y, expected) in [(Trust::Untrusted, 8, Ok(())), (Trust::Untrusted, 1, limit), (Trust::App, 1, Ok(()))] {
+        let mut page = match trust {
+            Trust::App => Session::open(decode(&source, DecodeProfile::Bundled).unwrap(), trust).unwrap(),
+            _ => Session::open_restricted(&source, trust, &[], &[]).unwrap(),
+        };
+        assert_eq!(page.step(&[Event::Set(SlotId(0), Input::Int(y))]).map(|_| ()), expected, "{trust:?} {y}");
+    }
 }
 
 #[test]
@@ -929,15 +1046,15 @@ fn an_immediate_page_uses_raw_translations_for_the_first_layout() {
 fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
     extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
         if kind != host::LOCALE_FIELDS { return }
-        let fields = host::with_fast_request(request, |bytes| match bytes {
-            [55, ..] => vec![text("1 250")],
-            [57, ..] => vec![text("Jan 01")],
-            [81, ..] => [0, 1970, 1, 1, 1, 5, 0, 20, 50].map(int).to_vec(),
-            [83, ..] => vec![text("h:mm a")],
-            [84, ..] => vec![text("M/d/y")],
-            [87, 0, 0, 0, 0] => vec![text(","), text(" ")],
-            [102, 2, 0, 0, 0, 0, 0] => vec![text(",")],
-            [103, 5, 0, 0, 0, ..] => vec![text("01 January 1970")],
+        let fields = super::formats::asked(request, |question, arguments| match (question, arguments) {
+            (16, []) => (10010..10016).map(int).collect(),
+            (16, _) => vec![int(10019)],
+            (0, [Input::Int(1250), Input::Int(1), ..]) => vec![text("1 250")],
+            (3, [Input::Text("j"), Input::Text("en-US")]) => vec![text("h:mm a")],
+            (3, [Input::Text("yMd"), Input::Text("en-US")]) => vec![text("M/d/y")],
+            (1, [Input::Double(1250.), Input::Text("MMMdd"), Input::Int(5), .., Input::Int(0), Input::Null, Input::Null]) => vec![text("Jan 01")],
+            (1, [_, Input::Text("dd MMMM yyyy"), .., Input::Int(2), Input::Text("en"), Input::Text("UTC")]) => vec![text("01 January 1970")],
+            (7, [Input::Null]) => vec![text(","), text(","), text(" ")],
             _ => vec![],
         });
         if let Some(fields) = fields {
@@ -968,14 +1085,16 @@ fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
 fn raw_currency_percent_sizes_and_days_use_fields_on_open_and_update() {
     extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
         if kind != host::LOCALE_FIELDS { return }
-        let fields = host::with_fast_request(request, |bytes| match bytes {
-            [56, 2, 0, 0, 0, 3, 7, ..] => vec![text("¥7")],
-            [56, 2, 0, 0, 0, 3, 9, ..] => vec![text("¥9")],
-            [58, 2, 0, 0, 0, ..] => vec![text("1 minute ago")],
-            [59, 1, 0, 0, 0, ..] => vec![num(1.5), int(1), text("1.5 kB")],
-            [67, 2, 0, 0, 0, ..] => vec![num(-32400.), num(54000.)],
-            [85, 3, 0, 0, 0, ..] => vec![text("50%")],
-            [86, 2, 0, 0, 0, ..] => vec![text("USD"), text("US Dollar")],
+        let fields = super::formats::asked(request, |question, arguments| match (question, arguments) {
+            (0, [Input::Int(n), Input::Int(2), Input::Null, Input::Text("JPY"), Input::Null]) => vec![text(&format!("¥{n}"))],
+            (0, [Input::Double(0.5), Input::Int(3), Input::Text("en_US"), Input::Null, Input::Int(0)]) => vec![text("50%")],
+            (4, [Input::Double(0.), Input::Double(60.)]) => vec![text("1 minute ago")],
+            (16, []) => (10020..10026).map(int).collect(),
+            (16, _) => vec![int(10029)],
+            (5, [Input::Double(1.5), Input::Int(1), Input::Null, Input::Int(1500)]) => vec![text("1.5 kB")],
+            (9, [Input::Text("Asia/Tokyo"), Input::Int(from), _]) => vec![[&[3][..], &from.to_le_bytes()].concat(), int(32400)],
+            (8, [Input::Int(0), Input::Text("USD"), Input::Text("en_US")]) => vec![text("USD")],
+            (8, [Input::Int(0), Input::Text("USD"), Input::Text("en")]) => vec![text("US Dollar")],
             _ => vec![],
         });
         if let Some(fields) = fields {
@@ -1008,11 +1127,12 @@ fn raw_currency_percent_sizes_and_days_use_fields_on_open_and_update() {
 fn raw_durations_and_local_times_survive_a_theme_change_without_host_builtins() {
     extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
         if kind != host::LOCALE_FIELDS { return }
-        let fields = host::with_fast_request(request, |bytes| match bytes {
-            [60, 1, 0, 0, 0, ..] => vec![int(75), text("1 min, 15 sec")],
-            [66, 2, 0, 0, 0, ..] => vec![text("1970-01-01T04:01:15+04:00")],
-            [81, 2, 0, 0, 0, ..] => [14400, 1970, 1, 1, 1, 5, 4, 1, 15].map(int).to_vec(),
-            [82, 3, 0, 0, 0, ..] => vec![text("4:01 AM")],
+        let fields = super::formats::asked(request, |question, arguments| match (question, arguments) {
+            (16, []) => (10030..10036).map(int).collect(),
+            (16, _) => vec![int(10039)],
+            (6, [Input::Double(75.), Input::Bool(false)]) => vec![text("1 min, 15 sec")],
+            (9, [Input::Text("Asia/Dubai"), Input::Int(from), _]) => vec![[&[3][..], &from.to_le_bytes()].concat(), int(14400)],
+            (1, [Input::Double(14460.), Input::Null, Input::Int(0), Input::Int(1), Input::Int(0), Input::Text("en_US"), Input::Text("UTC")]) => vec![text("4:01 AM")],
             _ => vec![],
         });
         if let Some(fields) = fields {
@@ -1359,6 +1479,8 @@ fn a_list_is_edited_only_when_the_page_still_holds_the_sent_one() {
     assert!(crate::free(page));
 }
 
+thread_local! { static POINTER_TEXT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 pub(super) struct PointerPage(pub(super) u64);
 
 impl PointerPage {
@@ -1375,6 +1497,10 @@ impl PointerPage {
                 host::HOSTED_ACTIONS if hit == 3 => list(&[list(&[
                     text("Copy"), text("code"), int(9), int(1), int(2), int(15), int(10),
                 ])]),
+                host::TEXT_HIT | host::SPOILER_HIT if hit == 4 => {
+                    POINTER_TEXT_CALLS.set(POINTER_TEXT_CALLS.get() + 1);
+                    return;
+                }
                 host::TEXT_HIT => {
                     let link = if hit == 1 || hit == 2 { text("local") } else { vec![0] };
                     let action = if hit == 3 {
@@ -1447,6 +1573,66 @@ impl PointerPage {
 
 impl Drop for PointerPage {
     fn drop(&mut self) { assert!(crate::free(self.0)); }
+}
+
+#[test]
+fn a_pointer_over_selectable_spans_asks_the_host_once_even_if_it_has_no_text_hit() {
+    use super::Input::{Bool, Double, Text};
+    let words = "word ".repeat(1200);
+    let page = PointerPage::with_text(&format!(r#"Text(spans: [["text": "{words}"]]).selectable().id("target")"#), 4);
+    let [x, y] = page.center();
+    for dx in 0..12 {
+        POINTER_TEXT_CALLS.set(0);
+        let look = super::queries::query(page.0, &[Text("pointer"), Double(x + dx as f64), Double(y), Bool(false)]).unwrap();
+        assert_eq!(look[1..5], loom_runtime::controls::hover::cursor_kind("iBeam").to_le_bytes());
+        assert_eq!(POINTER_TEXT_CALLS.get(), 1);
+    }
+}
+
+#[test]
+fn a_page_whose_pointer_the_app_chooses_reports_each_move_that_no_child_takes_unless_it_scrolls() {
+    for (flags, scrolls, reports) in [(0, false, false), (1 << 23, false, true), (1 << 23, true, false)] {
+        let page = PointerPage::at_size(r#"HStack(spacing: 0) {
+            Rect().frame(width: 40, height: 40)
+            Media("child").frame(width: 40, height: 40)
+        }"#, 0, [80, 40], 1., flags);
+        let moved = |x| super::window_pointer(page.0, loom_runtime::controls::Point { x, y: 20. }, scrolls, |_| Some((7, 0))).unwrap().1;
+        assert_eq!([moved(20.), moved(60.)], [reports, false]);
+    }
+}
+
+#[test]
+fn a_page_reports_each_move_that_leans_a_card_or_reaches_a_pie() {
+    let card = r#"Rect().frame(width: 40, height: 40).pointerTransform(yaw: 6, perspective: 800).id("card")"#;
+    let pie = r##"PieChart([["id": 1, "count": 3, "color": "#3478F6"], ["id": 2, "count": 1, "color": "#e75b5b"]]).frame(width: 40, height: 40)"##;
+    let plain = "Rect().frame(width: 40, height: 40)";
+    for (drawn, reports) in [(card, true), (pie, true), (plain, false)] {
+        let page = PointerPage::at_size(&format!("HStack(spacing: 0) {{ {drawn} Rect().frame(width: 60, height: 40) }}"), 0, [100, 40], 1., 0);
+        let moved = |x| super::window_pointer(page.0, loom_runtime::controls::Point { x, y: 20. }, false, |_| None).unwrap().1;
+        assert_eq!([moved(90.), moved(10.)], [false, reports], "{drawn}");
+        let hover = |x| {
+            page.send(2, [x, 20.], &[vec![0], vec![1]]);
+            let revision = crate::with_page_snapshot(page.0, |snapshot| snapshot.revision).unwrap();
+            assert!(super::page_presented(page.0, revision));
+        };
+        hover(10.);
+        assert_eq!([moved(10.), moved(30.), moved(90.)], [false, reports, reports], "{drawn}");
+        hover(90.);
+        assert!(!moved(80.), "{drawn}");
+    }
+}
+
+#[test]
+fn a_hidden_text_and_an_action_take_the_pointer_from_the_app() {
+    use super::Input::{Bool, Double, Text};
+    for (hit, cursor, decides) in [(0, "iBeam", false), (1, "pointingHand", false), (2, "pointingHand", true), (3, "crosshair", true)] {
+        let page = PointerPage::with_text(r#"Text("word").selectable().onTextAction {}.id("target")"#, hit);
+        let [x, y] = page.center();
+        let look = super::queries::query(page.0, &[Text("pointer"), Double(x), Double(y), Bool(false)]).unwrap();
+        assert_eq!(look[0] & 2 != 0, decides, "{hit}");
+        let shape = loom_runtime::controls::hover::cursor_kind(cursor);
+        assert_eq!(look[1..5], shape.to_le_bytes(), "{hit}");
+    }
 }
 
 #[test]
@@ -1669,7 +1855,7 @@ fn check_spoken_text_action(on_parent: bool) {
     let area = Frame { x: 0., y: 0., width: 100., height: 80. };
     let mut expected = Vec::new();
     for (command, phase) in [(0, "tap"), (1, "menu")] {
-        let tree = read(super::accessibility_in(page.0, false, area)).unwrap();
+        let tree = read(super::accessibility_in(page.0, false, area, &[])).unwrap();
         let revision = u64::from_le_bytes(tree[..8].try_into().unwrap());
         let end = 12 + u32::from_le_bytes(tree[8..12].try_into().unwrap()) as usize;
         let (id, part) = packet(&tree[12..end], |root| {
@@ -3761,7 +3947,7 @@ fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
         Rect()
     "#);
     let start = || ask(page, &[text("send"), int(1), list(&[int(1), text("go"), list(&[])]), vec![2]]).unwrap();
-    let fire = |timer| ask(page, &[text("tick"), int(timer)]);
+    let fire = |timer| ask(page, &[text("tick"), int(timer), int(1)]);
     let value = || ask(page, &[text("read"), int(0)]).unwrap();
     let timers = || ask(page, &[text("timers")]).unwrap();
     let scheduled = start();
@@ -3780,6 +3966,58 @@ fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
     ask(page, &[text("cancel")]).unwrap();
     assert!(fire(5).is_none());
     assert_eq!(value(), int(4));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_page_runs_its_clocks_by_the_time_of_the_host() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state open = false
+        state ticks = 0 from time.tick(100, 0, 0, !open)
+        state now = 0 from time.now(1000, !open)
+        state woke = 0
+        state late = 0 from time.tick(50, 1, 0, open)
+        on nap() { let _ = await time.sleep(50); woke += 1 }
+        on later() { after(5) { open = true } }
+        Rect()
+    "#);
+    let at = |now, wall| list(&[num(now), num(wall)]);
+    let send = |time, event: &[Vec<u8>], hosted: u8| ask(page, &[text("send"), time, list(event), vec![hosted]]).unwrap();
+    let run = |time, name, hosted| send(time, &[int(1), text(name), list(&[])], hosted);
+    let read = |slot| ask(page, &[text("read"), int(slot)]).unwrap();
+    let sleeping = || ask(page, &[text("sleeping")]).unwrap()[0];
+    let waits = |reply: &[u8], due: f64| {
+        let deadline = f64::from_le_bytes(reply[reply.len() - 8..].try_into().unwrap());
+        assert!(deadline == due || (deadline - due).abs() < 1e-4, "{deadline} {due}");
+    };
+    let suspend = |keeps: u8| ask(page, &[text("suspend"), vec![keeps]]).unwrap();
+    let resume = |time| ask(page, &[text("resume"), time]).unwrap();
+    let wake = [int(2), int(0)];
+
+    waits(&suspend(1), f64::INFINITY);
+    waits(&resume(at(10., 1000.25))[..12], 10.1);
+    assert_eq!((read(1), read(2)), (int(0), num(1000.25)));
+    waits(&send(at(10.1, 1000.35), &wake, 1)[..12], 10.2);
+    assert_eq!((read(1), read(2)), (int(1), num(1000.25)));
+    send(at(10.12, 5000.5), &[int(13)], 1);
+    assert_eq!((read(1), read(2)), (int(1), num(5000.5)), "the host says that the clock was set");
+    run(at(10.13, 5000.51), "nap", 1);
+    assert_eq!((read(3), sleeping()), (int(0), 1));
+    send(at(10.21, 5000.59), &wake, 1);
+    assert_eq!((read(1), read(3), sleeping()), (int(2), int(1), 0));
+
+    waits(&suspend(2), f64::INFINITY);
+    waits(&resume(at(20., 5010.4))[..12], 20.1);
+    assert_eq!((read(1), read(2)), (int(2), num(5010.4)), "a hidden page goes on");
+    suspend(1);
+    resume(at(30., 5020.4));
+    assert_eq!(read(1), int(0), "a stopped page starts again");
+
+    run(at(30., 5020.4), "later", 2);
+    waits(&ask(page, &[text("tick"), int(1), at(35., 5025.4)]).unwrap()[..12], 35.05);
+    waits(&send(at(35.06, 5025.46), &wake, 2)[..12], f64::INFINITY);
+    assert_eq!((read(4), read(3)), (int(1), int(1)));
     assert!(crate::free(page));
 }
 
@@ -3905,6 +4143,29 @@ fn projected_host_writes_compare_the_first_and_last_values_once() {
     send("next");
     flush();
     assert_eq!(log(), list(&[list(&[text("first"), text("final")]), list(&[text("final"), text("next")])]));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_watched_value_that_is_still_owed_is_told_once() {
+    let page = motion_tests::test_page(r#"
+        state name = "first"
+        state log = []
+        on rename() { name = "third" }
+        Rect().onChange(of: name) { log.append([oldValue, newValue]) }
+    "#);
+    let send = |event: &[Vec<u8>]| ask(page, &[text("send"), int(1), list(event)]).unwrap();
+    let log = || ask(page, &[text("read"), int(1)]).unwrap();
+    ask(page, &[text("projectChanges"), list(&[])]).unwrap();
+    send(&[int(0), int(0), text("second")]);
+    assert_eq!(log(), list(&[]));
+    let changed = crate::with_page_snapshot(page, |shown| shown.session.changed().map(<[u32]>::to_vec));
+    assert_eq!(changed, Some(Some(vec![])));
+    send(&[int(1), text("rename"), list(&[])]);
+    let told = list(&[list(&[text("first"), text("third")])]);
+    assert_eq!(log(), told);
+    ask(page, &[text("projectChanges"), list(&[])]).unwrap();
+    assert_eq!(log(), told);
     assert!(crate::free(page));
 }
 
@@ -4232,7 +4493,6 @@ fn grouped_rows_share_the_viewport_ramp_under_their_moving_clip() {
 
 #[test]
 fn only_the_presented_subtree_runs_timers_while_the_document_is_hidden() {
-    use super::Input;
     let page = PointerPage::open(r#"
 state deadline = 9999999999.0
 state first = ""
@@ -4273,7 +4533,6 @@ HStack {
 
 #[test]
 fn removing_a_shown_fire_timer_cancels_its_wake_and_its_events() {
-    use super::Input;
     let page = PointerPage::open(r#"
 state deadline = 9999999999.0
 state shown = true
@@ -4307,7 +4566,6 @@ VStack { if shown { FireTimer(deadline: deadline, timeout: 20).frame(width: 16, 
 
 #[test]
 fn a_fading_fire_timer_stays_in_sight_and_sends_nothing() {
-    use super::Input;
     let page = PointerPage::open(r#"
 state deadline = 0
 state shown = true
@@ -4343,7 +4601,6 @@ ZStack {
 
 #[test]
 fn a_fire_timer_counting_down_normally_wakes_only_at_its_scheduled_steps() {
-    use super::Input;
     let page = PointerPage::open(r#"
 state deadline = 9999999999.0
 state heard = ""
@@ -4717,6 +4974,75 @@ fn a_placed_anchor_accounts_only_for_changes_the_host_has_seen() {
         assert_eq!(offset(), expected, "{frames:?} by {by}");
         assert!(crate::free(page));
     }
+}
+
+#[test]
+fn a_list_at_its_end_stays_there_when_rows_above_and_below_the_anchor_change_height() {
+    for (event, by, end) in [("wide", -16., 232.), ("wider", -10., 238.)] {
+        let page = motion_tests::hosted(motion_tests::test_page(r#"
+            state heights = [100, 60]
+            func height(i) = i == 2 ? heights[0] : i == 19 ? heights[1] : 40
+            ScrollView(anchor: .bottom) { List(spacing: 0) {
+                for i in range(20) key i { Rect().frame(height: height(i)).fillWidth() }.rowHeight(height(i))
+            } }.id("list").fillWidth().fillHeight()
+            on wide() { heights = [116, 44] }
+            on wider() { heights = [116, 50] }
+        "#));
+        let scroll = super::scroll_instance(page, Some("list")).unwrap() as usize;
+        let place = || super::with_page_snapshot(page, |s| {
+            let e = s.layout.element(scroll).unwrap();
+            (s.layout.layout.offset(e).y, s.layout.layout.sticks_to_bottom(e))
+        }).unwrap();
+        anchor_render(page, 1, &[]);
+        assert_eq!(place(), (232., true));
+        ask(page, &[text("send"), int(2), list(&[int(1), text(event), list(&[])])]).unwrap();
+        anchor_place(page, 2, Some("placedFrames"));
+        assert_eq!(place(), (end, true));
+        anchor_render(page, 2, &[(scroll, by, 232.)]);
+        assert_eq!(place(), (end, true), "{event}");
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
+fn host_frames_tell_the_places_of_rows_again_only_after_they_changed() {
+    use super::{Input::Text, queries::query};
+    let page = motion_tests::hosted(motion_tests::test_page(r#"
+        ScrollView { List(spacing: 0) {
+            for i in range(300) key i { Rect().frame(height: 20 + (i * 37 % 11) * 26).fillWidth() }
+        } }.id("list").fillWidth().fillHeight()
+    "#));
+    let scroll = super::scroll_instance(page, Some("list")).unwrap() as usize;
+    let places = || {
+        let frames = query(page, &[Text("hostFrames")]).unwrap();
+        super::with_page_snapshot(page, |s| {
+            let items = s.session.instances();
+            let at = items.iter().position(|item| s.session.lazy_rows(item.identity).is_some()).unwrap();
+            let start = frames.windows(5).position(|b| b[..4] == items[at].node.0.to_le_bytes() && b[4] == items[at].kind).unwrap();
+            if frames[start + 5] & 64 == 0 { return None }
+            assert_eq!(frames[start + 78..start + 82], 300u32.to_le_bytes());
+            let place = |row: u32| f64::from_le_bytes(frames[start + 82 + 8 * row as usize..][..8].try_into().unwrap());
+            let visible = s.layout.row_window(s.layout.element(at).unwrap(), s.viewport).0;
+            let shown = items.iter().enumerate().filter_map(|(at, item)| {
+                let row = items[item.parent? as usize].row_index.filter(|row| visible.contains(row))?;
+                Some((row, s.layout.element(at)?))
+            });
+            let same = shown.map(|(row, e)| s.layout.layout.tree.n(e).frame.y == place(row)).collect::<Vec<_>>();
+            assert!(!same.is_empty() && !same.contains(&false));
+            Some(place(299))
+        }).unwrap()
+    };
+    anchor_render(page, 1, &[]);
+    assert_eq!(places(), None);
+    query(page, &[Text("placedFrames")]).unwrap();
+    assert_eq!(places(), None);
+    anchor_render(page, 2, &[(scroll, 17000., 0.)]);
+    let far = places().unwrap();
+    assert_eq!(places(), None);
+    anchor_render(page, 3, &[(scroll, -1500., 17000.)]);
+    assert_ne!(places().unwrap(), far);
+    assert_eq!(places(), None);
+    assert!(crate::free(page));
 }
 
 #[test]
@@ -5172,7 +5498,6 @@ fn a_reload_carries_the_slots_written_since_the_page_opened() {
 
 #[test]
 fn element_updates_send_only_rows_with_new_locals() {
-    use super::Input;
     let page = motion_tests::test_page(PAGE);
     let send = |slot, value| ask(page, &[text("send"), int(1), list(&[int(0), int(slot), value])]).unwrap();
     let elements = |since| super::queries::query(page, &[Input::Text("elements"), since]).unwrap();
@@ -5203,7 +5528,6 @@ fn element_updates_send_only_rows_with_new_locals() {
 
 #[test]
 fn projected_rows_refresh_inherited_style_and_references_to_shared_locals() {
-    use super::Input;
     let page = motion_tests::test_page(r#"
         state items = []
         state ink = "black"
@@ -5234,7 +5558,6 @@ fn projected_rows_refresh_inherited_style_and_references_to_shared_locals() {
 
 #[test]
 fn scrolling_across_a_list_edit_only_sends_records_entering_the_window() {
-    use super::Input;
     let page = motion_tests::test_page(r#"
         state rows = []
         ScrollView { List(spacing: 0) {
@@ -5272,8 +5595,87 @@ fn scrolling_across_a_list_edit_only_sends_records_entering_the_window() {
 }
 
 #[test]
+fn rows_that_share_a_large_list_are_kept_when_only_the_window_moves() {
+    let page = motion_tests::test_page(r#"
+        state rows = []
+        state y = 0
+        ScrollView(offset: $y) { List(spacing: 0) {
+            for n in range(200) key n { HStack(spacing: 0) {
+                for shared, k in map(range(8), i => rows) key k { Rect().frame(width: 9, height: 9).id("cell \(n) \(k)") }
+            }.frame(height: 20) }
+        } }
+    "#);
+    let send = |slot, value| ask(page, &[text("send"), int(1), list(&[int(0), int(slot), value])]).unwrap();
+    let surface = list(&[100, 200, 1, 1, 1, 0, 0, 0].map(int));
+    let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+    let cells = |packet: &[u8]| packet.windows(5).filter(|part| *part == b"cell ").count();
+    let shown = || super::with_page_snapshot(page, |s| {
+        let all = s.session.instances();
+        all.iter().filter(|i| i.parent.is_some_and(|at| s.session.lazy_rows(all[at as usize].identity).is_some())).map(|i| i.row_index).collect::<Vec<_>>()
+    }).unwrap();
+    send(0, rows(2000));
+    ask(page, &[text("render"), surface.clone(), list(&[])]).unwrap();
+    let scroll = super::with_page_snapshot(page, |s| {
+        s.session.instances().iter().find(|i| i.kind == loom_runtime::layout::tree::Kind::Scroll as u8).unwrap().node.0
+    }).unwrap();
+    let mut old = shown();
+    let mut packet = super::queries::query(page, &[Input::Text("hostElements"), Input::Null]).unwrap();
+    assert_eq!(cells(&packet), 8 * old.len());
+    for offset in [100, 120, 180, 300] {
+        let change = list(&[int(scroll as usize), vec![0], int(0), int(offset), int(0), int(0), int(0), int(0), vec![1], vec![1]]);
+        ask(page, &[text("place"), surface.clone(), options.clone(), list(&[change]), list(&[]), vec![1], int(0), int(0)]).unwrap();
+        send(1, int(offset));
+        let next = shown();
+        let revision = i64::from_le_bytes(packet[16..24].try_into().unwrap());
+        packet = super::queries::query(page, &[Input::Text("hostElements"), Input::Int(revision)]).unwrap();
+        let added = next.iter().filter(|row| !old.contains(row)).count();
+        assert!(added < next.len());
+        assert_eq!(cells(&packet), 8 * added);
+        old = next;
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
+fn elements_are_sent_again_only_when_their_own_list_changes() {
+    let page = motion_tests::test_page(r#"
+        state a = []
+        state b = []
+        state order = 0
+        VStack {
+            for shared, k in (order == 0 ? [a, b] : (order == 1 ? [b, a] : [a, a])) key k {
+                for n in range(3) key n { Rect().frame(width: 9, height: 9).id("cell \(k) \(n)") }
+            }
+        }
+    "#);
+    let send = |slot, value| ask(page, &[text("send"), int(1), list(&[int(0), int(slot), value])]).unwrap();
+    let mut since = Input::Null;
+    let mut sent = || {
+        let packet = super::queries::query(page, &[Input::Text("hostElements"), since]).unwrap();
+        since = Input::Int(i64::from_le_bytes(packet[16..24].try_into().unwrap()));
+        [b"cell 0", b"cell 1"].map(|cell| packet.windows(6).filter(|part| part == cell).count())
+    };
+    send(0, rows(300));
+    send(1, rows(400));
+    assert_eq!(sent(), [3, 3]);
+    for (changes, expected) in [
+        (vec![(2, int(1))], [3, 3]),
+        (vec![(2, int(0))], [3, 3]),
+        (vec![(2, int(2))], [0, 3]),
+        (vec![(2, int(0))], [0, 3]),
+        (vec![(0, rows(301))], [3, 0]),
+        (vec![(0, rows(300)), (0, rows(301))], [0, 0]),
+        (vec![(0, rows(400))], [3, 0]),
+        (vec![(2, int(1))], [0, 0]),
+    ] {
+        changes.into_iter().for_each(|(slot, value)| { send(slot, value); });
+        assert_eq!(sent(), expected);
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
 fn the_host_tree_omits_placement_already_sent_in_the_frame_query() {
-    use super::Input;
     let page = motion_tests::test_page(PAGE);
     ask(page, &[text("send"), int(1), list(&[int(0), int(0), rows(40)])]).unwrap();
     let count = super::with_page_snapshot(page, |s| s.session.instances().len()).unwrap();
@@ -5288,7 +5690,6 @@ fn the_host_tree_omits_placement_already_sent_in_the_frame_query() {
 
 #[test]
 fn scrolling_media_keeps_slot_content_and_resets_stale_cursors() {
-    use super::Input;
     let page = motion_tests::test_page(r#"
         state dim = false
         ScrollView {
@@ -5361,4 +5762,190 @@ fn pictures_wait_for_spoiler_media_to_be_revealed() {
     assert_eq!(can("all", false), Some(vec![1]));
     assert_eq!(can("shown", true), Some(vec![1]));
     assert!(crate::free(id));
+}
+
+/// A moved row's action reads the two places after the values in scope at its list.
+#[test]
+fn a_list_has_the_values_in_scope_at_its_node_as_its_locals() {
+    let host = PointerPage::open(
+        "state moved = 0\n\
+         component Rows(a, b) { VStack { for i in range(2) key i { Text(i + a + b) }.onMove { moved = from + to } } }\n\
+         VStack { for outer in range(2) key outer { Rows(outer, 1) } }",
+    );
+    let handle = crate::find::<super::PageHandle>(host.0).unwrap();
+    let live = handle.lock().unwrap();
+    let session = live.as_ref().unwrap().page.session();
+    let lists: Vec<_> = session.instances().iter().enumerate().filter(|(_, item)| item.kind == 16).collect();
+    assert_eq!(lists.len(), 3);
+    for (at, item) in lists {
+        let node = session.document().tree.nodes[item.node.0 as usize];
+        assert_eq!(session.instance_locals(at as u32).unwrap().len(), usize::from(node.locals));
+    }
+}
+
+fn pointer_scene() -> (PointerPage, loom_render::scene_pictures::ScenePictures) {
+    let page = PointerPage::open(
+        r#"
+state log = ""
+state menus = 0
+on tap3d(id, x, y, z) { log = log + id }
+on hover3d(id, x, y, z) { log = log + "[" + id + "]" }
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {
+    Mesh(.box).size(2).id("cube")
+}.frame(width: 100, height: 80).onTap { log = log + "flat" }.onDoubleTap { log = log + "double" }.onMenu { menus += 1 }
+"#,
+    );
+    let mut scenes = loom_render::scene_pictures::ScenePictures::default();
+    crate::with_page_snapshot(page.0, |snapshot| {
+        scenes.prepare_frame(&snapshot, 1., true).unwrap();
+    })
+    .unwrap();
+    (page, scenes)
+}
+
+#[test]
+fn the_page_pointer_routes_scene_presses_drags_cancels_and_context_menus() {
+    let (page, _scenes) = pointer_scene();
+    let at = [50., 40.];
+    let up = [vec![0], vec![1]];
+    let log = || ask(page.0, &[text("read"), int(0)]).unwrap();
+    page.send(15, at, &[]);
+    assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), int(1));
+    page.send(1, at, &up);
+    assert_eq!(log(), text(""));
+    page.send(0, at, &[int(1)]);
+    page.send(6, [80., 40.], &[int(3)]);
+    page.send(1, at, &up);
+    page.send(0, at, &[int(1)]);
+    page.send(1, at, &[vec![0], vec![2]]);
+    page.send(0, at, &[int(1)]);
+    ask(
+        page.0,
+        &[
+            text("pointer"),
+            list(&[int(7)]),
+            int(50),
+            int(40),
+            int(0),
+            int(2),
+            vec![2],
+            int(3),
+            int(0),
+        ],
+    )
+    .unwrap();
+    page.send(1, at, &up);
+    assert_eq!(log(), text(""));
+    page.send(0, at, &[int(2)]);
+    assert_eq!(log(), text(""));
+    page.send(1, at, &[vec![0], vec![1], int(2)]);
+    assert_eq!(log(), text("cube"));
+}
+
+#[test]
+fn both_hosts_read_the_same_press_and_ordered_tap_and_hover_events() {
+    use super::Input::{Double, Int, Text};
+    for mac in [false, true] {
+        let (page, _scenes) = pointer_scene();
+        let pointer = |phase: u32, x: f64| {
+            if mac {
+                read(super::scene_pointer(page.0, phase, x, 40.))
+            } else {
+                super::queries::query(
+                    page.0,
+                    &[
+                        Text("physicsPointer"),
+                        Int(phase.into()),
+                        Double(x),
+                        Double(40.),
+                    ],
+                )
+            }
+        };
+        assert_eq!(pointer(3, 1.), None);
+        assert_eq!(pointer(0, 50.), Some(vec![0; 8]));
+        assert_eq!(pointer(3, 50.), None);
+        let release = pointer(2, 50.).unwrap();
+        let mut reply = super::stage::Reply(&release);
+        for name in ["tap3d", "hover3d"] {
+            let count = reply.count();
+            assert_eq!(reply.0.split_off(..count).unwrap(), name.as_bytes());
+            assert_eq!(reply.count(), 4);
+            assert_eq!(reply.byte(), 5);
+            let count = reply.count();
+            assert_eq!(reply.0.split_off(..count).unwrap(), b"cube");
+            for _ in 0..3 {
+                assert_eq!(reply.byte(), 4);
+                assert!(reply.number().is_finite());
+            }
+        }
+        assert!(reply.0.is_empty());
+        assert_eq!(pointer(3, 50.), None);
+    }
+}
+
+#[test]
+fn dragging_from_a_button_into_a_scene_neither_turns_nor_taps_it() {
+    let page = PointerPage::open(
+        r#"
+state turns = 0
+state taps = 0
+on tap3d(id, x, y, z) { taps += 1 }
+HStack(spacing: 0) {
+    Button("B") {}.frame(width: 40, height: 80)
+    Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {
+        Mesh(.box).size(2).id("cube")
+    }.frame(width: 60, height: 80).onDrag { turns += 1 }
+}
+"#,
+    );
+    let mut scenes = loom_render::scene_pictures::ScenePictures::default();
+    crate::with_page_snapshot(page.0, |snapshot| {
+        scenes.prepare_frame(&snapshot, 1., true).unwrap();
+    })
+    .unwrap();
+    let drag = |start| {
+        page.send(0, [start, 40.], &[int(1)]);
+        page.send(6, [90., 40.], &[int(3)]);
+        page.send(1, [70., 40.], &[vec![0], vec![1]]);
+    };
+    let read = |slot| ask(page.0, &[text("read"), int(slot)]).unwrap();
+    drag(20.);
+    assert_eq!(read(0), int(0));
+    assert_eq!(read(1), int(0));
+    drag(70.);
+    assert_ne!(read(0), int(0));
+    assert_eq!(read(1), int(0));
+    page.send(0, [70., 40.], &[int(1)]);
+    page.send(1, [70., 40.], &[vec![0], vec![1]]);
+    assert_eq!(read(1), int(1));
+}
+
+#[test]
+fn the_mac_drag_gesture_finishes_and_resumes_hover_without_a_tap_handler() {
+    let page = PointerPage::open(
+        r#"
+state seen = ""
+state ends = 0
+on hover3d(id, x, y, z) { seen = seen + "[" + id + "]" }
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {
+    Mesh(.box).size(2).id("cube")
+}.frame(width: 100, height: 80).onDrag { if ended { ends += 1 } }
+"#,
+    );
+    let mut scenes = loom_render::scene_pictures::ScenePictures::default();
+    crate::with_page_snapshot(page.0, |snapshot| {
+        scenes.prepare_frame(&snapshot, 1., true).unwrap();
+    })
+    .unwrap();
+    let pointer = |phase, x| read(super::scene_pointer(page.0, phase, x, 40.));
+    assert!(pointer(3, 50.).is_some());
+    assert_eq!(pointer(0, 50.), None);
+    page.send(17, [50., 40.], &[]);
+    page.send(18, [90., 40.], &[int(3), int(0)]);
+    assert_eq!(pointer(3, 90.), None);
+    page.send(19, [90., 40.], &[int(3), int(0)]);
+    assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), int(1));
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), text("[]"));
+    assert!(pointer(3, 50.).is_some());
 }

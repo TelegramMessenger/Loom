@@ -542,7 +542,7 @@ impl HostPage {
             config.len(),
             1,
             Some(measure_callback),
-        );
+        ).answer;
         assert_eq!((opened.state, opened.reason), (0, 0));
         let slots = document.state.iter().map(|slot| slot.name.to_string()).collect();
         let mut page = Self {
@@ -821,8 +821,7 @@ impl HostPage {
             1.,
             false,
             self.background(),
-            c"".into(), 0., 0., 0, 0, 0,
-        ));
+            c"".into(), 0., 0., 0, 0, 0, None));
     }
 }
 

@@ -1,4 +1,3 @@
-import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -7,8 +6,7 @@ final class RowPins {
     private struct TwinKey: Hashable { let node: Int32; let pin: Value }
 
     private struct Move {
-        let start: Double
-        let duration: Double
+        let start, duration: Double
         let curve: LoomTimingCurve
         let progress: [CGFloat], values: [CGFloat]
 
@@ -73,9 +71,7 @@ final class RowPins {
         state.hold(list: list?.pins)
     }
 
-    func letGo(duration: Double, timing: LoomTiming) {
-        if state.before != nil { release = (duration, timing) }
-    }
+    func letGo(duration: Double, timing: LoomTiming) { if state.before != nil { release = (duration, timing) } }
 
     func update(_ screen: Screen) {
         (moved, held, heldIds, twinStamp) = (false, [], [], nil)
@@ -157,22 +153,13 @@ final class RowPins {
             _ = self?.state.scrollState.rested()
             screen?.runtime.handle("rowPinScroll", [.bool(false)])
         }
-        guard change.starts else { return false }
-        return screen.runtime.handle("rowPinScroll", [.bool(true)])
+        return change.starts && screen.runtime.handle("rowPinScroll", [.bool(true)])
     }
 
     private var list: (pins: LoomRowPinList, way: [CGFloat])? {
-        guard let source, let scroll = source.runtime.root.firstScrollDescendant else { return nil }
-        #if LOOM_PORTABLE
-        if RustHostedPage.rustOnly || source.hostedPage != nil {
-            guard let page = source.hostedPage, let place = page.places(source.runtime).first(where: { $0.element === scroll })?.place else { return nil }
-            return page.pinRows(place.instance).map { ((scroll, $0.0), $0.1) }
-        }
-        #endif
-        guard let page = source.runtime.pageSession, let handle = page.handle else { return nil }
-        let id = Array(scroll.style.id.utf8)
-        let instance = loom_scroll_instance(handle.id, id, id.count, !id.isEmpty)
-        return Self.pinRows(page, instance, source.clock.advanced).map { ((scroll, $0.0), $0.1) }
+        guard let source, let scroll = source.runtime.root.firstScrollDescendant, let page = source.hostedPage,
+              let place = page.places(source.runtime).first(where: { $0.element === scroll })?.place else { return nil }
+        return page.pinRows(place.instance).map { ((scroll, $0.0), $0.1) }
     }
 
     static func pinRows(_ page: LoomRustSession, _ instance: Int, _ time: Double) -> (LoomPinRows, [CGFloat])? {
@@ -185,13 +172,13 @@ final class RowPins {
 extension Screen {
     func pinRows(to source: Screen?) {
         painter.rowPins?.follow(source)
-        loom_host_redraw()
+        requestHostFrame(188)
     }
 
     public func holdRowPins() { painter.rowPins?.hold(self) }
 
     public func releaseRowPins(duration: Double = 0, timing: LoomTiming = .named("easeOut")) {
         painter.rowPins?.letGo(duration: duration, timing: timing)
-        loom_host_redraw()
+        requestHostFrame(189)
     }
 }

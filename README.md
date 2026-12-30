@@ -12,8 +12,9 @@ The language, runtime, layout and rules of the controls are the same code on eve
 ```sh
 swift build
 swift test
-swift build -c release --product loomc
 ```
+
+Build the Rust `loomc` with `cargo build --manifest-path rust/Cargo.toml --locked --release -p loom-cli` on any platform. On macOS, `swift build -c release --product loomc` also builds the AppKit executable for tasks such as taking screenshots. See the [CLI guide](docs/tools/cli.md) for executable paths.
 
 ## What it does
 
@@ -37,7 +38,7 @@ swift build -c release --product loomc
 | `LoomRenderer` | Draws the same documents and views on Linux and Windows |
 | `LoomNavigation` | A generic navigation stack of screens |
 | `LoomTools` | Editor, gallery, developer commands, agent tools |
-| `Loom2D`, `Loom3D`, `Loom3DPhysics`, `LoomGame`, `LoomGLTF`, `LoomAudio` | Physics, 3D, games, glTF import and audio plugins |
+| `Loom2D`, `Loom3D`, `LoomGLTF`, `LoomAudio` | Physics, 3D, games, glTF import and audio plugins |
 | `LoomSpelling` | Spelling check and corrections with Hunspell dictionaries, in safe Rust without a C library, or with a spell checker of the system |
 | `LoomModelPayload`, `LoomAudioPayload`, `LoomWireBytes` | Model and audio payload formats with checked decoders |
 | `LoomAssetCore`, `LoomAssetServer`, `LoomCMSVerifierServer`, `LoomAssetClient`, `LoomAssetWire`, `LoomServiceSandbox` | Parsing plugin archives, metadata and signatures in a sandboxed helper process, and the client that checks its replies |

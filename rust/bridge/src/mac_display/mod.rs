@@ -20,14 +20,18 @@ mod grid_tests;
 pub(crate) mod slide_tests;
 mod particles;
 pub(crate) mod panels;
+pub(crate) mod scene_letters;
 pub(crate) mod fits;
 mod leaving;
 mod places;
+mod scenes;
 mod slide;
 mod tree;
 mod vectors;
 use loom_render::recovery::Scope;
-pub(crate) use slide::{inside, slide};
+pub(crate) use slide::{SlideMove, SlideTurn, inside, turn};
+#[cfg(test)]
+pub(crate) use slide::slide;
 use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
@@ -39,6 +43,7 @@ use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
 use loom_runtime::session::EvaluatedProperty;
 use loom_runtime::values::Values;
+use loom_glass::lens_plan;
 use std::{collections::HashMap, sync::Mutex};
 
 #[repr(C)]
@@ -57,6 +62,22 @@ pub(super) struct Style {
 impl Style {
     fn rect(&mut self, r: Frame) {
         self.frame = [r.x, r.y, r.width, r.height];
+    }
+    fn thumb_lens(&mut self, canvas: Frame, args: [f64; 6]) {
+        let [x, y, width, height, progress, scale] = args;
+        self.kind = THUMB_LENS;
+        self.rect(canvas);
+        self.args = args;
+        let room = loom_glass::Rect::new(0., 0., canvas.width, canvas.height);
+        let Some(plan) = lens_plan::thumb(room, loom_glass::Rect::new(x, y, width, height), progress, scale) else {
+            return;
+        };
+        let array = |r: loom_glass::Rect| [r.x, r.y, r.width, r.height];
+        self.flags = THUMB_SHOWN | if plan.surface { THUMB_SURFACE } else { 0 } | if plan.closes { THUMB_CLOSES } else { 0 };
+        self.args[4..].copy_from_slice(&[plan.progress, plan.scale]);
+        self.color = array(plan.bounds);
+        self.radii = array(plan.mask);
+        self.inner[0] = plan.corner_radius;
     }
     fn resize(&mut self, motion: Option<(f64, [f64; 4])>) {
         if let Some((duration, points)) = motion {
@@ -177,6 +198,7 @@ struct Node {
     look: u64,
     children: Vec<u64>,
     rgba: Option<std::sync::Arc<[u8]>>,
+    list: Option<scenes::List>,
     stops: Vec<[f64; 5]>,
     operands: Vec<f64>,
     path: PathRows,
@@ -245,7 +267,7 @@ impl Node {
     }
 
     fn is_plain(&self) -> bool {
-        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP | CAPTURE)
+        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP | CAPTURE | SCENE)
     }
 
     fn keeps_its_look(&self) -> bool {
@@ -265,6 +287,7 @@ struct Presenter {
     previous: Tree,
     slide: Option<slide::Plan>,
     pictures: loom_render::scene_pictures::ScenePictures,
+    scenes: scenes::Scenes,
     files: loom_render::scene_files::Files<crate::scene_files::Ticket>,
     panels: panels::Panels,
     in_panel: bool,
@@ -360,6 +383,9 @@ thread_local! {
 }
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
+    if let Some(list) = node.list.as_ref().filter(|_| event == 2) {
+        return scenes::draw(sink, context, id, node, &list.0);
+    }
     let looped = node.looped.as_ref().filter(|_| event == 2).map(|looped| {
         let mut rows = SEND_LOOP_ROWS.take();
         rows.extend_from_slice(node.path.as_slice());
@@ -736,6 +762,10 @@ const HELD: u32 = 50;
 const CAPTURE: u32 = 51;
 const PIN_SCROLL: u32 = 52;
 const THUMB_LENS: u32 = 53;
+const SCENE: u32 = 54;
+const THUMB_SHOWN: u32 = 1;
+const THUMB_SURFACE: u32 = 2;
+const THUMB_CLOSES: u32 = 4;
 const LIST_CONTENT: u32 = 1 << 22;
 const PROGRESS_FILL: u32 = 1 << 30;
 const PROTECTED: u32 = 1 << 31;
@@ -1154,12 +1184,15 @@ impl Presenter {
         let mut held = self.held.clone();
         held.extend(shader_sources(&s, scene));
         let has_pins = self.keys.pins || !held.is_empty();
-        let mut path = if self.keys.planes || has_pins || !self.routes.is_empty() {
+        let lifted = crate::page::lifted(&s);
+        let has_planes = self.keys.planes || !lifted.is_empty();
+        let mut path = if has_planes || has_pins || !self.routes.is_empty() {
             Vec::with_capacity(s.session.instances().len() + 1)
         } else {
             Vec::new()
         };
         let mut planes = Planes { rule: loom_render::planes::Planes::new(self.routes.clone(), if self.raises_in_scrolls { loom_render::planes::Raised::InScrolls } else { loom_render::planes::Raised::OutsideScrolls }), ..Planes::default() };
+        planes.rule.lifted = lifted;
         let mut pin_scroll: Option<(usize, usize, usize)> = None;
         let mut pins = Pins { held: &held, ..Pins::default() };
         let mut groups = std::mem::take(&mut self.groups);
@@ -1224,7 +1257,7 @@ impl Presenter {
         let marked = if scene.exits.sources.is_empty() { 0 } else { scene.body() };
         let blank = Tree::default();
         let known = if initial { &blank } else { &self.previous };
-        let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
+        let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || s.layout.lifts_over_media && s.session.document().has_media() || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
         let failure = std::cell::Cell::new("invalid display operands");
         let mut draw = |i: usize, cmd: &loom_runtime::display::Command, omitted: bool| -> Option<()> {
             if marked > 0 && i <= marked {
@@ -1285,7 +1318,7 @@ impl Presenter {
             if !protected.get() && scene.lifted == Some(i) {
                 plane = lift?;
                 parent = plane;
-            } else if !protected.get() && Some(plane) != lift && (!self.routes.is_empty() || (plane == 0 && self.keys.planes)) {
+            } else if !protected.get() && Some(plane) != lift && (!self.routes.is_empty() || (plane == 0 && has_planes)) {
                 let inside = std::mem::replace(&mut plane, planes.rule.of(s.session, cmd.instance, &mut path));
                 if plane >= ROOTS.len() && plane != inside {
                     parent = plane;
@@ -2467,7 +2500,7 @@ impl Presenter {
                                 && matches!(child.step, Step::Control { kind: Kind::Media, .. })
                                 && scene.lifted.is_none()
                                 && !leaving.waits(stop as usize)
-                                && (child.instance == cmd.instance || !self.keys.planes && self.routes.is_empty() && !has_pins)
+                                && (child.instance == cmd.instance || !has_planes && self.routes.is_empty() && !has_pins)
                             {
                                 fill_opacity = Some((i + 1, a));
                                 return Some(());
@@ -2963,6 +2996,15 @@ impl Presenter {
                     }
                 }
                 Step::Control { kind: Kind::Scene3D, frame }
+                    if let Some(scene) = self.pictures.lists().iter().find(|scene| scene.instance == cmd.instance) =>
+                {
+                    style.kind = SCENE;
+                    style.rect(frame);
+                    let [width, height] = scene.draw.size();
+                    style.args[..2].copy_from_slice(&[width as f64, height as f64]);
+                    node.list = Some(scenes::List(scene.draw.clone()));
+                }
+                Step::Control { kind: Kind::Scene3D, frame }
                     if let Some(picture) = self.pictures.images().iter().find(|p| p.instance == cmd.instance) =>
                 {
                     style.kind = 32;
@@ -3006,13 +3048,16 @@ impl Presenter {
                     style.args = [f64::from(image.width), f64::from(image.height), 0., 0., frame.width, frame.height];
                     node.pixels = Some(image);
                 }
-                Step::Control { kind: Kind::CodeField, frame } if labels.is_some() => {
+                Step::Control { kind: kind @ (Kind::CodeField | Kind::TimePicker | Kind::TokenField), frame } if labels.is_some() => {
                     let frame = snap_frame(frame);
-                    node.children = steps::code_field(
-                        scene, &s, cmd, frame, node.identity, labels.as_deref_mut()?, scale, &mut tree, &mut reserve,
-                    )?;
+                    let labels = labels.as_deref_mut()?;
+                    node.children = match kind {
+                        Kind::CodeField => steps::code_field(scene, &s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
+                        Kind::TokenField => steps::token_field(scene, &s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
+                        _ => steps::time_picker(&s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
+                    };
                     let mut field = Node { identity: node.identity, instance: cmd.instance, resource: s.resources, ..Node::default() };
-                    field.style.control(frame, Kind::CodeField as u8);
+                    field.style.control(frame, kind as u8);
                     field.style.args[5] = scale;
                     field.look = self.looks.of(&s, cmd.element, cmd.instance);
                     node.children.extend(tree.add_parts([Some(field)], &mut reserve)?);
@@ -3208,7 +3253,10 @@ impl Presenter {
                 style.args[0] = s.layout.paint(cmd.element).opacity;
                 style.args[2] = fill_opacity.take().filter(|(index, _)| *index == i).map_or(1., |(_, a)| a);
                 style.args[3] = if moves { s.layout.moving_opacity(cmd.element).unwrap_or(style.args[0]) } else { style.args[0] };
-                style.args[1] = groups.iter().rev().map(|&(_, at, _)| {
+                style.args[1] = groups.iter().rev().flat_map(|&(_, at, _)| {
+                    let style = &tree.nodes[at].1.style;
+                    [Some(at), at.checked_sub(1).filter(|_| style.kind == 5 && style.flags == LIST_CONTENT)]
+                }).flatten().map(|at| {
                     let group = &tree.nodes[at].1;
                     let parent = &group.style;
                     match parent.kind {
@@ -3417,8 +3465,8 @@ impl Presenter {
             }
             if let Some((canvas, args)) = thumb_lens {
                 let (site, lens) = reserve(node.identity, THUMB_LENS)?;
-                let mut style = Style { kind: THUMB_LENS, args, ..Style::default() };
-                style.rect(canvas);
+                let mut style = Style::default();
+                style.thumb_lens(canvas, args);
                 let raised = Node { identity: node.identity, instance: node.instance, style, ..Node::default() };
                 tree.nodes.get_mut(parent)?.1.children.push(lens);
                 tree.add(id, node, place);
@@ -3621,13 +3669,14 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     let snapshot = crate::page::with_display(page, |s, labels| {
         let stamp = (s.session_id, s.revision, s.resources, scale.to_bits());
         if Some(stamp) == state.stamp
+            && !state.files.is_refused
             && state.media_fades.iter().all(|&(e, level)| s.layout.moving_opacity(e) == Some(level))
         {
             return Some((stamp, None));
         }
         let state = &mut *state;
         if state.stamp.is_none_or(|stamp| stamp.0 != s.session_id) { state.panels = Default::default(); }
-        state.files.prepare(&s, &mut state.pictures, true,
+        let kept = state.files.prepare(std::time::Instant::now(), &s, &mut state.pictures, true,
             || send(sink, ctx, 20, 0, &Node::default()),
             |name, model, file| {
                 let ticket = crate::scene_files::Ticket::new(page, file);
@@ -3635,10 +3684,14 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
                 send(sink, ctx, if model { 21 } else { 22 }, ticket.id(), &node).then_some(ticket)
             },
         );
-        state.panels.begin();
+        if let Some(kept) = kept { send(sink, ctx, 35, kept.as_millis() as u64, &Node::default()); }
+        state.panels.begin(s.resources);
         labels.clear();
         labels.native_rolls = Some(Vec::new());
+        state.pictures.glyph_mask = state.files.enabled.then_some(scene_letters::mask);
+        state.pictures.pipelines = Some(scenes::pipelines(sink, ctx));
         let frame = state.collect_frame(s, scale, &mut command, Some(labels));
+        state.pictures.pipelines = None;
         if frame.is_none() { labels.native_rolls = None; }
         if labels.native_rolls.as_ref().is_some_and(Vec::is_empty) { state.counters.retire_rolls(); }
         let frame = frame?;
@@ -3660,6 +3713,10 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     };
     let Some(mut next) = next else { return Some(0) };
     state.panels.submit(ctx, sink);
+    {
+        let state = &mut *state;
+        state.scenes.prepare(sink, ctx, &state.pictures);
+    }
     let slid = state.slide.take();
     let slid = |id| slid.as_ref().is_some_and(|plan| plan.moved(id));
     let state = &mut *state;
@@ -3687,11 +3744,15 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
                 state.slides.push(idx);
             }
         } else {
+            if let Some(o) = before {
+                scenes::wait(sink, ctx, *id, o, n);
+            }
             match before {
                 Some(o) if o.pixels == n.pixels
                     && o.path == n.path
                     && o.looped == n.looped
                     && o.rgba == n.rgba
+                    && o.list == n.list
                     && o.stops == n.stops
                     && o.operands == n.operands
                     && o.name == n.name
@@ -3780,6 +3841,9 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
             }
             if n.pixels.is_some() && next.places[idx].1.is_some_and(|at| old[at].1.pixels == n.pixels) {
                 send_style(sink, ctx, 2, *id, &n.style);
+            } else if n.list.is_some() {
+                let is_shown = send(sink, ctx, 2, *id, n);
+                state.scenes.sent(&mut next.nodes[idx].1, is_shown, &mut state.pictures);
             } else {
                 send(sink, ctx, 2, *id, n);
             }
@@ -3811,11 +3875,16 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
 }
 
 #[cfg(test)]
+#[derive(Clone)]
 pub(crate) struct Shown {
     pub(crate) kind: u32,
+    pub(crate) flags: u32,
     pub(crate) frame: [f64; 4],
     pub(crate) color: [f64; 4],
+    pub(crate) radii: [f64; 4],
     pub(crate) args: [f64; 6],
+    pub(crate) shift: [f64; 2],
+    pub(crate) inner: [f64; 2],
     pub(crate) text: String,
     pub(crate) label: Vec<u8>,
     pub(crate) rows: Vec<[f64; 7]>,
@@ -3823,25 +3892,46 @@ pub(crate) struct Shown {
 }
 
 #[cfg(test)]
-pub(crate) fn shown(page: u64, scale: f64, instance: u32) -> Vec<Shown> {
+fn field_parts(tree: &Tree, labels: &crate::page::ControlResources<'_>, instance: u32) -> Vec<Shown> {
     fn part(tree: &Tree, labels: &crate::page::ControlResources<'_>, id: u64) -> Shown {
         let node = &tree.nodes.iter().find(|(at, _)| *at == id).unwrap().1;
         Shown {
             kind: node.style.kind,
+            flags: node.style.flags,
             frame: node.style.frame,
             color: node.style.color,
+            radii: node.style.radii,
             args: node.style.args,
+            shift: node.style.shift,
+            inner: node.style.inner,
             text: node.name.clone(),
             rows: node.looped.as_ref().map_or_else(Vec::new, |looped| node.loop_rows(&looped.0, looped.1)),
             label: labels.label(node.resource_instance).unwrap_or_default().to_vec(),
             parts: node.children.iter().map(|&id| part(tree, labels, id)).collect(),
         }
     }
+    let field = tree.nodes.iter().find(|(_, node)| node.instance == instance && node.style.kind == 5).unwrap();
+    part(tree, labels, field.0).parts
+}
+
+#[cfg(test)]
+pub(crate) fn shown(page: u64, scale: f64, instance: u32) -> Vec<Shown> {
     crate::page::with_display(page, |s, labels| {
         let tree = Presenter::default().collect_frame(s, scale, &mut None, Some(&mut *labels)).unwrap();
-        let field = tree.nodes.iter().find(|(_, node)| node.instance == instance && node.style.kind == 5).unwrap();
-        part(&tree, labels, field.0).parts
+        field_parts(&tree, labels, instance)
     }).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn kept(page: u64, instance: u32) -> impl Fn() -> Vec<Shown> {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool { true }
+    let handle = open();
+    move || {
+        present(handle.id, page, 1., 0, accept).unwrap();
+        let state = find::<Mutex<Presenter>>(handle.id).unwrap();
+        let state = state.lock().unwrap();
+        crate::page::with_display(page, |_, labels| field_parts(&state.previous, labels, instance)).unwrap()
+    }
 }
 
 #[test]
@@ -4462,12 +4552,16 @@ fn a_page_whose_keyframes_drive_a_control_is_shown() {
     assert!(crate::free(id.id) && crate::free(page));
 }
 
+#[cfg(test)]
+#[path = "../../../runtime/tests/fixtures/motion_reference.rs"]
+mod reference;
+
 #[test]
 fn a_page_with_a_time_offset_is_shown() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true
     }
-    let recorded = include_str!("../../../runtime/tests/fixtures/view-clock.txt");
+    let recorded = reference::read(include_bytes!("../../../runtime/tests/fixtures/view-clock.zlib"));
     let page = crate::page::host::tests::hosted(recorded.lines().next().unwrap().strip_prefix("page ").unwrap(), 1);
     let id = open();
     assert_eq!(present(id.id, page, 2., 0, accept), Some(1));

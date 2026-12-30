@@ -1,6 +1,9 @@
-use crate::{activity, display::AndroidDisplay, motion::Motion, pacing::Pacing, platform::stroke, signal};
+use crate::{
+    activity, display::AndroidDisplay, motion::Motion, pacing::Pacing, platform::stroke, signal,
+    text_input::TextInput,
+};
 use gpui::{
-    BackdropEffect, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
+    BackdropEffect, BackgroundExecutor, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformWindow, Point, RequestFrameOptions, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowCallbacks,
     WindowInsets, WindowVisibility, px, size,
 };
@@ -62,6 +65,7 @@ struct State {
 
 pub struct WindowInner {
     pub callbacks: Rc<WindowCallbacks>,
+    background_executor: BackgroundExecutor,
     gpu: GpuContext,
     state: RefCell<State>,
     pointer: Cell<Point<Pixels>>,
@@ -75,6 +79,7 @@ pub struct WindowInner {
     motion: Motion,
     is_active: Cell<bool>,
     is_visible: Cell<bool>,
+    paused_particles: Cell<bool>,
     is_closed: Cell<bool>,
 }
 
@@ -112,22 +117,30 @@ impl WindowInner {
 
     pub fn prepare_layers(self: &Rc<Self>, executor: &gpui::ForegroundExecutor) {
         use gpui_renderer_wgpu::TransitionResource::*;
+        crate::fonts::collect_emoji(self.state.borrow().scale);
         let weak = Rc::downgrade(self);
         let worker = executor.background_executor();
         executor.spawn_when_idle(None, async move {
             let mut steps = [Layer, Images, Instances, Uploads, Uniforms].into_iter();
+            let mut interval = 16;
             for _ in 0..90 {
-                worker.timer(Duration::from_millis(16)).await;
+                worker.timer(Duration::from_millis(interval)).await;
+                interval = 16;
                 let Some(window) = weak.upgrade() else { break };
                 if !window.preparing.get() || window.is_closed() { break; }
                 if !window.is_active() || window.wants_frame() { continue; }
                 if window.last_draw.get().is_none_or(|at| at.elapsed() < Duration::from_millis(48)) { continue; }
                 let mut state = window.state.borrow_mut();
                 if state.surface.is_none() { continue; }
-                let Some(next) = steps.next() else { break };
-                state.renderer.prepare_transition(next);
-                if steps.len() == 0 { break; }
+                interval = 8;
+                if let Some(next) = steps.next() {
+                    if matches!(next, Images) && state.renderer.sprite_atlas().memory_stats().image_bytes != 0 { continue; }
+                    state.renderer.prepare_transition(next);
+                } else if !crate::fonts::prepare_emoji() {
+                    break;
+                }
             }
+            crate::fonts::stop_collecting();
             if let Some(window) = weak.upgrade() {
                 window.preparing.set(false);
             }
@@ -186,6 +199,10 @@ impl WindowInner {
         }
         if self.is_visible.replace(is_visible) != is_visible {
             self.callbacks.visibility_change.with(|callback| callback(self.visibility()));
+        }
+        let pause = activity::pause_particles();
+        if self.paused_particles.replace(pause) && !pause && is_visible {
+            self.require_redraw(98);
         }
         if self.is_active.replace(is_active) != is_active {
             if !is_active {
@@ -296,7 +313,9 @@ impl WindowInner {
         let options = RequestFrameOptions { require_presentation: force_render, force_render, ..RequestFrameOptions::default() };
         signal::at(time, || self.callbacks.request_frame.with(|callback| callback(options)));
         self.motion.report(self.pacing.borrow().interval(), start.elapsed());
-        if !self.wants_frame() {
+        if self.wants_frame() {
+            self.begin_motion();
+        } else {
             self.motion.stop();
         }
     }
@@ -318,6 +337,9 @@ impl WindowInner {
         let mut state = self.state.borrow_mut();
         if state.surface.is_none() {
             return DrawOutcome::Deferred;
+        }
+        if signal::in_frame() && !self.needs_redraw.get() {
+            self.needs_frame.set(false);
         }
         if !required && !self.needs_redraw.get() && state.renderer.shows(scene) {
             return DrawOutcome::Unchanged;
@@ -350,10 +372,18 @@ fn content_size(state: &State) -> Size<Pixels> {
 pub struct AndroidWindow {
     inner: Rc<WindowInner>,
     display: Rc<AndroidDisplay>,
+    text_input: Rc<RefCell<TextInput>>,
 }
 
 impl AndroidWindow {
-    pub fn new(gpu: GpuContext, surface: Surface, display: Rc<AndroidDisplay>, prepare: impl FnOnce(&gpui_renderer_wgpu::WgpuContext)) -> anyhow::Result<Self> {
+    pub fn new(
+        gpu: GpuContext,
+        background_executor: BackgroundExecutor,
+        surface: Surface,
+        display: Rc<AndroidDisplay>,
+        text_input: Rc<RefCell<TextInput>>,
+        prepare: impl FnOnce(&gpui_renderer_wgpu::WgpuContext),
+    ) -> anyhow::Result<Self> {
         let renderer = WgpuRenderer::new_with_options(gpu.clone(), &surface, surface.config(), None, false, prepare)?;
         if let Some(specs) = renderer.gpu_specs() {
             log::info!("{specs:?}");
@@ -363,6 +393,7 @@ impl AndroidWindow {
         let state = State { renderer, size: surface.size(), surface: Some(surface), is_given_back: false, scale, appearance: appearance(), insets };
         let inner = WindowInner {
             callbacks: Rc::default(),
+            background_executor,
             gpu,
             state: RefCell::new(state),
             pointer: Cell::default(),
@@ -376,9 +407,14 @@ impl AndroidWindow {
             motion: Motion::default(),
             is_active: Cell::new(true),
             is_visible: Cell::new(true),
+            paused_particles: Cell::new(false),
             is_closed: Cell::new(false),
         };
-        Ok(Self { inner: Rc::new(inner), display })
+        Ok(Self {
+            inner: Rc::new(inner),
+            display,
+            text_input,
+        })
     }
 
     pub fn inner(&self) -> Rc<WindowInner> {
@@ -512,8 +548,9 @@ impl PlatformWindow for AndroidWindow {
 
     fn schedule_frame(&self) {
         crate::requested(97);
-        self.inner.begin_motion();
-        self.inner.needs_frame.set(true);
+        if !self.inner.needs_frame.replace(true) && signal::starts_motion() {
+            self.inner.begin_motion();
+        }
     }
 
     fn sprite_atlas(&self) -> Rc<dyn PlatformAtlas> {
@@ -525,7 +562,7 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn initial_effect_frame_time(&self) -> Option<std::time::Duration> {
-        self.inner.state.borrow().renderer.initial_effect_frame_time()
+        self.inner.state.borrow().renderer.initial_effect_frame_time(&self.inner.background_executor)
     }
 
     fn supports_backdrop_effects(&self) -> bool {
@@ -534,6 +571,10 @@ impl PlatformWindow for AndroidWindow {
 
     fn prepare_backdrop_effect(&self, effect: &BackdropEffect) -> (EffectState, Option<EffectBuild>) {
         self.inner.state.borrow().renderer.prepare_backdrop_effect(effect)
+    }
+
+    fn show_soft_keyboard(&self) {
+        self.text_input.borrow().show_again();
     }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}

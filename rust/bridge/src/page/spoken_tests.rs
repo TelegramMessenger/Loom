@@ -130,7 +130,7 @@ fn node(screen: &mut Pointer, host: &impl AccessHost) -> Option<AccessNode> {
 }
 
 fn guarded_role(source: &str) -> Option<u8> {
-    node(&mut open(source, Trust::User), &Spoken(false, None)).map(|node| node.role as u8)
+    node(&mut open(source, Trust::User), &Spoken(false, None, None)).map(|node| node.role as u8)
 }
 
 #[track_caller]
@@ -220,7 +220,7 @@ fn press_actions_are_offered_only_in_trusted_documents() {
 
 #[test]
 fn links_decide_the_role_of_a_text() {
-    let read = |screen: &mut Pointer| node(screen, &Spoken(false, None)).map(|node| (node.role, node.link)).unwrap();
+    let read = |screen: &mut Pointer| node(screen, &Spoken(false, None, None)).map(|node| (node.role, node.link)).unwrap();
     let text = |text: &str| open(&around(&format!(r#"Text("{text}").markdown()"#)), Trust::App);
     for (words, role, target) in [
         ("[Terms](terms)", Link, Some("terms")),
@@ -235,7 +235,7 @@ fn links_decide_the_role_of_a_text() {
     assert_eq!(read(&mut open(&around(r#"Text("[Terms](terms)").markdown().onTap { }"#), Trust::App)), (Group, None));
     let mut field = open(&around(r#"TextField("Name", text: $name).markdown()"#), Trust::App);
     field.set(NAME, Input::Text("[Terms](terms)"));
-    assert_eq!(node(&mut field, &Spoken(false, None)).unwrap().value.unwrap(), "[Terms](terms)");
+    assert_eq!(node(&mut field, &Spoken(false, None, None)).unwrap().value.unwrap(), "[Terms](terms)");
     assert_eq!(read(&mut field), (TextField, None));
 }
 
@@ -303,6 +303,83 @@ fn secret_text_is_read_only_by_a_screen_reader() {
         let read = node(&mut screen, &Reader { sensitive, secret, ..Reader::default() });
         assert_eq!(read.as_ref().map(|node| &*node.label), label, "{sensitive} {secret:?}");
     }
+}
+
+#[test]
+fn a_secure_or_secret_input_is_never_told_or_spoken() {
+    let typed = "zq7-typed-zq7";
+    let holds = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|at| at == text.as_bytes());
+    for (entry, is_read) in [("", true), (".secure()", false), (r#".secretField("pin")"#, false), (r#".secure().secretField("pin")"#, false)] {
+        let names: &[&str] = if entry.contains("secretField") { &["pin", "other"] } else { &[] };
+        let field = |name: &str| if names.is_empty() {
+            format!(r#"TextField("Password", text: $code){entry}"#)
+        } else {
+            format!(r#"TextField("Password"){}"#, entry.replace("pin", name))
+        };
+        let source = format!("state code = \"{typed}\"\nVStack {{ HStack {{ Text(\"Code\"); {} }}.onTap {{ emit(\"open\") }}; {} }}", field("pin"), field("other"));
+        for sensitive in [false, true] {
+            let id = hosted_document(&document(&source), 1);
+            for &name in names {
+                let written = super::queries::query(id, &[Input::Text("secretField"), Input::Text(name), Input::Text(typed)]);
+                assert_eq!(written, Some(vec![1]), "{entry} {name}");
+                let kept = super::queries::query(id, &[Input::Text("secretField"), Input::Text(name)]).unwrap();
+                assert_eq!(kept, [&(typed.len() as u32).to_le_bytes()[..], typed.as_bytes()].concat(), "{entry} {name}");
+            }
+            let bounds = ControlRect { width: 320., height: 480., ..Default::default() };
+            let spoken = spoken_tree(id, sensitive, SpokenSurface { bounds, slide: u32::MAX, shown: 0. }, f64::NAN, f64::NAN, u64::MAX);
+            let told = super::told(id, sensitive, Frame { x: 0., y: 0., width: 320., height: 480. });
+            for (path, answer) in [("spoken", spoken), ("told", told)] {
+                assert_eq!(answer.state, crate::DONE);
+                let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+                assert_eq!(holds(&bytes, "Password"), sensitive || path == "told" || !entry.contains("secretField"), "{entry} {sensitive} {path}");
+                assert_eq!(holds(&bytes, typed), is_read, "{entry} {sensitive}");
+                assert!(crate::free(answer.id));
+            }
+            assert!(crate::free(id));
+        }
+    }
+}
+
+#[test]
+fn a_secret_page_still_leaves_protected_content_out_of_the_spoken_tree_without_a_screen_reader() {
+    let source = document(r#"VStack { Text("Public"); TextField("Password").secretField("pin"); VStack { Text("Guarded") }.preventsCapture(); Text("Action").onTextAction { }.preventsCapture() }"#);
+    let holds = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|at| at == text.as_bytes());
+    let bounds = ControlRect { width: 320., height: 480., ..Default::default() };
+    for sensitive in [false, true] {
+        let id = hosted_document(&source, 1);
+        let answer = spoken_tree(id, sensitive, SpokenSurface { bounds, slide: u32::MAX, shown: 0. }, f64::NAN, f64::NAN, u64::MAX);
+        assert_eq!(answer.state, crate::DONE);
+        let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+        assert!(holds(&bytes, "Public"), "{sensitive}");
+        for word in ["Password", "Guarded", "Action"] {
+            assert_eq!(holds(&bytes, word), sensitive, "{word} {sensitive}");
+        }
+        assert!(crate::free(answer.id));
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
+fn a_private_text_is_told_as_the_placeholder_its_reader_listed() {
+    let filler = "long words ".repeat(400);
+    let source = document(&format!(r#"VStack {{ Text("Phrase"); Button("Open") {{ emit("a") }}; Button("Open") {{ emit("b") }}; HStack {{ Text("{filler}"); Text("").secretText("word").id("view"); Text("{filler}") }}.onTap {{ emit("c") }}; Text("").secretText("word").id("alone") }}"#));
+    let holds = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|at| at == text.as_bytes());
+    let id = hosted_document(&source, 1);
+    let [view, alone] = ["view", "alone"].map(|name| find::<PageHandle>(id).unwrap().lock().unwrap().as_ref().unwrap().page.named_instance(name).unwrap());
+    let area = Frame { x: 0., y: 0., width: 320., height: 4_000. };
+    let nonce = 0x0123_4567_89ab_cdef_u64;
+    let listed = [(nonce >> 32) as u32, nonce as u32, view, alone];
+    let [first, second] = [view, alone].map(|instance| format!("\u{e000}{nonce}.{instance}\u{e001}"));
+    for (sensitive, recited, is_told) in [(true, &listed[..], true), (false, &listed[..], false), (true, &listed[..0], false)] {
+        let answer = super::accessibility_in(id, sensitive, area, recited);
+        assert_eq!(answer.state, crate::DONE);
+        let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+        assert_eq!(holds(&bytes, &first), is_told, "{sensitive} {recited:?}");
+        assert_eq!(holds(&bytes, &second), is_told, "{sensitive} {recited:?}");
+        assert_eq!(holds(&bytes, "Phrase, Open"), recited.is_empty(), "{sensitive} {recited:?}");
+        assert!(crate::free(answer.id));
+    }
+    assert!(crate::free(id));
 }
 
 #[test]
@@ -432,7 +509,7 @@ fn a_scroll_area_reads_how_far_it_is_scrolled() {
         let mut screen = open(&format!(r#"ZStack(alignment: .topLeading) {{ {view}.id("view") }}"#), Trust::App);
         let (phase, momentum) = (Phase::None, Phase::None);
         screen.send(&[Touch::Wheel { point: at(10., 10.), dx, dy, phase, momentum, precise: true, modifiers: 0, inverted: false }]);
-        let area = node(&mut screen, &Spoken(false, None)).map(|node| (node.role, node.number.unwrap()));
+        let area = node(&mut screen, &Spoken(false, None, None)).map(|node| (node.role, node.number.unwrap()));
         assert_eq!(area, read.map(|percent| (ScrollArea, percent)), "{view}");
     }
 }
@@ -526,7 +603,7 @@ fn pressed(id: u64, label: &str) {
     let handle = find::<PageHandle>(id).unwrap();
     let mut guard = handle.lock().unwrap();
     let live = guard.as_mut().unwrap();
-    let rows = live.page.told(&Spoken(true, None), loom_runtime::model::Frame { x: 0., y: 0., width: 320., height: 480. }, &mut live.metrics).unwrap().unwrap();
+    let rows = live.page.told(&Spoken(true, None, None), loom_runtime::model::Frame { x: 0., y: 0., width: 320., height: 480. }, &mut live.metrics).unwrap().unwrap();
     let instance = rows.iter().find(|row| row.label == label).unwrap().instance;
     let shown = live.page.snapshot().unwrap();
     let row = shown.access.iter().position(|node| node.instance == instance).unwrap() as u32;
@@ -577,4 +654,159 @@ VStack {
     assert_ne!(first[send].press, 0);
     assert_eq!(after[send].press, 0);
     assert!(crate::free(id));
+}
+
+fn rights(view: &str, trust: Trust) -> (u8, bool) {
+    let mut screen = open(&around(view), trust);
+    let Some(node) = node(&mut screen, &Spoken(false, None, None)) else { return (0, false) };
+    let shown = screen.page.snapshot().unwrap();
+    let (press, flags) = super::spoken_rights(&shown, node.instance, node.focused, node.link.is_some()).unwrap();
+    (press, flags & super::SPOKEN_ADJUSTS != 0)
+}
+
+fn commands(screen: &mut Pointer) -> Vec<(String, loom_runtime::page::AccessAction)> {
+    let Some(node) = node(screen, &Spoken(false, None, None)) else { return Vec::new() };
+    let shown = screen.page.snapshot().unwrap();
+    let listed = super::command_list(&shown, node.instance, true).unwrap();
+    listed.into_iter().map(|(_, name, action, _)| (name, action)).collect()
+}
+
+fn names(screen: &mut Pointer) -> Vec<String> {
+    commands(screen).into_iter().map(|(name, _)| name).collect()
+}
+
+fn performed(screen: &mut Pointer, action: loom_runtime::page::AccessAction) -> bool {
+    let view = screen.page.named_instance("view").unwrap();
+    let shown = screen.page.snapshot().unwrap();
+    let row = shown.access.iter().position(|node| node.instance == view).unwrap() as u32;
+    let revision = shown.revision;
+    screen.page.accessibility_action(revision, row, action, Default::default(), &mut Host).unwrap()
+}
+
+#[test]
+fn a_press_is_offered_by_controls_links_and_press_actions() {
+    for (view, trusted, others) in [
+        ("Rect()", false, false),
+        ("Rect().onTap { }", true, true),
+        (r#"Button("Go") { }.disabled(true)"#, false, false),
+        (r#"Text("[Terms](terms)").markdown()"#, true, true),
+        (r#"Text("Read [Terms](terms)").markdown()"#, false, false),
+        (r#"Text("[Terms](terms)").markdown().disabled(true)"#, false, false),
+        ("Rect().onAccessibilityPress { }", true, false),
+        ("Rect().onAccessibilityPress { }.disabled(true)", false, false),
+        ("Rect().onTap { }.onAccessibilityPress { }.disabled(true)", false, true),
+        ("Rect().onTap { }.busy(true)", false, false),
+    ] {
+        assert_eq!(rights(view, Trust::App).0 != 0, trusted, "{view}");
+        assert_eq!(rights(view, Trust::User).0 != 0, others, "{view}");
+    }
+    assert_eq!(rights("Rect().onAccessibilityPress { }", Trust::Untrusted).0, 0);
+}
+
+#[test]
+fn only_sliders_that_write_their_value_and_adjustable_views_are_adjusted() {
+    let adjustable = "Rect().accessibilityAdjustable(increment: { v = 1 }, decrement: { v = 0 })";
+    for (view, adjusts) in [
+        ("Slider(v)".to_owned(), false),
+        ("Slider(value: $v)".to_owned(), true),
+        ("Slider(v).onChange { v = newValue }".to_owned(), true),
+        ("Slider(value: $v).disabled(true)".to_owned(), false),
+        ("Slider(value: $v).onTap { }.disabled(true)".to_owned(), false),
+        (r#"StepSlider(value: pick, steps: ["S", "M"])"#.to_owned(), false),
+        (r#"StepSlider(value: pick, steps: ["S", "M"]).onChange { pick = newValue }"#.to_owned(), true),
+        ("Rect()".to_owned(), false),
+        ("Toggle($on)".to_owned(), false),
+        (adjustable.to_owned(), true),
+        (format!("{adjustable}.disabled(true)"), false),
+    ] {
+        assert_eq!(rights(&view, Trust::App).1, adjusts, "{view}");
+    }
+}
+
+#[test]
+fn a_stepped_slider_offers_up_and_down_only_while_it_writes_its_value() {
+    for (view, wanted) in [
+        ("Slider(value: $v, step: 0.1)", &["Up", "Down"][..]),
+        ("Slider(value: $v, step: 0.1).disabled(true)", &[]),
+        ("Slider(v, step: 0.1)", &[]),
+    ] {
+        assert_eq!(names(&mut open(&around(view), Trust::App)), wanted, "{view}");
+    }
+}
+
+#[test]
+fn named_actions_keep_their_index_and_leave_out_empty_names() {
+    use loom_runtime::page::AccessAction::Named;
+    const PICK: u32 = 2;
+    let view = r#"Rect().accessibilityAction([on ? "" : "Install", name]) { chosen = "\(action)" }.disabled(pick == 2).hidden(pick == 3).accessibilityLabel("Row")"#;
+    let mut screen = open(&around(view), Trust::App);
+    assert_eq!(commands(&mut screen), [("Ann".to_owned(), Named(1))]);
+    assert!(!performed(&mut screen, Named(0)));
+    assert!(!performed(&mut screen, Named(2)));
+    assert!(performed(&mut screen, Named(1)));
+    screen.set(ON, Input::Bool(false));
+    assert_eq!(names(&mut screen), ["Install", "Ann"]);
+    for pick in [2, 3] {
+        screen.set(PICK, Input::Int(pick));
+        assert!(names(&mut screen).is_empty(), "{pick}");
+    }
+    screen.set(PICK, Input::Int(1));
+    screen.set(NAME, Input::Text("Bob"));
+    assert_eq!(names(&mut screen), ["Install", "Bob"]);
+    for (view, wanted) in [
+        (r#"Rect().accessibilityLabel("Row").accessibilityAction("Reset") { }"#, &["Reset"][..]),
+        (r#"Rect().accessibilityLabel("Row")"#, &[]),
+        (r#"Rect().accessibilityLabel("Row").accessibilityAction("") { }"#, &[]),
+    ] {
+        assert_eq!(names(&mut open(&around(view), Trust::App)), wanted, "{view}");
+    }
+}
+
+#[test]
+fn swipes_are_named_by_their_id_without_a_title_and_reach_a_disabled_view_inside() {
+    for (source, wanted) in [
+        (
+            r#"VStack { Rect().accessibilityLabel("Row").id("view").reveal(leading: [["id": "Read"], ["id": "skip", "title": ""]], trailing: [["id": "later", "title": "Later", "destructive": true]]) { } }"#,
+            &["Read", "Later"][..],
+        ),
+        (r#"VStack { HStack { Text("Anna").id("view").disabled(true) }.reveal(trailing: [["id": "delete", "title": "Delete"]]) { } }"#, &["Delete"]),
+        (r#"VStack { Text("Anna").id("view").disabled(true).reveal(trailing: [["id": "delete", "title": "Delete"]]) { } }"#, &[]),
+    ] {
+        assert_eq!(names(&mut open(source, Trust::App)), wanted, "{source}");
+    }
+}
+
+#[test]
+fn a_row_offers_moves_swipes_slider_steps_and_names_in_that_order() {
+    use loom_runtime::page::AccessAction::{Increment, MoveBack, Named, Swipe};
+    let source = r#"VStack { for item in ["a", "b"] key item {
+        Slider(value: $v, step: 0.1).accessibilityLabel(item).accessibilityAction(["", "Pin"]) { chosen = "named \(action)" }
+            .reveal(leading: [["id": "read", "title": "Read"]], trailing: [["id": "pin", "title": "Pin"]]) { chosen = action }
+            .id(item == "b" ? "view" : "other")
+    }.onMove { chosen = "moved \(from) \(to)" } }"#;
+    let mut screen = open(source, Trust::App);
+    let listed = commands(&mut screen);
+    let names: Vec<_> = listed.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Move Up", "Read", "Up", "Down", "Pin"]);
+    assert_eq!([listed[0].1, listed[1].1, listed[2].1, listed[4].1], [MoveBack, Swipe(0), Increment, Named(1)]);
+    for (action, chosen) in [(Swipe(0), "read"), (Named(1), "named 1"), (MoveBack, "moved 1 0")] {
+        assert!(performed(&mut screen, action), "{action:?}");
+        assert_eq!(screen.state()[4], chosen);
+    }
+}
+
+#[test]
+fn charts_offer_the_periods_of_a_preview_and_the_series_of_a_legend() {
+    let periods = &["Shorter Period", "Longer Period", "Reset Range"][..];
+    for (view, wanted) in [
+        ("ChartPreview(type: .line, series: [])".to_owned(), periods),
+        ("ChartPreview(type: .line, series: []).disabled(!on)".to_owned(), periods),
+        ("ChartPreview(type: .line, series: []).disabled(on)".to_owned(), &[]),
+        (r#"ChartPreview(type: .line, series: []).accessibilityAction("Pin") { }.reveal(trailing: [["id": "read", "title": "Read"]]) { }"#.to_owned(), &["Read", "Shorter Period", "Longer Period", "Reset Range", "Pin"]),
+        (format!("ChartLegend({SERIES})"), &["Joined", "Left"]),
+        ("ChartLegend(series: [])".to_owned(), &[]),
+        ("Chart(type: .line, series: [])".to_owned(), &[]),
+    ] {
+        assert_eq!(names(&mut open(&around(&view), Trust::App)), wanted, "{view}");
+    }
 }

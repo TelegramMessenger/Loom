@@ -211,9 +211,9 @@ public final class TextSystem: TextMeasurer {
 
     public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
         if element.kind == .media { return measureChildDocument?(element, maxWidth) ?? measureMedia?(element, maxWidth) }
-        if element.kind == .segments, !element.style.glassSize.isEmpty, let size = MetalGlassSegmentSize(name: element.style.glassSize) {
+        if element.kind == .segments, !element.style.glassSize.isEmpty, MetalGlassSegmentedLayout.isSize(element.style.glassSize) {
             let titles = segmentsBox(element).key.titles
-            let c = LoomGlassSegmentedText.layout(titles, size: size).controlSize
+            let c = MetalGlassSegmentedLayout.controlSize(name: element.style.glassSize, advances: titles.map(LoomGlassSegmentedText.advance))
             return CGSize(width: ceil(c.width * 2) / 2, height: c.height)
         }
         let segments = element.kind == .segments ? segmentsBox(element) : nil
@@ -310,8 +310,6 @@ public final class TextSystem: TextMeasurer {
         learned[node] = widths
     }
 
-    private func key(_ e: Element) -> TextKey { key(e, e.style) }
-
     private var secretTexts: [String: String] = [:]
 
     func setSecretText(_ text: String?, for name: String) -> Bool {
@@ -322,6 +320,7 @@ public final class TextSystem: TextMeasurer {
         return true
     }
 
+    var holdsSecrets: Bool { lock.withLock { !secretTexts.isEmpty } }
     func secretText(for name: String) -> String? { lock.withLock { secretTexts[name] } }
 
     func secretText(for name: String, format: String) -> String? {
@@ -330,10 +329,13 @@ public final class TextSystem: TextMeasurer {
         return format.replacingCharacters(in: placeholder, with: secret)
     }
 
-    private func key(_ e: Element, _ s: ElementStyle) -> TextKey { e.withStyle { key($0, font: e.effectiveFont, foreground: e.effectiveForeground, align: s.textAlign, indentsFromRight: s.indentsFromRight) } }
+    private func key(_ e: Element) -> TextKey {
+        let s = e.style
+        return e.withStyle { key($0, font: e.effectiveFont, foreground: e.effectiveForeground, flow: (s.textAlign, s.indentsFromRight)) }
+    }
 
-    func key(_ s: borrowing Style, font: FontSpec, foreground: ColorRef?, align: Align? = nil, indentsFromRight: Bool = false) -> TextKey {
-        let align = align ?? s.textAlign
+    func key(_ s: borrowing Style, font: FontSpec, foreground: ColorRef?, flow: (align: Align, indentsFromRight: Bool)? = nil) -> TextKey {
+        let (align, indentsFromRight) = flow ?? s.pageTextFlow
         guard let t = s.leafText else {
             return TextKey(text: s.rawText, font: font, lineLimit: s.lineLimit, align: align, strike: false, underline: false, naturalAlignment: s.naturalTextAlignment)
         }
@@ -1400,9 +1402,6 @@ public final class TextSystem: TextMeasurer {
         box.noteColors(string, theme, knownInks: prepared.usedInks)
         box.truncationSource = truncationSource
         box.quotes = quoteBoxes
-        #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
-        box.canReuseWrappedLines = lines.count > 1
-        #endif
         return box
     }
 
@@ -1441,11 +1440,6 @@ public final class TextSystem: TextMeasurer {
             lock.withLock { typesetters.put(borrowed) }
         }
         return box
-    }
-
-    static func hasEmoji(_ s: ElementStyle) -> Bool {
-        let spans = s.spans
-        return !spans.isNull && LoomSpans.hasEmoji(spans)
     }
 
     public func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? {

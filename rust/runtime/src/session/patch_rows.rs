@@ -178,8 +178,13 @@ fn is_prev_field_neq(doc: &Document<'_>, item_local: u8, value: PropertyValue, s
     )
 }
 
-fn op_reads(doc: &Document<'_>, op: &ActionOp, slot: Option<SlotId>, reads: impl Fn(ExprId) -> Result<bool>) -> Result<bool> {
-    let arguments = |args: TableRange| -> Result<bool> {
+fn op_reads(
+    doc: &Document<'_>,
+    op: &ActionOp,
+    slot: Option<SlotId>,
+    mut reads: impl FnMut(ExprId) -> Result<bool>,
+) -> Result<bool> {
+    let mut arguments = |args: TableRange| -> Result<bool> {
         for &expr in args.slice(&doc.program.arguments).ok_or(Error::InvalidReference)? {
             if reads(expr)? { return Ok(true); }
         }
@@ -208,9 +213,11 @@ fn op_reads(doc: &Document<'_>, op: &ActionOp, slot: Option<SlotId>, reads: impl
     }
 }
 
-fn actions_read_slot(doc: &Document<'_>, slot: SlotId) -> Result<bool> {
+fn actions_read_slot(doc: &Document<'_>, reads: &mut SlotReads<'_>) -> Result<bool> {
     for op in &doc.program.operations {
-        if op_reads(doc, op, Some(slot), |expr| expr_reads_slot(doc, expr, slot))? { return Ok(true); }
+        if op_reads(doc, op, Some(reads.slot), |expr| reads.expression(expr))? {
+            return Ok(true);
+        }
     }
     Ok(false)
 }
@@ -245,6 +252,10 @@ fn action_reads_index(doc: &Document<'_>, root: ActionId, index: usize) -> Resul
 }
 
 impl Session<'_> {
+    pub fn action_reads(&self, action: ActionId, local: usize) -> bool {
+        action_reads_index(&self.document, action, local).unwrap_or(true)
+    }
+
     pub fn row_reads_index(&self, node: u32, actions: bool) -> Result<bool> {
         let doc = &self.document;
         let root = NodeId(node);
@@ -261,36 +272,81 @@ impl Session<'_> {
     }
 }
 
-fn expr_reads_slot(doc: &Document<'_>, expr: ExprId, slot: SlotId) -> Result<bool> {
-    let mut stack = vec![expr];
-    let mut seen = Vec::new();
-    while let Some(current) = stack.pop() {
-        if seen.contains(&current) {
-            continue;
-        }
-        seen.push(current);
-        let code = doc
-            .program
-            .expressions
-            .get(current.0 as usize)
-            .and_then(|r| r.slice(&doc.program.instructions))
-            .ok_or(Error::InvalidReference)?;
-        for op in code {
-            match *op {
-                Instruction::Slot(s) if s == slot => return Ok(true),
-                Instruction::Apply(next, _) | Instruction::Each(_, next, _) => stack.push(next),
-                _ => {}
-            }
-        }
-    }
-    Ok(false)
+#[cfg(test)]
+thread_local! {
+    static SLOT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn prop_reads_slot(doc: &Document<'_>, value: PropertyValue, slot: SlotId) -> Result<bool> {
-    match value {
-        PropertyValue::Binding(id) => Ok(id == slot),
-        PropertyValue::Expression(expr) => expr_reads_slot(doc, expr, slot),
-        _ => Ok(false),
+struct SlotReads<'a> {
+    program: &'a crate::document::Program,
+    slot: SlotId,
+    answers: Vec<Option<bool>>,
+    pending: Vec<ExprId>,
+    visited: Vec<ExprId>,
+}
+
+impl<'a> SlotReads<'a> {
+    fn new(doc: &'a Document<'_>, slot: SlotId) -> Self {
+        Self {
+            program: &doc.program,
+            slot,
+            answers: vec![None; doc.program.expressions.len()],
+            pending: Vec::new(),
+            visited: Vec::new(),
+        }
+    }
+
+    fn property(&mut self, value: PropertyValue) -> Result<bool> {
+        match value {
+            PropertyValue::Binding(id) => Ok(id == self.slot),
+            PropertyValue::Expression(expr) => self.expression(expr),
+            _ => Ok(false),
+        }
+    }
+
+    fn expression(&mut self, root: ExprId) -> Result<bool> {
+        let index = root.0 as usize;
+        if let Some(answer) = *self.answers.get(index).ok_or(Error::InvalidReference)? {
+            return Ok(answer);
+        }
+        self.pending.clear();
+        self.visited.clear();
+        self.pending.push(root);
+        let result = self.search();
+        if !matches!(result, Ok(false)) {
+            for id in &self.visited {
+                self.answers[id.0 as usize] = None;
+            }
+            self.answers[index] = result.as_ref().ok().copied();
+        }
+        result
+    }
+
+    fn search(&mut self) -> Result<bool> {
+        while let Some(current) = self.pending.pop() {
+            let at = current.0 as usize;
+            let answer = self.answers.get_mut(at).ok_or(Error::InvalidReference)?;
+            if *answer == Some(false) {
+                continue;
+            }
+            *answer = Some(false);
+            self.visited.push(current);
+            #[cfg(test)]
+            SLOT_VISITS.set(SLOT_VISITS.get() + 1);
+            let code = self.program.expressions[at]
+                .slice(&self.program.instructions)
+                .ok_or(Error::InvalidReference)?;
+            for op in code {
+                match *op {
+                    Instruction::Slot(s) if s == self.slot => return Ok(true),
+                    Instruction::Apply(next, _) | Instruction::Each(_, next, _) => {
+                        self.pending.push(next);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -308,6 +364,7 @@ fn analyze_slot_use(
         .properties
         .slice(&doc.tree.properties)
         .ok_or(Error::InvalidReference)?;
+    let mut reads = SlotReads::new(doc, slot);
     let mut direct_items = false;
     let mut key_reads_ordinal = false;
     let ordinal = node.locals as usize + 1;
@@ -333,13 +390,11 @@ fn analyze_slot_use(
                 _ => false,
             };
         } else if prop.key == 40 {
-            if prop_reads_slot(doc, prop.value, slot)? {
+            if reads.property(prop.value)? {
                 return Ok(SlotUse::Outside);
             }
             key_reads_ordinal = reads_local(doc, prop.value, ordinal)?;
-        } else if !is_other_field(doc, prop.value, slot, field)?
-            && prop_reads_slot(doc, prop.value, slot)?
-        {
+        } else if !is_other_field(doc, prop.value, slot, field)? && reads.property(prop.value)? {
             return Ok(SlotUse::Outside);
         }
     }
@@ -384,7 +439,7 @@ fn analyze_slot_use(
             if is_other_field(doc, prop.value, slot, field)? {
                 continue;
             }
-            if !prop_reads_slot(doc, prop.value, slot)? {
+            if !reads.property(prop.value)? {
                 continue;
             }
             if !in_row[index]
@@ -399,7 +454,7 @@ fn analyze_slot_use(
             }
         }
     }
-    if exclusive_list && actions_read_slot(doc, slot)? {
+    if exclusive_list && actions_read_slot(doc, &mut reads)? {
         exclusive_list = false;
     }
     Ok(SlotUse::OnlyList {
@@ -1083,6 +1138,7 @@ impl Session<'_> {
                 exclusive: None,
                 prior: None,
                 target: None,
+                observed: None,
                 before: None,
                 patched: None,
                 doc: &self.document,
@@ -1248,22 +1304,7 @@ impl Session<'_> {
                             ListOp::Update { record, .. } => {
                                 record.value(&turn.doc.constants, &mut turn.state.arena)?
                             }
-                            ListOp::Patch { fields, .. } => {
-                                turn.budget.charge(fields.len())?;
-                                let mut current_row = before;
-                                for &(field_name, value) in fields {
-                                    let Value::Record(id) = current_row else {
-                                        break;
-                                    };
-                                    let Value::String(name) = turn.state.arena.push_text(field_name)? else {
-                                        return Err(Error::Limit("input string"));
-                                    };
-                                    let value =
-                                        value.value(&turn.doc.constants, &mut turn.state.arena)?;
-                                    current_row = turn.write_record(id, name, value)?;
-                                }
-                                current_row
-                            }
+                            ListOp::Patch { fields, .. } => turn.write_fields(before, fields)?,
                             _ => return Err(Error::InvalidReference),
                         };
                         if !same_item(turn.values(), before, after)? {
@@ -1431,40 +1472,21 @@ impl Session<'_> {
                                     has_move = true;
                                 }
                             }
-                            ListOp::Update { record, .. } => {
+                            ListOp::Update { .. } | ListOp::Patch { .. } => {
                                 let before = rows[i];
-                                let after = record.value(&turn.doc.constants, &mut turn.state.arena)?;
+                                let after = match op {
+                                    ListOp::Update { record, .. } => {
+                                        record.value(&turn.doc.constants, &mut turn.state.arena)?
+                                    }
+                                    ListOp::Patch { fields, .. } => turn.write_fields(before, fields)?,
+                                    _ => return Err(Error::InvalidReference),
+                                };
                                 if !same_item(turn.values(), before, after)? {
                                     if !keys.matches(&mut turn, after, i, key)? {
                                         key_changed = true;
                                         break;
                                     }
                                     rows[i] = after;
-                                    touched.push(i as u32);
-                                    applied_ops.push(AppliedOp::Replace(i));
-                                    replaced_any = true;
-                                }
-                            }
-                            ListOp::Patch { fields, .. } => {
-                                turn.budget.charge(fields.len())?;
-                                let before = rows[i];
-                                let mut cur = before;
-                                for &(field_name, value) in fields {
-                                    let Value::Record(id) = cur else {
-                                        break;
-                                    };
-                                    let Value::String(name) = turn.state.arena.push_text(field_name)? else {
-                                        return Err(Error::Limit("input string"));
-                                    };
-                                    let value = value.value(&turn.doc.constants, &mut turn.state.arena)?;
-                                    cur = turn.write_record(id, name, value)?;
-                                }
-                                if !same_item(turn.values(), before, cur)? {
-                                    if !keys.matches(&mut turn, cur, i, key)? {
-                                        key_changed = true;
-                                        break;
-                                    }
-                                    rows[i] = cur;
                                     touched.push(i as u32);
                                     applied_ops.push(AppliedOp::Replace(i));
                                     replaced_any = true;
@@ -1686,6 +1708,7 @@ impl Session<'_> {
                         exclusive: None,
                         prior: None,
                         target: None,
+                        observed: None,
                         before: None,
                         patched: None,
                         doc: &self.document,
@@ -1999,6 +2022,7 @@ impl Session<'_> {
                         exclusive: None,
                         prior: None,
                         target: None,
+                        observed: None,
                         before: None,
                         patched: None,
                         doc: &self.document,
@@ -2309,7 +2333,14 @@ impl Session<'_> {
             if in_place_list {
                 self.frame.arena.note_old_list_mutated(old_range, self.settled.mark());
             }
+            let resources = self.row_resource_base;
+            let keeps_resources = patched_indices.is_empty() && !shifted_any
+                && frame_quiet && exclusive_list && !aliased_slot
+                && self.frame.focused.is_none() && !self.has_pending_changes();
             self.commit_list_revision(slot, revision, field, &applied_ops);
+            if keeps_resources {
+                self.row_resource_base = resources;
+            }
             return Ok(true);
         }
 
@@ -2682,6 +2713,106 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_slot_read_cannot_hide_a_bad_reference_in_a_cycle() {
+        let mut doc = list_doc(false);
+        let list = NodeId(
+            doc.tree
+                .nodes
+                .iter()
+                .position(|node| node.kind == 16)
+                .unwrap() as u32,
+        );
+        let start = doc.program.instructions.len() as u32;
+        doc.program.instructions.extend([
+            Instruction::Apply(ExprId(99), 0),
+            Instruction::Apply(ExprId(3), 0),
+            Instruction::Apply(ExprId(0), 0),
+            Instruction::Apply(ExprId(2), 0),
+        ]);
+        doc.program.expressions[2] = TableRange { start, count: 2 };
+        doc.program.expressions[3] = TableRange {
+            start: start + 2,
+            count: 2,
+        };
+        assert!(matches!(
+            analyze_slot_use(&doc, list, SlotId(0), None),
+            Err(Error::InvalidReference)
+        ));
+    }
+
+    #[test]
+    fn a_partial_walk_does_not_decide_reads_for_other_roots() {
+        let mut doc = list_doc(false);
+        doc.program.instructions = vec![
+            Instruction::Apply(ExprId(1), 0),
+            Instruction::Each(0, ExprId(2), 0),
+            Instruction::Slot(SlotId(0)),
+            Instruction::Apply(ExprId(0), 0),
+            Instruction::Slot(SlotId(1)),
+            Instruction::Apply(ExprId(3), 0),
+            Instruction::Apply(ExprId(5), 0),
+        ];
+        doc.program.expressions = vec![
+            TableRange { start: 0, count: 2 },
+            TableRange { start: 2, count: 1 },
+            TableRange { start: 3, count: 1 },
+            TableRange { start: 4, count: 2 },
+            TableRange { start: 6, count: 1 },
+        ];
+        let mut reads = SlotReads::new(&doc, SlotId(0));
+        assert!(reads.expression(ExprId(0)).unwrap());
+        assert!(reads.expression(ExprId(2)).unwrap());
+        assert!(!reads.expression(ExprId(3)).unwrap());
+        assert!(reads.property(PropertyValue::Binding(SlotId(0))).unwrap());
+        assert!(!reads.property(PropertyValue::Binding(SlotId(1))).unwrap());
+        for _ in 0..2 {
+            assert_eq!(reads.expression(ExprId(4)), Err(Error::InvalidReference));
+        }
+        let mut other = SlotReads::new(&doc, SlotId(1));
+        assert!(!other.expression(ExprId(0)).unwrap());
+        assert!(other.expression(ExprId(3)).unwrap());
+    }
+
+    #[test]
+    fn first_list_edit_checks_shared_expressions_once() {
+        let mut doc = list_doc(false);
+        let list = NodeId(
+            doc.tree
+                .nodes
+                .iter()
+                .position(|node| node.kind == 16)
+                .unwrap() as u32,
+        );
+        let text = doc.tree.properties[0];
+        let start = doc.tree.properties.len() as u32;
+        doc.tree.properties.extend([text; 128]);
+        doc.tree.nodes[0].properties = TableRange { start, count: 128 };
+        doc.program
+            .operations
+            .extend((0..32).map(|_| ActionOp::Bind(ExprId(2))));
+        SLOT_VISITS.set(0);
+        let usage = analyze_slot_use(&doc, list, SlotId(0), None).unwrap();
+        assert!(matches!(
+            usage,
+            SlotUse::OnlyList {
+                exclusive_list: true,
+                ..
+            }
+        ));
+        assert_eq!(SLOT_VISITS.get(), 3);
+
+        doc.program.operations.push(ActionOp::Bind(ExprId(0)));
+        let usage = analyze_slot_use(&doc, list, SlotId(0), None).unwrap();
+        assert!(matches!(
+            usage,
+            SlotUse::OnlyList {
+                exclusive_list: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn changed_ordinals_reach_actions_in_nested_blocks_and_continuations() {
         use crate::document::{Action, Continuation};
         let mut doc = list_doc(false);
@@ -2825,6 +2956,70 @@ mod tests {
             };
             assert_eq!(frames(&fast_page, &fast), frames(&full_page, &full), "frames cross_row={cross_row} step {step} mode {mode}");
         }
+    }
+
+    #[test]
+    fn offscreen_list_edits_keep_row_resources_until_a_realized_row_changes() {
+        let records: Vec<_> = (0..100).map(|i| [
+            ("id", Input::Int(i)),
+            ("text", Input::Text("old")),
+            ("flag", Input::Bool(false)),
+            ("group", Input::Int(i / 10)),
+        ]).collect();
+        let rows: Vec<_> = records.iter().map(|fields| Input::Record(fields)).collect();
+        let mut session = Session::open_with_host(list_doc(false), Trust::App,
+            &[(SlotId(0), Input::List(&rows))], &[]).unwrap();
+        let id = session.instances().iter().find(|i| session.lazy_rows(i.identity).is_some()).unwrap().identity;
+        session.step(&[Event::Rows(id, 10..20)]).unwrap();
+        let first = session.revision();
+        let fields = [("text", Input::Text("new"))];
+        let appended = [("id", Input::Int(100)), ("text", Input::Text("arrival"))];
+        let patch = |i| ListOp::Patch { key: Input::Int(i), at: Some(i as usize), fields: &fields };
+        fn edits(session: &mut Session<'_>, ops: &[ListOp<'_>]) {
+            session.step(&[Event::ListOps { slot: SlotId(0), field: None, generation: None, ops }]).unwrap();
+        }
+        edits(&mut session, &[patch(80)]);
+        assert!(session.revision() > first);
+        assert!(session.row_resources_follow(first));
+        edits(&mut session, &[ListOp::Insert { at: 100, record: Input::Record(&appended) }]);
+        assert_eq!(session.lazy_rows(id).unwrap().0, 101);
+        assert!(session.row_resources_follow(first));
+        session.step(&[Event::Rows(id, 11..21)]).unwrap();
+        assert!(session.row_resources_follow(first));
+        let before = session.revision();
+        edits(&mut session, &[patch(11)]);
+        assert!(!session.row_resources_follow(before));
+        assert!(!session.row_resources_follow(first));
+        assert!(session.row_resources_follow(session.revision()));
+        session.step(&[Event::Rows(id, 80..81)]).unwrap();
+        assert!(dump_session(&session).iter().any(|row| row.5.iter().any(|(_, v)| v == "S:\"new\"")));
+        let before = session.revision();
+        edits(&mut session, &[ListOp::Remove { key: Input::Int(0), at: Some(0) }]);
+        assert!(!session.row_resources_follow(before), "shifted ordinals must break reuse");
+        let before = session.revision();
+        session.step(&[Event::Set(SlotId(0), Input::List(&rows))]).unwrap();
+        assert!(!session.row_resources_follow(before));
+    }
+
+    #[test]
+    fn an_offscreen_predecessor_that_changes_a_realized_header_breaks_resource_reuse() {
+        let records: Vec<_> = (0..100).map(|i| [
+            ("id", Input::Int(i)),
+            ("text", Input::Text("old")),
+            ("flag", Input::Bool(false)),
+            ("group", Input::Int(i / 10)),
+        ]).collect();
+        let rows: Vec<_> = records.iter().map(|fields| Input::Record(fields)).collect();
+        let mut session = Session::open_with_host(list_doc(true), Trust::App,
+            &[(SlotId(0), Input::List(&rows))], &[]).unwrap();
+        let id = session.instances().iter().find(|i| session.lazy_rows(i.identity).is_some()).unwrap().identity;
+        session.step(&[Event::Rows(id, 10..20)]).unwrap();
+        let before = session.revision();
+        let fields = [("group", Input::Int(1))];
+        let ops = [ListOp::Patch { key: Input::Int(9), at: Some(9), fields: &fields }];
+        session.step(&[Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ops }]).unwrap();
+        assert!(session.revision() > before);
+        assert!(!session.row_resources_follow(before));
     }
 
     #[test]

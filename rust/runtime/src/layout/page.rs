@@ -234,6 +234,17 @@ pub struct MarkedText {
     pub stamp: u32,
 }
 
+/// The string of a text as a search reads it, without the places of its letters.
+pub struct SearchedText {
+    pub text: String,
+    /// The UTF-16 ranges under a closed spoiler.
+    pub covered: Vec<std::ops::Range<u32>>,
+    /// The UTF-16 ranges that show a picture instead of their letters.
+    pub replaced: Vec<std::ops::Range<u32>>,
+    /// Only the lines of the host tell what of this text is shown.
+    pub limited: bool,
+}
+
 pub struct TextSpot {
     pub layout: [u64; 3],
     pub press_index: Option<usize>,
@@ -310,6 +321,8 @@ pub struct TextPrep {
     pub exact: bool,
 }
 
+pub type ImageDimensions = fn(name: &str, dark: bool) -> Option<[f64; 2]>;
+
 pub trait TextHost {
     fn opening_scene(&mut self, _session: &Session<'_>, _instance: usize, _frame: Frame) -> Option<std::sync::Arc<dyn crate::host::SceneHost>> {
         None
@@ -383,7 +396,11 @@ pub trait TextHost {
     fn symbols(&self) -> Option<crate::host::DrawsSymbol> {
         None
     }
+    fn image_dimensions(&self) -> Option<ImageDimensions> {
+        None
+    }
     fn set_text_styles(&mut self, _: Option<&crate::host::TextStyles>) {}
+    fn set_theme_pictures(&mut self, _: Option<&std::path::Path>) {}
     fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
         None
     }
@@ -445,16 +462,20 @@ pub struct PageLayout {
     pub(crate) defaults: Defaults,
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) native_loops: bool,
+    pub(crate) renders_frames: bool,
+    pub(crate) hosts_text: bool,
     pub(super) host_insets: Option<[f64; 2]>,
     pub(crate) host_rows: Vec<HostRows>,
     pub(crate) host_heights: Vec<(u32, Vec<f64>)>,
     pub(super) inset_scrolls: Vec<u32>,
     pub(crate) host_kept: Vec<(u64, u32)>,
+    pub(crate) search_kept: Vec<(u64, u32)>,
     pub(crate) free_scroll: Option<InstanceId>,
     pub(crate) spaces: GradientSpaces,
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     pub(crate) field_hold: Option<(InstanceId, FieldHold)>,
     pub(super) open_searches: Vec<InstanceId>,
+    pub(crate) emptied_searches: Vec<InstanceId>,
     pub(crate) search_turns: Vec<(InstanceId, f64)>,
     pub(super) misspelled: Vec<super::Misspelled>,
     pub(super) outlined: (f64, u64, u64),
@@ -479,6 +500,7 @@ pub struct PageLayout {
     pub wave_seed: Option<i64>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
+    pub row_took_click: bool,
     pub(crate) row_drag: Option<Box<crate::page::row_drag::RowDrag>>,
     pub(crate) given_rows: Option<Vec<crate::controls::reveal::RowState>>,
     pub(crate) matching: crate::display::Matches,
@@ -504,6 +526,7 @@ pub struct PageLayout {
     marked_stamp: u32,
     pub(crate) found_marks: crate::display::FoundMarks,
     pub(crate) raised_in_scrolls: Vec<(InstanceId, usize)>,
+    pub lifts_over_media: bool,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
@@ -580,6 +603,11 @@ thread_local! {
 }
 
 impl PageLayout {
+    pub fn follows(&self, session: &Session<'_>) -> bool {
+        let behind = session.revision().saturating_sub(self.revision);
+        behind == 0 || behind == 1 && session.changed().is_some_and(<[u32]>::is_empty) && session.altered().is_none_or(<[u32]>::is_empty)
+    }
+
     pub(crate) fn invalidate_layout(&mut self) {
         self.laid = None;
     }
@@ -656,16 +684,20 @@ impl Default for PageLayout {
             defaults: Defaults::default(),
             wallpaper: Default::default(),
             native_loops: false,
+            renders_frames: false,
+            hosts_text: false,
             host_insets: None,
             host_rows: Vec::new(),
             host_heights: Vec::new(),
             inset_scrolls: Vec::new(),
             host_kept: Vec::new(),
+            search_kept: Vec::new(),
             free_scroll: None,
             spaces: Default::default(),
             outline: None,
             field_hold: None,
             open_searches: Vec::new(),
+            emptied_searches: Vec::new(),
             search_turns: Vec::new(),
             misspelled: Vec::new(),
             outlined: (0., 0, 0),
@@ -688,6 +720,7 @@ impl Default for PageLayout {
             wave_seed: None,
             movers: Movers::default(),
             row_flights: Vec::new(),
+            row_took_click: false,
             row_drag: None,
             given_rows: None,
             matching: Default::default(),
@@ -713,6 +746,7 @@ impl Default for PageLayout {
             marked_stamp: 0,
             found_marks: Default::default(),
             raised_in_scrolls: Default::default(),
+            lifts_over_media: false,
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),
@@ -934,11 +968,14 @@ pub(super) fn describe(
         legend = Some(Legend::default());
     }
     let mut effects = if has_effects {
-        Effects::read(values, theme, kind, props, limits)?
+        Effects::read_for(session, theme, kind, props, limits)?
     } else {
         None
     };
-    if tilt.is_some() { effects.get_or_insert_default().extra_mut().tilt = tilt.map(std::sync::Arc::new); }
+    if let Some(mut tilt) = tilt {
+        tilt.reference = tilt.reference.or((name != NIL).then_some(name));
+        effects.get_or_insert_default().extra_mut().tilt = Some(std::sync::Arc::new(tilt));
+    }
     if loading_chart.is_some() {
         effects.get_or_insert_default().loading_chart = loading_chart;
     }
@@ -1239,6 +1276,13 @@ fn content_into(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty], tex
     Ok(spans)
 }
 
+fn bound_search_query(session: &Session<'_>, props: &[EvaluatedProperty]) -> Option<String> {
+    let binding = props.iter().find(|prop| prop.key == BINDING).and_then(|prop| prop.binding)?;
+    let value = session.state().get(binding.0 as usize)?;
+    let text = session.values().text(*value).ok()?;
+    Some(crate::controls::search::query(&text).to_owned())
+}
+
 fn hidden(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<crate::display::Hidden> {
     let (text, spans) = content(values, Kind::Text, props)?;
     crate::display::Hidden::read(values, last(props, &[MARKDOWN]).unwrap_or(Value::Null), text, spans)
@@ -1284,8 +1328,11 @@ impl PageLayout {
         if (is_field(kind) || kind == Kind::TextField) && !self.drafts.is_empty() {
             let field = DraftField::key(session.values(), instance.identity, props);
             if let Some(draft) = self.drafts.iter().find(|draft| draft.field.matches(&field))
-                && (kind != Kind::SearchField || !props.iter().any(|p| p.key == BINDING && p.binding.is_some())
-                    || crate::controls::search::query(&draft.text) == text)
+                && (kind != Kind::SearchField
+                    || !props.iter().any(|p| p.key == BINDING && p.binding.is_some())
+                    || !draft.search_binding_stale
+                        && draft.search_binding.as_deref().unwrap_or_else(|| crate::controls::search::query(&draft.text))
+                            == crate::controls::search::query(text))
             {
                 text.clone_from(&draft.text);
             }
@@ -1304,14 +1351,47 @@ impl PageLayout {
         let props = instance.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
         let field = DraftField::of(session.values(), instance.identity, props);
         let name = if let DraftField::Named(name) = &field { Some(name.clone()) } else { None };
+        let search_binding = (Kind::from_code(instance.kind) == Some(Kind::SearchField))
+            .then(|| crate::controls::search::query(text).to_owned());
         match self.drafts.iter_mut().find(|draft| draft.field == field) {
-            Some(draft) => text.clone_into(&mut draft.text),
-            None => self.drafts.push(Draft { field, text: text.to_owned() }),
+            Some(draft) => {
+                text.clone_into(&mut draft.text);
+                draft.search_binding = search_binding;
+                draft.search_binding_stale = false;
+            }
+            None => self.drafts.push(Draft {
+                field,
+                text: text.to_owned(),
+                search_binding,
+                search_binding_stale: false,
+            }),
         }
         Ok(name)
     }
 
     pub(crate) fn take_drafts(&mut self, session: &Session<'_>, given: Vec<Draft>) -> bool {
+        let search_bindings: Vec<_> = session
+            .instances()
+            .iter()
+            .filter_map(|item| {
+                (Kind::from_code(item.kind) == Some(Kind::SearchField)).then_some(item)
+            })
+            .filter_map(|item| {
+                let props = item.properties.slice(session.properties())?;
+                Some((DraftField::of(session.values(), item.identity, props), bound_search_query(session, props)?))
+            })
+            .collect();
+        let mut given = given;
+        for draft in &mut given {
+            if let Some((_field, binding)) = search_bindings.iter().find(|(field, _)| *field == draft.field) {
+                draft.search_binding_stale |= crate::controls::search::query(&draft.text) != binding;
+                if let Some(previous) = self.drafts.iter().find(|old| old.field == draft.field) {
+                    draft.search_binding_stale |= previous.search_binding_stale
+                        || previous.search_binding.as_deref().is_some_and(|old| old != binding);
+                }
+                draft.search_binding = Some(binding.clone());
+            }
+        }
         let is_replaced = |draft: &Draft| match draft.field {
             DraftField::Private(..) => false,
             DraftField::Named(_) => given.iter().any(|new| new.field == draft.field),
@@ -1385,6 +1465,31 @@ impl PageLayout {
         }))
     }
 
+    /// None for a text whose string isn't what is shown: a counter, a rolling number, a text of the host.
+    pub fn searched_text(&self, session: &Session<'_>, instance: u32) -> Result<Option<SearchedText>> {
+        const ROLL: u16 = 173;
+        let item = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+        let e = self.element(instance as usize).ok_or(Error::InvalidReference)?;
+        let values = session.values();
+        let is_set = |key| last(props, &[key]).is_some_and(|value| value != Value::Null);
+        if self.layout.tree.style(e).has(super::style::flag::COUNTER)
+            || is_set(ROLL)
+            || crate::controls::field_capture::uses_host_text(item.kind, props, values)?
+        {
+            return Ok(None);
+        }
+        let ink = self.paint(e).foreground;
+        let ink = if ink.is_none() { self.inherited_ink(e, NIL, ink) } else { ink };
+        if self.theme.color(ink, "text")[3] <= 0. {
+            return Ok(Some(SearchedText { text: String::new(), covered: Vec::new(), replaced: Vec::new(), limited: false }));
+        }
+        let (text, spans) = content(values, Kind::Text, props)?;
+        let (text, covered, replaced) = crate::display::Hidden::read(values, last(props, &[MARKDOWN]).unwrap_or(Value::Null), text, spans)?.into_parts();
+        let limited = last(props, &[LINE_LIMIT]).and_then(|n| values.double(n)).is_some_and(|lines| lines >= 1.);
+        Ok(Some(SearchedText { text, covered, replaced, limited }))
+    }
+
     pub fn text_size<H: TextHost>(
         &self,
         session: &Session<'_>,
@@ -1393,6 +1498,7 @@ impl PageLayout {
         width: f64,
     ) -> Result<Size> {
         let mut measurer = PageMeasurer {
+            native: self.native_loops,
             frames_only: self.frames_only,
             compact: self.theme.compact,
             segment_widths: None,
@@ -1608,14 +1714,28 @@ impl PageLayout {
     ) -> bool {
         let previous = self.tilts.point();
         let tilted = self.tilts.point_at(point);
-        let point = self.tilts.point();
-        let changed = (tilted
-            && scene.is_none_or(|scene| scene.tilt_pointer_changed(self, previous, point)))
-            || (previous != point
-                && self.effects.has_pies()
-                && scene.is_none_or(|scene| scene.pie_pointer_changed(self, previous, point)));
+        let changed = self.pointer_touches(previous, self.tilts.point(), tilted, scene);
         self.worn += u64::from(changed);
         changed
+    }
+
+    pub(crate) fn hears_pointer(&self, point: [f64; 2], scene: Option<&Scene>) -> bool {
+        self.pointer_touches(self.tilts.point(), self.tilts.heard(Some(point)), true, scene)
+    }
+
+    fn pointer_touches(
+        &self,
+        previous: Option<[f64; 2]>,
+        point: Option<[f64; 2]>,
+        tilted: bool,
+        scene: Option<&Scene>,
+    ) -> bool {
+        previous != point
+            && ((tilted
+                && !self.tilts.is_empty()
+                && scene.is_none_or(|scene| scene.tilt_pointer_changed(self, previous, point)))
+                || (self.effects.has_pies()
+                    && scene.is_none_or(|scene| scene.pie_pointer_changed(self, previous, point))))
     }
 
     pub(crate) fn content_print(&self, e: u32) -> u64 {
@@ -1624,6 +1744,19 @@ impl PageLayout {
 
     pub(crate) fn redraw(&mut self) {
         self.worn += 1;
+    }
+
+    pub(crate) fn viewport(&self) -> Size {
+        self.laid.map_or_else(
+            || {
+                let frame = self.layout.tree.n(self.root).frame;
+                Size { width: frame.width, height: frame.height }
+            },
+            |key| Size {
+                width: f64::from_bits(key.numbers[3]),
+                height: f64::from_bits(key.numbers[4]),
+            },
+        )
     }
 
     pub(crate) fn stamp(&self) -> [u64; 5] {
@@ -2429,6 +2562,14 @@ impl PageLayout {
         if kind.is_input() && !self.drafts.is_empty() {
             self.follow_private_draft(instance.identity, DraftField::secret_name(session.values(), props).as_deref());
         }
+        if kind == Kind::SearchField && !self.drafts.is_empty() && let Some(binding) = bound_search_query(session, props) {
+            let field = DraftField::of(session.values(), instance.identity, props);
+            for draft in self.drafts.iter_mut().filter(|draft| draft.field == field) {
+                if draft.search_binding.as_deref().is_some_and(|expected| expected != binding) {
+                    draft.search_binding_stale = true;
+                }
+            }
+        }
         if let Some(fast) = self.templates.describe_fast(
             session,
             &mut self.theme,
@@ -2591,7 +2732,15 @@ impl PageLayout {
         if kind == Kind::Text {
             if next.effects.is_some() || had_effects {
                 self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path()));
-                self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll()));
+                let roll = next.effects.as_ref().and_then(|fx| fx.text_roll());
+                let text = if roll.is_none() {
+                    None
+                } else if let Some(Value::String(id)) = last(props, &[TEXT, BINDING, SPANS]) {
+                    Some(fingerprint_str(session.values().string(id)?))
+                } else {
+                    Some(fingerprint_str(&content(session.values(), kind, props)?.0))
+                };
+                self.text_rolls.update(e, roll, text);
             }
             if self.uncovered_texts.holds(e) {
                 let hides = side & side::HIDDEN_WORDS != 0;
@@ -3144,6 +3293,7 @@ impl PageLayout {
                 host.set_deferring_texts(true);
                 {
                     let mut probe = PageMeasurer {
+                        native: self.native_loops,
                         frames_only: self.frames_only,
                         compact: self.theme.compact,
                         segment_widths: Some(&mut self.segment_widths),
@@ -3193,6 +3343,7 @@ impl PageLayout {
         }
         let mut place = |page: &mut Self| {
             let mut measure = PageMeasurer {
+                native: page.native_loops,
                 frames_only: page.frames_only,
                 compact: page.theme.compact,
                 segment_widths: Some(&mut page.segment_widths),
@@ -3266,6 +3417,7 @@ impl PageLayout {
             None => self.root,
         };
         let mut measure = PageMeasurer {
+            native: self.native_loops,
             frames_only: self.frames_only,
             compact: self.theme.compact,
             segment_widths: Some(&mut self.segment_widths),
@@ -3299,6 +3451,7 @@ struct PageMeasurer<'a, 'd, H> {
     compact: Option<crate::controls::segments::Compact>,
     segment_widths: Option<&'a mut Map<u32, Vec<f64>>>,
     frames_only: bool,
+    native: bool,
     session: &'a Session<'d>,
     bound: &'a [Bound],
     host_texts: &'a std::collections::HashSet<String>,
@@ -3391,7 +3544,7 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         if tree.n(e).kind == Kind::TokenField {
             let (instance, props) = self.properties(e);
-            return crate::controls::tokens::measure(self.session, instance, props, max_width, self.host);
+            return crate::controls::tokens::measure(self.session, instance, props, max_width, self.native, self.host);
         }
         if tree.n(e).kind == Kind::TextField {
             let (instance, props) = self.properties(e);
@@ -3557,7 +3710,12 @@ mod tests {
             let (gone, kept) = (page.identity(page.elements[1]), page.identity(page.elements[2]));
             for identity in [gone, kept] {
                 page.codes.push(TypedCode { identity, entry: CodeEntry::default(), is_draft: true, is_focused: false });
-                page.drafts.push(Draft { field: DraftField::Private(identity, "pin".to_owned()), text: "12".to_owned() });
+                page.drafts.push(Draft {
+                    field: DraftField::Private(identity, "pin".to_owned()),
+                    text: "12".to_owned(),
+                    search_binding: None,
+                    search_binding_stale: false,
+                });
             }
             if removes {
                 page.removed.push(page.elements[1]);

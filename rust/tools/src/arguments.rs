@@ -305,8 +305,8 @@ impl<'a> Arguments<'a> {
             profile = Some(p);
         }
         if let Some(&path) = self.values.get("--prelude") {
-            let text =
-                fs::read_to_string(path).map_err(|_| format!("{path}: cannot read the prelude"))?;
+            let text = crate::profile::read_text(path)
+                .map_err(|_| format!("{path}: cannot read the prelude"))?;
             prelude = Some((
                 Some(Path::new(path).canonicalize().map_err(|e| e.to_string())?),
                 text,
@@ -397,33 +397,24 @@ pub fn launch(args: &[String], root: &Path, program: &str, flags: &[String]) -> 
     let command = match args.get(1).map(String::as_str) {
         Some("help" | "--help" | "-h") => return outcome(0, &usage(), ""),
         None => return outcome(2, "", &usage()),
+        Some("tool") if args.len() == 2 => return outcome(2, "", &usage()),
         Some("export-profile") if args.get(2).is_none_or(|s| s.starts_with('-')) => {
             return outcome(2, "", &usage());
         }
         Some(command) => command,
     };
-    let option = match command {
-        "test" => "--test",
-        "shot" => "--shot",
-        "tree" => "--inspect, or --shot with --tree",
-        "query" => "--query",
-        "validate" => "--validate",
-        "run" => "--journal",
-        "profile" => "--profile",
-        "budget" => "--budget",
-        "record" => "--record",
-        "previews" => "--previews",
-        "task" | "bench" => "",
+    let reason = match command {
+        "test" | "tree" | "validate" | "run" | "profile" | "budget" | "record" => {
+            format!("Use the Rust compiler for this command: loomc {command}")
+        }
+        "shot" | "query" | "previews" => format!(
+            "{program} {command} is only in the macOS {program}. On Linux and Windows use LoomDesktop --{command} from Devkit/desktop"
+        ),
+        "task" | "bench" => format!("{program} {command} is only in the macOS {program}"),
         _ => return None,
     };
     if fs::metadata(root.join(command)).is_ok_and(|info| !info.is_dir()) {
         return None;
-    }
-    let mut reason = format!("{program} {command} is only in the macOS {program}");
-    if !option.is_empty() {
-        reason.push_str(&format!(
-            ". On Linux and Windows use LoomDesktop {option} from Devkit/desktop"
-        ));
     }
     if args.iter().any(|arg| arg == "--json") {
         let message = encode(&object([
@@ -483,6 +474,54 @@ mod numeric_tests {
 mod file_command_tests {
     use super::*;
     use loom_compiler::{json, language::Fields};
+
+    #[test]
+    fn shot_keeps_both_libraries_and_rejects_repeated_scenarios_and_unknown_options() {
+        let args = [
+            "card.loom",
+            "--dark",
+            "--library",
+            "a.json",
+            "--library",
+            "b.json",
+            "--rtl",
+            "out.png",
+            "--json",
+        ]
+        .map(str::to_owned);
+        let allowed = ["--library", "--scenario"];
+        let parsed = Arguments::parse("shot", &args, &allowed, &["--dark", "--rtl"]).unwrap();
+        assert!(parsed.json);
+        assert_eq!(parsed.words, ["card.loom", "out.png"]);
+        assert_eq!(parsed.libraries, ["a.json", "b.json"]);
+        assert_eq!(parsed.flags, BTreeSet::from(["--dark", "--rtl"]));
+        let (host, usage) = Arguments::for_host("shot", &args, "loomc", &[], false).unwrap();
+        assert!(!usage);
+        assert_eq!(host.words, parsed.words);
+        assert_eq!(host.libraries, parsed.libraries);
+        assert_eq!(host.flags, parsed.flags);
+        assert!(host.json);
+        let repeated = ["--scenario", "a", "--scenario", "b"].map(str::to_owned);
+        let unknown = ["--bogus".to_owned()];
+        for bad in [&repeated[..], &unknown[..]] {
+            assert!(Arguments::parse("shot", bad, &["--scenario"], &[]).is_err());
+            assert!(Arguments::for_host("shot", bad, "loomc", &[], false).is_err());
+        }
+    }
+
+    #[test]
+    fn a_missing_tool_name_prints_host_usage() {
+        let args = ["local", "tool"].map(str::to_owned);
+        let flags = ["--host-prelude".to_owned()];
+        let response = launch(&args, Path::new("."), "local", &flags).unwrap();
+        let report = json::read(response.as_bytes(), response.len(), 8, true).unwrap();
+        assert_eq!(report.integer("exitCode"), Some(2));
+        assert_eq!(report.string("stdout"), Some(""));
+        assert_eq!(
+            report.string("stderr"),
+            Some(help("local", &flags, false).as_str())
+        );
+    }
 
     #[test]
     fn usage_and_failures_keep_the_callers_program_name() {

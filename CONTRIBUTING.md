@@ -26,6 +26,15 @@ Keep frame, row, element, glyph and hit-test work in Rust. The host opens pages,
 Run `python3 -B tools/lint-bridges --ci` and report the counts before and after. Run `python3 -B tools/lint-bridges --update-baseline` to record removals and `python3 -B tools/test_lint_bridges.py` to test the check.
 Use `python3 -B tools/lint-bridges --list-remaining` to see the exports outside the proposed page, media and window host boundary. The target grants no extra budget.
 
+## No tools or overhead of your own
+
+Since 30 December 2026. Do the task with what the repository already has.
+
+- **No own tools:** scripts, launchers, linters, generators, test harnesses or helper packages.
+- **No layers in between:** wrappers, adapters, conversions between two value types, second caches, extra copies, timers, observers or callbacks.
+- **No extra work** in a frame, a scroll, a page opening or the app at rest, and no extra step in the build.
+- **Something is really missing?** Ask in the issue first and wait for a yes. Tests in the existing suites are welcome.
+
 ## Less Swift with every request
 
 Since 26 December 2026, 02:10 UTC, for every request opened after that:
@@ -43,23 +52,3 @@ Requests that were already open are reviewed by the old rules.
 ## What is needed now
 
 The goal is the full Telegram app on Linux and Windows. The tasks are in [telegram-macos#1244](https://github.com/TelegramMessenger/telegram-macos/issues/1244). In Loom, work that this app needs in order to open its screens comes first.
-
-The perf arena below stays open too.
-
-## Perf arena
-
-Speed work is a game with rounds. Every bench in [`Benchmarks/LoomLayoutBench`](Benchmarks/LoomLayoutBench/README.md) has a record per platform for time, energy, instructions, memory, GPU time and commits per frame.
-
-- **Win a round:** beat a record by at least 3%, beyond noise, with a p95 that is not worse, and get merged.
-- **Break nothing:** no other track, bench or platform gets worse, all tests pass, and day and night pictures stay identical.
-- **Pay:** round *n* pays 50 × 1.25^(n−1) points, up to 300. A gain of 15% or more pays ×1.5. Points go to the [leaderboard](https://github.com/TelegramMessenger/telegram-macos/blob/loom/LEADERBOARD.md).
-- **A regression** traced to a winning change takes the round back and opens it again.
-- **Only the reference machine counts.** A maintainer starts it with `/arena` on your pull request.
-
-```sh
-tools/arena/arena table chat-fling-live
-tools/arena/arena run chat-fling-live
-git worktree add ../loom-base origin/main && tools/arena/arena duel --base ../loom-base chat-fling-live
-```
-
-Pick a bench from the issues labelled [`arena`](https://github.com/TelegramMessenger/Loom/labels/arena). The full rules are in [`tools/arena/README.md`](tools/arena/README.md).

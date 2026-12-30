@@ -49,6 +49,7 @@ struct Picture {
     opacity: f64,
     projected: bool,
     hidden: bool,
+    blurred: bool,
 }
 
 impl Picture {
@@ -62,11 +63,12 @@ impl Picture {
 
 #[derive(Default)]
 pub(super) struct Art {
-    held: Map<u64, (Option<Pose>, Vec<(Picture, Option<u32>)>)>,
+    held: Map<u64, (Option<Pose>, Vec<(Picture, Option<u32>)>, bool)>,
 }
 
 impl Art {
-    fn write(&mut self, s: loom_runtime::page::Snapshot<'_, '_>, w: &mut Writer) -> Option<()> {
+    fn write(&mut self, s: loom_runtime::page::Snapshot<'_, '_>, w: &mut Writer, soft_only: bool) -> Option<()> {
+        use loom_runtime::display::{Effect, Step};
         let scene = s.display.drawing()?;
         let paint = loom_render::page_paint::PagePaint::new(s.session);
         let mut pictures = Vec::new();
@@ -74,8 +76,11 @@ impl Art {
             motion.movement == loom_render::drawing::SwapMove::Flip && motion.progress >= 0.5
         })).peekable();
         let mut flip_end = 0;
+        let mut blur_end = 0;
+        let mut checked = 0;
         let wanted = |kind| matches!(kind, Kind::Media | Kind::Image);
         paint.visit_controls(s.layout, scene, true, wanted, |index, kind, layer, t, opacity, hidden, projected| {
+            if soft_only && !s.allows_picture(Some(layer.instance as usize), true) { return Ok(()) }
             if loom_runtime::controls::field_capture::protected_ancestor(s.session, layer.instance as usize) { return Ok(()) }
             let name = match kind {
                 Kind::Image => Some(paint.shown_image_name(s.layout, &layer)?),
@@ -92,7 +97,14 @@ impl Art {
                 while let Some(swap) = flips.next_if(|swap| swap.range.start as usize <= index) {
                     flip_end = flip_end.max(swap.range.start as usize + swap.range.count as usize);
                 }
-                pictures.push((index, Picture { name: name.as_ref().into(), place, size: [f.width, f.height], opacity, projected: projected || index < flip_end, hidden }));
+                for command in &scene.commands[checked..index] {
+                    if let Step::Group { effect: Effect::Blur(radius), end } = command.step && radius > 0. {
+                        blur_end = blur_end.max(end as usize);
+                    }
+                }
+                checked = index;
+                let blurred = index < blur_end;
+                pictures.push((index, Picture { name: name.as_ref().into(), place, size: [f.width, f.height], opacity, projected: projected || index < flip_end, hidden, blurred }));
             }
             Ok(())
         }).ok()?;
@@ -104,11 +116,13 @@ impl Art {
         for (at, sample) in exits {
             while next.peek().is_some_and(|(index, _)| *index < at) {
                 let picture = &next.next()?.1;
-                if !picture.hidden { picture.write(w, identity, 1.)?; }
+                if !picture.hidden && (!soft_only || picture.blurred) { picture.write(w, identity, 1.)?; }
             }
-            if let Some(held) = self.held.remove(&sample.id) {
+            if let Some(held) = self.held.get(&sample.id) {
+                if soft_only && !held.2 { continue; }
                 let (pose, by) = sample.since(held.0);
                 for (picture, child) in &held.1 {
+                    if soft_only && !picture.blurred && pose.blur_radius <= 0. { continue; }
                     if child.is_some_and(|part| scene.exits.skipped.contains(&(sample.id, part))) { continue; }
                     let [width, height] = picture.size;
                     let bounds = picture.place.then(by).bounds(Frame { x: 0., y: 0., width, height });
@@ -116,10 +130,11 @@ impl Art {
                         picture.write(w, by, pose.opacity)?;
                     }
                 }
-                active.insert(sample.id, held);
+                if !soft_only { active.insert(sample.id, held.clone()); }
             }
         }
-        for (_, picture) in next { if !picture.hidden { picture.write(w, identity, 1.)?; } }
+        for (_, picture) in next { if !picture.hidden && (!soft_only || picture.blurred) { picture.write(w, identity, 1.)?; } }
+        if soft_only { return Some(()); }
         for source in &scene.exits.sources {
             let start = pictures.partition_point(|(index, _)| *index < source.start);
             let end = pictures.partition_point(|(index, _)| *index < source.end);
@@ -127,12 +142,13 @@ impl Art {
                 let group = pictures[start..end].iter().map(|(index, picture)| {
                     let matched = source.matched.iter().find(|(range, _)| range.contains(index));
                     let child = matched.map(|(_, child)| *child).or_else(|| {
-                        source.lifted.iter().map(|&at| &scene.exits.sources[at])
+                        source.lifted.iter().map(|lift| &scene.exits.sources[lift.index])
                             .find(|view| (view.start..view.end).contains(index)).map(|view| view.element)
                     });
                     (picture.clone(), child)
                 }).collect();
-                active.insert(source.id, (source.entered, group));
+                let allowed = s.layout.instance(source.element).is_some_and(|at| s.allows_picture(Some(at as usize), true));
+                active.insert(source.id, (source.entered, group, allowed));
             }
         }
         self.held = active;
@@ -285,7 +301,7 @@ fn row_details(page: &mut loom_runtime::page::Page<'_>, at: u32, slide: Option<l
         w.put(&name.key.to_le_bytes())?;
         return w.value(snapshot.session.values(), name.value, 0);
     }
-    host::append_element(snapshot.session, target, &mut w.0)
+    host::append_target(snapshot.session, target, &mut w.0)
 }
 
 fn slide(scroll: Input<'_>, distance: Input<'_>) -> Option<Option<loom_runtime::page::Scroll>> {
@@ -306,6 +322,15 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
 pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason: &mut Reason) -> Option<Vec<u8>> {
     if let [Input::Text("editing"), args @ ..] = request {
         return super::interaction::editing(id, live, args, reason);
+    }
+    if let [Input::Text(name), args @ ..] = request
+        && name.starts_with("find")
+        && let Some(found) = live.find(name, args)
+    {
+        return found;
+    }
+    if let Some(answer) = super::text_menu::answer(request) {
+        return answer;
     }
     if let [Input::Text("glideOwner")] = request {
         let mut w = Writer(Vec::new());
@@ -350,7 +375,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let (shown, goal) = live.page.scroll_offsets(id)?;
         let mut w = Writer(Vec::new());
         w.floats(&[shown.x, shown.y])?;
-        if let Some(y) = goal { w.floats(&[y])?; }
+        if let Some((goal, end)) = live.page.scroll_landing(id) {
+            w.floats(&[goal, end])?;
+        } else if let Some(y) = goal {
+            w.floats(&[y])?;
+        }
         return Some(w.0);
     }
     if let [Input::Text("scope"), args @ ..] = request {
@@ -406,7 +435,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let area = Frame { x: scalar(x)?, y: scalar(y)?, width: scalar(width)?, height: scalar(height)? };
             page.ensure_display().ok()?;
             let rows = page.told(&Protected, area, &mut live.metrics).ok()??;
-            return super::frame::told(&rows, &[], page.snapshot().ok()?, true);
+            return super::frame::told(&rows, &[], page.snapshot().ok()?, true, &mut Vec::new());
         }
         [Input::Text("keepViewSize"), width, height] => {
             use super::interaction::scalar;
@@ -463,7 +492,50 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 break;
             }
         }
-        [Input::Text("presentedArt")] => live.art.write(page.snapshot().ok()?, &mut w)?,
+        [Input::Text("effectClockCount")] => w.count(page.snapshot().ok()?.display.drawing()?.effect_clock_count())?,
+        [Input::Text("pathCommands"), Input::Text(name)] => {
+            use loom_render::list::{Command, PathStyle};
+            use loom_runtime::display::{Scene, Step};
+            let s = page.snapshot().ok()?;
+            let at = unique(&s, name, None, reason)?;
+            if loom_runtime::controls::field_capture::protected_ancestor(s.session, at as usize) { return None; }
+            let scene = s.display.drawing()?;
+            let source = scene.commands.iter().find(|c| c.instance == at && matches!(c.step, Step::Path { .. }))?;
+            let mut command = *source;
+            let Step::Path { path, frame, .. } = &mut command.step else { return None };
+            let mut sample = Scene::default();
+            let outline = scene.paths.get(*path as usize)?;
+            outline.text()?;
+            sample.paths.push(outline.clone());
+            sample.dashes.clone_from(&scene.dashes);
+            *path = 0;
+            let viewport = *frame;
+            sample.commands.push(command);
+            let drawing = loom_render::scene_drawing::SceneDrawing::new(&sample, viewport, &(), &Default::default()).ok()?;
+            let list = drawing.list();
+            let mut ids = [0; 2];
+            for &item in list.commands {
+                if let Command::Path(index) = item {
+                    let style = list.paths.get(index as usize)?.style;
+                    ids[usize::from(matches!(style, PathStyle::Stroke { .. }))] = index as usize + 1;
+                }
+            }
+            w.count(ids[0])?;
+            w.count(ids[1])?;
+        }
+        [Input::Text("shaderSeconds"), Input::Text(name)] => {
+            let s = page.snapshot().ok()?;
+            let at = unique(&s, name, None, reason)?;
+            if loom_runtime::controls::field_capture::protected_ancestor(s.session, at as usize) { return None; }
+            let scene = s.display.drawing()?;
+            let shader = scene.commands.iter().find_map(|command| match command.step {
+                loom_runtime::display::Step::Shader { shader, .. } if command.instance == at => scene.shaders.get(shader as usize),
+                _ => None,
+            })?;
+            w.floats(&[f64::from(shader.seconds)])?;
+        }
+        [Input::Text("presentedArt")] => live.art.write(page.snapshot().ok()?, &mut w, false)?,
+        [Input::Text("blurredArt")] => live.art.write(page.snapshot().ok()?, &mut w, true)?,
         [Input::Text("shaking"), Input::Text(name), Input::Bool(pending)] => {
             let s = page.snapshot().ok()?;
             let e = s.layout.element(unique(&s, name, None, reason)? as usize)?;
@@ -475,6 +547,58 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let id = s.session.instances().get(instance as usize)?.identity;
             let swaps = s.display.drawing()?.swaps();
             w.byte(swaps.iter().any(|swap| swap.id == id.0 && swap.motion.is_some()).into())?;
+        }
+        [Input::Text("transitionState"), Input::Int(owner), Input::Int(child)] => {
+            let s = page.snapshot().ok()?;
+            if !s.allows_picture(None, true) { return None; }
+            let exits = &s.display.drawing()?.exits;
+            let lifted = exits.sources.iter().find(|source| source.id == owner as u64).is_some_and(|source| {
+                source.lifted.iter().any(|lift| exits.sources[lift.index].id == child as u64)
+            });
+            w.byte(lifted.into())?;
+        }
+        [Input::Text("transitionState"), Input::Int(owner), Input::Text(name)] => {
+            let s = page.snapshot().ok()?;
+            if !s.allows_picture(None, true) { return None; }
+            let id = owner as u64;
+            let held = live.art.held.get(&id)?;
+            if !held.2 { return None; }
+            let exits = &s.display.drawing()?.exits;
+            let sample = exits.samples.iter().find(|sample| sample.id == id)?;
+            let (picture, child) = held.1.iter().find(|(picture, _)| picture.name.as_ref() == name)?;
+            if child.is_some_and(|part| exits.skipped.contains(&(id, part))) { return None; }
+            let opacity = sample.since(held.0).0.opacity;
+            w.floats(&[picture.opacity, opacity, picture.opacity * opacity])?;
+        }
+        [Input::Text("transitionState"), Input::Int(owner), base] => {
+            let s = page.snapshot().ok()?;
+            let at = instance(page, owner).map(|at| at as usize);
+            if at.is_some_and(|at| !s.allows_picture(Some(at), true)) { return None; }
+            let entered = at.and_then(|at| s.layout.element(at)).and_then(|e| s.layout.transition_pose(e));
+            let leaving = || {
+                if !live.art.held.get(&(owner as u64))?.2 { return None; }
+                s.display.drawing()?.exits.samples.iter().find(|sample| sample.id == owner as u64).map(|sample| sample.pose)
+            };
+            let pose = entered.or_else(leaving)?;
+            let limit = loom_runtime::display::MotionLimits::of(s.session.trust()).blur;
+            w.floats(&[pose.opacity, pose.blur(number(base)?, limit)])?;
+            if entered.is_none() && s.allows_picture(None, true) {
+                let held = live.art.held.get(&(owner as u64))?;
+                let sample = s.display.drawing()?.exits.samples.iter().find(|sample| sample.id == owner as u64)?;
+                if let [(picture, _)] = held.1.as_slice() {
+                    let (pose, by) = sample.since(held.0);
+                    let [width, height] = picture.size;
+                    let rect = picture.place.then(by).bounds(Frame { x: 0., y: 0., width, height });
+                    w.floats(&[pose.opacity * picture.opacity, rect.x, rect.y, rect.width, rect.height])?;
+                }
+            }
+        }
+        [Input::Text("transitionState")] => {
+            let s = page.snapshot().ok()?;
+            if !s.allows_picture(None, true) { return None; }
+            let exits = &s.display.drawing()?.exits;
+            w.byte((s.layout.has_entrances() || exits.is_leaving()).into())?;
+            w.u32(exits.samples.len().try_into().ok()?)?;
         }
         [Input::Text("transitioning")] => {
             let s = page.snapshot().ok()?;
@@ -753,8 +877,16 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             for spark in sparks { w.floats(&spark)?; }
         }
         [Input::Text("needsHostTexts")] => w.byte((!page.needed_host_texts().is_empty()).into())?,
-        [Input::Text("neededHostTexts")] => {
-            let needed = page.needed_host_texts();
+        [Input::Text("neededHostTexts"), ref args @ ..] => {
+            match args {
+                [] => {}
+                [Input::List(items)] => {
+                    let names = items.iter().copied().map(super::text).collect::<Option<Vec<_>>>()?;
+                    live.register_host_texts(&names);
+                }
+                _ => return None,
+            }
+            let needed = live.page.needed_host_texts();
             let count = needed.len().min(loom_runtime::layout::host_text::MAX_BATCH);
             w.count(count)?;
             for (name, generation) in &needed[..count] {
@@ -777,6 +909,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 live.metrics.forget_hosted_texts(page.session(), &affected);
             }
             w.byte(1)?;
+        }
+        [Input::Text("wallpaperCounts")] => {
+            let (drawn, retained) = page.snapshot().ok()?.display.drawing()?.wallpaper_counts();
+            w.count(drawn)?;
+            w.count(retained)?;
         }
         [Input::Text("needsWallpaper")] => w.byte(page.snapshot().ok()?.layout.needs_theme_wallpaper().into())?,
         [Input::Text("leaving")] => w.byte(page.snapshot().ok()?.display.drawing().is_some_and(|scene| scene.exits.is_leaving()).into())?,
@@ -812,9 +949,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(if field { 2 } else { state })?;
         }
         [Input::Text("mediaSlots")] => super::media_slots::write(page, live.surface.now, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
-        [Input::Text(mode @ ("mediaSlots" | "mediaUpdates")), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
+        [Input::Text(mode @ ("mediaSlots" | "mediaUpdates" | "movingMedia")), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
             let presented = match rest { [] => &[], [Input::List(presented)] => *presented, _ => return None };
-            live.media.write(page, live.surface.now, kinds, since as u64, controls, presented, mode == "mediaUpdates", &mut w)?
+            let changes = if mode == "movingMedia" { &mut live.moving_media } else { &mut live.media };
+            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, mode, &mut w)?
         }
         [Input::Text("mediaSlots"), Input::List(kinds)] => super::media_slots::write(page, live.surface.now, kinds, &mut w)?,
         [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, Input::Int(owner), distance] => {
@@ -841,10 +979,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let all = session.instances();
             let mut keep = vec![false; all.len()];
             let mut lists = false;
-            let mut drops = false;
+            let drops = session.document().tree.properties.iter().any(|p| matches!(p.key, 184 | 185));
             for (at, item) in all.iter().enumerate() {
                 if item.kind == 30 && item.properties.slice(session.properties())?.iter().any(|p| p.key == 192 && session.values().truth(p.value).unwrap_or(true)) { return None }
-                drops |= item.properties.slice(session.properties())?.iter().any(|p| matches!(p.key, 184 | 185) && p.action.is_some());
                 let lazy = item.kind == 16 && session.lazy_rows(item.identity).is_some();
                 if !lazy && !matches!(item.kind, 12 | 30) { continue }
                 lists |= lazy;
@@ -862,10 +999,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(drops.into())?;
             w.count(keep.iter().filter(|&&kept| kept).count())?;
             let mut nodes = std::collections::HashSet::new();
-            for (_, item) in all.iter().enumerate().filter(|(at, _)| keep[*at]) {
+            for (at, item) in all.iter().enumerate().filter(|(at, _)| keep[*at]) {
                 if !nodes.insert(item.node) { return None }
                 w.u64(item.identity.0)?;
                 w.u32(item.node.0)?;
+                w.byte(item.kind)?;
+                // What an action of a list is given besides the two places of a moved row.
+                if item.kind == 16 { write_locals(session, at as u32, &mut w, None, std::iter::empty())?; }
                 w.u32(item.parent.map_or(u32::MAX, |parent| all[parent as usize].node.0))?;
                 let mut props = item.properties.slice(session.properties())?.iter().filter(|p| {
                     matches!(item.kind, 12 | 30 | 13 | 33) && p.action.is_none() && p.binding.is_none()
@@ -1031,6 +1171,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
         }
         [Input::Text("cleared")] => super::swipes::write_keys(&mut w, page.take_cleared_tokens().into_iter().map(super::swipes::without_argument).collect())?,
+        [Input::Text("effectCount")] => {
+            let snapshot = page.snapshot().ok()?;
+            w.count(snapshot.effects.iter().filter(|effect| !loom_runtime::page::effects::draws(&effect.name)).count())?;
+        }
         [Input::Text("drawingActivity")] => {
             let s = page.snapshot().ok()?;
             let active = s.session.instances().iter().enumerate().filter_map(|(i, item)| {
@@ -1091,11 +1235,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("presentation"), owner, x, y] => {
             let identity = identity(page, owner)?;
             let at = instance(page, identity)?;
+            lift(page)?;
             let hit = page.presentation_hit(at, Point { x: number(x)?, y: number(y)? }).ok()??;
             w.put(&identity.to_le_bytes())?;
             w.byte(hit.into())?;
         }
         [Input::Text("foreground"), x, y] => {
+            lift(page)?;
             w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
         }
         [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
@@ -1417,16 +1563,29 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(1)?;
         }
         [Input::Text("scrollPins"), offset, ref args @ ..] => {
-            use loom_runtime::{display::PinSpan, identity::InstanceId};
+            use loom_runtime::{display::{PinBounds, PinSpan}, identity::InstanceId};
             let offset = number(offset)?;
             let previous = if let [scale, Input::List(entries), Input::Bool(scrolling)] = args {
+                let scale = number(*scale)?;
                 let spans = entries.iter().map(|&entry| {
-                    let Input::List(&[Input::Int(id), shift, before, after, Input::Bool(content), Input::Bool(snap_difference), Input::Bool(fractional)]) = entry else { return None };
-                    Some((InstanceId(id as u64), number(shift)?, PinSpan {
-                        before: number(before)?, after: number(after)?, content, snap_difference, fractional,
-                    }))
+                    let Input::List(&[Input::Int(id), shift, ref rest @ ..]) = entry else { return None };
+                    let (span, bounds) = match *rest {
+                        [start, end, height, line] => {
+                            let bounds = PinBounds {
+                                start: number(start)? + offset, end: number(end)? + offset, height: number(height)?, line: number(line)?,
+                            };
+                            if !bounds.start.is_finite() || !bounds.end.is_finite() || bounds.height < 0. { return None; }
+                            let pin = bounds.placement(offset, scale, 0., std::iter::empty());
+                            (pin.span, Some((bounds, pin.shift)))
+                        }
+                        [before, after, Input::Bool(content), Input::Bool(snap_difference), Input::Bool(fractional)] => (PinSpan {
+                            before: number(before)?, after: number(after)?, content, snap_difference, fractional,
+                        }, None),
+                        _ => return None,
+                    };
+                    Some((InstanceId(id as u64), number(shift)?, span, bounds))
                 }).collect::<Option<Vec<_>>>()?;
-                page.track_pins(&spans, offset, number(*scale)?).ok()?.filter(|_| *scrolling)
+                page.track_pins(&spans, offset, scale).ok()?.filter(|_| *scrolling)
             } else if args.is_empty() && page.slide_pins(offset) {
                 None
             } else {
@@ -1617,7 +1776,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     Input::Text(name) => DraftField::Named(name.to_owned()),
                     _ => DraftField::Nameless(found.next()??),
                 };
-                Some(Draft { field, text: text.to_owned() })
+                Some(Draft {
+                    field,
+                    text: text.to_owned(),
+                    search_binding: None,
+                    search_binding_stale: false,
+                })
             }).collect();
             page.take_drafts(drafts);
             if let Some((id, cells)) = code { page.take_code_cells(id, &cells).ok()?; }
@@ -1631,6 +1795,43 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("secretField"), Input::Text(name), Input::Text(text)] => {
             w.byte(page.write_secret_text(name, text).ok()?.into())?;
         }
+        [Input::Text("tokenField"), Input::Int(id)] => {
+            let id = loom_runtime::identity::InstanceId(id as u64);
+            let is_focused = page.focused_identity() == Some(id);
+            let s = page.snapshot().ok()?;
+            let instance = s.layout.mounted_instance(id)?;
+            let state = s.layout.token_state(instance)?;
+            let text = s.layout.content(s.session, instance).ok()?.0;
+            let text = s.layout.active_field(instance).map_or(text.as_str(), |active| active.edit.text());
+            let shakes = s.display.drawing().and_then(|scene| scene.token_field(instance)).map_or(0, |field| field.shakes);
+            let lifted = |area: Frame| Frame { y: area.y - state.offset, ..area };
+            let editor = lifted(state.editor);
+            let left = editor.x.max(0.);
+            let top = editor.y.max(0.);
+            let width = (editor.x + editor.width).min(state.size.width) - left;
+            let height = (editor.y + editor.height).min(state.size.height) - top;
+            let visible = if width > 0. && height > 0. { [left, top, width, height] } else { [0.; 4] };
+            let flags = [
+                state.enabled,
+                is_focused,
+                state.chips.is_empty() && state.is_empty,
+                state.content > state.size.height,
+            ];
+            w.byte(flags.iter().enumerate().fold(0, |all, (bit, &on)| all | u8::from(on) << bit))?;
+            w.u32(shakes)?;
+            w.floats(&[editor.x, editor.y, editor.width, editor.height])?;
+            w.floats(&visible)?;
+            w.floats(&[state.content])?;
+            w.string(text)?;
+            w.count(state.chips.len())?;
+            for chip in &state.chips {
+                let frame = lifted(chip.frame);
+                w.u64(chip.id as u64)?;
+                w.string(chip.title)?;
+                w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+                w.byte(u8::from(chip.chosen) | u8::from(chip.failed) << 1)?;
+            }
+        }
         [Input::Text("codeField"), Input::Int(id)] => {
             let state = page.code_state(loom_runtime::identity::InstanceId(id as u64)).ok()??;
             w.count(state.cells.len())?;
@@ -1638,6 +1839,20 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.byte(cell.unwrap_or(u8::MAX))?;
             }
             w.byte(state.focused.map_or(u8::MAX, |cell| cell as u8))?;
+        }
+        [Input::Text("timePicker"), Input::Int(id)] => {
+            let state = live.page.time_state(loom_runtime::identity::InstanceId(id as u64), &mut live.metrics).ok()??;
+            w.count(state.fields.len())?;
+            for (value, f) in state.fields {
+                w.put(&value.to_le_bytes())?;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
+            w.byte(state.focused.map_or(u8::MAX, |field| field as u8))?;
+        }
+        [Input::Text("timePicker"), Input::Int(id), x, y] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            let field = live.page.time_field_at(loom_runtime::identity::InstanceId(id as u64), point, &mut live.metrics).ok()??;
+            w.byte(field.map_or(u8::MAX, |field| field as u8))?;
         }
         [Input::Text("forgetCode"), Input::Int(id)] => {
             w.byte(page.forget_code(loom_runtime::identity::InstanceId(id as u64)).into())?;
@@ -1729,6 +1944,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             page.skip_next_entrances();
             w.byte(1)?;
         }
+        [Input::Text("soundPlaces"), ref ways @ ..] => super::audio::places(page, ways, &mut w)?,
         [Input::Text("physicsPaused")] => {
             w.byte(super::audio::physics_paused(&page.snapshot().ok()?).into())?;
         }
@@ -1747,7 +1963,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("bodyPose"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
-            w.floats(&page.snapshot().ok()?.display.drawing()?.body_pose(id)?)?;
+            if let Some(pose) = page.snapshot().ok()?.display.drawing()?.body_pose(id) {
+                w.floats(&pose)?;
+            } else {
+                w.floats(&page.panel_pose(id)?)?;
+            }
         }
         [Input::Text("gamePictures")] => {
             let s = page.snapshot().ok()?;
@@ -1809,14 +2029,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(held.into())?;
             w.byte(active.into())?;
         }
-        [Input::Text("physicsPointer"), phase, x, y, way] => {
-            let scene = row_ways::rows(page, &[way])?.pop()??;
-            let (event, id, fields) = page.scene_pointer(scene.0, integer(phase)?, [number(x)?, number(y)?])?;
-            super::write_physics_event(&mut w, event, &id, fields)?;
-        }
         [Input::Text("physicsPointer"), phase, x, y] => {
-            let (event, id, fields) = page.physics_pointer(integer(phase)?, [number(x)?, number(y)?])?;
-            super::write_physics_event(&mut w, event, &id, fields)?;
+            super::write_pointer(&mut w, page, integer(phase)?, number(x)?, number(y)?)?;
         }
         [Input::Text("movingOffset"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
@@ -1989,7 +2203,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }).ok()?;
         }
         [Input::Text(kind @ ("hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap")), x, y] => {
-            let hit = page.hit_target(Point { x: number(x)?, y: number(y)? }, |_, target| match kind {
+            let point = Point { x: number(x)?, y: number(y)? };
+            if kind == "hitPager" && page.paging_blocked(point, None).ok()? {
+                return None;
+            }
+            let hit = page.hit_target(point, |_, target| match kind {
                 "hitDrag" => target.on_drag.is_some(),
                 "hitPager" => target.scroll_policy.pager,
                 "hitStrip" => !target.scroll_policy.pager && target.scroll.is_some_and(|s| s.horizontal && s.furthest > 1.),
@@ -2003,7 +2221,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let at = hit?.instance;
                 let session = page.snapshot().ok()?.session;
                 w.u32(crate::mac_display::name(session.instances(), at as usize))?;
-                host::append_element(session, at, &mut w.0)?;
+                host::append_target(session, at, &mut w.0)?;
             }
         }
         [Input::Text("finger"), x, y, Input::Bool(in_scroll)] => {
@@ -2044,7 +2262,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.count(action.index)?;
                 w.floats(&[rect.x, rect.y, rect.width, rect.height])?;
                 let frame = lent_frame(&mut live.page, hit.instance)?;
-                write_lent_target(&live.page, hit.instance, frame, false, &mut w)?;
+                write_lent_target(&live.page, hit.instance, frame, Loan::Action, &mut w)?;
             }
         }
         [Input::Text(name @ ("contextMenu" | "pageMenu")), x, y, Input::Bool(text_menu), ref args @ ..] => {
@@ -2221,7 +2439,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 None => live.page.cursor_kind_at(point, buttons).ok()?,
             };
             let (look, tooltip) = live.page.pointer_look(point).ok()?;
-            w.byte(u8::from(!look.held && (look.changed || changed)) | (u8::from(text.is_some()) << 1) | (u8::from(look.left) << 2))?;
+            let decides = hit.is_some_and(|h| matches!(h.press, Some(super::TextPress::Hidden | super::TextPress::Action(_))));
+            w.byte(u8::from(!look.held && (look.changed || changed)) | (u8::from(decides) << 1) | (u8::from(look.left) << 2))?;
             w.u32(cursor.unwrap_or(u32::MAX))?;
             for id in [look.color, look.content, look.tooltip.map(|t| t.0)] {
                 w.u64(id.map_or(u64::MAX, |id| id.0))?;
@@ -2259,7 +2478,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             if let Some(local) = point { w.floats(&[local.x - frame.x, local.y - frame.y])?; }
             frame.x += origin.x;
             frame.y += origin.y;
-            write_lent_target(page, at, frame, false, &mut w)?;
+            write_lent_target(page, at, frame, Loan::Action, &mut w)?;
         }
         [Input::Text("text"), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
@@ -2540,52 +2759,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("built"), Input::Text(name)] => {
             w.byte(page.snapshot().ok()?.session.has_built_element(name).ok()?.into())?;
         }
-        [Input::Text("findReveal"), node, name, scale, Input::List(rects), ref rest @ ..] => {
-            let local = match rest {
-                [] => false,
-                [Input::Bool(flag)] => *flag,
-                _ => return None,
-            };
-            let snapshot = page.snapshot().ok()?;
-            let items = snapshot.session.instances();
-            let at = match (node, name) {
-                (Input::Int(node), Input::Int(name)) => items.iter().enumerate().position(|(i, item)| {
-                    i64::from(item.node.0) == node && i64::from(crate::mac_display::name(items, i)) == name
-                })?,
-                (path @ Input::List(_), Input::Null) => {
-                    let id = row_ways::rows(page, &[path])?.pop()??;
-                    snapshot.layout.mounted_instance(id)? as usize
-                }
-                _ => return None,
-            };
-            let origin = if local {
-                snapshot.layout.text_frame_in_page(snapshot.layout.element(at)?)
-            } else {
-                loom_runtime::model::Frame::default()
-            };
-            let frame = |value| {
-                let [x, y, width, height] = *super::list(value)? else { return None; };
-                let rect = loom_runtime::model::Frame { x: number(x)? + origin.x, y: number(y)? + origin.y, width: number(width)?, height: number(height)? };
-                (rect.width >= 0. && rect.height > 0. && (rect.x + rect.width).is_finite() && (rect.y + rect.height).is_finite()).then_some(rect)
-            };
-            let (head, rest) = rects.split_first()?;
-            let first = frame(*head)?;
-            let mut span = first;
-            for &row in rest {
-                let r = frame(row)?;
-                let right = (span.x + span.width).max(r.x + r.width);
-                let bottom = (span.y + span.height).max(r.y + r.height);
-                span.x = span.x.min(r.x);
-                span.y = span.y.min(r.y);
-                span.width = right - span.x;
-                span.height = bottom - span.y;
-            }
-            for (at, across, target) in snapshot.layout.reveal_text(at, first, span, number(scale)?)? {
-                w.u32(at)?;
-                w.byte(u8::from(across))?;
-                w.floats(&[target])?;
-            }
-        }
         [Input::Text("boundLists"), slot, field] => {
             let session = page.snapshot().ok()?.session;
             let field = match field { Input::Null => None, Input::Text(name) => Some(name), _ => return None };
@@ -2704,139 +2877,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let hint = super::optional_integer(hint)?;
             w.u32(page.with_session(|s| s.lazy_index(node, key, hint)).ok()??)?;
         }
-        [Input::Text("findInputs"), node] => {
-            let snapshot = page.snapshot().ok()?;
-            let id = search_identity(snapshot.session, integer(node)?)?;
-            let (revision, _, slots) = snapshot.session.search_inputs(id).ok()?;
-            w.u64(revision)?;
-            for slot in slots { w.u32(slot.0.into())?; }
-        }
-        [Input::Text("findScope"), Input::Int(node)] => {
-            let snapshot = page.snapshot().ok()?;
-            let (_, id, width) = search_list(&snapshot, u32::try_from(node).ok()?)?;
-            w.u32(snapshot.session.lazy_rows(id)?.0)?;
-            w.floats(&[width])?;
-            w.u64(snapshot.session.search_inputs(id).ok()?.1)?;
-            w.u64(id.0)?;
-        }
-        [Input::Text(mode @ ("findRowTree" | "findRow")), node, index, width, limit] => {
-            let node = integer::<u32>(node)?;
-            let index = integer::<u32>(index)?;
-            let limit = integer::<usize>(limit)?;
-            let width = match width {
-                Input::Null if mode == "findRow" => return None,
-                Input::Null => None,
-                raw => Some(number(raw).filter(|w| w.is_finite() && *w > 0.)?),
-            };
-            let snapshot = page.snapshot().ok()?;
-            let id = search_identity(snapshot.session, node)?;
-            let asker = live.metrics.hosted.as_ref()?.asker;
-            let library = std::sync::Arc::new(super::library::Library::hosted(asker, true));
-            let mut isolated = super::Hosted::new(asker, true);
-            page.with_session(|session| session.project_search_row(id, index, Some(library.environment()), limit, |row| {
-                let mut layout = loom_runtime::layout::page::PageLayout::default();
-                if let Some(width) = width {
-                    let mut host = RowMeasure(&mut isolated);
-                    let measured = layout.measure_root(row, &mut host, super::Size { width, height: f64::INFINITY })?;
-                    if !measured.width.is_finite() || !(measured.height > 0. && measured.height <= 32768.) { return Ok(None); }
-                    layout.layout(row, &mut host, super::Size { width, height: measured.height })?;
-                    if mode == "findRow" {
-                        return Ok(search_row(&mut w, row, &layout, 1));
-                    }
-                    if w.floats(&[width, measured.height]).is_none() { return Ok(None); }
-                }
-                Ok((|| {
-                    w.value(row.values(), row.instances().get(1)?.row_key?, 0)?;
-                    write_row_tree(row, &layout, 1, &mut w)
-                })())
-            })).ok()??;
-        }
-        [Input::Text("findRow"), Input::Int(node), Input::Int(index)] => {
-            let snapshot = page.snapshot().ok()?;
-            let (list, id, width) = search_list(&snapshot, u32::try_from(node).ok()?)?;
-            let index = u32::try_from(index).ok()?;
-            if let Some((at, _)) = snapshot.session.instances().iter().enumerate().find(|(_, i)| i.parent == Some(list) && i.row_index == Some(index)) {
-                search_row(&mut w, snapshot.session, snapshot.layout, at)?;
-            } else {
-                let mut host = RowMeasure(live.metrics.hosted.as_mut()?);
-                page.with_session(|session| session.with_search_row(id, index, |row| {
-                    let mut layout = loom_runtime::layout::page::PageLayout::default();
-                    layout.layout(row, &mut host, super::Size { width, height: 32768. })?;
-                    Ok(search_row(&mut w, row, &layout, 1))
-                })).ok()??;
-            }
-        }
-        [Input::Text("findRowTarget"), Input::Int(node), Input::Int(index)] => {
-            let snapshot = page.snapshot().ok()?;
-            let (mut at, id, _) = search_list(&snapshot, u32::try_from(node).ok()?)?;
-            loop {
-                let item = snapshot.session.instances().get(at as usize)?;
-                if item.kind == loom_runtime::layout::tree::Kind::Scroll as u8 {
-                    let scroll = snapshot.layout.element(at as usize)?;
-                    let (list, origin, rows) = snapshot.layout.pin_rows(scroll)?;
-                    if list != id { return None; }
-                    let height = snapshot.layout.layout.tree.n(scroll).frame.height;
-                    w.u32(at)?;
-                    w.floats(&[origin + rows.offsets.get(usize::try_from(index).ok()?)? - height / 2.])?;
-                    break;
-                }
-                at = item.parent?;
-            }
-        }
-        [Input::Text("findLeaves")] => {
-            use loom_runtime::layout::{style::flag, tree::Kind};
-            let snapshot = page.snapshot().ok()?;
-            let session = snapshot.session;
-            let tree = &snapshot.layout.layout.tree;
-            let instances = session.instances();
-            let mut ancestors = Vec::with_capacity(instances.len());
-            let mut bytes = Vec::new();
-            let mut count = 0u32;
-            let mut missing = false;
-            w.byte(0)?;
-            w.u32(0)?;
-            for (at, item) in instances.iter().enumerate() {
-                let (parent, scroll) = match item.parent {
-                    Some(i) => *ancestors.get(i as usize)?,
-                    None => (true, u32::MAX),
-                };
-                let element = snapshot.layout.element(at)?;
-                let chosen = tree.n(element).kind.transparent()
-                    || tree.host(element).is_none_or(|pe| tree.n(pe).kind != Kind::Fits || tree.chosen(pe) == element);
-                let visible = parent && chosen && tree.is_live(element) && !tree.style(element).has(flag::HIDDEN)
-                    && !is_transparent(session, item.properties.slice(session.properties())?);
-                let kind = Kind::from_code(item.kind);
-                ancestors.push((visible, if matches!(kind, Some(Kind::Scroll | Kind::HScroll)) { at as u32 } else { scroll }));
-                if !visible {
-                    continue;
-                }
-                if tree.is_lazy(element) && tree.children(element).len() < tree.rows(element).count() {
-                    missing = true;
-                }
-                if kind != Some(Kind::Text) || item.properties.slice(session.properties())?.iter().any(|p| {
-                    p.key == 244 && !matches!(p.value, loom_runtime::model::Value::Null)
-                }) {
-                    continue;
-                }
-                if count >= 65536 {
-                    missing = true;
-                    break;
-                }
-                host::element_into(&snapshot, at as u32, &mut bytes)?;
-                let (clip_state, content, clip) = snapshot.layout.text_document_clip(element);
-                w.u32(item.node.0)?;
-                w.u32(crate::mac_display::name(instances, at))?;
-                w.u32(scroll)?;
-                w.count(bytes.len())?;
-                w.put(&bytes)?;
-                w.byte(u8::from(snapshot.layout.is_uncovered(element)))?;
-                w.byte(clip_state)?;
-                w.floats(&[content.width, content.height, clip.x, clip.y, clip.width, clip.height])?;
-                count += 1;
-            }
-            w.0[0] = u8::from(missing);
-            w.0[1..5].copy_from_slice(&count.to_le_bytes());
-        }
         [Input::Text("restPager"), instance] => {
             page.rest_pager(integer(instance)?)?;
             w.byte(1)?;
@@ -2936,8 +2976,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let deferred_page = node.has(bit::DEFERRED) && tree.host(element).is_some_and(|parent| tree.is_pager(parent));
                 let measured = placement && node.has(bit::MEASURED) && !deferred_page;
                 let pager = placement && tree.is_pager(element);
-                let table = (placement && list).then(|| tree.rows(element)).filter(|r| {
-                    r.offsets.len() == r.elements.len() && r.heights.len() == r.elements.len()
+                let table = (host && list).then(|| tree.rows(element)).filter(|r| {
+                    let count = r.elements.len();
+                    r.offsets.len() == count && r.heights.len() == count && (placement
+                        || live.scrolls.rows.get(&item.identity).is_some_and(|told| told.0 != r.total || told.1 != r.offsets)
+                            && snapshot.session.lazy_rows(item.identity).is_some_and(|rows| rows.0 as usize == count))
                 });
                 w.byte(u8::from(node.has(bit::RTL)) | u8::from(node.has(bit::MIRRORED)) << 1
                     | u8::from(scroll.is_some()) << 2 | u8::from(host_list) << 3
@@ -2957,8 +3000,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     w.floats(&[s.content.width, s.content.height, s.offset.x, s.offset.y, s.lead])?;
                     if placement {
                         w.u64(item.identity.0)?;
-                        if let Some(anchor) = live.scrolls.anchors.get(&item.identity)
-                            && (s.anchor_shift != anchor.shift || anchor.placed.is_some()) {
+                        if let Some(anchor) = live.scrolls.anchors.get(&item.identity) {
                             let row = if pager { None } else { anchor.row };
                             placed.push(PlacedAnchor { scroll: element, shift: s.anchor_shift, row, matched: false, basis: None });
                         }
@@ -2993,6 +3035,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     w.floats(&r.heights)?;
                     w.count(r.headers.len())?;
                     for &header in &r.headers { w.count(header)?; }
+                    let told = live.scrolls.rows.entry(item.identity).or_default();
+                    told.0 = r.total;
+                    told.1.clone_from(&r.offsets);
                 }
                 if host_list {
                     let (visible, pin) = if list {
@@ -3024,6 +3069,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     anchor.placed = Some(report.shift - moved_index);
                 }
             }
+            live.scrolls.rows.retain(|&id, _| snapshot.session.lazy_rows(id).is_some());
             if host { page.tell_offsets(told); }
         }
         [Input::Text("frame"), way @ Input::List(_)] => {
@@ -3088,7 +3134,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("style"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let snapshot = page.snapshot().ok()?;
-            host::append_element(snapshot.session, at, &mut w.0)?;
+            host::append_target(snapshot.session, at, &mut w.0)?;
         }
         [Input::Text("keyframes"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
@@ -3221,18 +3267,21 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 _ => return None,
             };
             let frame = page.inspected_frame(at).ok()?;
-            write_lent_target(page, at, frame, true, &mut w)?;
+            write_lent_target(page, at, frame, Loan::Inspection, &mut w)?;
         }
         [Input::Text("lentRow"), Input::Int(node), Input::Int(name)] => {
             let at = resolve(page, node, name)?;
-            write_lent_row(page, at, &mut w)?;
+            let frame = lent_frame(page, at)?;
+            write_lent_target(page, at, frame, Loan::Action, &mut w)?;
         }
-        [Input::Text("lentRow"), target @ (Input::Int(_) | Input::Bool(true))] => {
+        [Input::Text(kind @ ("lentRow" | "pointerRow")), target @ (Input::Int(_) | Input::Bool(true))] => {
             let at = match target {
                 Input::Int(identity) => instance(page, identity)?,
                 _ => page.snapshot().ok()?.layout.mounted_instance(page.activated()?)?,
             };
-            write_lent_row(page, at, &mut w)?;
+            let frame = lent_frame(page, at)?;
+            let loan = if kind == "pointerRow" { Loan::Pointer } else { Loan::Action };
+            write_lent_target(page, at, frame, loan, &mut w)?;
         }
         [Input::Text("horizontalSwipe"), x, y] => {
             let (kind, local_x, width) = page.horizontal_swipe(loom_runtime::controls::Point { x: number(x)?, y: number(y)? }).ok()?;
@@ -3327,7 +3376,7 @@ fn write_hit_frame(page: &loom_runtime::page::Page<'_>, hit: loom_runtime::contr
 }
 
 pub(super) fn write_row_tree(session: &super::Session<'_>, layout: &loom_runtime::layout::page::PageLayout, at: u32, w: &mut Writer) -> Option<()> {
-    write_tree(session, Some(layout), at, w, &[], None, host::append_element)
+    write_tree(session, Some(layout), at, w, &[], None, host::append_target)
 }
 
 fn write_tree(
@@ -3373,7 +3422,7 @@ fn write_tree(
 
 pub(super) fn write_target(session: &loom_runtime::session::Session<'_>, at: u32, w: &mut Writer) -> Option<()> {
     write_locals(session, at, w, None, std::iter::empty())?;
-    host::append_element(session, at, &mut w.0)
+    host::append_target(session, at, &mut w.0)
 }
 
 fn write_locals<'a>(
@@ -3417,16 +3466,14 @@ fn write_page_frame(
     w.floats(&[f.x, f.y, f.width, f.height])
 }
 
-fn write_lent_row(page: &mut loom_runtime::page::Page<'_>, at: u32, w: &mut Writer) -> Option<()> {
-    let frame = lent_frame(page, at)?;
-    write_lent_target(page, at, frame, false, w)
-}
+enum Loan { Inspection, Action, Pointer }
 
 fn lent_frame(page: &mut loom_runtime::page::Page<'_>, at: u32) -> Option<Frame> {
     page.control_frame(at).or_else(|_| page.inspected_frame(at)).ok()
 }
 
-fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_runtime::model::Frame, with_path: bool, w: &mut Writer) -> Option<()> {
+fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_runtime::model::Frame, loan: Loan, w: &mut Writer) -> Option<()> {
+    let with_path = matches!(loan, Loan::Inspection);
     let snapshot = page.snapshot().ok()?;
     let session = snapshot.session;
     let items = session.instances();
@@ -3461,11 +3508,17 @@ fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_r
         }
         close_record(&mut w.0, start)?;
     }
-    write_target(session, at, w)
+    if matches!(loan, Loan::Pointer) { host::append_target(session, at, &mut w.0) }
+    else { write_target(session, at, w) }
 }
 
 pub(super) fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Option<u32> {
     page.snapshot().ok()?.session.instances().iter().position(|item| item.identity.0 == identity as u64).map(|at| at as u32)
+}
+
+fn lift(page: &mut loom_runtime::page::Page<'_>) -> Option<()> {
+    let lifted = super::media_slots::lifted(&page.snapshot().ok()?);
+    page.set_lifted(lifted).ok()
 }
 
 fn identity(page: &loom_runtime::page::Page<'_>, owner: Input<'_>) -> Option<i64> {
@@ -3481,6 +3534,17 @@ fn found_mark(mark: Input<'_>) -> Option<(Input<'_>, [f64; 4], Vec<Frame>)> {
     let numbers = |list: &[Input<'_>]| list.iter().map(|&side| number(side).filter(|side| side.is_finite())).collect::<Option<Vec<_>>>();
     let frames = numbers(sides)?.as_chunks().0.iter().map(|&[x, y, width, height]| Frame { x, y, width, height }).collect();
     Some((way, numbers(color)?.try_into().ok()?, frames))
+}
+
+fn editor_ranges<T>(input: Input<'_>, value: impl Fn(Input<'_>) -> Option<T>) -> Option<Vec<(std::ops::Range<usize>, T)>> {
+    let mut previous = 0;
+    super::list(input)?.iter().map(|&item| {
+        let &[start, end, payload] = super::list(item)? else { return None };
+        let range = integer(start)?..integer(end)?;
+        if range.start < previous || range.is_empty() { return None; }
+        previous = range.end;
+        Some((range, value(payload)?))
+    }).collect()
 }
 
 fn decode_host_text_batch(
@@ -3513,11 +3577,11 @@ fn decode_host_text_batch(
             0 if fields.len() == 8 => {
                 let width = number(fields[3])?;
                 let height = number(fields[4])?;
-                let baseline = match fields[5] {
+                let mut baseline = match fields[5] {
                     Input::Null => None,
                     v => Some(number(v)?),
                 };
-                let lines: u32 = integer(fields[6])?;
+                let mut lines: u32 = integer(fields[6])?;
                 let raw_steps = super::list(fields[7])?;
                 if bad_name || raw_steps.len() > MAX_STEPS {
                     HostTextEntry::Complex
@@ -3560,6 +3624,33 @@ fn decode_host_text_batch(
                                     x: number(step[9])?,
                                     baseline: number(step[10])?,
                                 }));
+                            }
+                            3 if step.len() == 10 => {
+                                use loom_render::text::editor::Underline;
+                                let area = Frame { y: number(step[2])?, height: number(step[3])?, ..Frame::default() };
+                                let scale = number(step[4])?;
+                                if !area.y.is_finite() || !area.height.is_finite() || !scale.is_finite() || scale <= 0. {
+                                    return None;
+                                }
+                                let marks = editor_ranges(step[5], |value| {
+                                    let Input::Bool(clause) = value else { return None };
+                                    Some(if clause { Underline::Clause } else { Underline::Marked })
+                                })?;
+                                let inks = editor_ranges(step[6], rgba)?;
+                                let origin = Point { x: number(step[7])?, y: number(step[8])? };
+                                let start = steps.len();
+                                let editor = crate::find::<crate::text_editor::Kept>(integer(step[1])?)?;
+                                let metrics = editor.try_lock().ok()?.layout.draw(area, scale, origin, &marks, &inks, &mut steps)?;
+                                if matches!(step[9], Input::Null) {
+                                    (lines, baseline) = metrics;
+                                } else {
+                                    let current = rgba(step[9])?;
+                                    for step in &mut steps[start..] {
+                                        if let HostTextStep::Letters(piece) = step {
+                                            piece.color.get_or_insert(current);
+                                        }
+                                    }
+                                }
                             }
                             _ => return None,
                         }
@@ -3684,6 +3775,102 @@ VStack(spacing: 0) {
 mod tests {
     use super::*;
     use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn transition_state_follows_the_drawn_picture_and_stops_at_protected_views() {
+        use crate::page::stage::{Reply, Stage, near};
+        for protected in [false, true] {
+            let guard = if protected { ".preventsCapture()" } else { "" };
+            let mut stage = Stage::open(&format!(r#"
+                state on = false
+                ZStack {{
+                    if on {{ Image("a").frame(width: 40, height: 40).id("a").transition("fade/1/linear+blur8|fade/1/linear+blur8") }}
+                }}{guard}.fillWidth().fillHeight()
+            "#));
+            stage.draw(0., &[]);
+            stage.draw(1., &[("on", Input::Bool(true))]);
+            let owner = Input::Int(stage.identity("a") as i64);
+            let pose = |stage: &Stage| query(stage.id, &[Input::Text("transitionState"), owner, Input::Double(4.)]);
+            let soft = |stage: &Stage| query(stage.id, &[Input::Text("blurredArt")]).unwrap();
+            stage.draw(1.5, &[]);
+            let art = stage.art();
+            if protected {
+                assert!(pose(&stage).is_none());
+                assert!(soft(&stage).is_empty());
+                assert!(query(stage.id, &[Input::Text("transitionState")]).is_none());
+            } else {
+                let bytes = pose(&stage).unwrap();
+                let [opacity, blur] = Reply(&bytes).numbers();
+                near(opacity, 0.5);
+                near(blur, 6.);
+                assert_eq!(&soft(&stage)[..5], &[1, 0, 0, 0, b'a']);
+                assert_eq!(stage.art(), art);
+            }
+            stage.draw(2.1, &[]);
+            stage.art();
+            assert!(pose(&stage).is_none());
+            stage.draw(3., &[("on", Input::Bool(false))]);
+            stage.art();
+            stage.draw(3.5, &[]);
+            stage.art();
+            let opacity = query(stage.id, &[Input::Text("transitionState"), owner, Input::Text("a")]);
+            if protected {
+                assert!(pose(&stage).is_none());
+                assert!(opacity.is_none());
+                assert!(soft(&stage).is_empty());
+            } else {
+                let values = opacity.unwrap();
+                assert_eq!(Reply(&values).numbers::<3>(), [1., 0.5, 0.5]);
+                let bytes = pose(&stage).unwrap();
+                let [opacity, blur, alpha, x, y, width, height] = Reply(&bytes).numbers();
+                assert_eq!([alpha, x, y, width, height], [0.5, 80., 80., 40., 40.]);
+                near(opacity, 0.5);
+                near(blur, 6.);
+                assert_eq!(&soft(&stage)[..5], &[1, 0, 0, 0, b'a']);
+                assert_eq!(query(stage.id, &[Input::Text("transitionState")]), Some(vec![1, 1, 0, 0, 0]));
+            }
+            stage.draw(4., &[]);
+            assert!(pose(&stage).is_none());
+            assert!(soft(&stage).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_lifted_child_outlasts_its_departing_block_until_the_last_frame() {
+        use crate::page::stage::Stage;
+        for protected in [false, true] {
+            let guard = if protected { ".preventsCapture()" } else { "" };
+            let mut stage = Stage::open(&format!(r#"
+                state on = true
+                ZStack {{
+                    if on {{
+                        ZStack {{
+                            Image("text").frame(width: 40, height: 40).id("text").transition("|fade/1/linear+blur8+lift")
+                            Image("photo").frame(width: 40, height: 40)
+                        }}.scale(0.5).transition("|fade/0.2/linear").id("block")
+                    }}
+                    Image("next").frame(width: 40, height: 40).id("next")
+                }}{guard}.fillWidth().fillHeight()
+            "#));
+            stage.draw(0., &[]);
+            stage.art();
+            let block = stage.identity("block") as i64;
+            let other = stage.identity("next") as i64;
+            let text = Input::Int(stage.identity("text") as i64);
+            let lifts = |owner| query(stage.id, &[Input::Text("transitionState"), Input::Int(owner), text]);
+            assert_eq!(lifts(block), (!protected).then_some(vec![1]));
+            assert_eq!(lifts(other), (!protected).then_some(vec![0]));
+            let pose = |stage: &Stage| query(stage.id, &[Input::Text("transitionState"), text, Input::Double(0.)]);
+            stage.draw(1., &[("on", Input::Bool(false))]);
+            stage.art();
+            stage.draw(1.5, &[]);
+            stage.art();
+            assert_eq!(pose(&stage).is_some(), !protected);
+            stage.draw(2.1, &[]);
+            stage.art();
+            assert!(pose(&stage).is_none());
+        }
+    }
 
     #[test]
     fn a_finger_drags_a_slider_at_once_but_waits_on_a_row_inside_a_list() {
@@ -3983,6 +4170,10 @@ VStack {
         assert_eq!(next[0], 1);
         assert_eq!(next[1..], fields[8..16]);
         assert_eq!(step(false, Input::Int(first)), next);
+        let second = i64::from_le_bytes(fields[8..16].try_into().unwrap());
+        let wrapped = step(true, Input::Int(second));
+        assert_eq!((wrapped[0], &wrapped[1..]), (1, &fields[..8]));
+        assert_eq!(step(false, Input::Int(second)), wrapped);
         assert_eq!(step(true, Input::Null)[1..], fields[..8]);
         assert!(crate::free(id));
     }
@@ -4211,6 +4402,86 @@ ScrollView {
     }
 
     #[test]
+    fn a_hidden_wallpaper_stops_drawing_before_its_clock_is_released() {
+        use crate::page::stage::Stage;
+        let mut stage = Stage::open(r##"state phase = 0
+            state shown = true
+            ZStack { if shown { Rect().gradient(colors: ["#7FA381", "#FFF5C5", "#336F55", "#FBE37D"], type: "wallpaper", phase: phase).frame(width: 60, height: 60) } }"##);
+        let counts = |stage: &Stage| {
+            let data = query(stage.id, &[Input::Text("wallpaperCounts")]).unwrap();
+            let mut reply = crate::page::stage::Reply(&data);
+            (reply.count(), reply.count())
+        };
+        stage.draw(0., &[]);
+        assert_eq!(counts(&stage), (1, 1));
+        stage.draw(1., &[("phase", Input::Int(1))]);
+        stage.draw(1.4, &[]);
+        stage.draw(1.5, &[]);
+        stage.draw(2., &[("shown", Input::Bool(false))]);
+        assert_eq!(counts(&stage), (0, 1));
+        stage.size[0] += 1.;
+        stage.draw(3., &[]);
+        assert_eq!(counts(&stage), (0, 0));
+    }
+
+    #[test]
+    fn protected_groups_hide_path_and_shader_observations() {
+        use crate::page::stage::Stage;
+        use Input::Text;
+        let mut stage = Stage::open(r##"VStack {
+            Path("M0 0 L10 0 L10 10 Z").border("#3366cc", 2).frame(width: 40, height: 40).id("edge")
+            MetalView("blob", animated: true).frame(width: 60, height: 60).id("fill")
+        }.preventsCapture()"##);
+        stage.draw(0., &[]);
+        assert!(query(stage.id, &[Text("pathCommands"), Text("edge")]).is_none());
+        assert!(query(stage.id, &[Text("shaderSeconds"), Text("fill")]).is_none());
+    }
+
+    #[test]
+    fn path_commands_distinguish_the_fill_from_the_stroke() {
+        use crate::page::stage::Stage;
+        use Input::Text;
+        let mut stage = Stage::open(r##"VStack {
+            Path("M0 0 L10 0 L10 10 Z").border("#3366cc", 2).frame(width: 40, height: 40).id("edge")
+            Path("M0 0 L10 0 L10 10 Z").fill("#3366cc").border("#22aa55", 1).frame(width: 40, height: 40).id("both")
+        }"##);
+        stage.draw(0., &[]);
+        let paths = |id| crate::with_page_snapshot(id, |s| {
+            s.display.drawing().unwrap().paths.iter().filter_map(|path| path.text().cloned()).collect::<Vec<_>>()
+        }).unwrap();
+        let original = paths(stage.id);
+        assert!(!original.is_empty());
+        for now in [0.1, 0.2] {
+            stage.draw(now, &[]);
+            let retained = paths(stage.id);
+            assert_eq!(retained.len(), original.len());
+            assert!(retained.iter().zip(&original).all(|(a, b)| std::sync::Arc::ptr_eq(a, b)));
+        }
+        let commands = |name| query(stage.id, &[Text("pathCommands"), Text(name)]);
+        assert_eq!(commands("edge").unwrap(), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(commands("both").unwrap(), [1, 0, 0, 0, 2, 0, 0, 0]);
+        assert!(commands("missing").is_none());
+    }
+
+    #[test]
+    fn shader_observations_follow_the_named_fill_and_the_effect_lifetime() {
+        use crate::page::stage::Stage;
+        use Input::{Bool, Text};
+        let mut stage = Stage::open(r#"state on = true
+            VStack {
+                MetalView("blob", animated: true).frame(width: 60, height: 60).id("fill")
+                Rect().frame(width: 60, height: 40).shader(on ? "wave" : null, animated: true)
+            }"#);
+        stage.draw(0., &[]);
+        stage.draw(0.5, &[]);
+        assert_eq!(query(stage.id, &[Text("shaderSeconds"), Text("fill")]).unwrap(), 0.5f64.to_le_bytes());
+        assert!(query(stage.id, &[Text("shaderSeconds"), Text("unknown")]).is_none());
+        assert_eq!(query(stage.id, &[Text("effectClockCount")]).unwrap(), 1u32.to_le_bytes());
+        stage.draw(1., &[("on", Bool(false))]);
+        assert_eq!(query(stage.id, &[Text("effectClockCount")]).unwrap(), 0u32.to_le_bytes());
+    }
+
+    #[test]
     fn shader_texture_checks_the_named_layer_and_its_branch() {
         let id = test_page(r#"VStack {
             Rect().frame(width: 8, height: 8).id("art")
@@ -4272,6 +4543,24 @@ ScrollView {
         let names = query(id, &[Input::Text("namedParts"), Input::Text("row")]).unwrap();
         assert!(names.windows(5).any(|part| part == b"badge"));
         assert!(!names.windows(7).any(|part| part == b"private"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn pointer_rows_leave_the_pack_local_for_the_action() {
+        let id = test_page(r#"state picked = 0
+VStack { for pack in [["id": 7, "files": range(500)]] key pack.id {
+    Rect().frame(width: 40, height: 30).id("cell").onTap { picked = pack.id }
+} }"#);
+        let named = query(id, &[Input::Text("lentRow"), Input::Text("cell")]).unwrap();
+        let key = i64::from_le_bytes(named[..8].try_into().unwrap());
+        let read = |kind| query(id, &[Input::Text(kind), Input::Int(key)]).unwrap();
+        let pointer = read("pointerRow");
+        let action = read("lentRow");
+        let header = 8 + 4 + 4 + 1 + 4 * 8;
+        assert_eq!(pointer[..header], action[..header]);
+        assert!(action.len() > pointer.len() + 500);
+        assert!(action.ends_with(&pointer[header..]));
         assert!(crate::free(id));
     }
 
@@ -4870,27 +5159,7 @@ fn text_leaf_respects_the_requested_node_and_current_display_name() {
     assert!(crate::free(id));
 }
 
-#[test]
-fn text_search_reads_visible_instances_with_their_scroll_owner() {
-    let document = super::motion_tests::test_document(r#"ScrollView {
-    VStack {
-        Text("alpha")
-        VStack { Text("invisible") }.opacity(0)
-        Text("omega")
-    }
-}"#);
-    let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
-    let id = host::tests::hosted(&hex, 1);
-    let data = query(id, &[Input::Text("findLeaves")]).unwrap();
-    assert_eq!(u32::from_le_bytes(data[1..5].try_into().unwrap()), 2);
-    assert_ne!(u32::from_le_bytes(data[13..17].try_into().unwrap()), u32::MAX);
-    assert!(data.windows(5).any(|word| word == b"alpha"));
-    assert!(data.windows(5).any(|word| word == b"omega"));
-    assert!(!data.windows(9).any(|word| word == b"invisible"));
-    assert!(crate::free(id));
-}
-
-struct RowMeasure<'a>(&'a mut super::Hosted);
+pub(super) struct RowMeasure<'a>(pub(super) &'a mut super::Hosted);
 
 impl super::TextHost for RowMeasure<'_> {
     fn text(&mut self, _: super::TextItem<'_>, _: f64) -> super::TextAnswer {
@@ -4912,11 +5181,6 @@ fn list_at(session: &super::Session<'_>, node: u32) -> Option<usize> {
     lists.next().is_none().then_some(at)
 }
 
-fn search_identity(session: &super::Session<'_>, node: u32) -> Option<super::InstanceId> {
-    if session.trust() != super::Trust::App { return None; }
-    Some(session.instances()[list_at(session, node)?].identity)
-}
-
 fn is_transparent(session: &super::Session<'_>, props: &[loom_runtime::session::EvaluatedProperty]) -> bool {
     props
         .iter()
@@ -4925,7 +5189,24 @@ fn is_transparent(session: &super::Session<'_>, props: &[loom_runtime::session::
         .is_some_and(|p| session.values().double(p.value).is_some_and(|v| v <= 0.))
 }
 
-fn search_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: u32) -> Option<(u32, super::InstanceId, f64)> {
+pub(super) fn write_row_target(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: u32, row: u32, w: &mut Writer) -> Option<()> {
+    let (mut at, id, _) = search_list(snapshot, node)?;
+    loop {
+        let item = snapshot.session.instances().get(at as usize)?;
+        if item.kind == loom_runtime::layout::tree::Kind::Scroll as u8 {
+            let scroll = snapshot.layout.element(at as usize)?;
+            let (list, origin, rows) = snapshot.layout.pin_rows(scroll)?;
+            if list != id { return None; }
+            let height = snapshot.layout.layout.tree.n(scroll).frame.height;
+            w.u32(at)?;
+            w.byte(0)?;
+            return w.floats(&[origin + rows.offsets.get(row as usize)? - height / 2.]);
+        }
+        at = item.parent?;
+    }
+}
+
+pub(super) fn search_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: u32) -> Option<(u32, super::InstanceId, f64)> {
     let session = snapshot.session;
     let at = list_at(session, node)?;
     let item = &session.instances()[at];
@@ -4947,49 +5228,8 @@ fn search_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: u32) -> Op
         ancestor = source.parent;
     }
     let parent = snapshot.layout.element(item.parent? as usize)?;
-    let width = snapshot.layout.layout.tree.n(parent).frame.width;
+    let width = snapshot.layout.layout.tree.n(parent).frame.width - snapshot.layout.insets(parent).horizontal();
     (width.is_finite() && width > 0.).then_some((at.try_into().ok()?, item.identity, width))
-}
-
-fn search_row(w: &mut Writer, session: &super::Session<'_>, layout: &loom_runtime::layout::page::PageLayout, at: usize) -> Option<()> {
-    use loom_runtime::layout::{style::flag, tree::Kind};
-    let items = session.instances();
-    let row = items.get(at)?;
-    w.value(session.values(), row.row_key?, 0)?;
-    w.byte(0)?;
-    let start = w.0.len();
-    w.u32(0)?;
-    let tree = &layout.layout.tree;
-    let mut visible = vec![true];
-    let mut count = 0u32;
-    let mut bytes = Vec::new();
-    for (i, item) in items.iter().enumerate().skip(at + 1) {
-        let Some(parent) = item.parent.and_then(|p| (p as usize).checked_sub(at)) else { break };
-        let element = layout.element(i)?;
-        let props = item.properties.slice(session.properties())?;
-        let chosen = tree.n(element).kind.transparent()
-            || tree.host(element).is_none_or(|pe| tree.n(pe).kind != Kind::Fits || tree.chosen(pe) == element);
-        let shown = *visible.get(parent)? && chosen && tree.is_live(element) && !tree.style(element).has(flag::HIDDEN)
-            && !is_transparent(session, props);
-        visible.push(shown);
-        if !shown || item.kind != Kind::Text as u8 || props.iter().any(|p| p.key == 244 && !matches!(p.value, loom_runtime::model::Value::Null)) {
-            continue;
-        }
-        let frame = tree.n(element).frame;
-        if frame.width <= 0. || frame.height <= 0. { continue; }
-        bytes.clear();
-        host::append_element(session, i as u32, &mut bytes)?;
-        w.u32(item.node.0)?;
-        w.u32(crate::mac_display::name(items, i))?;
-        w.u32(u32::MAX)?;
-        w.floats(&[frame.width, frame.height])?;
-        w.count(bytes.len())?;
-        w.put(&bytes)?;
-        w.byte(u8::from(layout.is_uncovered(element)))?;
-        count += 1;
-    }
-    w.0[start..start + 4].copy_from_slice(&count.to_le_bytes());
-    Some(())
 }
 
 #[test]
@@ -5246,47 +5486,6 @@ fn mixed_row_keys_resolve_without_moving_the_list_window() {
 }
 
 #[test]
-fn find_reads_one_unmounted_row_without_changing_the_live_window() {
-    let document = super::motion_tests::test_document(r#"ScrollView { List { for i in range(200) key i { Text("term \(i)").frame(height: 40) } } }.frame(width: 300, height: 120)"#);
-    let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
-    let id = host::tests::hosted(&hex, 1);
-    let before = query(id, &[Input::Text("findLeaves")]).unwrap();
-    let handle = find::<PageHandle>(id).unwrap();
-    let node = {
-        let mut guard = handle.lock().unwrap();
-        let snapshot = guard.as_mut().unwrap().page.snapshot().unwrap();
-        snapshot.session.instances().iter().find(|i| snapshot.session.lazy_rows(i.identity).is_some()).unwrap().node.0
-    };
-    let get = |name, row| query(id, &[Input::Text(name), Input::Int(i64::from(node)), Input::Int(row)]);
-    let scope = query(id, &[Input::Text("findScope"), Input::Int(i64::from(node))]).unwrap();
-    assert_eq!(u32::from_le_bytes(scope[..4].try_into().unwrap()), 200);
-    let node_of_text = u32::from_le_bytes(before[5..9].try_into().unwrap());
-    let ordinal = u32::from_le_bytes(before[9..13].try_into().unwrap());
-    let rect = [Input::Int(1), Input::Int(40), Input::Int(52), Input::Int(16)];
-    let target = query(id, &[Input::Text("findReveal"), Input::Int(node_of_text.into()), Input::Int(ordinal.into()), Input::Int(2), Input::List(&[Input::List(&rect)])]).unwrap();
-    assert_eq!(target.len(), 13);
-    assert_eq!(target[4], 0);
-    assert!(f64::from_le_bytes(target[5..].try_into().unwrap()).is_finite());
-    let live = get("findRow", 0).unwrap();
-    assert!(live.windows(6).any(|s| s == b"term 0"));
-    let next = get("findRow", 177).unwrap();
-    assert!(next.windows(8).any(|s| s == b"term 177"));
-    assert!(get("findRow", 201).is_none());
-    let projected = |row, limit| query(id, &[
-        Input::Text("findRowTree"), Input::Int(i64::from(node)), Input::Int(row),
-        Input::Int(300), Input::Int(limit),
-    ]);
-    let isolated = projected(177, 2048).unwrap();
-    assert!(isolated.windows(8).any(|s| s == b"term 177"));
-    assert!(projected(177, 1).is_none());
-    assert!(projected(200, 2048).is_none());
-    assert_eq!(query(id, &[Input::Text("findScope"), Input::Int(i64::from(node))]).unwrap(), scope);
-    assert!(get("findRowTarget", 177).is_some());
-    assert_eq!(query(id, &[Input::Text("findLeaves")]).unwrap(), before);
-    assert!(crate::free(id));
-}
-
-#[test]
 fn holding_a_key_inside_an_underestimated_row_measures_it_first() {
     let id = super::motion_tests::test_page(include_str!("../../../../Tests/Fixtures/held-underestimated.loom"));
     let handle = find::<PageHandle>(id).unwrap();
@@ -5417,48 +5616,6 @@ VStack(spacing: 0) {
     assert_eq!(measured.len(), 16);
     assert!(f64_at(&measured, 0) >= 240. && f64_at(&measured, 8) >= 74.);
     assert!(crate::free(id));
-}
-
-#[test]
-fn find_handles_offscreen_scroll_reveal_clip_and_inactive_lists() {
-    let hex_of = |src: &str| {
-        let doc = super::motion_tests::test_document(src);
-        doc.iter().map(|b| format!("{b:02x}")).collect::<String>()
-    };
-    let id = host::tests::hosted(&hex_of(r#"VStack(spacing: 0) {
-        ScrollView {
-            VStack(spacing: 0) {
-                Rect().frame(height: 180)
-                Text("target")
-                Rect().frame(height: 180)
-            }
-        }.frame(width: 200, height: 100)
-    }"#), 1);
-    let data = query(id, &[Input::Text("findLeaves")]).unwrap();
-    assert_eq!(u32::from_le_bytes(data[1..5].try_into().unwrap()), 1);
-    let node = u32::from_le_bytes(data[5..9].try_into().unwrap());
-    let ordinal = u32::from_le_bytes(data[9..13].try_into().unwrap());
-    let rect = [Input::Double(0.), Input::Double(0.), Input::Double(40.), Input::Double(16.)];
-    let reveal = query(id, &[Input::Text("findReveal"), Input::Int(node.into()), Input::Int(ordinal.into()), Input::Double(2.), Input::List(&[Input::List(&rect)]), Input::Bool(true)]).unwrap();
-    assert_eq!(reveal.len(), 13);
-    assert_eq!(reveal[4], 0);
-    assert!(f64::from_le_bytes(reveal[5..].try_into().unwrap()) > 100.);
-    assert!(crate::free(id));
-    for src in [
-        r#"ViewThatFits { ScrollView { List { for i in range(10) { Text("a") } } }.frame(width: 1000) Text("b") }"#,
-        r#"state p = 0
-Pager(selection: $p) { Text("a") ScrollView { List { for i in range(10) { Text("b") } } } }"#,
-    ] {
-        let id = host::tests::hosted(&hex_of(src), 1);
-        let handle = find::<PageHandle>(id).unwrap();
-        let node = {
-            let mut g = handle.lock().unwrap();
-            let s = g.as_mut().unwrap().page.snapshot().unwrap();
-            s.session.instances().iter().find(|i| s.session.lazy_rows(i.identity).is_some()).unwrap().node.0
-        };
-        assert!(query(id, &[Input::Text("findScope"), Input::Int(i64::from(node))]).is_none());
-        assert!(crate::free(id));
-    }
 }
 
 #[test]
@@ -5634,6 +5791,18 @@ fn drop_registration_tracks_mounted_handlers() {
 }
 
 #[test]
+fn a_list_that_opens_empty_tells_that_its_rows_take_drops() {
+    for (row, takes) in [("Rect().onDrop { }", 1), ("Rect().onDropHover { }", 1), ("Rect()", 0)] {
+        let id = super::motion_tests::test_page(&format!(
+            "state rows = []\nScrollView {{ List {{ for item in rows key item {{ {row}.frame(height: 40) }} }} }}"
+        ));
+        assert_eq!(query(id, &[Input::Text("platformNodes"), Input::Bool(false)]).unwrap()[0], takes, "{row}");
+        assert_eq!(query(id, &[Input::Text("takesDrops")]).unwrap(), [0]);
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
 fn drawn_code_cells_report_only_opaque_public_digits() {
     let id = super::motion_tests::test_page(r#"
         state code = "37"
@@ -5721,6 +5890,56 @@ fn voice_playback_reports_the_current_cycle_and_held_scale() {
 
 #[cfg(test)]
 #[test]
+fn a_drawing_has_the_letters_of_its_area() {
+    use super::{motion_tests, with_page_snapshot};
+    use loom_runtime::layout::host_text::{HostTextEntry, HostTextStep};
+    use Input::{Bool, Int, List, Null, Text};
+
+    let document = motion_tests::test_document(r#"
+        state gen = 1
+        Text(spans: [["host": "editor", "gen": gen, "text": "ab\ncd"]])
+    "#);
+    let id = host::tests::hosted_document(&document, 1);
+    let editor = crate::text_editor::tests::opened("ab\ncd", 40.);
+    let marks = [List(&[Int(3), Int(4), Bool(false)])];
+    let blue = [Int(0), Int(0), Int(1), Int(1)];
+    let inks = [List(&[Int(4), Int(5), List(&blue)])];
+    let send = |generation, step: &[Input<'_>]| {
+        let entry = [Text("editor"), Int(generation), Int(0), Int(40), Int(40), Null, Int(0), List(&[List(step)])];
+        query(id, &[Text("hostTextLayouts"), List(&[List(&entry)])])
+    };
+    let stored = |generation| with_page_snapshot(id, |s| s.layout.host_text_layouts.get("editor", generation).cloned()).unwrap();
+    let mut step = [Int(3), Int(editor as i64), Int(20), Int(20), Int(2), List(&marks), List(&[]), Int(0), Int(0), Null];
+    assert_eq!(send(1, &step), Some(vec![1]));
+    let Some(HostTextEntry::Ready(first)) = stored(1) else { panic!() };
+    assert_eq!((first.lines, first.baseline), (1, Some(35.)));
+    let [HostTextStep::Letters(piece), HostTextStep::Fill { rect, color }] = &first.steps[..] else { panic!() };
+    assert_eq!((piece.text.as_str(), piece.x, piece.baseline), ("cd", 0., 35.));
+    assert_eq!((rect.x, rect.width, *color), (0., 10., Some([0., 0., 0., 1.])));
+    step[6] = List(&inks);
+    step[7] = Int(7);
+    step[8] = Int(-20);
+    step[9] = List(&[Int(1), Int(0), Int(0), Int(1)]);
+    assert_eq!(send(2, &step), Some(vec![1]));
+    step[4] = Int(0);
+    assert!(send(3, &step).is_none());
+    step[4] = Int(2);
+    let overlapping = [marks[0], marks[0]];
+    step[5] = List(&overlapping);
+    assert!(send(3, &step).is_none());
+    step[5] = List(&marks);
+    assert!(crate::free(editor));
+    assert!(send(3, &step).is_none());
+    let Some(HostTextEntry::Ready(second)) = stored(2) else { panic!() };
+    let [HostTextStep::Letters(c), HostTextStep::Letters(d), HostTextStep::Fill { rect, .. }] = &second.steps[..] else { panic!() };
+    assert_eq!((c.text.as_str(), c.x, c.baseline, c.color), ("c", 7., 15., Some([1., 0., 0., 1.])));
+    assert_eq!((d.text.as_str(), d.x, d.baseline, d.color), ("d", 17., 15., Some([0., 0., 1., 1.])));
+    assert_eq!((rect.x, rect.width), (7., 10.));
+    assert!(crate::free(id));
+}
+
+#[cfg(test)]
+#[test]
 fn host_text_layouts_round_trip_validate_replace_and_drop() {
     use super::{Output, frame, library, motion_tests, step, with_page_snapshot};
     use loom_runtime::layout::host_text::{HostTextEntry, HostTextStep};
@@ -5775,6 +5994,15 @@ fn host_text_layouts_round_trip_validate_replace_and_drop() {
     send_step(Some(&reg_names), None);
     assert!(motion_flag());
     assert_eq!(read_needed(), vec![("msg/1".to_owned(), 1)]);
+
+    let before = query(id, &[Input::Text("neededHostTexts")]).unwrap();
+    let register = |names| query(id, &[Input::Text("neededHostTexts"), Input::List(names)]);
+    assert_eq!(register(&[]), Some(0u32.to_le_bytes().to_vec()));
+    assert!(!motion_flag());
+    assert!(register(&[Input::Text("msg/1"), Input::Int(2)]).is_none());
+    assert!(!motion_flag());
+    assert_eq!(register(&reg_names), Some(before));
+    assert!(motion_flag());
 
     let fill_step = [
         Input::Int(0), Input::Double(1.25), Input::Double(2.5), Input::Double(30.75), Input::Double(14.5),

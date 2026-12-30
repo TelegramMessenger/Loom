@@ -1,18 +1,14 @@
-mod follow;
 mod menu_panel;
 mod navigation;
 mod roll;
 mod swipe;
 mod text_path;
 
-use super::{Number, guard, lend, lend_written};
+use super::{Number, guard, lend, lend_mut, lend_written};
 use loom_animation_clock::{
     self as clock, FramePacer, Kind, Preset, RatePreference, ResidualMotion, Timing,
 };
-use loom_motion::{
-    Rect,
-    modal::{self, ModalMotion},
-};
+use loom_motion::{Rect, modal};
 
 impl Number for FramePacer {}
 
@@ -50,20 +46,6 @@ struct SpringResponse {
     damping: f64,
 }
 
-#[repr(C)]
-#[derive(Default)]
-struct Sample {
-    rect: Rect,
-    fraction: f64,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Playback {
-    duration: f64,
-    count: usize,
-}
-
 control_calls! {
     fn loom_pacer_new() -> FramePacer = FramePacer::default(), FramePacer::default();
     fn loom_pacer_resume(state:*mut FramePacer, now:f64) -> () = (), {
@@ -98,7 +80,6 @@ control_calls! {
     };
     fn loom_clock_clamp_period(delta:f64) -> f64 = 0., clock::clamped_frame_period(delta);
     fn loom_clock_requested_fps(rate:f64, untrusted:bool) -> f64 = 0., clock::clamped_requested_fps(rate, untrusted);
-    fn loom_clock_bench_rate(requested:i64) -> i64 = 1, clock::clamped_bench_rate(requested);
 }
 
 #[repr(C)]
@@ -172,16 +153,7 @@ control_calls! {
     };
 }
 
-control_calls! {
-    fn loom_modal_motion(control:Rect, modal:Rect, opening:bool, start:Rect) -> ModalMotion = ModalMotion::default(),
-        ModalMotion::transition(control, modal, opening, Some(start));
-    fn loom_modal_sample(motion:ModalMotion, fraction:f64) -> Sample = Sample::default(), {
-        let (rect, fraction) = motion.sample(fraction);
-        Sample { rect, fraction }
-    };
-}
-
-use loom_motion::{Point, Size, modal::{Corners, Landing, ModalMorphFrame, ModalMorphPlayer, ModalMorphStyle, Morph, PlayerConfig}};
+use loom_motion::{Point, Size, modal::{Corners, Landing, ModalMorphFrame, ModalMorphPlayer, ModalMorphStyle, PlayerConfig}};
 use std::sync::Mutex;
 
 #[repr(C)]
@@ -210,7 +182,7 @@ impl From<Style> for ModalMorphStyle {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Frame {
     fraction: f64,
     rect: Rect,
@@ -271,53 +243,48 @@ impl From<Option<modal::Finish>> for Ending {
     }
 }
 
-use modal::presentation;
+use modal::{order, presentation, resize};
 
 control_calls! {
-    fn loom_modal_presentation(effect:bool,below:bool,redirects:bool,passive:bool,full:bool,sheet:bool) -> presentation::Presentation = Default::default(),
-        presentation::presentation(effect, below, redirects, passive, full, sheet);
-    fn loom_modal_events(bound:bool,overlay:bool,window:bool,passive:bool,redirects:bool) -> presentation::Events = Default::default(),
-        presentation::events(bound, overlay, window, passive, redirects);
-    fn loom_modal_visibility(attached:bool,closing:bool,passive:bool,common:bool) -> presentation::Visibility = Default::default(),
-        presentation::visibility(attached, closing, passive, common);
-    fn loom_modal_source(started:bool,view:bool,region:bool) -> presentation::Source = Default::default(),
-        presentation::source(started, view, region);
-    fn loom_modal_delays_close(duration:f64) -> bool = false, duration > 0.;
+    fn loom_modal_presentation(effect:bool,below:bool,redirects:bool,passive:bool,full:bool,sheet:bool,entrance:presentation::Entrance) -> presentation::Presentation = Default::default(),
+        presentation::presentation(effect, below, redirects, passive, full, sheet, entrance);
+    fn loom_modal_flight(started:bool,view:bool,region:bool,live:bool) -> presentation::Flight = Default::default(),
+        presentation::flight(started, view, region, live);
+    fn loom_modal_resize(size:Size, animated:bool, opening:bool, place:resize::Place) -> resize::Resize = Default::default(),
+        resize::resize(size, animated, opening, place);
+    fn loom_modal_order(members:*mut order::Member, count:usize, changing:isize, closing:bool) -> order::Order = order::Order::NONE,
+        super::lend_written(members, count, |members| members.map_or(order::Order::NONE, |members| order::order(members, changing, closing)));
+    fn loom_modal_overlay(overlays:*const order::Overlay, count:usize, request:order::Request) -> order::Choice = order::Choice::NONE,
+        super::lend(overlays, count, |overlays| overlays.map_or(order::Choice::NONE, |overlays| order::overlay(overlays, request)));
 }
 
-use modal::ModalMorphRun;
+impl Number for order::Member {}
+impl Number for order::Overlay {}
 
-impl Number for ModalMorphRun {}
-
-control_calls! {
-    fn loom_modal_run(opening:bool,lands:bool) -> ModalMorphRun = ModalMorphRun::default(), ModalMorphRun::new(opening, lands);
-    fn loom_modal_retarget(run:ModalMorphRun, modal:Rect, now:f64, begin:f64, scale:f64) -> ModalMotion = refused_motion(),
-        run.retargeted(modal, modal::springs(true), || modal::elapsed(now, begin, scale)).unwrap_or_else(refused_motion);
-    fn loom_modal_run_play(run:*mut ModalMorphRun,motion:ModalMotion,scale:f64) -> Playback = Playback::default(),
-        lend_written(run, 1, |runs| runs.and_then(|r| r.first_mut()).map_or_else(Playback::default, |r| {
-            let (duration, count) = r.play_segment(motion, scale);
-            Playback { duration, count }
-        }));
-    fn loom_modal_run_finish(run:*mut ModalMorphRun,generation:u64,cancel:bool) -> Ending = Ending::default(), {
-        lend_written(run, 1, |runs| {
-            let Some(run) = runs.and_then(|r| r.first_mut()) else { return Ending::default() };
-            if cancel {
-                return run.cancel().into();
-            }
-            match run.stopped(generation) {
-                modal::Stop::Outdated => Ending { outdated: true, ..Ending::default() },
-                modal::Stop::Waits => Ending::default(),
-                modal::Stop::Finishes => run.finish().into(),
-            }
-        })
-    };
+#[repr(C)]
+#[derive(Default)]
+struct Track {
+    duration: f64,
+    count: usize,
+    generation: u64,
 }
 
-fn refused_motion() -> ModalMotion {
-    let mut motion = ModalMotion::default();
-    motion.duration = -1.;
-    motion
+#[repr(C)]
+struct LandingPlace {
+    frame: Rect,
+    viewport: Rect,
+    origin: Point,
+    unit: Point,
+    live: bool,
 }
+
+impl From<LandingPlace> for Option<Landing> {
+    fn from(l: LandingPlace) -> Self {
+        l.live.then(|| Landing { origin: l.origin, unit: l.unit, ..Landing::new(l.frame, l.viewport) })
+    }
+}
+
+impl Number for Frame {}
 
 #[repr(C)]
 #[derive(Default)]
@@ -334,18 +301,19 @@ fn player<T: Default>(id: u64, sample: impl FnOnce(&mut ModalMorphPlayer) -> T) 
 }
 
 control_calls! {
-    fn loom_modal_frame(style:Style, control:Rect, modal:Rect, content_size:Size, anchor:Point, landing:Rect, viewport:Rect, live:bool, center:Point, fraction:f64, sample:Sample) -> Frame = Frame::default(), {
-        let landing = live.then(|| Landing::new(landing, viewport));
-        let morph = Morph { control, style: style.into(), content_size, anchor, landing };
-        morph.sampled_frame(modal, fraction, sample.rect, sample.fraction, |_| center).into()
-    };
     fn loom_modal_displayed(bounds:Rect, layer:Size, anchor:Point, a:f64, b:f64, c:f64, d:f64, tx:f64, ty:f64) -> Rect = bounds,
         modal::displayed_bounds(bounds, layer, anchor, [a, b, c, d, tx, ty]);
-    fn loom_modal_content(size:Size) -> Size = Size::default(), modal::content_size(size);
-    fn loom_modal_player(style:Style, control:Rect, modal:Rect, opening:bool, start:Rect, starting:bool, size:Size, viewport:Rect, live:bool, reduced:bool) -> crate::LoomBridgeAnswer = crate::FAILED_ANSWER, {
-        let config = PlayerConfig { opening, control, modal, starting: starting.then_some(start), size, style: style.into(), viewport: live.then_some(viewport), reduced };
+    fn loom_modal_player(style:Style, control:Rect, modal:Rect, opening:bool, start:Rect, starting:bool, size:Size, anchor:Point, landing:LandingPlace, reduced:bool) -> crate::LoomBridgeAnswer = crate::FAILED_ANSWER, {
+        let config = PlayerConfig { opening, control, modal, starting: starting.then_some(start), size, anchor, style: style.into(), landing: landing.into(), reduced };
         crate::keep(|_| 0, || ModalMorphPlayer::new(config).map(Mutex::new))
     };
+    fn loom_modal_track(id:u64, scale:f64, frames:*mut Frame, capacity:usize) -> Track = Track::default(), player(id, |p| {
+        let Some(track) = p.track(scale) else { return Track::default() };
+        if track.count <= capacity {
+            lend_mut(frames, capacity, |out| out.into_iter().flatten().zip(track.frames).for_each(|(out, frame)| *out = frame.into()));
+        }
+        Track { duration: track.duration, count: track.count, generation: track.generation }
+    });
     fn loom_modal_redirect(id:u64, modal:Rect, size:Size, now:f64, shadow:f64) -> Frame = Frame::default(), player(id, |p| {
         p.set_shadow_opacity(shadow);
         p.retarget(modal, size, now).map(Frame::from).unwrap_or_default()
@@ -358,22 +326,29 @@ control_calls! {
         let Some(tick) = p.advance(now) else { return Tick::default() };
         Tick { frame: tick.frame.into(), finish: tick.finish.into(), completed: tick.completed }
     });
-    fn loom_modal_cancel(id:u64) -> Ending = Ending::default(), player(id, |p| Ending::from(p.cancel()));
+    fn loom_modal_end(id:u64, generation:u64, cancelled:bool) -> Ending = Ending::default(), player(id, |p| {
+        if cancelled {
+            return p.cancel().into();
+        }
+        let (stop, finish) = p.end(generation);
+        Ending { outdated: stop == modal::Stop::Outdated, ..finish.into() }
+    });
 }
 
 #[derive(Default)]
 #[repr(C)]
-struct Pixels {
+struct Capture {
+    screen: Rect,
     width: isize,
     height: isize,
 }
 
 control_calls! {
-    fn loom_modal_screen_rect(rect:Rect,known:bool,height:f64) -> Rect = Rect::ZERO,
-        modal::cg_screen_rect(rect, known.then_some(height));
-    fn loom_modal_pixels(width:f64,height:f64,scale:f64) -> Pixels = Pixels::default(),
-        modal::snapshot_pixel_size(loom_motion::Size { width, height }, scale)
-            .map(|(width, height)| Pixels { width: width as isize, height: height as isize }).unwrap_or_default();
+    fn loom_modal_capture(rect:Rect,known:bool,height:f64,scale:f64) -> Capture = Capture::default(), {
+        let screen = modal::cg_screen_rect(rect, known.then_some(height));
+        let (width, height) = modal::snapshot_pixel_size(rect.size, scale).unwrap_or_default();
+        Capture { screen, width: width as isize, height: height as isize }
+    };
     fn loom_modal_blank(pixels:*const u8,count:usize,width:isize,height:isize,stride:isize,threshold:u8) -> bool = false,
         width > 0 && height > 0 && stride > 0 && super::lend(pixels, count, |input| input.is_some_and(|data|
             modal::is_mostly_blank(data, width as usize, height as usize, stride as usize, threshold)));

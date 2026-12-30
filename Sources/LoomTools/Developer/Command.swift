@@ -8,7 +8,9 @@ public struct LoomDeveloperCommand {
 
     public static let commands = LoomPortableCommandLine.sharedCommands.union(["task", "previews", "record", "budget", "bench", "validate", "query", "test", "shot", "tree", "profile", "run", "help", "--help", "-h"])
     public static func usage(_ program: String = "loomc") -> String {
-        LoomToolRequest.usage(program, ["--host-prelude"], developer: true)
+        let usage = LoomToolRequest.usage(program, ["--host-prelude"], developer: true)
+        return program == "loom" ? usage : usage.replacingOccurrences(
+            of: "(?m)^  \(NSRegularExpression.escapedPattern(for: program)) (test|tree|run|budget) ", with: "  loom-tools $1 ", options: .regularExpression)
     }
 
     private let currentDirectory: URL
@@ -33,6 +35,13 @@ public struct LoomDeveloperCommand {
         guard let command = input.first, !["help", "--help", "-h"].contains(command) else {
             let usage = Self.usage(program)
             return Result(ok: true, message: usage, payload: ["usage": usage])
+        }
+        switch command {
+        case "test", "tree", "run", "budget":
+            let message = "Run this command with loom-tools \(command)"
+            return Result(ok: false, message: message, payload: ["error": message], exitCode: 2, isStderr: true)
+        default:
+            break
         }
         let tail = Array(input.dropFirst())
         if let outcome = try LoomPortableCommandLine.runShared(
@@ -59,9 +68,6 @@ public struct LoomDeveloperCommand {
             try LoomPortableCheck.resolveScreen(value, root: env.root, currentDirectory: currentDirectory)
         }
         switch command {
-        case "test":
-            let report = try tools.test(screen(positionals[0]), filter: values["--filter"], scenario: scenario)
-            return result(report.summary, try object(report), ok: report.failed == 0)
         case "shot":
             if let allDir = values["--all"] {
                 guard scenario == nil, !dark else { throw LoomToolError("--all renders every scenario in both themes; leave out --scenario and --dark") }
@@ -104,25 +110,38 @@ public struct LoomDeveloperCommand {
             let anonymize = try parsed.integer("--anonymize") == 1
             let report = try tools.record(screen(positionals[0]), scenario: scenario, width: parsed.number("--width"), step: parsed.integer("--step") ?? -1, element: values["--element"], anonymize: anonymize)
             return result(LoomPortableCommandLine.jsonString(report), report)
-        case "budget":
-            let report = try tools.budget(screen(positionals[0]), scenario: scenario)
-            return result(LoomPortableCommandLine.jsonString(report), report, ok: report["passed"] as? Bool == true)
         case "bench":
-            struct Screen: Decodable { let file: String, scenario: String? }
-            struct Plan: Decodable { let runs: Int, screens: [Screen] }
-            var request: [String: Any] = ["targets": positionals, "directory": currentDirectory.path]
+            struct Target: Decodable { let file: String, scenario: String?, id: String }
+            var request = try LoomToolRequest.environment(tools.registry, prelude: tools.profile.prelude)
+            request["trust"] = tools.trust.name
+            request["strings"] = tools.strings
+            request["targets"] = positionals
+            request["directory"] = currentDirectory.path
             request["root"] = env.root?.path
             request["runs"] = values["--runs"]
-            let plan = try JSONDecoder().decode(Plan.self, from: LoomToolRequest.run("benchTargets", request))
-            let screens = plan.screens.map { (file: URL(fileURLWithPath: $0.file), scenario: $0.scenario) }
-            let report = try tools.bench(screens, fixture: values["--fixture"].map(local), runs: plan.runs, snapshots: values["--snapshots"].map(local))
-            if let output = values["--output"] {
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(report).write(to: local(output), options: .atomic)
+            let fixture = values["--fixture"].map(local)
+            request["fixture"] = fixture?.path
+            let before = LoomProcessLoad.sample()
+            let data = try LoomToolRequest.run("benchTargets", request)
+            let after = LoomProcessLoad.sample()
+            guard var report = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let screens = report["screens"] as? [String: Any], let failed = report["failed"] as? [String: String],
+                  let targets = report.removeValue(forKey: "targets") else { throw LoomToolError("invalid benchmark report") }
+            if let before, let after { report["processSamples"] = [before, after] }
+            if let directory = values["--snapshots"].map(local) {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                for target in try JSONDecoder().decode([Target].self, from: JSONSerialization.data(withJSONObject: targets)) {
+                    let file = URL(fileURLWithPath: target.file)
+                    let beside = fixture.map { $0.deletingPathExtension().deletingPathExtension().appendingPathExtension("loom") } ?? file
+                    let scenario = try LoomScenarioFile.load(beside: beside).resolve(target.scenario)
+                    try tools.benchSnapshots(tools.compile(file), scenario: scenario, id: target.id, into: directory)
+                }
             }
-            let failures = report.failed.keys.sorted().map { "\($0): \(report.failed[$0] ?? "")" }
-            return result((["\(report.screens.count) screens, \(report.failed.count) failed"] + failures).joined(separator: "\n"), values["--output"] == nil ? try object(report) : ["screens": report.screens.count, "failed": report.failed])
+            if let output = values["--output"] {
+                try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: local(output), options: .atomic)
+            }
+            let failures = failed.keys.sorted().map { "\($0): \(failed[$0] ?? "")" }
+            return result((["\(screens.count) screens, \(failed.count) failed"] + failures).joined(separator: "\n"), values["--output"] == nil ? report : ["screens": screens.count, "failed": failed])
         case "validate":
             let issues = try tools.validateLayout(screen(positionals[0]), scenario: scenario, width: parsed.number("--width"), inset: parsed.number("--inset") ?? 0)
             return result(LoomPortableCommandLine.jsonString(issues), ["findings": issues])
@@ -130,23 +149,10 @@ public struct LoomDeveloperCommand {
             let rows = try tools.tree(screen(positionals[0]), scenario: scenario, width: parsed.number("--width"), analysis: true)
             let payload = try LoomElementIndex(rows).query(positionals[1], tokens: parsed.integer("--tokens") ?? 2000)
             return result(LoomPortableCommandLine.jsonString(payload), payload)
-        case "tree":
-            let elements = try tools.tree(screen(positionals[0]), scenario: scenario, element: values["--element"], question: values["--question"], tokens: parsed.integer("--tokens"), width: parsed.number("--width"))
-            if values["--question"] != nil {
-                return result(LoomPortableCommandLine.jsonString(elements), ["elements": elements])
-            }
-            return result(LoomDeveloperTools.describeTree(elements), ["elements": elements])
         case "profile":
             let report = try tools.profile(screen(positionals[0]), scenario: scenario)
             let top = try parsed.integer("--top") ?? 15
             return result(report.summary(top: top), try object(report))
-        case "run":
-            guard let path = values["--journal"] else { throw LoomToolError("\(program) run requires --journal <out.json>") }
-            let output = local(path)
-            let journal = try tools.run(screen(positionals[0]), scenario: scenario, writing: output)
-            let errors = journal.entries.filter { $0.kind == "error" }.map { entry in entry.value?.asString ?? entry.name }
-            let message = (["Recorded \(journal.entries.count) entries in \(output.path)"] + errors.prefix(8)).joined(separator: "\n")
-            return result(message, ["journal": output.path, "entries": journal.entries.count, "errors": errors])
         default:
             throw LoomToolError("unknown command \(command)")
         }

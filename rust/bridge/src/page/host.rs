@@ -592,15 +592,28 @@ pub(crate) fn answer(request: u64, bytes: Option<&[u8]>) -> bool {
 }
 
 pub(crate) fn append_element(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+    append_rows(page, instance, None, None, false, Rows::Element, bytes)
+}
+
+/// The record from which a host builds the element itself.
+pub(super) fn append_target(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
     append_slot(page, instance, None, bytes)
 }
 
 pub(super) fn append_slot(page: &Session<'_>, instance: u32, restriction: Option<Value>, bytes: &mut Vec<u8>) -> Option<()> {
-    append_rows(page, instance, None, restriction.map(|role| (69, role)), false, Rows::Element, bytes)
+    append_rows(page, instance, None, restriction.map(|role| (69, role)), false, Rows::Target, bytes)
 }
 
 pub(super) fn append_press(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
     append_rows(page, instance, None, None, false, Rows::Press, bytes)
+}
+
+pub(super) fn append_text_hit(page: &Session<'_>, instance: u32, right_to_left: bool, bytes: &mut Vec<u8>) -> Option<()> {
+    if right_to_left {
+        append_rows(page, instance, None, None, true, Rows::Element, bytes)
+    } else {
+        append_text_measure(page, instance, bytes)
+    }
 }
 
 pub(crate) fn append_text_measure(
@@ -751,7 +764,7 @@ fn drawn_on_parent(key: u16) -> bool {
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
     let moved = content_override(page, instance);
     bytes.clear();
-    append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Element, bytes)
+    append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Target, bytes)
 }
 
 pub(crate) fn metal_shader(page: &Session<'_>, spec: Value, arguments: &[[f32; 4]]) -> Option<Vec<u8>> {
@@ -770,7 +783,8 @@ pub(crate) fn counter_text(page: &Snapshot<'_, '_>, instance: u32, text: &str, p
     Some(bytes)
 }
 
-enum Rows { Element, Press, Counter, Inspection }
+/// `Target` is an element with the actions and slots that a host connects to it.
+enum Rows { Element, Target, Press, Counter, Inspection }
 
 pub(super) fn append_inspected(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
     append_rows(page, instance, None, None, false, Rows::Inspection, bytes)
@@ -833,6 +847,19 @@ fn append_rows(
                         count = count.checked_add(1)?;
                         w.put(&p.key.to_le_bytes())?;
                         w.value(page.values(), p.value, 0)?;
+                    }
+                }
+                if matches!(rows, Rows::Target | Rows::Inspection) {
+                    for p in slice {
+                        // Keys of properties end far below these two bits.
+                        let (bit, wire) = match (p.action, p.binding) {
+                            (Some(action), _) => (0x8000, action.0),
+                            (None, Some(slot)) if matches!(p.key, 37 | 209 | 210) => (0x4000, slot.0),
+                            _ => continue,
+                        };
+                        count = count.checked_add(1)?;
+                        w.put(&(p.key | bit).to_le_bytes())?;
+                        w.value(page.values(), Value::Int(wire.into()), 0)?;
                     }
                 }
                 if page.is_protected(item.identity) {
@@ -941,11 +968,11 @@ pub(super) fn panel(session: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
-pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: Option<u32>, smooth: bool, bytes: &mut Vec<u8>) -> Option<()> {
+pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: Option<u32>, smooth: bool, centers: bool, bytes: &mut Vec<u8>) -> Option<()> {
     let mut w = Writer(std::mem::take(bytes));
     let result = (|| -> Option<()> {
         w.byte(3)?;
-        let centered = design == Some("rounded") && title.chars().nth(1).is_none();
+        let centered = centers || design == Some("rounded") && title.chars().nth(1).is_none();
         let fields = [
             Some((0u16, title)), weight.map(|name| (26, name)), design.map(|name| (172, name)),
             centered.then_some((28, "center")),
@@ -993,6 +1020,10 @@ pub(crate) mod tests {
             return;
         }
         ASKED.fetch_add(1, Ordering::Relaxed);
+        if kind == GLASS_WAVES && host == 17 {
+            assert!(answer(request, Some(&[1])));
+            return;
+        }
         let mut w = Writer(b"LPI1".to_vec());
         if kind == LINE_CARETS && host == 14 {
             w.byte(6).unwrap();
@@ -1002,6 +1033,10 @@ pub(crate) mod tests {
                 w.floats(&[value]).unwrap();
             }
             assert!(answer(request, Some(&w.0)));
+            return;
+        }
+        if kind == TRANSLATION && host == 17 {
+            assert!(answer(request, Some(b"word")));
             return;
         }
         if kind == FUNCTION && host == 3 {
@@ -1261,33 +1296,175 @@ pub(crate) mod tests {
         assert!(crate::free(id));
     }
 
+    fn wheel_page() -> (u64, (f64, f64)) {
+        let doc = super::super::motion_tests::test_document(
+            r#"Segments(titles: ["A", "B", "C", "D", "E", "F", "G"], selected: 0, fit: true).frame(width: 112, height: 40)"#,
+        );
+        let page =
+            super::super::open_hosted(Some(&doc), 2, Some(&opening()), Asker::new(1, native));
+        assert_eq!(page.state, crate::DONE);
+        let center = crate::with_page_snapshot(page.id, |s| {
+            let index = s
+                .session
+                .instances()
+                .iter()
+                .position(|n| n.kind == 0x1a)
+                .unwrap();
+            let r = s
+                .layout
+                .layout
+                .tree
+                .n(s.layout.element(index).unwrap())
+                .frame;
+            (r.x + r.width / 2., r.y + r.height / 2.)
+        })
+        .unwrap();
+        (page.id, center)
+    }
+
+    fn segment_offset(id: u64) -> f64 {
+        crate::with_page_snapshot(id, |s| {
+            let index = s
+                .session
+                .instances()
+                .iter()
+                .position(|n| n.kind == 0x1a)
+                .unwrap();
+            s.display
+                .drawing()
+                .unwrap()
+                .segment_offset(s.layout, s.layout.element(index).unwrap())
+        })
+        .unwrap()
+    }
+
     #[test]
     fn segment_wheel_keeps_the_hit_identity_and_moves_accessibility_slots() {
-        use super::super::{motion_tests, segment_target, turn_segments};
-        let doc = motion_tests::test_document(r#"Segments(titles: ["A", "B", "C", "D", "E", "F", "G"], selected: 0, fit: true).frame(width: 112, height: 40)"#);
-        let page = super::super::open_hosted(Some(&doc), 2, Some(&opening()), Asker::new(1, native));
-        assert_eq!(page.state, crate::DONE);
-        let id = page.id;
-        let center = crate::with_page_snapshot(id, |s| {
-            let index = s.session.instances().iter().position(|n| n.kind == 0x1a).unwrap();
-            let r = s.layout.layout.tree.n(s.layout.element(index).unwrap()).frame;
-            (r.x + r.width / 2., r.y + r.height / 2.)
-        }).unwrap();
-        let target = || segment_target(id, center.0, center.1, Default::default()).unwrap();
-        let offset = || crate::with_page_snapshot(id, |s| {
-            let index = s.session.instances().iter().position(|n| n.kind == 0x1a).unwrap();
-            s.display.drawing().unwrap().segment_offset(s.layout, s.layout.element(index).unwrap())
-        }).unwrap();
-        assert!(target().limit > 0.);
-        assert!(segment_target(id, -100., -100., Default::default()).is_none());
-        assert_eq!(turn_segments(target(), 0., -15., false), None);
-        assert_eq!(turn_segments(target(), -15., 0., false), Some(2));
-        assert_eq!(offset(), 15.);
-        assert_eq!(turn_segments(target(), 0., 20., true), Some(2));
-        assert_eq!(offset(), 0.);
-        let stale = target();
+        use super::super::{segment_hit, turn_segments};
+        let (id, (x, y)) = wheel_page();
+        let mouse =
+            |dx, dy, shift| turn_segments(id, x, y, Default::default(), 0, 0, dx, dy, shift, true);
+        assert!(segment_hit(id, x, y, Default::default()).unwrap().1 > 0.);
+        assert!(segment_hit(id, -100., -100., Default::default()).is_none());
+        assert_eq!(mouse(0., -15., false), Some(Default::default()));
+        let left = mouse(-15., 0., false).unwrap();
+        assert!(left.consumed && left.changed && !left.hold && !left.release);
+        assert_eq!(segment_offset(id), 15.);
+        let back = mouse(0., 20., true).unwrap();
+        assert!(back.consumed && back.changed);
+        assert_eq!(segment_offset(id), 0.);
         assert!(crate::free(id));
-        assert_eq!(turn_segments(stale, -15., 0., false), None);
+        assert_eq!(mouse(-15., 0., false), None);
+    }
+
+    #[test]
+    fn segment_wheel_turns_only_at_the_drawn_position_during_a_slide() {
+        use super::super::{Slide, turn_segments, wheel_hit};
+        let doc = super::super::motion_tests::test_document(
+            r#"ScrollView {
+    VStack(spacing: 0) {
+        Rect().frame(height: 350)
+        Segments(titles: ["A", "B", "C", "D", "E", "F", "G"], selected: 0, fit: true).frame(width: 112, height: 40)
+        Rect().frame(height: 1200)
+    }.fillWidth()
+}.fillWidth().fillHeight()"#,
+        );
+        for (distance, y, hit) in [
+            (90., 290., true),
+            (90., 370., false),
+            (0., 370., true),
+            (0., 290., false),
+        ] {
+            let page =
+                super::super::open_hosted(Some(&doc), 2, Some(&opening()), Asker::new(1, native));
+            assert_eq!(page.state, crate::DONE);
+            let id = page.id;
+            let outer = wheel_hit(id, 160., 20., false, false, Slide::default()).unwrap();
+            let slide = Slide {
+                distance,
+                instance: outer.try_into().unwrap(),
+            };
+            let step = turn_segments(id, 160., y, slide, 1, 0, -10., 0., false, false).unwrap();
+            assert_eq!(step.consumed, hit, "slide {distance}, y {y}");
+            assert_eq!(step.changed, hit);
+            assert_eq!(segment_offset(id), if hit { 10. } else { 0. });
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn segment_wheel_trackpad_replays_original_events_once_in_order() {
+        use super::super::turn_segments;
+        let (id, (x, y)) = wheel_page();
+        let mut held = Vec::new();
+        let mut passed = Vec::new();
+        for (token, phase, dy) in [(17, 1, -1.), (31, 4, -2.), (47, 4, -3.), (61, 4, -8.)] {
+            let step =
+                turn_segments(id, x, y, Default::default(), phase, 0, 0., dy, false, true).unwrap();
+            assert_eq!(step.first, token == 17);
+            assert_eq!(step.hold, token <= 31);
+            assert_eq!(step.consumed, step.hold);
+            assert_eq!(step.release, token == 47);
+            assert!(!step.changed);
+            if step.release {
+                passed.append(&mut held);
+            }
+            if step.hold {
+                held.push(token);
+            } else if !step.consumed {
+                passed.push(token);
+            }
+        }
+        assert!(held.is_empty());
+        assert_eq!(passed, [17, 31, 47, 61]);
+        assert_eq!(segment_offset(id), 0.);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn segment_wheel_drops_pending_motion_on_window_close_and_page_replacement() {
+        use super::super::turn_segments;
+        let (id, (x, y)) = wheel_page();
+        let send = |id, phase, dx, dy, continuing| {
+            turn_segments(
+                id,
+                x,
+                y,
+                Default::default(),
+                phase,
+                0,
+                dx,
+                dy,
+                false,
+                continuing,
+            )
+            .unwrap()
+        };
+        assert!(send(id, 1, -2., 0., true).first);
+        assert_eq!(send(id, 4, -3., 0., false), Default::default());
+        assert_eq!(segment_offset(id), 0.);
+        assert!(send(id, 1, 0., -2., true).hold);
+        let (other, _) = wheel_page();
+        assert_eq!(send(other, 4, 0., -3., true), Default::default());
+        assert!(send(other, 1, -2., 0., true).first);
+        let moved = turn_segments(
+            other,
+            -100.,
+            -100.,
+            Default::default(),
+            4,
+            0,
+            -3.,
+            -1.,
+            false,
+            true,
+        )
+        .unwrap();
+        assert!(moved.consumed && moved.changed && !moved.hold && !moved.release);
+        assert_eq!(segment_offset(other), 5.);
+        assert_eq!(segment_offset(id), 0.);
+        assert!(crate::free(id));
+        assert!(crate::free(other));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 @testable import LoomDesktop
-@testable import LoomRenderer
+@_spi(LoomDesktop) @testable import LoomRenderer
 import LoomCore
 @testable import LoomNavigation
 import XCTest
@@ -425,7 +425,7 @@ final class LiveReloadTests: DocumentsCase {
         page?.fieldSelection = 2..<7
         try save("page.loom", source("New", "query"))
         XCTAssertEqual(try text("title"), "New query")
-        XCTAssertEqual(page.flatMap { $0.drawsRustPage ? $0.activeEditor?.text : $0.painter.field?.edit.text }, "hello world")
+        XCTAssertEqual(page.flatMap { $0.drawsRustPage ? $0.activeEditor?.text : $0.typing?.edit.text }, "hello world")
         XCTAssertEqual(page?.fieldSelection, 2..<7)
         try XCTUnwrap(page).type("y")
         draw()
@@ -642,8 +642,8 @@ final class LiveReloadTests: DocumentsCase {
 
     func testWatchNeedsAWindow() throws {
         try write("page.loom", "Rect()")
-        for option in [["--shot", "a.png"], ["--bench", "chat", "--json", "a.json"]] {
-            XCTAssertThrowsError(try Options([path("page.loom"), "--watch"] + option)) { XCTAssertEqual("\($0)", "--watch cannot be combined with \(option[0])") }
+        XCTAssertThrowsError(try Options([path("page.loom"), "--watch", "--shot", "a.png"])) {
+            XCTAssertEqual("\($0)", "--watch cannot be combined with --shot")
         }
         XCTAssertEqual(try Options([path("page.loom"), "--watch"]).sibling("page")?.watch, true)
         XCTAssertEqual(try Options([path("page.loom")]).sibling("page")?.watch, false)

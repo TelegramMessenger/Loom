@@ -72,23 +72,14 @@ public final class Look {
     private var textChanges = false
     var changes: ShownContent?
     var children: SwappedChildren?
-    var first: FirstPicture?
     var fieldContent: AnyObject?
     var digits: CodeDigits? { fieldContent as? CodeDigits }
-    var roll: TextRoll?
     var asked: CGSize?
     let hasParticleOverlay: Bool
     let effect: ShaderEffect?
     let isShaded: Bool
-    var checkmark: Checkmark?
-    var slide: SwitchSlide?
-    var linear: LinearBar?
-    var reach: Area?
-    var traced: TracedPath?
     let path: LoomTextPathSpec?
     let scrollPath: LoomScrollPath?
-    var pathText: TextAlongPath?
-    var tiles: (text: HostedText, draw: HostedText.Tiles)?
     var outline: PathShape?
     var pause = LoomPausedLoop()
 
@@ -194,7 +185,7 @@ public final class Look {
 
     func forgetUndrawnText(generation: Int, turn: Int) -> Bool {
         let isOld = palette != generation || text == nil
-        if isOld { (text, roll, pathText) = (nil, nil, nil) }
+        if isOld { text = nil }
         return changes?.forgetUndrawnText(turn: isOld ? .max : turn) == true
     }
 }

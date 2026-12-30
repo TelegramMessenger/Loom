@@ -7,7 +7,7 @@ use loom_runtime::{
     layout::{
         box_model::Size,
         engine::TextAnswer,
-        page::{TextHost, TextItem},
+        page::{ImageDimensions, TextHost, TextItem},
     },
     model::Value,
     session::Session,
@@ -22,7 +22,12 @@ use loom_tools::{
         profile, run,
     },
 };
-use std::{cell::Cell, fs, path::PathBuf, process::ExitCode};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 const PAGE: &str = r#"
 VStack(align: .leading) {
@@ -33,9 +38,16 @@ VStack(align: .leading) {
 
 thread_local! {
     static ASKED: Cell<usize> = const { Cell::new(0) };
+    static PICTURES: RefCell<Vec<Option<PathBuf>>> = const { RefCell::new(Vec::new()) };
 }
 
 struct Wide;
+
+fn pictured_size(name: &str, _: bool) -> Option<[f64; 2]> {
+    PICTURES.with_borrow(|folders| {
+        (name == "next" && folders.last().is_some_and(Option::is_some)).then_some([7., 12.])
+    })
+}
 
 impl TextHost for Wide {
     fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
@@ -57,8 +69,15 @@ impl TextHost for Wide {
         let full = item.text.len() as f64 * 10.;
         Some((full, (full / width).ceil() as usize))
     }
-    fn image(&mut self, _: &str) -> Size {
-        Size::default()
+    fn image(&mut self, name: &str) -> Size {
+        let [width, height] = pictured_size(name, false).unwrap_or_default();
+        Size { width, height }
+    }
+    fn image_dimensions(&self) -> Option<ImageDimensions> {
+        Some(pictured_size)
+    }
+    fn set_theme_pictures(&mut self, folder: Option<&Path>) {
+        PICTURES.with_borrow_mut(|folders| folders.push(folder.map(Path::to_owned)));
     }
 }
 
@@ -415,6 +434,60 @@ fn a_page_takes_the_theme_of_its_project() {
 }
 
 #[test]
+fn a_page_takes_the_pictures_of_its_theme() {
+    let page = Page::new("pictures");
+    let scenarios = r#"scenario "night" { theme("dark") }"#;
+    fs::write(page.0.join("page.mock.loom"), scenarios).unwrap();
+    let profile = r#"{"name":"Shop","libraries":[],"tooling":{"themeDirectory":"look"}}"#;
+    fs::write(page.0.join("profile.json"), profile).unwrap();
+    fs::create_dir_all(page.0.join("look")).unwrap();
+    let themes = r##"{"Day":{"colors":{"accent":"#010101"},"isDark":false}}"##;
+    fs::write(page.0.join("look/themes.json"), themes).unwrap();
+    let folder = page.0.to_str().unwrap();
+    let project = ["--profile", folder, "--repo", folder];
+    let asked = |flags: &[&str]| {
+        let start = PICTURES.with_borrow(Vec::len);
+        tree(&page.words(flags), WIDE).unwrap();
+        PICTURES.with_borrow(|folders| folders[start..].to_vec())
+    };
+    assert_eq!(asked(&project), [Some(page.0.join("look/images")), None]);
+    assert_eq!(asked(&project[..2]), [None, None]);
+    assert_eq!(asked(&[&project[..], &["--scenario", "night"]].concat()), [None, None]);
+}
+
+#[test]
+fn expressions_and_assertions_measure_the_theme_picture() {
+    let page = Page::new("picture-size");
+    fs::write(page.0.join("profile.json"), r#"{"name":"Shop","libraries":[],"tooling":{"themeDirectory":"look"}}"#).unwrap();
+    fs::create_dir_all(page.0.join("look")).unwrap();
+    fs::write(page.0.join("look/themes.json"), r##"{"Day":{"colors":{"accent":"#010101"},"isDark":false}}"##).unwrap();
+    fs::write(page.0.join("page.loom"), r#"
+func size() = imageSize("next")
+VStack {
+    Image("next").id("natural")
+    Text("probe").frame(width: (size() ?? [31])[0]).id("expression")
+}
+"#).unwrap();
+    let folder = page.0.to_str().unwrap();
+    let project = ["--profile", folder, "--repo", folder];
+    let check = |flags: &[&str], size: &str, width: f64, natural: f64| {
+        let test = format!(r#"test "size" {{
+            expect(size() == {size})
+            expect(imageSize("next") == {size})
+            expect(element("expression").frame.width == {width})
+            expect(element("natural").frame.width == {natural})
+        }}"#);
+        fs::write(page.0.join("page.test.loom"), test).unwrap();
+        let words = [vec!["test".to_owned()], page.words(flags)].concat();
+        let measured = |run: &dyn Fn(Fonts) -> ExitCode| run(WIDE);
+        let none = |_: &[String]| Err(String::new());
+        assert_eq!(run_with_captures(&words, measured, none, none), ExitCode::SUCCESS);
+    };
+    check(&project, "[7, 12]", 7., 7.);
+    check(&project[..2], "nil", 31., 0.);
+}
+
+#[test]
 fn the_tests_of_a_page_measure_with_the_fonts_of_the_host() {
     let page = Page::new("tests");
     let test = r#"test "letters" { expect(element("short").frame.width == 50) }"#;
@@ -526,4 +599,51 @@ fn streaming_drive_enters_the_font_host_but_surveys_and_mcp_do_not() {
         assert_eq!(dispatch("drive", flag), ExitCode::from(2));
     }
     assert_eq!(dispatch("survey", "--list"), ExitCode::from(2));
+}
+
+#[test]
+fn task_uses_host_widths_to_find_truncation_and_check_the_edit() {
+    let page = Page::new("task");
+    let words = [vec!["task".to_owned()], page.words(&["truncation", "1"])].concat();
+    let run = |fonts, width| {
+        let fixture =
+            format!(r#"test "width" {{ expect(element("short").frame.width == {width}) }}"#);
+        fs::write(page.0.join("page.test.loom"), fixture).unwrap();
+        let none = |_: &[String]| Err(String::new());
+        run_with_captures(&words, |run| run(fonts), none, none)
+    };
+    assert_eq!(run(Fonts::Fixed, 35), ExitCode::SUCCESS);
+    assert_eq!(run(WIDE, 35), ExitCode::FAILURE);
+    assert_eq!(run(WIDE, 50), ExitCode::SUCCESS);
+}
+
+#[test]
+fn desktop_task_and_record_read_the_host_prelude() {
+    let page = Page::new("host-profile");
+    fs::write(page.0.join("page.loom"), "Badge()").unwrap();
+    fs::write(
+        page.0.join("badge.loom"),
+        "component Badge() { Rect().frame(width: 8, height: 8) }",
+    )
+    .unwrap();
+    fs::write(
+        page.0.join("profile.json"),
+        r#"{"name":"Sample","libraries":[],"prelude":"badge.loom"}"#,
+    )
+    .unwrap();
+    for command in ["task", "record"] {
+        let mut words = vec![command.to_owned()];
+        words.extend(page.words(if command == "task" {
+            &["spacing", "1"]
+        } else {
+            &[]
+        }));
+        words.extend(["--profile", page.0.to_str().unwrap()].map(str::to_owned));
+        let none = |_: &[String]| Err(String::new());
+        assert_eq!(
+            run_with_captures(&words, |run| run(WIDE), none, none),
+            ExitCode::SUCCESS,
+            "{command}"
+        );
+    }
 }

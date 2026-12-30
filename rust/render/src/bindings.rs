@@ -32,6 +32,7 @@ pub struct SceneEffect {
     pub program: u32,
     pub words: std::sync::Arc<[u32]>,
     pub reaches: bool,
+    pub inputs: std::collections::HashMap<u32, crate::shader_texture::Inputs>,
 }
 
 pub type SegmentLabel =
@@ -448,6 +449,10 @@ pub struct HostedRevisions {
 }
 
 impl HostedRevisions {
+    pub fn children_changed(&self, children: &[(u32, crate::list::Revision)]) -> bool {
+        self.children != children
+    }
+
     pub fn apply(
         &mut self,
         root: crate::list::Revision,
@@ -460,7 +465,7 @@ impl HostedRevisions {
             return Err(Error::Index);
         }
         let parent = (root.session, root.resources);
-        if self.parent != Some(parent) || self.children != children {
+        if self.parent != Some(parent) || self.children_changed(children) {
             self.generation = self.generation.checked_add(1).ok_or(Error::Limit)?;
             self.parent = Some(parent);
             self.children.clear();

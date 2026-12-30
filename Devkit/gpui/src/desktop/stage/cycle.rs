@@ -133,7 +133,7 @@ impl Stage {
                 self.frame.cycles.extend(is_free.then_some(turned));
             }
         }
-        next_turn(scene.cycles(), time).filter(|_| !is_free).map(|at| (at - time).max(0.001))
+        next_turn(scene.cycles(), scene.colors(), time).filter(|_| !is_free).map(|at| (at - time).max(0.001))
     }
 
     pub(super) fn end_cycles(&mut self) -> Option<f64> {
@@ -145,7 +145,7 @@ impl Stage {
             !self.frame.is_behind(&cycle.items())
                 || !matches!(self.frame.items.get(cycle.item), Some(Item { shape: Shape::Path(path, _), .. }) if path.key == cycle.key)
         });
-        let next = next_turn(cycles, staged_at());
+        let next = next_turn(cycles, &self.frame.colors, staged_at());
         self.frame.cycles.clear();
         self.frame.arcs.clear();
         next
@@ -160,8 +160,14 @@ pub(super) fn depth_after(items: &[Item], depth: usize) -> usize {
     })
 }
 
-fn next_turn<'a>(cycles: impl IntoIterator<Item = &'a Cycling>, time: f64) -> Option<f64> {
-    cycles.into_iter().map(|Cycling { cycle, .. }| (cycle.turn(time) + 1.) * cycle.every - cycle.ahead).reduce(f64::min)
+fn next_turn<'a>(cycles: impl IntoIterator<Item = &'a Cycling>, colors: &[u32], time: f64) -> Option<f64> {
+    cycles.into_iter().filter_map(|Cycling { cycle, .. }| {
+        let turn = cycle.turn(time);
+        let at = turn.rem_euclid(cycle.len as f64) as usize;
+        let palette = &colors[cycle.start..][..cycle.len];
+        let steps = (1..cycle.len).find(|step| palette[(at + step) % cycle.len] != palette[at])?;
+        Some((turn + steps as f64) * cycle.every - cycle.ahead)
+    }).reduce(f64::min)
 }
 
 impl Frame {
@@ -213,6 +219,10 @@ impl Scene {
             })
     }
 
+    pub(super) fn same_cycle_colors(&self, before: f64) -> bool {
+        self.visible_cycles().all(|Cycling { cycle, .. }| cycle.color(self.colors(), self.time) == cycle.color(self.colors(), before))
+    }
+
     pub(super) fn cycles_alike(&self, other: &Self) -> bool {
         self.cycles() == other.cycles()
             && self.colors() == other.colors()
@@ -232,7 +242,7 @@ impl Scene {
     }
 
     pub fn next_turn(&self) -> Option<f64> {
-        next_turn(self.visible_cycles(), self.time).into_iter().chain(self.next_part(false)).chain(self.next_thumb()).reduce(f64::min)
+        next_turn(self.visible_cycles(), self.colors(), self.time).into_iter().chain(self.next_part(false)).chain(self.next_thumb()).reduce(f64::min)
     }
 
     pub fn turns_by(&self, time: f64) -> bool {
@@ -241,20 +251,41 @@ impl Scene {
     }
 
     fn visible_start(&self, scale: f32) -> usize {
-        self.frame.as_deref().map_or(0, |frame| frame.items.len() - visible_tail(&frame.items, frame.viewport, scale).len())
+        let start = self.frame.as_deref().map_or(0, |frame| frame.items.len() - visible_tail(&frame.items, frame.viewport, scale).len());
+        start + usize::from(self.rows_cover_background(start, scale))
     }
 
-    fn turning(&self) -> Vec<Range<usize>> {
+    fn turning(&self, scale: f32) -> Vec<Range<usize>> {
         let mut turning: Vec<Range<usize>> = Vec::new();
-        let mut moving: Vec<_> = self.visible_cycles().map(Cycling::items).chain(self.visible_parts().map(|part| part.items.clone())).collect();
+        let mut moving: Vec<_> = self.visible_cycles().map(Cycling::items).collect();
+        for part in self.visible_parts() {
+            if let Some(at) = part.fade_start() { moving.push(at..at + 1); }
+            moving.push(part.items.clone());
+        }
         if let Some(scroll) = &self.scroll {
             moving.push(scroll.range());
             moving.extend(scroll.panels.iter().map(|panel| panel.item..panel.item + 1));
         }
+        let viewport = self
+            .frame
+            .as_ref()
+            .map(|frame| frame.viewport)
+            .unwrap_or_default();
+        let cheap = |item: &Item| {
+            is_plain(item)
+                && (matches!(item.shape, Shape::Masked(..)) || !is_wide(item, viewport, scale))
+        };
+        let joins = |end: usize, start: usize| {
+            start < end + MIN_STILL
+                && self
+                    .items()
+                    .get(end..start)
+                    .is_none_or(|gap| gap.iter().all(cheap))
+        };
         moving.sort_by_key(|items| items.start);
         for items in moving {
             match turning.last_mut() {
-                Some(last) if items.start < last.end + MIN_STILL && self.items().get(last.end..items.start).is_none_or(|between| between.iter().all(is_plain)) => {
+                Some(last) if joins(last.end, items.start) => {
                     last.end = last.end.max(items.end);
                 }
                 _ => turning.push(items),
@@ -328,6 +359,11 @@ fn has_many_texts(items: &[Item]) -> bool {
         };
         texts >= MIN_TEXTS
     })
+}
+
+pub(super) fn matching_items<'a>(shown: &'a Scene, scene: &'a Scene) -> impl Fn(&Item, &Item) -> bool + Copy + 'a {
+    let diff = Diff::new(shown, scene);
+    move |a, b| diff.items_eq(a, b)
 }
 
 #[derive(Clone, Copy)]
@@ -955,7 +991,7 @@ impl<'a> Cutter<'a> {
     }
 
     fn view(&mut self, items: Range<usize>, cx: &mut App) {
-        if items.is_empty() {
+        if items.is_empty() || items.end <= self.start {
             return;
         }
         let hidden = self.hidden(&items);
@@ -995,7 +1031,7 @@ impl<'a> Cutter<'a> {
         let (mut start, mut held) = (items.start, 0);
         let viewport = scene.frame.as_deref().map(|frame| frame.viewport).unwrap_or_default();
         for at in items.clone() {
-            let is_wide = all.len() > PIECE_WORK && is_wide(&all[at], viewport, self.scale);
+            let is_wide = is_wide(&all[at], viewport, self.scale);
             if is_wide && at > start && !is_outer_shadow(&all[at - 1]) {
                 self.view(start..at, cx);
                 (start, held) = (at, 0);
@@ -1143,10 +1179,21 @@ pub struct Steps {
 
 impl Steps {
     pub fn new(scene: &Scene, scale: f32, cx: &mut App) -> Self {
-        let moving = scene.turning();
+        let moving = scene.turning(scale);
         let mut cutter = Cutter::new(scene, &moving, scale);
         cutter.fill(0..scene.items().len(), &[], &[], cx);
         cutter.steps(Vec::new(), Vec::new())
+    }
+
+    pub fn refill(scene: &Scene, previous: Option<&Self>, scale: f32, cx: &mut App) -> Self {
+        let mut steps = Self::new(scene, scale, cx);
+        if let Some(scroll) = &scene.scroll
+            && let Some(body) = steps.pieces.iter_mut().find(|p| p.view.is_none() && p.items.contains(&scroll.band.items.start))
+        {
+            let old = previous.and_then(|s| s.pieces.iter().find(|p| p.view.is_none() && p.letters.borrow().scrolling()));
+            body.letters = old.map_or_else(|| Rc::new(RefCell::new(Letters::scroll(scroll.sample.velocity < 0.))), |p| p.letters.clone());
+        }
+        steps
     }
 
     pub fn between(shown: &Scene, scene: &Scene, kept: Option<&Self>, scale: f32, cx: &mut App) -> Option<Self> {
@@ -1156,7 +1203,7 @@ impl Steps {
         }
         let kept_pieces = kept.map_or(&[][..], |kept| &kept.pieces);
         let runs = Diff::new(shown, scene).runs(kept_pieces);
-        let moving = scene.turning();
+        let moving = scene.turning(scale);
         let mut cutter = Cutter::new(scene, &moving, scale);
         let mut places: Vec<Option<Range<usize>>> = {
             let mut runs = runs.iter().peekable();
@@ -1222,6 +1269,12 @@ impl Steps {
         for (piece, view) in self.pieces.iter().zip(views) {
             match view {
                 Some(mut view) => view.paint(window, cx),
+                None if piece.letters.borrow().scrolling() => {
+                    let mut saved = piece.letters.borrow_mut();
+                    saved.begin_frame();
+                    group::hold(&piece.held, || scene.paint_items(piece.visible(), &mut saved, window, cx));
+                    saved.end_frame();
+                }
                 None => group::hold(&piece.held, || scene.paint_items(piece.visible(), &mut letters, window, cx)),
             }
         }
@@ -1255,6 +1308,10 @@ pub(super) fn cycle_path(colors: &[u32], ahead: f64, every: f64) -> Option<u32> 
             || !(every > 0.)
         {
             return None;
+        }
+        if colors.iter().all(|&color| color == colors[0]) {
+            s.cycle = None;
+            return Some(colors[0]);
         }
         let start = s.frame.colors.len();
         s.frame.colors.extend_from_slice(colors);
@@ -1299,6 +1356,32 @@ mod covers {
 
     fn cover(width: f32, radius: f32, color: u32) {
         loom_quad(0., 0., width, 90., radius, radius, radius, radius, color, 0., 0);
+    }
+
+    #[test]
+    fn a_cycle_waits_for_a_different_color_even_across_the_end() {
+        let colors = [0xffff00ff, 0xffff00ff, 0x0000ffff, 0xffff00ff];
+        let cycle = super::Cycle { start: 0, len: colors.len(), ahead: 0., every: 0.125 };
+        let path = super::Cycling { item: 0, key: 0, shown: rect(0., 0., 1., 1.), cycle };
+        assert_eq!(super::next_turn([&path], &colors, 0.), Some(0.25));
+        assert_eq!(super::next_turn([&path], &colors, 0.375), Some(0.75));
+    }
+
+    #[test]
+    fn a_constant_or_offscreen_cycle_requests_no_display_callback() {
+        let _guard = exclusive();
+        for (y, colors) in [(3., [0xffff00ff, 0xffff00ff]), (120., [0xff0000ff, 0x0000ffff])] {
+            reset();
+            begin(rect(0., 0., 120., 90.), 1.);
+            loom_path_begin();
+            loom_path_move(4., y);
+            loom_path_line(14., y + 10.);
+            assert!(loom_path_cycle(colors.as_slice().into(), 0., 0.04));
+            loom_path_stroke(colors[0], 2., 1, 1);
+            let scene = end();
+            assert_eq!((scene.next_turn(), scene.next_look()), (None, None));
+            assert!(scene.is_still());
+        }
     }
 
     #[test]
@@ -1511,6 +1594,55 @@ mod diff_tests {
         }
     }
 
+    #[test]
+    fn tiny_gaps_between_many_moving_parts_keep_one_piece() {
+        extern "C" fn again(_: u32, _: f64) -> f64 {
+            0.04
+        }
+
+        let _guard = exclusive();
+        for masked in [false, true] {
+            reset();
+            begin(rect(0., 0., WIDE, HIGH), 1.);
+            for i in 0..64 {
+                let x = (i % 12) as f32 * 10.;
+                let y = (i / 12) as f32 * 10.;
+                loom_part_begin();
+                emit(Elem::Quad([x, y, 5., 5.], 0., 0x0080ffff));
+                assert_ne!(loom_part_end(0.04, again), 0);
+                if i == 63 {
+                    continue;
+                }
+                if masked {
+                    let x = x + 6.;
+                    soft::loom_reveal_begin();
+                    loom_shadow(
+                        x, y, 2., 2., 0., 0., 0., 0., 0., 0., 1., 0., true, 0x203040ff,
+                    );
+                    assert!(soft::loom_reveal_end(
+                        2., 2., 0., false, 1., 0., 0., 1., x, y
+                    ));
+                } else {
+                    emit(Elem::Quad([x + 6., y, 2., 2.], 0., 0x203040ff));
+                }
+            }
+            let scene = end();
+            assert_eq!(scene.visible_parts().count(), 64);
+            assert_eq!(
+                scene
+                    .items()
+                    .iter()
+                    .filter(|item| matches!(item.shape, Shape::Masked(..)))
+                    .count(),
+                if masked { 63 } else { 0 }
+            );
+            let stand = Harness::new(scene, 1.);
+            let steps = stand.steps.as_ref().unwrap();
+            assert_eq!(steps.pieces.len(), 1, "masked = {masked}");
+            assert!(steps.pieces[0].view.is_none());
+        }
+    }
+
     struct StepsView {
         scene: Scene,
         steps: Option<Rc<Steps>>,
@@ -1606,6 +1738,59 @@ mod diff_tests {
                 .update_window(self.window, |_, window, _| window.render_to_image().unwrap().into_bytes())
                 .unwrap();
             (painted, pixels)
+        }
+    }
+
+    #[test]
+    fn a_page_background_stays_only_where_packed_rows_can_leave_holes() {
+        let _guard = exclusive();
+        let record = |scale, gap: f32, radius, alpha: u32, border, clipped, caret| {
+            reset();
+            begin(rect(0., 0., WIDE, HIGH), scale);
+            emit(Elem::Quad([0., 0., WIDE, HIGH], 0., 0x18222dff));
+            for i in 0..3 {
+                let y = i as f32 * 30.;
+                if clipped { loom_clip_push(0., y, WIDE - 1., 30.); }
+                loom_quad(0., y, WIDE, 30. - gap, radius, radius, radius, radius, 0x479afe00 | alpha, border, 0x11223380);
+                for x in [12., 28., 44.] {
+                    emit(Elem::Quad([x, y + 4., 8., 10.], 0., 0xffabcdef));
+                }
+                if clipped { loom_clip_pop(); }
+                stage(|s| {
+                    let start = s.frame.items.len() as u32 - 4;
+                    s.retain_row(&mut replay::LoomStretch { start, ..Default::default() });
+                });
+            }
+            if caret {
+                emit(Elem::Quad([6., 68., 1., 16.], 0., 0x00ffffff));
+                stage(|s| s.put_blink(4, loom_render::runtime::HostedBlink { color: 0x00ffffff, elapsed: 0., interval: 0.5 }));
+            }
+            let scene = end();
+            assert_eq!(scene.items().len(), 4 + usize::from(caret));
+            scene
+        };
+        for scale in [1., 1.5, 2.] {
+            let whole = record(scale, 0., 0., 255, 0., false, false);
+            let mut harness = Harness::new(whole.clone(), scale);
+            let count = |h: &mut Harness| h.cx.update_window(h.window, |_, window, _| {
+                window.painted_quads().iter().filter(|quad| quad.bounds.size.height.0 == HIGH * scale).count()
+            }).unwrap();
+            assert_eq!(count(&mut harness), 0);
+            assert!(harness.steps.as_ref().unwrap().pieces.iter().all(|piece| !piece.visible().is_empty()));
+            harness.step(record(scale, 0., 0., 255, 0., false, true), false);
+            assert_eq!(count(&mut harness), 0);
+            for shown in [
+                record(scale, 1., 0., 255, 0., false, false),
+                record(scale, 0., 4., 255, 0., false, false),
+                record(scale, 0., 0., 254, 0., false, false),
+                record(scale, 0., 0., 255, 1., false, false),
+                record(scale, 0., 0., 255, 0., true, false),
+            ] {
+                harness.step(shown, false);
+                assert_eq!(count(&mut harness), 1);
+                harness.step(whole.clone(), false);
+                assert_eq!(count(&mut harness), 0);
+            }
         }
     }
 

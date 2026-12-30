@@ -153,6 +153,19 @@ impl<'a, 'doc> LibraryCall<'a, 'doc> {
         self.answer = Some(input.value(self.constants, self.arena)?);
         Ok(())
     }
+
+    pub fn finish(&mut self, name: &str, args: &[Value], facts: &[Input<'_>]) -> Result<()> {
+        if self.answer.is_some() {
+            return Err(Error::InvalidReference);
+        }
+        let facts = facts
+            .iter()
+            .map(|fact| fact.value(self.constants, self.arena))
+            .collect::<Result<Vec<_>>>()?;
+        let answer = crate::builtins::standard::resolve(self.constants, self.arena, name, args, &facts)?;
+        self.answer = Some(answer);
+        Ok(())
+    }
 }
 
 pub(crate) fn library_answer(
@@ -182,11 +195,26 @@ pub enum SceneEvent {
     Physics { handler: &'static str, bodies: Vec<String>, impulse: Option<f64> },
 }
 
+pub trait PanelImage: Send + Sync {
+    fn covers(&self, x: usize, y: usize) -> bool;
+}
+
+#[derive(Clone, Debug)]
+pub struct ScenePanel {
+    pub image: Option<std::sync::Weak<dyn PanelImage>>,
+    pub scale: f64,
+    pub identity: u64,
+    pub pose: [f64; 9],
+    pub depth: [f64; 3],
+    pub takes_hits: bool,
+}
+
 pub trait SceneHost: LibraryHost + std::any::Any {
     fn take_events(&self) -> Vec<SceneEvent> { Vec::new() }
     fn wants_frame(&self, _ticks: bool, _fixed: bool) -> bool { true }
     fn time(&self) -> f64 { 0. }
     fn has_node(&self, _id: &str) -> bool { false }
+    fn panels(&self) -> Vec<ScenePanel> { Vec::new() }
     fn listener(&self) -> Option<([[f32; 3]; 3], bool)> { None }
     fn sound_position(&self, _identity: u64) -> Option<[f32; 3]> { None }
     fn take_host_tick(&self) -> Option<f64> { None }
@@ -204,6 +232,9 @@ pub trait LibraryHost: Send + Sync {
     fn allows_missing_actions(&self) -> bool { false }
     fn prepare_row(&self, _node: u32, _row: u64, _key: Value, _item: Value, _values: Values<'_>) -> Result<()> { Ok(()) }
     fn resolve(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()>;
+    fn standard(&self, _: &str, _: &[Value], _: &mut LibraryCall<'_, '_>) -> Result<()> {
+        Ok(())
+    }
     fn builtin(&self, _: u8, _: &[Value], _: &mut LibraryCall<'_, '_>) -> Result<()> {
         Ok(())
     }
@@ -216,7 +247,15 @@ pub(crate) struct Resolved<'a> {
     min_arguments: u8,
     max_arguments: u8,
     pub(crate) replies: &'a [Reply<'a>],
-    standard: bool,
+    pub(crate) standard: bool,
+}
+
+fn without_a_scene(name: &str) -> Input<'static> {
+    match name {
+        "g3d.fixedTime" => Input::Double(0.),
+        "g3d.contacts" | "g3d.overlap" | "g3d.clips" | "g3d.joints" => Input::List(&[]),
+        _ => Input::Null,
+    }
 }
 
 fn physics_query(name: &str) -> bool {
@@ -258,6 +297,10 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
         ("p2d.torque", Kind::Action, 2, 2),
         ("p2d.input", Kind::Action, 2, 4),
         ("time.cancelAwaits", Kind::Action, 0, 0),
+        ("time.sleep", Kind::Async, 1, 1),
+        ("time.tick", Kind::Source, 1, 4),
+        ("time.now", Kind::Source, 0, 2),
+        ("time.frame", Kind::Source, 0, 4),
         ("format.bytes", Kind::Pure, 1, 1),
         ("format.duration", Kind::Pure, 1, 1),
         ("format.number", Kind::Pure, 1, 1),
@@ -302,6 +345,10 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
     })
 }
 
+pub fn is_standard(name: &str) -> bool {
+    standard(name).is_some_and(|function| function.kind == Kind::Pure)
+}
+
 pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
     if !name.starts_with("scroll.") {
         return None;
@@ -314,7 +361,10 @@ pub(crate) type GameLink = std::sync::Arc<std::sync::Mutex<crate::display::GameQ
 #[derive(Clone)]
 pub(crate) enum SceneLink {
     Opening(u64, std::sync::Arc<dyn SceneHost>),
-    Mounted(Vec<(u64, std::sync::Weak<dyn SceneHost>)>),
+    Mounted {
+        hosts: Vec<(u64, std::sync::Weak<dyn SceneHost>)>,
+        visible: bool,
+    },
 }
 
 pub(crate) struct Hosts<'a> {
@@ -491,8 +541,36 @@ impl<'a> Hosts<'a> {
         }
     }
 
+    pub(crate) fn has_visible_scene(&self) -> bool {
+        let Some(link) = self.scene.get() else {
+            return false;
+        };
+        link.lock().is_ok_and(|link| match &*link {
+            SceneLink::Mounted {
+                hosts,
+                visible: true,
+            } => hosts
+                .first()
+                .is_some_and(|(_, host)| host.strong_count() > 0),
+            _ => false,
+        })
+    }
+
     pub(crate) fn scene(&self) -> Result<Option<std::sync::Arc<dyn SceneHost>>> {
         self.scene_for(None)
+    }
+
+    pub(crate) fn mounted_scenes(&self) -> Vec<(u64, std::sync::Arc<dyn SceneHost>)> {
+        let Some(Ok(link)) = self.scene.get().map(|link| link.lock()) else {
+            return Vec::new();
+        };
+        match &*link {
+            SceneLink::Opening(id, host) => vec![(*id, host.clone())],
+            SceneLink::Mounted { hosts, .. } => hosts
+                .iter()
+                .filter_map(|(id, host)| Some((*id, host.upgrade()?)))
+                .collect(),
+        }
     }
 
     pub(crate) fn scene_called(&self, name: &str, args: &[Value], values: Values<'_>) -> Result<Option<std::sync::Arc<dyn SceneHost>>> {
@@ -507,7 +585,9 @@ impl<'a> Hosts<'a> {
             && !id.is_empty()
             && let Some(link) = self.scene.get()
         {
-            if let SceneLink::Mounted(hosts) = &*link.lock().map_err(|_| Error::PageFault)? && hosts.len() > 1 {
+            if let SceneLink::Mounted { hosts, .. } = &*link.lock().map_err(|_| Error::PageFault)?
+                && hosts.len() > 1
+            {
                 others.extend(hosts.iter().filter_map(|(_, host)| host.upgrade()));
             }
             if let Some(owner) = others.into_iter().find(|host| host.has_node(id)) {
@@ -521,7 +601,9 @@ impl<'a> Hosts<'a> {
         let Some(link) = self.scene.get() else { return Ok(None) };
         Ok(match &*link.lock().map_err(|_| Error::PageFault)? {
             SceneLink::Opening(key, host) => id.is_none_or(|i| i == *key).then(|| host.clone()),
-            SceneLink::Mounted(hosts) => hosts.iter().find(|(key, _)| id.is_none_or(|i| i == *key))
+            SceneLink::Mounted { hosts, .. } => hosts
+                .iter()
+                .find(|(key, _)| id.is_none_or(|i| i == *key))
                 .and_then(|(_, host)| host.upgrade()),
         })
     }
@@ -562,12 +644,34 @@ impl<'a> Hosts<'a> {
                 return Ok(answer);
             }
         }
-        if name.starts_with("g3d.")
-            && let Some(scene) = self.scene_called(name, args, Values { constants: &doc.constants, arena })?
+        if !name.starts_with("g3d.") {
+            return self.answered(doc, arena, function, name, entry, args);
+        }
+        let scene = self.scene_called(name, args, Values { constants: &doc.constants, arena })?;
+        if let Some(scene) = &scene
             && let Some(answer) = library_answer(scene.as_ref(), name, args, &doc.constants, arena)?
         {
             return Ok(answer);
         }
+        let answer = self.answered(doc, arena, function, name, entry, args)?;
+        if scene.is_none()
+            && matches!(answer, Value::Null)
+            && doc.tree.nodes.iter().any(|node| node.kind == crate::layout::tree::Kind::Scene3D as u8)
+        {
+            return without_a_scene(name).value(&doc.constants, arena);
+        }
+        Ok(answer)
+    }
+
+    fn answered(
+        &self,
+        doc: &Document<'_>,
+        arena: &mut Arena,
+        function: u32,
+        name: &str,
+        entry: Option<Resolved<'_>>,
+        args: &[Value],
+    ) -> Result<Value> {
         let Some(entry) = entry else {
             let Some(host) = self.environment.as_deref().and_then(|env| env.pure) else {
                 return Ok(Value::Null);
@@ -594,6 +698,13 @@ impl<'a> Hosts<'a> {
                 return result;
             }
             missing = result.err().unwrap_or(missing);
+            if let Some(host) = self.environment.as_ref().and_then(|env| env.library_host.as_deref()) {
+                let mut call = LibraryCall::new(&doc.constants, arena);
+                host.standard(name, args, &mut call)?;
+                if let Some(value) = call.taken() {
+                    return Ok(value);
+                }
+            }
         }
         for reply in b.replies {
             if arguments_match(&doc.constants, arena, reply.arguments, args)? {
@@ -814,6 +925,46 @@ mod tests {
             hosts.get(0, Kind::Action, 0, Trust::App),
             Err(Error::UnboundFunction(0))
         ));
+    }
+
+    #[test]
+    fn a_question_about_a_scene_that_left_the_page_has_an_empty_answer() {
+        struct Nothing;
+        impl LibraryHost for Nothing {
+            fn resolve(&self, _: &str, _: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
+                call.answer(Input::Null)
+            }
+        }
+        let asked = |name: &str, has_scene: bool, has_host: bool| {
+            let old = b"\x0cformat.bytes";
+            let mut bytes = host_document();
+            let at = bytes.windows(old.len()).position(|w| w == old).unwrap();
+            bytes.splice(at..at + old.len(), [&[name.len() as u8], name.as_bytes()].concat());
+            let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+            assert_eq!(doc.constants.string(doc.functions[0]), Some(name));
+            if has_scene {
+                doc.tree.nodes[0].kind = crate::layout::tree::Kind::Scene3D as u8;
+            }
+            let binding = Binding { name, kind: Kind::Pure, access: Trust::Untrusted, min_arguments: 0, max_arguments: 0, replies: &[] };
+            let mut hosts = Hosts::resolve(&doc, if has_host { std::slice::from_ref(&binding) } else { &[] }).unwrap();
+            if has_host {
+                hosts.environment = Some(Box::new(crate::environment::Environment::default().with_library_host(std::sync::Arc::new(Nothing))));
+            }
+            let mut arena = Arena::default();
+            let answer = hosts.pure(&doc, &mut arena, 0, &[], Trust::App).unwrap();
+            match answer {
+                Value::List(range) => format!("{:?}", Values { constants: &doc.constants, arena: &arena }.list(range).unwrap()),
+                other => format!("{other:?}"),
+            }
+        };
+        for has_host in [false, true] {
+            for name in ["g3d.contacts", "g3d.overlap", "g3d.clips", "g3d.joints"] {
+                assert_eq!(asked(name, true, has_host), "[]", "{name}");
+                assert_eq!(asked(name, false, has_host), "Null", "{name}");
+            }
+            assert_eq!(asked("g3d.fixedTime", true, has_host), "Double(0.0)");
+            assert_eq!(asked("g3d.position", true, has_host), "Null");
+        }
     }
 
     #[test]

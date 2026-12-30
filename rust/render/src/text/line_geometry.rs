@@ -1,5 +1,6 @@
-use super::line_fit::{Shaped, resolve_tabs};
+use super::line_fit::{Reading, Shaped, index_at, resolve_tabs, splits};
 use super::line_metrics::{measure, settle};
+use super::stack::{self, Clip};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,6 +45,7 @@ pub struct Run {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Hit {
+    pub character: isize,
     pub location: isize,
     pub found: bool,
 }
@@ -135,6 +137,7 @@ pub struct Laid {
     pub contains_rtl: bool,
     pub starts_rtl: bool,
     pub ordered: bool,
+    pub reads_rtl: bool,
 }
 
 pub fn lay(cs: &[Shaped], rtl: bool, levels: &mut [isize], moved: &mut [Shaped], placed: &mut [Placed]) -> Option<Laid> {
@@ -159,7 +162,103 @@ pub fn lay(cs: &[Shaped], rtl: bool, levels: &mut [isize], moved: &mut [Shaped],
         contains_rtl: metrics.contains_rtl,
         starts_rtl: metrics.starts_rtl,
         ordered,
+        reads_rtl: rtl,
     })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Measured {
+    pub line: Laid,
+    pub first: usize,
+    pub count: usize,
+    pub splits_run: bool,
+}
+
+pub fn read(cs: &[Shaped], parts: &[Reading], location: isize, length: isize,
+            levels: &mut [isize], moved: &mut [Shaped], placed: &mut [Placed]) -> Measured {
+    let first = index_at(cs, location);
+    let end = index_at(cs, location.saturating_add(length)).max(first);
+    let rtl = Reading::right_to_left(parts, location);
+    let refused = Laid { kept: -1, reads_rtl: rtl, ..Default::default() };
+    if splits(cs, first) || splits(cs, end) {
+        return Measured { line: refused, first, count: 0, splits_run: true };
+    }
+    let line = &cs[first..end];
+    let count = line.len();
+    let laid = || {
+        let levels = if levels.is_empty() { levels } else { levels.get_mut(..count)? };
+        let levels = if !levels.is_empty() && Reading::levels(parts, line, levels) { levels } else { &mut [] };
+        let moved = if moved.is_empty() {
+            moved
+        } else {
+            let moved = moved.get_mut(..count)?;
+            moved.copy_from_slice(line);
+            moved
+        };
+        let placed = if placed.is_empty() { placed } else { placed.get_mut(..count)? };
+        lay(line, rtl, levels, moved, placed)
+    };
+    Measured { line: laid().unwrap_or(refused), first, count, splits_run: false }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Clipped {
+    pub line: Laid,
+    pub count: usize,
+    pub start: isize,
+    pub end: isize,
+}
+
+pub struct Line<'a> {
+    pub clusters: &'a [Shaped],
+    pub levels: &'a [isize],
+    pub rtl: bool,
+    pub location: isize,
+    pub length: isize,
+}
+
+pub struct Mark<'a> {
+    pub clusters: &'a [Shaped],
+    pub styles: isize,
+}
+
+pub struct Kept<'a> {
+    pub clusters: &'a mut [Shaped],
+    pub levels: &'a mut [isize],
+    pub placed: &'a mut [Placed],
+}
+
+pub fn cut(line: Line, mark: Mark, room: f64, truncation: u8, kept: Kept) -> Option<Clipped> {
+    let cs = line.clusters;
+    if !line.levels.is_empty() && line.levels.len() != cs.len() {
+        return None;
+    }
+    let Clip { head, tail, level } = stack::clip(cs, line.levels, room, truncation, line.rtl);
+    let after = head + mark.clusters.len();
+    let count = after + cs.len() - tail;
+    let clusters = kept.clusters.get_mut(..count)?;
+    clusters[..head].copy_from_slice(&cs[..head]);
+    for (slot, &cluster) in clusters[head..after].iter_mut().zip(mark.clusters) {
+        *slot = Shaped { token: 1, style: cluster.style.wrapping_add(mark.styles), ..cluster };
+    }
+    clusters[after..].copy_from_slice(&cs[tail..]);
+    let levels: &mut [isize] = if line.levels.is_empty() {
+        &mut []
+    } else {
+        let levels = kept.levels.get_mut(..count)?;
+        levels[..head].copy_from_slice(&line.levels[..head]);
+        levels[head..after].fill(level);
+        levels[after..].copy_from_slice(&line.levels[tail..]);
+        levels
+    };
+    let placed = if kept.placed.is_empty() { &mut [] } else { kept.placed.get_mut(..count)? };
+    let laid = lay(clusters, line.rtl, levels, &mut [], placed)?;
+    let ends = |c: &Shaped| c.location.wrapping_add(c.length);
+    let start = cs[..head].last().map_or(line.location, ends);
+    let end = cs.get(tail).map_or(line.location.wrapping_add(line.length), |c| c.location).max(start);
+    Some(Clipped { line: laid, count, start, end })
 }
 
 pub fn caret(gs: &[Placed], count: usize, location: isize, length: isize, index: isize) -> Caret {
@@ -187,16 +286,15 @@ pub fn caret(gs: &[Placed], count: usize, location: isize, length: isize, index:
     Caret { primary: glyph.leading(), secondary: before.map_or(glyph.leading(), Placed::trailing) }
 }
 
-pub fn character(gs: &[Placed], x: f64, fallback: isize) -> isize {
+pub fn hit(gs: &[Placed], x: f64, fallback: isize) -> Hit {
     let visible = || gs.iter().filter(|g| !g.token);
-    let Some(hit) = visible().find(|g| x < g.right()).or_else(|| visible().last()) else {
-        return fallback;
+    let after = visible().find(|g| x < g.right());
+    let Some(nearest) = after.or_else(|| visible().last()) else {
+        return Hit { character: fallback, ..Default::default() };
     };
-    if (x >= hit.x + hit.advance / 2.) != hit.rtl { hit.end() } else { hit.location }
-}
-
-pub fn glyph(gs: &[Placed], x: f64) -> Hit {
-    gs.iter().find(|g| !g.token && x >= g.x && x < g.right()).map_or(Hit::default(), |g| Hit { location: g.location, found: true })
+    let character = if (x >= nearest.x + nearest.advance / 2.) != nearest.rtl { nearest.end() } else { nearest.location };
+    let under = after.and_then(|first| Some(first).filter(|g| x >= g.x).or_else(|| visible().find(|g| x >= g.x && x < g.right())));
+    Hit { character, location: under.map_or(0, |g| g.location), found: under.is_some() }
 }
 
 pub fn extent(gs: &[Placed], location: isize, length: isize) -> Extent {
@@ -245,6 +343,15 @@ pub fn row_of(rows: &[Row], index: isize, length: isize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::line_fit::{join, line_range};
+
+    fn character(gs: &[Placed], x: f64, fallback: isize) -> isize {
+        hit(gs, x, fallback).character
+    }
+
+    fn glyph(gs: &[Placed], x: f64) -> Hit {
+        Hit { character: 0, ..hit(gs, x, 0) }
+    }
 
     fn cluster(location: isize, length: isize, advance: f64) -> Shaped {
         Shaped { location, length, advance, ..Default::default() }
@@ -316,7 +423,7 @@ mod tests {
         assert_eq!(character(&gs, -50., -1), 0);
         assert_eq!(character(&gs, 50., -1), 5);
         assert_eq!(character(&[], 3., 7), 7);
-        assert_eq!(glyph(&gs, 4.), Hit { location: 3, found: true });
+        assert_eq!(glyph(&gs, 4.), Hit { character: 0, location: 3, found: true });
         assert_eq!(glyph(&gs, 14.), Hit::default());
         assert_eq!(glyph(&gs, -0.1), Hit::default());
     }
@@ -369,7 +476,7 @@ mod tests {
         assert_eq!(character(&gs, 4.99, -1), 0);
         assert_eq!(character(&gs, 5., -1), 2);
         assert_eq!(character(&gs, 10., -1), 5);
-        assert_eq!(glyph(&gs, 10.), Hit { location: 5, found: true });
+        assert_eq!(glyph(&gs, 10.), Hit { character: 0, location: 5, found: true });
         assert_eq!(extent(&gs, 2, 3), Extent { min: 10., max: 10., found: true });
     }
 
@@ -444,6 +551,142 @@ mod tests {
         assert_eq!(place(&cs, false, &[0, 1], &[0, 5], 0., &mut out), None);
         assert_eq!(place(&[], false, &[], &[], 0., &mut []), Some(0));
         assert_eq!(caret(&out, 9, 0, 2, 1), Caret::default());
+    }
+
+    fn random(state: &mut u64, bound: usize) -> usize {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        (*state % bound as u64) as usize
+    }
+
+    fn paragraph(state: &mut u64) -> (Vec<Shaped>, Vec<Reading>) {
+        let mut location = 0;
+        let clusters: Vec<_> = (0..random(state, 14)).map(|_| {
+            let length = 1 + random(state, 2) as isize;
+            let (tab, space) = (random(state, 9) == 0, random(state, 4) == 0);
+            let shaped = Shaped {
+                location, length, style: random(state, 3) as isize,
+                advance: if tab { 0. } else { random(state, 7) as f64 * 2.3 },
+                tab: tab as u8, whitespace: (tab || space) as u8, color: random(state, 2) as u8, ..Default::default()
+            };
+            location += length;
+            shaped
+        }).collect();
+        let rtl = random(state, 2) as isize;
+        let mut parts = Vec::new();
+        for end in 1..=location {
+            if random(state, 8) != 0 {
+                parts.push(Reading { end, level: random(state, 3) as isize, paragraph: rtl });
+            }
+        }
+        (clusters, if random(state, 3) == 0 { Vec::new() } else { parts })
+    }
+
+    type Laying = (Laid, Vec<isize>, Vec<Shaped>, Vec<Placed>);
+
+    fn separately(cs: &[Shaped], rtl: bool, mut levels: Vec<isize>, tabs: bool, draws: bool) -> Laying {
+        let mut moved = if tabs { cs.to_vec() } else { Vec::new() };
+        let mut placed = vec![Placed::default(); if draws { cs.len() } else { 0 }];
+        let laid = lay(cs, rtl, &mut levels, &mut moved, &mut placed).unwrap();
+        if !laid.ordered {
+            levels.clear();
+        }
+        (laid, levels, moved, placed)
+    }
+
+    fn same(cs: &[Shaped]) -> Vec<(isize, isize, isize, u64, u8)> {
+        cs.iter().map(|c| (c.location, c.length, c.style, c.advance.to_bits(), c.token)).collect()
+    }
+
+    #[test]
+    fn one_step_lays_what_the_separate_steps_laid() {
+        let mut state = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..4000 {
+            let (cs, parts) = paragraph(&mut state);
+            let first = random(&mut state, cs.len() + 1);
+            let line = &cs[first..first + random(&mut state, cs.len() - first + 1)];
+            let location = line.first().map_or(0, |c| c.location);
+            let (tabs, draws) = (random(&mut state, 2) == 0, random(&mut state, 2) == 0);
+            let rtl = Reading::right_to_left(&parts, location);
+            let mut known = vec![0; if parts.is_empty() { 0 } else { line.len() }];
+            if !Reading::levels(&parts, line, &mut known) {
+                known.clear();
+            }
+            let old = separately(line, rtl, known, tabs, draws);
+            let mut levels = vec![0; if parts.is_empty() { 0 } else { line.len() }];
+            let mut moved = if tabs { vec![Shaped::default(); line.len()] } else { Vec::new() };
+            let mut placed = vec![Placed::default(); if draws { line.len() } else { 0 }];
+            let length = line.iter().map(|c| c.length).sum();
+            let measured = read(&cs, &parts, location, length, &mut levels, &mut moved, &mut placed);
+            assert_eq!((measured.count, measured.splits_run), (line.len(), false));
+            let laid = measured.line;
+            if !laid.ordered {
+                levels.clear();
+            }
+            assert_eq!((laid, &levels, same(&moved), &placed), (old.0, &old.1, same(&old.2), &old.3));
+
+            let mark: Vec<_> = (0..random(&mut state, 4))
+                .map(|i| Shaped { location: i as isize, length: 1, advance: random(&mut state, 5) as f64, style: 1, ..Default::default() })
+                .collect();
+            let (room, truncation) = (random(&mut state, 40) as f64 - 4., random(&mut state, 3) as u8);
+            let clip = stack::clip(line, &levels, room, truncation, rtl);
+            let tokens = mark.iter().map(|&c| Shaped { token: 1, style: c.style + 3, ..c });
+            let joined: Vec<_> = line[..clip.head].iter().copied().chain(tokens).chain(line[clip.tail..].iter().copied()).collect();
+            let mut order = Vec::new();
+            if !levels.is_empty() {
+                order.extend_from_slice(&levels[..clip.head]);
+                order.resize(clip.head + mark.len(), clip.level);
+                order.extend_from_slice(&levels[clip.tail..]);
+            }
+            let old = separately(&joined, rtl, order, false, draws);
+            let capacity = line.len() + mark.len();
+            let mut clusters = vec![Shaped::default(); capacity];
+            let mut order = vec![0; if levels.is_empty() { 0 } else { capacity }];
+            let mut placed = vec![Placed::default(); if draws { capacity } else { 0 }];
+            let new = cut(
+                Line { clusters: line, levels: &levels, rtl, location, length },
+                Mark { clusters: &mark, styles: 3 }, room, truncation,
+                Kept { clusters: &mut clusters, levels: &mut order, placed: &mut placed },
+            ).unwrap();
+            clusters.truncate(new.count);
+            order.truncate(if new.line.ordered { new.count } else { 0 });
+            placed.truncate(new.count);
+            let start = line[..clip.head].last().map_or(location, |c| c.location + c.length);
+            let end = line.get(clip.tail).map_or(location + length, |c| c.location).max(start);
+            assert_eq!((new.line, &order, same(&clusters), &placed), (old.0, &old.1, same(&joined), &old.3));
+            assert_eq!((new.start, new.end), (start, end));
+        }
+    }
+
+    #[test]
+    fn a_line_that_starts_or_ends_inside_a_joined_word_is_not_laid() {
+        let word = [0, 1, 2].map(|location| Shaped { location, length: 1, advance: 4., joins: 1, ..Default::default() });
+        let measured = |cs: &[Shaped], location, length| {
+            let found = read(cs, &[], location, length, &mut [], &mut [], &mut []);
+            (found.first, found.count, found.splits_run, found.line.width)
+        };
+        assert_eq!(measured(&word, 0, 3), (0, 3, false, 12.));
+        assert_eq!(measured(&word, 1, 2), (1, 0, true, 0.));
+        assert_eq!(measured(&word, 0, 2), (0, 0, true, 0.));
+        assert_eq!(measured(&word, 3, 5), (3, 0, false, 0.));
+        for change in [|c: &mut Shaped| c.joins = 0, |c: &mut Shaped| c.allowed = 1, |c: &mut Shaped| c.whitespace = 1] {
+            let mut cs = word;
+            change(&mut cs[0]);
+            assert!(!measured(&cs, 1, 2).2);
+            assert!(!line_range(&cs, &[], 1, 0, 100., true, 1).recheck);
+        }
+        assert!(line_range(&word, &[], 3, 0, 4., true, 3).recheck);
+    }
+
+    #[test]
+    fn earlier_clusters_are_kept_up_to_the_changed_place() {
+        let mut cs = [0, 1, 2, 1, 2].map(|location| Shaped { location, length: 1, ..Default::default() });
+        cs[3].style = 1;
+        cs[4].style = 1;
+        assert_eq!(join(&mut cs, 3, 1), Some((1, 3)));
+        assert_eq!(cs.map(|c| (c.location, c.style))[..3], [(0, 0), (1, 1), (2, 1)]);
+        assert_eq!(join(&mut cs, 6, 1), None);
     }
 
     #[test]

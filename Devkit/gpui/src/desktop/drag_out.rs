@@ -14,6 +14,8 @@ use std::{
 
 #[cfg(target_os = "linux")]
 mod x11;
+#[cfg(target_os = "linux")]
+pub(super) use x11::uri;
 #[cfg(not(target_os = "linux"))]
 mod x11 {
     use super::{PathBuf, Pixels, Point, Window};
@@ -319,7 +321,7 @@ pub fn loom_host_drag_file(path: char_p::Ref<'_>) -> bool {
                 files.push(path);
             }
         });
-        window::loom_host_redraw();
+        window::redraw_for(273);
         window::loom_host_signal();
     }
     held

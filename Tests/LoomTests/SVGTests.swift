@@ -208,7 +208,6 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.clips[0].end - c.clips[0].start, 1)
         XCTAssertEqual(c.transform(c.nodes[2].transform), CGAffineTransform(translationX: 5, y: 5))
         XCTAssertEqual(c.transform(c.nodes[3].transform), CGAffineTransform(scaleX: 2, y: 2))
-        XCTAssertNil(c.validate(.app))
     }
 
     func testCompilerReportsWarningsAndResolvesFiles() throws {
@@ -261,9 +260,8 @@ final class SVGTests: XCTestCase {
         c.verbs = [VectorVerb.move.rawValue, VectorVerb.line.rawValue]
         c.points = [0, 0]
         c.nodes = [n]
-        XCTAssertNotNil(c.validate(.app))
+        XCTAssertEqual(refusal(c), "vector: path past its points")
         c.points = [0, 0, 1, 1]
-        XCTAssertNil(c.validate(.app))
         let bytes = LoomVector(c).encoded()
         XCTAssertNoThrow(try LoomVector.decode(bytes))
         XCTAssertThrowsError(try LoomVector.decode(bytes + [0])) {
@@ -290,18 +288,38 @@ final class SVGTests: XCTestCase {
         g.offsets = [0, 1]
         g.colors = [0, 0xffff_ffff]
         c.gradients = [g]
-        XCTAssertNil(c.validate(.app))
+        XCTAssertNil(refusal(c))
         c.gradients[0].colors.append(0)
-        XCTAssertEqual(c.validate(.app), "bad gradient stops")
+        XCTAssertEqual(refusal(c), "vector: bad gradient stops")
         c.gradients = [g]
         c.gradients[0].coords.append(0)
-        XCTAssertEqual(c.validate(.app), "bad gradient")
+        XCTAssertEqual(refusal(c), "vector: bad gradient")
         c.gradients = [g]
         c.viewBox.append(0)
-        XCTAssertEqual(c.validate(.app), "bad viewBox")
+        XCTAssertEqual(refusal(c), "vector: bad viewBox")
+    }
+
+    private func refusal(_ content: VectorContent) -> String? {
+        do {
+            _ = try LoomVector.decode(LoomVector(content).encoded())
+            return nil
+        } catch {
+            return (error as? DecodeError)?.message
+        }
     }
 
     func testKnownPictureDigestAndByteRangePathParity() throws {
+        func fingerprint(_ bytes: [UInt8]) -> UInt64 {
+            var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+            let end = bytes.count / 8 * 8
+            for start in stride(from: 0, to: end, by: 8) {
+                var word: UInt64 = 0
+                for i in 0..<8 { word |= UInt64(bytes[start + i]) << (8 * i) }
+                hash = (hash ^ word) &* 0x9e37_79b9_7f4a_7c15
+                hash ^= hash >> 32
+            }
+            return bytes[end...].reduce(hash) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+        }
         let svg = """
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
           <defs>
@@ -320,7 +338,7 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(warnings, [])
         XCTAssertEqual(compiled.digest, 0x5edc_a7b1_9c29_f197)
         let encoded = compiled.encoded()
-        XCTAssertEqual(compiled.digest, Reader.hash(encoded, from: 0, to: encoded.count))
+        XCTAssertEqual(compiled.digest, fingerprint(encoded))
         let decoded = try LoomVector.decode(encoded)
         XCTAssertEqual(decoded.digest, compiled.digest)
         XCTAssertEqual(decoded.content, compiled.content)
@@ -337,7 +355,7 @@ final class SVGTests: XCTestCase {
             let decodedAttr = try LoomSVG.compile("<svg viewBox='0 0 64 64'><path d='\(entityEscaped)'/></svg>").vector
             XCTAssertEqual(plain.digest, decodedAttr.digest, pathText)
             XCTAssertEqual(plain.content, decodedAttr.content, pathText)
-            XCTAssertEqual(plain.digest, Reader.hash(plain.encoded(), from: 0, to: plain.encoded().count), pathText)
+            XCTAssertEqual(plain.digest, fingerprint(plain.encoded()), pathText)
         }
     }
 }

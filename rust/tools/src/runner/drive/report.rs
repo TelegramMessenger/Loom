@@ -133,7 +133,18 @@ pub fn controls(rows: &[Row], frames: bool) -> Vec<Control> {
         let disabled =
             v.field("disabled").is_truthy() || stack.last().is_some_and(|&p| result[p].disabled);
         let role = v.string("role").unwrap_or_else(|| {
-            if tappable && !matches!(kind, "toggle" | "segments" | "textField" | "searchField") {
+            if tappable
+                && !matches!(
+                    kind,
+                    "toggle"
+                        | "segments"
+                        | "textField"
+                        | "searchField"
+                        | "tokenField"
+                        | "codeField"
+                        | "keyEntry"
+                )
+            {
                 "button"
             } else {
                 kind
@@ -146,7 +157,9 @@ pub fn controls(rows: &[Row], frames: bool) -> Vec<Control> {
             .or(label)
             .unwrap_or_default();
         let actions = match kind {
-            "textField" | "searchField" | "codeField" => vec!["type", "focus"],
+            "textField" | "searchField" | "codeField" | "tokenField" | "keyEntry" => {
+                vec!["type", "focus"]
+            }
             "segments" => vec!["choose"],
             "scroll" | "hscroll" => vec!["scroll"],
             _ if tappable || matches!(kind, "toggle" | "button") => {
@@ -217,6 +230,32 @@ pub fn controls(rows: &[Row], frames: bool) -> Vec<Control> {
     result
 }
 
+fn matches_selector(item: &Control, selector: &Value) -> bool {
+    if let Some(id) = selector.as_str() {
+        item.path == id || item.id.as_deref() == Some(id)
+    } else {
+        selector.string("role") == Some(item.role.as_str())
+            && selector
+                .string("text")
+                .is_some_and(|s| item.title == s || item.label.as_deref() == Some(s))
+    }
+}
+
+pub fn containing_scroll<'a>(items: &'a [Control], selector: &Value) -> Option<&'a Control> {
+    let target = items.iter().find(|item| matches_selector(item, selector))?;
+    items
+        .iter()
+        .filter(|item| {
+            item.visible
+                && item.actions.contains(&"scroll")
+                && target
+                    .path
+                    .strip_prefix(&item.path)
+                    .is_some_and(|tail| tail.starts_with('.'))
+        })
+        .max_by_key(|item| item.path.len())
+}
+
 pub fn resolve<'a>(
     items: &'a [Control],
     selector: &Value,
@@ -233,15 +272,7 @@ pub fn resolve<'a>(
     let mut found = None;
     let mut count = 0;
     for item in items {
-        let matches = if let Some(id) = id {
-            item.path == id || item.id.as_deref() == Some(id)
-        } else {
-            selector.string("role") == Some(item.role.as_str())
-                && selector
-                    .string("text")
-                    .is_some_and(|s| item.title == s || item.label.as_deref() == Some(s))
-        };
-        if !matches {
+        if !matches_selector(item, selector) {
             continue;
         }
         if reason == "no such element" {

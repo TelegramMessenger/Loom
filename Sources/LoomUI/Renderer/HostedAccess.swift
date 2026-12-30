@@ -70,7 +70,7 @@ extension Screen {
         guard let root = sequence(first: self, next: \.parent).reversed().first,
               let now = root.accessNodes().first(where: { $0.owner === node.owner && $0.id == node.id && $0.screen === self && $0.proxy?.name == node.proxy?.name && $0.proxyModel === node.proxyModel && (!byPart || $0.role == node.role && $0.part == node.part && $0.hostedInstance == node.hostedInstance) }), now.enabled || action == .reveal, action != .named || now.names == node.names else { return }
         if !performEditor(node, now, action, text: text) { now.act?(action, value, text) }
-        loom_host_redraw()
+        requestHostFrame(175)
     }
 
     func hostNode(in area: CGRect) -> Access.Node? {
@@ -130,7 +130,7 @@ extension Screen {
         let isSecret = read.isSecure || isReadSecretly
         let role = isSecret ? .secret : (read.role.flatMap { Self.roleAliases[$0] ?? LoomAccessibilityRole(named: $0) } ?? viewSpeech?().role).map(Access.Role.init) ?? .group
         var node = Access.Node(element: runtime.root, screen: self, role: role, frame: !frame.isEmpty && hitTest?(CGPoint(x: frame.midX, y: frame.midY)) == false ? .zero : frame,
-                               label: read.label ?? "", help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused, selected: read.isSelected ? true : nil, actions: .init(hostedNames: read.isEnabled ? read.actions.map(\.name) : []), owner: owner, hostedID: hostedID)
+                               label: read.label ?? "", help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused, selected: read.isSelected ? true : nil, names: read.isEnabled ? read.actions.map(\.name) : [], owner: owner, hostedID: hostedID)
         if role.holdsState { node.on = (read.value as? Bool) ?? (read.value as? Int).map { $0 != 0 } ?? false } else if !isSecret, let value = read.value { node.value = value as? String ?? (value as? NSAttributedString)?.string ?? "\(value)" }
         if role == .text, !node.value.isEmpty {
             (node.label, node.value) = (node.label.isEmpty || node.label == node.value ? node.value : node.label + ", " + node.value, "")

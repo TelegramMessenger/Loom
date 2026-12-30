@@ -20,7 +20,7 @@ def build():
         found = subprocess.run(["xcrun", "--find", "swiftc"], check=True, capture_output=True, text=True).stdout.strip()
         flags += ["-Xlinker", "-rpath", "-Xlinker", Path(found).parents[1] / "lib" / "swift-6.2" / "macosx"]
     libraries = []
-    for name in ("LoomBridge", "LoomGeometry", "LoomWireBytes", "LoomPortableSIMD", "LoomSIMD", "LoomGame", "LoomCoreAnimation", "LoomCore"):
+    for name in ("LoomBridge", "LoomGeometry", "LoomWireBytes", "LoomPortableSIMD", "LoomSIMD", "LoomCoreAnimation", "LoomCore"):
         library = out / (f"{name}.lib" if os.name == "nt" else f"lib{name}.a")
         sources = sorted((root / "Sources" / name).rglob("*.swift"))
         libraries.insert(0, library)
@@ -423,7 +423,8 @@ def encode(name, parts):
 def compare_pictures():
     parts = [picture() for _ in range(40_000)] + [picture(True) for _ in range(40)]
     cases = [(b"w", data) for data in parts]
-    compare("pictures from parts", cases)
+    without_verdict = lambda data, answer: (answer.split(b"\n", 1)[0].split(b" ")[0], answer.split(b"\n", 1)[1])
+    compare("pictures from parts", cases, without_verdict)
     compare_recorded("pictures", cases)
     seeds = encode("pictures", parts)
     cases = [(b"v", data) for seed in seeds for data in (seed, seed + b"\0", *damaged(seed, 4 if len(seed) < 2000 else 40, 1))]

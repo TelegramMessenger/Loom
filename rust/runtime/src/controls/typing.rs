@@ -146,7 +146,8 @@ impl TextGeometry for Rows {
     }
 
     fn across_lines(&self, from: Caret, right: bool, text: &str) -> Option<Caret> {
-        if self.rows.len() < 2 || !self.rows.iter().any(|row| row.right_to_left) {
+        let two_way = |row: &Row| row.right_to_left || !row.places.places().windows(2).all(|pair| pair[0].unit < pair[1].unit);
+        if self.rows.len() < 2 || !self.rows.iter().any(two_way) {
             return None;
         }
         let (i, row) = self.row(from)?;
@@ -158,8 +159,16 @@ impl TextGeometry for Rows {
                 .get(i + 1)
                 .is_some_and(|next| self.rows[i].units.end == next.units.start)
         };
-        let Some(next) = super::field_spot::adjacent_line(i, self.rows.len(), right, text, continues, |line| self.rows[line].right_to_left) else {
-            return Some(from);
+        let mut at = i;
+        let next = loop {
+            let Some(next) = super::field_spot::adjacent_line(at, self.rows.len(), right, text, continues, |line| self.rows[line].right_to_left) else {
+                return Some(from);
+            };
+            // A prefix on its own line holds no place for the caret.
+            if !(self.rows[next].units.is_empty() && continues(next)) {
+                break next;
+            }
+            at = next;
         };
         let row = &self.rows[next];
         let stops = row.places.stops();
@@ -261,6 +270,9 @@ pub enum Typed<'a> {
     Reach(usize),
     Place { caret: Caret, extends: bool },
     Drop { point: Point, offset: Option<usize>, flags: u32 },
+    Land { point: Point, offset: Option<usize>, text: &'a str },
+    /// The cross or the spinner of a search that doesn't have the keyboard.
+    CancelSearch(InstanceId),
 }
 
 impl Typed<'_> {
@@ -430,6 +442,14 @@ impl Typing {
         self.held_text = Some(HeldText::Cancelled);
     }
 
+    pub(crate) fn cancel_active_drag(&mut self) -> bool {
+        let active = self.active_drag().is_some();
+        if matches!(self.held_text, Some(HeldText::Moving(_))) {
+            self.cancel_text_drag();
+        }
+        active
+    }
+
     pub(crate) fn take_drag(&mut self) -> Option<Box<TextDrag>> {
         self.drag.release();
         let HeldText::Moving(drag) = self.held_text.take()? else { return None };
@@ -465,15 +485,17 @@ impl Typing {
         };
         if self.holds_text() && !matches!(input, Typed::Drop { .. }) {
             if matches!(input, Typed::Key { code, .. } if navigation(code) == Some("escape")) {
-                self.cancel_text_drag();
-                return Ok(out);
+                if self.cancel_active_drag() {
+                    return Ok(out);
+                }
+            } else {
+                self.release_press();
             }
-            self.release_press();
         }
         let keeps_view = match input {
-            Typed::Focus(..) | Typed::Find(..) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) | Typed::Place { .. } => true,
+            Typed::Focus(..) | Typed::Find(..) | Typed::CancelSearch(_) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) | Typed::Place { .. } => true,
             Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
-            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark | Typed::Drop { .. } => false,
+            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark | Typed::Drop { .. } | Typed::Land { .. } => false,
         };
         if !keeps_view {
             self.drag.show_caret();
@@ -526,7 +548,7 @@ impl Typing {
                 self.editing.reset_selection();
             }
             Typed::Unmark => self.editor.edit.unmark(rules)?,
-            Typed::Focus(..) | Typed::Find(..) => {
+            Typed::Focus(..) | Typed::Find(..) | Typed::CancelSearch(_) => {
                 self.drag.release();
                 self.editor.edit.unmark(rules)?;
             }
@@ -553,6 +575,18 @@ impl Typing {
                     } else if let Some(offset) = offset {
                         self.land(&mut drag, rules, point, offset, flags)?;
                     }
+                    self.editing.reset_selection();
+                }
+            }
+            Typed::Land { offset, text, .. } => {
+                let edit = &mut self.editor.edit;
+                let next = match offset.filter(|_| !secret) {
+                    Some(offset) => dropped(edit, rules, text, offset, None, self.is_search)?,
+                    None => None,
+                };
+                out.handled = next.is_some();
+                if let Some(next) = next {
+                    *edit = next;
                     self.editing.reset_selection();
                 }
             }
@@ -1174,3 +1208,7 @@ mod tests {
     }
 
 }
+
+#[cfg(test)]
+#[path = "field_tail_tests.rs"]
+mod tail_tests;

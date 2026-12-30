@@ -10,7 +10,7 @@ extern bool loom_ca_scene_asset(uint64_t,size_t,size_t,const uint8_t *,size_t) _
 extern Answer loom_ca_open_direct(void) __attribute__((weak_import));
 
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
-extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
+extern LoomMacSlideTurn loom_ca_slide(uint64_t,uint64_t,const LoomMacSlideMove *,size_t,uint32_t,double,double,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_inside(uint64_t,uint64_t,uint32_t,uint32_t,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_raise_in_scrolls(uint64_t,bool) __attribute__((weak_import));
 extern bool loom_ca_route(uint64_t,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
@@ -865,7 +865,7 @@ static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t l
     return path;
 }
 
-static const uint32_t vectorBitmap = 49, heldRow = 50, captureGroup = 51;
+static const uint32_t vectorBitmap = 49, heldRow = 50, captureGroup = 51, sceneSurface = 54;
 
 static CGImageRef rasterShape(const LayerStyle *s, const uint8_t *bytes, size_t length) {
     double width = s->frame[2], height = s->frame[3], scale = s->args[5];
@@ -1308,6 +1308,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
     NSMapTable<NSNumber *,CALayer *> *_pinned;
     NSHashTable<LoomPinGroup *> *_pinScrolls;
     NSArray<CALayer *> *_found;
+    LoomSceneStore *_scenes;
 }
 
 static inline uint32_t poolBucketForKind(uint32_t kind) {
@@ -1995,6 +1996,16 @@ static CALayer *contentLayer(CALayer *root) {
     return content;
 }
 
+- (void)setSceneModel:(void (^)(NSString *, void (^)(NSData *)))sceneModel {
+    _sceneModel = [sceneModel copy];
+    if (!sceneModel || !loom_ca_scene_asset) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+        for (int part = 0; part < 4; part++) dispatch_async(queue, ^{ handOverLetters(part % 2, part / 2); });
+    });
+}
+
 - (CGColorRef)backgroundColor { return contentLayer(_root).backgroundColor; }
 - (void)setBackgroundColor:(CGColorRef)color { contentLayer(_root).backgroundColor = color; }
 
@@ -2036,6 +2047,87 @@ static void resizeFromBottom(CALayer *layer, CGSize size, LayerStyle style) {
     BOOL glass = style.kind == LoomMacResourceGlass;
     CAMediaTimingFunction *timing = [CAMediaTimingFunction functionWithControlPoints:style.color[0] :style.color[1] :style.color[2] :style.color[3]];
     resizeLayer(layer, size, glass ? style.radii[1] : style.args[5], timing, style.flags, glass);
+}
+
+typedef struct { CFMutableDataRef numbers; CGPoint last; float count; } LetterOutline;
+
+static void addNumbers(CFMutableDataRef numbers, size_t count, const float *values) {
+    CFDataAppendBytes(numbers, (const UInt8 *)values, count * sizeof(float));
+}
+
+static void addOutline(void *info, const CGPathElement *element) {
+    LetterOutline *outline = info;
+    const CGPoint *p = element->points;
+    CGPoint last = outline->last;
+    outline->count++;
+    switch (element->type) {
+        case kCGPathElementMoveToPoint: addNumbers(outline->numbers, 3, (float[]){0, p[0].x, p[0].y}); outline->last = p[0]; break;
+        case kCGPathElementAddLineToPoint: addNumbers(outline->numbers, 3, (float[]){1, p[0].x, p[0].y}); outline->last = p[0]; break;
+        case kCGPathElementAddQuadCurveToPoint:
+            addNumbers(outline->numbers, 7, (float[]){2, (last.x + 2 * p[0].x) / 3, (last.y + 2 * p[0].y) / 3, (p[1].x + 2 * p[0].x) / 3, (p[1].y + 2 * p[0].y) / 3, p[1].x, p[1].y});
+            outline->last = p[1];
+            break;
+        case kCGPathElementAddCurveToPoint: addNumbers(outline->numbers, 7, (float[]){2, p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y}); outline->last = p[2]; break;
+        case kCGPathElementCloseSubpath: addNumbers(outline->numbers, 1, (float[]){3}); break;
+    }
+}
+
+static CTFontRef letterFont(BOOL bold) {
+    if (@available(macOS 10.15, *)) return CFBridgingRetain([NSFont monospacedSystemFontOfSize:64 weight:bold ? NSFontWeightSemibold : NSFontWeightMedium]);
+    return CTFontCreateWithName(bold ? CFSTR("Menlo-Bold") : CFSTR("Menlo-Regular"), 64, NULL);
+}
+
+static void addLetter(CFMutableDataRef numbers, CTFontRef font, unichar letter, CGGlyph glyph) {
+    CGPathRef path = CTFontCreatePathForGlyph(font, glyph, NULL);
+    addNumbers(numbers, 3, (float[]){letter, CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, &glyph, NULL, 1), 0});
+    CFRange count = CFRangeMake(CFDataGetLength(numbers) - sizeof(float), sizeof(float));
+    LetterOutline outline = {numbers, CGPointZero, 0};
+    if (path) CGPathApply(path, &outline, addOutline);
+    CFDataReplaceBytes(numbers, count, (const UInt8 *)&outline.count, sizeof(float));
+    CGPathRelease(path);
+}
+
+static bool isSymbol(UniChar letter) {
+    static const UniChar blocks[][2] = {{0x2010, 0x2027}, {0x2030, 0x205E}, {0x20A0, 0x20C0}, {0x2100, 0x214F}, {0x2190, 0x22FF}, {0x2500, 0x27BF}, {0x2800, 0x28FF}};
+    for (size_t i = 0; i < sizeof(blocks) / sizeof(*blocks); i++) {
+        if (letter >= blocks[i][0] && letter <= blocks[i][1]) return true;
+    }
+    return false;
+}
+
+static void addSymbol(CFMutableDataRef numbers, CTFontRef face, unichar letter) {
+    CFStringRef text = CFStringCreateWithCharacters(NULL, &letter, 1);
+    CTFontRef font = CTFontCreateForString(face, text, CFRangeMake(0, 1));
+    CFStringRef name = CTFontCopyPostScriptName(font);
+    CGGlyph glyph;
+    if (CTFontGetGlyphsForCharacters(font, &letter, &glyph, 1) && !(CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs) && !CFEqual(name, CFSTR("LastResort"))) {
+        addLetter(numbers, font, letter, glyph);
+    }
+    CFRelease(name);
+    CFRelease(font);
+    CFRelease(text);
+}
+
+static void handOverLetters(BOOL bold, BOOL lent) {
+    CTFontRef face = letterFont(bold);
+    CFMutableDataRef numbers = CFDataCreateMutable(NULL, 0);
+    CGGlyph glyph;
+    UniChar wide = 'M';
+    CTFontGetGlyphsForCharacters(face, &wide, &glyph, 1);
+    addNumbers(numbers, 3, (float[]){CTFontGetAdvancesForGlyphs(face, kCTFontOrientationHorizontal, &glyph, NULL, 1), CTFontGetAscent(face), CTFontGetDescent(face)});
+    NSMutableCharacterSet *hidden = [NSMutableCharacterSet.controlCharacterSet mutableCopy];
+    [hidden formUnionWithCharacterSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    [hidden formUnionWithCharacterSet:NSCharacterSet.illegalCharacterSet];
+    [hidden addCharactersInRange:NSMakeRange(0xD800, 0xF900 - 0xD800)];
+    for (uint32_t letter = lent ? 0x2010 : '!'; letter <= (lent ? 0x28FF : UINT16_MAX); letter++) {
+        UniChar unit = letter;
+        bool isOwn = CTFontGetGlyphsForCharacters(face, &unit, &glyph, 1);
+        if (lent && !isOwn && isSymbol(unit)) addSymbol(numbers, face, unit);
+        if (!lent && isOwn && ![hidden characterIsMember:unit]) addLetter(numbers, face, unit, glyph);
+    }
+    loom_ca_scene_asset(0, bold, lent, CFDataGetBytePtr(numbers), CFDataGetLength(numbers));
+    CFRelease(numbers);
+    CFRelease(face);
 }
 
 static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64_t identity, uint32_t instance,
@@ -2086,13 +2178,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             if (!name || !display.sceneModel || !loom_ca_scene_asset) return false;
             void (^changed)(void) = display.sceneChanged;
+            __block BOOL isRefused = NO;
             display.sceneModel(name, ^(NSData *payload) {
-                if (!payload.length || payload.length > 128u << 20) return;
+                if (!payload.length || payload.length > 128u << 20) { isRefused = YES; return; }
                 dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                     if (loom_ca_scene_asset(identifier,0,0,payload.bytes,payload.length) && changed) dispatch_async(dispatch_get_main_queue(), changed);
                 });
             });
-            return true;
+            return !isRefused;
         }
         case 22: {
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
@@ -2115,6 +2208,23 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 });
             });
             return started;
+        }
+        case 30: return [LoomSceneLayer hasPipelines:identifier text:bytes length:length display:display];
+        case 35: {
+            void (^changed)(void) = display.sceneChanged;
+            if (changed) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(identifier * NSEC_PER_MSEC)), dispatch_get_main_queue(), changed);
+            return changed != nil;
+        }
+        case 34: return [LoomSceneLayer hasProgram:identifier text:bytes length:length display:display];
+        case 31:
+            if (!display->_scenes) display->_scenes = [LoomSceneStore new];
+            return [display->_scenes keep:identifier shape:s->args bytes:bytes length:length];
+        case 32:
+            for (size_t i = 0; i < count; i++) [display->_scenes forget:children[i]];
+            return true;
+        case 33: {
+            LoomSceneLayer *scene = (LoomSceneLayer *)getLayer(display->_layers, identifier);
+            return ![scene isKindOfClass:LoomSceneLayer.class] || scene.takesFrame;
         }
         case 0: {
             if (s->kind == vectorBitmap) {
@@ -2372,6 +2482,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         } else if (s->kind == 25) {
             layer = CAReplicatorLayer.layer;
             layer.anchorPoint = CGPointZero;
+        } else if (s->kind == sceneSurface) {
+            LoomSceneLayer *scene = LoomSceneLayer.layer;
+            scene.owner = display;
+            layer = scene;
         } else if (s->kind == captureGroup) {
             LoomProtectedLayer *protected = LoomProtectedLayer.layer;
             protected.hidden = YES;
@@ -2386,6 +2500,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         [layer setValue:@(CACurrentMediaTime()) forKey:@"loomOwned"];
     } else if ([layer isKindOfClass:LoomDisplayLayer.class]) {
         dl = (LoomDisplayLayer *)layer;
+    }
+    if (s->kind == sceneSurface || s->kind == 32) {
+        layer.contentsGravity = s->args[2] ? kCAGravityCenter : kCAGravityResize;
+        if (frame.size.width > 0) layer.contentsScale = s->args[0] / frame.size.width;
     }
     if (dl) {
         if (s->kind == 30 && (s->flags & 24)) playLoops(display, dl, &dl->_loops, bytes, length);
@@ -2533,7 +2651,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         case 53:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
-            if (display.thumbLens) display.thumbLens(layer, CGRectMake(s->args[0], s->args[1], s->args[2], s->args[3]), s->args[4], s->args[5]);
+            if (display.thumbLens) display.thumbLens(layer, CGRectMake(s->args[0], s->args[1], s->args[2], s->args[3]), s->args[4], s->args[5], s->flags,
+                CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), CGRectMake(s->radii[0], s->radii[1], s->radii[2], s->radii[3]), s->inner[0]);
             break;
         case 35:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
@@ -3105,6 +3224,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 32:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             return displayScenePicture(layer,bytes,length,s->args[0],s->args[1]);
+        case sceneSurface: {
+            BOOL isShown = [(LoomSceneLayer *)layer draw:children count:count bytes:bytes length:length store:display->_scenes];
+            if (!isShown && display.sceneChanged) dispatch_async(dispatch_get_main_queue(), display.sceneChanged);
+            return isShown;
+        }
         case 18: {
             CALayer *mask = getLayer(display->_prepared, identifier);
             mask.frame = bounds;
@@ -3375,8 +3499,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     return found;
 }
 
-- (BOOL)slidePage:(uint64_t)page scroll:(uint32_t)scroll distance:(double)distance scale:(CGFloat)scale {
-    return NSThread.isMainThread && _handle && loom_ca_slide && loom_ca_slide(_handle,page,scroll,distance,scale,(uintptr_t)(__bridge void *)self,apply);
+- (LoomMacSlideTurn)slidePage:(uint64_t)page moves:(const LoomMacSlideMove *)moves count:(NSUInteger)count slid:(uint32_t)slid shown:(double)shown scale:(CGFloat)scale now:(double)now {
+    if (!NSThread.isMainThread || !_handle || !loom_ca_slide) return (LoomMacSlideTurn){ .scroll = UINT32_MAX, .render = true };
+    return loom_ca_slide(_handle,page,moves,count,slid,shown,scale,now,(uintptr_t)(__bridge void *)self,apply);
 }
 
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale {

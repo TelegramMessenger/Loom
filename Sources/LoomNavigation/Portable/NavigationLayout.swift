@@ -2,7 +2,6 @@ import CLoomBridge
 import Foundation
 import LoomCore
 import LoomCoreAnimation
-import LoomLayoutPlans
 
 package enum NavigationLayout {
     private static let planner = LoomTokenPlan(LoomPlans.navigation)
@@ -16,10 +15,6 @@ package enum NavigationLayout {
 
     static func pageX(_ x: CGFloat, width: CGFloat, in containerWidth: CGFloat, rightToLeft: Bool) -> CGFloat {
         loom_route_x(x, width, containerWidth, rightToLeft)
-    }
-
-    static func retreat(width: CGFloat, fullSlide: Bool, shift: CGFloat?) -> CGFloat {
-        loom_route_retreat(width, depth, fullSlide, shift ?? .nan)
     }
 
     static func swipePosition(delta: CGFloat, width: CGFloat, activeX: CGFloat, previousX: CGFloat, fullSlide: Bool) -> (position: CGFloat, previous: CGFloat, opacity: Float) {

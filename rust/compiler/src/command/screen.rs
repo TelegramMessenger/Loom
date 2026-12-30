@@ -48,18 +48,18 @@ impl Profile {
             if let Some(module) = self.host.get(name) {
                 return Ok(module.clone());
             }
-            let module = resolve_import(root, name, importer, false)?;
+            let (_, module) = resolve_import(root, name, importer, false)?;
             inputs.borrow_mut().push(Input::new(&module.id, Some(&module.text)));
             Ok(module)
         };
         let resources = |name: &str| {
-            let text = resource(base, name);
+            let text = resource(base, name).map(|(_, text)| text);
             inputs.borrow_mut().push(Input::new(source_identifier(&base.join(name)), text.as_deref()));
             text
         };
         let assets = |name: &str, importer: Option<&str>| {
-            let (id, bytes) = resolve_file(root, name, importer, false)?;
-            inputs.borrow_mut().push(Input::binary(id, &bytes));
+            let (file, bytes) = resolve_file(root, name, importer, false)?;
+            inputs.borrow_mut().push(Input::binary(source_identifier(&file).into_owned(), &bytes));
             Ok(bytes)
         };
         let options = Options {
@@ -85,7 +85,7 @@ impl Profile {
         let file_name = source_identifier(file);
         let mut document = match result {
             Ok(compiled) => compiled.document,
-            Err(e) if e.module_warnings.is_some() => return Ok(output),
+            Err(e) if e.module_warnings().is_some() => return Ok(output),
             Err(e) if e.completion.is_some() => return Err(format!("{file_name}: error: {e}")),
             Err(e) => {
                 let file = e.file.as_deref().unwrap_or(&file_name);

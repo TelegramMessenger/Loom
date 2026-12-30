@@ -56,8 +56,9 @@ public final class HostedText {
         let frames: [CGRect]
     }
 
-    func action(at p: CGPoint) -> (index: Int, frame: CGRect)? {
-        LoomTextActionRules.firstHit(in: actions, isArea: \.isArea) { _, action in action.frames.first { $0.contains(p) } }
+    func hit(at p: CGPoint, in e: Element) -> LoomTextActionHit? {
+        let origin = origin(in: e), p = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+        return LoomTextActionRules.firstHit(in: actions, isArea: \.isArea) { _, action in action.frames.first { $0.contains(p) } }.map { hit($0.index, in: e, frame: $0.frame) }
     }
 
     func hit(_ index: Int, in e: Element, frame: CGRect) -> LoomTextActionHit {
@@ -76,6 +77,9 @@ public final class HostedText {
     let shapedLines: Zip2Sequence<[LoomShapedLine], [CGPoint]>
     let splitsLetters: Bool
     let steps: [Step]
+    #if LOOM_PORTABLE
+    private let editor: LoomHostTextLayout.Editor?
+    #endif
     let tiles: Tiles?
     let pictureTiles: Tiles
     let links: [(text: String, target: String, range: Range<Int>, frames: [CGRect])]
@@ -91,6 +95,7 @@ public final class HostedText {
     #if LOOM_PORTABLE
     init(_ layout: LoomHostTextLayout, generation: UInt64, palette: Palette, before: (text: HostedText, since: Double)? = nil) {
         self.generation = generation
+        editor = layout.editor
         let string = layout.string as String
         text = string
         character = layout.character
@@ -120,7 +125,7 @@ public final class HostedText {
         pictureTiles = { visible, scale, ink in
             pictures.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a))
         }
-        tiles = layout.decoration == nil && layout.backgroundFills.isEmpty && layout.fills.isEmpty && layout.lineFills.allSatisfy(\.isEmpty) ? nil : pictureTiles
+        tiles = layout.splitsLetters || layout.decoration == nil && layout.backgroundFills.isEmpty && layout.fills.isEmpty && layout.lineFills.allSatisfy(\.isEmpty) ? nil : pictureTiles
         links = layout.links.compactMap { link in
             guard let range = string.bytes(link.range) else { return nil }
             return (layout.string.substring(with: link.range), link.target, range, layout.frames(of: link.range))
@@ -141,17 +146,32 @@ public final class HostedText {
     init?() { nil }
     #endif
 
-    func rustPacket(id: String, generation: Int64) -> Value {
+    func rustSteps(at origin: CGPoint, current: Ink?, covers: Bool) -> [Value] {
         func rgba(_ ink: Ink) -> [Value] { [ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) } }
-        var encoded: [Value] = tiles == nil ? steps.compactMap { step in
-            guard case let .letters(p) = step else { return nil }
-            let s = p.span, f = s.face, color: Value = p.ink.map { .list(rgba($0)) } ?? .null
-            return .list([.int(1), .string(s.text), .string(f.family), .double(f.size), .double(f.weight), .string(LoomFontFeatures.tags(of: f.features) ?? ""), .double(s.kern), .int(Int(s.flags | (f.tabular ? 8 : 0))), color, .double(p.x), .double(p.baseline)])
-        } : []
-        let cover = spoilerInk.map(rgba) ?? [.null]
-        for r in spoilers {
-            encoded.append(.list([.int(2), .double(Double(r.minX)), .double(Double(r.minY)), .double(Double(r.width)), .double(Double(r.height))] + cover))
+        func rect(_ r: CGRect, _ tag: Int, _ ink: Ink?) -> Value {
+            .list([.int(tag), .double(Double(r.minX + origin.x)), .double(Double(r.minY + origin.y)), .double(Double(r.width)), .double(Double(r.height))] + (ink.map(rgba) ?? [.null]))
         }
+        #if LOOM_PORTABLE
+        if let editor {
+            return [.list([.int(3), .int(Int(truncatingIfNeeded: editor.id)), .double(Double(editor.area.minY)), .double(Double(editor.area.height)),
+                           .double(Double(editor.scale)), .list(editor.underlines), .list(editor.inks), .double(Double(origin.x)), .double(Double(origin.y)),
+                           current.map { .list(rgba($0)) } ?? .null])]
+        }
+        #endif
+        var encoded: [Value] = current == nil && tiles != nil ? [] : steps.map { step in
+            switch step {
+            case let .fill(frame, ink): return rect(frame, 0, ink)
+            case let .letters(p):
+                let s = p.span, f = s.face, color: Value = (p.ink ?? current).map { .list(rgba($0)) } ?? .null
+                return .list([.int(1), .string(s.text), .string(f.family), .double(f.size), .double(f.weight), .string(LoomFontFeatures.tags(of: f.features) ?? ""), .double(s.kern), .int(Int(s.flags | (f.tabular ? 8 : 0))), color, .double(p.x + Double(origin.x)), .double(p.baseline + Double(origin.y))])
+            }
+        }
+        if covers { encoded += spoilers.map { rect($0, 2, spoilerInk ?? current) } }
+        return encoded
+    }
+
+    func rustPacket(id: String, generation: Int64) -> Value {
+        let encoded = rustSteps(at: .zero, current: nil, covers: true)
         return .list([.string(id), .int(Int(truncatingIfNeeded: generation)), .int(0), .double(Double(size.width)), .double(Double(size.height)), baseline.map { .double(Double($0)) } ?? .null, .int(lines), .list(encoded)])
     }
 
@@ -193,44 +213,6 @@ extension HostedText {
     }
 }
 
-extension Painter {
-    func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
-        let ink = palette.ink(e.effectiveForeground, "text")
-        func paint(_ text: HostedText) -> (Canvas) -> Void { { self.draw(text, at: origin, ink: ink, $0, tiles: self.tiles(of: text, look, at: origin, ink: ink, c, visible)) } }
-        guard let (old, since) = text.before, time < since + Spoilers.duration else { return paint(text)(c) }
-        cross(.fade, max(0, time - since) / Spoilers.duration, by: .zero, on: c, from: paint(old), to: paint(text))
-        again(1.0 / 60)
-    }
-
-    private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
-        if look.tiles?.text !== text { look.tiles = text.tiles.map { (text, $0) } }
-        guard let draw = look.tiles?.draw, let back = c.t.inverse else { return nil }
-        var place = origin
-        if c.t.isStraight {
-            let corner = c.t.apply(origin)
-            place = back.apply(CGPoint(x: (corner.x * c.scale).rounded() / c.scale, y: (corner.y * c.scale).rounded() / c.scale))
-        }
-        let tiles = draw(back.bounds(visible.rect).offsetBy(dx: -place.x, dy: -place.y), c.scale, ink)
-        return tiles?.map { ($0.picture, $0.frame.offsetBy(dx: place.x, dy: place.y)) }
-    }
-
-    func drawEmoji(of text: HostedText.Placed, _ e: Element, _ c: Canvas) {
-        let items = text.hosted.emoji
-        for (item, picture) in zip(items, emoji(items, of: e, at: text.origin, tint: text.hosted.emojiInk)) where !item.spoiler {
-            draw(picture, named: item.id, of: e, c, item.rect.offsetBy(dx: text.origin.x, dy: text.origin.y))
-        }
-    }
-
-    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas, tiles: [HostedText.Tile]? = nil) {
-        if let tiles {
-            for tile in tiles { _ = c.image(tile.picture.id, tile.frame, picture: tile.frame, Radii(), time: 0, tint: nil) }
-        } else {
-            text.draw(on: c, at: origin, type: type, current: base)
-        }
-        cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base)
-    }
-}
-
 #if LOOM_PORTABLE
 @_spi(LoomDesktop) import LoomUI
 
@@ -252,6 +234,11 @@ final class LabelShaper: LoomTextShaper {
     func lineBreaks(in text: String) -> [Int]? { shaper.lineBreaks(in: text) }
 
     func readingParts(of text: String) -> [LoomReadingPart] { shaper.readingParts(of: text) }
+
+    func face(of font: LoomFont) -> LoomShapedFace? {
+        let face = palette.face(FontSpec(font))
+        return LoomShapedFace(family: face.family, size: face.size, weight: face.weight, flags: (font.isItalic ? 1 : 0) | face.flags, features: LoomFontFeatures.tags(of: face.features) ?? "")
+    }
 
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
         let face = palette.face(FontSpec(font))

@@ -68,7 +68,7 @@ extension Screen {
         guard let p, let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self] in
             guard let self, self.painter.fieldDrop != nil else { return }
             _ = self.aimExternalField(at: p)
-            loom_host_redraw()
+            requestHostFrame(166)
         }) else { return false }
         (painter.fieldDrop, cancelFieldDropScroll) = found
         return true
@@ -136,8 +136,8 @@ extension Screen {
         if let p, !shielded, drawsRustPage, let page = hostedPage, page.takesDrops() {
             if rustDropPage !== page || rustDropContents != contents { leaveRustDrop() }
             (rustDropPage, rustDropContents) = (page, contents)
-            _ = page.drop(contents, phase: "over", at: p)
-            return loom_host_redraw()
+            if !page.drop(contents, phase: "over", at: p), acceptsFieldText(at: p, contents: contents) { leaveRustDrop() }
+            return requestHostFrame(167)
         }
         leaveRustDrop()
 #endif
@@ -156,7 +156,7 @@ extension Screen {
             _ = drops.hover(in: runtime, over: { hit(p, drops.accepts)?.element }, relayout: layoutChanges)
         } else { drops.move(over: nil, in: runtime) }
         if p == nil { letGoOfFiles() }
-        loom_host_redraw()
+        requestHostFrame(168)
     }
 
     @discardableResult
@@ -171,9 +171,12 @@ extension Screen {
         if !shielded, Self.isPlainText(contents), dropInput?(p, contents.text) == true { return true }
         if let under = draggedChild {
             if under.dropFiles(at: under.local(p)) { return true }
-        } else if !shielded, acceptsFieldText(at: p, contents: contents), aimExternalField(at: p, scrolls: false), let target = painter.fieldDrop {
-            clearExternalFieldDrop()
-            if dropText(contents.text, into: target) { return true }
+        } else if !shielded, acceptsFieldText(at: p, contents: contents), let (e, _) = fieldDrop(at: p) {
+            if typesInPage(e) { if landText(contents.text, on: e, at: p) { return true } }
+            else if aimExternalField(at: p, scrolls: false), let target = painter.fieldDrop {
+                clearExternalFieldDrop()
+                if dropText(contents.text, into: target) { return true }
+            }
         }
         return drops.drop(on: hit(p, drops.lands)?.element, in: runtime)
     }

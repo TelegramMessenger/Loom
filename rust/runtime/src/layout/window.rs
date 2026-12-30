@@ -167,7 +167,7 @@ fn list_place(tree: &Tree, rows: u32) -> Option<(u32, f64)> {
     }
 }
 
-fn is_grid(tree: &Tree, rows: u32) -> bool {
+pub(super) fn is_grid(tree: &Tree, rows: u32) -> bool {
     tree.host(rows).is_some_and(|list| tree.style(list).has(flag::GRID))
 }
 
@@ -432,26 +432,31 @@ impl PageLayout {
         })
     }
 
-    pub(crate) fn chosen_part(&mut self, e: u32) -> Option<u32> {
-        let mut owner = e;
-        while self.layout.tree.n(owner).kind.transparent() {
-            owner = self.layout.host(owner)?;
-        }
-        let tree = &mut self.layout.tree;
-        let at = match tree.n(owner).kind {
-            Kind::Fits => tree.n(owner).choice as usize,
-            _ if tree.is_pager(owner) => tree.selected_page(owner),
-            _ => return None,
-        };
-        let laid = tree.laid(owner);
-        Some(if at < laid.len() { tree.id(laid, at) } else { NIL })
+    pub(crate) fn chosen_part(&self, e: u32) -> Option<u32> {
+        let tree = &self.layout.tree;
+        let owner = if tree.n(e).kind.transparent() { tree.host(e)? } else { e };
+        tree.selected_child(owner)
     }
 
-    pub(crate) fn is_out_of_sight(&mut self, e: u32) -> bool {
+    pub(crate) fn is_selected(&self, e: u32) -> bool {
+        let mut child = e;
+        loop {
+            let above = self.layout.tree.n(child).parent;
+            if above == NIL {
+                return true;
+            }
+            if self.chosen_part(above).is_some_and(|chosen| !self.holds(child, chosen)) {
+                return false;
+            }
+            child = above;
+        }
+    }
+
+    pub(crate) fn is_out_of_sight(&self, e: u32) -> bool {
         self.out_of_view(e, false)
     }
 
-    pub(super) fn out_of_view(&mut self, e: u32, skip_transparent: bool) -> bool {
+    pub(super) fn out_of_view(&self, e: u32, skip_transparent: bool) -> bool {
         let mut child = e;
         loop {
             if self.layout.tree.style(child).has(flag::HIDDEN) || skip_transparent && self.paint(child).opacity <= 0. {
@@ -824,6 +829,15 @@ impl PageLayout {
                     next.end = next.end.max(tree.rows(rows).offsets.partition_point(|&o| o < end) as u32);
                 }
             }
+            if let Some(fill) = super::refill::Refill::current()
+                && let Some((scroll, [above, below])) = self.scrolled_sides()
+                && let Some(seen) = seen.as_ref().filter(|s| s.scroll == Some(scroll) && !s.across)
+                && opening.is_none() && !is_grid(tree, rows)
+            {
+                let first = first_row(tree, rows, seen.top - above) as u32;
+                let end = tree.rows(rows).offsets.partition_point(|&y| y < seen.top + seen.length + below) as u32;
+                fill.slice(&now, &mut next, first..end.min(count));
+            }
             let low = match (retained.first().copied(), (!now.is_empty()).then_some(now.start)) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -852,11 +866,11 @@ impl PageLayout {
                 });
             let extra = [header, missing.filter(|(list, _)| *list == id).map(|(_, row)| row)];
             let mut extended;
-            let extra = if self.host_kept.is_empty() {
+            let extra = if self.host_kept.is_empty() && self.search_kept.is_empty() {
                 extra.as_slice()
             } else {
                 extended = Vec::from(extra);
-                extended.extend(self.host_kept.iter().filter(|&&(list, i)| list == id.0 && i < count).map(|&(_, i)| Some(i)));
+                extended.extend(self.host_kept.iter().chain(&self.search_kept).filter(|&&(list, i)| list == id.0 && i < count).map(|&(_, i)| Some(i)));
                 extended.as_slice()
             };
             if !maybe_release && covered && extra.iter().flatten().copied().all(|h| now.contains(&h) || retained.binary_search(&h).is_ok()) {
@@ -921,6 +935,13 @@ impl PageLayout {
         self.scratch.asked = asked;
         self.scratch.kept = kept;
         self.scratch.built = built;
+    }
+
+    pub(crate) fn keep_for_search(&mut self, rows: Vec<(u64, u32)>) {
+        if self.search_kept != rows {
+            self.search_kept = rows;
+            self.rested = None;
+        }
     }
 
     pub fn show<H: TextHost>(
@@ -1069,7 +1090,7 @@ impl PageLayout {
                     releases = false;
                 }
                 has_asked = false;
-                if round > 0 && self.has_rows_to_scroll(session, viewport) {
+                if round > 0 && super::refill::Refill::current().is_none_or(|fill| fill.spent()) && self.has_rows_to_scroll(session, viewport) {
                     self.scratch.asked.clear();
                 }
                 if self.scratch.asked.is_empty() {

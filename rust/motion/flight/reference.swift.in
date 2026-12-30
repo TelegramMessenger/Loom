@@ -31,11 +31,6 @@ func geometry(_ d:[Double])->[Double] {
     }
     let scale = LoomInterfaceScale(percent:i%230,backing:d[10],display:b.size)
     result += [scale.factor,scale.density,scale.stroke(d[11]),scale.points(d[12])]
-    let mag = LoomMagnifyViewPlan.zoomedOrigin(location:CGPoint(x:a.midX,y:a.midY),past:a,container:b.size,nextSize:rect(d,13).size,scale:d[12])
-    result += [mag.x,mag.y]
-    let menu = LoomMenuPlacement.rootFrame(trigger:p,button:i%2 == 0 ? a:nil,size:b.size,bottomAnchor:i%3 == 1,rtl:i%5 == 2)
-    result += components(menu)
-    result += components(LoomMenuPlacement.adjusted(menu,visible:rect(d,13),fullScreen:i%3 == 0,parent:i%2 == 1 ? a:nil,rtl:i%5 == 2))
     let blur = LoomVariableBlurMask.layout(size:b.size,height:d[11],edgeSize:d[12],fade:i%3 == 0 ? .top : .bottom)
     result += components(blur.gradientFrame)
     result += components(blur.solidFrame)
@@ -120,9 +115,6 @@ func compare(_ d: [Double]) {
         let ended = scheduler.endFrames()
         var result = [code(pointer.press),code(pointer.release),code(pointer.scroll),Double(LoomInputEventsPolicy.kindCode(rawValue:raw)),Double(LoomInactivePausePolicy.nextMark(after:UInt32(truncatingIfNeeded:raw)))]
         result += [delivery ? 1:0,host ? 1:0,Double(due),Double(ended.timedWork.count),ended.shouldScheduleDrain ? 1:0]
-        let turn = LoomFollowedTurn([0,d[5],0],times:[0,0.25,1],from:0.125,curves:[(0.42,0,0.58,1)])
-        result += turn?.angles ?? []
-        result += turn?.times ?? []
         emit(result)
         return
     }
@@ -174,11 +166,6 @@ func benchmark(_ name:String) {
         for i in 0..<1000000 {
             let t = LoomTransform3D(rotationAngle:Double(i%181)/180,x:2,y:3,z:4).anchored(at:CGPoint(x:0.5,y:0.5),in:a)
             total += t.m41 + t.m42 + t.m43
-        }
-    } else if name == "turn" {
-        for i in 0..<10000 {
-            let turn = LoomFollowedTurn([0,Double(i%181)/60,0],times:nil,from:0.125,curves:[(0.42,0,0.58,1)])
-            for v in turn?.angles ?? [] { total += v }
         }
     } else if name == "frames" {
         for i in 0..<3000 {

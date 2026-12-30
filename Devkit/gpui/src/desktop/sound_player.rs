@@ -1,11 +1,16 @@
-use super::audio::{self, RATE, lock};
+use super::{
+    audio::{self, RATE, lock},
+    kept_sounds::Kept,
+};
+use loom_audio_payload::{Container, Limits, Payload, decode_file};
 use loom_media::{SOUND_RATE, decode_sound};
 use safer_ffi::prelude::*;
 use std::{
-    collections::VecDeque,
+    borrow::Cow,
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicU32, Ordering},
+        mpsc::{Sender, channel},
     },
     thread,
     time::Duration,
@@ -13,7 +18,6 @@ use std::{
 
 const MAX_VOICES: usize = 32;
 const AGAIN: Duration = Duration::from_secs(1);
-const MAX_KEPT_BYTES: usize = SOUND_RATE as usize * 10 * size_of::<[f32; 2]>();
 const _: () = assert!(RATE == SOUND_RATE);
 
 type Samples = Arc<Vec<f32>>;
@@ -33,37 +37,61 @@ struct Mixer {
 
 static LAST: AtomicU32 = AtomicU32::new(0);
 static MIXER: Mutex<Mixer> = Mutex::new(Mixer::new());
-static KEPT: Mutex<Kept> = Mutex::new(Kept(VecDeque::new()));
+static KEPT: Mutex<Kept<Samples>> = Mutex::new(Kept::new());
+static STARTS: LazyLock<Option<Sender<(u32, Vec<u8>, i32)>>> = LazyLock::new(|| {
+    let (send, receive) = channel();
+    thread::Builder::new().name("loom-sounds".into()).spawn(move || receive.into_iter().for_each(begin)).ok()?;
+    Some(send)
+});
 
-struct Kept(VecDeque<(Vec<u8>, Samples)>);
+pub(super) const LIMITS: Limits = Limits {
+    max_file_bytes: 16 << 20,
+    max_seconds: 180.,
+    max_payload_bytes: 180 * 48_000 * 8 + 16,
+    max_sample_rate: 192_000,
+    ..Limits::STANDARD
+};
 
-fn size((file, samples): &(Vec<u8>, Samples)) -> usize {
-    file.len() + size_of_val(&samples[..])
+pub(super) fn wave<const WIDTH: usize>(sound: &Payload, format: u16, bytes: impl Fn(f32) -> [u8; WIDTH]) -> Vec<u8> {
+    let (channels, rate, width) = (sound.channels as u16, sound.rate as u32, WIDTH as u16);
+    let length = (sound.samples.len() * WIDTH) as u32;
+    let mut wave = Vec::with_capacity(44 + length as usize);
+    wave.extend_from_slice(b"RIFF");
+    wave.extend((length + 36).to_le_bytes());
+    wave.extend_from_slice(b"WAVEfmt \x10\0\0\0");
+    wave.extend(format.to_le_bytes());
+    wave.extend(channels.to_le_bytes());
+    wave.extend(rate.to_le_bytes());
+    wave.extend((rate * u32::from(channels * width)).to_le_bytes());
+    wave.extend((channels * width).to_le_bytes());
+    wave.extend((width * 8).to_le_bytes());
+    wave.extend_from_slice(b"data");
+    wave.extend(length.to_le_bytes());
+    let right = sound.channel(1);
+    for (frame, sample) in sound.channel(0).iter().enumerate() {
+        wave.extend(bytes(*sample));
+        if let Some(sample) = right.get(frame) {
+            wave.extend(bytes(*sample));
+        }
+    }
+    wave
 }
 
-impl Kept {
-    fn find(&mut self, file: &[u8]) -> Option<Samples> {
-        let place = self.0.iter().position(|(kept, _)| kept == file)?;
-        self.0.make_contiguous()[place..].rotate_left(1);
-        self.0.back().map(|(_, samples)| Arc::clone(samples))
+fn playback(file: &[u8]) -> Cow<'_, [u8]> {
+    if Container::sniff(file) != Some(Container::Wav) && let Ok(sound) = decode_file(file, LIMITS) {
+        return Cow::Owned(wave(&sound, 3, f32::to_le_bytes));
     }
-
-    fn keep(&mut self, sound: (Vec<u8>, Samples)) {
-        if size(&sound) > MAX_KEPT_BYTES || self.find(&sound.0).is_some() {
-            return;
-        }
-        self.0.push_back(sound);
-        while self.0.iter().map(size).sum::<usize>() > MAX_KEPT_BYTES {
-            self.0.pop_front();
-        }
-    }
+    Cow::Borrowed(file)
 }
 
-fn decoded(file: Vec<u8>, kept: &Mutex<Kept>) -> Option<Samples> {
-    let found = lock(kept).find(&file);
+fn decoded(file: Vec<u8>, kept: &Mutex<Kept<Samples>>) -> Option<Samples> {
+    let found = lock(kept).find(&file, |_| true);
     found.or_else(|| {
-        let samples = Arc::new(decode_sound(&file)?);
-        lock(kept).keep((file, Arc::clone(&samples)));
+        let samples = Arc::new(decode_sound(&playback(&file))?);
+        let mut kept = lock(kept);
+        if kept.find(&file, |_| true).is_none() {
+            kept.keep(file, Arc::clone(&samples), size_of_val(&samples[..]));
+        }
         Some(samples)
     })
 }
@@ -169,15 +197,14 @@ pub fn loom_sound_audible() -> bool {
     audio::has_device()
 }
 
-#[ffi_export]
-pub fn loom_sound_open(volume: f32) -> u32 {
-    let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
-    if lock(&MIXER).add(id, volume) { id } else { 0 }
+fn owned_file(bytes: &[u8]) -> Option<Vec<u8>> {
+    (1..=LIMITS.max_file_bytes as usize).contains(&bytes.len()).then(|| bytes.to_vec())
 }
 
-#[ffi_export]
-pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>, repeats: i32) {
-    let bytes = bytes.to_vec();
+fn begin((id, bytes, repeats): (u32, Vec<u8>, i32)) {
+    if !lock(&MIXER).voices.iter().any(|voice| voice.id == id) {
+        return;
+    }
     let started = thread::Builder::new().name("loom-sound".into()).spawn(move || {
         let samples = decoded(bytes, &KEPT);
         if lock(&MIXER).start(id, samples, repeats) {
@@ -187,6 +214,17 @@ pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>, repeats: i32) {
     if started.is_err() {
         lock(&MIXER).stop(id);
     }
+}
+
+#[ffi_export]
+pub fn loom_sound_start(bytes: c_slice::Ref<'_, u8>, volume: f32, repeats: i32) -> u32 {
+    let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+    let Some(bytes) = owned_file(&bytes).filter(|_| lock(&MIXER).add(id, volume)) else { return 0 };
+    if STARTS.as_ref().is_some_and(|starts| starts.send((id, bytes, repeats)).is_ok()) {
+        return id;
+    }
+    lock(&MIXER).stop(id);
+    0
 }
 
 #[ffi_export]
@@ -267,9 +305,8 @@ mod tests {
         assert!(loom_sound_audible());
         let files = ["tone.ogg", "tone.mp3", "tone.caf"].map(|name| std::fs::read(format!("../media/fixtures/{name}")).unwrap());
         let play = |file: &[u8]| {
-            let id = loom_sound_open(0.2);
+            let id = loom_sound_start(file.into(), 0.2, 0);
             assert_ne!(id, 0);
-            loom_sound_start(id, file.into(), 0);
             id
         };
         for file in &files {
@@ -285,29 +322,87 @@ mod tests {
     }
 
     #[test]
-    fn a_sound_is_decoded_once_and_broken_data_is_not_kept() {
-        let kept = Mutex::new(Kept(VecDeque::new()));
-        let file = std::fs::read("../media/fixtures/tone.ogg").unwrap();
-        let first = decoded(file.clone(), &kept).unwrap();
-        assert_eq!(*first, decode_sound(&file).unwrap());
-        assert!(Arc::ptr_eq(&first, &decoded(file, &kept).unwrap()));
-        assert!(decoded(b"not a sound".to_vec(), &kept).is_none());
-        assert_eq!(lock(&kept).0.len(), 1);
+    fn common_formats_keep_their_samples_without_another_program() {
+        let kept = Mutex::new(Kept::new());
+        for name in ["tone.mp3", "tone.flac", "tone.m4a", "tone.aac", "tone.caf", "tone.ogg"] {
+            let file = std::fs::read(format!("../media/fixtures/{name}")).unwrap();
+            let Cow::Owned(wave) = playback(&file) else { panic!("{name}") };
+            let sound = decode_file(&file, Limits::PLUGIN).unwrap();
+            assert_eq!(loom_audio_payload::decode_wave(&wave, Limits::PLUGIN).unwrap(), sound, "{name}");
+            let samples = decoded(file.clone(), &kept).unwrap();
+            assert_eq!(*samples, decode_sound(&wave).unwrap(), "{name}");
+            assert_eq!(samples.len(), (sound.frames * 48_000 + sound.rate - 1) as usize / sound.rate as usize * 2);
+            assert!(Arc::ptr_eq(&samples, &lock(&kept).find(&file, |_| true).unwrap()));
+        }
     }
 
     #[test]
-    fn the_sound_that_rested_longest_makes_room() {
-        let mut kept = Kept(VecDeque::new());
-        let third = Arc::new(vec![0.; MAX_KEPT_BYTES / size_of::<f32>() / 3 - 1]);
-        for file in [1, 2, 3, 1, 4] {
-            kept.keep((vec![file], Arc::clone(&third)));
+    #[ignore = "needs FFmpeg"]
+    fn opus_uses_the_original_file_when_the_native_codec_cannot_read_it() {
+        let file = std::fs::read("../media/fixtures/tone.opus").unwrap();
+        assert!(matches!(playback(&file), Cow::Borrowed(_)));
+        let kept = Mutex::new(Kept::new());
+        let samples = decoded(file.clone(), &kept).unwrap();
+        assert!(!samples.is_empty());
+        assert_eq!(*samples, decode_sound(&file).unwrap());
+    }
+
+    #[test]
+    fn stereo_float_samples_stay_in_order_and_waves_pass_through() {
+        let sound = Payload { rate: 11025, channels: 2, frames: 3, samples: vec![0.5, -1., 0., 0.25, 2., -0.125] };
+        let wave = wave(&sound, 3, f32::to_le_bytes);
+        assert_eq!(loom_audio_payload::decode_wave(&wave, LIMITS).unwrap(), sound);
+        let mut broken = b"OggS".to_vec();
+        broken.resize(64, 0);
+        for file in [&wave[..], &broken, &[]] {
+            assert!(matches!(playback(file), Cow::Borrowed(bytes) if std::ptr::eq(bytes, file)));
         }
-        let files = |kept: &Kept| kept.0.iter().map(|(file, _)| file[0]).collect::<Vec<_>>();
-        assert_eq!(files(&kept), [3, 1, 4]);
-        assert!(kept.find(&[2]).is_none() && kept.find(&[3]).is_some());
-        assert_eq!(files(&kept), [1, 4, 3]);
-        kept.keep((vec![5], vec![0.; MAX_KEPT_BYTES / size_of::<f32>()].into()));
-        assert_eq!(files(&kept), [1, 4, 3]);
+    }
+
+    #[test]
+    fn the_input_limit_applies_before_copying_even_for_waves() {
+        let mut file = b"RIFF\xff\xff\xff\xffWAVE".to_vec();
+        file.resize(16 << 20, 0);
+        assert_eq!(owned_file(&file).unwrap().len(), file.len());
+        file.push(0);
+        assert!(owned_file(&file).is_none());
+        assert!(owned_file(&[]).is_none());
+    }
+
+    #[test]
+    fn only_three_minutes_are_converted() {
+        fn plain(seconds: u32) -> Vec<u8> {
+            let length = seconds * 8000;
+            let mut file = b"caff\0\x01\0\0desc".to_vec();
+            file.extend(32_u64.to_be_bytes());
+            file.extend(8000_f64.to_be_bytes());
+            file.extend_from_slice(b"lpcm");
+            for field in [0_u32, 1, 1, 1, 8] {
+                file.extend(field.to_be_bytes());
+            }
+            file.extend_from_slice(b"data");
+            file.extend(u64::from(length + 4).to_be_bytes());
+            file.resize(file.len() + 4 + length as usize, 0);
+            file
+        }
+        assert_eq!(playback(&plain(180)).len(), 44 + 180 * 8000 * 4);
+        assert!(matches!(playback(&plain(181)), Cow::Borrowed(_)));
+        let mut damaged = plain(1);
+        damaged[56..64].copy_from_slice(&i64::MAX.to_be_bytes());
+        assert!(matches!(playback(&damaged), Cow::Borrowed(_)));
+        assert_eq!(LIMITS.max_payload_bytes, 69_120_016);
+        assert_eq!((LIMITS.min_sample_rate, LIMITS.max_sample_rate, LIMITS.max_channels), (8000, 192_000, 2));
+    }
+
+    #[test]
+    fn a_sound_is_decoded_once_and_broken_data_is_not_kept() {
+        let kept = Mutex::new(Kept::new());
+        let file = std::fs::read("../media/fixtures/tone.ogg").unwrap();
+        let first = decoded(file.clone(), &kept).unwrap();
+        assert_eq!(*first, decode_sound(&playback(&file)).unwrap());
+        assert!(Arc::ptr_eq(&first, &decoded(file, &kept).unwrap()));
+        assert!(decoded(b"not a sound".to_vec(), &kept).is_none());
+        assert!(lock(&kept).find(b"not a sound", |_| true).is_none());
     }
 
     fn heard(mixer: &mut Mixer, blocks: usize) -> Vec<f32> {

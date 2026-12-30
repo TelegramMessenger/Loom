@@ -3,6 +3,7 @@ pub(crate) use appearance::LazyAnchor;
 mod overlays;
 mod view_size;
 mod changes;
+mod clocks;
 mod edits;
 pub mod expression;
 mod kept_elements;
@@ -238,6 +239,7 @@ pub enum Event<'a> {
     Animate(Curve),
     Clock(f64),
     WindowClock(f64),
+    WallChanged,
     Timer(u64),
     #[cfg(feature = "probe")]
     ClockLimited {
@@ -291,6 +293,7 @@ pub enum Event<'a> {
     UserActivation { instance: u32, property: u16, arguments: &'a [Input<'a>] },
     ActionFor(ActionId, &'a [Input<'a>], &'a str),
     Handler(&'a str, &'a [Input<'a>]),
+    UserHandler(&'a str, &'a [Input<'a>]),
     SourceHandler {
         slot: SlotId,
         generation: u64,
@@ -383,7 +386,9 @@ struct FrameState {
     asked_curve: Option<Curve>,
     pending: pending::Pending,
     timers: timers::Timers,
+    clocks: clocks::Clocks,
     records_handlers: bool,
+    passed: bool,
     edit_positions: Option<Vec<usize>>,
     effects: Vec<Effect>,
     subscriptions: Vec<Subscription>,
@@ -547,6 +552,7 @@ impl Session<'_> {
 
 pub struct Session<'a> {
     overlays: Vec<crate::page::effects::Call>,
+    pub(crate) draws_named_effects: bool,
     published_size: Option<crate::layout::box_model::Size>,
     has_appearance: bool,
     heard: crate::display::PhysicsHeard,
@@ -563,7 +569,6 @@ pub struct Session<'a> {
     last_list_edit: Option<patch_rows::ListRevision>,
     document: Arc<Document<'a>>,
     hosts: Hosts<'a>,
-    native_3d: std::sync::atomic::AtomicBool,
     live_sources: bool,
     source_floor: u64,
     trust: Trust,
@@ -580,6 +585,8 @@ pub struct Session<'a> {
     projected_keys: std::cell::Cell<Option<(u64, Identities)>>,
     projected_paint: bool,
     list_patch_base: u64,
+    row_window_base: u64,
+    row_resource_base: u64,
     next_identity: u64,
     plans: kept_rows::Plans,
     calls: crate::vm::Calls,
@@ -610,6 +617,7 @@ struct Turn<'a, 'd> {
     exclusive: Option<Exclusive>,
     target: Option<crate::identity::InstanceId>,
     prior: Option<Values<'a>>,
+    observed: Option<changes::Observed>,
     before: Option<kept_rows::Before<'a>>,
     patched: Option<(&'a patched_reads::RowFieldReads, &'a mut patched_reads::PatchedRow)>,
     doc: &'a Document<'d>,
@@ -701,7 +709,11 @@ impl<'a> Turn<'a, '_> {
             reads: &mut self.state.reads,
             stack: &mut self.state.stack,
         }
-        .eval_slow(expr, locals)?;
+        .eval_slow(expr, locals)
+        .or_else(|error| match error {
+            Error::Limit("instruction limit") if self.trust == Trust::App => Ok(Value::Null),
+            error => Err(error),
+        })?;
         self.state
             .arena
             .reclaim_since(&self.doc.constants, mark, value)
@@ -847,6 +859,9 @@ impl<'a> Turn<'a, '_> {
             let mut reads = self.state.reads.clone();
             reads.sort_unstable_by_key(|s| s.0);
             reads.dedup();
+            let name =
+                self.doc.constants.string(self.doc.functions[call.function as usize]).ok_or(Error::InvalidReference)?;
+            let clock = binding.standard && clocks::is_clock(name);
             let mut generation = floor;
             let mut changed = true;
             if let Some((s, v)) = prior {
@@ -864,7 +879,7 @@ impl<'a> Turn<'a, '_> {
                         {
                             if user_action && index == 2 && old == Value::Bool(true) && new == Value::Bool(false)
                                 && s.args.get(3) == args.get(3)
-                                && self.doc.constants.string(self.doc.functions[call.function as usize]) == Some("time.frame")
+                                && name == "time.frame"
                             {
                                 args[index] = old;
                                 if let Err(at) = reads.binary_search_by_key(&source.slot.0, |slot| slot.0) {
@@ -895,26 +910,28 @@ impl<'a> Turn<'a, '_> {
                     .max(previous.map_or(floor, |(list, _)| highest(list)))
                     .checked_add(1)
                     .ok_or(Error::Limit("subscription generation"))?;
-                #[cfg(feature = "probe")]
-                let clock_order = self.next_clock_order()?;
-                self.state.effects.push(Effect::Subscribe {
-                    slot: source.slot,
-                    function: call.function,
-                    args: args.clone(),
-                    generation,
+                if !clock || name != "time.tick" {
                     #[cfg(feature = "probe")]
-                    clock_order,
-                });
+                    let clock_order = self.next_clock_order()?;
+                    self.state.effects.push(Effect::Subscribe {
+                        slot: source.slot,
+                        function: call.function,
+                        args: args.clone(),
+                        generation,
+                        #[cfg(feature = "probe")]
+                        clock_order,
+                    });
+                }
                 let before = self.state.written.len();
                 let env = self.hosts.environment.as_deref();
                 let source_host = env.and_then(|env| env.source_host);
                 let synchronous = env.is_some_and(|env| env.synchronous_sources);
-                let name = self
-                    .doc
-                    .constants
-                    .string(self.doc.functions[call.function as usize])
-                    .ok_or(Error::InvalidReference)?;
                 self.journal(Moment::Subscribed { slot: source.slot, name, arguments: &args });
+                if clock {
+                    self.start_clock(index, name, &args)?;
+                } else {
+                    self.state.clocks.release(index);
+                }
                 let initial = if let Some(host) = opening {
                     crate::host::library_answer(
                         host,
@@ -930,6 +947,8 @@ impl<'a> Turn<'a, '_> {
                     self.assign(source.slot, value)?;
                     self.notify_change(source.slot, before)?;
                     &[][..]
+                } else if clock {
+                    &[]
                 } else if let Some(host) = source_host {
                     if let Some(value) = host.initial(name, self.values(), &args)? {
                         self.deliver(source.slot, value)?;
@@ -1177,7 +1196,7 @@ impl<'a> Turn<'a, '_> {
             if node.kind == 16 && prop.key == 40 {
                 revise::read_slots(self.doc, prop.value, &mut self.state.reads)?;
             }
-            if kept_rows::is_strict(node.kind, prop.key) && !kept_rows::is_only_local(&node, saved_scope_len, prop.key) {
+            if prop.key != changes::WATCHED && kept_rows::is_strict(node.kind, prop.key) && !kept_rows::is_only_local(&node, saved_scope_len, prop.key) {
                 self.state.dependencies.require_rebuild(&self.state.reads);
             }
             let property = self.state.properties.len();
@@ -1419,13 +1438,21 @@ impl<'a> Turn<'a, '_> {
                     return self.suspend(calls, true, race, site, locals);
                 }
                 ActionOp::Host(ref call) => {
-                    match self.hosts.get(
+                    let name = self
+                        .doc
+                        .functions
+                        .get(call.function as usize)
+                        .and_then(|id| self.doc.constants.string(*id));
+                    let is_pass = matches!(name, Some("ui.pass" | "plugin.passKey"))
+                        && call.arguments.count == 0;
+                    let bound = match self.hosts.get(
                         call.function,
                         Kind::Action,
                         call.arguments.count as usize,
                         self.trust,
                     ) {
-                        Ok(_) => {}
+                        Ok(_) => true,
+                        Err(Error::UnboundFunction(_)) if is_pass => false,
                         Err(Error::UnboundFunction(id))
                             if self.trust == Trust::App
                                 && (id as usize) < self.doc.functions.len()
@@ -1433,10 +1460,16 @@ impl<'a> Turn<'a, '_> {
                                     .and_then(|env| env.library_host.as_ref())
                                     .is_some_and(|host| host.allows_missing_actions()) => continue,
                         Err(error) => return Err(error),
-                    }
+                    };
                     let args = self.arguments(call.arguments, locals)?;
-                    if let Some(name) = self.doc.functions.get(call.function as usize).and_then(|id| self.doc.constants.string(*id)) {
+                    if let Some(name) = name {
                         self.journal(Moment::Called { name, arguments: &args });
+                        if is_pass {
+                            self.state.passed = true;
+                            if !bound {
+                                continue;
+                            }
+                        }
                         if name == "time.cancelAwaits" && args.is_empty() {
                             self.cancel_awaits();
                         }
@@ -1581,6 +1614,10 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    pub fn used_host_values(&self) -> bool {
+        self.calls.used_host()
+    }
+
     pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
         self.calls = Default::default();
         let keep_rows = self.has_lazy_rows() && environment.forms.is_none();
@@ -1715,6 +1752,7 @@ impl<'a> Session<'a> {
             exclusive: None,
             prior: None,
             target: None,
+            observed: None,
             before: None,
             patched: None,
             doc: &document,
@@ -1760,6 +1798,7 @@ impl<'a> Session<'a> {
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
             overlays: Vec::new(),
+            draws_named_effects: false,
             projects_changes: false,
             batches_activations: false,
             keeps_measured: false,
@@ -1768,7 +1807,6 @@ impl<'a> Session<'a> {
             last_list_edit: None,
             source_floor: 0,
             hosts,
-            native_3d: Default::default(),
             live_sources,
             next_identity,
             document,
@@ -1786,6 +1824,8 @@ impl<'a> Session<'a> {
             projected_keys: Default::default(),
             projected_paint: true,
             list_patch_base: 1,
+            row_window_base: 1,
+            row_resource_base: 1,
             plans: Default::default(),
             calls,
         })
@@ -1855,14 +1895,6 @@ impl<'a> Session<'a> {
         self.hosts.scene_keys.get_or_init(Default::default).lock().ok()
     }
 
-    pub fn set_native_3d(&self, enabled: bool) {
-        self.native_3d.store(enabled, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub fn native_3d(&self) -> bool {
-        self.native_3d.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
     pub fn mounted_scene(&self, identity: u64) -> Option<std::sync::Arc<dyn crate::host::SceneHost>> {
         self.hosts.scene_for(Some(identity)).ok()?
     }
@@ -1871,8 +1903,13 @@ impl<'a> Session<'a> {
         self.hosts.opening_scene(identity)
     }
 
-    pub fn bind_scenes(&self, scenes: Vec<(u64, std::sync::Weak<dyn crate::host::SceneHost>)>) -> Result<()> {
-        self.hosts.bind_scene(crate::host::SceneLink::Mounted(scenes))
+    pub fn bind_scenes(
+        &self,
+        hosts: Vec<(u64, std::sync::Weak<dyn crate::host::SceneHost>)>,
+        visible: bool,
+    ) -> Result<()> {
+        self.hosts
+            .bind_scene(crate::host::SceneLink::Mounted { hosts, visible })
     }
 
     pub fn scene_call<T>(&self, name: &str, arguments: &[Input<'_>], action: bool, answer: impl FnOnce(Values<'_>, Value) -> T) -> Result<T> {
@@ -1916,6 +1953,10 @@ impl<'a> Session<'a> {
         self.hosts.scene().ok()??.host_fixed(now)
     }
 
+    pub(crate) fn mounted_scenes(&self) -> Vec<(u64, std::sync::Arc<dyn crate::host::SceneHost>)> {
+        self.hosts.mounted_scenes()
+    }
+
     pub(crate) fn pointer_in_scene(&self, identity: u64, point: [f64; 2], phase: u32) -> Option<(String, [f64; 3])> {
         self.mounted_scene(identity)?.pointer(point, phase)
     }
@@ -1934,12 +1975,64 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub fn has_visible_scene(&self) -> bool {
+        self.hosts.has_visible_scene()
+    }
+
     pub fn has_scene(&self) -> bool {
         self.hosts.scene().ok().flatten().is_some()
     }
 
     pub fn has_handler(&self, name: &str) -> bool {
         self.document.handler(name).is_some()
+    }
+
+    pub fn has_function(&self, name: &str) -> bool {
+        self.document
+            .functions
+            .iter()
+            .any(|&id| self.document.constants.string(id) == Some(name))
+    }
+
+    pub fn effect_function_name(&self, effect: &Effect) -> Option<&str> {
+        let Effect::Action { function, .. } = effect else {
+            return None;
+        };
+        let id = self.document.functions.get(*function as usize)?;
+        self.document.constants.string(*id)
+    }
+
+    pub fn is_pass_effect(&self, effect: &Effect) -> bool {
+        matches!(
+            self.effect_function_name(effect),
+            Some("ui.pass" | "plugin.passKey")
+        )
+    }
+
+    pub fn pass_event(&mut self) {
+        self.frame.passed = true;
+    }
+
+    pub(crate) fn offer_handler(
+        &mut self,
+        name: &str,
+        arguments: &[Input<'_>],
+        direct: bool,
+    ) -> Result<bool> {
+        if !self.has_handler(name) {
+            return Ok(false);
+        }
+        let outer = std::mem::replace(&mut self.frame.passed, false);
+        let event = if direct {
+            Event::UserHandler(name, arguments)
+        } else {
+            Event::Handler(name, arguments)
+        };
+        let result = self.step(&[event]);
+        let passed = self.frame.passed;
+        self.frame.passed = outer;
+        result?;
+        Ok(!passed)
     }
 
     pub fn advance_scene(&mut self, now: f64) -> Result<()> {
@@ -2104,6 +2197,8 @@ impl<'a> Session<'a> {
     }
 
     fn accept_revision(&mut self, revision: u64) {
+        self.row_window_base = revision;
+        self.row_resource_base = revision;
         if !self.protected.is_empty() {
             let instances = &self.frame.instances;
             self.protected.retain(|id| instances.iter().any(|item| item.identity == *id));
@@ -2161,6 +2256,15 @@ impl<'a> Session<'a> {
 
     pub fn rearranged(&self) -> Option<&Rearranged> {
         self.frame.rearranged.as_ref()
+    }
+
+    pub fn only_row_windows_since(&self, revision: u64) -> bool {
+        (self.row_window_base..self.revision).contains(&revision)
+            && self.rearranged().is_some_and(|change| !change.from_list_ops && change.dirty.is_empty())
+    }
+
+    pub fn row_resources_follow(&self, revision: u64) -> bool {
+        (self.row_resource_base..=self.revision).contains(&revision)
     }
 
     pub(crate) fn rearranged_since(&self, revision: u64) -> Option<&Rearranged> {
@@ -2232,6 +2336,7 @@ impl<'a> Session<'a> {
                 exclusive: None,
                 prior: None,
                 target: None,
+                observed: None,
                 before: None,
                 patched: None,
                 doc: &self.document,
@@ -2324,7 +2429,8 @@ impl<'a> Session<'a> {
         }
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
-        self.dispatch(events, &[])?;
+        let counted = self.count_frames(events);
+        self.dispatch(counted.as_deref().unwrap_or(events), &[])?;
         self.keep_overlays();
         Ok(())
     }
@@ -2362,6 +2468,7 @@ impl<'a> Session<'a> {
 
     pub fn suspend_sources(&mut self) -> Vec<(SlotId, u64)> {
         self.live_sources = false;
+        self.frame.clocks.suspend();
         let retired = self
             .document
             .sources
@@ -2413,11 +2520,15 @@ impl<'a> Session<'a> {
     }
 
     fn accepts_source(&self, slot: SlotId, generation: u64) -> bool {
+        self.source_index(slot, generation).is_some()
+    }
+
+    fn source_index(&self, slot: SlotId, generation: u64) -> Option<usize> {
         self.document
             .sources
             .iter()
             .zip(&self.frame.subscriptions)
-            .any(|(src, s)| src.slot == slot && s.generation == generation)
+            .position(|(src, s)| src.slot == slot && s.generation == generation)
     }
 
     fn dispatch(&mut self, events: &[Event<'_>], leaving: &[&appearance::View]) -> Result<()> {
@@ -2443,6 +2554,7 @@ impl<'a> Session<'a> {
                     false
                 }
             }
+            [Event::WallChanged] => !self.frame.clocks.follow_wall(),
             [Event::RowsWith(id, range, retained)] => self
                 .frame
                 .lists
@@ -2476,7 +2588,7 @@ impl<'a> Session<'a> {
             {
                 Some((*slot, Write::Direct(*value)))
             }
-            [Event::Handler(name, args)] if self.trust == Trust::App => {
+            [Event::Handler(name, args) | Event::UserHandler(name, args)] if self.trust == Trust::App => {
                 self.simple_handler(name, args)
             }
             _ => None,
@@ -2489,6 +2601,7 @@ impl<'a> Session<'a> {
                 .iter()
                 .any(|sub| sub.reads.binary_search_by_key(&slot.0, |id| id.0).is_ok())
             && !self.frame.dependencies.rebuilds(slot)
+            && !self.frame.is_watched(slot)
             && self.frame.arena.used_bytes() < self.compact_at
             && match self.set_scalar_tree(slot, input) {
                 Err(Error::Limit("value arena")) => false,
@@ -2590,7 +2703,14 @@ impl<'a> Session<'a> {
                 && matches!(&update, Some(Some(update)) if update.is_empty())
                 && next.written.is_empty()
                 && events.iter().all(|event| {
-                    matches!(event, Event::Handler(..) | Event::Action(..) | Event::ActionFor(..) | Event::UserAction(..))
+                    matches!(
+                        event,
+                        Event::Handler(..)
+                            | Event::UserHandler(..)
+                            | Event::Action(..)
+                            | Event::ActionFor(..)
+                            | Event::UserAction(..)
+                    )
                 })
                 && self.frame.animation_ms == 0
                 && next.animation_ms == 0
@@ -2687,6 +2807,7 @@ impl<'a> Session<'a> {
             focused: self.frame.focused.clone(),
             views: self.frame.views.clone(),
             timers: self.frame.timers.clone(),
+            clocks: self.frame.clocks.clone(),
             pending: self.frame.pending.clone(),
             ..std::mem::take(&mut self.spare).frame()
         };
@@ -2751,6 +2872,7 @@ impl<'a> Session<'a> {
         next.list_nodes.clone_from(&self.frame.list_nodes);
         next.moved.clone_from(&self.frame.moved);
         next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
+        next.clocks = self.frame.clocks.clone();
         next.pending = self
             .frame
             .pending
@@ -2790,6 +2912,7 @@ impl<'a> Session<'a> {
             exclusive: None,
             prior,
             target: None,
+            observed: None,
             before: None,
             patched: None,
             doc: &self.document,
@@ -2950,6 +3073,11 @@ impl<'a> Session<'a> {
                 }
                 Event::Clock(time) => turn.advance(time, None, None, false)?,
                 Event::WindowClock(time) => turn.advance(time, None, None, true)?,
+                Event::WallChanged => {
+                    let now = turn.state.pending.now;
+                    turn.state.clocks.strike(now);
+                    turn.advance(now, None, None, true)?;
+                }
                 Event::Timer(id) => {
                     if turn.state.timers.accepts(id) { turn.fire_timer(id)?; }
                 }
@@ -3025,6 +3153,7 @@ impl<'a> Session<'a> {
                     }
                 }
                 Event::Handler(name, args)
+                | Event::UserHandler(name, args)
                 | Event::SourceHandler {
                     name,
                     arguments: args,
@@ -3109,7 +3238,10 @@ impl<'a> Session<'a> {
                     turn.action(action, &mut locals, 0)?;
                 }
             }
-            if matches!(event, Event::UserAction(..) | Event::UserActivation { .. }) {
+            if matches!(
+                event,
+                Event::UserAction(..) | Event::UserActivation { .. } | Event::UserHandler(..)
+            ) {
                 for effect in &mut turn.state.effects[start..] {
                     match effect {
                         Effect::Action { direct, .. } | Effect::Await { direct, .. } | Effect::Emit { direct, .. } => *direct = true,
@@ -3122,19 +3254,22 @@ impl<'a> Session<'a> {
             turn.sources(
                 None,
                 self.source_floor,
-                events.iter().any(|event| matches!(event, Event::UserAction(..) | Event::UserActivation { .. })),
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        Event::UserAction(..) | Event::UserActivation { .. } | Event::UserHandler(..)
+                    )
+                }),
                 Some((&self.frame.subscriptions, prior)),
             )?;
         }
-        if prior.is_none()
-            && leaving.is_empty()
-            && events.iter().all(Event::keeps_tree)
-            && let Some(update) = turn.update_written(&self.frame)
-        {
-            return Ok(Rebuilt::Properties(update));
-        }
-        if prior.is_none() && leaving.is_empty() && events.iter().all(Event::keeps_tree) && turn.state.orders.is_empty() {
-            return Ok(Rebuilt::Due);
+        if prior.is_none() && leaving.is_empty() && events.iter().all(Event::keeps_tree) {
+            if let Some(update) = turn.update_watched(&self.frame)? {
+                return Ok(Rebuilt::Properties(update));
+            }
+            if turn.observed.is_none() && turn.state.orders.is_empty() {
+                return Ok(Rebuilt::Due);
+            }
         }
         self.build_tree(turn, prior, !matches!(events, [Event::Refresh]))
     }

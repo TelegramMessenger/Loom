@@ -17,6 +17,10 @@ Document ──LoomRustSession──▶ Rust page ──▶ elements and frames 
 - **Run.** The Rust page holds state slots, tracks expression dependencies, runs actions and handlers, and reconciles rows. Hosts send changes through `LoomRustSession` and read the resulting tree through `Element`.
 - **Lay out and render.** The Rust page computes frames. The portable host submits `place` and reads `placedFrames` for layout or `hostFrames` when the page already holds the layout. The renderer uses those frames for drawing and input. `LoomView` (an `NSView`) hosts the result and owns input, scrolling, native controls and accessibility. `LoomLayerHost` renders the same pipeline into a plain `CALayer` for components embedded as sublayers, without input (see the [hosting](../Sources/LoomCompiler/Docs/hosting.md#layer-hosts) topic).
 
+### Bundled layout plans
+
+Edit the nine layout documents in `rust/compiler/plans`. Cargo compiles them into the Rust bridge at build time. `LoomPlans` in LoomCore loads each document by name on first use. Run `cargo test -p loom-compiler --test layout_plans` in `rust` to check the names and compile the sources.
+
 ## Format versions
 
 A `.loomb` starts with `LOOM` and a little-endian `UInt16` format version. `Document(data:)` accepts versions 1 to `Document.formatVersion` and refuses a newer one (`unsupported version N`) before it reads anything else. `encoded()` writes the **oldest** version that holds what the document uses, so a document that uses nothing new keeps the same bytes and still loads in older runtimes.
@@ -57,14 +61,13 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomTools` | The code view, the preview pane, the Demo gallery, developer commands and the `loom_*` agent tools. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
 | `LoomLanguageServer` | Passes the command and host profile to the Rust [language server](tools/lsp.md) and fuzz runner. Only command line programs link this target. |
-| `Loom2D`, `LoomDeformables` | 2D rigid bodies and deformable bodies for `Physics { }` ([physics.md](physics.md), [loom2d.md](loom2d.md)). |
-| `Loom3D`, `Loom3DPhysics`, `LoomGLTF`, `LoomModelPayload` | Metal 3D scenes, 3D rigid bodies, glTF import and the model payload ([loom3d.md](loom3d.md), [loom3d-physics.md](loom3d-physics.md), [3d-models.md](3d-models.md)). |
+| `Loom2D` | Hands `Physics { }` its input; the bodies live in the Rust page ([physics.md](physics.md), [loom2d.md](loom2d.md)). |
+| `Loom3D`, `LoomGLTF`, `LoomModelPayload` | Hands `Scene3D { }` its input and models; the scene lives in the Rust page ([loom3d.md](loom3d.md), [loom3d-physics.md](loom3d-physics.md)). glTF import and the model payload ([3d-models.md](3d-models.md)). |
 | `LoomSpelling` | Checks words and suggests corrections with Hunspell dictionaries or through a `LoomSpellingService`, such as the spell checker of Windows in LoomDesktop; the dictionaries are read by the Rust crate `loom-spelling` |
-| `LoomGame` | Fixed-step clock, game camera and the other game primitives ([game-core.md](game-core.md)). |
 | `LoomAudio`, `LoomAudioPayload` | Sound effects, music, positional sound and the audio payload ([audio.md](audio.md)). On Linux and Windows `LoomAudio` is `Sources/LoomAudio/Portable` with its own mixer; the host supplies the output device. |
 | `LoomAssetCore`, `LoomAssetServer`, `LoomCMSVerifierServer`, `LoomServiceSandbox`, `LoomAssetClient`, `LoomAssetWire` | Parsing of plugin archives, metadata, stored values and signatures in a sandboxed helper process, the app-side client and the wire formats between them ([security.md](security.md)). |
 
-Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules (`LoomCore` uses only the game data types of `LoomGame`, such as pixel art and tilemaps); they register themselves with the runtime when a host installs them (for example `Loom2D.install()`).
+Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules; they register themselves with the runtime when a host installs them (for example `Loom2D.install()`).
 
 ## One implementation, thin shells
 
@@ -74,7 +77,8 @@ Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules (`
 | Windows, modals, navigation, menus of the host | `LoomUI` |
 | How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `LoomRenderer` on Linux and Windows, with as few rules of its own as possible |
 | A window, clipboard, input method, notification, file dialog, display | the platform package behind `PlatformServices` |
-| Start options, live reload, `--check`, `--shot`, document tests | `LoomDesktop` |
+| Start options, live reload, `--check`, `--shot` | `LoomDesktop` |
+| Document tests | Rust `loomc test`. Build it on any platform with `cargo build --manifest-path rust/Cargo.toml -p loom-cli`. |
 
 Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs.
 

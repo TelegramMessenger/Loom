@@ -98,7 +98,7 @@ struct Look {
     own: u32,
     origin: [f64; 2],
     mix: Option<Mixing>,
-    picture: Option<(usize, Affine)>,
+    picture: Option<(usize, Canvas)>,
     blur: f64,
     fades: bool,
     deep: Option<Tilt>,
@@ -121,6 +121,34 @@ pub(in super::super) struct ParticleStep {
 }
 
 impl ParticleStep {
+    pub(in super::super) fn bounds(&self) -> gpui::Bounds<gpui::Pixels> {
+        let image = self.asset.as_ref().map(|asset| [asset.size.width, asset.size.height]);
+        let [x, y, w, h] = placement(self.canvas.t.bounds(self.particles.bounds(image)));
+        host::rect(x, y, w, h)
+    }
+
+    pub(in super::super) fn fixed_image(&self) -> bool {
+        self.asset.is_some() && self.particles.constant_tint()
+    }
+
+    pub(in super::super) fn paint(&self, time: f64, by: gpui::Point<gpui::Pixels>, image: &crate::desktop::media::Draw, window: &mut gpui::Window) {
+        let Some(asset) = &self.asset else { return };
+        let mut t = self.canvas.t;
+        t.tx += f64::from(by.x);
+        t.ty += f64::from(by.y);
+        let mut count = 0;
+        self.particles.sample(time - self.start, |[x, y], scale, _, _, color| {
+            let (width, height) = (asset.size.width * scale, asset.size.height * scale);
+            let frame = Frame { x: x - width / 2., y: y - height / 2., width, height };
+            let [x, y, w, h] = placement(t.bounds(frame));
+            let bounds = host::rect(x, y, w, h);
+            crate::desktop::media::Draw { bounds, image: bounds, opacity: color[3] as f32, ..image.clone() }.paint(window);
+            count += 1;
+            true
+        });
+        host::PAINTED.set(host::PAINTED.get() + count);
+    }
+
     pub(in super::super) fn play(&self, time: f64, by: gpui::Point<gpui::Pixels>) -> f64 {
         let mut canvas = self.canvas;
         canvas.t.tx += f64::from(by.x);
@@ -198,9 +226,9 @@ pub(super) fn page_part(
         painter.page_cuts = host::navigation::boundaries(frame.resources.layout(), scene.commands[..scene.body()].iter().map(|c| c.element));
     }
     let shown = if batch.hosted_depth == 0 { batch.part } else { part };
-    batch.spins = batch.spins.map(|n| n + match shown {
-        None => scene.picture_turn_commands().len(),
-        Some(part) => scene.picture_turn_commands().filter(|&at| part.passes(at, scene.commands[at].step).is_none()).count(),
+    batch.window_tracks = batch.window_tracks.map(|n| n + match shown {
+        None => scene.picture_turn_commands().len() + scene.fade_commands().len(),
+        Some(part) => scene.picture_turn_commands().chain(scene.fade_commands()).filter(|&at| part.passes(at, scene.commands[at].step).is_none()).count(),
     });
     canvas.flat = batch.pose.flat;
     if !batch.draws_content() {
@@ -335,7 +363,20 @@ fn parsed_key(text: &str, offset: [u64; 2]) -> u64 {
 
 #[cfg(test)]
 thread_local! {
+    pub(super) static BLEND_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub(super) static MEDIA_DRAWS: std::cell::RefCell<Option<Vec<(bool, f64, f64)>>> = const { std::cell::RefCell::new(None) };
     static MEASURED_PATHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn media_fade(opacity: f64) {
+    MEDIA_DRAWS.with_borrow_mut(|draws| {
+        if let Some(draws) = draws {
+            for (_, _, fade) in draws {
+                *fade *= opacity;
+            }
+        }
+    });
 }
 
 pub(super) fn build_trace(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<std::rc::Rc<Trace>> {
@@ -1105,7 +1146,16 @@ impl Painter<'_> {
                 if end <= at || end > range.end {
                     return Err(Error::Group);
                 }
-                self.element(batch, at, end, canvas)?;
+                if let Step::Group { effect: Effect::Transform(shift), .. } = step
+                    && let Some((pin, y)) = scene.pin_motion(at)
+                    && let Some(first) = stage(|s| s.begin_pin())
+                {
+                    let result = self.element(batch, at, end, canvas);
+                    stage(|s| s.end_pin(first, pin, y + shift.ty));
+                    result?;
+                } else {
+                    self.element(batch, at, end, canvas)?;
+                }
                 end
             } else {
                 self.step(batch, at, step, canvas)?;
@@ -1356,11 +1406,11 @@ impl Painter<'_> {
                     has_turn = true;
                     look.origin = scene.turn_origin(at);
                     let under = self.under(own, look.origin, outer);
-                    if scene.picture_turn_commands().len() != 0 && at + 2 == end && matches!(scene.commands[at + 1].step, Step::Content(Op::Picture { .. }) | Step::Fill { .. }) {
+                    if scene.picture_turn_commands().len() != 0 && scene.faded_leaf(at + 1..end).is_some() {
                         if self.last_picture.replace(at).is_some_and(|last| last >= at) {
-                            batch.spins = None;
+                            batch.window_tracks = None;
                         }
-                        look.picture = Some((at, under.t));
+                        look.picture = Some((at, under));
                     }
                     turns = placed(t);
                     canvas = Canvas { t: turns.then(under.t), transformed: Some(own), ..under };
@@ -1503,7 +1553,14 @@ impl Painter<'_> {
 
     fn dimmed(&mut self, batch: &mut Batch<'_>, body: std::ops::Range<usize>, canvas: Canvas, look: Look) -> Result<(), Error> {
         let (own, layer) = (look.own, batch.marks.here());
+        let arrival = if !self.is_settling && crate::desktop::window::contact::moving() {
+            self.layout.and_then(|layout| layout.entering_fade(own))
+                .map(|clock| (super::stage(|s| s.frame.items.len()), clock))
+        } else { None };
         self.mixed(batch, body.clone(), canvas, look)?;
+        if let Some((start, (fade, time, end))) = arrival {
+            super::stage(|s| s.put_arrival(start, fade, time, end));
+        }
         super::exit_groups::note_fade(batch, self.scene, (own, body), layer, false);
         Ok(())
     }
@@ -1634,6 +1691,10 @@ impl Painter<'_> {
                     painter.mixed_fill = outer;
                     result
                 };
+                #[cfg(test)]
+                if !BLEND_CAPTURE.get() {
+                    return unmixed(self, batch, range);
+                }
                 if !layer::loom_fade_begin() {
                     return unmixed(self, batch, range);
                 }
@@ -1652,6 +1713,8 @@ impl Painter<'_> {
                 self.softened(batch, range.clone(), inner, &plain)?;
                 super::exit_groups::preserve(&mut batch.sources[before..]);
                 if Marks::close_layer(batch, layer, |_| layer::loom_mix_end(index, linear, canvas.alpha as f32)) {
+                    #[cfg(test)]
+                    media_fade(canvas.alpha);
                     super::exit_groups::note_fade(batch, self.scene, (look.own, range), layer, true);
                     return Ok(());
                 }
@@ -1778,6 +1841,32 @@ impl Painter<'_> {
         result
     }
 
+    fn needs_pattern_window(&self, range: std::ops::Range<usize>) -> bool {
+        if self.scene.patterns.is_empty() {
+            return false;
+        }
+        let mut turns = Vec::new();
+        let mut t = Affine::IDENTITY;
+        for at in range {
+            while let Some(&(end, outer)) = turns.last() {
+                if at < end { break }
+                t = outer;
+                turns.pop();
+            }
+            match self.scene.commands[at].step {
+                Step::Group { effect, end } => {
+                    if let Some(turn) = self.scene.flat_turn(effect) {
+                        turns.push((end as usize, t));
+                        t = placed(turn).then(t);
+                    }
+                }
+                Step::Pattern { pattern, .. } if t.straight() && self.scene.patterns.get(pattern as usize).is_some_and(|p| p.blends) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn posed(
         &mut self,
         batch: &mut Batch<'_>,
@@ -1785,16 +1874,21 @@ impl Painter<'_> {
         mut canvas: Canvas,
         look: &Look,
     ) -> Result<(), Error> {
+        let mut needs_window = false;
         if let Some(tilt) = look.deep {
-            let Some(flat) = self.projected(batch, range.clone(), canvas, look, tilt)? else {
+            let Frame { x, y, .. } = tilt.place.frame;
+            canvas.t = moved(-x, -y).then(tilt.flat);
+            needs_window = !canvas.flat && canvas.t.straight() && self.needs_pattern_window(range.clone());
+            if !needs_window && self.projected(batch, range.clone(), canvas, look, tilt)? {
                 return Ok(());
-            };
-            canvas.t = flat;
+            }
         }
         canvas.refused = None;
         let t = canvas.t;
-        if !even(t) && !(uniform(t) && self.turns_exactly(range.clone())) && !self.raises_thumb(range.clone()) && !self.holds_bar(batch, look.own, &range, t) {
-            let picture = look.picture.and_then(|(at, under)| self.scene.picture_turn(at).map(|key| (key, under)));
+        if !needs_window && !even(t) && !(uniform(t) && self.turns_exactly(range.clone()))
+            && !self.raises_thumb(range.clone()) && !self.holds_bar(batch, look.own, &range, t)
+        {
+            let picture = look.picture.and_then(|(at, under)| self.scene.picture_turn(at).map(|key| (key, under.t)));
             let before = batch.sources.len();
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.dressed(batch, look.own, range.clone(), inner)?;
@@ -1807,7 +1901,8 @@ impl Painter<'_> {
             let mixes = !self.scene.exits.samples.is_empty() || self.layout.is_some_and(|layout| layout.contains_blend(look.own));
             canvas.refused = mixes.then_some(look.own);
         }
-        if look.fades && layer::loom_fade_begin() {
+        let stretch = look.picture.and_then(|(at, under)| self.stretch(batch, at, range.end, under));
+        if stretch.is_none() && look.fades && layer::loom_fade_begin() {
             let inner = Canvas {
                 alpha: 1.,
                 ..canvas
@@ -1819,7 +1914,13 @@ impl Painter<'_> {
             super::exit_groups::preserve(&mut batch.sources[before..]);
             let hosted = !self.frame.resources.hosted_pages().is_empty()
                 && self.scene.commands[range.clone()].iter().any(|cmd| self.frame.hosted(cmd.instance).is_some());
-            if Marks::close_layer(batch, layer, |batch| layer::fade_end(canvas.alpha as f32, batch.keeps_wholes, hosted)) {
+            let clock = range.start.checked_sub(1).filter(|_| hosted).and_then(|at| self.scene.fade_turn(at));
+            if Marks::close_layer(batch, layer, |batch| layer::fade_end(canvas.alpha as f32, batch.keeps_wholes || clock.is_some(), hosted)) {
+                #[cfg(test)]
+                media_fade(canvas.alpha);
+                if let Some(clock) = clock {
+                    super::stage(|s| s.put_group_fade(layer.1, clock));
+                }
                 super::exit_groups::note_fade(batch, self.scene, (look.own, range), layer, true);
                 if super::stage(|s| s.frame.items.last().is_some_and(|item| super::exit_groups::sheet(item).is_some())) {
                     for (_, _, child) in batch.arrivals[arrivals..].iter_mut().filter(|(_, slot, _)| *slot == layer.1) {
@@ -1840,7 +1941,6 @@ impl Painter<'_> {
                 return result;
             }
         }
-        let stretch = look.picture.and_then(|(at, under)| self.stretch(batch, at, under));
         let start = stage(|s| s.frame.items.len());
         self.dressed(batch, look.own, range, canvas)?;
         if let Some(stretch) = stretch {
@@ -1849,14 +1949,17 @@ impl Painter<'_> {
         Ok(())
     }
 
-    fn stretch(&self, batch: &Batch<'_>, at: usize, under: Affine) -> Option<host::soft::Spin> {
-        let Step::Fill { shell, .. } = self.scene.commands[at + 1].step else { return None };
+    fn stretch(&self, batch: &Batch<'_>, at: usize, end: usize, under: Canvas) -> Option<host::soft::Spin> {
+        let Step::Fill { shell, color } = self.scene.commands[end - 1].step else { return None };
         let clips = &batch.clips[..batch.depth];
-        if shell.radii != [0.; 4] || !under.straight() {
+        let (shape, is_round) = (shape(shell), shell.radii != [0.; 4]);
+        if shape.needs_contour() || !under.t.straight() {
             return None;
         }
-        host::soft::Spin::stretched(self.scene.picture_turn(at)?, under, shell.frame, !clips.is_empty())
-            .filter(|spin| spin.ends(stage(|s| s.scale)).is_some_and(|area| clips.iter().all(|clip| area.intersect(clip.rect) == area && clip.holds(area))))
+        host::soft::Spin::stretched(self.scene.picture_turn(at)?, under.t, shape, !clips.is_empty(), (color, under.alpha))
+            .filter(|spin| spin.ends(stage(|s| s.scale)).is_some_and(|area| {
+                clips.iter().all(|clip| area.intersect(clip.rect) == area && if is_round { !clip.reaches(area) } else { clip.holds(area) })
+            }))
     }
 
     fn dressed(&mut self, batch: &mut Batch<'_>, own: u32, range: std::ops::Range<usize>, canvas: Canvas) -> Result<(), Error> {
@@ -1930,14 +2033,13 @@ impl Painter<'_> {
         canvas: Canvas,
         look: &Look,
         tilt: Tilt,
-    ) -> Result<Option<Affine>, Error> {
+    ) -> Result<bool, Error> {
         let Frame { x, y, .. } = tilt.place.frame;
-        let flat = moved(-x, -y).then(tilt.flat);
         let scale = super::stage(|s| f64::from(s.scale));
         let (size, _) = tilt.raster(visible(batch), scale);
         let turn = Projection::flat(scaled(1. / size)).then(tilt.whole());
         if !turn.is_finite() || !(size > 0. && size.is_finite()) || !host::soft::loom_turn_begin() {
-            return Ok(Some(flat));
+            return Ok(false);
         }
         let inner = Canvas {
             t: moved(-x, -y).then(scaled(size)),
@@ -1948,7 +2050,7 @@ impl Painter<'_> {
             ..canvas
         };
         let (clips, depth, marks) = (batch.clips, batch.depth, batch.marks.count());
-        let place = scaled(1. / size).then(moved(x, y)).then(flat);
+        let place = scaled(1. / size).then(moved(x, y)).then(canvas.t);
         let result = captured(batch, place, |batch| self.dressed(batch, look.own, range, inner));
         batch.marks.drop_layer(marks);
         for clip in &clips[..depth] {
@@ -1962,7 +2064,7 @@ impl Painter<'_> {
         let alpha = if result.is_ok() { canvas.alpha as f32 } else { f32::NAN };
         let done = host::soft::loom_turn_end(a, b, c, d, tx, ty, alpha);
         result?;
-        Ok((!done).then_some(flat))
+        Ok(done)
     }
 
     fn placed(&self, own: u32, origin: [f64; 2], outer: Canvas, turns: Affine) -> Canvas {
@@ -2072,6 +2174,8 @@ impl Painter<'_> {
                     canvas
                 };
                 let mixes = canvas.mixing || self.layout.is_some_and(|layout| layout.contains_blend(command.element));
+                #[cfg(test)]
+                let mixes = mixes && BLEND_CAPTURE.get();
                 if !mixes && self.between(command.element, frame, canvas)
                     && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
                 {
@@ -2318,6 +2422,7 @@ impl Painter<'_> {
             return Ok(());
         }
         let arguments = shader.arguments;
+        let inputs = effect.and_then(|effect| effect.inputs.get(&index));
         let seconds = shader.seconds;
         let starts = shader.starts.clone();
         let columns = shader.columns;
@@ -2337,18 +2442,23 @@ impl Painter<'_> {
             let [x, y, w, h] = pass.within;
             host::soft::loom_effect_pass(pass.radius[0], pass.radius[1], pass.flags, x, y, w, h);
         }
-        let shown = Marks::close_picture(batch, layer, |_| host::soft::loom_effect_end(
-            code,
-            seconds,
-            area.x as f32,
-            area.y as f32,
-            area.width as f32,
-            area.height as f32,
-            bounds.width as f32,
-            bounds.height as f32,
-            starts.as_slice().into(),
-            columns,
-        ));
+        let shown = Marks::close_picture(batch, layer, |_| {
+            if let Some(inputs) = inputs {
+                crate::desktop::shader_texture::bind(inputs);
+            }
+            host::soft::loom_effect_end(
+                code,
+                seconds,
+                area.x as f32,
+                area.y as f32,
+                area.width as f32,
+                area.height as f32,
+                bounds.width as f32,
+                bounds.height as f32,
+                starts.as_slice().into(),
+                columns,
+            )
+        });
         if shown && result.is_ok() && let Some(frames) = self.layout.and_then(|page| self.scene.effect_frames(page, owner)) {
             batch.effect_frames.push(frames.clone());
         }
@@ -3040,6 +3150,7 @@ impl Painter<'_> {
                 super::desktop_dust::media(batch, specks, canvas.t, canvas.alpha * opacity)
             }
             Step::Spark { art, spot, scale, side, tint, color } => {
+                if scale == 0. { return Ok(()); }
                 let asset = art.and_then(|id| self.frame.resources.particle_art(id));
                 let picture = asset.map(|a| (a, a.particle_size(self.layout, command.element, side)));
                 Self::spark(batch, canvas, picture, spot, scale, side, tint, color)
@@ -3106,6 +3217,14 @@ impl Painter<'_> {
             return glass_wave::draw(batch, canvas, frame, wave);
         }
         if self.frame.has_hosted_content(instance) {
+            #[cfg(test)]
+            if kind == Kind::Media {
+                MEDIA_DRAWS.with_borrow_mut(|draws| {
+                    if let Some(draws) = draws {
+                        draws.push((canvas.mixing, canvas.alpha, 1.));
+                    }
+                });
+            }
             let layer = self.layer(element, instance, frame);
             if kind == Kind::Media && let Some(shape) = self.frame.resources.hosted_clip(&layer)? {
                 return clipped(batch, canvas, shape, |batch| self.draw(batch, &layer, &[], canvas));

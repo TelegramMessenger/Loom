@@ -43,7 +43,7 @@ final class PortableTextParagraphTests: XCTestCase {
     }
 
     func testATextIsMeasuredAsTheEditorLaysItOut() {
-        let string = "one two three four five six\nseven", editor = TextEditorTypesetterLayout(width: 80, padding: 5)
+        let string = "one two three four five six\nseven", editor = TextEditorLines(width: 80, padding: 5)
         editor.setText(NSAttributedString(string: string, attributes: [.font: font]))
         let laid = text(string).containerLayout(width: 80)
         XCTAssertEqual(laid.size, editor.used.size)
@@ -65,6 +65,22 @@ final class PortableTextParagraphTests: XCTestCase {
         XCTAssertEqual(layout.origins.map(\.x), [5, 5])
         XCTAssertEqual(layout.origins[1].y - layout.origins[0].y, paragraph.size.height / 2)
         XCTAssertEqual(layout.string as String, string)
+    }
+
+    func testJustificationPlacesWordsOnlyOnTheWrappedLine() throws {
+        func pieces(_ alignment: LoomLabelAlignment) throws -> [LoomHostTextPiece] {
+            let paragraph = LoomTextKitParagraph(.init("aaa bbb ccc ddd eee fff", font: font, color: .black, alignment: alignment), width: 90, padding: 0)
+            return try XCTUnwrap(paragraph.layout(size: CGSize(width: 90, height: 100))).pieces
+        }
+        let justified = try pieces(.justified), left = try pieces(.left)
+        XCTAssertEqual(justified.map(\.text), ["aaa", "bbb", "ccc ", "ddd eee fff"])
+        let lastWord = try XCTUnwrap(justified.first { $0.text == "ccc " })
+        XCTAssertEqual(lastWord.range, NSRange(location: 8, length: 4))
+        XCTAssertEqual(lastWord.baseline, justified.first?.baseline)
+        XCTAssertEqual(lastWord.frame.minX, 68.16, accuracy: 0.01)
+        let final = try XCTUnwrap(justified.last)
+        XCTAssertGreaterThan(final.baseline, lastWord.baseline)
+        XCTAssertEqual(final.frame, left.last?.frame)
     }
 
     func testAParagraphKeepsTheAlignmentOfItsLabel() {

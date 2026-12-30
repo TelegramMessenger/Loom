@@ -3,24 +3,18 @@ import Foundation
 import LoomCore
 
 public final class LoomTextKitContainer {
-    fileprivate let layout: TextEditorTypesetterLayout
+    fileprivate let layout: TextEditorLines
 
-    fileprivate init(_ layout: TextEditorTypesetterLayout) { self.layout = layout }
+    fileprivate init(_ layout: TextEditorLines) { self.layout = layout }
 
     public var size: CGSize {
         get { CGSize(width: layout.width, height: .greatestFiniteMagnitude) }
-        set { layout.width = min(newValue.width, TextEditorTypesetSettings.unlimited) }
+        set { layout.width = min(newValue.width, TextEditorLines.unlimited) }
     }
 
     public var lineFragments: [(frame: CGRect, text: String)] {
-        let text = layout.text.string as NSString
-        var lines: [(frame: CGRect, text: String)] = [], location = 0
-        while location < text.length {
-            let line = layout.line(at: location)
-            lines.append((line.used, text.substring(with: line.range)))
-            location = NSMaxRange(line.range)
-        }
-        return lines
+        let text = layout.characters
+        return layout.rows.map { ($0.used, text.substring(with: $0.row)) }
     }
 }
 
@@ -29,29 +23,43 @@ public final class LoomTextKitParagraph {
     private let paints: Bool
 
     public init(_ label: LoomCoreTextBackend.Label, width: CGFloat, padding: CGFloat) {
-        container = LoomTextKitContainer(TextEditorTypesetterLayout(label, width: width, padding: padding))
+        container = LoomTextKitContainer(TextEditorLines(label, width: width, padding: padding))
         paints = label.paints
     }
 
     public var size: CGSize { container.layout.containerSize }
 
     public var boundingRect: CGRect {
-        container.layout.frame(of: NSRange(location: 0, length: container.layout.text.length)) ?? .zero
+        let bounds = container.layout.rows.reduce(CGRect.null) { $0.union($1.bounds) }
+        return bounds.isNull ? .zero : bounds
     }
 
     public func layout(size: CGSize) -> LoomHostTextLayout? {
-        container.layout.drawing(in: container.layout.used, scale: 1, size: size)
+        let layout = container.layout, rows = layout.rows
+        guard !rows.isEmpty else { return nil }
+        let breaker = LoomTypesetter.breaker(LoomCoreTextBackend.shaped(layout.text))
+        var lines: [LoomShapedLine] = [], origins: [CGPoint] = []
+        for row in rows {
+            func append(_ range: NSRange, _ x: CGFloat) {
+                lines.append(breaker.line(at: range.location, count: range.length))
+                origins.append(CGPoint(x: x, y: row.baseline))
+            }
+            if row.words.isEmpty { append(row.row, row.bounds.minX) }
+            for word in row.words { append(word.range, word.x) }
+        }
+        return LoomHostTextLayout(lines: lines, origins: origins, size: size, lineHeight: rows.map(\.used.height).max() ?? 0,
+                                  string: layout.text.string, paletteIdentity: 0, supported: true)?.withFixedColors()
     }
 
     public func draw(in context: LoomDrawingContext, at origin: CGPoint) {
         guard container.layout.text.length > 0 else { return }
-        (context as? LoomBitmapContext)?.draw(paints ? layout(size: size) : nil, at: origin)
+        (context as? LoomBitmapContext)?.draw(paints ? container.layout.drawing(in: container.layout.used, scale: 1, size: size) : nil, at: origin)
     }
 }
 
-extension TextEditorTypesetterLayout {
+extension TextEditorLines {
     convenience init(_ label: LoomCoreTextBackend.Label, width: CGFloat, padding: CGFloat) {
-        self.init(width: min(width, TextEditorTypesetSettings.unlimited), padding: padding)
+        self.init(width: min(width, TextEditorLines.unlimited), padding: padding)
         let text = NSMutableAttributedString(attributedString: label.bridged)
         label.bridged.enumerateAttribute(LoomCoreTextBackend.alignmentKey, in: NSRange(location: 0, length: text.length), options: []) { value, range, _ in
             guard let alignment = (value as? Int).flatMap(LoomLabelAlignment.init) else { return }

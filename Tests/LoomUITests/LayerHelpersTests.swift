@@ -31,54 +31,12 @@ final class LayerHelpersTests: XCTestCase {
     }
 
     func testQuietAndActionlessLayerDelegatesSuppressImplicitActions() throws {
-        let layers: [CALayer] = [LoomLensLayers.plain(), LoomLinearBar.plain()]
+        let layer = LoomLensLayers.plain()
         if let blur = LoomVariableBlur(radius: 12) {
             try assertSuppressesActions(blur.layer.delegate)
         }
-
-        for layer in layers {
-            try assertSuppressesActions(layer.delegate)
-            XCTAssertTrue(layer.delegate === LoomActionlessDelegate.shared)
-        }
-    }
-
-    func testTheRestingBackdropLooksLikeANewOneAfterEveryUpdate() throws {
-        let runtime = try lens(LoomLensRuntime.shared)
-        struct Look {
-            var frame = CGRect(x: 3, y: 3, width: 70, height: 30)
-            var opacity: CGFloat = 1
-            var blur: CGFloat = 16
-            var tint: CGColor? = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.075)
-            var scale: CGFloat = 2
-        }
-        func describe(_ backdrop: LoomLensRestingBackdrop) throws -> [String] {
-            let layer = backdrop.layer, blurred = try XCTUnwrap(layer.sublayers?.first), tint = try XCTUnwrap(layer.sublayers?.last)
-            return [layer, blurred, tint].map { "\($0.frame) \($0.bounds) \($0.cornerRadius) \($0.opacity) \($0.contentsScale) \(String(describing: $0.backgroundColor))" }
-                + ["\(String(describing: blurred.value(forKey: "scale")))", "\(String(describing: blurred.value(forKeyPath: "filters.lensRestingBlur.inputRadius")))"]
-        }
-        let kept = try XCTUnwrap(LoomLensRestingBackdrop(runtime: runtime))
-        var look = Look()
-        let steps: [(inout Look) -> Void] = [
-            { _ in }, { _ in }, { $0.frame.origin.x = 80 }, { $0.frame.size.width = 91 }, { $0.opacity = 0.4 }, { _ in },
-            { $0.blur = 3 }, { $0.tint = nil }, { $0.scale = 1 }, { $0.tint = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.15) }, { $0 = Look() },
-        ]
-        for (index, step) in steps.enumerated() {
-            step(&look)
-            for animation in [LoomLensAnimation.immediate, .animated(duration: 0.2, timingFunction: .easeOut), .immediate] {
-                kept.update(frame: look.frame, opacity: look.opacity, blurRadius: look.blur, tintColor: look.tint, scale: look.scale, animation: animation)
-                let fresh = try XCTUnwrap(LoomLensRestingBackdrop(runtime: runtime))
-                fresh.update(frame: look.frame, opacity: look.opacity, blurRadius: look.blur, tintColor: look.tint, scale: look.scale, animation: .immediate)
-                XCTAssertEqual(try describe(kept), try describe(fresh), "step \(index)")
-            }
-            XCTAssertNil(kept.layer.animationKeys())
-        }
-        look.frame.origin.x = 120
-        kept.update(frame: look.frame, opacity: look.opacity, blurRadius: look.blur, tintColor: look.tint, scale: look.scale, animation: .animated(duration: 0.2, timingFunction: .easeOut))
-        XCTAssertEqual(kept.layer.animationKeys(), ["position"])
-        kept.update(frame: look.frame, opacity: look.opacity, blurRadius: look.blur, tintColor: look.tint, scale: look.scale, animation: .animated(duration: 0.2, timingFunction: .easeOut))
-        XCTAssertEqual(kept.layer.animationKeys(), ["position"])
-        kept.update(frame: look.frame, opacity: look.opacity, blurRadius: look.blur, tintColor: look.tint, scale: look.scale, animation: .immediate)
-        XCTAssertNil(kept.layer.animationKeys())
+        try assertSuppressesActions(layer.delegate)
+        XCTAssertTrue(layer.delegate === LoomActionlessDelegate.shared)
     }
 
     func testALensFrameSetAtOnceEqualsItsTwoSeparateUpdates() {
@@ -104,11 +62,6 @@ final class LayerHelpersTests: XCTestCase {
                 XCTAssertEqual(direct.animationKeys(), running ? ["opacity"] : nil)
             }
         }
-    }
-
-    private func lens<T>(_ value: T?) throws -> T {
-        guard let value else { throw XCTSkip("no liquid glass lens on this system") }
-        return value
     }
 
     func testLoomFloorPixelsHelperEdgeCases() {

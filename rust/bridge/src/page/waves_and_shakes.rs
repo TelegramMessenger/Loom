@@ -107,6 +107,70 @@ fn sized(source: &str, size: [f64; 2]) -> Stage {
     stage
 }
 
+fn request_focus_pulse(stage: &Stage, start: f64) {
+    let data = packet(b"LPI1", &[List(&[Int(0), Text("row"), Double(start)])]);
+    assert_eq!(interaction::point_out(stage.id, Some(&data)).state, crate::DONE);
+}
+
+fn center_alpha(stage: &Stage) -> f64 {
+    use loom_render::{list::Surface, scene_drawing::SceneDrawing, software};
+    stage.page(|live| {
+        let snapshot = live.page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        let frame = Frame { width: 40., height: 40., ..Frame::default() };
+        let drawing = SceneDrawing::new(scene, frame, &(), snapshot.display).unwrap();
+        let surface = Surface { width: 40., height: 40., scale: 1., effects: true };
+        let image = software::paint(surface, drawing.list(), &drawing.content).unwrap();
+        f64::from(image.bgra()[(20 * 40 + 20) * 4 + 3]) / 255.
+    })
+}
+
+#[test]
+fn a_focus_pulse_draws_the_spring_and_stops_waking() {
+    let mut stage = sized(r##"Rect().fill("#000000").frame(width: 40, height: 40).opacity(0).id("row")"##, [40., 40.]);
+    request_focus_pulse(&stage, 2.);
+    for (elapsed, share) in [(-1., 0.), (0., 0.), (0.05, 0.23223), (0.1, 0.54478), (0.25, 0.94203), (0.5, 1.),
+                             (0.75, 0.94203), (0.9, 0.54478), (0.95, 0.23223), (1., 0.), (5., 0.)] {
+        let wake = stage.draw(2. + elapsed, &[]);
+        within(center_alpha(&stage), 0.5 * share, 0.005);
+        if elapsed == 0.25 {
+            within(wake.unwrap(), 1. / 60., 0.0001);
+        }
+        if elapsed >= 1. {
+            assert_eq!(wake, None);
+        }
+    }
+}
+
+#[test]
+fn a_restarted_focus_pulse_begins_at_the_displayed_opacity() {
+    let mut stage = sized(r##"Rect().fill("#000000").frame(width: 40, height: 40).id("row")"##, [40., 40.]);
+    assert_eq!(center_alpha(&stage), 1.);
+    request_focus_pulse(&stage, 1.);
+    stage.draw(1.25, &[]);
+    let shown = center_alpha(&stage);
+    within(shown, 0.53, 0.03);
+    request_focus_pulse(&stage, 1.25);
+    stage.draw(1.25, &[]);
+    assert_eq!(center_alpha(&stage), shown);
+}
+
+#[test]
+fn removing_a_row_with_a_focus_pulse_stops_its_wake_and_pixels() {
+    let mut stage = sized(r##"
+state shown = true
+VStack {
+    if shown { Rect().fill("#000000").frame(width: 40, height: 40).opacity(0).id("row") }
+}
+"##, [40., 40.]);
+    request_focus_pulse(&stage, 1. - 0.25);
+    assert!(stage.draw(1., &[]).is_some());
+    assert!(center_alpha(&stage) > 0.);
+    assert_eq!(stage.draw(1.1, &[("shown", Bool(false))]), None);
+    assert_eq!(center_alpha(&stage), 0.);
+    assert_eq!(stage.draw(2.1, &[]), None);
+}
+
 fn face(modifiers: &str) -> Stage {
     sized(&format!(r#"
         state off = false
@@ -140,6 +204,22 @@ fn a_press_grows_a_circle_to_the_farthest_corner() {
         assert_eq!(stage.draw(time, &[]), None);
         assert_eq!(stage.only_wave(), Wave { frame: FACE, radii: [12.; 4], opacity: 1. });
     }
+}
+
+#[test]
+fn a_press_starts_the_ripple_in_the_padded_views_own_frame() {
+    let mut stage = sized(r#"
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 260, height: 400).onTap { emit("back") }
+    Image("").frame(width: 80, height: 40).padding(leading: 40).ripple(.accent).onTap {}
+}
+"#, [260., 400.]);
+    stage.hold(0., [70., 10.]);
+    stage.draw(0.065, &[]);
+    let wave = stage.only_wave();
+    within(wave.frame.x + wave.radius() - 40., 30., 0.001);
+    within(wave.frame.y + wave.radius(), 10., 0.001);
+    within(wave.radius() / 0.4010968955188086, 30_f64.hypot(30.), 0.001);
 }
 
 #[test]
@@ -406,4 +486,175 @@ fn digits_of_a_code_pop_in_and_fade_out() {
     assert!(matches!(stage.cell(2)[..], [(2, _)]));
     stage.draw(2.3, &[]);
     assert!(stage.code().digits.is_empty());
+}
+
+#[test]
+fn a_shake_skips_hidden_fields_and_hidden_secret_subtrees() {
+    let mut stage = sized(r#"
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                TextField("Hidden").id("hidden-field").hidden(true)
+                TextField("Visible").id("visible-field")
+            }.id("row")
+            VStack(spacing: 0) {
+                HStack { TextField("HiddenOnly").id("hidden-only") }.hidden(true)
+                CodeField(count: 4).secretField("fallback").id("secret-code")
+            }.id("fallback")
+            VStack(spacing: 0) {
+                TextField("HiddenSecret").secretField("hidden.secret").id("hidden-secret")
+            }.hidden(true)
+            VStack(spacing: 0) {
+                TextField("InsideHidden").id("inside-hidden")
+            }.id("hidden-box").hidden(true)
+        }
+    "#, [400., 200.]);
+    for (time, name, expected) in [
+        (1., "row", Some("visible-field")),
+        (2., "fallback", Some("secret-code")),
+        (3., "hidden.secret", None),
+        (4., "hidden-box", Some("hidden-box")),
+    ] {
+        stage.time = time;
+        stage.shake(name, false);
+        stage.draw(time, &[]);
+        let wanted = expected.map(|id| (id.to_owned(), -3.));
+        assert_eq!(stage.shifts(), wanted.as_slice(), "{name}");
+        stage.draw(time + 0.4, &[]);
+        assert_eq!(stage.shifts(), [], "{name}");
+    }
+}
+
+#[test]
+fn a_shake_and_input_lookup_pick_only_the_chosen_fits_alternative() {
+    let mut stage = sized(r#"
+        ViewThatFits {
+            VStack(spacing: 0) {
+                TextField("Wide").id("wide").frame(width: 500, height: 30)
+            }.frame(minWidth: 500)
+            VStack(spacing: 0) {
+                TextField("Narrow").id("narrow").frame(width: 200, height: 30)
+            }
+        }.id("fits")
+    "#, [300., 200.]);
+    let focused = |stage: &Stage| stage.page(|live| live.page.focused_identity().map(|id| id.0));
+    for (time, width, expected) in [(1., 300., "narrow"), (2., 600., "wide")] {
+        stage.size = [width, 200.];
+        stage.draw(time, &[]);
+        stage.time = time;
+        stage.shake("fits", false);
+        stage.draw(time, &[]);
+        assert_eq!(stage.shifts(), [(expected.to_owned(), -3.)], "{width}");
+        assert_eq!(stage.typed(&[Int(16), Text("fits"), Int(0)]) & 1, 1, "{width}");
+        assert_eq!(focused(&stage), Some(stage.identity(expected)), "{width}");
+        assert_eq!(stage.typed(&[Int(16), Text(""), Int(0)]) & 1, 1, "{width}");
+        assert_eq!(focused(&stage), Some(stage.identity(expected)), "{width}");
+        stage.draw(time + 0.4, &[]);
+    }
+}
+
+#[test]
+fn a_shake_and_input_lookup_pick_only_the_selected_pager_page() {
+    let mut stage = sized(r#"
+        state page = 1
+        VStack(spacing: 0) {
+            HStack {
+                TimePicker(time: ["hours": 1, "minutes": 2]).id("time").frame(width: 80, height: 30)
+                Pager(selection: $page) {
+                    VStack(spacing: 0) {
+                        TextField("Off").id("off").frame(width: 200, height: 30)
+                    }
+                    VStack(spacing: 0) {
+                        TextField("On").id("on").frame(width: 200, height: 30)
+                    }
+                }.frame(width: 200, height: 40).id("pager")
+            }.id("row")
+            Pager(selection: 1) {
+                HStack {
+                    TextField("Unused").id("unused")
+                    CodeField(count: 4).secretField("shared").id("inactive-shared")
+                }
+                Rect().frame(width: 40, height: 20)
+            }.frame(width: 200, height: 40).id("shared")
+            TextField("Outer").secretField("shared").id("outer-shared")
+            Pager(selection: $page) {
+                for i in range(2) {
+                    VStack(spacing: 0) {
+                        TextField("Secret").secretField("pager.secret").id("secret-\(i)").frame(width: 200, height: 30)
+                    }
+                }
+            }.frame(width: 200, height: 40).id("secret-pager")
+        }
+    "#, [400., 300.]);
+    let focused = |stage: &Stage| stage.page(|live| live.page.focused_identity().map(|id| id.0));
+    let write_secret = |stage: &Stage, value: &str| {
+        stage.page(|live| live.page.write_secret_text("pager.secret", value).unwrap())
+    };
+    let read_secret = |stage: &Stage| stage.page(|live| live.page.secret_text("pager.secret"));
+
+    stage.time = 1.;
+    stage.shake("pager", false);
+    stage.draw(1., &[]);
+    assert_eq!(stage.shifts(), [("on".to_owned(), -3.)]);
+    stage.draw(1.4, &[]);
+
+    stage.time = 2.;
+    stage.shake("shared", false);
+    stage.draw(2., &[]);
+    assert_eq!(stage.shifts(), [("shared".to_owned(), -3.)]);
+    stage.draw(2.4, &[]);
+
+    stage.time = 3.;
+    stage.shake("pager.secret", false);
+    stage.draw(3., &[]);
+    assert_eq!(stage.shifts(), [("secret-1".to_owned(), -3.)]);
+    stage.draw(3.4, &[]);
+
+    assert_eq!(stage.typed(&[Int(16), Text("row"), Int(0)]) & 1, 1);
+    assert_eq!(focused(&stage), Some(stage.identity("on")));
+    assert_eq!(stage.typed(&[Int(16), Text("pager"), Int(0)]) & 1, 1);
+    assert_eq!(focused(&stage), Some(stage.identity("on")));
+    assert_eq!(stage.typed(&[Int(16), Text("time"), Int(0)]) & 1, 1);
+    assert_eq!(focused(&stage), Some(stage.identity("time")));
+
+    assert!(write_secret(&stage, "page-one"));
+    assert_eq!(read_secret(&stage).as_deref(), Some("page-one"));
+
+    stage.set("page", Int(0));
+    stage.draw(4., &[]);
+    assert_eq!(read_secret(&stage).as_deref(), Some(""));
+    stage.time = 4.;
+    stage.shake("pager", false);
+    stage.draw(4., &[]);
+    assert_eq!(stage.shifts(), [("off".to_owned(), -3.)]);
+    stage.draw(4.4, &[]);
+
+    stage.time = 5.;
+    stage.shake("pager.secret", false);
+    stage.draw(5., &[]);
+    assert_eq!(stage.shifts(), [("secret-0".to_owned(), -3.)]);
+    stage.draw(5.4, &[]);
+
+    assert_eq!(stage.typed(&[Int(16), Text("row"), Int(0)]) & 1, 1);
+    assert_eq!(focused(&stage), Some(stage.identity("off")));
+}
+
+#[test]
+fn first_input_lookup_skips_disabled_hidden_and_inactive_pager_fields() {
+    let stage = sized(r#"
+        VStack(spacing: 0) {
+            TextField("Disabled").id("disabled").disabled(true).frame(width: 200, height: 30)
+            TextField("Hidden").id("hidden").hidden(true).frame(width: 200, height: 30)
+            Pager(selection: 1) {
+                TextField("Off").id("off").frame(width: 200, height: 30)
+                HStack {
+                    TextField("Chosen").id("chosen").frame(width: 100, height: 30)
+                    TextField("Next").id("next").frame(width: 100, height: 30)
+                }
+            }.frame(width: 200, height: 40)
+            TextField("Last").id("last").frame(width: 200, height: 30)
+        }
+    "#, [300., 200.]);
+    assert_eq!(stage.typed(&[Int(16), Text(""), Int(0)]) & 1, 1);
+    let current = stage.page(|live| live.page.focused_identity().map(|id| id.0));
+    assert_eq!(current, Some(stage.identity("chosen")));
 }

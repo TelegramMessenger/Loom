@@ -61,7 +61,11 @@ impl Pointer {
     }
 
     pub(super) fn load(document: Vec<u8>, trust: Trust, width: f64, height: f64) -> Self {
-        let surface = Surface { viewport: Size { width, height }, now: 1., accessibility: true, ..Surface::default() };
+        Self::load_at(document, trust, width, height, 1.)
+    }
+
+    fn load_at(document: Vec<u8>, trust: Trust, width: f64, height: f64, now: f64) -> Self {
+        let surface = Surface { viewport: Size { width, height }, now, accessibility: true, ..Surface::default() };
         let page = Page::open_bytes(document.leak(), trust, &[], &[], surface, &mut Host).unwrap();
         Self { page, surface, slop: SLOP, modifiers: 0, pressed: None, menus: Vec::new() }
     }
@@ -274,6 +278,114 @@ fn a_hold_and_a_menu_start_where_the_view_is_drawn() {
     assert_eq!(view.menus, []);
     view.menu(at(180., 215.));
     assert_eq!(view.menus, [view.named("pill")]);
+}
+
+#[test]
+fn a_hold_waits_for_its_delay_and_never_opens_a_menu() {
+    let row = |disabled| {
+        Pointer::open(&format!(
+            r##"
+        state log = ""
+        VStack(spacing: 0) {{
+            HStack {{ Text("Details") }}.id("row").frame(width: 100, height: 100).disabled({disabled})
+                .onTap {{ log += "tap " }}.onMenu {{ log += "menu " }}.onLongPress {{ log += "hold " }}
+        }}.id("outer").onMenu {{ log += "outer " }}
+    "##
+        ))
+    };
+    let check = |view: &mut Pointer, point: Point, wait: f64| {
+        view.surface.now += wait;
+        view.send(&[Touch::CheckHold {
+            point,
+            window_hit: true,
+            shown: true,
+        }]);
+    };
+    for (disabled, held, released, menu) in [
+        (true, "", "tap ", "outer"),
+        (false, "hold ", "hold ", "row"),
+    ] {
+        let mut view = row(disabled);
+        let drawn = view.drawn("row");
+        let point = at(drawn.x + 50., drawn.y + 50.);
+        view.down(point);
+        check(&mut view, point, 0.34);
+        assert_eq!(view.state(), [""]);
+        check(&mut view, point, 0.02);
+        assert_eq!(view.state(), [held]);
+        check(&mut view, point, 1.);
+        view.up(point);
+        assert_eq!(view.state(), [released]);
+        assert_eq!(view.menus, []);
+        view.menu(point);
+        assert_eq!(view.menus, [view.named(menu)]);
+    }
+}
+
+#[test]
+fn segments_take_no_hold_and_leave_the_menu_to_the_view_around() {
+    let mut view = Pointer::open(
+        r##"
+        state log = ""
+        VStack(spacing: 0) {
+            Segments(titles: ["A", "B"], selected: 0).id("titles").frame(width: 200, height: 40).onLongPress { log += "hold " }
+        }.id("outer").onMenu { log += "menu " }
+    "##,
+    );
+    let drawn = view.drawn("titles");
+    let point = at(drawn.x + 50., drawn.y + 20.);
+    view.hold(point);
+    assert_eq!((view.state(), view.menus.len()), (vec![String::new()], 0));
+    view.menu(point);
+    assert_eq!(view.menus, [view.named("outer")]);
+}
+
+#[test]
+fn a_hold_goes_to_the_view_that_was_pressed() {
+    let mut view = Pointer::open(
+        r##"
+        state log = ""
+        state shown = true
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 200, height: 200).onLongPress { log += "below " }
+            if shown {
+                ZStack(alignment: .topLeading) {
+                    Rect().frame(width: 40, height: 40).onLongPress { log += "child " }
+                }.frame(width: 100, height: 100).onLongPress { log += "above " }
+            }
+        }.frame(width: 300, height: 400, alignment: .topLeading)
+    "##,
+    );
+    let log = |view: &Pointer| {
+        view.page
+            .snapshot()
+            .map(|shown| {
+                let session = shown.session;
+                session
+                    .values()
+                    .text(session.state()[0])
+                    .unwrap()
+                    .to_owned()
+            })
+            .unwrap()
+    };
+    let (child, above, below) = (at(20., 20.), at(70., 70.), at(150., 150.));
+    for point in [child, above, below] {
+        view.hold(point);
+    }
+    assert_eq!(log(&view), "child above below ");
+    view.down(child);
+    view.set(1, Input::Bool(false));
+    view.surface.now += 1.;
+    view.send(&[Touch::CheckHold {
+        point: child,
+        window_hit: true,
+        shown: true,
+    }]);
+    view.up(child);
+    assert_eq!(log(&view), "child above below ");
+    view.hold(child);
+    assert_eq!(log(&view), "child above below below ");
 }
 
 #[test]
@@ -846,6 +958,13 @@ impl Pointer {
         let shader = &shown.display.drawing().unwrap().shaders[index];
         (shader.moving, shader.arguments[1])
     }
+
+    fn shader_draws(&self, pictures: &mut loom_render::scene_pictures::ScenePictures) -> u64 {
+        let shown = self.page.snapshot().unwrap();
+        pictures.prepare(&shown, 1.).unwrap();
+        assert_eq!(pictures.images().len(), 1);
+        shown.display.drawing().unwrap().fill_draws.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 #[test]
@@ -1009,7 +1128,48 @@ fn a_roll_during_motion_waits_for_a_frame() {
     assert!(!view.tilt_frame());
 }
 
+#[test]
+fn a_roll_during_motion_settles_when_frozen() {
+    use loom_runtime::page::PointerTransform::{Frame, Freeze, Roll};
+    let matrix = |view: &Pointer| {
+        let shown = view.page.snapshot().unwrap();
+        let scene = shown.display.drawing().unwrap();
+        assert_eq!(scene.matrices.len(), 1);
+        scene.matrices[0].0
+    };
+    let mut view = Pointer::load_at(test_document(r#"
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 100, height: 100)
+                .pointerTransform(reference: "card", yaw: 6, perspective: 800, returnSpring: 0).id("layer")
+        }.frame(width: 200, height: 100).id("card")
+    "#), Trust::App, 200., 100., 0.);
+    view.surface.now = 5.;
+    view.hover(at(190., 50.));
+    view.tilt_frame();
+    assert!(view.page.pointer_transform(Frame).0);
+    let before = matrix(&view);
+    assert!(view.page.pointer_transform(Roll("card", 0.2)).0);
+    assert!(!view.page.pointer_transform(Frame).0);
+    assert_eq!(matrix(&view), before);
+    view.tilt_frame();
+    assert!(view.page.pointer_transform(Frame).0);
+    assert_eq!(view.pose("layer").unwrap()[3], 0.2);
+    let mid = matrix(&view);
+    assert_ne!(mid, before);
+    assert!(view.page.pointer_transform(Roll("card", 0.4)).0);
+    assert!(!view.page.pointer_transform(Frame).0);
+    view.page.pointer_transform(Freeze(true));
+    assert!(view.page.pointer_flags().0);
+    assert_eq!(view.pose("layer").unwrap()[3], 0.4);
+    assert!(!view.page.step(&[], &[], view.surface, &mut Host).unwrap().moves_on);
+    assert_ne!(matrix(&view), mid);
+}
+
 fn light_page(body: &str) -> Pointer {
+    light_page_at(body, 1.)
+}
+
+fn light_page_at(body: &str, now: f64) -> Pointer {
     let source = format!(r#"
         shader shown """
         LOOM_FILL(shown) {{ return half4(half(u.args[1].x * 0.5 + 0.5), half(u.args[1].y * 0.5 + 0.5), half(u.args[1].z * 0.5 + u.args[1].w), 1.0h); }}
@@ -1031,7 +1191,43 @@ fn light_page(body: &str) -> Pointer {
         state on = true
         {body}
     "#);
-    Pointer::load(test_document(&source), Trust::App, 200., 100.)
+    Pointer::load_at(test_document(&source), Trust::App, 200., 100., now)
+}
+
+#[test]
+fn a_roll_that_changes_in_every_frame_counts_as_moving() {
+    let mut view = light_page_at(r#"
+        state sway = 0.25
+        ZStack(alignment: .topLeading) {
+            if on { MetalView("grain").frame(width: 100, height: 100)
+                .pointerTransform(reference: "card", shaderArgument: 1, roll: sway).id("light") }
+        }.frame(width: 200, height: 100).id("card")
+    "#, 0.);
+    let mut pictures = Default::default();
+    let shown = |view: &Pointer, pictures: &mut loom_render::scene_pictures::ScenePictures| {
+        let draws = view.shader_draws(pictures);
+        assert!(draws > 0);
+        assert_eq!(view.shader_draws(pictures), draws);
+        let scene = view.page.snapshot().unwrap().display.drawing().unwrap();
+        assert_eq!(&*scene.shaders[0].name, "grain");
+        (scene.next_wake().is_some(), scene.shaders[0].moving)
+    };
+    assert!(!view.tilt_frame());
+    assert_eq!(shown(&view, &mut pictures), (false, false));
+    let frames = [1, 2, 3, 4, 5].map(|i| {
+        view.surface.now += 1. / 60.;
+        view.set(1, Input::Double(f64::from(i) / 10.));
+        assert!((view.light(0).1[3] - i as f32 / 10.).abs() <= 1e-6);
+        shown(&view, &mut pictures)
+    });
+    assert!(!view.tilt_frame());
+    assert_eq!(shown(&view, &mut pictures), (false, false));
+    let drawn = view.shader_draws(&mut pictures);
+    for _ in 0..5 {
+        assert!(!view.tilt_frame());
+        assert_eq!(view.shader_draws(&mut pictures), drawn);
+    }
+    assert_eq!(frames, [(true, true); 5]);
 }
 
 #[test]
@@ -1132,14 +1328,64 @@ fn removing_the_light_stops_its_frames() {
     assert!(!view.tilt_frame());
 }
 
-#[test]
-fn a_costly_pass_settles() {
-    let mut view = light_page(r#"
+fn costly_pass(now: f64) -> Pointer {
+    light_page_at(r#"
         ZStack(alignment: .topLeading) {
             if on { MetalView("shown", passes: [["shader": "costly", "args": [0, 0], "pointer": 1]])
                 .frame(width: 100, height: 100).pointerTransform(reference: "card", shaderArgument: 1, shaderFps: 20).id("light") }
         }.frame(width: 200, height: 100).id("card")
-    "#);
+    "#, now)
+}
+
+#[test]
+fn a_costly_chain_sharpens_after_the_light_stops_and_stays_cached() {
+    use std::sync::Arc;
+    let mut view = costly_pass(0.);
+    let mut pictures = Default::default();
+    assert!((1..=600).any(|_| !view.tilt_frame()));
+    view.shader_draws(&mut pictures);
+    let sharp = pictures.images()[0].width;
+    assert!(sharp > 0);
+    for (x, y, goal) in [(150., 25., [0.5, -0.5, 1., 0.]), (250., 50., [0.; 4])] {
+        view.surface.now += 3.;
+        assert!(!view.page.step(&[], &[], view.surface, &mut Host).unwrap().moves_on);
+        view.surface.now += 1. / 60.;
+        view.hover(at(x, y));
+        assert!(view.page.snapshot().unwrap().moves_on);
+        view.shader_draws(&mut pictures);
+        let coarse = pictures.images()[0].width;
+        let mut moving = 0;
+        let mut resting = 0;
+        while view.light(0).1 != goal && moving < 600 {
+            let moving_on = view.tilt_frame();
+            assert_eq!(moving_on, view.light(0).1 != goal, "tick {} toward {goal:?}", moving + 1);
+            view.shader_draws(&mut pictures);
+            moving += 1;
+        }
+        let drawn = view.shader_draws(&mut pictures);
+        let pixels = Arc::clone(&pictures.images()[0].pixels);
+        assert_eq!(pictures.images()[0].width, sharp);
+        assert!(sharp > coarse, "sharp {sharp}, moving {coarse}");
+        while view.tilt_frame() && resting < 600 {
+            view.shader_draws(&mut pictures);
+            resting += 1;
+        }
+        assert_eq!(view.shader_draws(&mut pictures), drawn);
+        assert!(Arc::ptr_eq(&pictures.images()[0].pixels, &pixels));
+        for _ in 0..10 {
+            assert!(!view.tilt_frame());
+            assert_eq!(view.shader_draws(&mut pictures), drawn);
+            assert!(Arc::ptr_eq(&pictures.images()[0].pixels, &pixels));
+        }
+        assert_eq!(view.light(0), (false, goal));
+        assert!((10..300).contains(&moving), "moving {moving}");
+        assert_eq!(resting, 0);
+    }
+}
+
+#[test]
+fn a_costly_pass_settles() {
+    let mut view = costly_pass(1.);
     assert!((0..600).any(|_| !view.tilt_frame()));
     for (x, y, goal) in [(150., 25., [0.5, -0.5, 1., 0.]), (250., 50., [0.; 4])] {
         view.surface.now += 3.;

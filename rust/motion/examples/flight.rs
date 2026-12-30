@@ -54,15 +54,16 @@ fn compare(d: [f64; 21]) -> Vec<f64> {
             has_control: true,
             shadow_opacity: 0.26,
         };
-        let viewport = live.then_some(Rect::new(d[13], d[14], d[15], d[16]));
+        let landing = live.then(|| Landing::new(a, Rect::new(d[13], d[14], d[15], d[16])));
         let Some(mut player) = ModalMorphPlayer::new(PlayerConfig {
             opening,
             control: a,
             modal: b,
             starting: None,
             size: b.size,
+            anchor: loom_motion::Point { x: 0.5, y: 0.5 },
             style,
-            viewport,
+            landing,
             reduced: i % 9 == 1,
         }) else {
             return vec![];
@@ -114,7 +115,7 @@ fn compare(d: [f64; 21]) -> Vec<f64> {
         return vec![blank as u8 as f64, r, mask as f64, largest_corner_radius(&nodes, 28.)];
     }
     if d[0] == 5. {
-        use loom_motion::{follow::followed_turn, policy::*, scheduler::Scheduler};
+        use loom_motion::{policy::*, scheduler::Scheduler};
         let raw = d[2].to_bits() as i64;
         let pointer = SlotPointer {
             field: i & 1 != 0,
@@ -136,7 +137,7 @@ fn compare(d: [f64; 21]) -> Vec<f64> {
         scheduler.schedule(d[3], ());
         let due = scheduler.take_due(d[4]).len();
         let ended = scheduler.end_frames();
-        let mut result = vec![
+        return vec![
             code(pointer.press()),
             code(pointer.release()),
             code(pointer.scroll()),
@@ -148,24 +149,14 @@ fn compare(d: [f64; 21]) -> Vec<f64> {
             ended.timed.len() as f64,
             ended.schedule_drain as u8 as f64,
         ];
-        if let Some(turn) = followed_turn(&[0., d[5], 0.], Some(&[0., 0.25, 1.]), 0.125, &[[0.42, 0., 0.58, 1.]]) {
-            let mut times = vec![];
-            for (a, t) in turn {
-                result.push(a);
-                times.push(t)
-            }
-            result.extend(times);
-        }
-        return result;
     }
     if d[0] == 3. {
         use loom_motion::{
-            effects, follow, menu, policy, scale,
+            effects, follow, policy, scale,
             transforms::{Affine, Matrix},
         };
         let a = Rect::new(d[2], d[3], d[4], d[5]);
         let b = Rect::new(d[6], d[7], d[8], d[9]);
-        let other = Rect::new(d[13], d[14], d[15], d[16]);
         let p = Point { x: d[10], y: d[11] };
         let t = Matrix::rotation(d[12], [d[13], d[14], d[15]]).translated(d[16], d[17], d[18]).anchored(p, d[19], a);
         let mut result = t.0.to_vec();
@@ -181,11 +172,6 @@ fn compare(d: [f64; 21]) -> Vec<f64> {
         }
         let scale = scale::InterfaceScale::new((i % 230) as i64, d[10], b.size);
         result.extend([scale.factor, scale.density(), scale.stroke(d[11]), scale.points(d[12])]);
-        let mag = scale::zoomed_origin(Point { x: a.mid_x(), y: a.mid_y() }, a, b.size, other.size, d[12]);
-        result.extend([mag.x, mag.y]);
-        let menu = menu::root_frame(p, (i.is_multiple_of(2)).then_some(a), b.size, i % 3 == 1, i % 5 == 2);
-        result.extend(parts(menu));
-        result.extend(parts(menu::adjusted(menu, other, i.is_multiple_of(3), (i % 2 == 1).then_some(a), i % 5 == 2)));
         let blur = effects::blur(b.size, d[11], d[12], i.is_multiple_of(3));
         result.extend(parts(blur.gradient));
         result.extend(parts(blur.solid));
@@ -336,19 +322,6 @@ fn benchmark(name: &str) -> f64 {
                 a,
             );
             total += t.0[12] + t.0[13] + t.0[14]
-        }
-    } else if name == "turn" {
-        for i in 0..10000 {
-            if let Some(turn) = loom_motion::follow::followed_turn(
-                &[0., (i % 181) as f64 / 60., 0.],
-                None,
-                0.125,
-                &[[0.42, 0., 0.58, 1.]],
-            ) {
-                for (v, _) in turn {
-                    total += v
-                }
-            }
         }
     } else if name == "frames" {
         for i in 0..3000 {

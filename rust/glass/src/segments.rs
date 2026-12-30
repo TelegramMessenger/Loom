@@ -99,6 +99,13 @@ impl SegmentedLayout {
         self.pill_frames.len()
     }
 
+    pub fn origin(&self, host: Rect) -> Point {
+        Point::new(
+            host.x + ((host.width - self.control_size.width) / 2.0).round(),
+            host.y + ((host.height - self.control_size.height) / 2.0).round(),
+        )
+    }
+
     pub fn pressed_frame(&self, i: usize, selected: usize) -> Rect {
         self.size.pressed_frame(
             self.pill_frames[i],
@@ -151,8 +158,7 @@ impl SegmentedLayout {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SegmentPill {
     pub frame: Rect,
     pub text_width: f64,

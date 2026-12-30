@@ -83,19 +83,12 @@ public struct Canvas {
     private(set) var isInlineImage = false
     private(set) var inlineRGBA: UInt32 = 0
 
-    var inlineInk: Ink? { isInlineImage ? Ink(rgba: inlineRGBA) : nil }
-
     func forInlineImage(_ mark: Mark) -> Canvas {
         var canvas = self
         canvas.isInlineImage = true
         canvas.inlineRGBA = mark.imageRGBA
         canvas.alpha *= mark.shown
         return canvas
-    }
-
-    func scrolled(_ offset: CGPoint, slid: CGPoint) -> Affine {
-        func snapped(_ length: Double, _ scale: Double) -> Double { scale > 0 && t.isStraight ? (length * scale).rounded() / scale : length }
-        return t.moved(-snapped(offset.x.native, t.a * scale) - slid.x.native, -snapped(offset.y.native, t.d * scale) - slid.y.native)
     }
 
     func moved(_ place: Affine) -> Canvas {
@@ -155,14 +148,6 @@ public struct Canvas {
     }
 
     private static let arc = 0.5522847498
-
-    func surround(_ rect: CGRect, _ radii: Radii, _ ink: Ink) {
-        guard rect.width > 0, rect.height > 0, alpha > 0, ink.a > 0 else { return }
-        loom_path_begin()
-        contour(rect, Radii())
-        contour(rect, radii)
-        loom_path_fill(ink.faded(alpha).packed, true)
-    }
 
     func outline(_ r: CGRect, _ radii: Radii) {
         loom_path_begin()
@@ -381,35 +366,16 @@ public struct Canvas {
 
     func fill(selection rects: [CGRect], radius: Double, _ ink: Ink) {
         guard alpha > 0, ink.a > 0 else { return }
-        let segments = LoomSelectionShapeModel.segments(rects, radius: CGFloat(radius))
-        guard !segments.isEmpty else { return }
+        let steps = LoomSelectionShapeModel.steps(rects, radius: CGFloat(radius))
+        guard !steps.isEmpty else { return }
         loom_path_begin()
-        var current = CGPoint.zero
-        for segment in segments {
-            switch segment {
-            case let .move(point):
-                move(Double(point.x), Double(point.y))
-                current = point
-            case let .line(point):
-                line(Double(point.x), Double(point.y))
-                current = point
-            case let .arc(corner, next, r):
-                let dx1 = Double(corner.x - current.x), dy1 = Double(corner.y - current.y), l1 = hypot(dx1, dy1)
-                let dx2 = Double(next.x - corner.x), dy2 = Double(next.y - corner.y), l2 = hypot(dx2, dy2)
-                guard l1 > 1e-6, l2 > 1e-6 else {
-                    line(Double(corner.x), Double(corner.y))
-                    current = corner
-                    continue
-                }
-                let ux1 = dx1 / l1, uy1 = dy1 / l1, ux2 = dx2 / l2, uy2 = dy2 / l2
-                let radius = Double(r), k = Self.arc
-                let sx = Double(corner.x) - ux1 * radius, sy = Double(corner.y) - uy1 * radius
-                let ex = Double(corner.x) + ux2 * radius, ey = Double(corner.y) + uy2 * radius
-                line(sx, sy)
-                cubic(sx + ux1 * radius * k, sy + uy1 * radius * k, ex - ux2 * radius * k, ey - uy2 * radius * k, ex, ey)
-                current = CGPoint(x: ex, y: ey)
-            case .close:
-                loom_path_close()
+        for step in steps {
+            switch step {
+            case let .move(point): move(Double(point.x), Double(point.y))
+            case let .line(point): line(Double(point.x), Double(point.y))
+            case let .curve(first, second, end):
+                cubic(Double(first.x), Double(first.y), Double(second.x), Double(second.y), Double(end.x), Double(end.y))
+            case .close: loom_path_close()
             }
         }
         loom_path_fill(ink.faded(alpha).packed, false)
@@ -539,13 +505,6 @@ public struct Canvas {
         loom_clip_pop()
     }
 
-    func rim(_ rect: CGRect, _ radii: Radii, _ g: Gradient, width: Double) {
-        guard Double(rect.width) > width, Double(rect.height) > width, alpha > 0 else { return }
-        outline(rect.insetBy(dx: CGFloat(width / 2), dy: CGFloat(width / 2)), radii.map { max(0, $0 - width / 2) })
-        gradient(g)
-        loom_path_stroke(0, Float(width * t.magnitude), 0, 0)
-    }
-
     func shadow(_ rect: CGRect, radius: Double, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
         shadow(rect, Radii(radius), dx: dx, dy: dy, blur: blur, ink)
     }
@@ -634,15 +593,6 @@ public struct Canvas {
                                      Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha), Float(max(1, 1 / t.magnitude)), nil)
         if c.isSmooth { loom_smooth_corners(false) }
         return drawn || unseen
-    }
-
-    func pattern(_ id: UInt32, _ blend: Blend, _ rect: CGRect, tile: CGRect, columns: Int, _ radii: Radii, opacity: Double) {
-        guard t.isStraight, !isFlat else { return }
-        let first = t.area(tile), (r, c) = shaped(rect, radii)
-        guard r.width > 0, r.height > 0 else { return }
-        _ = loom_pattern_paint(id, blend.mode, blend.linear, Float(r.left), Float(r.top), Float(r.width), Float(r.height),
-                               Float(first.left), Float(first.top), Float(first.width), Float(first.height), UInt32(columns),
-                               Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), Float(opacity * alpha))
     }
 
     func pixels(_ bgra: [UInt8], width: Int, _ rect: CGRect, picture: CGRect, _ radii: Radii) {

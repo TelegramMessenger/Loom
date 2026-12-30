@@ -61,7 +61,7 @@ pub fn planes(m: Matrix) -> [V4; 6] {
         normalize(z), normalize(sub(w, z)),
     ]
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     pub position: V,
     pub target: V,
@@ -218,6 +218,44 @@ impl Projection {
             matrix: multiply(ortho(extent, extent, near, far), view),
             texel,
             bias: texel * 0.6 / (far - near).max(1.),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_planes_of_a_view_bound_what_it_shows() {
+        let unit =
+            std::array::from_fn(|column| std::array::from_fn(|row| f32::from(column == row)));
+        let from = |distance| look_at([0., 0., distance], [0.; 3], [0., 1., 0.]);
+        let (sin, cos) = 0.5f32.sin_cos();
+        let sides =
+            |x: f32, z: f32, w: f32| [[x, 0., z, w], [-x, 0., z, w], [0., x, z, w], [0., -x, z, w]];
+        for (matrix, around, ends) in [
+            (
+                unit,
+                sides(1., 0., 1.),
+                [[0., 0., 1., 0.], [0., 0., -1., 1.]],
+            ),
+            (
+                multiply(perspective(1., 1., 0.1, 50.), from(10.)),
+                sides(cos, -sin, sin * 10.),
+                [[0., 0., -1., 9.9], [0., 0., 1., 40.]],
+            ),
+            (
+                multiply(ortho(3., 3., 0.1, 20.), from(5.)),
+                sides(1., 0., 3.),
+                [[0., 0., -1., 4.9], [0., 0., 1., 15.]],
+            ),
+        ] {
+            for (found, expected) in planes(matrix).iter().zip(around.iter().chain(&ends)) {
+                for (a, b) in found.iter().zip(expected) {
+                    assert!((a - b).abs() < 2e-3, "{found:?} is not {expected:?}");
+                }
+            }
         }
     }
 }

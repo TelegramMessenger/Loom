@@ -189,10 +189,14 @@ fn hide(window: &Window) -> Option<Way> {
         #[cfg(target_os = "linux")]
         RawWindowHandle::Xlib(handle) => x11::withdraw(handle.window as u32, frame(window)).map(Way::X11),
         #[cfg(target_os = "linux")]
-        RawWindowHandle::Wayland(_) if window.window_controls().minimize => {
+        RawWindowHandle::Wayland(_)
+            if std::env::var_os("SWAYSOCK").is_none() && window.window_controls().minimize =>
+        {
             window.minimize_window();
             Some(Way::Minimized)
         }
+        #[cfg(target_os = "linux")]
+        RawWindowHandle::Wayland(_) => window.hide_window().then_some(Way::Unmapped),
         #[cfg(target_os = "windows")]
         RawWindowHandle::Win32(handle) => {
             let handle = handle.hwnd.get() as u64;

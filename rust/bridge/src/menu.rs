@@ -1,9 +1,8 @@
 use crate::scroll::ControlRect;
 use loom_runtime::controls::{
     Point,
-    menu::{self, MenuEntry},
+    menu::MenuEntry,
     menu_events::{self, MenuContext, MenuEvent, MenuRoute},
-    search,
     submenu::{self, Activation, Arm, Entry, Focus, Rows},
 };
 use loom_runtime::model::Frame;
@@ -179,42 +178,8 @@ pub fn size(
 use crate::{LoomBridgeAnswer, REFUSED_ANSWER, keep, with};
 use loom_runtime::controls::{
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
-    menu::{MenuAction, MenuKey, MenuKeyboard, MenuText, MenuTextUnavailable},
+    menu::{MenuAction, MenuKey, MenuKeyboard, UnicodeMenuText},
 };
-use loom_strings::{characters, equal};
-use loom_text_tools::{Kind, kind};
-
-pub(crate) struct Search;
-
-fn lowercased(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
-}
-
-fn starts_with(title: &str, query: &str) -> bool {
-    let mut letters = characters(title);
-    characters(query).all(|letter| letters.next().is_some_and(|next| equal(next, letter)))
-}
-
-impl MenuText for Search {
-    fn typed<'a>(&self, text: &'a str) -> Result<&'a str, MenuTextUnavailable> {
-        Ok(text.trim_matches(|c| kind(c) != Kind::Word))
-    }
-
-    fn find(
-        &self,
-        entries: &[MenuEntry<'_>],
-        query: &str,
-        enabled_only: bool,
-    ) -> Result<Option<usize>, MenuTextUnavailable> {
-        let query = lowercased(query);
-        Ok(entries.iter().position(|e| {
-            !e.separator
-                && !e.inert
-                && (!enabled_only || e.enabled)
-                && starts_with(&lowercased(search::query(e.searchable)), &query)
-        }))
-    }
-}
 
 #[repr(C)]
 pub struct Key {
@@ -284,7 +249,7 @@ pub fn press(key: Key, text: &str, lengths: &[u32]) -> Option<Action> {
         });
         state
             .press(
-                &Search,
+                &UnicodeMenuText,
                 MenuKey {
                     name,
                     characters,
@@ -302,7 +267,7 @@ pub fn press(key: Key, text: &str, lengths: &[u32]) -> Option<Action> {
             .ok()?
     } else {
         state
-            .type_text(&Search, characters, key.time, &entries, selected)
+            .type_text(&UnicodeMenuText, characters, key.time, &entries, selected)
             .ok()?
     };
     let (code, row) = match action {
@@ -373,7 +338,7 @@ mod keyboard_tests {
             });
             let mut keyboard = MenuKeyboard::new(true);
             typed.iter().fold(None, |row, letter| {
-                match keyboard.type_text(&Search, letter, 1., &rows, row) {
+                match keyboard.type_text(&UnicodeMenuText, letter, 1., &rows, row) {
                     Ok(MenuAction::Search(Some(next))) => Some(next),
                     _ => row,
                 }
@@ -408,7 +373,7 @@ mod keyboard_tests {
         rtl: bool,
         action: MenuAction<'_>,
     ) {
-        assert_eq!(keyboard.press(&Search, key, rows, at.0, at.1, at.2, rtl).unwrap(), action);
+        assert_eq!(keyboard.press(&UnicodeMenuText, key, rows, at.0, at.1, at.2, rtl).unwrap(), action);
     }
 
     #[test]
@@ -527,7 +492,7 @@ mod keyboard_tests {
             (".", 13., MenuAction::Pass),
             ("c", 13., MenuAction::Search(Some(0))),
         ] {
-            assert_eq!(keyboard.type_text(&Search, text, time, &rows, None).unwrap(), action, "{text} at {time}");
+            assert_eq!(keyboard.type_text(&UnicodeMenuText, text, time, &rows, None).unwrap(), action, "{text} at {time}");
         }
     }
 
@@ -737,8 +702,7 @@ impl From<MenuPoint> for ControlRect {
 }
 
 
-use loom_motion::menu_bubble::{self as motion, frame_count};
-pub use loom_motion::menu_bubble::duration as bubble_duration;
+use loom_motion::menu_bubble as motion;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -757,182 +721,6 @@ impl From<Option<motion::Bubble>> for Bubble {
             opacity,
             radius,
         })
-    }
-}
-
-pub fn bubble_frames(scale: f64, radius: f64, width: f64, height: f64, frames: &mut [Bubble]) -> usize {
-    let keys = motion::keyframes(scale, radius, MenuSize { width, height });
-    let count = keys.len();
-    if count <= frames.len() {
-        for (frame, key) in frames.iter_mut().zip(keys) {
-            *frame = Some(key).into();
-        }
-    }
-    count
-}
-
-fn unfold(fraction: f64, share: f64) -> f64 {
-    if !(fraction < share) {
-        return 1.;
-    }
-    let t = fraction / share - 1.;
-    (1. - t * t).sqrt()
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Reveal {
-    fraction: f64,
-    rect: ControlRect,
-    opacity: f64,
-    fade_start: f64,
-    fade_end: f64,
-}
-
-pub fn reveal_frames(
-    x: f64,
-    y: f64,
-    shape: ControlRect,
-    seconds: f64,
-    samples: &[f64],
-    band: f64,
-    frames: &mut [Reveal],
-) -> usize {
-    let samples = samples.as_chunks::<4>().0;
-    let count = frame_count(seconds, samples.len());
-    if count <= frames.len() {
-        let leading = x <= shape.x + shape.width * 0.5;
-        let upper = y <= shape.y + shape.height * 0.5;
-        for (i, frame) in frames[..count].iter_mut().enumerate() {
-            let [x, y, width, height] = samples.get(i).copied().unwrap_or_default();
-            let sample = ControlRect { x, y, width, height };
-            *frame = reveal(i, count, shape, leading, upper, !samples.is_empty(), sample);
-            [frame.fade_start, frame.fade_end] = fade_band(height, upper, band);
-        }
-    }
-    count
-}
-
-fn reveal(
-    index: usize,
-    count: usize,
-    shape: ControlRect,
-    leading: bool,
-    upper: bool,
-    custom: bool,
-    sample: ControlRect,
-) -> Reveal {
-    let fraction = index as f64 / (count.max(2) - 1) as f64;
-    let (x, y, opacity) = if custom {
-        (sample.x, sample.y, sample.width)
-    } else {
-        (
-            0.5 + 0.5 * unfold(fraction, 0.6),
-            0.3 + 0.7 * unfold(fraction, 0.9),
-            unfold(fraction, 0.3),
-        )
-    };
-    let width = shape.width * x;
-    let height = shape.height * y;
-    let rect = ControlRect {
-        x: if leading {
-            shape.x
-        } else {
-            shape.x + shape.width - width
-        },
-        y: if upper {
-            shape.y
-        } else {
-            shape.y + shape.height - height
-        },
-        width,
-        height,
-    };
-    Reveal {
-        fraction,
-        rect,
-        opacity,
-        ..Reveal::default()
-    }
-}
-
-fn fade_band(position: f64, upper: bool, band: f64) -> [f64; 2] {
-    let start = if upper { position } else { 1. - position };
-    [start, if upper { start + band } else { start - band }]
-}
-
-#[cfg(test)]
-mod motion_tests {
-    use super::*;
-    #[test]
-    fn the_default_clip_grows_from_the_chosen_corner_and_fades_in_before_it_finishes() {
-        assert_eq!([frame_count(0.25, 0), frame_count(0.001, 0)], [31, 2]);
-        let shape = ControlRect { x: 10., y: 20., width: 200., height: 100. };
-        let at = |i| {
-            let r = reveal(i, 31, shape, false, true, false, ControlRect::default());
-            (r.fraction, r.rect.menu_rect(), r.opacity)
-        };
-        assert_eq!(at(0), (0., MenuRect::new(110., 20., 100., 30.), 0.));
-        let (fraction, rect, opacity) = at(9);
-        assert_eq!((fraction, opacity), (0.3, 1.));
-        assert!((rect.width() - 186.60254).abs() <= 1e-5 && (rect.height() - 82.17492).abs() <= 1e-5);
-        assert_eq!(at(30).1, shape.menu_rect());
-    }
-
-    #[test]
-    fn one_call_gives_every_frame_of_a_clip() {
-        let shape = ControlRect { x: 10., y: 20., width: 200., height: 100. };
-        let frames = |x, y, samples: &[[f64; 4]]| {
-            let mut frames = [Reveal::default()].to_vec();
-            let count = reveal_frames(x, y, shape, 0.25, samples.as_flattened(), 0.25, &mut frames);
-            assert_eq!(frames[0].rect.menu_rect(), ControlRect::default().menu_rect());
-            frames.resize(count, Reveal::default());
-            assert_eq!(reveal_frames(x, y, shape, 0.25, samples.as_flattened(), 0.25, &mut frames), count);
-            frames
-        };
-        for (x, y, left, top) in [(10., 20., 10., 20.), (110., 70., 10., 20.), (110.1, 70., 110., 20.), (110., 70.1, 10., 90.)] {
-            let grown = frames(x, y, &[]);
-            assert_eq!(grown.len(), 31);
-            assert_eq!(grown[0].rect.menu_rect(), MenuRect::new(left, top, 100., 30.));
-            assert_eq!(grown[30].rect.menu_rect(), shape.menu_rect());
-        }
-        let samples = [[0.25, 0.5, 0.75, 0.125], [1.; 4]];
-        let lower = frames(0., 100., &samples);
-        assert_eq!((lower.len(), lower[0].opacity), (2, 0.75));
-        assert_eq!(lower[0].rect.menu_rect(), MenuRect::new(10., 70., 50., 50.));
-        assert_eq!([lower[0].fade_start, lower[0].fade_end], [0.875, 0.625]);
-        let upper = frames(0., 0., &samples);
-        assert_eq!([upper[1].fade_start, upper[1].fade_end], [1., 1.25]);
-    }
-
-    #[test]
-    fn one_call_gives_every_frame_of_a_bubble() {
-        let mut frames = [Bubble::default()].to_vec();
-        let count = bubble_frames(0.4, 12., 200., 61., &mut frames);
-        assert_eq!(frames[0].radius, 0.);
-        frames.resize(count, Bubble::default());
-        assert_eq!(bubble_frames(0.4, 12., 200., 61., &mut frames), count);
-        let at = |i: usize| [frames[i].fraction, frames[i].scale, frames[i].opacity, frames[i].radius];
-        assert_eq!([at(0), at(count - 1)], [[0., 0.4, 0., 30.], [1., 1., 1., 12.]]);
-        assert!(frames.is_sorted_by(|a, b| a.fraction < b.fraction && a.opacity <= b.opacity));
-    }
-
-    #[test]
-    fn a_document_clip_keeps_its_limits_and_ends_complete() {
-        let one = [1.; 4];
-        for (frames, band, valid) in [
-            (vec![one; 120], 0., true),
-            (vec![one; 120], 1., true),
-            (vec![one; 121], 0.25, false),
-            (vec![one], 0.25, false),
-            (vec![one, [1., 1.1, 1., 1.], one], 0.25, false),
-            (vec![one, [1., 1., 1., -0.1], one], 0.25, false),
-            (vec![one, [1., 1., 1., 0.9]], 0.25, false),
-            (vec![one, one], 1.1, false),
-        ] {
-            assert_eq!(reveal_valid(frames.as_flattened(), band), valid, "{} {band}", frames.len());
-        }
-        assert_eq!(frame_count(0.25, 120), 120);
     }
 }
 
@@ -981,76 +769,8 @@ pub fn pose(
     pose.map(|motion::Pose { scale, opacity, radius, moves }| motion::Bubble { fraction: f64::from(moves), scale, opacity, radius })
         .into()
 }
-#[repr(C)]
-#[derive(Default)]
-pub struct Panel {
-    rim: f64,
-    hairline: f64,
-    ground: f64,
-    glass: bool,
-    hosts: bool,
-    raster: bool,
-    veiled: bool,
-}
-pub fn panel(
-    wants_glass: bool,
-    veil: bool,
-    glass: bool,
-    dark: bool,
-    hosts: bool,
-    raster: bool,
-) -> Panel {
-    let glass = wants_glass && glass;
-    Panel {
-        rim: if dark { 0.1 } else { 0.5 },
-        hairline: if dark { 0.85 } else { 0.2 },
-        ground: if dark { 0.16 } else { 1. },
-        glass,
-        hosts: glass && hosts,
-        raster: veil && raster,
-        veiled: veil,
-    }
-}
+use menu_events::KeepOpen;
 
-use menu_events::{KeepOpen, RestoreMain, WindowCandidate};
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Window {
-    pub same: bool,
-    pub visible: bool,
-    pub main: bool,
-}
-impl Window {
-    pub fn candidate(self) -> WindowCandidate {
-        WindowCandidate {
-            is_self: self.same,
-            visible: self.visible,
-            can_become_main: self.main,
-        }
-    }
-}
-pub fn restore(
-    took: bool,
-    active: bool,
-    same: bool,
-    visible: bool,
-    previous: Window,
-    key: Window,
-) -> u8 {
-    match menu_events::restore_main(
-        took,
-        active,
-        same,
-        visible,
-        Some(previous.candidate()),
-        Some(key.candidate()),
-    ) {
-        RestoreMain::None => 0,
-        RestoreMain::Previous => 1,
-        RestoreMain::Key => 2,
-    }
-}
 pub fn purify(bits: &[u8], result: &mut [u8]) -> bool {
     if bits.len() != result.len() {
         return false;
@@ -1100,20 +820,10 @@ pub fn command(first: u32, length: usize, code: u16, command: bool) -> u8 {
 mod levels_tests {
     use super::*;
     #[test]
-    fn keyboard_and_window_ownership() {
+    fn letters_and_key_codes_name_a_command() {
         assert_eq!(command(0, 0, 14, true), 3);
         assert_eq!(command(88, 1, 14, true), 0);
         assert_eq!(command(83, 1, 14, true), 1);
-        let eligible = Window {
-            same: false,
-            visible: true,
-            main: true,
-        };
-        assert_eq!(restore(true, true, true, true, eligible, eligible), 1);
-        assert_eq!(
-            restore(true, true, false, false, Window::default(), eligible),
-            2
-        );
     }
     #[test]
     fn separators_are_only_between_groups() {
@@ -1196,82 +906,6 @@ fn hits_and_highlights_only_the_named_menu_rows_on_the_live_page() {
     assert_eq!(at(10., 4).hovered, -1);
 }
 
-#[derive(Default)]
-#[repr(C)]
-pub struct Opening {
-    show: bool,
-    press: bool,
-    pointer: bool,
-    button: bool,
-    keep: bool,
-    animate: bool,
-}
-
-pub fn numbered_event(kind: isize) -> bool {
-    matches!(kind, 0 | 2 | 3 | 5 | 6 | 8)
-}
-
-pub fn opening(
-    count: usize,
-    kind: isize,
-    numbered: bool,
-    hover: bool,
-    stay: bool,
-    motion: bool,
-) -> Opening {
-    Opening {
-        show: count != 0,
-        press: !hover,
-        pointer: numbered && numbered_event(kind),
-        button: hover,
-        keep: stay,
-        animate: !hover || motion,
-    }
-}
-
-pub fn panel_bounds(
-    rect: ControlRect,
-    owner: ControlRect,
-    screen: ControlRect,
-    parent: ControlRect,
-    inside: bool,
-    full: bool,
-    rtl: bool,
-    keep: bool,
-    stay: bool,
-) -> ControlRect {
-    use loom_motion::menu::{INSET, MARGIN, adjusted, constrained};
-    let parent = parent.optional();
-    let visible = if (parent.is_some() || !inside) && !full {
-        screen
-    } else {
-        owner
-    }
-    .menu_rect();
-    if keep {
-        let shade = if stay { MARGIN - INSET } else { 0. };
-        return constrained(rect.menu_rect(), visible.inset(shade, shade), false).into();
-    }
-    let placed = adjusted(rect.menu_rect(), visible, full, parent, rtl);
-    if full {
-        placed
-    } else {
-        constrained(placed, visible.inset(-INSET, -INSET), false)
-    }
-    .into()
-}
-
-#[test]
-fn presses_use_the_pointer_only_for_numbered_button_events() {
-    for kind in 0..22 {
-        let click = opening(1, kind, true, false, false, false);
-        assert!(click.show && click.press && click.animate && !click.button);
-        assert_eq!(click.pointer, kind < 9 && kind % 3 != 1);
-        let hover = opening(0, kind, false, true, true, false);
-        assert!(hover.keep && hover.button && !hover.animate && !hover.show && !hover.pointer);
-    }
-}
-
 #[test]
 fn the_live_page_gives_the_frame_of_a_menu_row() {
     let page = crate::page::motion_tests::test_page(
@@ -1331,15 +965,6 @@ pub fn menu_point(frame: ControlRect, has_local: bool, lx: f64, ly: f64) -> Cont
     ControlRect { x, y, width: frame.x + x, height: frame.y + y }
 }
 
-pub fn reveal_valid(values: &[f64], band: f64) -> bool {
-    values.len() >= 8
-        && values.len() <= 480
-        && values.len().is_multiple_of(4)
-        && (0. ..=1.).contains(&band)
-        && values.iter().all(|v| (0. ..=1.).contains(v))
-        && values.ends_with(&[1., 1., 1., 1.])
-}
-
 pub fn typed_span(text: &str) -> Span {
     let Some(start) = text.find(char::is_alphanumeric) else { return Span::default() };
     let end = text.rfind(char::is_alphanumeric).map_or(start, |i| i + text[i..].chars().next().map_or(0, char::len_utf8));
@@ -1365,31 +990,8 @@ fn menu_control_geometry_and_validation_match_swift() {
     assert_eq!((mid.x, mid.y, mid.width, mid.height), (50., 20., 60., 40.));
     let at = menu_point(ControlRect { x: 10., y: 20., width: 100., height: 40. }, true, 30., 12.);
     assert_eq!((at.x, at.y, at.width, at.height), (30., 12., 40., 32.));
-    assert!(reveal_valid(&[0.5, 0.3, 0., 0., 1., 1., 1., 1.], 0.25));
-    assert!(!reveal_valid(&[1., 1., 1., 1.], 0.25));
-    assert!(!reveal_valid(&[0.5, 0.3, 0., 0., 1., 1., 1., 0.9], 0.25));
     let span = typed_span(" (FoL) ");
     assert_eq!(&" (FoL) "[span.start..span.end], "FoL");
     let empty = typed_span(" () ");
     assert_eq!((empty.start, empty.end), (0, 0));
-}
-
-#[test]
-fn a_panel_look_falls_back_from_glass_and_only_a_veil_is_rasterized() {
-    let glass = panel(true, false, true, false, true, true);
-    assert!(glass.glass && glass.hosts && !glass.raster && !glass.veiled);
-    let without = panel(true, false, false, false, true, true);
-    let blur = panel(false, false, true, false, true, true);
-    assert!(!without.glass && !without.veiled && !without.hosts && !without.raster);
-    assert!(!blur.glass && !blur.veiled && !blur.hosts && !blur.raster);
-    let veil = panel(false, true, false, false, true, true);
-    assert!(!veil.glass && veil.veiled);
-    let guest = panel(true, false, true, false, false, true);
-    assert!(guest.glass && !guest.hosts);
-    let veiled = panel(false, true, true, false, true, true);
-    assert!(!veiled.hosts && veiled.raster);
-    assert!(!panel(false, true, true, false, true, false).raster);
-    let dark = panel(false, false, true, true, true, true);
-    assert_eq!([blur.rim, dark.rim], [0.5, 0.1]);
-    assert_eq!([blur.hairline, dark.hairline], [0.2, 0.85]);
 }

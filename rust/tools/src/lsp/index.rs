@@ -1,5 +1,5 @@
 use super::{
-    entries::{Entry, Function, Kind, Library, prelude},
+    entries::{Entry, Function, Kind, Library, Place, prelude},
 };
 use crate::Trust;
 use std::{
@@ -207,6 +207,9 @@ pub struct Index {
     pub keywords: Pool,
     pub types: Pool,
     pub components: Pool,
+    pub prelude_types: Pool,
+    pub prelude_functions: Pool,
+    pub prelude_constants: Pool,
     pub libraries: BTreeMap<String, IndexedLibrary>,
     pub modifier_docs: HashMap<String, Arc<Entry>>,
     docs: HashMap<String, Doc>,
@@ -416,6 +419,8 @@ pub fn cancel() -> Entry {
         detail: detail.into(),
         example: Some("clock.cancel()".into()),
         insert: Some("cancel()".into()),
+        qualified: Some("TimerHandle.cancel".into()),
+        place: Some(Place::Page("state".into(), "Timers".into())),
         ..Entry::new(
             "cancel",
             "action",
@@ -457,6 +462,8 @@ impl Index {
             let entry = Arc::new(Entry {
                 example: Some(format!("Span(\"text\").{insert}")),
                 insert: Some(insert.clone()),
+                qualified: Some(format!(".{name}")),
+                place: Some(Place::Page("text".into(), "Spans".into())),
                 ..Entry::new(name, "modifier", "Modifiers · Span", signature, summary)
             });
             modifier_docs
@@ -472,9 +479,24 @@ impl Index {
         docs.insert("cancel".into(), Doc::Entry(cancel().into()));
         let types = items(&mut docs, take("type"), "type", false);
         let keywords = items(&mut docs, take("keyword"), "keyword", false);
-        let entries = prelude(source, name, prelude_docs);
-        let entries = entries.into_iter().map(Arc::new).collect();
-        let components = items(&mut docs, entries, "component", true);
+        let mut prelude_components = Vec::new();
+        let mut prelude_type_entries = Vec::new();
+        let mut prelude_function_entries = Vec::new();
+        let mut prelude_constant_entries = Vec::new();
+        for entry in prelude(source, name, prelude_docs) {
+            let entry = Arc::new(entry);
+            match entry.kind {
+                "component" => prelude_components.push(entry),
+                "type" => prelude_type_entries.push(entry),
+                "pure" => prelude_function_entries.push(entry),
+                "value" => prelude_constant_entries.push(entry),
+                _ => {}
+            }
+        }
+        let components = items(&mut docs, prelude_components, "component", true);
+        let prelude_types = items(&mut docs, prelude_type_entries, "type", true);
+        let prelude_functions = items(&mut docs, prelude_function_entries, "pure", true);
+        let prelude_constants = items(&mut docs, prelude_constant_entries, "value", true);
         let libraries = libraries
             .into_iter()
             .map(|library| {
@@ -497,6 +519,9 @@ impl Index {
             timers,
             types,
             components,
+            prelude_types,
+            prelude_functions,
+            prelude_constants,
             libraries,
             modifier_docs,
             docs,

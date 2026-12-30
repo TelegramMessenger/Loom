@@ -16,6 +16,7 @@ const SCALAR_ELEMENT_TYPES: [&str; 6] = ["string", "int", "double", "number", "b
 
 const OPAQUE_SCREENS: [&str; 2] = ["Screen", "FillScreen"];
 const MAX_SPANS: usize = 256;
+const MAX_LOCALS_BEFORE_LIST: i32 = 64;
 const SCENE_VIEWS: [&str; 10] =
     ["Sprites3D", "Emitter3D", "Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D"];
 
@@ -512,6 +513,11 @@ impl Codegen<'_> {
                 };
                 let ty = if self.checks_types() { self.type_of(items, scope, 0).iterated().cloned() } else { None };
                 let mut out = Vec::new();
+                let shadowed = [Some(item), index.as_ref()];
+                let stored = self.stored_list(items, &shadowed, body, elements.len(), scope)?;
+                let storing = stored.as_ref().map(|(name, _)| scope.storing(name));
+                let outer = scope;
+                let scope = storing.as_ref().unwrap_or(scope);
                 for (position, element) in elements.into_iter().enumerate() {
                     self.expansion("inline", "for", Some(*loc))?;
                     let inner = scope.child();
@@ -527,6 +533,15 @@ impl Codegen<'_> {
                     self.unrolling -= 1;
                     out.extend(children?);
                 }
+                if let Some((_, value)) = stored
+                    && !out.is_empty()
+                {
+                    let mut node = Node::new(NodeKind::Bind, vec![Prop::new(PropKey::Items, value)], out);
+                    node.locals = outer.local_count() as u8;
+                    let bind = self.add(node);
+                    self.list_binds.insert(bind);
+                    return Ok(vec![bind]);
+                }
                 Ok(out)
             }
             View::ForEach { inline: false, item, index, items, key, body, modifiers, loc } => {
@@ -536,6 +551,53 @@ impl Codegen<'_> {
                 self.call_view(name, args, children.as_deref(), trailing_action.as_deref(), modifiers, *loc, scope)
             }
         }
+    }
+
+    pub(super) fn is_one_view(&self, views: &[i32]) -> bool {
+        matches!(views, [view] if !self.list_binds.contains(view) || self.nodes[*view as usize].children.len() == 1)
+    }
+
+    fn stored_list(
+        &mut self,
+        items: &Ast,
+        shadowed: &[Option<&String>],
+        body: &[View],
+        count: usize,
+        scope: &Scope,
+    ) -> Result<Option<(String, PropValue)>> {
+        let Ast::Ident(name, _) = items else { return Ok(None) };
+        if self.trust != crate::Trust::App
+            || count < 2
+            || scope.local_count() >= MAX_LOCALS_BEFORE_LIST
+            || shadowed.contains(&Some(name))
+            || !self.passes_whole(name, body, scope)
+        {
+            return Ok(None);
+        }
+        self.unrolling += 1;
+        let value = self.prop_value(items, scope);
+        self.unrolling -= 1;
+        let PropValue::Expr(list) = value? else { return Ok(None) };
+        let already_stored = matches!(self.exprs[list as usize].code[..], [crate::Instr::Local(_)]);
+        Ok((!already_stored).then(|| (name.clone(), PropValue::Expr(list))))
+    }
+
+    fn passes_whole(&self, name: &str, body: &[View], scope: &Scope) -> bool {
+        for view in body {
+            let View::Local(local, value, _, _) = view else { break };
+            if let Ast::Call(function, args, _) = value
+                && args.iter().any(|arg| matches!(arg, Ast::Ident(n, _) if n == name))
+            {
+                let symbol = self.symbol(function, scope.module());
+                if self.user_functions.contains_key(&symbol) && !self.inline_bodies.contains_key(&symbol) {
+                    return true;
+                }
+            }
+            if local == name {
+                break;
+            }
+        }
+        false
     }
 
     fn for_each(
@@ -555,7 +617,7 @@ impl Codegen<'_> {
         if self.checks_types() || self.infers_types() {
             inner.set_type(item, self.type_of(items, scope, 0).iterated().cloned());
         }
-        if self.infers_types()
+        if (self.infers_types() || self.completing)
             && let Some(index) = index
         {
             inner.set_type(index, Some(LoomType::Named("int".into())));
@@ -642,7 +704,7 @@ impl Codegen<'_> {
                         Some(loc),
                     );
                     warning.file = imported.clone();
-                    self.dynamic_repeat_warnings.insert(index_node, warning);
+                    self.dynamic_repeat_warnings.insert(index_node, warning.linted("eager-loop"));
                     if let Ast::Ident(name, _) = items {
                         let file = self.file.clone();
                         let constant_list = file.constant_names.contains(name)
@@ -965,7 +1027,7 @@ impl Codegen<'_> {
                     Some(loc),
                 );
                 warning.file = file;
-                self.unscrolled_lists.insert(index, warning);
+                self.unscrolled_lists.insert(index, warning.linted("unscrolled-list"));
             }
         }
         if split < modifiers.len() {
@@ -1473,7 +1535,7 @@ impl Codegen<'_> {
     }
 
     pub(super) fn binding_slot(
-        &mut self,
+        &self,
         e: &Ast,
         loc: Location,
         scope: Option<&Scope>,
@@ -1482,7 +1544,11 @@ impl Codegen<'_> {
         if let (Ast::Ident(name, _) | Ast::Binding(name, _), Some(scope)) = (e, scope)
             && let Some((ast, s)) = scope.lookup_param(name)
         {
-            return self.binding_slot(&ast, loc, Some(&s), advice);
+            let next_loc = match e {
+                Ast::Binding(_, l) => *l,
+                _ => loc,
+            };
+            return self.binding_slot(&ast, next_loc, Some(&s), advice);
         }
         if let Some(scope) = scope
             && let Some((value, origin)) = literal_member(e, scope, 0)
@@ -1552,10 +1618,12 @@ impl Codegen<'_> {
     fn bound_type(&self, props: &[Prop]) -> Option<LoomType> {
         let bound = props.iter().find_map(|p| match (p.key, &p.value) {
             (PropKey::Binding, PropValue::Binding(slot)) => Some(*slot),
+            (PropKey::ScrollBinding, PropValue::Constant(Value::Int(slot))) => Some(*slot as i32),
             _ => None,
         })?;
         let (name, _, loc) = self.file.state.get(bound as usize)?;
-        Some(self.type_of(&Ast::Ident(name.clone(), *loc), &Scope::root(0), 0))
+        let ty = self.type_of(&Ast::Ident(name.clone(), *loc), &Scope::root(0), 0);
+        (ty != LoomType::Unknown).then_some(ty)
     }
 
     pub(super) fn action_prop(
@@ -1566,12 +1634,7 @@ impl Codegen<'_> {
         exclusive: bool,
         props: &mut Vec<Prop>,
     ) -> Result<()> {
-        let point_names: &[&str] = match key {
-            PropKey::OnHover => &["x", "y"],
-            PropKey::OnMenu => &["x", "y", "rootX", "rootY", "segment"],
-            PropKey::OnTap => &["x", "y", "rootX", "rootY", "modifiers"],
-            _ => &[],
-        };
+        let point_names = super::modifiers::point_names(key);
         let free = if point_names.is_empty() {
             BTreeSet::new()
         } else {
@@ -1579,7 +1642,7 @@ impl Codegen<'_> {
         };
         if free.is_empty() {
             let action_scope = self.action_scope(key, scope);
-            if key == PropKey::OnChange && self.notes.is_some() {
+            if key == PropKey::OnChange && self.enriches_locals() {
                 action_scope.set_type("newValue", self.bound_type(props));
             }
             let action = self.action(stmts, &action_scope, exclusive)?;
@@ -1594,7 +1657,7 @@ impl Codegen<'_> {
                 inner.set_local(name, base + i as i32);
             }
         }
-        if self.notes.is_some() {
+        if self.enriches_locals() {
             for name in point_names.iter().filter(|name| free.contains(**name)) {
                 let ty = if *name == "modifiers" {
                     super::modifiers::modifiers_type()

@@ -110,6 +110,116 @@ fn spellings(uri: &str) -> Vec<String> {
 }
 
 #[test]
+fn server_matches_recorded_swift_answers() {
+    use loom_tools::{json, lsp::launch::Launch, protocol::object};
+    use std::{
+        io::{self, Read},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    let folder = Folder::new("recording", &[
+        ("../prelude.loom", "component Badge(text, tint = .red) { Text(text) }"),
+        ("../notes.json", r#"{"name": "notes", "summary": "Notes.", "functions": [{"name": "notes.add", "parameters": ["text"], "parameterDetails": [{"name": "text", "type": "string", "nullable": false}], "optional": 0, "kind": "action", "access": "app", "summary": "Adds a note."}]}"#),
+        ("parts.loom", "component Tile(text: string) { Text(text) }\nlet caption = \"🙂\""),
+    ]);
+    let root = folder.0.parent().unwrap();
+    let args = [
+        "--prelude".to_owned(),
+        root.join("prelude.loom").to_str().unwrap().to_owned(),
+        "--library".to_owned(),
+        root.join("notes.json").to_str().unwrap().to_owned(),
+    ];
+    let bytes = include_bytes!("../../../Tests/Fixtures/language-server.json.zst");
+    let recording = loom_wire_bytes::decode_zstandard(bytes, 14_095_688).unwrap();
+    let recording = str::from_utf8(&recording)
+        .unwrap()
+        .replace("$ROOT", &navigation::uri(root));
+    let expected = json::read(recording.as_bytes(), recording.len(), 48, true).unwrap();
+    let mut answers = expected.as_list().unwrap().iter();
+    assert_eq!(answers.len(), 1913);
+
+    let (input, mut requests) = io::pipe().unwrap();
+    let (mut output, writer) = io::pipe().unwrap();
+    let server = thread::spawn(move || Launch::new(&args).serve(input, writer));
+    let (sender, replies) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut frames = Frames::default();
+        let mut buffer = [0; 8192];
+        loop {
+            let count = output.read(&mut buffer).unwrap();
+            if count == 0 {
+                break;
+            }
+            frames.append(&buffer[..count], |item| sender.send(item).unwrap());
+        }
+    });
+    let mut send = |body: &str| frames::write(&mut requests, body.as_bytes()).unwrap();
+    let receive = || {
+        let item = replies.recv_timeout(Duration::from_secs(60)).unwrap();
+        server::parse(&item).unwrap()
+    };
+    let reply = || loop {
+        let value = receive();
+        if value.contains("id") {
+            break value;
+        }
+    };
+    let mut id = 1;
+    send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+    assert_eq!(&reply(), answers.next().unwrap());
+    let texts = [
+        "import notes\r\nimport text\r\nstate name: string = \"é🙂\"\r\nText(name).padding(8).onTap { notes.add(name) }\r\nText(str(text.measure(name)))\r\nBadge(text: name)\r\n",
+        "import parts from \"./parts.loom\"\ntype Song { title: string }\nenum Tab { all, unread }\nstate song: Song = [\"title\": \"a\"]\nstate tab: Tab = .all\nparts.Tile(text: song.title)\nif tab == .unread { Text(parts.caption) }",
+        "Physics { Rect().body(.dynamic, friction: 1) }\nText(\"a\").onTap { let clock = after(1) { }\n clock.can",
+        "Text(\"a",
+    ];
+    for (number, text) in texts.iter().enumerate() {
+        let uri = navigation::uri(&folder.0.join(format!("{number}.loom")));
+        send(&open(&uri, text));
+        loop {
+            let message = receive();
+            let params = message.field("params");
+            if message.string("method") == Some("textDocument/publishDiagnostics")
+                && params.string("uri") == Some(&uri)
+                && params.integer("version") == Some(1)
+            {
+                let issues = object([("issues", params.field("diagnostics").clone())]);
+                assert_eq!(&issues, answers.next().unwrap());
+                break;
+            }
+        }
+        for (line, row) in text.split(['\r', '\n']).enumerate() {
+            for character in 0..=row.encode_utf16().count() {
+                for method in ["completion", "hover", "signatureHelp", "definition"] {
+                    id += 1;
+                    send(&ask(id, method, &uri, line as i64, character as i64));
+                    assert_eq!(
+                        &reply(),
+                        answers.next().unwrap(),
+                        "{id}: {method} at {line}:{character}"
+                    );
+                }
+            }
+        }
+        send(&format!(
+            r#"{{"method":"textDocument/didClose","params":{{"textDocument":{{"uri":{}}}}}}}"#,
+            quote(&uri)
+        ));
+    }
+    assert!(answers.next().is_none());
+    id += 1;
+    send(&format!(r#"{{"id":{id},"method":"shutdown"}}"#));
+    let shutdown = reply();
+    assert_eq!(shutdown.integer("id"), Some(id));
+    assert!(shutdown.contains("result"));
+    send(r#"{"method":"exit"}"#);
+    assert_eq!(server.join().unwrap(), 0);
+    reader.join().unwrap();
+}
+
+#[test]
 fn messages_are_cut_from_the_stream_wherever_it_is_split() {
     let mut first = Vec::new();
     let emoji = r#"{"id":1,"method":"ё🙂"}"#;
@@ -333,4 +443,69 @@ fn a_remote_uri_still_gets_null_navigation_without_any_host_access() {
     assert_eq!(replies.len(), 4);
     assert_eq!(replies[1].field("result"), &Value::Null);
     assert_eq!(replies[2].field("result"), &Value::Null);
+}
+
+#[test]
+fn lsp_completion_and_hover_handle_foreach_locals_unicode_and_enum_all_cases() {
+    let uri = "untitled:parity.loom";
+    let source = concat!(
+        "type Café { title: string }\n",
+        "enum Tab { all, unread }\n",
+        "component Rows(items: [Cafe\u{301}]) {\n",
+        "    ForEach item in items {\n",
+        "        Text(item.title)\n",
+        "    }\n",
+        "}\n",
+        "VStack {\n",
+        "    let local: [Café] = []\n",
+        "    ForEach row in local {\n",
+        "        Text(row.title)\n",
+        "    }\n",
+        "    Text(Tab.allCases)\n",
+        "}\n",
+    );
+    let mut server = Server::default();
+    let replies = exchange(
+        &mut server,
+        &[
+            r#"{"id":1,"method":"initialize","params":{}}"#.into(),
+            open(uri, source),
+            ask(2, "completion", uri, 4, 18),
+            ask(3, "hover", uri, 4, 19),
+            ask(4, "completion", uri, 10, 17),
+            ask(5, "hover", uri, 10, 18),
+            ask(6, "completion", uri, 12, 13),
+            ask(7, "hover", uri, 12, 15),
+            r#"{"id":8,"method":"shutdown"}"#.into(),
+            r#"{"method":"exit"}"#.into(),
+        ],
+    );
+    assert_eq!(server.exit, Some(0));
+    fn labels(reply: &Value) -> Vec<&str> {
+        reply
+            .field("result")
+            .field("items")
+            .as_list()
+            .unwrap()
+            .iter()
+            .map(|item| item.string("label").unwrap())
+            .collect()
+    }
+    fn hover(reply: &Value) -> &str {
+        reply
+            .field("result")
+            .field("contents")
+            .string("value")
+            .unwrap_or_default()
+    }
+    assert_eq!(labels(&replies[1]), ["title"]);
+    assert!(hover(&replies[2]).contains("title: string"), "{}", hover(&replies[2]));
+    assert_eq!(labels(&replies[3]), ["title"]);
+    assert!(hover(&replies[4]).contains("title: string"), "{}", hover(&replies[4]));
+    assert_eq!(labels(&replies[5]), ["all", "unread", "allCases"]);
+    assert!(
+        hover(&replies[6]).contains("Tab.allCases: [Tab]"),
+        "{}",
+        hover(&replies[6])
+    );
 }

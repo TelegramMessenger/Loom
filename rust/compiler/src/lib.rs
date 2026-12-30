@@ -3,6 +3,7 @@
 mod binary;
 pub mod command;
 mod builtins;
+pub mod changes;
 mod color;
 mod date;
 mod document;
@@ -196,3 +197,6 @@ pub fn contract_with_resources(
 ) -> Result<contract::Contract, CompileError> {
     codegen::contract(source, options, Some(resources))
 }
+
+#[cfg(test)]
+mod date_compile_tests;

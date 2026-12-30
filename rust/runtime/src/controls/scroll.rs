@@ -147,7 +147,7 @@ impl ScrollPosition {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WheelRoll {
     rest: f64,
-    hidden: f64,
+    pub(super) pending: f64,
     speed: f64,
     time: f64,
 }
@@ -158,7 +158,7 @@ impl WheelRoll {
     pub fn joined(self, distance: f64) -> Option<Self> {
         (self.rest * distance > 0.).then_some(Self {
             rest: distance + self.rest,
-            hidden: distance + self.hidden,
+            pending: distance + self.pending,
             ..self
         })
     }
@@ -166,7 +166,7 @@ impl WheelRoll {
     pub fn started(distance: f64, now: f64) -> Self {
         Self {
             rest: distance,
-            hidden: distance,
+            pending: distance,
             speed: 0.,
             time: now - 1. / 60.,
         }
@@ -177,20 +177,24 @@ impl WheelRoll {
         let bend = Self::PACE * self.rest - self.speed;
         let fade = (-Self::PACE * past).exp();
         let left = (self.rest + bend * past) * fade;
-        let part = if left.abs() < 1. {
-            self.hidden
-        } else {
-            self.hidden - (left * scale).round() / scale
-        };
-        let wanted = position.value + part;
-        let reached = position.clamp(wanted);
-        if part != 0. && position.value != reached {
-            position.settle(reached);
+        let finished = left.abs() < 1.;
+        let rounded = if finished { 0. } else { (left * scale).round() / scale };
+        let mut pending = self.pending;
+        if rounded.abs() < pending.abs() {
+            let destination = position.value + pending;
+            let wanted = destination - rounded;
+            let reached = position.clamp(wanted);
+            if position.value != reached {
+                position.settle(reached);
+            }
+            if (wanted - reached).abs() > 1e-6 {
+                return None;
+            }
+            pending = destination - reached;
         }
-        let stopped = left.abs() < 1. || part != 0. && (wanted - reached).abs() > 1e-6;
-        (!stopped).then_some(Self {
+        (!finished).then_some(Self {
             rest: left,
-            hidden: self.hidden - part,
+            pending,
             speed: Self::PACE * left - bend * fade,
             time: now,
         })
@@ -278,6 +282,18 @@ impl Scroller {
             ScrollerPress::Pages(if point < knob { -page } else { page })
         }
     }
+    pub fn page_offset(self, s: ScrollPosition, point: f64, scale: f64) -> Option<f64> {
+        let (knob, length) = self.knob(s.value, scale);
+        let wanted = if point < knob {
+            s.value - s.page_length
+        } else if point > knob + length {
+            s.value + s.page_length
+        } else {
+            s.value
+        };
+        let offset = s.clamp(wanted);
+        ((offset - s.value).abs() > 0.01).then_some(offset)
+    }
 }
 
 impl Scroller {
@@ -288,6 +304,8 @@ impl Scroller {
     pub const TOKENS_MARGIN: f64 = 2.;
     pub const TOKENS_WIDTH: f64 = 6.;
     pub const TOKENS_HOVER_WIDTH: f64 = 8.;
+    pub const PAGE_PAUSE: f64 = 0.4;
+    pub const PAGE_INTERVAL: f64 = 0.1;
 
     pub fn strength(age: f64, hold: f64, fade: f64) -> f64 {
         if fade > 0. {
@@ -434,5 +452,28 @@ mod tests {
         }
         assert!((Scroller::strength(1.15, 1., 0.3) - 0.5).abs() <= 0.001);
         assert_eq!(Scroller::strength(2., 1., 0.3), 0.);
+    }
+    #[test]
+    fn track_hold_pages_until_knob_covers_pointer() {
+        let bar = scroller();
+        let at = |value: f64| ScrollPosition {
+            value,
+            furthest: 900.,
+            viewport: 300.,
+            page_length: 276.,
+            horizontal: false,
+            sticks_to_bottom: false,
+        };
+        assert_eq!(bar.page_offset(at(450.), 40., 0.), Some(174.));
+        assert_eq!(bar.page_offset(at(450.), 160., 0.), Some(726.));
+        assert_eq!(bar.page_offset(at(450.), 85., 0.), None);
+        assert_eq!(bar.page_offset(at(450.), 110., 0.), None);
+        assert_eq!(bar.page_offset(at(450.), 135., 0.), None);
+        assert_eq!(bar.page_offset(at(0.), 5., 0.), None);
+        assert_eq!(bar.page_offset(at(900.), 200., 0.), None);
+        assert_eq!(bar.page_offset(at(800.), 200., 0.), Some(900.));
+        assert_eq!(bar.page_offset(at(899.995), 200., 0.), None);
+        assert_eq!(bar.page_offset(at(450.), 84.9, 2.), Some(174.));
+        assert_eq!(bar.page_offset(at(450.), 85., 2.), None);
     }
 }

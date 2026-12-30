@@ -185,12 +185,21 @@ fn clock(rest: &mut &str) -> Option<i64> {
         1
     };
     let text = take(rest, |c| c.is_ascii_digit() || c == ':');
-    let mut total = 0;
-    let mut scale = 3_600;
-    for part in text.split(':') {
-        total += part.parse::<i64>().ok()? * scale;
-        scale /= 60;
+    let mut parts = text.split(':');
+    let hours = parts.next()?.parse::<i64>().ok()?;
+    if hours > 167 {
+        return None;
     }
+    let mut component = || match parts.next() {
+        Some(part) => part.parse::<i64>().ok().filter(|n| *n < 60),
+        None => Some(0),
+    };
+    let minutes = component()?;
+    let seconds = component()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let total = hours * 3_600 + minutes * 60 + seconds;
     Some(sign * total)
 }
 
@@ -204,7 +213,11 @@ fn switch(text: &str) -> Option<Switch> {
         let month = parts.next()??;
         let week = parts.next()??;
         let weekday = parts.next()??;
-        if !(1..=12).contains(&month) || !(1..=5).contains(&week) || !(0..=6).contains(&weekday) {
+        if parts.next().is_some()
+            || !(1..=12).contains(&month)
+            || !(1..=5).contains(&week)
+            || !(0..=6).contains(&weekday)
+        {
             return None;
         }
         match week {
@@ -220,9 +233,9 @@ fn switch(text: &str) -> Option<Switch> {
             },
         }
     } else if let Some(n) = day.strip_prefix('J') {
-        Day::Common(n.parse().ok()?)
+        Day::Common(n.parse::<i64>().ok().filter(|n| (1..=365).contains(n))?)
     } else {
-        Day::Ordinal(day.parse().ok()?)
+        Day::Ordinal(day.parse::<i64>().ok().filter(|n| (0..=365).contains(n))?)
     };
     Some(Switch { day, seconds })
 }
@@ -248,24 +261,56 @@ impl Rules {
 
     pub(super) fn read(file: &[u8]) -> Option<Self> {
         let counts = |at: usize| -> Option<[usize; 6]> {
-            let header = file.get(at..at + 44)?;
+            let header = file.get(at..at.checked_add(44)?)?;
             if &header[..4] != b"TZif" || header[4] < b'2' {
                 return None;
             }
-            Some(std::array::from_fn(|i| {
-                big_endian(&header[20 + i * 4..24 + i * 4]) as usize
-            }))
+            let mut counts = [0; 6];
+            for (count, bytes) in counts.iter_mut().zip(header[20..44].chunks_exact(4)) {
+                *count = usize::try_from(u32::from_be_bytes(bytes.try_into().ok()?)).ok()?;
+                if *count > file.len() {
+                    return None;
+                }
+            }
+            Some(counts)
+        };
+        let advance = |start: usize, fields: &[(usize, usize)]| {
+            fields.iter().try_fold(start, |offset, &(count, size)| {
+                offset.checked_add(count.checked_mul(size)?)
+            })
         };
         let [utc, standard, leaps, changes, types, letters] = counts(0)?;
-        let second = 44 + changes * 5 + types * 6 + letters + leaps * 8 + standard + utc;
+        let second = advance(
+            44,
+            &[
+                (changes, 5),
+                (types, 6),
+                (letters, 1),
+                (leaps, 8),
+                (standard, 1),
+                (utc, 1),
+            ],
+        )?;
         let [utc, standard, leaps, changes, types, letters] = counts(second)?;
-        let times = second + 44;
-        let kinds = times + changes * 8;
-        let offsets = kinds + changes;
-        let end = offsets + types * 6 + letters + leaps * 12 + standard + utc;
+        let times = second.checked_add(44)?;
+        let kinds = advance(times, &[(changes, 8)])?;
+        let offsets = kinds.checked_add(changes)?;
+        let end = advance(
+            offsets,
+            &[
+                (types, 6),
+                (letters, 1),
+                (leaps, 12),
+                (standard, 1),
+                (utc, 1),
+            ],
+        )?;
         let offset = |kind: usize| -> Option<i64> {
-            let at = offsets + kind * 6;
-            (kind < types).then_some(big_endian(file.get(at..at + 4)?))
+            if kind >= types {
+                return None;
+            }
+            let at = advance(offsets, &[(kind, 6)])?;
+            Some(big_endian(file.get(at..at.checked_add(4)?)?))
         };
         let changes = file
             .get(times..kinds)?
@@ -390,7 +435,13 @@ fn folder() -> PathBuf {
 #[cfg(windows)]
 fn icu(file: &str) -> Option<PathBuf> {
     let directory = crate::windows_system_directory()?;
-    Some(directory.parent()?.join("Globalization").join("ICU").join(file))
+    Some(
+        directory
+            .parent()?
+            .join("Globalization")
+            .join("ICU")
+            .join(file),
+    )
 }
 
 #[cfg(not(windows))]
@@ -547,6 +598,15 @@ impl Zone {
 mod tests {
     use super::*;
 
+    #[test]
+    fn desktop_time_zone_uses_the_almaty_offset_after_march_2024() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Devkit/desktop/zoneinfo");
+        let file = folder.join("zoneinfo64.res");
+        let zone = find("Asia/Almaty", &folder, Some(file)).unwrap().unwrap();
+        assert_eq!(zone.offset(1_719_792_000), 5 * 3600);
+        assert!(find("Asia/Almaty", &folder, None).is_err());
+    }
+
     fn block(version: u8, wide: bool, changes: &[(i64, u8)], offsets: &[i32]) -> Vec<u8> {
         let mut out = b"TZif".to_vec();
         out.push(version);
@@ -595,6 +655,37 @@ mod tests {
         }
         assert!(Rules::read(&file[..file.len() / 2]).is_none());
         assert!(Rules::read(b"TZif").is_none());
+    }
+
+    #[test]
+    fn malformed_tzif_counts_are_rejected_without_overflow() {
+        let mut header = [0u8; 44];
+        header[..5].copy_from_slice(b"TZif2");
+        for field in 0..6 {
+            let mut corrupt = header;
+            corrupt[20 + field * 4..24 + field * 4].copy_from_slice(&u32::MAX.to_be_bytes());
+            assert!(Rules::read(&corrupt).is_none());
+            let mut second = header.to_vec();
+            second.extend_from_slice(&corrupt);
+            assert!(Rules::read(&second).is_none());
+        }
+    }
+
+    #[test]
+    fn yearly_rules_reject_out_of_range_fields_without_overflow() {
+        for text in [
+            "AAA9223372036854775807",
+            "AAA0BBB,J0,J365",
+            "AAA0BBB,J366,J365",
+            "AAA0BBB,366,0",
+            "AAA0BBB,M3.2.0.extra,M11.1.0",
+            "AAA0BBB,M3.2.0/168,M11.1.0",
+            "AAA0BBB,M3.2.0/2:60,M11.1.0",
+            "AAA0BBB,M3.2.0/2:0:0:0,M11.1.0",
+        ] {
+            assert!(Yearly::parse(text).is_none(), "{text}");
+        }
+        assert!(Yearly::parse("AAA0BBB,J1/-167:59:59,365/167:59:59").is_some());
     }
 
     #[test]

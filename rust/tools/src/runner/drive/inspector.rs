@@ -13,6 +13,7 @@ use crate::{
     arguments::{Arguments, OPTIONS},
     files,
     inspector::{Command, Error, Incoming, Server},
+    protocol::Fields,
     runner::Fonts,
     scenario::Scenario,
 };
@@ -1055,8 +1056,7 @@ impl<'a> Host<'a> {
             .string("text")
             .ok_or_else(|| Error::bad_argument("text"))?;
         if let Some(i) = screen.focused()
-            && [NodeKind::TextField as u8, NodeKind::SearchField as u8]
-                .contains(&screen.runtime.instances()[i].kind)
+            && crate::runner::steps::is_text_input(screen.runtime.instances()[i].kind)
         {
             let id = string(screen, i, PropKey::Id);
             screen
@@ -1216,7 +1216,10 @@ fn found(screen: &mut Screen<'_>, id: Option<&str>, text: Option<&str>) -> Resul
         let visible = row.fields.as_record().is_some_and(|r| {
             r.get("visible").is_some_and(Value::is_truthy)
         });
-        visible && !secure(screen, row) && screen.text(row.index).contains(text)
+        visible
+            && !secure(screen, row)
+            && row.fields.string("text") != Some("<redacted>")
+            && screen.text(row.index).contains(text)
     }))
 }
 
@@ -1267,7 +1270,7 @@ fn press(
     let mut last = None;
     for i in candidates {
         let kind = screen.runtime.instances()[i].kind;
-        if !menu && [NodeKind::TextField as u8, NodeKind::SearchField as u8].contains(&kind) {
+        if !menu && crate::runner::steps::is_text_input(kind) {
             if !screen.flag(i, PropKey::Disabled) {
                 return screen.focus(i).map_err(failed);
             }
@@ -1283,6 +1286,7 @@ fn press(
                     .prepared_pointer(owner, &id, Some(hit.point), false)
                     .map_err(failed);
             }
+            return Ok(());
         }
         let (f, _) = screen.viewport.bounds(i);
         let id = string(screen, i, PropKey::Id);

@@ -1,12 +1,16 @@
-pub mod property_lists;
+mod expressions;
+pub(crate) use expressions::decode_expressions;
+mod property_lists;
 mod shared;
-pub(crate) use shared::cached;
-use crate::binary::{Constants, Cursor, DecodeError, DecodeProfile, Reader, Result, StateSlot};
+use crate::binary::{
+    BinaryPrefix, Constants, Cursor, DecodeError, DecodeProfile, Reader, Result, StateSlot,
+};
 use crate::model::*;
 pub use loom_vectors::vector::{
     Clip as VectorClip, Gradient as VectorGradient, Limits as VectorLimits, Node as VectorNode,
     Paint as VectorPaint, Picture,
 };
+pub(crate) use shared::cached;
 
 pub fn instruction_version(tag: u8, operand: u8) -> u16 {
     match (tag, operand) {
@@ -17,7 +21,7 @@ pub fn instruction_version(tag: u8, operand: u8) -> u16 {
     }
 }
 
-pub fn action_version(tag: u8) -> u16 {
+fn action_version(tag: u8) -> u16 {
     match tag {
         12..=15 => 7,
         16 => 8,
@@ -25,7 +29,7 @@ pub fn action_version(tag: u8) -> u16 {
     }
 }
 
-pub fn valid_timer(kind: u8, keyed: bool) -> bool {
+fn valid_timer(kind: u8, keyed: bool) -> bool {
     (kind >= 2) == keyed
 }
 
@@ -138,8 +142,10 @@ pub(crate) struct DocumentFacts {
     pub(crate) has_pinch: bool,
     pub(crate) has_swallows_scroll: bool,
     pub(crate) has_blocks_paging: bool,
+    pub(crate) has_pager: bool,
     pub(crate) holds_hidden_pages: bool,
     pub(crate) has_segments: bool,
+    pub(crate) has_media: bool,
     pub(crate) has_sinking_exits: bool,
     pub(crate) blend_paths: std::sync::Arc<[BlendPath]>,
 }
@@ -153,6 +159,7 @@ pub struct Program {
     pub operations: Vec<ActionOp>,
     pub arguments: Vec<ExprId>,
     pub branches: Vec<HostCall>,
+    pub(crate) never_asks_sizes: bool,
     pub(crate) expr_plans: std::sync::OnceLock<Vec<crate::vm::ExprPlan>>,
     pub(crate) parts: std::sync::OnceLock<crate::session::parts::KnownParts>,
     pub(crate) facts: std::sync::OnceLock<DocumentFacts>,
@@ -201,6 +208,12 @@ pub struct Document<'a> {
 }
 
 impl Document<'_> {
+    /// Whether a constant of this document is true, read without a page.
+    pub fn truth(&self, value: Value) -> bool {
+        let arena = crate::values::Arena::default();
+        crate::values::Values { constants: &self.constants, arena: &arena }.truth(value).unwrap_or(false)
+    }
+
     pub fn handler(&self, name: &str) -> Option<&Handler> {
         self.handlers.iter().find(|handler| {
             self.constants
@@ -213,6 +226,10 @@ impl Document<'_> {
         self.program
             .row_reads
             .get_or_init(|| crate::session::patched_reads::RowFieldReads::build(self))
+    }
+
+    pub fn has_media(&self) -> bool {
+        self.facts().has_media
     }
 
     pub(crate) fn facts(&self) -> &DocumentFacts {
@@ -250,6 +267,7 @@ impl Document<'_> {
             let mut skip_field_labels = true;
             let mut has_token_fields = false;
             let mut has_segments = false;
+            let mut has_media = false;
             for node in &self.tree.nodes {
                 match Kind::from_code(node.kind) {
                     Some(Kind::TextField | Kind::SearchField) => skip_field_labels = false,
@@ -258,6 +276,7 @@ impl Document<'_> {
                         has_token_fields = true;
                     }
                     Some(Kind::Segments) => has_segments = true,
+                    Some(Kind::Media) => has_media = true,
                     _ => {}
                 }
             }
@@ -289,8 +308,10 @@ impl Document<'_> {
                 has_pinch,
                 has_swallows_scroll,
                 has_blocks_paging,
+                has_pager,
                 holds_hidden_pages: has_pager && !doc_has_targets,
                 has_segments,
+                has_media,
                 has_sinking_exits: self.constants.any_string(|string| string.as_bytes().contains(&b'+') && string.contains("+below")),
                 blend_paths,
             }
@@ -348,7 +369,7 @@ impl Reader<'_> {
     #[inline(always)]
     fn instruction(&mut self, at: &mut Cursor<'_>, keys: &mut Vec<StringId>, c: &Counts, jumps: &mut Jumps, slot: &mut Instruction) -> Result<()> {
         use Instruction::*;
-        let strings = self.constants.string_count();
+        let strings = self.constants.strings.len();
         match at.byte()? {
             0 => self.constant(at, |value| *slot = Push(value))?,
             1 => *slot = Slot(SlotId(at.index(c.slots)?)),
@@ -376,6 +397,7 @@ impl Reader<'_> {
                 if op > 112 || self.version < instruction_version(9, op) {
                     return Err(at.error("bad builtin"));
                 }
+                self.asks_sizes |= op == crate::vm::IMAGE_SIZE;
                 *slot = Call(op, at.byte()?);
             }
             10 => *slot = Concat(at.uint(4096)?),
@@ -580,13 +602,22 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn program(&mut self, c: &mut Counts) -> Result<Program> {
+    fn expression_table(&mut self, c: &mut Counts) -> Result<Program> {
         let mut p = Program::default();
-        c.expressions = self.uint(crate::binary::LIMITS.expressions)?;
+        c.expressions = self.cursor.bounded(self.limits.expressions)?;
         p.expressions.reserve_exact(self.room(c.expressions));
-        p.instructions.reserve_exact(self.room(c.expressions * 4).min(self.instructions_left));
+        p.instructions.reserve_exact(
+            self.room(c.expressions.saturating_mul(4))
+                .min(self.instructions_left),
+        );
         self.expressions(&mut p, c)?;
-        c.actions = self.uint(crate::binary::LIMITS.expressions)?;
+        p.never_asks_sizes = !self.asks_sizes;
+        Ok(p)
+    }
+
+    fn program(&mut self, c: &mut Counts) -> Result<Program> {
+        let mut p = self.expression_table(c)?;
+        c.actions = self.cursor.bounded(self.limits.expressions)?;
         p.actions.reserve_exact(self.room(c.actions));
         for _ in 0..c.actions {
             let ops = self.ops(&mut p, c, 0)?;
@@ -604,9 +635,12 @@ impl Reader<'_> {
             .values_left
             .checked_sub(1)
             .ok_or_else(|| at.error("too many constant values"))?;
+        if self.limits.depth == 0 {
+            return Err(at.error("value too deep"));
+        }
         let tag = at.byte()?;
         if tag <= 5 {
-            return at.scalar(tag, self.constants.string_count(), put);
+            return at.scalar(tag, self.constants.strings.len(), put);
         }
         put(self.apart(at, |r| r.nested(tag, 1))?);
         Ok(())
@@ -645,7 +679,7 @@ impl Reader<'_> {
     #[inline(never)]
     fn nodes(&mut self, c: &Counts) -> Result<(NodeTable, NodeId, bool)> {
         let mut at = self.cursor;
-        let node_count = at.uint(crate::binary::LIMITS.nodes)?;
+        let node_count = at.bounded(self.limits.nodes)?;
         let nodes = (node_count as usize).min((at.input.len() - at.position) / 4);
         let mut pool = property_lists::PropertyLists::new(nodes);
         let mut tree = NodeTable {
@@ -654,7 +688,7 @@ impl Reader<'_> {
             properties: Vec::new(),
         };
         let mut heights = Vec::with_capacity(nodes);
-        let mut is_surely_tree = true;
+        let mut is_surely_tree = self.limits.depth < usize::from(TAKEN - 1);
         for _ in 0..node_count {
             let kind = at.byte()?;
             if kind > 48 || matches!(kind, 40 | 46) {
@@ -685,19 +719,21 @@ impl Reader<'_> {
         }
         let root = NodeId(at.index(node_count.max(1))?);
         self.position = at.position;
-        is_surely_tree &= heights.get(root.0 as usize).is_some_and(|height| usize::from(*height) <= self.profile.depth());
+        is_surely_tree &= heights
+            .get(root.0 as usize)
+            .is_some_and(|height| usize::from(*height) <= self.limits.depth);
         Ok((tree, root, is_surely_tree))
     }
 }
 
 const TAKEN: u8 = u8::MAX;
 
-pub enum TreeError {
+enum TreeError {
     Repeated(usize),
     Depth(usize),
 }
 
-pub fn validate_links<I: ExactSizeIterator<Item = usize>>(
+fn validate_links<I: ExactSizeIterator<Item = usize>>(
     count: usize,
     root: usize,
     limit: usize,
@@ -737,6 +773,64 @@ fn validate_tree(tree: &NodeTable, root: NodeId, limit: usize) -> Result<()> {
     })
 }
 
+pub fn has_async_actions(document: &Document) -> bool {
+    let program = &document.program;
+    program.actions.iter().any(|action| action.exclusive)
+        || program.operations.iter().any(|op| matches!(op, ActionOp::AwaitHost(..) | ActionOp::Jump(..) | ActionOp::AwaitGroup(..)))
+}
+
+pub fn function_uses(document: &Document) -> Option<Vec<(u32, u8)>> {
+    let program = &document.program;
+    let mut seen = vec![0u8; document.functions.len()];
+    let mut order = Vec::new();
+    let mut visit = |id: u32, kind: u8| {
+        let bits = seen.get_mut(id as usize)?;
+        if *bits & (1 << kind) == 0 {
+            *bits |= 1 << kind;
+            order.push((id, kind));
+        }
+        Some(())
+    };
+    for instruction in &program.instructions {
+        if let Instruction::Host(id, _) = instruction {
+            visit(*id, 0)?;
+        }
+    }
+    for source in &document.sources {
+        visit(source.call.function, 2)?;
+    }
+    let ops = |range: TableRange| range.slice(&program.operations);
+    let mut pending = Vec::new();
+    for action in &program.actions {
+        pending.extend(ops(action.ops)?.iter().rev());
+        while let Some(op) = pending.pop() {
+            match op {
+                ActionOp::Host(call) => visit(call.function, 1)?,
+                ActionOp::AwaitHost(call, _) => visit(call.function, 3)?,
+                ActionOp::AwaitGroup(_, branches, _) => {
+                    for branch in branches.slice(&program.branches)? {
+                        visit(branch.function, 3)?;
+                    }
+                }
+                ActionOp::Animate(_, body) | ActionOp::Timer(_, _, _, _, body) => {
+                    pending.extend(ops(*body)?.iter().rev());
+                }
+                ActionOp::If(_, yes, no) => {
+                    pending.extend(ops(*no)?.iter().rev());
+                    pending.extend(ops(*yes)?.iter().rev());
+                }
+                _ => {}
+            }
+        }
+    }
+    for (i, mask) in seen.into_iter().enumerate() {
+        if mask == 0 {
+            order.push((i as u32, u8::MAX));
+        }
+    }
+    Some(order)
+}
+
 impl<'a> Document<'a> {
     pub fn vectors(&self) -> &[Picture<'a>] {
         &self.constants.vectors
@@ -761,7 +855,16 @@ pub fn decode_with_vector_limits(
     profile: DecodeProfile,
     limits: VectorLimits,
 ) -> Result<Document<'_>> {
-    let mut r = Reader::new(bytes, profile)?;
+    let prefix = BinaryPrefix::read(bytes, profile.into())?;
+    decode_body(prefix, limits, false).map(|(document, _)| document)
+}
+
+pub fn decode_body(
+    prefix: BinaryPrefix<'_>,
+    limits: VectorLimits,
+    negative_vector_budget: bool,
+) -> Result<(Document<'_>, usize)> {
+    let mut r = prefix.tables()?;
     let (title, slots, functions) = r.read_state()?;
     let mut c = Counts {
         slots: slots.len() as u32,
@@ -803,8 +906,10 @@ pub fn decode_with_vector_limits(
         }
         meta = Some(value);
     }
+    let mut vector_start = 0;
     if r.version >= 5 {
         let count = r.uint(4096)?;
+        vector_start = r.position;
         let mut nodes = limits.max_nodes;
         let mut points = limits.max_points;
         for _ in 0..count {
@@ -813,6 +918,9 @@ pub fn decode_with_vector_limits(
                     offset: e.offset,
                     message: e.message.into_owned(),
                 })?;
+            if negative_vector_budget {
+                return Err(r.error("vectors over limit"));
+            }
             nodes = nodes
                 .checked_sub(picture.nodes.len())
                 .and_then(|n| n.checked_sub(picture.clip_nodes.len()))
@@ -823,7 +931,7 @@ pub fn decode_with_vector_limits(
             r.constants.vectors.push(picture);
         }
     }
-    if r.version >= 7 && r.position < bytes.len() {
+    if r.version >= 7 && r.position < r.input.len() {
         let count = r.uint(c.actions)?;
         for _ in 0..count {
             program.actions[r.index(c.actions)? as usize].exclusive = true;
@@ -832,13 +940,13 @@ pub fn decode_with_vector_limits(
     if tree.nodes.is_empty() {
         return Err(r.error("no nodes"));
     }
-    if r.position != bytes.len() {
+    if r.position != r.input.len() {
         return Err(r.error("trailing bytes"));
     }
     if !is_surely_tree {
-        validate_tree(&tree, root, profile.depth())?;
+        validate_tree(&tree, root, r.limits.depth)?;
     }
-    Ok(Document {
+    let document = Document {
         title,
         slots,
         functions,
@@ -849,7 +957,8 @@ pub fn decode_with_vector_limits(
         handlers,
         sources,
         meta,
-    })
+    };
+    Ok((document, vector_start))
 }
 
 #[cfg(test)]
@@ -860,6 +969,17 @@ mod tests {
         let bytes = [b"LOOM\x0a\0\0\0", code].concat();
         let mut r = Reader::new(&bytes, DecodeProfile::Standard)?;
         r.program(&mut Counts { slots: 1, ..Counts::default() })
+    }
+
+    #[test]
+    fn a_formula_names_only_the_texts_of_its_page() {
+        let read = |code: &[u8]| {
+            let bytes = [b"LOOM\x0a\0\x01\0\0\x01\x01", code, &[0]].concat();
+            let mut r = Reader::new(&bytes, DecodeProfile::Standard).unwrap();
+            r.program(&mut Counts::default()).map(|p| p.instructions.len()).map_err(|e| (e.message, e.offset))
+        };
+        assert_eq!((read(&[3, 0]), read(&[3, 1])), (Ok(1), Err(("string index 1".into(), 13))));
+        assert_eq!((read(&[0, 5, 0]), read(&[0, 5, 1])), (Ok(1), Err(("string index 1".into(), 14))));
     }
 
     #[test]

@@ -341,7 +341,7 @@ impl Server {
             None if path.canonicalize().ok().as_deref() == Some(path) => {
                 crate::files::bytes(path, super::frames::MESSAGE_LIMIT, true)
                     .ok()
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .and_then(|bytes| crate::files::module_text(bytes).ok())
                     .map(|text| (super::navigation::uri(path), Rc::new(Open::new(text, None))))
             }
             None => None,
@@ -721,8 +721,9 @@ impl Server {
         let base = self.completion_base + self.completions.len() as i64;
         let (items, saved) = self.with_data(uri, offset, |data| {
             let (prefix, items) = data.complete();
+            let places = data.edits(&prefix);
             let edits = items.iter().enumerate().map(|(i, item)| {
-                let (at, text) = data.edit(item, &prefix);
+                let (at, text) = places.of(item);
                 let edit = object([
                     ("range", range(&doc.text, at.start, at.end)),
                     ("newText", string(&text)),

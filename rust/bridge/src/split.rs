@@ -1,60 +1,35 @@
 use crate::{LoomBridgeAnswer, find, keep, scroll::ControlRect};
 use loom_motion::{
     Insets, Point, Rect, Size,
-    split::{Accessory, Docked, Drag, Host, Mode, Proportion, Request, Split, Step, Tokens, TrailingHost},
+    split::{Accessory, Act, Ask, Docked, Drag, Drawing, Host, Mode, Proportion, Request, Split, Tokens, TrailingHost},
 };
-use std::sync::Mutex;
-
-#[repr(C)]
-#[derive(Default)]
-pub struct LoomSplitStep {
-    pane: u64,
-    kind: u32,
-    animated: bool,
-    leaves: bool,
-    silent: bool,
-}
-
-impl From<Step> for LoomSplitStep {
-    fn from(step: Step) -> Self {
-        let make = |kind, pane, animated| Self { pane, kind, animated, ..Self::default() };
-        match step {
-            Step::Notice => make(1, 0, false),
-            Step::Layout => make(2, 0, false),
-            Step::Move => make(3, 0, false),
-            Step::Shift => make(4, 0, false),
-            Step::Run => make(5, 0, false),
-            Step::Rest => make(6, 0, false),
-            Step::BeginResize => make(7, 0, false),
-            Step::EndResize => make(8, 0, false),
-            Step::Own(pane) => make(9, pane, false),
-            Step::WillAppear(pane, animated) => make(10, pane, animated),
-            Step::DidAppear(pane, animated) => make(11, pane, animated),
-            Step::WillDisappear(pane, animated) => make(12, pane, animated),
-            Step::DidDisappear(pane, animated) => make(13, pane, animated),
-            Step::Detach(pane) => Self { silent: true, ..make(14, pane, false) },
-            Step::Remove { pane, leaves, animated } => Self { leaves, ..make(14, pane, animated) },
-            Step::Raise(pane) => make(15, pane, false),
-            Step::Resume => make(16, 0, false),
-        }
-    }
-}
+use loom_runtime::{
+    document::Document,
+    model::SlotId,
+    session::{Event, Input},
+};
+use std::{
+    sync::{LazyLock, Mutex},
+    time::Instant,
+};
 
 #[repr(C)]
 pub struct LoomSplitHost {
-    width: f64,
-    height: f64,
-    now: f64,
-    folds: bool,
-    changes: bool,
-    hides_list: bool,
-    list_trails: bool,
-    right_to_left: bool,
-    resizes: bool,
-    reduces_motion: bool,
-    has_window: bool,
-    is_shown: bool,
-    awaits_layout: bool,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) now: f64,
+    pub(crate) folds: bool,
+    pub(crate) changes: bool,
+    pub(crate) hides_list: bool,
+    pub(crate) list_trails: bool,
+    pub(crate) right_to_left: bool,
+    pub(crate) resizes: bool,
+    pub(crate) reduces_motion: bool,
+    pub(crate) has_window: bool,
+    pub(crate) is_shown: bool,
+    pub(crate) awaits_layout: bool,
+    pub(crate) has_owner: bool,
+    pub(crate) dock_insets: LoomSplitInsets,
 }
 
 impl From<LoomSplitHost> for Host {
@@ -72,18 +47,20 @@ impl From<LoomSplitHost> for Host {
             has_window: host.has_window,
             is_shown: host.is_shown,
             awaits_layout: host.awaits_layout,
+            has_owner: host.has_owner,
+            dock_insets: host.dock_insets.into(),
         }
     }
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct LoomSplitInsets {
-    top: f64,
-    leading: f64,
-    bottom: f64,
-    trailing: f64,
-    is_live: bool,
+    pub(crate) top: f64,
+    pub(crate) leading: f64,
+    pub(crate) bottom: f64,
+    pub(crate) trailing: f64,
+    pub(crate) is_live: bool,
 }
 
 impl From<LoomSplitInsets> for Insets {
@@ -95,17 +72,7 @@ impl From<LoomSplitInsets> for Insets {
 
 #[repr(C)]
 #[derive(Default)]
-pub struct LoomSplitPlace {
-    frame: ControlRect,
-    leading: f64,
-    trailing: f64,
-    has_slot: bool,
-}
-
-#[repr(C)]
-#[derive(Default)]
 pub struct LoomSplitRequest {
-    pane: u64,
     width: f64,
     content_minimum: f64,
     animated: bool,
@@ -113,62 +80,193 @@ pub struct LoomSplitRequest {
     is_pop: bool,
 }
 
+impl LoomSplitRequest {
+    fn of(self, pane: u64) -> Request {
+        Request {
+            pane: (pane != 0).then_some(pane),
+            width: self.width,
+            content_minimum: self.content_minimum,
+            animated: self.animated,
+            floats: self.floats,
+            is_pop: self.is_pop,
+        }
+    }
+}
+
 #[repr(C)]
+#[derive(Default)]
 pub struct LoomSplitDocked {
     is_covered: bool,
     has_current: bool,
     sees_current: bool,
-    has_requested: bool,
+}
+
+impl From<LoomSplitDocked> for Docked {
+    fn from(docked: LoomSplitDocked) -> Self {
+        let LoomSplitDocked { is_covered, has_current, sees_current } = docked;
+        Self { is_covered, has_current, sees_current }
+    }
 }
 
 #[repr(C)]
 #[derive(Default)]
-pub struct LoomSplitDragged {
-    x: f64,
-    y: f64,
-    is_held: bool,
-    resizes: bool,
+pub struct LoomSplitAsk {
+    pub(crate) frame: ControlRect,
+    pub(crate) insets: LoomSplitInsets,
+    pub(crate) request: LoomSplitRequest,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    pub(crate) collapsed_width: f64,
+    pub(crate) mode: i64,
+    pub(crate) index: usize,
+    pub(crate) pane: u64,
+    pub(crate) docked: LoomSplitDocked,
+    pub(crate) kind: u32,
+    pub(crate) phase: u8,
+    pub(crate) animated: bool,
+    pub(crate) is_on: bool,
+    pub(crate) sizes: bool,
+    pub(crate) is_accessory: bool,
+    pub(crate) trails: bool,
+}
+
+impl From<LoomSplitAsk> for Ask {
+    fn from(ask: LoomSplitAsk) -> Self {
+        let LoomSplitAsk { frame, pane, .. } = ask;
+        let proportion = Proportion { min: ask.min, max: ask.max };
+        match ask.kind {
+            1 => Self::Insert {
+                pane,
+                index: ask.index,
+                proportion,
+                frame: Rect::new(frame.x, frame.y, frame.width, frame.height),
+                is_fixed: ask.is_on,
+            },
+            2 => Self::Remove(pane),
+            3 => Self::Pane {
+                pane,
+                is_fixed: ask.is_on,
+                proportion: ask.sizes.then_some(proportion),
+                accessory: ask.is_accessory.then_some(Accessory {
+                    pane,
+                    trails: ask.trails,
+                    collapsed_width: ask.collapsed_width,
+                }),
+            },
+            4 => Self::Mode(mode(ask.mode)),
+            5 => Self::Range(mode(ask.mode), proportion),
+            6 => Self::Fold,
+            7 => Self::Slide { animated: ask.animated, folds: ask.is_on },
+            8 => Self::BeginSlide,
+            9 => Self::Layout(ask.phase),
+            10 => Self::Dock(TrailingHost {
+                size: Size { width: frame.width, height: frame.height },
+                top: frame.y,
+                insets: ask.insets.into(),
+                is_split: ask.is_on,
+            }),
+            11 => Self::Step,
+            12 => {
+                let grab = Point { x: frame.x, y: frame.y };
+                let moved = Point { x: frame.width, y: frame.height };
+                Self::Drag(Drag { begins: ask.animated, grab, moved }, ask.is_on)
+            }
+            13 => Self::Release,
+            14 => Self::Request(ask.request.of(pane), ask.docked.into()),
+            15 => Self::Resume(ask.docked.into()),
+            _ => Self::Look,
+        }
+    }
 }
 
 #[repr(C)]
-#[derive(Default)]
-pub struct LoomSplitDrawing {
-    handle: ControlRect,
-    backdrop: f64,
-    dim: f64,
-    changed: bool,
-    has_handle: bool,
-    has_backdrop: bool,
-    docks: bool,
+#[derive(Clone, Copy, Default)]
+pub struct LoomSplitAct {
+    pub(crate) frame: ControlRect,
+    pub(crate) leading: f64,
+    pub(crate) trailing: f64,
+    pub(crate) pane: u64,
+    pub(crate) kind: u32,
+    pub(crate) phase: u8,
+    pub(crate) animated: bool,
+    pub(crate) is_on: bool,
+    pub(crate) leaves: bool,
+    pub(crate) silent: bool,
+    pub(crate) is_current: bool,
+    pub(crate) empties: bool,
+    pub(crate) docks: bool,
+}
+
+impl From<Act> for LoomSplitAct {
+    fn from(act: Act) -> Self {
+        let make = |kind| Self { kind, ..Self::default() };
+        let pane = |kind, pane, animated| Self { kind, pane, animated, ..Self::default() };
+        let place = |kind, pane, frame| Self { kind, pane, frame: rect(frame), ..Self::default() };
+        match act {
+            Act::Notice(phase) => Self { phase, ..make(1) },
+            Act::Layout => make(2),
+            Act::Forget(id) => pane(3, id, false),
+            Act::BeginResize => make(4),
+            Act::EndResize => make(5),
+            Act::Own(id) => pane(6, id, false),
+            Act::WillAppear(id, animated) => pane(7, id, animated),
+            Act::DidAppear(id, animated) => pane(8, id, animated),
+            Act::WillDisappear(id, animated) => pane(9, id, animated),
+            Act::DidDisappear(id, animated) => pane(10, id, animated),
+            Act::Remove(removal) => Self {
+                leaves: removal.leaves,
+                silent: removal.is_silent,
+                is_current: removal.is_current,
+                empties: removal.empties,
+                ..pane(11, removal.pane, removal.animated)
+            },
+            Act::Raise(id) => pane(12, id, false),
+            Act::Resume(id) => pane(13, id.unwrap_or(0), false),
+            Act::Shift(id, frame) => place(14, id, frame),
+            Act::Host { reserved, docks } => {
+                Self { leading: reserved.unwrap_or(0.), is_on: reserved.is_some(), docks, ..make(15) }
+            }
+            Act::Slot { pane: id, leading, trailing, keeps_size } => {
+                Self { leading, trailing, is_on: keeps_size, ..pane(16, id, false) }
+            }
+            Act::Overlay(id, is_on) => Self { is_on, ..pane(17, id, false) },
+            Act::Dock(id) => pane(18, id, false),
+            Act::Draw => make(19),
+            Act::Hold(frame) => place(20, 0, frame),
+            Act::Mount(id, frame) => place(21, id, frame),
+            Act::Cursor => make(22),
+            Act::Resize(point) => {
+                Self { frame: ControlRect { x: point.x, y: point.y, ..Default::default() }, ..make(23) }
+            }
+            Act::Fold(is_on) => Self { is_on, ..make(24) },
+            Act::Release => make(25),
+        }
+    }
 }
 
 #[repr(C)]
 #[derive(Default)]
 pub struct LoomSplitPlan {
-    handle: ControlRect,
-    slot: ControlRect,
-    backdrop: ControlRect,
-    fixed_width: f64,
-    reserved: f64,
-    corner: f64,
-    resize_x: f64,
-    resize_y: f64,
-    fixed_count: usize,
-    pane: u64,
-    current: u64,
-    docked: u64,
-    mode: i64,
-    is_automatic: bool,
-    is_folding: bool,
-    is_animating: bool,
-    has_handle: bool,
-    has_content: bool,
-    has_slot: bool,
-    has_backdrop: bool,
-    reserves: bool,
-    is_suspended: bool,
-    overlays: bool,
-    list_on_right: bool,
+    pub(crate) handle: ControlRect,
+    pub(crate) slot: ControlRect,
+    pub(crate) backdrop: ControlRect,
+    pub(crate) fixed_width: f64,
+    pub(crate) corner: f64,
+    pub(crate) resize_x: f64,
+    pub(crate) resize_y: f64,
+    pub(crate) fixed_count: usize,
+    pub(crate) act_count: usize,
+    pub(crate) current: u64,
+    pub(crate) docked: u64,
+    pub(crate) mode: i64,
+    pub(crate) is_automatic: bool,
+    pub(crate) is_folding: bool,
+    pub(crate) is_animating: bool,
+    pub(crate) runs: bool,
+    pub(crate) has_handle: bool,
+    pub(crate) has_slot: bool,
+    pub(crate) has_backdrop: bool,
+    pub(crate) list_on_right: bool,
 }
 
 const MODES: [Mode; 5] = [Mode::None, Mode::Single, Mode::Dual, Mode::Triple, Mode::Minimized];
@@ -181,21 +279,89 @@ fn rect(frame: Rect) -> ControlRect {
     ControlRect { x: frame.origin.x, y: frame.origin.y, width: frame.size.width, height: frame.size.height }
 }
 
+#[derive(Default)]
+struct Held {
+    split: Split,
+    page: u64,
+    is_timed: bool,
+    frame: Option<f64>,
+}
+
 pub fn new() -> LoomBridgeAnswer {
-    keep(|_| 0, || Some(Mutex::new(Split::default())))
+    keep(|_| 0, || Some(Mutex::new(Held::default())))
+}
+
+fn hold<R: Default>(id: u64, work: impl FnOnce(&mut Held) -> R) -> R {
+    let held = find::<Mutex<Held>>(id);
+    held.and_then(|held| held.lock().ok().map(|mut held| work(&mut held))).unwrap_or_default()
 }
 
 pub fn with<R: Default>(id: u64, work: impl FnOnce(&mut Split) -> R) -> R {
-    let split = find::<Mutex<Split>>(id);
-    split.and_then(|split| split.lock().ok().map(|mut split| work(&mut split))).unwrap_or_default()
+    hold(id, |held| work(&mut held.split))
 }
 
-pub fn set_mode(id: u64, number: i64) {
-    with(id, |split| split.set_mode(mode(number)));
+fn now() -> f64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed().as_secs_f64()
 }
 
-pub fn set_range(id: u64, number: i64, min: f64, max: f64) {
-    with(id, |split| split.set_range(mode(number), Proportion { min, max }));
+pub(crate) fn moves(id: u64) -> bool {
+    hold(id, |held| held.split.runs() && !held.is_timed)
+}
+
+pub(crate) struct Shown {
+    drawing: Option<Drawing>,
+    has_stepped: bool,
+}
+
+pub(crate) fn show(id: u64, page: u64, frame: Option<f64>) -> Option<Shown> {
+    hold(id, |held| {
+        let comes = frame.is_some() && std::mem::replace(&mut held.frame, frame) != frame;
+        let has_stepped = comes && !held.is_timed && (held.split.frame(now()) || held.split.act_count() > 0);
+        if std::mem::replace(&mut held.page, page) != page {
+            held.split.draw_again();
+        }
+        let drawing = held.split.take_drawing();
+        (has_stepped || drawing.is_some()).then_some(Shown { drawing, has_stepped })
+    })
+}
+
+pub(crate) fn view_slot(document: &Document<'_>) -> Option<SlotId> {
+    let index = document.slots.iter().position(|slot| document.constants.string(slot.name) == Some("view"))?;
+    u32::try_from(index).ok().map(SlotId)
+}
+
+fn numbers(frame: Rect) -> [Input<'static>; 4] {
+    [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height].map(Input::Double)
+}
+
+impl Shown {
+    pub(crate) fn tell<R>(&self, slot: Option<SlotId>, work: impl FnOnce(Vec<Event<'_>>) -> R) -> R {
+        let step = self.has_stepped.then_some(Event::Handler("step", &[]));
+        let (Some(drawing), Some(slot)) = (&self.drawing, slot) else {
+            return work(step.into_iter().collect());
+        };
+        let names: Vec<_> = drawing.panes.iter().map(|drawn| format!("pane:{}", drawn.pane)).collect();
+        let frames: Vec<_> = drawing.panes.iter().map(|drawn| numbers(drawn.frame)).collect();
+        let panes: Vec<_> = (drawing.panes.iter().zip(&names).zip(&frames))
+            .map(|((drawn, name), frame)| {
+                let z = Input::Int(-i64::try_from(drawn.order).unwrap_or(0));
+                [("slot", Input::Text(name)), ("z", z), ("frame", Input::List(frame))]
+            })
+            .collect();
+        let panes: Vec<_> = panes.iter().map(|pane| Input::Record(pane)).collect();
+        let (handle, dock) = (drawing.handle.map(numbers), drawing.dock.map(numbers));
+        let backdrop = drawing.backdrop.map(|(x, alpha)| [("x", Input::Double(x)), ("alpha", Input::Double(alpha))]);
+        let view = [
+            ("panes", Input::List(&panes)),
+            ("handle", handle.as_ref().map_or(Input::Null, |frame| Input::List(frame))),
+            ("backdrop", backdrop.as_ref().map_or(Input::Null, |backdrop| Input::Record(backdrop))),
+            ("trailing", dock.as_ref().map_or(Input::Null, |frame| Input::List(frame))),
+            ("trailingCorner", Input::Double(drawing.dock_corner)),
+            ("moves", Input::Bool(drawing.moves)),
+        ];
+        work([Event::Set(slot, Input::Record(&view))].into_iter().chain(step).collect())
+    }
 }
 
 pub fn set_tokens(id: u64, names: Option<&[u8]>, sizes: Option<&[usize]>, values: Option<&[f64]>) {
@@ -215,132 +381,69 @@ pub fn set_tokens(id: u64, names: Option<&[u8]>, sizes: Option<&[usize]>, values
     });
 }
 
-pub fn insert(id: u64, index: isize, min: f64, max: f64, frame: ControlRect) -> u64 {
-    let frame = Rect::new(frame.x, frame.y, frame.width, frame.height);
-    with(id, |split| split.insert(usize::try_from(index).unwrap_or(0), Proportion { min, max }, frame))
-}
-
-pub fn set_proportion(id: u64, pane: u64, min: f64, max: f64) {
-    with(id, |split| split.set_proportion(pane, Proportion { min, max }));
-}
-
-pub fn set_accessory(id: u64, pane: u64, trails: bool, width: f64, collapsed_width: f64) {
-    with(id, |split| split.set_accessory(Accessory { pane, trails, collapsed_width }, width));
-}
-
-pub fn arrange(id: u64, insets: Option<&[LoomSplitInsets]>) {
-    let insets: Vec<_> = insets.unwrap_or_default().iter().map(|&item| item.is_live.then(|| item.into())).collect();
-    with(id, |split| split.arrange(&insets));
-}
-
-pub fn place(id: u64, index: usize) -> LoomSplitPlace {
-    with(id, |split| {
-        let place = split.place(index);
-        LoomSplitPlace {
-            frame: rect(place.frame),
-            leading: place.leading,
-            trailing: place.trailing,
-            has_slot: place.has_slot,
+pub fn tell(
+    id: u64,
+    page: u64,
+    host: LoomSplitHost,
+    ask: LoomSplitAsk,
+    panes: Option<&[LoomSplitInsets]>,
+) -> LoomSplitPlan {
+    let panes: Vec<_> = panes.unwrap_or_default().iter().map(|&item| item.is_live.then(|| item.into())).collect();
+    let plan = hold(id, |held| {
+        let mut host = Host::from(host);
+        held.is_timed = host.now.is_finite();
+        if !held.is_timed {
+            host.now = now();
         }
-    })
+        held.split.tell(host, ask.into(), &panes);
+        plan(&held.split)
+    });
+    crate::page::follow_split(page, id);
+    plan
 }
 
-pub fn draw(id: u64) -> LoomSplitDrawing {
+pub fn take_acts(id: u64, output: Option<&mut [LoomSplitAct]>) -> bool {
     with(id, |split| {
-        split.draw().map_or_else(LoomSplitDrawing::default, |drawing| LoomSplitDrawing {
-            handle: drawing.handle.map(rect).unwrap_or_default(),
-            backdrop: drawing.backdrop.map_or(0., |(x, _)| x),
-            dim: drawing.backdrop.map_or(0., |(_, dim)| dim),
-            changed: true,
-            has_handle: drawing.handle.is_some(),
-            has_backdrop: drawing.backdrop.is_some(),
-            docks: drawing.docks,
-        })
-    })
-}
-
-pub fn drag(id: u64, begins: bool, grab: [f64; 2], moved: [f64; 2], allowed: bool) -> LoomSplitDragged {
-    let point = |[x, y]: [f64; 2]| Point { x, y };
-    with(id, |split| {
-        let dragged = split.drag(Drag { begins, grab: point(grab), moved: point(moved) }, allowed);
-        LoomSplitDragged { x: dragged.point.x, y: dragged.point.y, is_held: dragged.is_held, resizes: dragged.resizes }
-    })
-}
-
-pub fn folds_at(id: u64, x: f64) -> i8 {
-    with(id, |split| split.folds_at(x).map_or(0, |folds| if folds { 1 } else { -1 }))
-}
-
-pub fn request(id: u64, request: LoomSplitRequest, docked: LoomSplitDocked) {
-    let request = Request {
-        pane: (request.pane != 0).then_some(request.pane),
-        width: request.width,
-        content_minimum: request.content_minimum,
-        animated: request.animated,
-        floats: request.floats,
-        is_pop: request.is_pop,
-    };
-    let docked = Docked {
-        is_covered: docked.is_covered,
-        has_current: docked.has_current,
-        sees_current: docked.sees_current,
-        has_requested: docked.has_requested,
-    };
-    with(id, |split| split.request(request, docked));
-}
-
-pub fn queued(id: u64) -> LoomSplitRequest {
-    with(id, Split::take_queued).map_or_else(LoomSplitRequest::default, |request| LoomSplitRequest {
-        pane: request.pane.unwrap_or(0),
-        width: request.width,
-        content_minimum: request.content_minimum,
-        animated: request.animated,
-        floats: request.floats,
-        is_pop: request.is_pop,
-    })
-}
-
-pub fn dock(id: u64, width: f64, height: f64, top: f64, insets: LoomSplitInsets, is_split: bool) -> ControlRect {
-    let size = Size { width, height };
-    with(id, |split| rect(split.dock(TrailingHost { size, top, insets: insets.into(), is_split })))
-}
-
-pub fn plan(id: u64) -> LoomSplitPlan {
-    with(id, |split| {
-        let (trailing, slot, backdrop) = (split.trailing(), split.slot(), split.backdrop());
-        let handle = rect(split.handle());
-        let resize = split.resize_point(Point { x: handle.x + handle.width / 2., y: handle.y + handle.height / 2. });
-        LoomSplitPlan {
-            handle,
-            slot: slot.map(rect).unwrap_or_default(),
-            backdrop: backdrop.map(rect).unwrap_or_default(),
-            fixed_width: split.fixed_leading_width(),
-            reserved: trailing.reserved.unwrap_or(0.),
-            corner: split.tokens().corner,
-            resize_x: resize.x,
-            resize_y: resize.y,
-            fixed_count: split.fixed_count(),
-            pane: trailing.pane.unwrap_or(0),
-            current: split.current().unwrap_or(0),
-            docked: split.docked().unwrap_or(0),
-            mode: split.mode() as i64 - 1,
-            is_automatic: split.is_automatic(),
-            is_folding: split.is_folding(),
-            is_animating: split.is_animating(),
-            has_handle: split.mode().has_handle(),
-            has_content: split.has_content(),
-            has_slot: slot.is_some(),
-            has_backdrop: backdrop.is_some(),
-            reserves: trailing.reserved.is_some(),
-            is_suspended: trailing.is_suspended,
-            overlays: trailing.overlays,
-            list_on_right: split.list_on_right(),
+        let Some(output) = output.filter(|output| output.len() == split.act_count()) else {
+            return false;
+        };
+        for (slot, act) in output.iter_mut().zip(split.take_acts()) {
+            *slot = act.into();
         }
+        true
     })
+}
+
+fn plan(split: &Split) -> LoomSplitPlan {
+    let (slot, backdrop) = (split.slot(), split.backdrop());
+    let handle = rect(split.handle());
+    let resize = split.resize_point(Point { x: handle.x + handle.width / 2., y: handle.y + handle.height / 2. });
+    LoomSplitPlan {
+        handle,
+        slot: slot.map(rect).unwrap_or_default(),
+        backdrop: backdrop.map(rect).unwrap_or_default(),
+        fixed_width: split.fixed_leading_width(),
+        corner: split.tokens().corner,
+        resize_x: resize.x,
+        resize_y: resize.y,
+        fixed_count: split.fixed_count(),
+        act_count: split.act_count(),
+        current: split.current().unwrap_or(0),
+        docked: split.docked().unwrap_or(0),
+        mode: split.mode() as i64 - 1,
+        is_automatic: split.is_automatic(),
+        is_folding: split.is_folding(),
+        is_animating: split.is_animating(),
+        runs: split.runs(),
+        has_handle: split.mode().has_handle(),
+        has_slot: slot.is_some(),
+        has_backdrop: backdrop.is_some(),
+        list_on_right: split.list_on_right(),
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn tokens(id: u64) -> Tokens {
@@ -365,7 +468,7 @@ mod tests {
         assert_eq!(tokens(id), Tokens::default());
     }
 
-    fn host(list_trails: bool) -> Host {
+    pub(crate) fn host(list_trails: bool) -> LoomSplitHost {
         LoomSplitHost {
             width: 1000.,
             height: 300.,
@@ -380,26 +483,62 @@ mod tests {
             has_window: true,
             is_shown: true,
             awaits_layout: false,
+            has_owner: false,
+            dock_insets: LoomSplitInsets::default(),
         }
-        .into()
+    }
+
+    const LIVE: LoomSplitInsets = LoomSplitInsets { top: 0., leading: 0., bottom: 0., trailing: 0., is_live: true };
+
+    fn two_panes() -> u64 {
+        let id = new().id;
+        for (pane, min) in [(1, 300.), (2, 0.)] {
+            let index = usize::from(pane == 2);
+            let ask = LoomSplitAsk { kind: 1, pane, index, min, max: min, ..Default::default() };
+            tell(id, 0, host(false), ask, Some(&[LIVE; 2][..=index]));
+        }
+        id
+    }
+
+    fn acts(id: u64, count: usize) -> Vec<LoomSplitAct> {
+        let mut acts = vec![LoomSplitAct::default(); count];
+        assert!(take_acts(id, Some(&mut acts)));
+        acts
     }
 
     #[test]
     fn the_plan_tells_the_resize_point_of_its_handle() {
-        let id = new().id;
-        with(id, |split| split.set_host(host(false)));
-        insert(id, 0, 300., 300., ControlRect { x: 0., y: 0., width: 300., height: 300. });
-        insert(id, 1, 0., 0., ControlRect { x: 300., y: 0., width: 700., height: 300. });
-        let insets = LoomSplitInsets { top: 0., leading: 0., bottom: 0., trailing: 0., is_live: true };
-        arrange(id, Some(&[insets, insets]));
-        let left = plan(id);
+        let id = two_panes();
+        let left = tell(id, 0, host(false), LoomSplitAsk { kind: 9, ..Default::default() }, Some(&[LIVE; 2]));
         let middle = Point { x: left.handle.x + left.handle.width / 2., y: left.handle.y + left.handle.height / 2. };
         assert_eq!([left.resize_x, left.resize_y], [middle.x, middle.y]);
-        with(id, |split| split.set_host(host(true)));
-        let right = plan(id);
-        let middle = Point { x: right.handle.x + right.handle.width / 2., y: right.handle.y + right.handle.height / 2. };
+        let right = tell(id, 0, host(true), LoomSplitAsk::default(), Some(&[LIVE; 2]));
+        let middle =
+            Point { x: right.handle.x + right.handle.width / 2., y: right.handle.y + right.handle.height / 2. };
         let told = with(id, |split| split.resize_point(middle));
         assert_eq!([right.resize_x, right.resize_y], [told.x, told.y]);
         assert_eq!(right.resize_x, 1000. - middle.x);
+    }
+
+    #[test]
+    fn the_list_of_one_step_is_taken_whole_and_once() {
+        let id = two_panes();
+        let waiting = tell(id, 0, host(false), LoomSplitAsk::default(), Some(&[LIVE; 2])).act_count;
+        assert!(!take_acts(id, Some(&mut vec![LoomSplitAct::default(); waiting + 1])), "a list of another length");
+        assert!(!take_acts(id, None));
+        assert_eq!(acts(id, waiting).len(), waiting);
+        let plan = tell(id, 0, host(false), LoomSplitAsk { kind: 9, ..Default::default() }, Some(&[LIVE; 2]));
+        let kinds: Vec<_> = acts(id, plan.act_count).iter().map(|act| (act.kind, act.pane)).collect();
+        assert_eq!(kinds, [(16, 1), (16, 2), (19, 0)], "slots, then the page");
+        assert_eq!(tell(id, 0, host(false), LoomSplitAsk::default(), Some(&[LIVE; 2])).act_count, 0);
+    }
+
+    #[test]
+    fn a_lost_pane_gives_its_width_back_before_the_answer() {
+        let id = two_panes();
+        let fix = || LoomSplitAsk { kind: 3, pane: 1, is_on: true, ..Default::default() };
+        assert_eq!(tell(id, 0, host(false), fix(), Some(&[LIVE; 2])).fixed_count, 1);
+        let gone = LoomSplitInsets { is_live: false, ..LIVE };
+        assert_eq!(tell(id, 0, host(false), LoomSplitAsk::default(), Some(&[gone, LIVE])).fixed_count, 0);
     }
 }

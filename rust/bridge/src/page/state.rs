@@ -129,11 +129,27 @@ fn changed_slots(out: &mut frame::Writer, session: &Session<'_>, before: u64) ->
     Some(())
 }
 
-pub(super) fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option<Vec<u8>> {
+pub(super) fn outcome(live: &mut LivePage, before: u64, mut out: frame::Writer) -> Option<Vec<u8>> {
+    let answered = code::effects(live)?;
+    let session = live.page.session();
     out.u32(session.animation_ms())?;
     out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
     changed_slots(&mut out, session, before)?;
-    frame::effects(&mut out, session, true)?;
+    let at = out.0.len();
+    match answered {
+        Some(effects) => out.put(&effects)?,
+        None => frame::effects(&mut out, session, true)?,
+    }
+    let landed = live.page.take_landed_scrolls();
+    if !landed.is_empty() {
+        let count = u32::from_le_bytes(out.0[at..at + 4].try_into().ok()?) + landed.len() as u32;
+        out.0[at..at + 4].copy_from_slice(&count.to_le_bytes());
+        for (number, lands) in landed {
+            out.byte(9)?;
+            out.u64(number)?;
+            out.byte(lands.into())?;
+        }
+    }
     Some(out.0)
 }
 
@@ -171,8 +187,12 @@ fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<
     let Input::Record(entries) = colors else { return None };
     let (backdrop, phase) = wallpaper(backdrop)?;
     let env = input::appearance(live.library.environment(), entries)?;
-    live.page.defer_environment(env).ok()?;
-    live.page.set_wallpaper(backdrop, phase);
+    if !live.page.has_appearance(&env, &backdrop, phase) {
+        live.page.defer_environment(env).ok()?;
+        live.page.set_wallpaper(backdrop, phase);
+    } else if live.page.session().used_host_values() {
+        live.page.with_session(|session| session.refresh_environment(env)).ok()?;
+    }
     if let Some(hosted) = &mut live.metrics.hosted { hosted.context = None; }
     let affected = live.page.clear_host_text_layouts();
     if !affected.is_empty() {
@@ -191,6 +211,19 @@ fn fit_surface(live: &mut LivePage, surface: &mut Surface, reason: &mut Reason) 
     Some(())
 }
 
+fn moment(time: Input<'_>) -> Option<(f64, Option<f64>)> {
+    Some(match time {
+        Input::List(&[now, wall]) => (number(now)?, Some(number(wall)?)),
+        now => (number(now)?, None),
+    })
+}
+
+fn deadline(live: &LivePage) -> Option<Vec<u8>> {
+    let mut writer = frame::Writer(Vec::with_capacity(8));
+    writer.floats(&[live.page.snapshot().ok()?.session.next_deadline().unwrap_or(f64::INFINITY)])?;
+    Some(writer.0)
+}
+
 pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
     reply(id, |guard, reason| {
         let live = guard.as_mut()?;
@@ -200,7 +233,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let snap = live.page.snapshot().ok()?;
             let session = snap.session;
             let before = session.revision();
-            let mut drop_result = None;
+            let mut verdict = None;
             let mut pointer_result = None;
             let mut flights = frame::Writer(Vec::new());
             let mut prefix = frame::Writer(Vec::new());
@@ -333,6 +366,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page.hold_row(scroll, key, offset, once).ok()?;
                     return Some(vec![1]);
                 }
+                [Input::Text("stepTime"), Input::Int(id), Input::Int(field), Input::Bool(up)] => {
+                    let id = loom_runtime::identity::InstanceId(id as u64);
+                    let field = usize::try_from(field).unwrap_or(usize::MAX);
+                    verdict = Some(live.page.step_time(id, field, up, live.surface, &mut live.metrics).ok()?);
+                }
                 [Input::Text("writeField"), Input::List(&[Input::Int(generation), Input::Int(field)]), Input::Text(text)] => {
                     *reason = Reason::Stale;
                     if generation as u64 != id || !live.page.write_host_field(loom_runtime::identity::InstanceId(field as u64), text, live.surface, &mut live.metrics).ok()? {
@@ -420,6 +458,41 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let mut inputs = [TimedInput { time: surface.now, event }; 4];
                     let first = super::interaction::press_handler(event);
                     let second = super::interaction::second_click(&live.page, parts);
+                    let scene = match event {
+                        Control::ClickPress { point, .. } => {
+                            live.page.scene_input(0, point).ok()?
+                        }
+                        Control::MovePress { point, .. } => live.page.scene_input(1, point).ok()?,
+                        Control::Release {
+                            point, cancelled, ..
+                        } => live
+                            .page
+                            .scene_input(if cancelled { 8 } else { 2 }, point)
+                            .ok()?,
+                        Control::CancelPress => live.page.scene_input(8, Point::default()).ok()?,
+                        Control::DragEnd { point, .. } if !live.page.holds_scene() => {
+                            live.page.scene_input(2, point).ok()?
+                        }
+                        _ => Vec::new(),
+                    };
+                    let args: Vec<_> = scene
+                        .iter()
+                        .map(|(_, id, [x, y, z, _])| {
+                            [
+                                Input::Text(id),
+                                Input::Double(*x),
+                                Input::Double(*y),
+                                Input::Double(*z),
+                            ]
+                        })
+                        .collect();
+                    let handlers: Vec<_> = scene
+                        .iter()
+                        .zip(&args)
+                        .filter_map(|((name, _, _), args)| {
+                            (!name.is_empty()).then_some(Event::Handler(name, args))
+                        })
+                        .collect();
                     let drag = match event {
                         Control::ClickPress { point, .. } if route == PointerRoute::Drag => Some(Control::DragBegin { point }),
                         Control::MovePress { point, .. } => Some(Control::DragMove { point, threshold: number(threshold)?, modifiers }),
@@ -440,7 +513,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         (live.page.snapshot().ok()?, &[][..])
                     } else {
                         live.metrics.pointer_hit = hit;
-                        let result = live.page.step_inputs(&[], &inputs[start..], surface, &mut live.metrics,
+                        let result = live.page.step_inputs(&handlers, &inputs[start..], surface, &mut live.metrics,
                             |_, local, _| Tap { local: local.unwrap_or_default(), window, modifiers });
                         live.metrics.pointer_hit = None;
                         result.ok()?
@@ -454,7 +527,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         let Change::Uncover { instance, .. } = *change else { return None };
                         Some(snapshot.session.instances().get(instance as usize)?.identity.0)
                     });
-                    let changed = revision != snapshot.revision || !changes.is_empty() || live.metrics.missing
+                    let changed = !scene.is_empty()
+                        || revision != snapshot.revision
+                        || !changes.is_empty()
+                        || live.metrics.missing
                         || snapshot.moves_on && !matches!(event, Control::Hover { .. });
                     let handled = match event {
                         Control::Wheel { .. } => changes.iter().any(|change| matches!(change, Change::Consumed)),
@@ -490,7 +566,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let point = Point { x: number(x)?, y: number(y)? };
                     let paths = paths.iter().map(|&path| text(path).map(str::to_owned)).collect::<Option<Vec<_>>>()?;
                     let drop = DropContents { kinds: DropKinds::from_bits(integer(kinds)?)?, files: paths, text: content.to_owned(), board: board.to_owned() };
-                    drop_result = Some(match phase {
+                    verdict = Some(match phase {
                         "over" => live.page.drag_over(point, &drop, live.surface, &mut live.metrics).ok()?,
                         "land" => live.page.drop_at(point, &drop, live.surface, &mut live.metrics).ok()?,
                         "leave" => { live.page.drag_left(&drop, live.surface, &mut live.metrics).ok()?; false }
@@ -610,6 +686,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                                     let e = view.element(instance as usize)?;
                                     let current = view.layout.tree.scroll(e)?;
                                     let start = number(start)?;
+                                    if start == current.offset.y && live.page.was_told(view.identity(e), start + number(delta)?) {
+                                        return Some(Scroll { instance, distance: 0. });
+                                    }
                                     let before = live.scrolls.anchors.get(&view.identity(e)).map_or(0., |anchor| {
                                         if start == anchor.origin { anchor.placed.unwrap_or(anchor.shift) } else { anchor.shift }
                                     });
@@ -632,21 +711,32 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let flags: u32 = integer(*list(settings)?.get(5)?)?;
                     live.page.set_flat_tabs(flags & 2048 != 0);
                     live.page.set_tab_motion(flags & 131072 != 0);
+                    live.page.set_lifts_over_media(flags & 2097152 != 0);
                     live.page.set_host_rows(rows);
                     live.page.set_loop_pause(pause);
                     if let Some(names) = host_texts(settings)? {
-                        let affected = live.page.set_host_texts(&names);
-                        if !affected.is_empty() { live.metrics.forget_hosted_texts(live.page.session(), &affected); }
+                        live.register_host_texts(&names);
                     }
                     live.page.forget_loose_codes(surface);
                     let pending = live.page.begin_host_frame();
-                    let events: &[Event<'_>] = match &events {
-                        Some(events) => events,
-                        None if pending => &[Event::Refresh],
-                        None => &[],
+                    let events: Vec<Event<'_>> = match events {
+                        Some(events) => events.into(),
+                        None if pending => vec![Event::Refresh],
+                        None => Vec::new(),
                     };
                     fit_surface(live, &mut surface, reason)?;
-                    perform(live, surface, events, &scrolls, Output::Advance)?;
+                    if let Some(split) = crate::split::show(live.split, id, Some(surface.now)) {
+                        let slot = crate::split::view_slot(live.page.session().document());
+                        split.tell(slot, |told| {
+                            let events: Vec<_> = events.iter().cloned().chain(told).collect();
+                            perform(live, surface, &events, &scrolls, Output::Advance)
+                        }).or_else(|| crate::split::with(live.split, |split| {
+                            split.draw_again();
+                            None
+                        }))?;
+                    } else {
+                        perform(live, surface, &events, &scrolls, Output::Advance)?;
+                    }
                     let shown = live.page.snapshot().ok()?;
                     if shown.layout.asks_for_more() && shown.session.effects().is_empty() {
                         perform(live, surface, &[], &[], Output::Advance)?;
@@ -683,11 +773,38 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page.with_session(|s| s.replace_bindings(&bindings)).ok()?;
                     return Some(vec![1]);
                 }
-                [Input::Text("suspend")] => {
+                [Input::Text("suspend"), ref kept @ ..] => {
                     live.page.suspend_sources();
-                    return Some(vec![1]);
+                    let forgets = match kept {
+                        [] | [Input::Bool(true)] => false,
+                        [Input::Bool(false)] => true,
+                        _ => return None,
+                    };
+                    live.page
+                        .with_session(|s| {
+                            if forgets {
+                                s.forget_clocks();
+                            }
+                            Ok(())
+                        })
+                        .ok()?;
+                    return deadline(live);
                 }
-                [Input::Text("resume")] => live.page.with_session(|s| s.activate_sources()).ok()?,
+                [Input::Text("resume"), ref time @ ..] => {
+                    let time = match time {
+                        [] => None,
+                        &[time] => Some(moment(time)?),
+                        _ => return None,
+                    };
+                    live.page
+                        .with_session(|s| {
+                            if let Some((now, wall)) = time {
+                                s.set_clock(now, wall)?;
+                            }
+                            s.activate_sources()
+                        })
+                        .ok()?
+                }
                 [Input::Text("awaiting"), request, branch] => {
                     let waiting = session.awaiting(integer(request)?, integer(branch)?);
                     *reason = Reason::Stale;
@@ -717,6 +834,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                     return Some(out.0);
                 }
+                [Input::Text("sleeping")] => {
+                    let mut out = frame::Writer(Vec::with_capacity(4));
+                    out.count(session.sleeping_calls())?;
+                    return Some(out.0);
+                }
                 [Input::Text("awaitTimeout"), seconds] => {
                     let seconds = number(seconds)?;
                     live.page.with_session(|s| s.set_default_await_timeout(seconds)).ok()?;
@@ -743,7 +865,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             Ok(())
                         })
                         .ok()?;
-                    return Some(vec![1]);
+                    return deadline(live);
                 }
                 [Input::Text("flight"), ref args @ ..] => flights::deliver(live, args, &mut flights)?,
                 [Input::Text("rule"), time, name, args, slot] => {
@@ -757,13 +879,19 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     writer.value(session.values(), *session.state().get(slot)?, 0)?;
                     return Some(writer.0);
                 }
-                [Input::Text("tick"), id] => {
+                [Input::Text("tick"), id, time] => {
+                    let (now, wall) = moment(time)?;
                     let event = Event::Timer(integer(id)?);
                     if !session.accepts_callback(&event) {
                         *reason = Reason::Stale;
                         return None;
                     }
-                    live.page.with_session(|s| s.step(&[event])).ok()?;
+                    live.page
+                        .with_session(|s| {
+                            s.set_clock(now, wall)?;
+                            s.step(&[event])
+                        })
+                        .ok()?;
                 }
                 [Input::Text("send"), time, input, ref options @ ..] => {
                     let (hosted, tracing) = match options {
@@ -772,7 +900,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         [Input::Bool(enabled), Input::Bool(trace)] => (*enabled, *trace),
                         _ => return None,
                     };
-                    let now = number(time)?;
+                    let (now, wall) = moment(time)?;
                     let (input, asked) = match list(input)? {
                         [event @ .., Input::Int(11), _, _, Input::Text(_), Input::List(_)] if !event.is_empty() => {
                             let (event, curve) = list(input)?.split_at(event.len());
@@ -781,6 +909,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         _ => (input, None),
                     };
                     let input = match list(input)? {
+                        [Input::Int(10)] => {
+                            live.library.forget_system();
+                            input
+                        }
                         [Input::Int(0), slot, Input::Record(_), Input::Bool(true)] => {
                             record = Some((SlotId(integer(*slot)?), Vec::new()));
                             Input::List(&list(input)?[..3])
@@ -807,6 +939,15 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                     let mut updates = Vec::new();
                     let command = match *list(input)? {
+                        [Input::List([Input::Int(9), action, Input::List(args)]), ref more @ ..] => {
+                            let action = ActionId(integer(*action)?);
+                            for &entry in more {
+                                let &[Input::Int(9), id, Input::List(arguments)] = list(entry)? else { return None };
+                                if ActionId(integer(id)?) != action { return None }
+                                updates.push(Event::ActionFor(action, arguments, ""));
+                            }
+                            Event::ActionFor(action, args, "")
+                        }
                         [Input::List([Input::Int(0), slot, value]), ref more @ ..] => {
                             for &entry in more {
                                 let &[Input::Int(0), id, v] = list(entry)? else { return None };
@@ -848,8 +989,15 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         [Input::Int(12), slot, known, ..] => Some((SlotId(integer(slot)?), optional_integer(known)?)),
                         _ => None,
                     };
+                    if let Some(split) = crate::split::show(live.split, id, None) {
+                        let slot = crate::split::view_slot(live.page.session().document());
+                        split.tell(slot, |told| {
+                            live.page.with_session(|s| s.step_at(now, told, hosted, false, false))
+                        }).ok()?;
+                    }
                     live.page
                         .with_session(|s| {
+                            s.set_wall(now, wall);
                             let was = written.and_then(|(slot, _)| s.slot_revision(slot));
                             let current = s.next_deadline().is_none_or(|due| due > now);
                             let stale = written.is_some_and(|(_, known)| known.is_some() && (known != was || !current));
@@ -888,10 +1036,12 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             }
                         })
                         .ok()?;
+                    if live.page.begin_idle_effects(before) {
+                        super::effects::sync(&mut live.page);
+                    }
                 }
                 _ => return None,
             }
-            let session = live.page.snapshot().ok()?.session;
             if profile {
                 let mut out = frame::Writer(Vec::new());
                 #[cfg(feature = "language-server")]
@@ -899,7 +1049,8 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 prefix.count(out.0.len())?;
                 prefix.put(&out.0)?;
             }
-            let mut reply = outcome(session, before, prefix)?;
+            let mut reply = outcome(live, before, prefix)?;
+            let session = live.page.session();
             if let Some((slot, fields)) = record {
                 let mut writer = frame::Writer(reply);
                 writer.count(fields.len())?;
@@ -919,7 +1070,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 return Some(writer.0);
             }
             reply.extend(flights.0);
-            reply.extend(drop_result.map(u8::from));
+            reply.extend(verdict.map(u8::from));
             reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));
             if let Some((before, after, flags)) = placement {
                 for (start, end) in before.into_iter().zip(after) {

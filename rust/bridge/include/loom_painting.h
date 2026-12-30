@@ -2,7 +2,6 @@
 #define LOOM_PAINTING_H
 #include "loom_scroll.h"
 #include "loom_sampling.h"
-#include "loom_fire.h"
 #include "loom_gradient.h"
 #include "loom_wallpaper.h"
 
@@ -12,9 +11,9 @@ typedef struct {
 } LoomTransitionTiming;
 typedef struct {
     size_t name;
-    double scale, duration, x, y, blur, blurDuration;
+    double scale, duration, blur;
     uint32_t curve;
-    bool hasScale, hasDuration, hasOffset, hasBlur, hasBlurDuration, sinks, lifts, immediate;
+    bool hasScale, hasDuration, hasBlur, sinks, lifts, immediate;
 } LoomTransitionSide;
 typedef struct { double opacity, scale, x, y, own, radius; } LoomTransitionPose;
 LoomTransitionSide loom_transition_side(const char *_Nonnull text, size_t count);

@@ -188,7 +188,7 @@ impl Shown {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Pace {
-    curve: Curve,
+    pub(super) curve: Curve,
     start: f64,
 }
 
@@ -227,6 +227,10 @@ impl<T: Blended> Track<T> {
 
     pub fn departing(from: T, target: T, curve: Curve, began: f64) -> Self {
         Self { start: (from != target).then(|| Box::new((from, Pace::new(curve, began)))), target }
+    }
+
+    pub(super) fn with_motion(from: T, target: T, pace: Pace) -> Self {
+        Self { start: Some(Box::new((from, pace))), target }
     }
 
     pub fn value(&self, now: f64) -> T {
@@ -316,6 +320,10 @@ impl<T: Blended> Track<T> {
 
     pub fn target(&self) -> &T {
         &self.target
+    }
+
+    pub(super) fn origin(&self) -> Option<(&T, Curve, f64)> {
+        self.start.as_deref().map(|(from, pace)| (from, pace.curve, pace.start))
     }
 
     #[inline(always)]
@@ -561,6 +569,26 @@ impl KeyedMotion {
             && self.matrix.is_none()
             && !self.moves_mask
             && !self.settled
+    }
+}
+
+#[derive(Clone)]
+pub struct FadeTurn {
+    keys: Option<Playing>,
+    opacity: Track<f64>,
+    end: f64,
+    pub(super) clock: f64,
+}
+
+impl FadeTurn {
+    pub fn sample(&self, time: f64) -> Option<f32> {
+        let now = time - self.clock;
+        if now >= self.end { return None; }
+        let value = match &self.keys {
+            Some(keys) => keys.value(Channel::Opacity, keys.progress(now)?)?,
+            None => self.opacity.value(now),
+        };
+        (value > 0.001 && value < 0.999).then_some(value as f32)
     }
 }
 
@@ -1520,6 +1548,23 @@ impl Motion {
         keys.repeats().then_some(keys)
     }
 
+    pub(super) fn fade_turn(&self) -> Option<FadeTurn> {
+        if self.trim_runs() || self.runs_besides_trim_and_opacity() || self.settling().is_some() { return None; }
+        let keys = self.playing();
+        let end = if let Some(keys) = keys {
+            if self.opacity.runs() || keys.is_paused() || !keys.ends() || !keys.source.is_only_numbers()
+                || keys.source.is_timed() || !keys.has_channel(Channel::Opacity) || keys.source.tracks().count() != 1
+            {
+                return None;
+            }
+            keys.end()
+        } else {
+            let pace = &self.opacity.start.as_deref()?.1;
+            pace.start + pace.curve.delay + pace.curve.duration
+        };
+        Some(FadeTurn { keys: keys.cloned(), opacity: self.opacity.clone(), end, clock: 0. })
+    }
+
     pub(super) fn has_running_tracks(&self) -> bool {
         self.runs() || self.settling().is_some()
     }
@@ -1592,9 +1637,12 @@ impl Motion {
 
     #[inline(always)]
     fn runs_besides_trim(&self) -> bool {
+        self.opacity.runs() || self.runs_besides_trim_and_opacity()
+    }
+
+    fn runs_besides_trim_and_opacity(&self) -> bool {
         self.center.runs()
             || self.size.runs()
-            || self.opacity.runs()
             || self.depth.as_ref().is_some_and(|depth| depth.runs())
             || self.radii.runs()
             || self.fill.runs()
@@ -1867,6 +1915,7 @@ struct AimTraits<'a> {
 
 pub(crate) struct Moved {
     pub active: bool,
+    pub running: bool,
     pub wake: Option<f64>,
     pub rests: bool,
     pub only_repeats: bool,
@@ -1889,6 +1938,7 @@ pub struct Stage {
     pub rests: bool,
     pub is_tracking: bool,
     pub active: bool,
+    pub moves_waves: bool,
     pub pause_loops: PauseLoops,
 }
 
@@ -1901,6 +1951,7 @@ impl Stage {
             rests: false,
             is_tracking: false,
             active: true,
+            moves_waves: true,
             pause_loops: PauseLoops::FollowWindow,
         }
     }
@@ -1949,6 +2000,7 @@ pub(crate) struct Movers {
     pub tail: f64,
     pub is_calm: bool,
     pub is_active: bool,
+    pub moves_waves: bool,
     pub pause_loops: PauseLoops,
     pub hands_loops: bool,
     pub(super) restless: usize,
@@ -2699,6 +2751,7 @@ fn traits_of<'a>(
     let anchor = effects.and_then(|effects| effects.anchor);
     let line = effects.map(Effects::line);
     let has_dash = line.is_some_and(|line| !line.dash.is_empty());
+    let is_line = is_path || is_svg || paint.border > 0.0 && effects.is_some_and(|effects| effects.strokes_border(kind));
     Traits {
         path: effects.and_then(Effects::path),
         sides: effects.and_then(Effects::sides).map(|sides| placed_sides_of(tree, poses, e, sides)),
@@ -2706,7 +2759,7 @@ fn traits_of<'a>(
         is_shape: matches!(kind, Kind::Rect | Kind::Circle | Kind::Divider) || is_path,
         is_path,
         is_svg,
-        is_line: is_path || is_svg || paint.border > 0.0 && effects.is_some_and(|effects| effects.strokes_border(kind)),
+        is_line,
         has_dash,
         has_conic: effects
             .and_then(|effects| effects.gradient.as_ref())
@@ -2720,7 +2773,7 @@ fn traits_of<'a>(
         moves_anchor: anchor.is_none(),
         blur: effects.map_or(0.0, |effects| effects.blur),
         spacing: effects.and_then(Effects::glass_group).unwrap_or(0.0),
-        trim: line.and_then(|line| line.trim).unwrap_or(WHOLE),
+        trim: line.filter(|_| is_line).and_then(|line| line.trim).unwrap_or(WHOLE),
         depth: effects.and_then(Effects::depth),
     }
 }
@@ -2824,12 +2877,12 @@ impl PageLayout {
         let motions = fx_opt.and_then(|effects| effects.motions.as_ref());
         let owns = motions.is_some();
         if !owns && !self.movers.covers(e) {
-            return Moved { active: false, wake: None, rests: false, only_repeats: false };
+            return Moved { active: false, running: false, wake: None, rests: false, only_repeats: false };
         }
         if stage.rests && motions.and_then(|motions| motions.scrub).is_none() {
             let now = self.movers.time.unwrap_or(f64::NEG_INFINITY);
             let rests = self.movers.motions.get(&e).is_some_and(|motion| motion.rests(now));
-            return Moved { active: false, wake: None, rests, only_repeats: false };
+            return Moved { active: false, running: false, wake: None, rests, only_repeats: false };
         }
         self.advance_with(e, kind, fx_opt, shown, stage)
     }
@@ -2916,7 +2969,7 @@ impl PageLayout {
                 match self.movers.motions.entry(e) {
                     Entry::Occupied(entry) => (is_new, entry),
                     Entry::Vacant(_) => {
-                        return Moved { active: false, wake: None, rests: false, only_repeats: false };
+                        return Moved { active: false, running: false, wake: None, rests: false, only_repeats: false };
                     }
                 }
             }
@@ -3067,7 +3120,13 @@ impl PageLayout {
                     anchor,
                     blur: fx_opt.map_or(0.0, |fx| fx.blur),
                     spacing: fx_opt.and_then(Effects::glass_group).unwrap_or(0.0),
-                    trim: fx_opt.and_then(|fx| fx.line().trim).unwrap_or(WHOLE),
+                    trim: if fx_opt.is_some_and(|fx| fx.line().trim.is_some()) {
+                        full_traits.get_or_insert_with(|| {
+                            traits_of(&self.layout.tree, &self.paints, &self.poses, self.pictures, e, kind, fx_opt)
+                        }).trim
+                    } else {
+                        WHOLE
+                    },
                     depth: fx_opt.and_then(Effects::depth),
                 };
                 let prev_size = motion.size.target.0;
@@ -3145,7 +3204,7 @@ impl PageLayout {
             None
         };
 
-        let active = if stage.reduces_motion {
+        let (active, running) = if stage.reduces_motion {
             if let Some(keyed) = motion.keyed.as_deref_mut() {
                 (keyed.playing, keyed.settling, keyed.settled, keyed.letters) = (None, None, false, None);
                 keyed.moves_mask = false;
@@ -3166,7 +3225,7 @@ impl PageLayout {
                     shown.reveal = keys.reveal_at(1.0).filter(|_| traits.is_text_revealable);
                 }
             }
-            wake.is_some() || shown.window.is_some() || shown.reveal.is_some()
+            (wake.is_some() || shown.window.is_some() || shown.reveal.is_some(), wake.is_some())
         } else {
             let aimed = motion.settling().map(|settling| {
                 let saved = *shown;
@@ -3275,6 +3334,7 @@ impl PageLayout {
                         lag,
                         looped,
                         played,
+                        now,
                         begins,
                     )
                     .filter(|_| !traits.flips);
@@ -3293,7 +3353,7 @@ impl PageLayout {
                         wake = moving.then_some(FRAME);
                     }
                 }
-                let progress = motions.scrub.or_else(|| playing.progress(played)).filter(|_| keyed.looped.is_none());
+                let progress = motions.scrub.or_else(|| playing.delayed_progress(played, local_now - played)).filter(|_| keyed.looped.is_none());
                 if playing.source.is_timed() {
                     let timeline = if motions.scrub.is_none() && playing.source.follows_timeline() {
                         timeline_of(&self.layout.tree, &self.effects, e)
@@ -3340,7 +3400,9 @@ impl PageLayout {
                 {
                     keyed.mask_progress = progress;
                 }
-                keyed.shade_progress = progress.filter(|_| effects.gradient.is_some() && playing.source.shades());
+                keyed.shade_progress = progress.filter(|_| {
+                    effects.gradient.as_ref().is_some_and(|shades| playing.source.shades_gradient(shades))
+                });
                 keyed.angle_progress = progress.filter(|_| traits.has_conic && playing.source.shades_angle());
                 if playing.source.turns()
                     && let Some(matrix) = progress.and_then(|u| playing.matrix(u))
@@ -3388,7 +3450,10 @@ impl PageLayout {
             if moving && motion.center.runs() && self.row_moves.is_lifted(e) {
                 shown.fill = self.row_moves.backs_lifted(shown.fill);
             }
-            wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some() || shown.reveal.is_some()
+            (
+                wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some() || shown.reveal.is_some(),
+                wake.is_some() || (keeps_shown && !is_scrubbed),
+            )
         };
 
         if self.movers.is_timed && active {
@@ -3402,7 +3467,7 @@ impl PageLayout {
             Movers::clear_bit(&mut self.movers.motion_bits, e);
             Movers::trim_bits(&mut self.movers.motion_bits, self.movers.motions.is_empty());
             self.layout.tree.forget_reach(e);
-            return Moved { active: false, wake: None, rests: false, only_repeats: false };
+            return Moved { active: false, running: false, wake: None, rests: false, only_repeats: false };
         }
         if lag == 0.0 {
             if let Some(keyed) = motion.keyed.as_deref_mut()
@@ -3444,7 +3509,7 @@ impl PageLayout {
                     && (keyed.looped.is_some() || keyed.playing.as_ref().is_none_or(|playing| playing.is_past(rest_now)))
             });
         let only_repeats = wake.is_some() && !runs && motion.settling().is_none() && motion.repeating().is_some();
-        Moved { active, wake, rests, only_repeats }
+        Moved { active, running, wake, rests, only_repeats }
     }
 
     pub(crate) fn land_motions(&mut self, ids: impl IntoIterator<Item = InstanceId>) -> bool {
@@ -3905,3 +3970,95 @@ fn direction_flip_lands_in_flight_motion_and_resumes_normal_animation() {
     assert!(m7.active && m7.wake.is_some());
 }
 
+#[test]
+fn speed_zero_reports_running_without_requesting_a_wake() {
+    use super::effects::ExtraEffects;
+    use super::view_clock::ViewTiming;
+
+    let mut page = PageLayout::default();
+    page.movers.is_timed = true;
+    let e = page.layout.tree.create_default(Kind::Rect);
+    page.paints.push(Default::default());
+    let effects_for = |speed: f64| {
+        let mut fx = Effects::default();
+        fx.motions = Some(Motions {
+            duration: 1.0,
+            curve: Some(Curve::named("linear", 1.0, 0.0)),
+            ..Default::default()
+        });
+        fx.extra = Some(Box::new(ExtraEffects {
+            timing: Some(ViewTiming { speed, begin: 0.0 }),
+            ..Default::default()
+        }));
+        Arc::new(fx)
+    };
+    let step = |page: &mut PageLayout, time: f64, speed: f64, x: f64| {
+        let fx = effects_for(speed);
+        page.effects.insert(e, Arc::clone(&fx));
+        let frame = Frame { x, y: 0.0, width: 10.0, height: 10.0 };
+        page.layout.tree.put(e, frame);
+        page.movers.time = Some(time);
+        page.begin_motion([100.0, 100.0], Grid::default(), false);
+        page.follow_timing(e);
+        let mut shown = page.model(e, Kind::Rect, &page.paints[e as usize], &fx, frame);
+        let moved = page.moving_with(e, Kind::Rect, Some(&fx), &mut shown, &Stage::at(time));
+        (shown.frame.x, moved)
+    };
+
+    let (x0, m0) = step(&mut page, 1.0, 1.0, 0.0);
+    assert_eq!(x0, 0.0);
+    assert!(!m0.active && !m0.running && m0.wake.is_none());
+
+    let (x1, m1) = step(&mut page, 1.0, 1.0, 100.0);
+    assert_eq!(x1, 0.0);
+    assert!(m1.active && m1.running && m1.wake.is_some());
+
+    let (x2, m2) = step(&mut page, 1.25, 0.0, 100.0);
+    assert!((x2 - 25.0).abs() < 1e-9);
+    assert!(m2.active && m2.running && m2.wake.is_none());
+
+    let (x3, m3) = step(&mut page, 5.0, 0.0, 100.0);
+    assert!((x3 - 25.0).abs() < 1e-9);
+    assert!(m3.active && m3.running && m3.wake.is_none());
+    let (queried, runs) = page.shown(e, &Stage::at(5.0));
+    assert!(runs);
+    assert!((queried.frame.x - 25.0).abs() < 1e-9);
+
+    let (x4, m4) = step(&mut page, 5.5, 1.0, 100.0);
+    assert!((x4 - 25.0).abs() < 1e-9);
+    assert!(m4.active && m4.running && m4.wake.is_some());
+
+    let (x5, m5) = step(&mut page, 6.0, 1.0, 100.0);
+    assert!((x5 - 75.0).abs() < 1e-9);
+    assert!(m5.active && m5.running && m5.wake.is_some());
+
+    let (x6, m6) = step(&mut page, 6.5, 1.0, 100.0);
+    assert!((x6 - 100.0).abs() < 1e-9);
+    assert!(!m6.active && !m6.running && m6.wake.is_none());
+}
+
+#[test]
+fn a_spring_plays_until_it_has_settled_like_on_the_mac() {
+    let curve = Curve::spring(0.5, 0., 0.);
+    let pace = Pace::new(curve, 0.);
+    let playing = curve.playing_duration();
+    assert!(playing > curve.duration);
+    assert!(!pace.is_over(curve.duration + 0.01, 0.));
+    let progress = pace.progress(curve.duration - 0.001);
+    assert!(progress > 0.99 && progress < 1.);
+    assert!(pace.is_over(playing, 0.));
+    assert_eq!(pace.progress(playing + 0.1), 1.);
+    let timing = Pace::new(Curve::named("linear", 1., 0.), 0.);
+    assert!(timing.is_over(1., 0.));
+    assert!((timing.progress(0.5) - 0.5).abs() <= 1e-9);
+}
+
+#[test]
+fn a_spring_of_an_untrusted_document_stops_at_ten_seconds() {
+    let long = Curve::spring(1., 0.95, 0.);
+    let pace = Pace::new(super::MotionLimits::UNTRUSTED.curve(long), 0.);
+    assert!(!pace.is_over(9.9, 0.));
+    assert!(pace.is_over(10., 0.));
+    assert_eq!(pace.progress(11.), 1.);
+    assert!(!Pace::new(long, 0.).is_over(10., 0.));
+}

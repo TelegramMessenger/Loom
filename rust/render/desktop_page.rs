@@ -24,7 +24,7 @@ pub(super) mod desktop_text;
 #[path = "desktop_text_cache.rs"]
 mod desktop_text_cache;
 #[path = "desktop_edit_menu.rs"]
-mod desktop_edit_menu;
+pub(super) mod desktop_edit_menu;
 #[path = "desktop_tooltip.rs"]
 pub(super) mod desktop_tooltip;
 #[path = "desktop_protection.rs"]
@@ -50,6 +50,16 @@ mod desktop_steps;
 
 use loom_render::recovery::{Change, Failures, Scope};
 use crate::desktop::window::log_page_failure;
+
+#[derive(Clone, Copy, Default)]
+struct TextureHosts<'a> {
+    pages: &'a [HostedPage<'a>],
+    parts: &'a [(u32, planes::Part<'a>)],
+    pictures: &'a [(u32, super::Picture)],
+    samplings: &'a [(u32, loom_render::sampling::Sampling)],
+    changed: bool,
+    guarded: &'a [u32],
+}
 
 #[derive(Default)]
 pub struct NativePage {
@@ -127,7 +137,48 @@ pub(super) fn family(weight: f32) -> &'static str {
     desktop_text::family(None, weight)
 }
 
+fn window_active(snapshot: &Snapshot<'_, '_>, strict: bool) -> bool {
+    snapshot.display.drawing().and_then(|s| s.window_active()).unwrap_or_else(|| strict || loom_host_active())
+}
+
 impl NativePage {
+    fn can_refill(&self, handle: u64, bound: impl Fn(&str) -> Option<u64>) -> bool {
+        use loom_render::Kind;
+        if self.presentation.is_some() || !self.projections.is_empty() || self.redacting { return false; }
+        loom_bridge::with_page_snapshot(handle, |s| {
+            if self.resources.text.revision() == Some(Revision::from(&s)) { return true; }
+            let mut media = false;
+            for node in &s.session.document().tree.nodes {
+                match Kind::from_code(node.kind) {
+                    Some(Kind::VStack | Kind::HStack | Kind::ZStack | Kind::Text | Kind::Image | Kind::Svg | Kind::Spacer | Kind::Divider |
+                        Kind::Button | Kind::InfiniteProgress |
+                        Kind::Scroll | Kind::List | Kind::Grid | Kind::Conditional | Kind::ForEach | Kind::Rect |
+                        Kind::Circle | Kind::Group | Kind::Wrap | Kind::Fits | Kind::Bind | Kind::HScroll | Kind::HList) => {}
+                    Some(Kind::Media) => media = true,
+                    _ => return false,
+                }
+            }
+            if !media { return true; }
+            if !self.attached.is_empty() { return false; }
+            let ready = self.pictures.retained_slots();
+            let paint = PagePaint::new(s.session);
+            paint.presented_media(s.layout, s.display).all(|entry| {
+                let Ok((layer, slot)) = entry else { return false; };
+                if slot.source.is_empty() { return true; }
+                let Ok((frame, size)) = PagePaint::media_geometry(s.layout, &layer) else { return false; };
+                if let Some(child) = bound(&slot.source) {
+                    return loom_bridge::with_page_snapshot(child, |page| {
+                        page.viewport.width == frame.width && page.viewport.height == frame.height
+                    }) == Some(true);
+                }
+                if frame.width == 0. || frame.height == 0. { return true; }
+                let mode = if slot.mode.is_empty() { "fill" } else { &slot.mode };
+                let current = packed(s.layout.theme.color(s.layout.paint(layer.element).foreground, "text"), 1.);
+                ready(&slot.source, mode, [size.width, size.height], s.layout.layout.scale, current)
+            })
+        }) == Some(true)
+    }
+
     fn set_attached(&mut self, ready: &std::collections::HashSet<u64>) -> bool {
         if self.attached == *ready { return false; }
         self.attached.clone_from(ready);
@@ -249,7 +300,14 @@ impl NativePage {
             let keyed = slot.source.starts_with("frames:");
             let image = if keyed {
                 let pixels = |side: f64| (side * f64::from(scale)).round().max(1.) as u32;
-                players.frame_picture(element, layer.instance, &slot.source, [pixels(requested.width), pixels(requested.height)], emits)
+                let place = media.transform.bounds(frame);
+                let in_view = media.opacity > 0. && place.x < snapshot.viewport.width && place.x + place.width > 0.
+                    && place.y < snapshot.viewport.height && place.y + place.height > 0.;
+                let size = [pixels(requested.width), pixels(requested.height)];
+                let image = players.frame_picture(element, layer.instance, &slot.source, size, emits, in_view);
+                if image.id == 0 && in_view && !emits && !media.held && style.tint.shown().is_none() {
+                    players.reserve_frame(element, &slot.source, size)
+                } else { image }
             } else {
                 pictures.slot(&slot.source, mode, requested.width, requested.height, scale, snapshot.seconds, current)
             };
@@ -347,18 +405,66 @@ impl NativePage {
         Ok(())
     }
 
-    fn play_effects(players: &mut resources::MediaPlayers, drawn: &mut Vec<super::Picture>, snapshot: &Snapshot<'_, '_>, redacting: bool) {
+    fn play_effects(
+        players: &mut resources::MediaPlayers,
+        pictures: &mut resources::NamedPictures,
+        drawn: &mut Vec<super::Picture>,
+        snapshot: &Snapshot<'_, '_>,
+        redacting: bool,
+    ) {
+        use crate::desktop::media::{loom_image_duration, loom_image_frame_count, named_pictures::PictureState};
+        use loom_render::{geometry::Affine, placement::Placement, runtime::Size};
         let scale = f64::from(snapshot.layout.layout.scale);
+        let current = packed(snapshot.layout.theme.token("text"), 1.);
+        pictures.retain_effects(snapshot.effects);
         for effect in snapshot.effects {
-            let pixels = |side: f64| (side * scale).round().clamp(1., 8192.) as u32;
-            let (image, has_ended, has_failed) = players.effect_picture(effect.number, &effect.name, [pixels(effect.plan.frame.width), pixels(effect.plan.frame.height)]);
-            if !redacting && (has_ended || has_failed) {
-                loom_bridge::effect_seen(effect.number, has_ended, has_failed);
-            }
             let frame = effect.frame_at(snapshot.seconds);
-            let picture = super::Picture { handle: image.id, time: 0., shape: super::BoxShape { frame, radii: [0.; 4], smooth: false }, image: frame, tint: None, opacity: 1., grows: 0. };
-            if image.id != 0 && picture.valid() {
-                drawn.push(picture);
+            let size = [effect.plan.frame.width, effect.plan.frame.height];
+            if loom_render::runtime::effects::draws(&effect.name) {
+                let pixels = |side: f64| (side * scale).round().clamp(1., 8192.) as u32;
+                let (image, has_ended, has_failed) = players.effect_picture(effect.number, &effect.name, size.map(pixels));
+                if !redacting && (has_ended || has_failed) {
+                    loom_bridge::effect_seen(effect.number, has_ended, has_failed);
+                }
+                let picture = super::Picture { handle: image.id, time: 0., shape: super::BoxShape { frame, radii: [0.; 4], smooth: false }, image: frame, tint: None, opacity: 1., grows: 0. };
+                if image.id != 0 && picture.valid() {
+                    drawn.push(picture);
+                }
+                continue;
+            }
+            let image = pictures.effect(effect.number, &effect.name, size, scale, current);
+            match image.state() {
+                PictureState::Pending => continue,
+                PictureState::Absent | PictureState::Failed => {
+                    if !redacting { loom_bridge::effect_seen(effect.number, false, true); }
+                    continue;
+                }
+                PictureState::Ready => {}
+            }
+            let length = (loom_image_frame_count(image.id) > 1).then(|| loom_image_duration(image.id));
+            let elapsed = effect.elapsed(snapshot.seconds);
+            if !effect.flies() && length.is_some_and(|duration| elapsed >= duration) {
+                if !redacting { loom_bridge::effect_seen(effect.number, true, false); }
+                continue;
+            }
+            let natural = Size { width: image.width, height: image.height };
+            let tint = image.template.then_some(current).filter(|_| !image.is_inked());
+            let mut shown = false;
+            let _ = Placement::Fit.parts(natural, frame, Affine::IDENTITY, scale, None, |clip, rect| {
+                let shape = super::BoxShape { frame: clip, radii: [0.; 4], smooth: false };
+                let picture = super::Picture { handle: image.id, time: elapsed, shape, image: rect, tint, opacity: 1., grows: 0. };
+                if picture.valid() {
+                    shown = true;
+                    drawn.push(picture);
+                }
+            });
+            if redacting {
+                continue;
+            }
+            if !shown {
+                loom_bridge::effect_seen(effect.number, false, true);
+            } else if effect.awaiting_picture() {
+                loom_bridge::picture_shown(effect.number, snapshot.seconds, length);
             }
         }
     }
@@ -405,7 +511,9 @@ impl NativePage {
                 if visible {
                     let element = identity.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ *count;
                     let pixels = |side: f64| (side * f64::from(scale)).round().max(1.) as u32;
-                    let image = players.frame_picture(element, 0, &reel.name, [pixels(reel.frame.width), pixels(reel.frame.height)], false);
+                    let size = [pixels(reel.frame.width), pixels(reel.frame.height)];
+                    let image = players.frame_picture(element, 0, &reel.name, size, false, true);
+                    let image = if image.id == 0 { players.reserve_frame(element, &reel.name, size) } else { image };
                     handle = image.id;
                     let tinted = loom_render::motion::MediaSource::read(&reel.name).is_some_and(|source| source.has("tint"));
                     tint = (image.id != 0 && tinted && !image.is_inked()).then_some(reel.ink);
@@ -416,13 +524,24 @@ impl NativePage {
         players.finish_frames();
     }
 
+    #[cfg(test)]
     fn prepare(
         &mut self,
         snapshot: &Snapshot<'_, '_>,
         bound: impl Fn(&str) -> bool,
     ) -> Result<(), Error> {
+        self.prepare_page(snapshot, window_active(snapshot, false), bound)?;
+        self.scenes.prepare_hosted(snapshot, &mut self.pictures, &mut self.resources, TextureHosts::default())
+    }
+
+    fn prepare_page(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        active: bool,
+        bound: impl Fn(&str) -> bool,
+    ) -> Result<(), Error> {
         if !self.redacting { self.scenes.request_models(snapshot); }
-        self.prepare_resources(snapshot, false)
+        self.prepare_resources(snapshot, active, false, None)
             .map_err(|(_, error)| error)?;
         const PARTICLES: u16 = 82;
         if let Some(scene) = snapshot.display.drawing() {
@@ -439,7 +558,7 @@ impl NativePage {
         let visible = protection::snapshot(snapshot, self.public.as_ref());
         Self::prepare_slots(&mut self.slots, &mut self.slot_samplings, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, &visible, |_| Ok(()), |name, id| self.attached.contains(&id) || bound(name))
             .map_err(|_| Error::Resource)?;
-        Self::play_effects(&mut self.players, &mut self.resources.departing_pictures, &visible, self.redacting);
+        Self::play_effects(&mut self.players, &mut self.pictures, &mut self.resources.departing_pictures, &visible, self.redacting);
         Self::play_reels(&self.media, &mut self.players, &mut self.resources.text, &visible);
         Ok(())
     }
@@ -476,13 +595,14 @@ impl NativePage {
         snapshot: &Snapshot<'a, '_>,
         missing: impl FnMut(&str) -> Result<(), String>,
     ) -> Result<PageScene<'a>, String> {
-        self.prepare_resources(snapshot, true)
+        let active = window_active(snapshot, true);
+        self.prepare_resources(snapshot, active, true, Some(TextureHosts::default()))
             .map_err(|(kind, error)| format!("{kind}: {error:?}"))?;
         if self.public.is_some() || self.guarded {
             return Err("protected capture".into());
         }
         Self::prepare_slots(&mut self.slots, &mut self.slot_samplings, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, snapshot, missing, |_, _| false)?;
-        Self::play_effects(&mut self.players, &mut self.resources.departing_pictures, snapshot, self.redacting);
+        Self::play_effects(&mut self.players, &mut self.pictures, &mut self.resources.departing_pictures, snapshot, self.redacting);
         Self::play_reels(&self.media, &mut self.players, &mut self.resources.text, snapshot);
         self.prepare_overlays(snapshot).map_err(|error| format!("menus and tooltip: {error:?}"))?;
         Ok(self.resources.scene(
@@ -555,7 +675,9 @@ impl NativePage {
     fn prepare_resources(
         &mut self,
         snapshot: &Snapshot<'_, '_>,
+        active: bool,
         strict: bool,
+        hosts: Option<TextureHosts<'_>>,
     ) -> Result<(), (String, Error)> {
         let empty_secret_host = !self.redacting && (strict || snapshot.layout.fields.empty_secret_host);
         if self.empty_secret_host != empty_secret_host || self.pictures.proof_appearance.is_some() != strict {
@@ -613,11 +735,7 @@ impl NativePage {
                 dark: snapshot.layout.theme.dark,
             };
             let scene = snapshot.display.drawing().filter(|_| self.public.is_none());
-            let keeps_rows = |revision: u64| {
-                let current = snapshot.session.revision();
-                revision == current || revision.checked_add(1) == Some(current)
-                    && snapshot.session.rearranged().is_some_and(|change| !change.from_list_ops && change.dirty.is_empty())
-            };
+            let keeps_rows = |revision| snapshot.session.row_resources_follow(revision);
             let kept = match (scene, prepared_before) {
                 (Some(scene), Some((turn, revision, before))) if before == env && keeps_rows(revision) => scene.kept_since(turn),
                 _ => &[],
@@ -651,21 +769,26 @@ impl NativePage {
             let palette_slot = &mut self.palette;
             let mut resource = None;
 
-            let mut caches = (&mut self.text_cache, &mut self.labels);
+            let mut caches = (&mut self.text_cache, &mut self.labels, &mut self.host_images);
             let prepared = self.resources
                 .text
                 .prepare_layers_cached(
                     snapshot,
                     kept,
                     &mut caches,
-                    |(text_cache, labels), layer, text, output| {
+                    |(text_cache, labels, _), layer, text, output| {
                         let layout = &snapshot.layout;
                         Ok(layout.text_path(layer.element).is_none()
                             && layout.text_roll(layer.element).is_none()
                             && (text_cache.reuse_kept(text, layer.frame, output)?
                                 || labels.reuse_kept(text, [layer.frame, layout.shifted_frame(layer.element)], layout.text_morph(layer.element), output)?))
                     },
-                    |(text_cache, labels), layer, fast_key, output| {
+                    |(text_cache, labels, images), layer, fast_key, output| {
+                        if let Some(scale) = self.detached
+                            && images.prepare_picture(snapshot, layer, fast_key, scale, output)?
+                        {
+                            return Ok(true);
+                        }
                         if snapshot.layout.text_path(layer.element).is_some() || snapshot.layout.text_roll(layer.element).is_some() {
                             return Ok(false);
                         }
@@ -674,36 +797,22 @@ impl NativePage {
                         }
                         labels.reuse_fast(fast_key, snapshot.layout.text_morph(fast_key.element), output)
                     },
-                    |(text_cache, labels), key, output| {
+                    |(text_cache, labels, _), key, output| {
                         let (layout, fast) = (&snapshot.layout, &key.fast);
                         Ok(layout.text_path(fast.element).is_none()
                             && layout.text_roll(fast.element).is_none()
                             && (text_cache.reuse(key, output)?
                                 || labels.reuse_laid(fast, text_cache.laid(fast.identity.0), layout.text_morph(fast.element), output)?))
                     },
-                    |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
+                    |(text_cache, labels, host_images), layer, field_lines, mut request, cache_key, output| {
                     let kind = snapshot.layout.layout.tree.n(layer.element).kind;
-                    if let Some(scale) = self.detached
-                        && kind == loom_render::Kind::Text
-                        && let Some((name, generation)) = loom_render::page_text::host_text::host_text_ref(request.properties, request.values)
-                        && let Ok(id) = u64::try_from(generation)
-                    {
-                        let clip = cache_key.and_then(|key| loom_render::scene_content::visible_clip(snapshot.display, key.fast.command as usize)).unwrap_or(layer.frame);
-                        let visible = loom_render::Frame { x: clip.x - request.inner.x, y: clip.y - request.inner.y, ..clip };
-                        if let Some(images) = self.host_images.get(name, id, visible, scale, request.color)
-                            && !images.tiles.is_empty()
-                        {
-                            let origin = desktop_text::host_origin(images.size, &request).map(|v| (v * scale).round() / scale);
-                            desktop_text::clip_host_text(output);
-                            return images.draw(origin, output);
-                        }
-                    }
                     if self.detached.is_some() && kind == loom_render::Kind::Text
                         && let Some(cache) = request.host_text_layouts.filter(|cache| !cache.is_empty())
                         && let id = snapshot.layout.id(snapshot.session, layer.element)
                         && !id.is_empty()
-                        && let Some(loom_render::page_text::host_text::HostTextEntry::Ready(layout)) = cache.get(&format!("ink:{id}"), 0)
+                        && let Some(entry) = cache.get(&format!("ink:{id}"), 0)
                     {
+                        let loom_render::page_text::host_text::HostTextEntry::Ready(layout) = entry else { return Err(Error::Resource); };
                         let origin = [layer.frame.x, layer.frame.y];
                         desktop_text::shape_host_text(origin, layout, &request, output, &mut self.blocks)?;
                         return Ok(());
@@ -744,7 +853,7 @@ impl NativePage {
                                 } else {
                                     loom_render::Frame::default()
                                 };
-                                let images = u64::try_from(generation).ok().and_then(|id| self.host_images.get(name, id, visible, scale, request.color));
+                                let images = u64::try_from(generation).ok().and_then(|id| host_images.get(name, id, visible, scale, request.color));
                                 if request.content_transition() == "textMorph"
                                     && desktop_morph::Labels::tracked(&request)
                                     && images.is_none_or(|held| held.items.is_empty())
@@ -752,7 +861,12 @@ impl NativePage {
                                 {
                                     request.text = letters.text;
                                     let laid = cache_key.and_then(|key| Some((&key.fast, text_cache.laid(key.fast.identity.0)?)));
-                                    let host = desktop_morph::Host { view: output.view(), lines: letters.lines, starts: letters.starts };
+                                    let host = desktop_morph::Host {
+                                        registration: (name.into(), generation),
+                                        view: output.view(),
+                                        lines: letters.lines,
+                                        starts: letters.starts,
+                                    };
                                     let lasts = labels.prepare(
                                         &request,
                                         layer.frame,
@@ -824,15 +938,15 @@ impl NativePage {
                             Ok(())
                         },
                     ).and_then(|laid| {
-                        let images = self.host_images.inline(&request, snapshot.layout.layout.scale);
+                        let images = host_images.inline(&request, snapshot.layout.layout.scale);
                         desktop_rows::host_media(images, &request, output, &mut self.media, |batch| {
                             used_inline = true;
                             self.pictures.prepare(batch, snapshot)
                         })?;
                         Ok(laid)
                     }) {
-                        Ok((block, _)) if request.is_keyframed || before < self.media.len() => self.blocks.push(block),
-                        Ok((block, _)) if field_lines.is_none() && !used_inline && output.written_backgrounds().is_empty()
+                        Ok((block, _)) if request.is_keyframed => self.blocks.push(block),
+                        Ok((block, _)) if field_lines.is_none() && before == self.media.len() && !used_inline && output.written_backgrounds().is_empty()
                             && output.written_spoilers().is_empty() && output.written_quotes().is_empty()
                             && snapshot.layout.text_path(layer.element).is_some() =>
                         {
@@ -849,7 +963,13 @@ impl NativePage {
                             }
                             self.blocks.push(block);
                         }
-                        Ok((block, spans)) if field_lines.is_none() && !ranged && desktop_morph::Labels::tracked(&request) => {
+                        Ok((block, _)) if before < self.media.len() => self.blocks.push(block),
+                        Ok((mut block, spans)) if field_lines.is_none()
+                            && (!ranged || !used_inline && request.content_transition() == "textMorph")
+                            && desktop_morph::Labels::tracked(&request) => {
+                            if ranged {
+                                desktop_range::cut(&request, &mut block, output)?;
+                            }
                             let laid = cache_key
                                 .filter(|_| !used_inline && search.is_none())
                                 .and_then(|key| Some((&key.fast, text_cache.laid(key.fast.identity.0)?)));
@@ -917,9 +1037,9 @@ impl NativePage {
         }
         self.tokens
             .advance(&mut self.resources.token_fields, changed);
-        let mut panel_resource = None;
-        self.scenes
-            .prepare(
+        if let Some(hosts) = hosts {
+            let mut panel_resource = None;
+            self.scenes.prepare(
                 strict,
                 snapshot,
                 &mut self.pictures,
@@ -927,17 +1047,13 @@ impl NativePage {
                 &mut self.resources.shader_text,
                 &mut self.resources.effects,
                 &mut panel_resource,
-            )
-            .map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;
+                hosts,
+            ).map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;
+        }
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
         }
-        let is_active = snapshot
-            .display
-            .drawing()
-            .and_then(|s| s.window_active())
-            .unwrap_or_else(|| strict || loom_host_active());
-        self.players.begin(self.tokens.time, is_active, snapshot.session.instances().iter().map(|i| i.identity.0));
+        self.players.begin(self.tokens.time, active, snapshot.session.instances().iter().map(|i| i.identity.0));
         self.players.advance_images(&mut self.resources.images);
         Ok(())
     }
@@ -982,6 +1098,7 @@ impl Placing {
 struct Presentation {
     root: u64,
     origin: [f64; 2],
+    isolated: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1000,7 +1117,14 @@ impl Presentation {
     }
 
     fn display(self, snapshot: &Snapshot<'_, '_>) -> Option<loom_render::runtime::Display> {
-        loom_render::runtime::alone(snapshot, self.element(snapshot)?)
+        let element = self.element(snapshot)?;
+        if self.isolated {
+            return loom_render::runtime::alone(snapshot, element);
+        }
+        let (viewport, grid) = snapshot.display.surface()?;
+        let mut display = loom_render::runtime::Display::default();
+        display.show_picture(snapshot.layout, element, grid, Some(viewport))?;
+        Some(display)
     }
 }
 
@@ -1031,12 +1155,21 @@ impl Slots {
     }
 }
 
+struct DustSample {
+    elapsed: f64,
+    hides: u32,
+    scene: Scene,
+    ranges: Vec<std::ops::Range<usize>>,
+}
+
 #[derive(Default)]
 pub(crate) struct DesktopPage {
     blinks: std::collections::HashMap<String, loom_render::runtime::HostedBlink>,
     dust: std::collections::HashMap<String, loom_render::word_dust::HostedDust>,
     slot_changes: u64,
     dust_count: usize,
+    dust_sample: Option<DustSample>,
+    dust_wait: f64,
     root: NativePage,
     protected_history: bool,
     children: Vec<(String, u64, NativePage)>,
@@ -1080,11 +1213,13 @@ impl Split {
 
 #[derive(Default)]
 pub(crate) struct DesktopPages {
+    detached_text: desktop_text::PictureTexts,
     shielded: bool,
     failures: std::collections::HashMap<u64, (Option<Change>, Error, u32)>,
     rejected: Option<(u64, Revision)>,
     attempts: usize,
     placed: usize,
+    refill: Option<(u64, Surface, Placing)>,
     asked: DesktopPage,
     words: usize,
     time: f64,
@@ -1125,6 +1260,7 @@ impl DesktopPages {
     }
 
     fn begin_requests(&mut self) {
+        self.refill = None;
         for (_, _, child) in &mut self.asked.children[..self.asked.used] {
             child.attached.clear();
             child.presentation = None;
@@ -1142,6 +1278,7 @@ impl DesktopPages {
     }
 
     pub(crate) fn frame(&mut self) {
+        self.detached_text.retire();
         self.attempts = 0;
         self.placed = 0;
         self.rejected = None;
@@ -1181,12 +1318,12 @@ impl DesktopPages {
     }
 
     #[cfg(feature = "capture")]
-    pub(crate) fn dust_count(&self, handle: u64) -> Option<usize> {
+    pub(crate) fn dust_count(&self, handle: u64) -> Option<(usize, Option<f64>)> {
         let (_, _, page) = self.pages.iter().find(|(id, _, _)| *id == handle)?;
         if page.is_guarded() || page.root.public.is_some() { return None; }
         loom_bridge::with_page_snapshot(handle, |snapshot| {
             let protection = protection::inspect(&snapshot, true).ok()?;
-            (!protection.guarded && protection.public.is_none() && page.root.resources.text.revision()? == (&snapshot).into()).then_some(page.dust_count)
+            (!protection.guarded && protection.public.is_none() && page.root.resources.text.revision()? == (&snapshot).into()).then(|| (page.dust_count, page.presenter.scene.as_ref().and_then(Scene::dust_tick)))
         })?
     }
 
@@ -1199,7 +1336,7 @@ impl DesktopPages {
         }
     }
 
-    pub(crate) fn dust(&mut self, name: &str, size: [f64; 2], color: u32, time: f64, word: loom_render::word_dust::HostedWord) -> bool {
+    pub(crate) fn dust(&mut self, name: &str, size: [f64; 2], color: u32, time: f64, frozen: bool, word: loom_render::word_dust::HostedWord) -> bool {
         if name.is_empty() || name.len() > 256 || self.words >= 16_384 || !time.is_finite()
             || !size.into_iter().all(|v| v.is_finite() && v > 0.)
             || !word.rect.into_iter().all(f64::is_finite) || !(word.births > 0. && word.births <= 6001.)
@@ -1210,7 +1347,7 @@ impl DesktopPages {
         self.words += 1;
         let layers = &mut self.asked.dust;
         if !layers.contains_key(name) {
-            layers.insert(name.to_owned(), loom_render::word_dust::HostedDust { size, color, time, words: Vec::new() });
+            layers.insert(name.to_owned(), loom_render::word_dust::HostedDust { size, color, time, frozen, words: Vec::new() });
         }
         layers.get_mut(name).unwrap().words.push(word);
         true
@@ -1221,7 +1358,7 @@ impl DesktopPages {
     }
 
     pub(crate) fn presented_scene(&mut self, name: &str, handle: u64, root: u64, origin: [f64; 2], at: [f64; 2], foreground: bool) {
-        let part = Presentation { root, origin };
+        let part = Presentation { root, origin, isolated: true };
         if handle == 0 || !origin.into_iter().all(f64::is_finite) { return; }
         let prior = self.asked.children[..self.asked.used].iter().position(|child| child.1 == handle);
         if loom_bridge::with_page_snapshot(handle, |s| part.element(&s)).flatten().is_none() { return; }
@@ -1380,10 +1517,13 @@ impl DesktopPages {
                     });
                 }
                 if !page.is_guarded() && page.root.public.is_none() && split.holds == 0 && split.part == 0 {
-                    page.root.players.retain_loops(|id, cycle, wait| {
-                        !page.presenter.grouped_images.contains(&id)
-                            && super::stage(|stage| stage.put_loop(before, id, cycle, wait))
-                    });
+                    let grouped = &page.presenter.grouped_images;
+                    let is_staged = |id| grouped.contains(&id) || super::stage(|stage| stage.holds_picture(before, id));
+                    let mut play = |id, cycle, wait| !grouped.contains(&id) && super::stage(|stage| stage.put_loop(before, id, cycle, wait));
+                    page.root.players.retain_loops(is_staged, &mut play);
+                    for (i, (_, _, child)) in page.children.iter_mut().enumerate() {
+                        if page.active_children.has(i) && child.public.is_none() { child.players.retain_loops(is_staged, &mut play); }
+                    }
                 }
                 page.presented(handle);
                 super::stage(|stage| {
@@ -1412,21 +1552,62 @@ impl DesktopPages {
         if matches!(shown, Ok(true)) && self.attempts == 1 && before == 0 && self.clips.is_empty()
             && placing.x == 0. && placing.y == 0. && placing.zoom == 1. && placing.opacity == 1. {
             self.placed = super::stage(|stage| stage.frame.items.len());
+            if split.part == 0 && split.holds == 0 {
+                self.refill = Some((handle, surface, placing));
+            }
         }
         shown
     }
 
-    pub(crate) fn public_picture(&self, handle: u64, element: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
+    pub(crate) fn step_dust(&mut self, sample: super::super::part::DustPage, elapsed: f64) -> Option<f64> {
+        let super::super::part::DustPage { handle, hides, surface, by, opacity, .. } = sample;
+        let (_, _, page) = self.pages.iter_mut().find(|(id, seen, _)| *id == handle && *seen)?;
+        let current = |id, root: &NativePage| {
+            loom_bridge::with_presented_page(id, |snapshot| {
+                root.resources.text.revision() == Some((&snapshot).into())
+            }) == Some(true)
+        };
+        if !current(handle, &page.root) || page.children[..page.used].iter().enumerate().any(|(i, (_, child, native))| {
+            page.active_children.has(i) && !native.media_only && !current(*child, native)
+        }) { return None; }
+        if !page.dust_sample.as_ref().is_some_and(|frame| frame.elapsed == elapsed && frame.hides == hides) {
+            let part = if page.presenter.hides == hides { 0 } else {
+                page.others.iter().position(|(presenter, _)| presenter.hides == hides)? + 1
+            };
+            page.turn(part);
+            for dust in page.dust.values_mut().filter(|dust| !dust.frozen) { dust.time += elapsed; }
+            page.slot_changes = page.slot_changes.wrapping_add(1);
+            page.last = None;
+            let result = page.draw(handle, surface);
+            for dust in page.dust.values_mut().filter(|dust| !dust.frozen) { dust.time -= elapsed; }
+            page.last = None;
+            page.turn(part);
+            result.ok()?;
+            let scene = page.take()?;
+            page.dust_sample = Some(DustSample { elapsed, hides, ranges: scene.dust_ranges(), scene });
+        }
+        let frame = page.dust_sample.as_ref()?;
+        if frame.ranges.len() != sample.parts + 1 { return None; }
+        let range = frame.ranges.get(sample.index)?.clone();
+        let (x, y) = (f32::from(by.x), f32::from(by.y));
+        let bounds = super::rect(x, y, surface.width, surface.height);
+        page.put_sample(&frame.scene, bounds, Placing { x, y, zoom: 1., opacity, is_flat: true, background: 0 }, Some(range)).ok()?;
+        Some(page.dust_wait)
+    }
+
+    pub(crate) fn public_picture(&self, handle: u64, element: u64, surface: Surface, placing: Placing, isolated: bool) -> Result<bool, Error> {
         surface.validate()?;
         if !super::stage(|stage| stage.layers.takes_picture(element != 0)) { return Err(Error::Resource); }
         let mut picture = DesktopPage::default();
         picture.root.redacting = true;
-        picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
+        picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2], isolated });
         let own = if element == 0 { None } else {
             loom_bridge::with_page_snapshot(handle, |s| {
                 let id = loom_render::runtime::InstanceId(element);
                 let at = s.layout.mounted_instance(id)?;
-                s.allows_picture(Some(at as usize), true).then(|| s.layout.shown_opacity(id, crate::desktop::window::staged_at()))
+                s.allows_picture(Some(at as usize), true).then(|| {
+                    if isolated { s.layout.shown_opacity(id, crate::desktop::window::staged_at()) } else { Some(1.) }
+                })
             }).flatten().ok_or(Error::Resource)?
         };
         let placing = Placing { opacity: own.unwrap_or(1.), ..placing };
@@ -1440,7 +1621,12 @@ impl DesktopPages {
                 return Err(Error::Resource);
             }
             picture.root.detached = Some(f64::from(surface.scale));
-            return picture.place(handle, surface, placing, &[], Split::default());
+            picture.root.host_images = self.detached_text.take(handle);
+            let result = picture.place(handle, surface, placing, &[], Split::default());
+            if matches!(result, Ok(true)) && picture.root.public.is_none() && !picture.root.guarded {
+                self.detached_text.keep(handle, picture.root.host_images);
+            }
+            return result;
         };
         let confirmed = |id, page: &NativePage| {
             loom_bridge::with_presented_page(id, |snapshot| {
@@ -1458,6 +1644,18 @@ impl DesktopPages {
         {
             let bounds = super::rect(placing.x, placing.y, surface.width, surface.height);
             return picture.put(&scene.now(), bounds, placing);
+        }
+        if top && !source.dust.is_empty() {
+            let elapsed = crate::desktop::window::shown_elapsed();
+            for (name, dust) in &source.dust {
+                if source.blinks.contains_key(name) { continue; }
+                let mut still = dust.clone();
+                if !still.frozen {
+                    still.time += elapsed;
+                    still.frozen = true;
+                }
+                picture.dust.insert(name.clone(), still);
+            }
         }
         let mut included = vec![handle];
         let mut slots = Slots::default();
@@ -1580,11 +1778,36 @@ impl DesktopPages {
         self.last().is_some_and(DesktopPage::is_guarded)
     }
 
+    pub(crate) fn cancel_refill(&mut self) {
+        self.refill = None;
+    }
+
+    pub(crate) fn refill(&mut self, surface: Surface, time: f64) -> Option<(u64, Placing)> {
+        let (handle, prior, placing) = self.refill.take()?;
+        let page = self.last()?;
+        let bound = |owner, name: &str| page.children.iter().find_map(|(key, id, child)| {
+            (!child.media_only && child_key(key, handle) == (owner, name)).then_some(*id)
+        });
+        if surface != prior || page.is_guarded() || page.root.public.is_some() || page.ready.is_none()
+            || !page.dust.is_empty() || !page.blinks.is_empty() || !self.asked.dust.is_empty() || !self.asked.blinks.is_empty()
+            || !page.root.can_refill(handle, |name| bound(handle, name))
+            || !page.children.iter().all(|(_, id, child)| child.can_refill(*id, |name| bound(*id, name))) {
+            return None;
+        }
+        self.attempts = 0;
+        self.placed = 0;
+        self.time = time;
+        Some((handle, placing))
+    }
+
     pub(crate) fn finish_frame(
         &mut self,
         stage: Scene,
         prior: impl FnOnce((u64, Revision)) -> Option<Scene>,
     ) -> (Scene, Option<(u64, Revision)>) {
+        if self.attempts != 1 || self.placed == 0 || self.placed != stage.len() as usize {
+            self.refill = None;
+        }
         let accepted = self.last.and_then(|index| {
             let (handle, _, page) = self.pages.get(index)?;
             let stamp = page.ready?;
@@ -1614,6 +1837,7 @@ impl DesktopPages {
 
 impl DesktopPage {
     fn invalidate_slots(&mut self) {
+        self.root.scenes.invalidate_textures();
         self.slot_changes = self.slot_changes.wrapping_add(1);
         self.ready = None;
         self.last = None;
@@ -1633,6 +1857,7 @@ impl DesktopPage {
 
     pub(crate) fn begin(&mut self) {
         self.pending = None;
+        self.dust_sample = None;
         self.used = 0;
         self.empty_used = 0;
     }
@@ -1655,7 +1880,7 @@ impl DesktopPage {
                 self.last = None;
             } else if self.empty[self.empty_used] != name {
                 self.empty[self.empty_used] = name.to_owned();
-                self.last = None;
+                self.invalidate_slots();
             }
             self.empty_used += 1;
             return true;
@@ -1715,6 +1940,7 @@ impl DesktopPage {
             } else {
                 snapshot
             };
+            let active = window_active(&snapshot, false);
             let display;
             let snapshot = match self.root.presentation {
                 Some(part) => {
@@ -1728,11 +1954,6 @@ impl DesktopPage {
             if hides >> planes::BELOW & 1 == 0 && self.root.asks_at(stamp.1) {
                 self.last = None;
             }
-            let active = snapshot
-                .display
-                .drawing()
-                .and_then(|s| s.window_active())
-                .unwrap_or_else(|| loom_host_active());
             if self.last == Some(stamp)
                 && self.root.tooltip.is_current(&snapshot)
                 && self.root.edit_menus.is_current(&snapshot)
@@ -1747,13 +1968,8 @@ impl DesktopPage {
                             && !page.tokens.moving
                             && !page.scenes.awaits()
                             && loom_bridge::with_page_snapshot(*id, |s| {
-                                let child_active = s
-                                    .display
-                                    .drawing()
-                                    .and_then(|d| d.window_active())
-                                    .unwrap_or_else(|| loom_host_active());
                                 page.resources.text.revision() == Some((&s).into())
-                                    && page.players.waits(child_active)
+                                    && page.players.waits(window_active(&s, false))
                             }) == Some(true))
                 })
             {
@@ -1781,9 +1997,10 @@ impl DesktopPage {
                     raised.push((&part.name, index, slot, part.origin));
                 }
             }
-            if hides >> planes::BELOW & 1 == 0 || self.ready != Some(stamp.1) {
+            let prepare = hides >> planes::BELOW & 1 == 0 || self.ready != Some(stamp.1);
+            if prepare {
                 self.root.scenes.owner = handle;
-                self.root.prepare(&snapshot, |name| {
+                self.root.prepare_page(&snapshot, active, |name| {
                     self.empty.iter().any(|s| s == name)
                         || self.dust.contains_key(name) || self.blinks.contains_key(name) || keys.contains(&(handle, name))
                         || raised.iter().any(|slot| slot.0 == name)
@@ -1793,7 +2010,8 @@ impl DesktopPage {
                 self.ready = Some(stamp.1);
                 self.others.iter_mut().for_each(|other| other.1 = None);
             }
-            let snapshot = protection::snapshot(&snapshot, self.root.public.as_ref());
+            let original = snapshot;
+            let snapshot = protection::snapshot(&original, self.root.public.as_ref());
             if hides != 0 && self.runs.0 != Some(stamp.1) {
                 self.runs.1.read(snapshot.session, snapshot.display.drawing(), snapshot.layout.raised_in_scrolls());
                 self.runs.0 = Some(stamp.1);
@@ -1831,7 +2049,6 @@ impl DesktopPage {
             slots.sort_unstable_by_key(|s| s.0);
             blinks.sort_unstable_by_key(|p| p.0);
             dust.sort_unstable_by_key(|p| p.0);
-            let generation = self.root.generation().wrapping_add(self.slot_changes);
             let mut needed = active;
             for (index, &(parent, _)) in keys.iter().enumerate().rev() {
                 if parent != handle && self.children.iter().enumerate().skip(index + 1)
@@ -1842,8 +2059,10 @@ impl DesktopPage {
             drop(keys);
             let mut shown = active;
             borrow_children(&mut self.children, &self.empty, &split, needed, 0, None, &mut |pages| {
+                let snapshot = protection::snapshot(&original, self.root.public.as_ref());
                 let mut hosts = Vec::with_capacity(slots.len());
                 let mut parts = Vec::new();
+                let mut guarded = Vec::new();
                 let mut stamps = Vec::with_capacity(slots.len());
                 for &(instance, index, part, origin) in &slots {
                     let child = pages[pages.partition_point(|page| page.index < index)];
@@ -1855,17 +2074,30 @@ impl DesktopPage {
                             continue;
                         }
                     };
-                    if split[index] != 0 && let Some(mut visible) = child.runs.part(Split { part, holds: split[index] }.hides()) {
+                    if child.holds != 0 && let Some(mut visible) = child.runs.part(Split { part, holds: child.holds }.hides()) {
                         visible.origin = origin;
                         parts.push((instance, visible));
                     }
                     shown.include(mask);
+                    if child.guarded { guarded.push(instance); }
                     hosts.push(HostedPage {
                         instance,
                         page: frame,
                     });
                     stamps.push((instance, stamp));
                 }
+                if prepare {
+                    let textures = TextureHosts {
+                        pages: &hosts,
+                        parts: &parts,
+                        pictures: &self.root.slots,
+                        samplings: &self.root.slot_samplings,
+                        changed: self.revisions.children_changed(&stamps),
+                        guarded: &guarded,
+                    };
+                    self.root.scenes.prepare_hosted(&snapshot, &mut self.root.pictures, &mut self.root.resources, textures)?;
+                }
+                let generation = self.root.generation().wrapping_add(self.slot_changes);
                 let scene = self
                     .root
                     .resources
@@ -1892,6 +2124,11 @@ impl DesktopPage {
                         self.root.reported.note(id, item.scope, super::failure_reason(item.error), log_page_failure);
                     }
                 }
+                if !dust.is_empty() && !redacting && let Some(scene) = self.presenter.scene.as_mut() {
+                    let moving = dust.iter().filter(|(_, layer)| layer.wait(layer.time).is_finite()).count();
+                    scene.retain_dust(handle, hides, surface, moving);
+                }
+                self.dust_wait = dust.iter().map(|(_, layer)| layer.wait(layer.time)).fold(f64::INFINITY, f64::min);
                 self.dust_count = dust.len();
                 self.root.reported.finish();
                 self.active_children = shown;
@@ -1997,10 +2234,14 @@ impl DesktopPage {
         if turns {
             self.presenter.last = None;
         }
-        if super::stage(|s| s.navigation.active()) {
-            self.presenter.last = None;
-            self.last = None;
-        }
+        super::stage(|s| {
+            if s.navigation.active() {
+                self.presenter.last = None;
+                if !s.navigation.restore_cuts(self.presenter.page_cuts.as_deref()) {
+                    self.last = None;
+                }
+            }
+        });
         if self.presenter.pose(pose, clips) || turns {
             self.last = None;
         }
@@ -2009,11 +2250,16 @@ impl DesktopPage {
         if self.presenter.reads_below { Err(Error::Effect) } else { Ok(scene) }
     }
 
-    pub(super) fn put(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, Placing { x, y, opacity, background, .. }: Placing) -> Result<bool, Error> {
+    pub(super) fn put(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, placing: Placing) -> Result<bool, Error> {
+        self.put_sample(scene, bounds, placing, None)
+    }
+
+    fn put_sample(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, Placing { x, y, opacity, background, .. }: Placing, range: Option<std::ops::Range<usize>>) -> Result<bool, Error> {
+        let stepping = range.is_some();
         let background = super::faded(background, opacity);
         let by = gpui::point(gpui::px(x), gpui::px(y));
         let (zooms, is_seen, wait) = super::stage(|stage| {
-            if !(stage.is_painting || self.root.redacting && stage.layers.takes_picture(self.root.presentation.is_some())) || stage.blend.is_some() {
+            if !(stepping && stage.parts.is_open() || stage.is_painting || self.root.redacting && stage.layers.takes_picture(self.root.presentation.is_some())) || stage.blend.is_some() {
                 return Err(Error::Effect);
             }
             let outer = *stage.clips.last().ok_or(Error::Geometry)?;
@@ -2044,8 +2290,11 @@ impl DesktopPage {
                 });
             }
             for (at, _) in &mut stage.navigation.marks { *at += stage.frame.items.len(); }
-            let mut arcs = scene.arcs().iter().peekable();
-            for (at, item) in scene.items().iter().enumerate() {
+            let range = range.unwrap_or(0..scene.items().len());
+            let first = scene.arcs().partition_point(|arc| arc.item < range.start);
+            let mut arcs = scene.arcs()[first..].iter().peekable();
+            for at in range {
+                let item = &scene.items()[at];
                 let clip = (item.clip + by).intersect(&outer);
                 let shape = match &item.shape {
                     super::Shape::Specks(items) => Some(super::Shape::Specks(
@@ -2091,6 +2340,7 @@ impl DesktopPage {
             stage.frame.specks += specks;
             stage.frame.placed += scene.items().len() + packed;
             stage.frame.page_text.push(self.presenter.blocks.clone());
+            if stepping { return Ok((false, !shown.is_empty(), None)); }
             stage.put_arcs(scene, by);
             stage.put_parts(scene, by, outer, opacity);
             Ok((zooms, !shown.is_empty(), if self.root.redacting { None } else { stage.put_cycles(scene) }))
@@ -2099,6 +2349,7 @@ impl DesktopPage {
             crate::desktop::window::loom_host_wake(wait);
         }
         if zooms && !self.root.redacting {
+            crate::desktop::frame_log::source(113);
             super::super::loom_host_redraw();
         }
         Ok(is_seen)
@@ -2147,6 +2398,8 @@ fn child_key(key: &str, root: u64) -> (u64, &str) {
 
 struct ChildFrame<'a> {
     earlier: Option<&'a Self>,
+    guarded: bool,
+    holds: u32,
     runs: &'a Runs,
     index: usize,
     key: (u64, &'a str),
@@ -2177,20 +2430,20 @@ fn borrow_children(
     let find = |source: &str| frames.clone().filter(|c| c.key == (*handle, source)).last();
     let redacting = page.redacting;
     let prepare = |snapshot: Snapshot<'_, 'static>| {
+        let child_active = window_active(&snapshot, false);
         let display;
         let snapshot = if let Some(part) = page.presentation {
             display = part.display(&snapshot).ok_or(Error::Resource)?;
             Snapshot { display: &display, ..snapshot }
         } else { snapshot };
-        {
-            let _child = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
-            page.scenes.owner = *handle;
-            page.prepare(&snapshot, |source| find(source).is_some() || empty.iter().any(|s| s == source))?;
-        }
+        let images = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
+        page.scenes.owner = *handle;
+        page.prepare_page(&snapshot, child_active, |source| find(source).is_some() || empty.iter().any(|s| s == source))?;
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);
         let mut slots = Vec::new();
         let mut mask = Slots::default();
+        let mut guarded = Vec::new();
         mask.insert(index);
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
             let (layer, slot) = entry?;
@@ -2199,6 +2452,7 @@ fn borrow_children(
                 match child.content {
                     Ok((frame, stamp, children)) => {
                         mask.include(children);
+                        if child.guarded { guarded.push(layer.instance); }
                         slots.push((layer.instance, frame, stamp));
                     }
                     Err(error) => NativePage::hide_child(&mut page.reported, &snapshot, layer.instance, error),
@@ -2216,6 +2470,16 @@ fn borrow_children(
         slots.sort_unstable_by_key(|entry| entry.0);
         let hosts: Vec<_> = slots.iter().map(|&(instance, page, _)| HostedPage { instance, page }).collect();
         let stamps: Vec<_> = slots.iter().map(|&(instance, _, stamp)| (instance, stamp)).collect();
+        let textures = TextureHosts {
+            pages: &hosts,
+            parts: &[],
+            pictures: &page.slots,
+            samplings: &page.slot_samplings,
+            changed: page.revisions.children_changed(&stamps),
+            guarded: &guarded,
+        };
+        page.scenes.prepare_hosted(&snapshot, &mut page.pictures, &mut page.resources, textures)?;
+        drop(images);
         let scene: PageScene<'_> = page.resources.scene(
             &snapshot,
             Prepared {
@@ -2230,11 +2494,18 @@ fn borrow_children(
         ).with_scene_generation(page.generation()).track_children(&mut page.revisions, &stamps)?;
         page.reported.finish();
         let mut runs = Runs::default();
-        if split[index] != 0 {
+        let scrolls = snapshot.layout.raised_in_scrolls();
+        let holds = if scrolls.is_empty() || page.presentation.is_some() {
+            split[index]
+        } else {
+            split[index] | (u32::MAX << planes::COUNT)
+        };
+        if holds != 0 {
             let projections: Vec<_> = page.projections.iter().enumerate().map(|(i, p)| (p.root, p.foreground, 31 - i)).collect();
-            runs.read_presented(snapshot.session, snapshot.display.drawing(), snapshot.layout.raised_in_scrolls(), &projections);
+            runs.read_presented(snapshot.session, snapshot.display.drawing(), scrolls, &projections);
         }
-        Ok(descend(ChildFrame { earlier: previous, index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
+        let guarded = !guarded.is_empty() || page.guarded && page.shielded && !page.redacting;
+        Ok(descend(ChildFrame { earlier: previous, guarded, holds, index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
     };
     let prepared = if redacting {
         loom_bridge::with_page_snapshot(*handle, prepare)
@@ -2243,9 +2514,13 @@ fn borrow_children(
     }.unwrap_or(Err(Error::Resource));
     match prepared {
         Ok(result) => result,
-        Err(error) => descend(ChildFrame { earlier: previous, index, key, runs: &Runs::default(), content: Err(error) }),
+        Err(error) => descend(ChildFrame { earlier: previous, guarded: false, holds: 0, index, key, runs: &Runs::default(), content: Err(error) }),
     }
 }
+
+#[cfg(test)]
+#[path = "desktop_content_tests.rs"]
+mod content_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2267,6 +2542,303 @@ mod tests {
     extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
         ASKED.set(ASKED.get() + 1);
         READY.get()
+    }
+
+    mod wallpaper {
+        use super::*;
+        use crate::desktop::stage;
+        use std::{rc::Rc, sync::Arc};
+
+        fn int(n: i64) -> Vec<u8> {
+            [&[3][..], &n.to_le_bytes()].concat()
+        }
+
+        fn num(n: f64) -> Vec<u8> {
+            [&[4][..], &n.to_le_bytes()].concat()
+        }
+
+        fn text(value: &str) -> Vec<u8> {
+            [&[5][..], &(value.len() as u32).to_le_bytes(), value.as_bytes()].concat()
+        }
+
+        fn list(items: &[Vec<u8>]) -> Vec<u8> {
+            [&[6][..], &(items.len() as u32).to_le_bytes(), &items.concat()].concat()
+        }
+
+        fn surface(time: f64) -> Vec<u8> {
+            list(&[int(120), int(100), num(time), int(1), int(1), int(4096 | 512), vec![0], int(1)])
+        }
+
+        struct Hosted(u64);
+
+        impl Hosted {
+            fn open(source: &str) -> Self {
+                extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+                    if kind == 1 {
+                        let reply = [b"LPI1".to_vec(), list(&[int(120), int(100)])].concat();
+                        loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
+                    }
+                }
+                let options = loom_compiler::Options {
+                    trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+                    resolver: None, source_id: None, lints: false, pixels: false,
+                };
+                let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+                let config = [b"LPI1".to_vec(), list(&[surface(0.), list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]])].concat();
+                let page = loom_bridge::loom_page_open_hosted(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len(), 1, Some(measure)).answer;
+                assert_eq!((page.state, page.reason), (0, 0));
+                Self(page.id)
+            }
+
+            fn present_paper(&self) {
+                let path = loom_bridge::with_page_snapshot(self.0, |s| {
+                    let steps = s.session.instances().iter().take(2).flat_map(|row| [int(i64::from(row.node.0)), int(0), vec![0]]).collect::<Vec<_>>();
+                    list(&steps)
+                }).unwrap();
+                let packet = [b"LPI1".to_vec(), list(&[text("raiseInScrolls"), list(&[list(&[path])])])].concat();
+                let reply = loom_bridge::loom_page_observe(self.0, packet.as_ptr(), packet.len());
+                assert_eq!((reply.state, reply.reason), (0, 0));
+                assert!(loom_bridge::loom_bridge_free(reply.id));
+            }
+
+            fn activate(&self, is_active: bool, time: f64) {
+                let flags = if is_active { 4096 | 512 } else { 4096 | 64 };
+                let surface = list(&[int(120), int(100), num(time), int(1), int(1), int(flags), vec![0], int(1)]);
+                let appearance = list(&[vec![7, 0, 0, 0, 0], vec![0]]);
+                let packet = [b"LPS1LPI1".to_vec(), list(&[text("render"), surface, list(&[]), appearance])].concat();
+                let reply = loom_bridge::loom_page_advance(self.0, packet.as_ptr(), packet.len());
+                assert_eq!((reply.state, reply.reason), (0, 0));
+                assert!(loom_bridge::loom_bridge_free(reply.id));
+            }
+
+            fn theme(&self, count: usize, intensity: i64, phase: i64, time: f64) {
+                let colors = [[127, 163, 129], [255, 245, 197], [51, 111, 85], [251, 227, 125]].map(|[r, g, b]| {
+                    list(&[r, g, b, 255].map(|v| num(f64::from(v) / 255.)))
+                });
+                let mode = if count == 1 { 0 } else { 2 };
+                let paper = list(&[int(mode), int(phase), int(90), int(intensity), int(40), int(50), list(&colors[..count])]);
+                let appearance = list(&[vec![7, 0, 0, 0, 0], paper]);
+                let packet = [b"LPS1LPI1".to_vec(), list(&[text("render"), surface(time), list(&[]), appearance])].concat();
+                let reply = loom_bridge::loom_page_advance(self.0, packet.as_ptr(), packet.len());
+                assert_eq!((reply.state, reply.reason), (0, 0));
+                assert!(loom_bridge::loom_bridge_free(reply.id));
+            }
+        }
+
+        impl Drop for Hosted {
+            fn drop(&mut self) {
+                loom_bridge::loom_bridge_free(self.0);
+            }
+        }
+
+        fn stripes() -> resources::DecodedPicture {
+            let pixels = [[0, 90, 200, 255], [0, 90, 200, 255], [0; 4], [0; 4]].concat().repeat(20);
+            let image = resources::DecodedPicture::rgba(8, 10, &pixels).unwrap();
+            READY.set(HostPicture { id: image.handle().unwrap(), width: 8., height: 10., ..Default::default() });
+            image
+        }
+
+        fn draw(pages: &mut DesktopPages, page: &Hosted, split: Split, host: Option<&Hosted>) -> Option<Rc<gpui::EffectImage>> {
+            stage::begin(stage::rect(0., 0., 120., 100.), 1.);
+            pages.begin_at(0.);
+            pages.split(split);
+            if host.is_some() {
+                let paper = loom_bridge::with_page_snapshot(page.0, |s| s.session.instances()[1].identity.0).unwrap();
+                pages.presented_scene("screen:paper", page.0, paper, [0.; 2], [0.; 2], false);
+            }
+            let surface = Surface { width: 120., height: 100., scale: 1., effects: true };
+            let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+            pages.place(host.unwrap_or(page).0, surface, placing).unwrap();
+            stage::end().items().iter().find_map(|item| match &item.shape {
+                Shape::Pattern(pattern) => Some(pattern.picture.clone()),
+                _ => None,
+            })
+        }
+
+        const PAPER: &str = r#"ZStack { Rect().gradient(type: "wallpaper").fillWidth().fillHeight() }.fillWidth().fillHeight()"#;
+
+        #[test]
+        fn a_raised_child_stays_out_of_the_base_while_its_host_is_invisible() {
+            let _guard = exclusive();
+            let host = Hosted::open(r##"ZStack {
+                Rect().fill("#00ff00").fillWidth().fillHeight()
+                Media("base").fillWidth().fillHeight()
+                Media("moving").frame(width: 80, height: 40)
+            }.fillWidth().fillHeight()"##);
+            let child = Hosted::open(r##"ZStack {
+                Rect().fill("#ffffff").frame(width: 80, height: 40)
+                Rect().fill("#0000ff").frame(width: 10, height: 10)
+            }.fillWidth().fillHeight()"##);
+            child.present_paper();
+            let root = loom_bridge::with_page_snapshot(child.0, |s| s.session.instances()[1].identity.0).unwrap();
+            let mut pages = DesktopPages::default();
+            for visible in [false, true, false] {
+                pages.frame();
+                pages.begin_at(0.);
+                assert!(pages.child("base", child.0, 0, false));
+                if visible {
+                    pages.presented_scene("moving", child.0, root, [0.; 2], [20., 30.], false);
+                }
+                pages.draw(host.0, Surface { width: 120., height: 100., scale: 1., effects: false }).unwrap();
+                let (scene, _) = pages.finish_frame(Scene::default(), |_| None);
+                let colors = scene.items().iter().filter_map(|item| match &item.shape {
+                    Shape::Quad(_, _, super::super::super::Fill::Solid(color), ..) => Some(*color),
+                    _ => None,
+                }).collect::<Vec<_>>();
+                assert!(colors.contains(&super::super::super::rgba(0x00ff00ff).into()));
+                assert!(colors.contains(&super::super::super::rgba(0x0000ffff).into()));
+                assert_eq!(colors.iter().filter(|&&color| color == super::super::super::rgba(0xffffffff).into()).count(), usize::from(visible));
+            }
+        }
+
+        #[test]
+        fn a_presented_animation_follows_the_window_of_its_hidden_page() {
+            use crate::desktop::media;
+            use loom_render::motion::MediaEvent;
+
+            let _guard = exclusive();
+            let host = Hosted::open(r#"Media("moving").fillWidth().fillHeight()"#);
+            let child = Hosted::open(r#"ZStack {
+                Media("gif:wave:once").frame(width: 64, height: 48).onChange { emit("media", newValue.event) }
+            }.fillWidth().fillHeight()"#);
+            child.present_paper();
+            let root = loom_bridge::with_page_snapshot(child.0, |s| s.session.instances()[1].identity.0).unwrap();
+            let path = safer_ffi::char_p::new(media::tests::fixture("sample.gif"));
+            let id = media::loom_image_open(path.as_ref());
+            media::tests::wait_until(|| media::loom_image_state(id) == 1);
+            READY.set(HostPicture { id, width: 64., height: 48., ..Default::default() });
+            loom_host_page_image_source(Some(answer));
+            let mut pages = DesktopPages::default();
+            let mut events = Vec::new();
+            for (time, is_active, count) in [(0., false, 1), (2., false, 1), (4., true, 1), (6., true, 2)] {
+                child.activate(is_active, time);
+                pages.frame();
+                pages.begin_at(time);
+                pages.presented_scene("moving", child.0, root, [0.; 2], [0.; 2], false);
+                pages.draw(host.0, Surface { width: 120., height: 100., scale: 1., effects: false }).unwrap();
+                while let Some((_, event)) = pages.take_media_event(child.0) {
+                    events.push(event);
+                }
+                assert_eq!(events.len(), count, "at {time}");
+            }
+            loom_host_page_image_source(None);
+            READY.take();
+            media::loom_image_close(id);
+            assert_eq!(events, [MediaEvent::Loaded { frames: 4 }, MediaEvent::Ended { frame: 3 }]);
+        }
+
+        #[test]
+        fn an_ordinary_child_paints_its_panel_once() {
+            let _guard = exclusive();
+            let host = Hosted::open(r#"Media("base").fillWidth().fillHeight()"#);
+            let child = Hosted::open(r##"Rect().fill("#ffffff").fillWidth().fillHeight()"##);
+            let mut pages = DesktopPages::default();
+            pages.frame();
+            pages.begin_at(0.);
+            assert!(pages.child("base", child.0, 0, false));
+            pages.draw(host.0, Surface { width: 120., height: 100., scale: 1., effects: false }).unwrap();
+            let (scene, _) = pages.finish_frame(Scene::default(), |_| None);
+            assert_eq!(scene.items().iter().filter(|item| matches!(&item.shape,
+                Shape::Quad(_, _, super::super::super::Fill::Solid(color), ..) if *color == super::super::super::rgba(0xffffffff).into())).count(), 1);
+        }
+
+        #[cfg(feature = "capture")]
+        #[test]
+        fn an_isolated_host_inside_a_raised_child_keeps_its_day_and_night_pixels() {
+            use super::super::super::{Capture, DisplayList};
+            let _guard = exclusive();
+            for (background, panel, ink) in [("ffffff", "dddddd", "0033ff"), ("101010", "303030", "ffcc00")] {
+                let host = Hosted::open(&format!(r##"ZStack {{
+                    Rect().fill("#{background}").fillWidth().fillHeight()
+                    Media("base").fillWidth().fillHeight()
+                    Media("moving").fillWidth().fillHeight().offset(x: 20)
+                }}.fillWidth().fillHeight()"##));
+                let child = Hosted::open(&format!(r##"ZStack {{
+                    ZStack {{
+                        Rect().fill("#{panel}").fillWidth().fillHeight()
+                        Media("inner").frame(width: 20, height: 20)
+                    }}.frame(width: 80, height: 40)
+                }}.fillWidth().fillHeight()"##));
+                let isolated = Hosted::open(&format!(r##"ZStack {{ Rect().fill("#{ink}").frame(width: 20, height: 20) }}.fillWidth().fillHeight()"##));
+                child.present_paper();
+                isolated.present_paper();
+                let root = |page: &Hosted| loom_bridge::with_page_snapshot(page.0, |s| s.session.instances()[1].identity.0).unwrap();
+                let mut pages = DesktopPages::default();
+                pages.frame();
+                pages.begin_at(0.);
+                assert!(pages.child(&format!("\u{1f}{}:inner", child.0), isolated.0, 0, true));
+                assert!(pages.child("base", child.0, 0, false));
+                pages.presented_scene("inner", isolated.0, root(&isolated), [0.; 2], [50., 40.], false);
+                pages.presented_scene("moving", child.0, root(&child), [0.; 2], [0.; 2], false);
+                pages.draw(host.0, Surface { width: 120., height: 100., scale: 1., effects: false }).unwrap();
+                let (scene, _) = pages.finish_frame(Scene::default(), |_| None);
+                let mut capture = Capture::open(120., 100., 1.).unwrap();
+                capture.render(Revision { session: 1, display: 1, resources: 1 }, DisplayList::default()).unwrap();
+                let image = capture.present(scene).unwrap();
+                for (x, expected) in [(25, background), (45, panel), (80, ink)] {
+                    let pixel = image.get_pixel(x, 50).0;
+                    assert_eq!(u32::from_be_bytes(pixel), u32::from_str_radix(expected, 16).unwrap() << 8 | 255, "{x} {expected}");
+                }
+            }
+        }
+
+        #[test]
+        fn the_picture_of_a_pattern_is_kept_while_it_is_shown() {
+            let _guard = exclusive();
+            let page = Hosted::open(PAPER);
+            let mut pages = DesktopPages::default();
+            let mut show = |count, intensity| {
+                pages.frame();
+                page.theme(count, intensity, 0, 0.);
+                draw(&mut pages, &page, Split::default(), None)
+            };
+            loom_host_page_image_source(Some(answer));
+            let _original = stripes();
+            let first = show(2, 60).unwrap();
+            assert!(Rc::ptr_eq(&first, &show(2, 30).unwrap()));
+            let _replacement = stripes();
+            assert!(!Rc::ptr_eq(&first, &show(2, 60).unwrap()));
+            assert!(show(1, 0).is_none());
+            loom_host_page_image_source(None);
+            READY.take();
+        }
+
+        #[test]
+        fn the_picture_and_motion_of_a_pattern_painted_after_its_document_are_kept() {
+            let _guard = exclusive();
+            loom_host_page_image_source(Some(answer));
+            for way in ["above host views", "between host views", "in another host"] {
+                let _image = stripes();
+                let raised = way == "above host views";
+                let source = if raised { PAPER.replacen(".fillWidth()", ".aboveNatives().fillWidth()", 1) } else { PAPER.to_owned() };
+                let page = Hosted::open(&source);
+                let host = (way == "in another host").then(|| Hosted::open(r#"Media("screen:paper").frame(width: 120, height: 100)"#));
+                if host.is_some() {
+                    page.present_paper();
+                }
+                let mut pages = DesktopPages::default();
+                let motion = || loom_bridge::with_painted_page(page.0, |s| s.display.drawing().unwrap().pixels[0].clone()).unwrap();
+                let mut frame = || {
+                    pages.frame();
+                    page.theme(4, 60, 0, 0.);
+                    let part = if host.is_some() { 3 } else if raised { 2 } else { 1 };
+                    let holds = 1 << part;
+                    assert!(draw(&mut pages, &page, Split { part: 0, holds }, None).is_none(), "{way}");
+                    let split = if host.is_some() { Split::default() } else { Split { part, holds } };
+                    draw(&mut pages, &page, split, host.as_ref()).unwrap()
+                };
+                let picture = frame();
+                let first = motion();
+                assert!(Rc::ptr_eq(&picture, &frame()), "{way}");
+                assert!(Arc::ptr_eq(&first, &motion()), "{way}");
+                page.theme(4, 60, 3, 0.1);
+                assert_eq!(first, motion(), "{way}");
+                page.theme(4, 60, 3, 1.);
+                assert_ne!(first, motion(), "{way}");
+            }
+            loom_host_page_image_source(None);
+            READY.take();
+        }
     }
 
     #[test]
@@ -2411,6 +2983,59 @@ mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
+    fn detached_pictures_keep_host_text_tiles_between_draws() {
+        use crate::desktop::{media, stage::soft::panel, window::tests::text_page_config};
+        use desktop_text::{PageTextImage, PageTextImageRequest, loom_host_page_text_images, loom_host_page_text_images_source};
+
+        extern "C" fn supply(_: char_p::Raw, _: u64, _: PageTextImageRequest) {
+            ASKED.set(ASKED.get() + 1);
+            let handle = media::loom_image_create();
+            media::loom_image_push(handle, 1, 1, Some([255u8; 4].as_slice().into()));
+            let tile = PageTextImage { handle, width: 20., height: 20., ..Default::default() };
+            loom_host_page_text_images(20., 20., 0, c"".into(), [tile].as_slice().into());
+            media::loom_image_close(handle);
+        }
+
+        let _guard = exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let source = r#"VStack(spacing: 0) {
+            Text(spans: [["text": "*", "host": "a", "gen": 1]]).frame(width: 20, height: 20)
+            Text(spans: [["text": "*", "host": "b", "gen": 1]]).frame(width: 20, height: 20)
+            Text(spans: [["text": "*", "host": "c", "gen": 1]]).frame(width: 20, height: 20)
+        }"#;
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let measurements: Vec<_> = (0..4).flat_map(|at| [20., 200.].map(|width| (at, width, 20., 20.))).collect();
+        let config = text_page_config(1., 0, "*", &measurements);
+        let open = || loom_bridge::loom_page_open(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len()).id;
+        let mut pages = DesktopPages::default();
+        let (a, b) = (open(), open());
+        ASKED.set(0);
+        loom_host_page_text_images_source(Some(supply));
+        let draw = |handle, scale| {
+            panel::loom_panel_begin(200., 100.);
+            let surface = Surface { width: 200., height: 100., scale, effects: false };
+            let placing = Placing { x: 0., y: 0., opacity: 1., zoom: 1., is_flat: true, background: 0 };
+            assert!(pages.public_picture(handle, 0, surface, placing, false).unwrap());
+            let shown = panel::loom_panel_end(1, scale);
+            panel::loom_panel_close(1);
+            assert_eq!(shown.width, 200 * scale as u32);
+            ASKED.get()
+        };
+        let counts = [draw(a, 1.), draw(a, 1.), draw(b, 1.), draw(a, 1.), draw(a, 2.), draw(a, 2.)];
+        loom_host_page_text_images_source(None);
+        assert!(loom_bridge::loom_bridge_free(a) && loom_bridge::loom_bridge_free(b));
+        pages.frame();
+        assert!(pages.detached_text.take(a).is_empty());
+        assert_eq!(counts, [3, 3, 6, 6, 9, 9]);
+    }
+
+
+    #[cfg(feature = "capture")]
+    #[test]
     fn a_window_shows_all_of_its_hosted_pages() {
         use crate::desktop::window::tests::page_config;
         let _guard = exclusive();
@@ -2443,6 +3068,94 @@ mod tests {
     }
 
     #[cfg(feature = "capture")]
+    fn check_dust_composite(effect: &str, blink: Option<f64>) {
+        use super::super::{Capture, DisplayList};
+        use crate::desktop::window::{staged_at, tests::page_config, with_dust_pages};
+        let _guard = exclusive();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let empty = blink == Some(0.75);
+        let marker = if blink.is_some() { r#"Media("tick").frame(width: 8, height: 8).offset(x: 70)"# } else { "" };
+        let source = format!(r##"ZStack {{
+            Rect().fill("#ffffff").frame(width: 200, height: 100)
+            {marker}
+            ZStack {{ Media("dust").frame(width: 100, height: 80) }}.frame(width: 100, height: 80){effect}
+        }}.frame(width: 200, height: 100)"##);
+        let document = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+        let config = page_config(1., 0, &[]);
+        let handle = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len()).id;
+        let mut capture = Capture::open(200., 100., 1.).unwrap();
+        capture.render(Revision { session: 1, display: 1, resources: 1 }, DisplayList::default()).unwrap();
+        let word = loom_render::word_dust::HostedWord { rect: [0., 0., 64., 32.], births: 800., stream: 1, from: if empty { 0.75 } else { 0. }, until: 1. };
+        let mut pages = DesktopPages::default();
+        pages.frame();
+        let now = staged_at();
+        pages.begin_at(now);
+        if let Some(age) = blink { pages.blink("tick", 0x0000ffff, now - age, 0.5); }
+        assert!(pages.dust("dust", [100., 80.], 0xff0000ff, 0.75, false, word));
+        use crate::desktop::stage;
+        stage::begin(stage::rect(0., 0., 200., 100.), 1.);
+        let surface = Surface { width: 200., height: 100., scale: 1., effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: true, background: 0 };
+        assert!(pages.place(handle, surface, placing).unwrap());
+        let first = stage::end();
+        assert!(first.next_turn().is_some());
+        with_dust_pages(pages, || {
+            let red = |image: &image::RgbaImage| image.pixels().any(|pixel| pixel[0] > pixel[1]);
+            let original = capture.present(first.clone()).unwrap();
+            assert_eq!(red(&original), !empty, "initial image of {effect}");
+            let moved = first.step(now + 0.25).unwrap();
+            let next = capture.present(moved.clone()).unwrap();
+            assert!(red(&next), "second image of {effect}");
+            assert!(original != next);
+            let clear = moved.step(now + 1.5).unwrap();
+            assert_eq!(clear.dust_tick(), None);
+            let final_image = capture.present(clear.clone()).unwrap();
+            assert!(!red(&final_image));
+            if blink.is_some() {
+                let later = capture.present(clear.step(now + 2.1).unwrap()).unwrap();
+                assert!(later != final_image);
+                assert!(!red(&later));
+            } else {
+                assert_eq!(clear.next_turn(), None);
+            }
+        });
+        assert!(loom_bridge::loom_bridge_free(handle));
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_moves_and_clears_inside_a_blend() {
+        check_dust_composite(r#".blend("multiply")"#, None);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_moves_and_clears_under_a_blur() {
+        check_dust_composite(".blur(2)", None);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_moves_and_clears_under_a_rounded_clip() {
+        check_dust_composite(".cornerRadius(36).clip()", None);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_appears_after_an_initially_hidden_blink() {
+        check_dust_composite(".blur(2)", Some(0.75));
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_expiry_does_not_stop_a_neighboring_blink() {
+        check_dust_composite(".blur(2)", Some(0.));
+    }
+
+    #[cfg(feature = "capture")]
     #[test]
     fn a_cut_arc_next_to_a_blink_still_needs_its_page() {
         use crate::desktop::window::tests::open_page;
@@ -2467,6 +3180,52 @@ mod tests {
     }
 
     #[cfg(feature = "capture")]
+    #[test]
+    fn a_named_effect_holds_its_picture_while_the_page_moves_it() {
+        use crate::desktop::window::tests::open_page;
+        use loom_render::runtime::effects::{Options, Plan, Running};
+        let _guard = exclusive();
+        let handle = open_page("4c4f4f4d0400030007236666303030300723303066663030000000000004110003110005010a00033c0b00033c00020001a400020100110003110005020a00033c0b00033c000100000201020300000700", 1., false, false);
+        let source = loom_render::Frame { x: 0., y: 0., width: 40., height: 40. };
+        let target = loom_render::Frame { x: 100., ..source };
+        let plan = Plan::fly(source, target, &Options::default()).unwrap();
+        let running = [Running::new(1 << 63 | 9, "sticker", plan, 0.)];
+        let mut native = NativePage::default();
+        let decoded = resources::DecodedPicture::rgba(2, 1, &[128; 8]).unwrap();
+        ASKED.set(0);
+        READY.take();
+        loom_host_page_image_source(Some(answer));
+        loom_bridge::with_page_snapshot(handle, |snapshot| {
+            let at = |seconds| Snapshot { effects: &running, seconds, ..snapshot };
+            let mut shown = Vec::new();
+            NativePage::play_effects(&mut native.players, &mut native.pictures, &mut shown, &at(0.), false);
+            assert!(shown.is_empty());
+            READY.set(HostPicture { id: decoded.handle().unwrap(), width: 40., height: 20., ..Default::default() });
+            native.pictures.forget_checks();
+            NativePage::play_effects(&mut native.players, &mut native.pictures, &mut shown, &at(0.), false);
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].image, loom_render::Frame { x: 0., y: 10., width: 40., height: 20. });
+            let asked = ASKED.get();
+            let now = plan.duration / 2.;
+            NativePage::play_effects(&mut native.players, &mut native.pictures, &mut shown, &at(now), false);
+            assert_eq!(shown.len(), 2);
+            assert_eq!(shown[1].shape.frame, plan.frame_at(now));
+            assert_eq!(shown[1].handle, shown[0].handle);
+            assert_eq!(ASKED.get(), asked);
+            let changed = resources::DecodedPicture::rgba(1, 2, &[32; 8]).unwrap();
+            READY.set(HostPicture { id: changed.handle().unwrap(), width: 20., height: 40., ..Default::default() });
+            crate::desktop::media::named_pictures::loom_host_page_registered_image_changed();
+            NativePage::play_effects(&mut native.players, &mut native.pictures, &mut shown, &at(now), false);
+            assert_eq!(shown.len(), 3);
+            assert_eq!(shown[2].handle, changed.handle().unwrap());
+            assert_eq!(shown[2].shape.frame, shown[1].shape.frame);
+            assert_eq!(ASKED.get(), asked + 1);
+        }).unwrap();
+        loom_host_page_image_source(None);
+        READY.take();
+        assert!(loom_bridge::loom_bridge_free(handle));
+    }
+
     #[test]
     fn a_running_effect_is_left_out_of_the_public_scene_of_a_protected_page() {
         use crate::desktop::window::tests::open_page;
@@ -2624,6 +3383,49 @@ mod tests {
         let error = pages.draw(handle, Surface { scale: 0., ..surface }).unwrap_err();
         pages.failed(handle, error);
         assert_eq!(pages.finish_frame(Scene::default(), |_| unreachable!()).0.len(), 0);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn repeated_page_tracks_reuse_the_scene_until_their_view_ranges_change() {
+        use crate::desktop::{stage::{self, navigation::{LoomPageTrack, test_track}}, window::tests::page_config};
+        use loom_compiler::{Options, Trust, libraries::Libraries};
+        let _guard = exclusive();
+        let source = r##"ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 100, height: 60)
+            Rect().fill("#00ff00").frame(width: 60, height: 100)
+        }.fillWidth().fillHeight()"##;
+        let options = Options { trust: Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+        let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let config = page_config(1., 0, &[]);
+        let page = loom_bridge::loom_page_open(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(page.state, 0);
+        let surface = Surface { width: 200., height: 100., scale: 1., effects: true };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        let mut pages = DesktopPages::default();
+        let mut draw = |order: [usize; 2], time| {
+            pages.frame();
+            stage::begin(stage::rect(0., 0., 200., 100.), 1.);
+            for (index, first) in order.into_iter().enumerate() {
+                let spec = LoomPageTrack { view: index as u64, first, end: first + 1, views: 2, tracks: 2,
+                    width: 200., height: 100., time, ..Default::default() };
+                assert!(test_track(spec, [40., 200.][index], 0., 1.));
+            }
+            assert!(pages.place(page.id, surface, placing).unwrap());
+            let cuts = stage::stage(|s| s.navigation.marks.clone());
+            let frame = pages.last().unwrap().presenter.scene.as_ref().unwrap().frame.clone().unwrap();
+            let _ = pages.finish_frame(stage::end(), |_| None);
+            (cuts, frame)
+        };
+        let (first, start) = draw([0, 1], 10.);
+        let (same, moved) = draw([0, 1], 10.1);
+        let (flipped, back) = draw([1, 0], 10.2);
+        assert!(!first.is_empty());
+        assert_eq!(same, first);
+        assert!(std::rc::Rc::ptr_eq(&start, &moved));
+        assert_ne!(flipped, first);
+        assert!(!std::rc::Rc::ptr_eq(&start, &back));
+        assert!(loom_bridge::loom_bridge_free(page.id));
     }
 
     #[cfg(feature = "capture")]
@@ -2911,6 +3713,67 @@ mod tests {
             .unwrap();
         let result = draw(hovered);
         assert!(matches!(result, (1, 1, Damage::Pixels { .. })), "{result:?}");
+    }
+
+    #[test]
+    fn offscreen_list_arrivals_reuse_prepared_text_but_visible_changes_do_not() {
+        use loom_render::runtime::{PageEvent, SlotId, StateInput};
+        use loom_render::runtime::ListOp;
+        let _guard = exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let source = r#"
+            state rows = []
+            ScrollView {
+                List {
+                    for row in rows key row.id {
+                        Text(row.text).font(size: 14).frame(height: 40).fillWidth()
+                    }
+                }
+            }
+        "#;
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None,
+            libraries: &loom_compiler::libraries::Libraries::standard(), resolver: None,
+            source_id: None, lints: false, pixels: false,
+        };
+        let data = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let Rows { mut page, mut host, mut native, mut presenter, .. } = Rows::open(&data);
+        let labels: Vec<_> = (0..100).map(|i| format!("Message {i}")).collect();
+        let records: Vec<_> = labels.iter().enumerate().map(|(i, text)| [
+            ("id", StateInput::Int(i as i64)), ("text", StateInput::Text(text)),
+        ]).collect();
+        let items: Vec<_> = records.iter().map(|record| StateInput::Record(record)).collect();
+        let mut surface = PageSurface { now: 1., ..window() };
+        let screen = Surface { width: 100., height: 200., scale: 1., effects: false };
+        let mut draw = |snapshot: Snapshot<'_, '_>| {
+            native.prepare(&snapshot, |_| false).unwrap();
+            let scene = native.resources.scene(&snapshot, Prepared::default()).with_scene_generation(native.generation());
+            let damage = presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+            (native.text_cache.reused_before(snapshot.session.revision()), damage)
+        };
+        draw(page.step(&[PageEvent::Set(SlotId(0), StateInput::List(&items))], &[], surface, &mut host).unwrap());
+        surface.now = 3.;
+        draw(page.step(&[], &[], surface, &mut host).unwrap());
+        let before = page.snapshot().unwrap().session.revision();
+        let arrival = [("id", StateInput::Int(100)), ("text", StateInput::Text("Arrival"))];
+        let ops = [ListOp::Insert { at: 100, record: StateInput::Record(&arrival) }];
+        fn event<'a>(ops: &'a [ListOp<'a>]) -> PageEvent<'a> { PageEvent::ListOps { slot: SlotId(0), field: None, generation: None, ops } }
+        surface.now += 1.;
+        let snapshot = page.step(&[event(&ops)], &[], surface, &mut host).unwrap();
+        assert!(snapshot.session.revision() > before);
+        assert!(snapshot.session.row_resources_follow(before));
+        assert!(snapshot.display.drawing().unwrap().kept_commands() > 0);
+        let (reused, _) = draw(snapshot);
+        assert!(reused > 0, "the retained text should bypass the full request");
+        let fields = [("text", StateInput::Text("Changed"))];
+        let ops = [ListOp::Patch { key: StateInput::Int(0), at: Some(0), fields: &fields }];
+        let before = page.snapshot().unwrap().session.revision();
+        surface.now += 1.;
+        let snapshot = page.step(&[event(&ops)], &[], surface, &mut host).unwrap();
+        assert!(!snapshot.session.row_resources_follow(before));
+        let (reused, damage) = draw(snapshot);
+        assert_eq!(reused, 0);
+        assert_ne!(damage, super::super::Damage::None);
     }
 
     #[test]

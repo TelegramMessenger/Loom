@@ -1088,3 +1088,148 @@ VStack(spacing: 4) {
         ("recording".into(), "No frame at step 0, retained 0".into())
     );
 }
+
+#[test]
+fn inspector_focuses_and_types_into_code_token_and_key_entry_fields() {
+    let source = r#"meta width = 320
+meta height = 300
+state code = ""
+state securePin = ""
+state secretLen = 0
+state query = ""
+state amount = ""
+VStack(spacing: 8) {
+    CodeField(count: 4, code: $code).id("code")
+    CodeField(count: 4, code: $securePin).secure(true).id("secure-code")
+    CodeField(count: 4).secretField("auth.pin").onChange { secretLen = newValue.length }.id("secret-code")
+    TokenField("To", text: $query, tokens: [["id": 1, "title": "Ada"]]).id("tokens")
+    KeyEntry(text: amount, selection: [0, 0]).onChange { if newValue.kind == "insert" { amount = amount + newValue.text } }.id("entry")
+    Text("code=" + code + " slen=" + str(secretLen) + " q=" + query + " amt=" + amount).id("out")
+    Text("echo=" + securePin).id("echo")
+}
+"#;
+    let s = Session::start_with(source, true);
+    let element = |id: &str| {
+        let reply = s.ok("tree", "");
+        reply.field("loom").as_list().unwrap()[0]
+            .field("elements")
+            .as_list()
+            .unwrap()
+            .iter()
+            .find(|e| e.string("id") == Some(id))
+            .unwrap()
+            .clone()
+    };
+    s.ok("click", "\"id\":\"code\"");
+    assert!(element("code").field("focused").is_truthy());
+    s.ok("type", "\"text\":\"1234\"");
+
+    s.ok("click", "\"id\":\"secure-code\"");
+    assert!(element("secure-code").field("focused").is_truthy());
+    s.ok("type", "\"text\":\"5678\"");
+
+    s.ok("click", "\"id\":\"secret-code\"");
+    assert!(element("secret-code").field("focused").is_truthy());
+    s.ok("type", "\"text\":\"9012\"");
+
+    s.ok("click", "\"id\":\"tokens\"");
+    assert!(element("tokens").field("focused").is_truthy());
+    s.ok("type", "\"text\":\"Bob\"");
+
+    s.ok("click", "\"id\":\"entry\"");
+    assert!(element("entry").field("focused").is_truthy());
+    s.ok("type", "\"text\":\"77\"");
+
+    assert_eq!(
+        element("out").string("text"),
+        Some("code=1234 slen=4 q=Bob amt=77")
+    );
+    let tree = loom_tools::protocol::encode(&s.ok("tree", ""));
+    assert!(!tree.contains("5678"), "{tree}");
+    assert!(!tree.contains("9012"), "{tree}");
+    assert_eq!(element("secure-code").string("text"), Some("<redacted>"));
+    assert_eq!(element("echo").string("text"), Some("<redacted>"));
+}
+
+#[test]
+fn inspector_does_not_focus_or_type_into_disabled_code_token_or_key_entry() {
+    let source = r#"meta width = 320
+meta height = 240
+state code = ""
+state query = ""
+state amount = ""
+VStack(spacing: 8) {
+    CodeField(count: 4, code: $code).disabled(true).id("code")
+    TokenField("To", text: $query, tokens: []).disabled(true).id("tokens")
+    KeyEntry(text: amount, selection: [0, 0]).disabled(true).onChange { amount = amount + newValue.text }.id("entry")
+    Text("[" + code + "|" + query + "|" + amount + "]").id("out")
+}
+"#;
+    let s = Session::start_with(source, true);
+    let element = |id: &str| {
+        let reply = s.ok("tree", "");
+        reply.field("loom").as_list().unwrap()[0]
+            .field("elements")
+            .as_list()
+            .unwrap()
+            .iter()
+            .find(|e| e.string("id") == Some(id))
+            .unwrap()
+            .clone()
+    };
+    for id in ["code", "tokens", "entry"] {
+        s.ok("click", &format!("\"id\":\"{id}\""));
+        assert!(!element(id).field("focused").is_truthy(), "{id}");
+        s.ok("type", "\"text\":\"99\"");
+    }
+    assert_eq!(element("out").string("text"), Some("[||]"));
+}
+
+#[test]
+fn inspector_typing_keeps_a_single_policy_for_live_and_removed_fields() {
+    let s = Session::start_with(r#"meta width = 320
+meta height = 360
+state pin = ""
+state query = ""
+state amount = ""
+state show = true
+VStack {
+    if show {
+        CodeField(count: 6, code: $pin).secure(true).id("pin")
+        TokenField("To", text: $query, tokens: []).secure(true).id("query")
+        KeyEntry(text: amount, selection: [0,0]).secure(true).onChange { amount += newValue.text }.id("entry")
+    }
+    Text("Copy " + pin).id("echo")
+    Text("To " + query).id("to")
+    Text("Entry " + amount).id("amount")
+    Button("Done") { show = false }.id("done")
+}"#, true);
+    for (id, value) in [("pin", "581937"), ("query", "TestWord"), ("entry", "659287")] {
+        s.ok("click", &format!(r#""id":"{id}""#));
+        let result = s.call("type", &format!(r#""text":"{value}""#));
+        assert!(result.field("ok").is_truthy());
+        assert!(!loom_tools::protocol::encode(&result).contains(value));
+    }
+    let tree = || loom_tools::protocol::encode(&s.ok("tree", ""));
+    let first = tree();
+    assert!(first.contains("<redacted>"));
+    s.ok("click", r#""id":"done""#);
+    let last = tree();
+    for value in ["581937", "TestWord", "659287"] {
+        assert!(!first.contains(value) && !last.contains(value));
+        assert!(!s.text_shown(value));
+    }
+}
+
+#[test]
+fn inspector_typing_error_only_identifies_the_field() {
+    let s = Session::start_with(
+        r#"CodeField(count: 6).secretField("auth.code").id("code")"#,
+        true,
+    );
+    s.ok("click", r#""id":"code""#);
+    let reply = s.call("type", r#""text":"581937""#);
+    assert!(!reply.field("ok").is_truthy());
+    assert!(reply.string("message").unwrap().contains("#code"));
+    assert!(!loom_tools::protocol::encode(&reply).contains("581937"));
+}

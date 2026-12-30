@@ -86,6 +86,10 @@ impl Updates {
         self.now = self.next.take();
     }
 
+    pub(super) fn suppresses_structural_rows(&self) -> bool {
+        self.suppress_rows && self.coming().is_none_or(|update| update.only_moves)
+    }
+
     pub fn coming(&self) -> Option<Update> {
         self.now.or(self.next)
     }
@@ -332,7 +336,7 @@ impl PageLayout {
         self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).is_some_and(|m| m.duration > 0.)
     }
 
-    fn holds_row_motion(&self, e: u32) -> bool {
+    pub(super) fn holds_row_motion(&self, e: u32) -> bool {
         if self.moves_itself(e) {
             return false;
         }
@@ -413,7 +417,7 @@ impl PageLayout {
             let held = if !is_animated || tree.n(scroll).kind == Kind::HScroll {
                 by[1]
             } else {
-                drift.unwrap_or(if tree.sticks_to_bottom(scroll) { 0.0 } else { by[1] })
+                if tree.sticks_to_bottom(scroll) { 0.0 } else { drift.unwrap_or(by[1]) }
             };
             let slid = by[1] - held;
             let slid = [0.0, if slid.abs() < 0.01 { 0.0 } else { slid }];

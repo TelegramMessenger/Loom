@@ -6,6 +6,8 @@ use loom_tools::{
 };
 use std::{fs, path::Path};
 
+mod support;
+
 const PAGE: &str = r#"
 import shop
 state item = "tea"
@@ -167,6 +169,80 @@ fn run_records_what_a_scenario_does() {
         "loomc run requires --journal <out.json>"
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn run_keeps_the_call_result_state_and_event_in_order() {
+    let root = support::Folder::new();
+    let page = root.join("journal.loom");
+    let output = root.join("journal.json");
+    fs::write(
+        &page,
+        r#"
+import text
+state digits = ""
+Button("Go") {
+    digits = text.digits("a42")
+    emit("done", digits)
+}.id("go")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("journal.mock.json"),
+        r#"{"actions":[{"tap":"go"}]}"#,
+    )
+    .unwrap();
+    let args = [page.to_str().unwrap(), "--journal", output.to_str().unwrap()].map(str::to_owned);
+    command(&args, Fonts::Fixed).unwrap();
+    assert_eq!(
+        lines(&output),
+        [
+            r#"call text.digits ["a42"] "42""#,
+            r#"state digits "42" """#,
+            r#"event done ["42"]"#,
+        ]
+    );
+}
+
+#[test]
+fn run_writes_a_journal_for_a_state_change_and_a_failed_tap() {
+    let root = support::Folder::new();
+    let page = root.join("count.loom");
+    let output = root.join("journal.json");
+    fs::write(
+        &page,
+        r#"
+state n = 0
+on bump() { n = n + 1 }
+Text("\(n)").id("count")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("count.mock.json"),
+        r#"{"scenarios":{
+        "ok":{"actions":[{"handle":"bump"}]},
+        "broken":{"actions":[{"tap":"absent"}]}
+    }}"#,
+    )
+    .unwrap();
+    let run = |scenario| {
+        let args = [
+            page.to_str().unwrap(),
+            "--journal",
+            output.to_str().unwrap(),
+            "--scenario",
+            scenario,
+        ]
+        .map(str::to_owned);
+        command(&args, Fonts::Fixed)
+    };
+    run("ok").unwrap();
+    assert!(lines(&output).iter().any(|entry| entry == "state n 1 0"));
+    let error = run("broken").unwrap_err();
+    assert!(error.contains("absent"), "{error}");
+    assert_eq!(lines(&output), [format!("error {error}")]);
 }
 
 fn journal_path_before_write(path: &Path) -> std::path::PathBuf {
@@ -434,4 +510,39 @@ fn run_loads_sidecar_libraries_json() {
         LIBRARY
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn journal_keeps_typing_private_for_bindings_and_change_handlers() {
+    let root = std::env::temp_dir().join(format!("loom-run-typing-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let page = root.join("typing.loom");
+    let journal = root.join("journal.json");
+    fs::write(&page, r#"state pin = ""
+state amount = ""
+state token = ""
+state visible = true
+VStack {
+    if visible {
+        CodeField(count: 6, code: $pin).secure(true).id("pin")
+        TokenField("To", text: $token, tokens: []).secure(true).id("query")
+        KeyEntry(text: amount, selection: [0,0]).secure(true).onChange { amount += newValue.text }.id("entry")
+        CodeField(count: 6).secretField("code").onChange { emit("length", newValue.length) }.id("code")
+    }
+    Button("Done") { visible = false }.id("done")
+    Button("Read") { emit("read", pin, token, amount) }.id("read")
+}"#).unwrap();
+    fs::write(root.join("typing.mock.json"), r#"{"scenarios":{"input":{"actions":[
+        {"type":["pin","581937"]},{"type":["query","TestWord"]},{"type":["entry","659287"]},
+        {"type":["code","473176"]},{"tap":"done"},{"tap":"read"}]}}}"#).unwrap();
+    command(&[
+        page.display().to_string(), "--scenario".into(), "input".into(),
+        "--journal".into(), journal.display().to_string(),
+    ], Fonts::Fixed).unwrap();
+    let text = fs::read_to_string(journal).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    assert!(text.contains("read") && text.contains("length") && text.contains("<redacted>"));
+    for value in ["581937", "TestWord", "659287", "473176"] {
+        assert!(!text.contains(value));
+    }
 }

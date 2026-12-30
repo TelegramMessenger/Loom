@@ -375,6 +375,83 @@ fn native_pulses_keep_only_the_named_rect_at_zero_opacity() {
 }
 
 #[test]
+fn a_zero_size_spacer_keeps_its_keyframes_without_requesting_frames() {
+    let size = Size { width: 420., height: 300. };
+    for native in [false, true] {
+        let mut page = repeaters(1);
+        page.native_loops = native;
+        let spacer = page.layout.tree.children(page.root())[0];
+        page.layout.tree.m(spacer).kind = Kind::Spacer;
+        page.layout.tree.m(spacer).name = crate::layout::page::label("marker").unwrap();
+        page.layout.tree.put(spacer, Frame::default());
+        let opacity = Input::List(&[Input::Double(0.), Input::Double(1.)]);
+        let scale = Input::List(&[Input::Double(0.5), Input::Double(1.)]);
+        animate(&mut page, spacer, &[
+            ("opacity", opacity), ("scale", scale), ("duration", Input::Double(0.35)), ("curve", Input::Text("linear")),
+        ]);
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        assert_eq!(requested_frames(&mut page, &mut scene, size, 1), 0);
+        assert!(page.plays_keyframes(spacer, 0.175));
+        let sample = page.movers.keyed_opacity(&page.layout.tree, spacer, 0.175).unwrap();
+        assert!((sample - 0.5).abs() < 0.0001);
+        if !native {
+            page.layout.tree.put(spacer, Frame { width: 20., height: 20., ..Frame::default() });
+            let mut visible = Scene::default();
+            page.scene_at(Stage::at(0.21), size, Grid::default(), &mut visible);
+            assert_eq!(visible.wake, Some(FRAME));
+            let revealed = page.movers.shown(spacer).unwrap();
+            assert!((revealed.opacity - 0.6).abs() < 0.0001);
+            assert!((revealed.turn.scale[0] - 0.8).abs() < 0.0001);
+        }
+        assert!(!page.plays_keyframes(spacer, 0.4));
+    }
+}
+
+#[test]
+fn a_zero_size_spacer_does_not_extend_a_visible_fade() {
+    let mut page = repeaters(2);
+    let kids = page.layout.tree.children(page.root());
+    let (spacer, dot) = (kids[0], kids[1]);
+    page.layout.tree.m(spacer).kind = Kind::Spacer;
+    page.layout.tree.put(spacer, Frame::default());
+    let opacity = Input::List(&[Input::Double(0.), Input::Double(1.)]);
+    animate(&mut page, spacer, &[("opacity", opacity), ("duration", Input::Double(0.35))]);
+    animate(&mut page, dot, &[("opacity", opacity), ("duration", Input::Double(0.15))]);
+    let mut scene = Scene::default();
+    let size = Size { width: 420., height: 300. };
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    assert_eq!(requested_frames(&mut page, &mut scene, size, 1), 9);
+    assert!(page.plays_keyframes(spacer, 0.15));
+}
+
+#[test]
+fn a_zero_size_spacer_can_still_grow_or_move_a_visible_child() {
+    for child in [false, true] {
+        let mut page = repeaters(2);
+        let root = page.root();
+        let spacer = page.layout.tree.children(root)[0];
+        let dot = page.layout.tree.children(root)[1];
+        page.layout.tree.set_children(root, &[spacer]);
+        page.layout.tree.m(spacer).kind = Kind::Spacer;
+        page.layout.tree.put(spacer, Frame::default());
+        let values = Input::List(&[Input::Int(0), Input::Int(20)]);
+        let duration = ("duration", Input::Double(0.35));
+        if child {
+            page.effects.remove(&dot);
+            page.layout.tree.set_children(spacer, &[dot]);
+            animate(&mut page, spacer, &[("x", values), duration]);
+        } else {
+            animate(&mut page, spacer, &[("width", values), ("height", values), duration]);
+        }
+        let mut scene = Scene::default();
+        let size = Size { width: 420., height: 300. };
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        assert_eq!(requested_frames(&mut page, &mut scene, size, 1), 21);
+    }
+}
+
+#[test]
 fn empty_or_invisible_leaf_does_not_wake_forever_for_repeats() {
     let mut page = repeaters(3);
     let root = page.root();
@@ -795,9 +872,9 @@ fn invisible_repeats_rejoin_the_continuously_drawn_scene() {
         reference.scene_at(stage, full, Grid::default(), &mut always);
         skips += page.movers.naps.skipped;
         if clipped || hidden {
-            assert_eq!(scene.wake, None);
+            assert_eq!(scene.frame_wake(), None);
         } else {
-            assert_eq!(scene.wake, Some(FRAME));
+            assert_eq!(scene.frame_wake(), Some(FRAME));
             assert_eq!(scene.commands, always.commands);
         }
     }
@@ -1266,7 +1343,7 @@ fn random_cycles_never_hide_what_can_be_seen() {
             reference.scene_at(Stage::at(time), size, Grid::default(), &mut always);
             if fresh || due <= time + 1e-9 {
                 page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
-                due = scene.wake.map_or(f64::INFINITY, |wake| time + wake);
+                due = scene.frame_wake().map_or(f64::INFINITY, |wake| time + wake);
                 fresh = false;
             } else {
                 asleep += 1;
@@ -1281,7 +1358,7 @@ fn random_cycles_never_hide_what_can_be_seen() {
                         (Some(a), None) => a.1,
                         (None, None) => false,
                     };
-                    assert!(!differs, "round {round} tick {tick} time {time} size {size:?} wake {:?} element {e}\n{mine:?}\n{all:?}\n{story}", scene.wake);
+                    assert!(!differs, "round {round} tick {tick} time {time} size {size:?} wake {:?} element {e}\n{mine:?}\n{all:?}\n{story}", scene.frame_wake());
                 }
             }
         }

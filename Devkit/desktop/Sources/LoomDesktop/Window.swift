@@ -30,12 +30,10 @@ enum Desktop {
     private static var shownAt = 0.0
     static var nextFrame: Double?
     private static var playsUntil: Double?
-    static var draw: ((Double) -> Void)?
     static var drawsFrames: Bool {
         get { RenderWindows.drawsFrames }
         set { RenderWindows.drawsFrames = newValue }
     }
-    static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
     static var problem: Error?
 
@@ -132,7 +130,6 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     SystemDisplay.followRenderer()
     RenderWindows.parts[RenderWindows.current.id] = nil
     Desktop.drawsFrames = true
-    if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
     Shot.advance(to: now)
     RenderWindows.followFocus()
@@ -159,8 +156,9 @@ func goBack() {
     }
 }
 
-func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
+func mouse(_ told: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
+    let kind = told == 6 ? 0 : told
     if kind == 1 || kind == 2, button > 2 {
         if kind == 1, button == 3 { goBack() }
         return
@@ -193,8 +191,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     if kind == 1 { Desktop.documents?.leavePopovers(at: p) }
     let taken = Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true
     if button == 2 { Desktop.window.tookWheelPress = kind == 1 && (taken || Desktop.screen?.showsMenu == true) }
-    if taken { return }
-    guard let screen = Desktop.screen else { return }
+    guard !taken, told != 6, let screen = Desktop.screen else { return }
     let selected = Desktop.stage?.isTyping == true ? screen.selectedText : nil
     defer { if kind == 0 || button == 0 { Desktop.stage?.yieldTyping(to: screen, selected: selected) } }
     let drawn = Desktop.stage?.drawn(p, held: kind == 2 || (kind == 0 && button == 1)) ?? p
@@ -402,7 +399,7 @@ private func pinched(_ gesture: LoomEventKind, _ kind: UInt32, _ x: Float, _ y: 
 }
 
 #if LOOM_CAPTURE
-private func deliverReplies() {
+func deliverReplies() {
     for _ in 0..<4 { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
 }
 

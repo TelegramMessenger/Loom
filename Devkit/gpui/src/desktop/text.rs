@@ -1,4 +1,3 @@
-use super::stages;
 use gpui::{
     App, Bounds, DecorationRun, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, RenderGlyphParams, ShapedGlyph, ShapedGlyphs, ShapedLine, ShapedRun, SharedString,
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
@@ -51,12 +50,14 @@ struct Span {
     style: Style,
 }
 
+#[derive(Clone)]
 struct Gap {
     glyph: usize,
     end: usize,
     width: f32,
 }
 
+#[derive(Clone)]
 struct Segment {
     x: f32,
     width: f32,
@@ -70,6 +71,7 @@ struct Segment {
     clusters: OnceCell<Vec<Cluster>>,
 }
 
+#[derive(Clone)]
 struct Cluster {
     index: usize,
     left: f32,
@@ -299,6 +301,11 @@ impl Storage {
     }
 }
 
+fn uses_system_line(requested: &str, resolved: &str) -> bool {
+    let family = if cfg!(target_os = "linux") && !requested.is_empty() { requested } else { resolved };
+    family == ".SystemUIFont"
+}
+
 fn system_line(size: f32) -> Option<[f32; 2]> {
     (!cfg!(target_os = "macos")).then(|| [1950., 494.].map(|units| (f64::from(size) * units / 2048.) as f32))
 }
@@ -310,6 +317,7 @@ pub struct Block {
     descent: f32,
 }
 
+#[derive(Clone)]
 enum Part {
     Whole,
     Bars,
@@ -530,6 +538,8 @@ pub(super) mod private;
 mod registered;
 mod zoomed;
 pub(super) use zoomed::{sweep, waits};
+#[cfg(all(test, feature = "capture"))]
+pub(super) use zoomed::kept_emoji;
 
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| {
@@ -2146,7 +2156,7 @@ impl Block {
 
     fn line_height(&self) -> [f32; 2] {
         let base = self.source.as_ref().map(|source| &source.base);
-        let system = base.filter(|base| base.font.family == ".SystemUIFont").and_then(|base| system_line(base.size));
+        let system = base.filter(|base| uses_system_line(&base.asked.0, &base.font.family)).and_then(|base| system_line(base.size));
         system.unwrap_or([self.ascent, self.descent])
     }
 
@@ -2187,7 +2197,7 @@ impl Block {
         let (Some(area), Some((line, segments, part))) = (self.area(line, x, baseline, scale), self.drawing(line)) else { return };
         let clip = window.content_mask().bounds;
         if !area.intersects(&clip) {
-            if let Some(kept) = &mut letters.kept && !clip.is_empty() && area.intersects(&clip.dilate(px(48.))) {
+            if let Some(kept) = &mut letters.kept && !clip.is_empty() && kept.near(area, clip) {
                 kept.ahead(look, window, cx);
             }
             return;
@@ -2301,6 +2311,14 @@ pub(super) struct Letters {
 }
 
 impl Letters {
+    pub(super) fn scroll(backward: bool) -> Self {
+        Self { kept: Some(KeptLines::scroll(backward)), ..Self::default() }
+    }
+
+    pub(super) fn scrolling(&self) -> bool {
+        self.kept.as_ref().is_some_and(KeptLines::scrolling)
+    }
+
     pub(super) fn after(last: Rc<ShownLines>) -> Self {
         Self { kept: Some(KeptLines::after(last)), ..Self::default() }
     }
@@ -2746,7 +2764,6 @@ fn private_layout(system: &WindowTextSystem) -> WindowTextSystem {
 
 #[ffi_export]
 pub fn loom_text_private_end() -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     STATE.with_borrow_mut(|s| {
         let text = std::mem::take(&mut s.text);
         let spans = std::mem::take(&mut s.spans);
@@ -2761,7 +2778,6 @@ pub fn loom_text_private_end() -> u32 {
 
 #[ffi_export]
 pub fn loom_text_end() -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     STATE.with_borrow_mut(|s| {
         let Some(system) = s.system.clone() else { return 0 };
         let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
@@ -2873,7 +2889,6 @@ fn shape_paragraph(text: &str, family: &str, size: f32, weight: f32, flags: u32,
 }
 
 fn shape_layout(text: &str, family: &str, size: f32, weight: f32, flags: u32, kern: f32, private: bool) -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     let Some(system) = system() else { return 0 };
     if text.is_empty() || text.len() > MAX_TEXT {
         return 0;
@@ -2903,7 +2918,6 @@ pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
 }
 
 fn measure_breaks(text: &str) -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     STATE.with_borrow_mut(|s| {
         let blocks = text.as_bytes().chunks_exact(64).zip(s.broken.as_bytes().chunks_exact(64)).take_while(|(a, b)| a == b).count() * 64;
         let same = blocks + text.bytes().skip(blocks).zip(s.broken.bytes().skip(blocks)).take_while(|(a, b)| a == b).count();
@@ -2942,7 +2956,6 @@ pub fn loom_text_levels(text: char_p::Ref<'_>) -> u32 {
 }
 
 fn measure_levels(text: &str) -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     let parts = ReadingOrder::of(text).map_or_else(Vec::new, |order| order.parts(text));
     STATE.with_borrow_mut(|s| {
         s.parts = parts;
@@ -2989,7 +3002,7 @@ fn measure_face(family: &str, size: f32, weight: f32, flags: u32) -> (LoomTextFa
         cap_height: system.cap_height(id, px(clamped_size)).into(),
         x_height: system.x_height(id, px(clamped_size)).into(),
     };
-    let measured = (metrics, font.family == ".SystemUIFont");
+    let measured = (metrics, uses_system_line(family, &font.family));
     STATE.with_borrow_mut(|s| {
         if s.face_metrics.len() >= 256 {
             s.face_metrics.clear();
@@ -4576,6 +4589,33 @@ pub mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
+    fn a_missing_named_face_keeps_the_metrics_of_the_bundled_letters() {
+        use crate::desktop::runtime_render::resources::{Face, Row, Span};
+        use loom_render::TableRange;
+
+        install_bundled();
+        let bytes = TableRange { start: 0, count: 2 };
+        let face = Face { family: "DejaVu Sans Mono", size: 12., weight: 700., flags: 0, color: 255 };
+        let span = Span { bytes, face, gap: 0., kern: 0., attachment: None };
+        let actual = text_font(shared_family(face.family), face.weight, face.flags, 0.);
+        assert_eq!(actual.family.as_ref(), ".SystemUIFont");
+        let raw = loom_text_face(c"DejaVu Sans Mono".into(), face.size, face.weight, face.flags);
+        assert!(raw.ascent > 0. && raw.descent > 0.);
+        let height = [raw.ascent, raw.descent];
+        let system = system_line(face.size).unwrap();
+        assert_ne!(height, system);
+        for (face, expected) in [(face, height), (Face { family: ".SystemUIFont", ..face }, system)] {
+            let measured = batch::metrics(face);
+            assert_eq!([measured.ascent, measured.descent], expected);
+            let id = batch::prepare("Ag", face, &[Span { face, ..span }], &[Row { bytes, cut: None }]);
+            assert_ne!(id, 0);
+            assert_eq!([loom_text_ascent(id), loom_text_descent(id)], expected);
+            loom_text_free(id);
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn code_has_one_width_for_every_letter() {
         std::thread::spawn(|| {
             assert!(loom_ink_begin());
@@ -4724,6 +4764,38 @@ pub mod tests {
         }
         STATE.with_borrow_mut(|s| (s.base, s.rows) = (Some(base.clone()), rows.to_vec()));
         loom_text_end()
+    }
+
+    #[test]
+    fn a_returning_row_reuses_its_text_after_the_last_display_reader_leaves() {
+        reset();
+        install(system());
+        let base = style(400., 0.);
+        let rows = [Row { range: 0..11, cut: None }];
+        let mut first = batch::Retained::default();
+        let mut second = batch::Retained::default();
+        let id = laid_out(&[("see you now", base.clone())], &base, &rows);
+        let original = Rc::downgrade(&block(id).unwrap());
+        first.replace([id].into_iter());
+        second.replace([id].into_iter());
+        batch::release(id);
+        drop(first);
+        assert!(block(id).is_some());
+        drop(second);
+        assert!(block(id).is_none());
+
+        let mut reused = 0;
+        for text in ["see you now", "see you too", "see you now"] {
+            let id = laid_out(&[(text, base.clone())], &base, &rows);
+            let current = block(id).unwrap();
+            assert_eq!(current.source.as_ref().unwrap().text, text);
+            let same = original.ptr_eq(&Rc::downgrade(&current));
+            assert_eq!(same, text == "see you now");
+            reused += usize::from(same);
+            batch::release(id);
+        }
+        assert_eq!(reused, 2);
+        reset();
     }
 
     #[test]

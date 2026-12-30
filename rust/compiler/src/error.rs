@@ -29,6 +29,12 @@ impl TypeCompletion {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+struct WarningDetails {
+    lint: Option<&'static str>,
+    module_warnings: Option<Vec<CompileError>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompileError {
     pub completion: Option<Box<TypeCompletion>>,
@@ -39,7 +45,7 @@ pub struct CompileError {
     pub in_prelude: bool,
     pub strict: bool,
     pub fix: Option<Box<Fix>>,
-    pub module_warnings: Option<Box<[CompileError]>>,
+    warnings: Option<Box<WarningDetails>>,
     pub(crate) origin: u64,
 }
 
@@ -54,9 +60,30 @@ impl CompileError {
             in_prelude: false,
             strict: false,
             fix: None,
-            module_warnings: None,
+            warnings: None,
             origin: 0,
         }
+    }
+
+    pub fn linted(mut self, name: &'static str) -> Self {
+        self.warnings.get_or_insert_with(Default::default).lint = Some(name);
+        self
+    }
+
+    pub fn lint(&self) -> Option<&'static str> {
+        self.warnings.as_ref()?.lint
+    }
+
+    pub fn module_warnings(&self) -> Option<&[CompileError]> {
+        self.warnings.as_ref()?.module_warnings.as_deref()
+    }
+
+    pub fn into_module_warnings(self) -> Option<Vec<CompileError>> {
+        self.warnings?.module_warnings
+    }
+
+    pub(crate) fn set_module_warnings(&mut self, warnings: Vec<CompileError>) {
+        self.warnings.get_or_insert_with(Default::default).module_warnings = Some(warnings);
     }
 
     pub fn excerpt(&self, source: &str, width: usize) -> Option<String> {

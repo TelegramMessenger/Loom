@@ -206,6 +206,29 @@ fn the_rows_on_screen_are_pinned() {
 }
 
 #[test]
+fn vertical_and_horizontal_lists_use_matching_scroll_axis() {
+    let vertical = Shown::column();
+    let vertical_list = vertical.lists()[0];
+    let (vertical_scroll, vertical_top) = list_place(&vertical.page.layout.tree, vertical_list).unwrap();
+    assert_eq!(vertical_scroll, vertical.page.root);
+    assert_eq!(vertical_scroll, vertical.scroll());
+    assert_eq!(vertical_top, 35.);
+    assert_eq!(vertical.page.layout.tree.n(vertical_scroll).kind, Kind::Scroll);
+
+    let horizontal = Shown::strip(false);
+    let horizontal_list = horizontal.lists()[0];
+    let (horizontal_scroll, _) = list_place(&horizontal.page.layout.tree, horizontal_list).unwrap();
+    assert_eq!(horizontal_scroll, horizontal.page.root);
+    assert_eq!(horizontal.page.layout.tree.n(horizontal_scroll).kind, Kind::HScroll);
+
+    let mut flat = Tree::new();
+    let list = flat.create_default(Kind::List);
+    let rows = flat.create_default(Kind::ForEach);
+    flat.set_children(list, &[rows]);
+    assert!(list_place(&flat, rows).is_none());
+}
+
+#[test]
 fn missing_and_empty_rows_are_not_pinned() {
     let mut page = Shown::column();
     assert!(PageLayout::can_pin_row(42., 18., 45., false, false));

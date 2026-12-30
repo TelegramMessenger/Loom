@@ -247,8 +247,12 @@ impl Display {
     }
 
     pub fn show_texture(&mut self, layout: &PageLayout, source: u32, grid: Grid) -> Option<Size> {
+        self.show_picture(layout, source, grid, None)
+    }
+
+    pub fn show_picture(&mut self, layout: &PageLayout, source: u32, grid: Grid, viewport: Option<Size>) -> Option<Size> {
         let mut drawing = self.drawing.take().unwrap_or_default();
-        let size = layout.texture_scene(source, grid, &mut drawing);
+        let size = layout.element_scene(source, grid, viewport, &mut drawing);
         self.shown = size.map(|size| ([0; 5], size, grid));
         self.drawing = Some(drawing);
         size
@@ -304,6 +308,10 @@ impl Display {
         let first = self.layers[layer].ops as usize;
         let end = self.layers.get(layer + 1).map_or(self.ops.len(), |next| next.ops as usize);
         &self.ops[first..end]
+    }
+
+    pub fn empty_on_same_surface(&self) -> Self {
+        Self { shown: self.surface().map(|(size, grid)| ([0; 5], size, grid)), ..Self::default() }
     }
 
     pub fn surface(&self) -> Option<(Size, Grid)> {
@@ -621,7 +629,7 @@ impl PageLayout {
         let ticks = self.text_morphs.tick(stage)
             | self.uncovered_texts.tick(stage)
             | self.counters.tick(stage)
-            | self.text_paths.tick(stage, &self.movers.clocks, &self.layout.tree)
+            | self.tick_text_paths(stage, viewport)
             | self.text_rolls.tick(stage, &self.movers.clocks, &self.layout.tree)
             | self.image_fades.tick(stage)
             | self.step_scales.tick(&self.layout.tree, stage, &self.charts)
@@ -653,7 +661,8 @@ impl PageLayout {
             if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && self.concealed.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && (into.exits == super::Exits::Skipped || !self.has_exit_styles()) && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
-                matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
+                paint.separate_plane
+                    || matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
                     || (node.kind == Kind::Media && self.is_fractional(layer.element) && super::scene::off_grid(layer.frame, grid.backing.max(1.)))
                     || (paint.opacity > super::scene::UNSEEN && into.is_visible(at) && self.stands_between_pixels(layer.element, layer.frame, grid.density()))
                     || (node.kind == Kind::Text && (paint.clips || self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
@@ -772,6 +781,23 @@ impl PageLayout {
         all.overflow || all.layers == shown.layers && all.ops == shown.ops
     }
 
+    fn match_parent(&self, mut e: u32, mut origin: [f64; 2]) -> Option<super::Affine> {
+        if self.poses.is_empty() || !self.matching.can_arrive(e) { return None; }
+        let tree = &self.layout.tree;
+        let mut outer = super::Affine::scaled(1., 1.);
+        while let Some(parent) = tree.host(e) {
+            let own = tree.n(parent).frame;
+            let offset = tree.offset(parent);
+            let frame = Frame { x: origin[0] + offset.x, y: origin[1] + offset.y, ..own };
+            if let Some(pose) = self.posed(parent, self.layer(parent, frame)) {
+                outer = outer.then(pose);
+            }
+            origin = [frame.x - own.x, frame.y - own.y];
+            e = parent;
+        }
+        outer.inverse()
+    }
+
     fn show_element(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
         if !scope.flies {
             return self.show_body(e, scope, grid, into);
@@ -786,11 +812,12 @@ impl PageLayout {
             if scope.skips && self.matching.named(e) {
                 let own = self.layout.tree.n(e).frame;
                 let origin = [frame.x - own.x, frame.y - own.y];
+                let parent = self.match_parent(e, origin);
                 let lean = self.turn(e).offset;
                 let moves = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
                 let curve = moves.or_else(|| self.movers.updates.coming().map(|update| self.limits.curve(update.curve)));
                 let slack = self.scroll_slack(e, grid);
-                if self.matching.sample(e, origin, slack, lean, own, curve) {
+                if self.matching.sample_layer(e, origin, slack, (lean, parent), [own, self.layer(e, own)], curve) {
                     self.entrances.arrived(e);
                     entrance = None;
                 }

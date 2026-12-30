@@ -14,7 +14,7 @@ extension Screen {
 
     func dragToggle(_ p: CGPoint) {
         guard let e = painter.toggleDrag?.element, let local = inside(p, of: e) else { return }
-        if painter.toggleDrag?.move(to: local, unit: Self.unit(e)) == true { loom_host_redraw() }
+        if painter.toggleDrag?.move(to: local, unit: Self.unit(e)) == true { requestHostFrame(270) }
     }
 
     @discardableResult
@@ -26,16 +26,15 @@ extension Screen {
     func cancelToggle() -> Bool {
         var cancelled = false
         for child in nested.values where child.cancelToggle() { cancelled = true }
-        guard let held = painter.toggleDrag?.element else {
+        guard painter.toggleDrag?.element != nil else {
             painter.toggleDrag = nil
             return cancelled
         }
         if drawsRustPage { hostedPointer([[.int(7)]], at: .zero, modifiers: 0) }
         painter.toggleDrag = nil
-        painter.look(held).slide = nil
         painter.pressed = nil
         endPress()
-        loom_host_redraw()
+        requestHostFrame(271)
         return true
     }
 

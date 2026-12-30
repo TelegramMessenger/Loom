@@ -75,10 +75,6 @@ import LoomCompiler
         runtime.developerAwaitClock = { _, _ in nil }
     }
 
-    public func disableTimers(on runtime: LoomRustSession) {
-        Self.disableTimers(on: runtime)
-    }
-
     public static func stubActions(in libraries: LoomLibraries, for document: Document, registry: LoomLibraries) {
         for name in document.functions where registry.functions(named: name).contains(where: { $0.kind == .action }) {
             libraries.implementAction(name) { _, _ in }
@@ -335,17 +331,6 @@ extension LoomTestScreen {
             return nil
         }
         return visit(root)
-    }
-
-    @_spi(LoomDesktop) public func elementCounts() -> (total: Int, leaf: Int) {
-        guard let root = runtime.root else { return (0, 0) }
-        var total = 0, leaf = 0
-        func visit(_ element: Element) {
-            if !element.kind.isTransparent { total += 1; if element.children.isEmpty { leaf += 1 } }
-            for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
-        }
-        visit(root)
-        return (total, leaf)
     }
 
     @_spi(LoomDesktop) public func element(_ id: String) -> Element? {

@@ -7,53 +7,42 @@ import PlatformServices
 public final class HostMediaBus: MprisBus {
     public let supportsArtwork = true
 
-    private static let lock = NSLock()
-    static let calls = DispatchQueue(label: "loom.player")
-    private static var connected: HostMediaBus?
+    private static let lock = NSRecursiveLock()
+    private static let calls = DispatchQueue(label: "loom.player")
+    private static var buses: [UInt32: HostMediaBus] = [:]
     private static var stopped = false
 
-    private let lock = NSLock()
-    private let artworkFiles = MediaArtwork()
-    private var registered = false
+    private let connection: UInt32
     private let observers = HostEventObservers<MprisEvent>()
     private weak var player: MprisMediaControls?
+    private var cover: PlatformImage?
 
-    init() {}
+    init(connection: UInt32 = 0) { self.connection = connection }
 
     public static func connect() -> HostMediaBus? {
-        connect {
-            loom_player_connect(
-                { HostMediaBus.current?.position ?? 0 },
-                { kind, value, track in HostMediaBus.current?.receive(kind, value: value, track: String(cString: track)) }
-            )
-        }
-    }
-
-    static func connect(using open: () -> Bool) -> HostMediaBus? {
-        calls.sync {
+        lock.withLock {
             guard !stopped else { return nil }
-            let bus = HostMediaBus()
-            return lock.withLock {
-                if let connected { return connected }
-                guard open() else { return nil }
-                connected = bus
-                return bus
-            }
+            let connection = loom_player_connect({ HostMediaBus.bus($0)?.position ?? 0 }, { HostMediaBus.bus($0.connection)?.receive($0) })
+            guard connection != 0 else { return nil }
+            let bus = buses[connection] ?? HostMediaBus(connection: connection)
+            buses[connection] = bus
+            return bus
         }
     }
 
     static func shutdown() {
         calls.sync {
-            guard let bus = current else { return }
-            stopped = true
-            bus.withdrawOnQueue()
-            lock.withLock { connected = nil }
+            let connections = lock.withLock {
+                defer { (stopped, buses) = (true, [:]) }
+                return Array(buses.keys)
+            }
+            connections.forEach(loom_player_withdraw)
         }
     }
 
     public func makeControls() -> MprisMediaControls {
         let controls = MprisMediaControls(bus: self)
-        lock.withLock { player = controls }
+        Self.lock.withLock { player = controls }
         return controls
     }
 
@@ -66,14 +55,8 @@ public final class HostMediaBus: MprisBus {
     }
 
     public func export(_ player: MprisPlayer, artwork: PlatformImage?, reply: @escaping (Bool) -> Void) {
-        Self.calls.async {
-            guard Self.current === self else {
-                HostMainQueue.async { reply(false) }
-                return
-            }
-            self.publish(player, artwork: artwork)
-            let accepted = loom_player_register()
-            if accepted { self.registered = true } else { self.withdrawOnQueue() }
+        onQueue { connection in
+            let accepted = self.send(player, artwork, connection, loom_player_export)
             HostMainQueue.async { reply(accepted) }
         }
     }
@@ -83,60 +66,70 @@ public final class HostMediaBus: MprisBus {
     }
 
     public func update(_ player: MprisPlayer, artwork: PlatformImage?, changed: Set<MprisProperty>) {
-        Self.calls.async {
-            guard Self.current === self, self.registered else { return }
-            self.publish(player, artwork: artwork)
-        }
+        onQueue { _ = self.send(player, artwork, $0, loom_player_update) }
     }
 
-    public func seeked(to position: Int64) {
-        Self.calls.async {
-            guard Self.current === self, self.registered else { return }
-            loom_player_seeked(position)
-        }
-    }
+    public func seeked(to position: Int64) { onQueue { loom_player_seeked($0, position) } }
 
     public func withdraw() {
-        Self.calls.async { self.withdrawOnQueue() }
-    }
-
-    static var current: HostMediaBus? { lock.withLock { connected } }
-
-    private var position: Int64 { lock.withLock { player }?.position ?? 0 }
-
-    private func withdrawOnQueue() {
-        if Self.current === self { loom_player_withdraw() }
-        registered = false
-        artworkFiles.clear()
-    }
-
-    private func publish(_ player: MprisPlayer, artwork: PlatformImage?) {
-        let metadata = player.metadata
-        artworkFiles.publish(artwork) { uri in
-            metadata.artists.forEach { loom_player_artist($0) }
-            loom_player_artwork(uri)
-            loom_player_publish(player.status.rawValue, player.rate, metadata.trackID, metadata.length ?? -1, metadata.title, player.canGoNext, player.canGoPrevious, player.canSeek)
+        onQueue {
+            self.cover = nil
+            loom_player_withdraw($0)
         }
     }
 
-    func receive(_ kind: UInt32, value: Int64, track: String) {
-        let event: MprisEvent = switch kind {
-        case 0: .play
-        case 1: .pause
-        case 2: .playPause
-        case 3: .stop
-        case 4: .next
-        case 5: .previous
-        case 6: .seek(offset: value)
-        case 7: .setPosition(trackID: track, position: value)
-        default: .busLost
-        }
-        if event == .busLost {
-            Self.lock.withLock {
-                if Self.connected === self { Self.connected = nil }
+    private static func bus(_ connection: UInt32) -> HostMediaBus? { lock.withLock { buses[connection] } }
+
+    private var position: Int64 { Self.lock.withLock { player }?.position ?? 0 }
+
+    private func onQueue(_ work: @escaping (UInt32) -> Void) {
+        Self.calls.async { [connection] in work(Self.lock.withLock { Self.stopped } ? 0 : connection) }
+    }
+
+    private func send(_ player: MprisPlayer, _ artwork: PlatformImage?, _ connection: UInt32, _ call: @convention(c) (UInt32, LoomPlayerContent) -> Bool) -> Bool {
+        let metadata = player.metadata, picture = picture(of: artwork)
+        func post(_ artists: [LoomPlayerArtist]) -> Bool {
+            if artists.count < metadata.artists.count {
+                return metadata.artists[artists.count].withCString { post(artists + [LoomPlayerArtist(name: $0)]) }
             }
-            Self.calls.async { self.withdrawOnQueue() }
+            return loom_player_post(call, connection, player.status.rawValue, metadata.trackID, metadata.title, artists, artists.count,
+                                    picture.fresh, picture.width, picture.height, picture.pixels, picture.pixels.count,
+                                    player.rate, metadata.length ?? -1, player.canGoNext, player.canGoPrevious, player.canSeek)
         }
+        let accepted = post([])
+        if !accepted { cover = nil }
+        return accepted
+    }
+
+    func picture(of artwork: PlatformImage?) -> (fresh: Bool, width: UInt32, height: UInt32, pixels: [UInt8]) {
+        guard artwork != cover else { return (false, 0, 0, []) }
+        cover = artwork
+        guard let artwork, let (width, height, pixels) = Self.pixels(artwork) else { return (true, 0, 0, []) }
+        return (true, UInt32(width), UInt32(height), [UInt8](pixels.premultipliedRGBA))
+    }
+
+    private static func pixels(_ image: PlatformImage) -> (Int, Int, PlatformPixels)? {
+        let width = image.width, height = image.height, side = max(width, height)
+        guard width > 0, height > 0, side <= 4096, width <= 4 * 1024 * 1024 / height,
+              let pixels = image.pixels, pixels.premultipliedRGBA.count == width * height * 4 else { return nil }
+        guard side > 512 else { return (width, height, pixels) }
+        let smallWidth = max(1, (width * 512 + side / 2) / side), smallHeight = max(1, (height * 512 + side / 2) / side)
+        return PlatformImage(width: width, height: height, pixels: pixels)?.pixels(width: smallWidth, height: smallHeight).map { (smallWidth, smallHeight, $0) }
+    }
+
+    func receive(_ event: LoomPlayerEvent) {
+        let event: MprisEvent = switch event.kind {
+        case .play: .play
+        case .pause: .pause
+        case .playPause: .playPause
+        case .stop: .stop
+        case .next: .next
+        case .previous: .previous
+        case .seek: .seek(offset: event.value)
+        case .setPosition: .setPosition(trackID: event.track.map { String(cString: $0) } ?? "", position: event.value)
+        case .lost: .busLost
+        }
+        if event == .busLost { Self.lock.withLock { Self.buses[connection] = nil } }
         HostMainQueue.async { self.observers.notify(event) }
     }
 }

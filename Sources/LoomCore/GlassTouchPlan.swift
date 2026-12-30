@@ -47,21 +47,6 @@ public enum LoomGlassTouchPlan {
         guard tracking else { return .identity }
         return LoomGlassStretch(loom_glass_touch_stretch(Double(size.width), Double(size.height), Double(delta.x), Double(delta.y), lift))
     }
-
-    public static func glow(size: CGSize) -> MetalGlassPress {
-        var glow = MetalGlassPress(width: Double(size.width), height: Double(size.height))
-        glow.pressedScale = 1
-        return glow
-    }
-
-    public static func barGlow(height: Double) -> MetalGlassPress {
-        let p = min(1, max(0, (height - 44) / 116))
-        var glow = MetalGlassPress(pressedScale: 1, glowLevel: 0.3 - 0.1 * p, bigGlowLevel: 1 - p)
-        glow.glowBaseSize = 1.5 * height
-        glow.glowIsWhite = true
-        glow.dragGlowDistance = 50
-        return glow
-    }
 }
 
 public struct LoomGlassStretch: Equatable {

@@ -314,15 +314,6 @@ final class LoomMaterial {
     }
 }
 
-extension LoomEffectHost {
-    var metalGlassKeyWindow: Bool {
-        guard let window = hostView?.appKitView?.window else { return true }
-        return window.isKeyWindow || window.isMainWindow
-    }
-
-    var windowColorSpace: CGColorSpace? { hostView?.appKitView?.window?.shownColorSpace }
-}
-
 protocol LoomMaterialHost: LoomEffectHost {
     var windowInactive: Bool { get set }
     var followingMaterials: NSHashTable<LoomMaterial> { get }
@@ -401,14 +392,6 @@ extension LoomMaterialHost {
     }
 }
 
-extension LoomMetalGlassSpace {
-    static func shown(under layer: CALayer) -> LoomMetalGlassSpace {
-        var next: CALayer? = layer
-        while let current = next, !(current.delegate is LoomView) { next = current.superlayer }
-        return shown((next?.delegate as? LoomView)?.window?.shownColorSpace)
-    }
-}
-
 extension LoomView {
     func syncWindowMaterials() {
         renderer.setWindowInactive(loomWindowState(LoomMaterialTemplates.isInactiveWindow) ?? false)
@@ -416,28 +399,20 @@ extension LoomView {
 }
 
 enum LoomWindowActivity {
-    static func follow(_ window: LoomHostWindow?, insteadOf previous: LoomHostWindow?, for view: LoomView) {
-        if shared.follow(window, insteadOf: previous, for: view) {
-            view.renderer.refreshMetalGlassKeyState()
-        }
-    }
-
     static let shared = LoomWindowActivityObserver<AnyObject, LoomView>(
         windowOfView: { $0.loomHostWindow },
         changes: LoomNativeWindowChanges.names(key: .key, main: .main, application: .application, display: .display, occlusion: .occlusion)
     ) { view, change in
-        if change.affectsGlass { view.renderer.refreshMetalGlassKeyState() }
         switch change {
         case .key:
             view.windowKeyChanged()
         case .main, .application:
             view.syncWindowMaterials()
+            view.rustPage?.surfaceChanged()
         case .display:
             break
         case .occlusion:
             view.refreshSpoilerPlayback()
         }
     }
-
-    static let occlusionChange = LoomNativeWindowChanges.occlusion
 }

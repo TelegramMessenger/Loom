@@ -10,15 +10,16 @@ extension Screen {
             (known.element?.renderObject as? Look)?.forgetText()
         }
         runtime.root.invalidateSubtreeLayout()
-        loom_host_redraw()
+        requestHostFrame(260)
     }
 
-    func forgetOldSecrets() {
+    func forgetOldSecrets(placed: Bool = false) {
         guard holdsOldSecrets else { return }
-        holdsOldSecrets = false
+        var drawn = false
         for known in type.secretTexts.values {
             guard let look = known.element?.renderObject as? Look else { continue }
-            if look.forgetUndrawnText(generation: type.looks, turn: painter.turn) { holdsOldSecrets = true }
+            if look.forgetUndrawnText(generation: type.looks, turn: painter.turn) { drawn = true }
         }
+        if placed && !drawn && !runtime.hasPendingChanges { holdsOldSecrets = false }
     }
 }

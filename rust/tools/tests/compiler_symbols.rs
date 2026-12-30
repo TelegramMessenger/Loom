@@ -327,14 +327,19 @@ type Ticket { title: string }
 enum Selection { empty, date(date), ticket(Ticket?), tile(parts.Tile), notes([string: Ticket]), closed }
 "#;
     let cases = ["empty", "date", "ticket", "tile", "notes", "closed"];
-    for suffix in ["Text(Selection.", "state selection: Selection = ."] {
-        assert_eq!(labels(&format!("{selection}{suffix}"), ""), cases);
-    }
+    assert_eq!(
+        labels(&format!("{selection}Text(Selection."), ""),
+        ["empty", "date", "ticket", "tile", "notes", "closed", "allCases"]
+    );
+    assert_eq!(
+        labels(&format!("{selection}state selection: Selection = ."), ""),
+        cases
+    );
     for source in [
         "enum Tab { all, unread(int, archived }\nText(Tab.",
         "enum Tab { all, unread(int) archived }\nText(Tab.",
     ] {
-        assert_eq!(labels(source, ""), ["all", "unread", "archived"]);
+        assert_eq!(labels(source, ""), ["all", "unread", "archived", "allCases"]);
     }
 }
 
@@ -420,4 +425,38 @@ VStack {
         .position(|i| i.kind == loom_compiler::NodeKind::Text as u8)
         .unwrap();
     assert_eq!(language::text(&page, label), "FromModule");
+}
+
+#[test]
+fn hover_entries_carry_document_declaration_ranges() {
+    let source = concat!(
+        "type Song { title: string }\n",
+        "enum Tab { all, unread }\n",
+        "state song: Song = [\"title\": \"a\"]\n",
+        "on reload() { }\n",
+        "VStack {\n",
+        "    Text(song.title)\n",
+        "    Text(Tab.unread)\n",
+        "    Text(str(Tab.allCases.count))\n",
+        "}.onTap { reload() }\n",
+    );
+    let song_type = position(source, "Song {");
+    let tab_enum = position(source, "Tab {");
+    let song_state = position(source, "song: Song");
+    let reload_handler = position(source, "reload()");
+
+    for (marker, offset, expected_decl, expected_sig) in [
+        ("song.title", 1, song_state..song_state + 4, "state song: Song"),
+        ("song: Song", 7, song_type..song_type + 4, "type Song { title: string }"),
+        ("Tab.unread", 1, tab_enum..tab_enum + 3, "enum Tab { all, unread }"),
+        ("Tab.unread", 5, tab_enum..tab_enum + 3, "Tab.unread"),
+        ("Tab.allCases", 5, tab_enum..tab_enum + 3, "Tab.allCases: [Tab]"),
+        ("song.title", 6, song_type..song_type + 4, "title: string"),
+        ("reload() }", 1, reload_handler..reload_handler + 6, "on reload()"),
+    ] {
+        let at = position(source, marker) + offset;
+        let (_, entry) = query(source, at, |data| data.documentation().expect(marker));
+        assert_eq!(entry.signature, expected_sig, "{marker}");
+        assert_eq!(entry.declaration, Some(expected_decl), "{marker}");
+    }
 }

@@ -51,7 +51,15 @@ pub fn loom_panel_crop(left: i32, top: i32, width: u32, height: u32) {
     });
 }
 
-fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution: f32, crop: Option<tiny_skia::IntRect>) -> Option<LoomPanel> {
+fn draw(
+    s: &mut Stage,
+    start: usize,
+    id: u32,
+    region: Bounds<Pixels>,
+    resolution: f32,
+    crop: Option<tiny_skia::IntRect>,
+    previous: Option<(&[u32], [u32; 2])>,
+) -> Option<LoomPanel> {
     let longest = f32::from(region.size.width.max(region.size.height)) * resolution;
     if region.is_empty() || !(longest > 0. && longest <= MAX_SIDE) {
         return None;
@@ -60,8 +68,16 @@ fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution
     group.bounds = region;
     let mut key = Vec::new();
     group.write_key(&mut key, resolution, 0., &s.layers.drawn);
-    if let Some(known) = s.layers.panels.0.get(&id).filter(|known| known.crop == crop && known.key == key) {
-        return Some(LoomPanel { state: UNCHANGED, width: known.size[0], height: known.size[1] });
+    let previous = previous.or_else(|| {
+        let known = s.layers.panels.0.get(&id)?;
+        (known.crop == crop).then_some((known.key.as_slice(), known.size))
+    });
+    if let Some((_, [width, height])) = previous.filter(|(old, _)| *old == key) {
+        return Some(LoomPanel {
+            state: UNCHANGED,
+            width,
+            height,
+        });
     }
     let map = if let Some(rect) = crop && let Some((_, page)) = s.layers.region_page.as_ref().filter(|(drawing, _)| *drawing == key) {
         page.clone_rect(rect)?
@@ -85,6 +101,10 @@ fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution
 
 #[ffi_export]
 pub fn loom_panel_end(id: u32, resolution: f32) -> LoomPanel {
+    finish(id, resolution, None)
+}
+
+fn finish(id: u32, resolution: f32, previous: Option<(&[u32], [u32; 2])>) -> LoomPanel {
     stage(|s| {
         let failed = LoomPanel { state: FAILED, width: 0, height: 0 };
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
@@ -93,7 +113,7 @@ pub fn loom_panel_end(id: u32, resolution: f32) -> LoomPanel {
         let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return failed };
         let crop = s.layers.panel_crops.pop().flatten();
         let region = std::mem::replace(&mut s.clips, outer).first().copied().unwrap_or_default();
-        let drawn = draw(s, start, id, region, finite(resolution), crop).unwrap_or_else(|| {
+        let drawn = draw(s, start, id, region, finite(resolution), crop, previous).unwrap_or_else(|| {
             s.layers.panels.0.remove(&id);
             failed
         });
@@ -103,14 +123,32 @@ pub fn loom_panel_end(id: u32, resolution: f32) -> LoomPanel {
     })
 }
 
-pub(in crate::desktop::stage) fn finish_texture(resolution: f32) -> Option<(usize, usize, Vec<u8>)> {
-    let result = loom_panel_end(0, resolution);
+pub(in crate::desktop::stage) fn finish_image(
+    resolution: f32,
+    previous: Option<(&[u32], [u32; 2])>,
+) -> Option<(PanelPicture, Vec<u32>)> {
+    let result = finish(0, resolution, previous);
+    if result.state == UNCHANGED {
+        return Some((PanelPicture::Unchanged, Vec::new()));
+    }
     let panel = stage(|s| s.layers.panels.0.remove(&0))?;
-    (result.state == DRAWN).then(|| {
-        #[cfg(feature = "capture")]
-        PANEL_DRAWS.set(PANEL_DRAWS.get().wrapping_add(1));
-        (panel.size[0] as usize, panel.size[1] as usize, panel.pixels)
-    })
+    #[cfg(feature = "capture")]
+    PANEL_DRAWS.set(PANEL_DRAWS.get().wrapping_add(1));
+    let [w, h] = panel.size;
+    Some((
+        PanelPicture::Drawn(w as usize, h as usize, panel.pixels),
+        panel.key,
+    ))
+}
+
+#[cfg(test)]
+pub(in crate::desktop::stage) fn finish_texture(
+    resolution: f32,
+) -> Option<(usize, usize, Vec<u8>)> {
+    match finish_image(resolution, None)?.0 {
+        PanelPicture::Drawn(w, h, pixels) => Some((w, h, pixels)),
+        PanelPicture::Unchanged => None,
+    }
 }
 
 #[cfg(feature = "capture")]
@@ -506,6 +544,45 @@ mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
+    fn a_hosted_dust_picture_keeps_the_word_and_omits_protected_ink() {
+        use crate::desktop::{stage::runtime_render::{DesktopPages, Placing}, window::tests::page_config};
+        use loom_render::{list::Surface, word_dust::HostedWord};
+        let _guard = exclusive();
+        reset();
+        let source = r##"ZStack(alignment: .topLeading) {
+            Media("dust").frame(width: 200, height: 100).id("word")
+            Rect().fill("#00ff00").frame(width: 20, height: 10).preventsCapture()
+        }.frame(width: 200, height: 100)"##;
+        let isolated = r#"ZStack { Media("dust").frame(width: 200, height: 100).id("word") }.frame(width: 200, height: 100)"#;
+        for (document, whole) in [(source, true), (isolated, false)] {
+            let page = picture_page(document, &page_config(1., 0, &[]));
+            let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
+            assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+            let mut pages = DesktopPages::default();
+            pages.frame();
+            pages.begin_at(11.);
+            let word = HostedWord { rect: [60., 40., 80., 20.], births: 100., stream: 1, from: 0., until: 1. };
+            assert!(pages.dust("dust", [200., 100.], 0xff0000ff, 0.75, true, word));
+            let surface = Surface { width: 200., height: 100., scale: 1., effects: false };
+            pages.draw(page, surface).unwrap();
+            pages.take().unwrap();
+            let element = if whole { 0 } else {
+                loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "word").unwrap()).0).unwrap()
+            };
+            let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: true, background: 0 };
+            loom_panel_begin(200., 100.);
+            assert!(pages.public_picture(page, element, surface, placing, !whole).unwrap());
+            let drawn = pixels(1, loom_panel_end(1, 1.)).unwrap();
+            assert!(drawn.iter().all(|p| p[1] == 0));
+            assert!(drawn.iter().any(|p| p[0] > 0));
+            loom_panel_close(1);
+            assert!(loom_bridge::loom_bridge_free(page));
+        }
+        reset();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
     fn a_copy_blend_keeps_its_stroke_at_the_panel_resolution() {
         use crate::desktop::window::{loom_host_page_element_picture, tests::page_config};
         let _guard = exclusive();
@@ -516,7 +593,7 @@ mod tests {
         let page = picture_page(source, &page_config(1., 0, &[]));
         for scale in [1, 100] {
             loom_panel_begin(40., 20.);
-            assert!(loom_host_page_element_picture(page, 0, 40., 20., (scale as f32).min(64.), 0., 0.));
+            assert!(loom_host_page_element_picture(page, 0, 40., 20., (scale as f32).min(64.), 0., 0., false));
             let panel = loom_panel_end(1, scale as f32);
             assert_eq!([panel.width, panel.height], [40 * scale, 20 * scale]);
             let drawn = pixels(1, panel).unwrap();
@@ -542,7 +619,7 @@ mod tests {
             let source = format!(r##"Text {{ Span("M").color("#ff0000"){conceal} }}.frame(width: 200, height: 100)"##);
             let page = picture_page(&source, &config);
             loom_panel_begin(200., 100.);
-            assert!(loom_host_page_element_picture(page, 0, 200., 100., 1., 0., 0.));
+            assert!(loom_host_page_element_picture(page, 0, 200., 100., 1., 0., 0., false));
             let drawn = pixels(id, loom_panel_end(id, 1.)).unwrap();
             assert_eq!(drawn.iter().any(|pixel| pixel[0] > pixel[1] && pixel[0] > pixel[2]), conceal.is_empty());
             assert!(loom_bridge::loom_bridge_free(page));
@@ -566,10 +643,11 @@ mod tests {
         let before = state();
         let root = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.root()).0).unwrap();
         assert_ne!(root, 0);
-        let take = |element| loom_host_page_element_picture(page, element, 200., 100., 1., 0., 0.);
+        let take = |element, isolated| loom_host_page_element_picture(page, element, 200., 100., 1., 0., 0., isolated);
         let drawn = panel(1, 1., || {
-            assert!(!take(root));
-            assert!(take(0));
+            assert!(!take(root, true));
+            assert!(!take(root, false));
+            assert!(take(0, false));
         });
         assert_eq!(pixels(1, drawn).unwrap(), vec![[0, 255, 0, 255]; 200]);
         assert_eq!(state(), before);
@@ -583,7 +661,7 @@ mod tests {
     fn the_picture_of_one_element_of_a_page_comes_alone_on_clear_and_the_page_comes_whole() {
         const PAGE: &str = r##"ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { Rect().fill("#0000ff").frame(width: 2, height: 2) }.frame(width: 4, height: 2).id("art")
             Rect().fill("#0000ff").frame(width: 1, height: 1).opacity(0.5).rotation(45).offset(x: 20, y: 20).id("faint") }.frame(width: 10, height: 6).background("#ff0000").offset(x: 3, y: 2)
-            Media("body").frame(width: 4, height: 4).offset(x: 40, y: 40) }.frame(width: 80, height: 80)"##;
+            ZStack { Media("body").frame(width: 4, height: 4) }.frame(width: 4, height: 4).id("host").rotation(180).offset(x: 40, y: 40) }.frame(width: 80, height: 80)"##;
         const CHILD: &str = r##"ZStack(alignment: .topLeading) { Rect().fill("#00ff00").frame(width: 2, height: 2).id("leaf") }.frame(width: 4, height: 4)"##;
         const GREEN: [u8; 4] = [0, 255, 0, 255];
         const CLEAR: [u8; 4] = [0; 4];
@@ -612,27 +690,34 @@ mod tests {
             assert_eq!(loom_bridge::loom_page_advance(child, tick.as_ptr(), tick.len()).state, 0);
             loom_host_page_begin();
             assert!(loom_host_page_child(c"body".into(), child, 0, false));
-            assert!(loom_host_page_place(page, 80., 80., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0));
+            assert!(loom_host_page_place(page, 80., 80., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
             let art = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "art").unwrap()).0).unwrap();
-            assert!(!loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0.));
-            let alone = taken([4., 2.], || loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0.));
-            let moved = taken([6., 4.], || loom_host_page_element_picture(page, art, 4., 2., scale, 1., 1.));
-            let whole = taken([80., 80.], || loom_host_page_element_picture(page, 0, 80., 80., scale, 0., 0.));
+            assert!(!loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0., true));
+            let alone = taken([4., 2.], || loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0., true));
+            let moved = taken([6., 4.], || loom_host_page_element_picture(page, art, 4., 2., scale, 1., 1., true));
+            let whole = taken([80., 80.], || loom_host_page_element_picture(page, 0, 80., 80., scale, 0., 0., false));
+            let host = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "host").unwrap()).0).unwrap();
+            let shown = taken([4., 4.], || loom_host_page_element_picture(page, host, 80., 80., scale, -40., -40., false));
+            let flight = taken([4., 4.], || loom_host_page_element_picture(page, host, 4., 4., scale, 0., 0., true));
+            assert_eq!(shown, [CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR,
+                               CLEAR, CLEAR, GREEN, GREEN, CLEAR, CLEAR, GREEN, GREEN]);
+            assert_eq!(flight, [GREEN, GREEN, CLEAR, CLEAR, GREEN, GREEN, CLEAR, CLEAR,
+                                CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR]);
             let faint = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "faint").unwrap()).0).unwrap();
-            assert_eq!(taken([1., 1.], || loom_host_page_element_picture(page, faint, 1., 1., scale, 0., 0.)), [[0, 0, 128, 128]]);
+            assert_eq!(taken([1., 1.], || loom_host_page_element_picture(page, faint, 1., 1., scale, 0., 0., true)), [[0, 0, 128, 128]]);
             let leaf = loom_bridge::with_page_snapshot(child, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "leaf").unwrap()).0).unwrap();
-            let inner = taken([3., 3.], || loom_host_page_element_picture(child, leaf, 2., 2., scale, 1., 1.));
+            let inner = taken([3., 3.], || loom_host_page_element_picture(child, leaf, 2., 2., scale, 1., 1., true));
             let image = crate::desktop::media::loom_image_create();
             loom_snapshot_begin();
-            assert!(loom_host_page_element_picture(child, leaf, 2., 2., scale, 0., 0.));
+            assert!(loom_host_page_element_picture(child, leaf, 2., 2., scale, 0., 0., true));
             assert!(loom_snapshot_end(image, 0., 0., 2., 2.));
             let mut bgra = vec![0; 16];
             assert!(crate::desktop::media::loom_image_read(image, bgra.as_mut_slice().into()));
             let held = bgra.as_chunks::<4>().0.iter().map(|&[b, g, r, a]| [r, g, b, a]).collect();
             loom_snapshot_begin();
-            assert!(loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0.));
-            assert!(!loom_host_page_element_picture(page, art ^ 1 << 40, 4., 2., scale, 0., 0.));
-            assert!(!loom_host_page_element_picture(page, 0, 80., 80., scale, 0., 0.));
+            assert!(loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0., true));
+            assert!(!loom_host_page_element_picture(page, art ^ 1 << 40, 4., 2., scale, 0., 0., true));
+            assert!(!loom_host_page_element_picture(page, 0, 80., 80., scale, 0., 0., false));
             assert!(loom_snapshot_end(image, 0., 0., 4., 2.));
             assert_eq!([crate::desktop::media::loom_image_width(image), crate::desktop::media::loom_image_height(image)], [4, 2]);
             let mut bgra = vec![0; 32];
@@ -676,7 +761,7 @@ mod tests {
             let shown = match (x, y) {
                 (3..5, 2..4) => BLUE,
                 (3..13, 2..8) => RED,
-                (40..42, 40..42) => GREEN,
+                (42..44, 42..44) => GREEN,
                 (22..26, 21..25) => continue,
                 _ => CLEAR,
             };
@@ -721,78 +806,4 @@ pub fn loom_panel_spin(
         loom_path_stroke(colors[phase], (width * magnitude) as f32, 1, 1);
     });
     wait
-}
-
-use loom_render::drawing::{Shell, Speck};
-
-#[derive_ReprC]
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct LoomDustFade {
-    target: f64,
-    start: f64,
-    from: f64,
-    opacity: f64,
-    fading: bool,
-    ready: bool,
-}
-
-#[ffi_export]
-pub fn loom_panel_fade(fade: LoomDustFade, revealed: bool, time: f64) -> LoomDustFade {
-    let state = fade.ready.then_some(([fade.target, fade.start, fade.from], fade.fading));
-    let (opacity, [target, start, from], fading) = Speck::media(revealed, false, None).opacity(state, time);
-    LoomDustFade { target, start, from, opacity, fading, ready: true }
-}
-
-#[derive_ReprC]
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct LoomDustHole {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    tl: f64,
-    tr: f64,
-    br: f64,
-    bl: f64,
-}
-
-impl LoomDustHole {
-    fn shell(&self, x: f64, y: f64) -> Shell {
-        Shell {
-            frame: Frame { x: self.x - x, y: self.y - y, width: self.width, height: self.height },
-            radii: [self.tl, self.tr, self.br, self.bl],
-            smooth: false,
-        }
-    }
-}
-
-#[derive_ReprC]
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct LoomDustDot {
-    x: f64,
-    y: f64,
-    side: f64,
-    alpha: f64,
-}
-
-#[ffi_export]
-pub fn loom_panel_dust(
-    x: f64, y: f64, width: f64, height: f64, stationary: bool, time: f64, limit: isize,
-    holes: c_slice::Ref<'_, LoomDustHole>, mut dots: c_slice::Mut<'_, LoomDustDot>,
-) -> usize {
-    let bounds = Frame { x, y, width, height };
-    let clip = Frame { x: -f64::MAX / 2., y: -f64::MAX / 2., width: f64::MAX, height: f64::MAX };
-    let dust = Speck::media(false, stationary, (limit >= 0).then_some(limit as f64));
-    let holes = holes.iter().map(|hole| hole.shell(x, y)).collect::<Vec<_>>();
-    let mut count = 0;
-    dust.specks(bounds, time, &holes, clip, |Speck { x, y, side, alpha }| {
-        if let Some(slot) = dots.get_mut(count) {
-            *slot = LoomDustDot { x, y, side, alpha };
-        }
-        count += 1;
-    });
-    count
 }

@@ -88,6 +88,7 @@ extension Scenes {
     private var presented: LoomSceneFrame { loom_host_scene_frame(screen.hostedPage?.handle ?? 0, 0, nil, 0) }
     var bufferBytes: Int { presented.bytes }
     var images: Int { presented.count }
+    var isRunning: Bool { screen.hostedPage?.observe([.string("sceneMotion")])?.firstFlag == true }
 
     func picture(_ index: Int) -> (width: Int, height: Int, pixels: [UInt8])? {
         guard let handle = screen.hostedPage?.handle else { return nil }
@@ -116,10 +117,23 @@ class SceneTestCase: DesktopTextTestCase {
     }
 }
 
+extension XCTestCase {
+    func typeInSwift() {
+        let kept = Screen.typesInPage
+        Screen.typesInPage = false
+        addTeardownBlock { Screen.typesInPage = kept }
+    }
+}
+
 class DesktopTextTestCase: ScreenTestCase {
     override class func setUp() {
         super.setUp()
         prepareDesktopText()
+    }
+
+    override func setUp() {
+        super.setUp()
+        hold(GlassHost.capturing, false) { GlassHost.capturing = $0 }
     }
 }
 
@@ -374,7 +388,7 @@ func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)?
     defer { capture = nil; try? FileManager.default.removeItem(at: file) }
     XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
         if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktop.frame(width, height, scale, time) }
-    }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { capture?.step(Int($0)) ?? false }))
+    }, mouse, { scroll($0, $1, $2, $3, $4) }, key, { capture?.step(Int($0)) ?? false }))
     return try Data(contentsOf: file)
 }
 

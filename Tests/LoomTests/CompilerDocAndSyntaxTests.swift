@@ -3,6 +3,48 @@ import LoomCore
 @testable import LoomCompiler
 
 final class CompilerDocAndSyntaxTests: XCTestCase {
+    func testAQuestionReadsEachPageOfTheHostOnce() throws {
+        let previous = LoomHostProfile.current
+        defer { LoomHostProfile.current = previous }
+        var reads = 0
+        var page = "## Sample\nZzfixture zzfixture\nZZFIXTURE"
+        LoomHostProfile.current = LoomHostProfile(name: "Sample", prelude: { nil }, docs: [
+            "example": {
+                reads += 1
+                return page
+            }
+        ], libraries: { LoomLibraries.standard })
+        let missed = try XCTUnwrap(LoomDocs.lookup("grep ZZfixture zzmissing zzfixture"))
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(missed.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }, [
+            "- zzfixture: 2 lines; `loomc docs search zzfixture`",
+            "- zzmissing: no lines",
+            "- zzfixture: 2 lines; `loomc docs search zzfixture`",
+        ])
+        page = "## Sample\nzzfixture zzmissing"
+        XCTAssertTrue(try XCTUnwrap(LoomDocs.lookup("grep zzfixture zzmissing")).contains("example › Sample: zzfixture zzmissing"))
+        XCTAssertEqual(reads, 2)
+        XCTAssertTrue(LoomDocs.noMatches("zzabsent").hasSuffix(", example."))
+        XCTAssertEqual(reads, 2)
+        XCTAssertTrue(LoomDocs.noMatches("zzabsent zzfixture").contains("\n- zzfixture: 1 lines;"))
+        XCTAssertEqual(reads, 3)
+        XCTAssertEqual(LoomDocs.text("example"), page)
+        XCTAssertEqual(reads, 4)
+    }
+
+    func testAHostWithoutAGuideIsNotAMissingProfile() throws {
+        let previous = LoomHostProfile.current
+        defer { LoomHostProfile.current = previous }
+        LoomHostProfile.current = .engine
+        XCTAssertTrue(try XCTUnwrap(LoomDocs.text("prelude")).hasPrefix("No host profile is loaded"))
+        LoomHostProfile.current = LoomHostProfile(name: "Shop", prelude: { "component PriceBadge(price: string) { Text(price) }" },
+                                                  libraries: { LoomLibraries.standard })
+        XCTAssertTrue(try XCTUnwrap(LoomDocs.text("reference")).contains("PriceBadge"))
+        XCTAssertTrue(try XCTUnwrap(LoomDocs.text("prelude")).hasPrefix("The loaded host has no guide to its prelude."))
+        LoomHostProfile.current = LoomHostProfile(name: "Shop", prelude: { nil }, preludeDocs: { "# Shop" }, libraries: { LoomLibraries.standard })
+        XCTAssertEqual(LoomDocs.text("prelude"), "# Shop")
+    }
+
     func testIntegerValuesAndLocationsAcrossLexerStorageModes() throws {
         let input = "0, 007, 999999999999999, 1000000000000000, 9007199254740993, 1_024, 12.5, 05%, 7%3"
         let values: [Value] = [
@@ -43,39 +85,17 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
             $0.category == "Modifiers" || $0.category.hasPrefix("Modifiers · ")
         })
 
-        let stdlib = Dictionary(uniqueKeysWithValues: LoomDocCatalog.stdlibEntries.map { ($0.name, $0) })
+        let stdlibEntries = LoomCompletion.browserSections(source: "", data: LoomCompletionData(), filter: .stdlib).flatMap(\.items)
+        let stdlib = Dictionary(uniqueKeysWithValues: stdlibEntries.map { ($0.name, $0) })
         XCTAssertEqual(stdlib["count"]?.category, "Standard Library · Collections")
         XCTAssertEqual(stdlib["str"]?.category, "Standard Library · Strings")
-        XCTAssertTrue(LoomDocCatalog.stdlibEntries.allSatisfy {
+        XCTAssertTrue(stdlibEntries.allSatisfy {
             $0.category == "Standard Library" || $0.category.hasPrefix("Standard Library · ")
         })
     }
 
-    func testFixtureExpressionDescribeAndFailureFormatting() throws {
-        XCTAssertEqual(LoomFixtureExpression.describe(.null), "nil")
-        XCTAssertEqual(LoomFixtureExpression.describe(.string("hi")), "\"hi\"")
-        XCTAssertEqual(LoomFixtureExpression.describe(.int(42)), "42")
-        XCTAssertEqual(LoomFixtureExpression.describe(.bool(true)), "true")
+    func testFixtureFailureFormatting() throws {
         XCTAssertEqual(try LoomFixtureExpression.parse("[...meta]").source, "mergeRecord(meta)")
-
-        let longList = Value.list((0..<10).map { .int($0) })
-        XCTAssertEqual(LoomFixtureExpression.describe(longList), "[0, 1, 2, 3, 4, 5, 6, 7, … 10 items]")
-
-        let record = Value.record([
-            "z": .int(26),
-            "b": .string("beta"),
-            "a": .int(1),
-            "c": .null,
-            "d": .bool(false),
-            "e": .int(5),
-            "f": .int(6),
-            "g": .int(7),
-            "h": .int(8),
-        ])
-        XCTAssertEqual(
-            LoomFixtureExpression.describe(record),
-            "[a: 1, b: \"beta\", c: nil, d: false, e: 5, f: 6, g: 7, h: 8, … 9 fields]"
-        )
 
         let blocks = try LoomFixtureBlock.parse("""
         test "check" {

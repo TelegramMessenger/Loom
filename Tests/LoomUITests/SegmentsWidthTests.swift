@@ -126,9 +126,6 @@ final class SegmentsWidthTests: XCTestCase {
     }
 
     func testHugeSelectionDoesNotCrashSelectionOrGlassSegments() throws {
-        let enabled = LoomMetalGlass.enabled
-        defer { LoomMetalGlass.enabled = enabled }
-        LoomMetalGlass.enabled = true
         let source = """
         state selected = 0.0
         VStack {
@@ -151,7 +148,9 @@ final class SegmentsWidthTests: XCTestCase {
             Segments(titles: ["All", "Missed", "Out"], selected: \(value)).onChange { picks = picks + "\\(newValue)" }.onTap { picks = picks + "." }.id("tabs")
             """, width: 300, height: 120)
             let segments = try XCTUnwrap(view.element(id: "tabs"))
-            XCTAssertTrue(view.segmentActions(for: segments)[index].handler())
+            let actions = spokenActions(view, segments)
+            XCTAssertEqual(actions.count, 3)
+            XCTAssertEqual(actions.dropFirst(index).first?.handler?(), true)
             XCTAssertTrue(view.automationSelect(segments, index: index))
             XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), "\(value)")
         }

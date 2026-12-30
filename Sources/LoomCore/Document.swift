@@ -709,8 +709,6 @@ final class LoomDocumentFacts {
 
     private var tooltips = Cached<Set<Int32>?>()
     private var used = Cached<[Bool]>()
-    private var flags = Cached<[UInt8]>()
-    private var secrets = Cached<Set<Int>>()
 
     func tooltipNodes(_ find: () -> Set<Int32>?) -> Set<Int32>? { lock.withLock { tooltips.get(find) } }
     func uses(_ keys: [PropKey], _ find: () -> [Bool]) -> Bool {
@@ -719,8 +717,6 @@ final class LoomDocumentFacts {
             return keys.contains { bits[Int($0.rawValue)] }
         }
     }
-    func secretSlots(_ find: () -> Set<Int>) -> Set<Int> { lock.withLock { secrets.get(find) } }
-    func branches(_ find: () -> [UInt8]) -> [UInt8] { lock.withLock { flags.get(find) } }
     var tooltipScans: Int { lock.withLock { tooltips.scans } }
     var usedPropScans: Int { lock.withLock { used.scans } }
 
@@ -739,6 +735,19 @@ final class LoomDocumentFacts {
         lock.unlock()
         return made
     }
+}
+
+struct LoomNodeFacts {
+    let flags: [UInt32]
+    let secrets: Set<Int>
+    var uses: [(Int, UInt8)]? = nil
+    var kinds: UInt64 = 0
+}
+
+struct LoomNodeFactsBox: Hashable {
+    var facts: LoomNodeFacts?
+    static func == (a: LoomNodeFactsBox, b: LoomNodeFactsBox) -> Bool { true }
+    func hash(into h: inout Hasher) {}
 }
 
 struct LoomDocumentFactsBox: Hashable {
@@ -772,19 +781,20 @@ public struct Document: Hashable {
     public static let formatVersion = DecodeLimits.defaults.version
 
     public var title: String { didSet { facts = LoomDocumentFactsBox() } }
-    public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state); facts = LoomDocumentFactsBox() } }
+    public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state); decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
     private var slotIndex: LoomSlotIndex
-    public var exprs: [Expr] { didSet { facts = LoomDocumentFactsBox() } }
+    public var exprs: [Expr] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
     public var actions: [Action] {
-        didSet { hasAsyncActions = actions.contains(where: \.isAsync); facts = LoomDocumentFactsBox() }
+        didSet { hasAsyncActions = actions.contains(where: \.isAsync); decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() }
     }
     private(set) var hasAsyncActions: Bool
-    public var nodes: [Node] { didSet { facts = LoomDocumentFactsBox() } }
-    public var root: Int32 { didSet { facts = LoomDocumentFactsBox() } }
+    public var nodes: [Node] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
+    public var root: Int32 { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
     private var facts: LoomDocumentFactsBox
-    public var functions: [String] { didSet { facts = LoomDocumentFactsBox() } }
+    private var decoded: LoomNodeFactsBox
+    public var functions: [String] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
     public var handlers: [Handler] { didSet { facts = LoomDocumentFactsBox() } }
-    public var sources: [Source] { didSet { facts = LoomDocumentFactsBox() } }
+    public var sources: [Source] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
     public var meta: LoomRecord { didSet { facts = LoomDocumentFactsBox() } }
     public var vectors: [LoomVector] { didSet { facts = LoomDocumentFactsBox() } }
     private var symbolSlot = LoomDebugSymbolSlot()
@@ -805,7 +815,8 @@ public struct Document: Hashable {
         self.init(title: title, state: state, linked: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
     }
 
-    init(title: String, state: [StateSlot], linked exprs: [Expr], actions: [Action], nodes: [Node], root: Int32, functions: [String], handlers: [Handler], sources: [Source], meta: LoomRecord, vectors: [LoomVector], bundledBytes: [UInt8]? = nil) {
+    init(title: String, state: [StateSlot], linked exprs: [Expr], actions: [Action], nodes: [Node], root: Int32, functions: [String], handlers: [Handler], sources: [Source], meta: LoomRecord, vectors: [LoomVector], bundledBytes: [UInt8]? = nil, nodeFacts: LoomNodeFacts? = nil) {
+        decoded = LoomNodeFactsBox(facts: nodeFacts)
         facts = LoomDocumentFactsBox(bundledBytes: bundledBytes)
         self.vectors = vectors
         self.sources = sources
@@ -823,7 +834,6 @@ public struct Document: Hashable {
     }
 
     var bundledBytes: [UInt8]? { facts.bundledBytes }
-    var cacheIdentity: LoomDocumentFacts { facts.facts }
     package var identityToken: AnyObject { facts.facts }
 
     public func memoized<T>(_ key: String, _ make: () -> T) -> T { facts.facts.memo(key, make) }
@@ -836,27 +846,24 @@ public struct Document: Hashable {
         }
     }
 
+    package func has(_ kind: NodeKind) -> Bool { nodeFacts.kinds & 1 << kind.rawValue != 0 }
+
     package var usedPropScans: Int { facts.facts.usedPropScans }
 
-    public func nodes(using keys: PropKey...) -> Set<Int32> {
-        let fields = memoized("nodePropertyKeys") {
-            var raw: [UInt16] = []
-            raw.reserveCapacity(nodes.count * 4)
-            for node in nodes {
-                for p in node.props { raw.append(p.key.rawValue) }
-                raw.append(.max)
-            }
-            return raw
+    var nodeFacts: LoomNodeFacts {
+        decoded.facts ?? memoized("nodeFacts") {
+            (try? Document(data: encoded(), limits: .bundled))?.decoded.facts ?? LoomNodeFacts(flags: [], secrets: nodes.isEmpty ? [] : Set(state.indices))
         }
-        var ids = [Int32](repeating: 0, count: nodes.count)
-        let count = loom_document_matching(fields, fields.count, keys.map(\.rawValue), keys.count, &ids, ids.count)
-        return Set(ids.prefix(count))
+    }
+
+    package func nodes(flagged fact: Int) -> Set<Int32> {
+        Set(nodeFacts.flags.enumerated().lazy.filter { $0.element & UInt32(fact) != 0 }.map { Int32($0.offset) })
     }
 
     package var tooltipNodes: Set<Int32>? {
-        let flags = uses(.tooltip) ? branchFlags : []
+        let flags = uses(.tooltip) ? nodeFacts.flags : []
         return facts.facts.tooltipNodes {
-            let found = Set(flags.indices.lazy.filter { flags[$0] & 1 != 0 }.map(Int32.init))
+            let found = Set(flags.indices.lazy.filter { flags[$0] & UInt32(LOOM_NODE_HOLDS_TOOLTIP) != 0 }.map(Int32.init))
             return found.isEmpty ? nil : found
         }
     }
@@ -873,72 +880,28 @@ public struct Document: Hashable {
 
     public var usesFractionalFrames: Bool { meta["pixelSnap"] != nil }
 
-    var branchFlags: [UInt8] {
-        facts.facts.branches {
-            var input = [root]
-            input.reserveCapacity(1 + nodes.count * 6)
-            for node in nodes {
-                input.append(Int32(node.kind.rawValue))
-                input.append(Int32(node.props.count))
-                for p in node.props { input.append(Int32(p.key.rawValue)) }
-                input.append(Int32(node.children.count))
-                input.append(contentsOf: node.children)
-            }
-            var output = [UInt8](repeating: 0, count: nodes.count)
-            guard !output.isEmpty, loom_document_branches(input, input.count, &output, output.count) == LOOM_BRIDGE_DONE else { return [] }
-            return output
-        }
+    func word(ofNode node: Int32) -> UInt32 {
+        let flags = nodeFacts.flags
+        return flags.indices.contains(Int(node)) ? flags[Int(node)] : 0
     }
 
-    package func handlesAppearance(under list: Int32) -> Bool {
-        let flags = branchFlags
-        return flags.indices.contains(Int(list)) && flags[Int(list)] & 2 != 0
-    }
+    func node(_ node: Int32, is fact: Int) -> Bool { word(ofNode: node) & UInt32(fact) != 0 }
+
+    package func handlesAppearance(under list: Int32) -> Bool { node(list, is: LOOM_NODE_HOLDS_APPEARANCE) }
 
     public func slot(named name: String) -> Int? {
         if let names = slotIndex.names { return names[name] }
         return state.firstIndex { $0.name == name }
     }
 
-    public var secretSlots: Set<Int> {
-        facts.facts.secretSlots {
-            guard !state.isEmpty, !nodes.isEmpty else { return [] }
-            var input: [Int32] = []
-            for node in nodes {
-                input.append(Int32(node.kind.rawValue))
-                input.append(Int32(node.props.count))
-                for prop in node.props {
-                    input.append(Int32(prop.key.rawValue))
-                    switch prop.value {
-                    case let .constant(v): input.append(0); input.append(v.isTruthy ? 1 : 0)
-                    case let .binding(slot): input.append(1); input.append(slot)
-                    default: input.append(2); input.append(0)
-                    }
-                }
-            }
-            var flags = [UInt8](repeating: 0, count: state.count)
-            guard loom_document_secrets(input, input.count, &flags, flags.count) == LOOM_BRIDGE_DONE else { return Set(state.indices) }
-            return Set(flags.indices.filter { flags[$0] != 0 })
-        }
-    }
+    public var secretSlots: Set<Int> { nodeFacts.secrets }
 }
 
 extension Document {
     public var hasKeyFields: Bool { nodes.contains { $0.kind.isKeyField } }
 
     var functionUses: [(String, LoomFunction.Kind?)]? {
-        memoized("functionUses") {
-            let input = Array(encoded())
-            guard let bytes = try? loom_document_function_uses(0, input, input.count).bytes() else { return nil }
-            var reader = LoomRustReader(bytes)
-            let uses: [(String, LoomFunction.Kind?)]? = reader.items(minimum: 5) { r in
-                guard let i = r.count(), functions.indices.contains(i), let raw = r.byte() else { return nil }
-                let kind = LoomFunction.Kind(rawValue: raw)
-                guard raw == .max || kind != nil else { return nil }
-                return (functions[i], kind)
-            }
-            return reader.isAtEnd ? uses : nil
-        }
+        nodeFacts.uses?.map { (functions[$0.0], LoomFunction.Kind(rawValue: $0.1)) }
     }
 
 }

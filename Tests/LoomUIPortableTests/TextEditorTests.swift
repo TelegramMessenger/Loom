@@ -68,6 +68,22 @@ final class TextEditorTests: XCTestCase {
         XCTAssertTrue(performed)
     }
 
+    func testReleasingAnEditorDropsItsOpenStepsAndSharedActions() {
+        for undo in [false, true] {
+            let shared = TextEditorUndoStack(), history: TextEditorHistory
+            do {
+                let editor = GridEditor("old")
+                history = editor.history
+                editor.type("x")
+                if undo { XCTAssertTrue(editor.send("undo:")) }
+                shared.register(for: editor) { _ in XCTFail() }
+                XCTAssertTrue(shared.canUndo)
+            }
+            XCTAssertEqual(history.groupingLevel, 0)
+            XCTAssertFalse(history.canUndo || history.canRedo || shared.canUndo)
+        }
+    }
+
     func testHistoryCanBeLockedAndReportsAppliedSteps() {
         let editor = GridEditor()
         editor.type("one")
@@ -271,12 +287,12 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "ab\u{304B}\u{306A}")
         XCTAssertEqual(editor.markedRange, NSRange(2, 2))
         XCTAssertEqual(editor.selection, NSRange(2, 1))
-        XCTAssertEqual(editor.grid.underlines.map(\.range), [NSRange(2, 2), NSRange(2, 1)])
-        XCTAssertEqual(editor.grid.underlines.map(\.style), [.marked, .clause])
+        XCTAssertEqual(editor.grid.underlines.runs.map(\.range), [NSRange(2, 1), NSRange(3, 1)])
+        XCTAssertEqual(editor.grid.underlines.runs.map(\.value), [.clause, .marked])
         editor.insert("\u{4EEE}\u{540D}", replacing: .none)
         XCTAssertEqual(editor.string, "ab\u{4EEE}\u{540D}")
         XCTAssertEqual(editor.markedRange, .none)
-        XCTAssertTrue(editor.grid.underlines.isEmpty)
+        XCTAssertTrue(editor.grid.underlines.runs.isEmpty)
         editor.send("undo:")
         XCTAssertEqual(editor.string, "ab")
         XCTAssertEqual(editor.selection, NSRange(2))

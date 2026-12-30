@@ -49,13 +49,14 @@ impl PlatformKeyboardLayout for KeyboardLayout {
 
 pub struct AndroidPlatform {
     foreground_executor: ForegroundExecutor,
+    pending_purge: Cell<Option<Task<()>>>,
     tasks: RefCell<WakeQueueReceiver<RunnableVariant>>,
     callbacks: Rc<PlatformCallbacks>,
     display: Rc<AndroidDisplay>,
     gpu: GpuContext,
     surface: RefCell<Option<Surface>>,
     window: RefCell<Option<(AnyWindowHandle, Rc<WindowInner>)>>,
-    text_input: RefCell<TextInput>,
+    text_input: Rc<RefCell<TextInput>>,
     is_quitting: Cell<bool>,
     is_resumed: Cell<bool>,
 }
@@ -75,13 +76,14 @@ impl AndroidPlatform {
         let (dispatcher, tasks) = AndroidDispatcher::new();
         Self {
             foreground_executor: ForegroundExecutor::new(Arc::new(dispatcher)),
+            pending_purge: Cell::new(None),
             tasks: RefCell::new(tasks),
             callbacks: Rc::default(),
             display: Rc::default(),
             gpu: Rc::default(),
             surface: RefCell::default(),
             window: RefCell::default(),
-            text_input: RefCell::default(),
+            text_input: Rc::default(),
             is_quitting: Cell::new(false),
             is_resumed: Cell::new(false),
         }
@@ -195,15 +197,7 @@ impl AndroidPlatform {
                             _ => {}
                         }
                     }
-                    let tap = match &input {
-                        gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended => Some(touch.position),
-                        _ => None,
-                    };
                     window.dispatch(input);
-                    let field = tap.and_then(|_| window.callbacks.input_handler.with(|handler| handler.element_bounds()).flatten());
-                    if tap.zip(field).is_some_and(|(at, field)| field.contains(&at)) {
-                        self.text_input.borrow().show_again();
-                    }
                 }
                 Received::Key { stroke, pressed, held } => window.key(stroke, pressed, held),
                 Received::Modifiers(modifiers) => window.change_modifiers(modifiers),
@@ -241,6 +235,15 @@ impl AndroidPlatform {
         Some(Duration::from_millis(wait.as_micros().div_ceil(1_000) as u64))
     }
 
+    fn purge_after_image_resizes(&self) {
+        let worker = self.foreground_executor.background_executor();
+        let delay = worker.timer(Duration::from_millis(500));
+        self.pending_purge.set(Some(worker.spawn(async move {
+            delay.await;
+            unsafe { ndk_sys::mallopt(ndk_sys::M_PURGE, 0) };
+        })));
+    }
+
     fn pass(&self, timeout: Option<Duration>) -> bool {
         for phase in self.poll(timeout) {
             self.callbacks.app_lifecycle.with(|callback| callback(phase));
@@ -254,6 +257,7 @@ impl AndroidPlatform {
                 self.text_system().trim_caches(gpui::TextCacheTrimMode::Hidden);
                 window.give_back(pressure);
             }
+            self.purge_after_image_resizes();
         }
         if let Some(interval) = self.window().and_then(|window| window.refreshed()) {
             self.display.follow(interval);
@@ -339,7 +343,14 @@ impl Platform for AndroidPlatform {
             return unsupported("a second window");
         }
         let surface = self.surface.borrow().clone().ok_or_else(|| anyhow::anyhow!("the activity has no surface"))?;
-        let window = AndroidWindow::new(self.gpu.clone(), surface, self.display.clone(), self.cache_loader())?;
+        let window = AndroidWindow::new(
+            self.gpu.clone(),
+            self.foreground_executor.background_executor(),
+            surface,
+            self.display.clone(),
+            self.text_input.clone(),
+            self.cache_loader(),
+        )?;
         self.window.replace(Some((handle, window.inner())));
         window.inner().prepare_layers(&self.foreground_executor);
         Ok(Box::new(window))

@@ -1,6 +1,7 @@
 use super::motion::{FRAME, Stage};
 use super::theme::Rgba;
 use crate::layout::page::PageLayout;
+use crate::layout::style::flag;
 use crate::layout::tree::{Kind, NIL};
 use crate::model::Frame;
 use crate::session::Session;
@@ -148,6 +149,10 @@ impl PageLayout {
         self.signs.look(e).map(|shown| shown.shift)
     }
 
+    pub fn shaken_cells(&self, e: u32) -> usize {
+        self.signs.cell_shifts(e).count()
+    }
+
     pub fn is_shaking(&self, element: u32, pending: Option<&str>) -> bool {
         self.signs.shakes.iter().any(|&(at, cell, _)| at == element && cell.is_none())
             || pending.is_some_and(|id| self.signs.asked.iter().any(|(name, sign)| name == id && matches!(sign, Sign::Shake { .. })))
@@ -210,10 +215,28 @@ impl PageLayout {
     }
 
     fn field_in(&self, e: u32) -> Option<u32> {
-        self.layout.tree.children(e).iter().find_map(|&child| match self.layout.tree.n(child).kind {
-            Kind::TextField | Kind::SearchField => Some(child),
-            _ => self.field_in(child),
-        })
+        if self.is_out_of_sight(e) {
+            return None;
+        }
+        self.selected_field_in(e)
+    }
+
+    fn selected_field_in(&self, e: u32) -> Option<u32> {
+        let chosen = self.chosen_part(e);
+        for &child in self.layout.tree.children(e) {
+            if self.layout.tree.style(child).has(flag::HIDDEN)
+                || chosen.is_some_and(|chosen| !self.holds(child, chosen))
+            {
+                continue;
+            }
+            if matches!(self.layout.tree.n(child).kind, Kind::TextField | Kind::SearchField) {
+                return Some(child);
+            }
+            if let Some(found) = self.selected_field_in(child) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     fn secret_field(&self, session: &Session<'_>, name: &str, within: Option<u32>) -> Result<Option<u32>> {
@@ -225,7 +248,7 @@ impl PageLayout {
             if self.layout.tree.n(e).kind.is_input()
                 && within.is_none_or(|within| self.lies_in(e, within))
                 && values.canonical(&self.text_of(session, e, SECRET_FIELD))? == values.canonical(name)?
-                && !self.is_left_out(e, true)
+                && !self.is_out_of_sight(e)
             {
                 return Ok(Some(e));
             }

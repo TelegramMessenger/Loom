@@ -19,7 +19,7 @@ final class ExternalGlassPress {
     init(_ element: Element, from: LoomTransform3D, to target: LoomTransform3D, start: Double, timing: LoomCurve?, forwarded: Bool) {
         self.forwarded = forwarded
         (self.element, id, self.from, self.target, self.start, self.timing) = (element, element.style.id, from, target, start, timing)
-        let size = element.layerFrame.size, frame = Painter.glassFrame
+        let size = element.layerFrame.size, frame = 1.0 / 120
         let way = max(abs(from.m11 - target.m11) * size.width + abs(from.m41 - target.m41), abs(from.m22 - target.m22) * size.height + abs(from.m42 - target.m42))
         length = timing.flatMap { timing in
             stride(from: timing.duration, to: 0, by: -frame).first { Double(way) * abs(1 - timing.progress(at: $0 - frame)) > 0.05 }
@@ -62,7 +62,7 @@ extension Painter {
         } else {
             externalGlassPresses[key] = ExternalGlassPress(element, from: from, to: target, start: now, timing: curve, forwarded: forwarded)
         }
-        loom_host_redraw()
+        requestHostFrame(163)
     }
 
     func prepareExternalGlassPresses(in root: Element, forwardedOnly: Bool = false) -> Bool {
@@ -95,7 +95,7 @@ extension Painter {
     func cancelExternalGlassPresses() {
         guard !externalGlassPresses.isEmpty else { return }
         externalGlassPresses = externalGlassPresses.filter { _, press in press.target.isIdentity }
-        loom_host_redraw()
+        requestHostFrame(164)
     }
 }
 

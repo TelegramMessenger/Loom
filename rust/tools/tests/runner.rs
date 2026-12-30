@@ -2301,7 +2301,8 @@ VStack {
 test "type hidden named ancestor" { type("fade-field", "a") }
 test "type hidden anonymous ancestor" { type("anon-field", "a") }
 test "type hidden duplicate" { type("dup-field", "a") }
-test "type plain code field" { type("plain-code", "1") }
+test "type plain code field" { type("plain-code", "1") expect(code == "1") }
+test "type non input control" { type("live-seg", "1") }
 test "type empty secret code field" { type("empty-secret-code", "1") }
 test "type secret code field reaches enter" { type("secret-code", "1") }
 test "type disabled secret code field" { type("disabled-secret-code", "1") }
@@ -2320,14 +2321,14 @@ test "menu hidden omits duplicates" { menu("dup-btn") }
     let report = runner::run(&path, &Environment::default(), None, None).unwrap();
     let summary = report.summary();
     fs::remove_dir_all(dir).unwrap();
-    assert!(summary.starts_with("1 passed, 16 failed"), "{summary}");
+    assert!(summary.starts_with("2 passed, 16 failed"), "{summary}");
     for expected in [
         "type hidden self: cannot type into #hidden-field: it is hidden or fully transparent",
         "type hidden named ancestor: cannot type into #fade-field: #ghost around it is hidden or fully transparent",
         "type hidden anonymous ancestor: cannot type into #anon-field: a view around it is hidden or fully transparent",
         "type hidden duplicate: cannot type into #dup-field: #ghost around it is hidden or fully transparent; 2 elements have id dup-field and the first one with a size is used, so give each one its own id",
-        "type plain code field: cannot type into #plain-code: it is not a TextField or SearchField",
-        "type empty secret code field: cannot type into #empty-secret-code: it is not a TextField or SearchField",
+        "type non input control: cannot type into #live-seg: it is not a TextField or SearchField",
+        "type empty secret code field: cannot type into #empty-secret-code: it has no text: $binding or onChange, or its secret field is not on screen",
         "type secret code field reaches enter: cannot type into #secret-code: it has no text: $binding or onChange, or its secret field is not on screen",
         "type disabled secret code field: cannot type into #disabled-secret-code: it is disabled",
         "select hidden self: cannot select in #hidden-seg: it is hidden or fully transparent",
@@ -2566,4 +2567,1120 @@ VStack {
     let report = json::parse(&runner::drive::command(&args).unwrap()).unwrap();
     let rows = report.field("elements").as_list().unwrap();
     assert_eq!(rows[0].string("text"), Some("800x300"));
+}
+
+fn document_cases(files: &[(&str, &str)]) -> support::Folder {
+    let dir = support::Folder::new();
+    for (name, source) in files {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn desktop_strings_reach_nested_screens_and_respect_mock_overrides() {
+    use std::process::ExitCode;
+    let dir = document_cases(&[
+        (
+            "inbox/title.loom",
+            r#"Text(l10n("Title.inbox")).id("title")"#,
+        ),
+        (
+            "inbox/title.test.loom",
+            r#"test "inbox" { expect(element("title").text == "Входящие") }"#,
+        ),
+        (
+            "archive/title.loom",
+            r#"Text(l10n("Title.archive")).id("title")"#,
+        ),
+        (
+            "archive/title.mock.json",
+            r#"{"strings":{"Title.archive":"Old chats"}}"#,
+        ),
+        (
+            "archive/title.test.loom",
+            r#"test "archive" { expect(element("title").text == "Old chats") }"#,
+        ),
+    ]);
+    let catalog = dir.join("en.strings");
+    let text = "\u{feff}\"Title.inbox\" = \"Входящие\";\n\"Title.archive\" = \"Archive\";\n";
+    fs::write(
+        &catalog,
+        text.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let mut args = vec!["test".to_owned(), dir.to_str().unwrap().to_owned()];
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.0.len(), 2);
+    assert_eq!(report.failed(), 1);
+    assert!(report.summary().contains("inbox"));
+    fs::write(dir.join("Localizable.strings"), "Missing = value;").unwrap();
+    args.extend(["--strings".to_owned(), catalog.to_str().unwrap().to_owned()]);
+    assert_eq!(loom_tools::run(&args), ExitCode::SUCCESS);
+    fs::copy(&catalog, dir.join("Localizable.strings")).unwrap();
+    assert_eq!(loom_tools::run(&args[..2]), ExitCode::SUCCESS);
+    args.truncate(2);
+    args.extend(["--trust".to_owned(), "user".to_owned()]);
+    assert_eq!(loom_tools::run(&args), ExitCode::FAILURE);
+}
+
+#[test]
+fn desktop_embedded_text_and_open_events_use_the_supplied_catalog() {
+    let dir = document_cases(&[
+        (
+            "part.loom",
+            r#"export component Part() { Text(l10n("Part")).id("part") }"#,
+        ),
+        ("details.loom", r#"Text(l10n("Details")).id("details")"#),
+        (
+            "list.loom",
+            r#"import "./part.loom"
+VStack {
+    Part()
+    Button(l10n("Open")) { emit("open", "details", ["n": 1]) }.id("open")
+}"#,
+        ),
+        (
+            "list.test.loom",
+            r#"test "opens the details" {
+    expect(element("part").text == "First" && element("open").text == "Show")
+    tap("open")
+    expectEvent("open", args: ["details", ["n": 1]])
+    expect(!element("details").exists && element("part").text == "First")
+}"#,
+        ),
+        (
+            "en.strings",
+            r#""Part" = "First"; "Open" = "Show"; "Details" = "More";"#,
+        ),
+    ]);
+    let args = [
+        "test",
+        dir.to_str().unwrap(),
+        "--strings",
+        dir.join("en.strings").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    assert_eq!(loom_tools::run(&args), std::process::ExitCode::SUCCESS);
+}
+
+#[test]
+fn desktop_test_options_reject_conflicts_and_duplicate_paths() {
+    use std::process::ExitCode;
+    let dir = document_cases(&[
+        ("sample.loom", r#"Text("Sample")"#),
+        ("sample.test.loom", r#"test "one" { expect(true) }"#),
+    ]);
+    let command = ["test".to_owned(), dir.to_str().unwrap().to_owned()];
+    assert_eq!(loom_tools::run(&command), ExitCode::SUCCESS);
+    for flags in [
+        &["--shot", "out.png"][..],
+        &["--fixture"],
+        &["--element", "caption"],
+        &["--bench", "scene"],
+        &["other.loom"],
+        &["--filter", "one", "--filter", "two"],
+    ] {
+        let mut args = command.to_vec();
+        args.extend(flags.iter().map(|s| s.to_string()));
+        assert_eq!(loom_tools::run(&args), ExitCode::FAILURE, "{flags:?}");
+    }
+}
+
+#[test]
+fn desktop_headless_commands_reject_unrelated_options() {
+    use loom_tools::runner::{Fonts, budget, contracts, drive, profile, run};
+    let dir = document_cases(&[("card.loom", r#"Text("Title").id("title")"#)]);
+    let path = dir.join("card.loom");
+    let screen = path.to_str().unwrap();
+    let args = |flag: &str, value: &str| [screen, flag, value].map(str::to_owned);
+    let fonts = Fonts::Fixed;
+    assert!(drive::tree(&[], fonts).is_err());
+    assert!(drive::validate(&[], fonts).is_err());
+    assert!(run::command(&[], fonts).is_err());
+    assert!(profile::command(&[]).is_err());
+    assert!(budget::command(&[], fonts).is_err());
+    assert!(drive::record(&[], fonts).is_err());
+    assert!(drive::tree(&args("--validate", "true"), fonts).is_err());
+    assert!(drive::validate(&args("--tokens", "500"), fonts).is_err());
+    assert!(drive::validate(&args("--journal", "out"), fonts).is_err());
+    assert!(run::command(&args("--width", "320"), fonts).is_err());
+    assert!(profile::command(&args("--width", "320")).is_err());
+    assert!(profile::command(&args("--budget", "true")).is_err());
+    assert!(budget::command(&args("--width", "320"), fonts).is_err());
+    assert!(drive::record(&args("--validate", "true"), fonts).is_err());
+    assert!(drive::record(&args("--step", "bad"), fonts).is_err());
+    assert!(contracts::command(&args("--scenario", "dark")).is_err());
+}
+
+#[test]
+fn desktop_send_and_busy_state_are_isolated() {
+    let dir = document_cases(&[
+        (
+            "compose.loom",
+            r#"state text = ""
+state sending = false
+state saving = false
+VStack(spacing: 8) {
+    TextField("Message", text: $text).onTap { emit("send", text) }.id("input")
+    Button("Send") { emit("send", text) }.disabled(text == "").busy(sending).id("send")
+}.busy(saving)"#,
+        ),
+        (
+            "compose.test.loom",
+            r#"test "send disables when empty" {
+    set(text: "")
+    expect(element("send").disabled)
+    tap("send")
+    expectEvent("send", count: 0)
+    type("input", "Hello")
+    expect(state("text") == "Hello")
+    focus("send")
+    key("return")
+    expectEvent("send", args: ["Hello"])
+}
+test "a busy button or parent blocks the action" {
+    set(text: "Ready", sending: true)
+    tap("send")
+    expectEvent("send", count: 0)
+    set(sending: false, saving: true)
+    tap("send")
+    expectEvent("send", count: 0)
+    set(saving: false)
+    tap("send")
+    expectEvent("send", args: ["Ready"])
+}
+test "separate state" {
+    expect(state("text") == "")
+    expectEvent("send", count: 0)
+    set(text: "new")
+    tap("send")
+    expectEvent("send", args: ["new"])
+}"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    assert_eq!(summary, "3 passed, 0 failed");
+    for name in ["compose.loom", "compose.test.loom"] {
+        let file = dir.join(name);
+        assert_eq!(
+            runner::run(&file, &env, None, None).unwrap().summary(),
+            summary
+        );
+    }
+    assert_eq!(
+        runner::run(&dir, &env, Some("send"), None)
+            .unwrap()
+            .summary(),
+        "1 passed, 0 failed"
+    );
+}
+
+#[test]
+fn desktop_timers_and_mock_replies_share_the_virtual_clock() {
+    let dir = document_cases(&[
+        (
+            "timed.loom",
+            r#"import haptic
+state ticks = 0
+state status = "idle"
+on ready(label) { status = status + label }
+on search() { debounce("search", 0.5) { status = status + " search" } }
+on start() {
+    haptic.tap("levelChange")
+    after(0.2) { status = status + " timer" }
+    every(0.1) { ticks += 1 }
+}
+Text(status)"#,
+        ),
+        (
+            "timed.mock.json",
+            r#"{"libraries":{"haptic.tap":{"replies":[{"handler":"ready","args":[" late"],"delayMs":480}, {"handler":"ready","args":[" first"],"delayMs":200}]}}}"#,
+        ),
+        (
+            "timed.test.loom",
+            r#"test "timers" {
+    handle("start")
+    expectCall("haptic.tap", args: ["levelChange"], count: 1)
+    expect(ticks == 0)
+    advance(199)
+    expect(ticks == 1 && status == "idle")
+    advance(1)
+    expect(ticks == 2 && status == "idle first timer")
+    advance(800)
+    expect(ticks == 10 && status == "idle first timer late")
+}
+test "a second search waits again" { handle("search"); advance(400); handle("search"); advance(499); expect(status == "idle"); advance(1); expect(status == "idle search") }"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    assert_eq!(summary, "2 passed, 0 failed");
+}
+
+#[test]
+fn desktop_both_mock_formats_select_the_requested_scenario() {
+    let dir = document_cases(&[
+        (
+            "first.loom",
+            r#"state title = "base"
+Text(title).fillWidth().id("caption")"#,
+        ),
+        (
+            "first.mock.json",
+            r#"{"width":330,"scenarios":{"offline":{"state":{"title":"offline"},"direction":"rtl","theme":"dark"}}}"#,
+        ),
+        (
+            "first.test.loom",
+            r#"test "direct" { scenario("offline"); expect(title == "offline" && element("caption").frame.width == 330) }
+test "from cli" { expect(title == "offline") }"#,
+        ),
+        (
+            "second.loom",
+            r#"state value = 1
+Text("item").fillWidth().id("item")"#,
+        ),
+        (
+            "second.mock.loom",
+            r#"scenario "offline" { state(value: 3) }"#,
+        ),
+        (
+            "second.test.loom",
+            r#"test "other mock" { fixture("offline"); expect(value == 3 && element("item").frame.width == 400) }"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, Some("offline"))
+        .unwrap()
+        .summary();
+    assert_eq!(summary, "3 passed, 0 failed");
+    assert_eq!(
+        runner::run(&dir, &env, Some("absent"), None)
+            .err()
+            .as_deref(),
+        Some("no tests matched absent")
+    );
+}
+
+#[test]
+fn desktop_nested_screens_use_their_own_libraries_and_mocks() {
+    let dir = support::Folder::new();
+    for name in ["inbox", "archive"] {
+        let folder = dir.join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("chat.libraries.json"), format!(r#"{{"name":"fixture","summary":"Test","functions":[
+    {{"name":"fixture.{name}","parameters":[],"optional":0,"kind":"source","access":"public","summary":"Label"}}
+]}}"#)).unwrap();
+        fs::write(
+            folder.join("chat.loom"),
+            format!(
+                r#"import fixture
+state label = "Loading" from fixture.{name}()
+Text(label).id("label")"#
+            ),
+        )
+        .unwrap();
+        fs::write(folder.join("chat.mock.json"), format!(r#"{{"scenarios":{{"offline":{{"libraries":{{"fixture.{name}":{{"value":"{name}","publish":[{{"value":"Ready","delayMs":10}}]}}}}}}}}}}"#)).unwrap();
+        fs::write(
+            folder.join("chat.test.loom"),
+            format!(
+                r#"test "loads the label" {{
+    expect(element("label").text == "{name}")
+    expectCall("fixture.{name}")
+    advance(10)
+    expect(label == "Ready")
+}}"#
+            ),
+        )
+        .unwrap();
+    }
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, Some("offline"))
+        .unwrap()
+        .summary();
+    assert_eq!(summary, "2 passed, 0 failed");
+}
+
+#[test]
+fn desktop_a_fixture_can_call_a_viewless_module() {
+    let dir = document_cases(&[
+        ("math.loom", r#"func twice(n) = n * 2"#),
+        (
+            "math.test.loom",
+            r#"test "module" { expect(twice(4) == 8) }"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn desktop_nested_screens_receive_the_explicit_prelude() {
+    let dir = document_cases(&[
+        (
+            "host prelude.loom",
+            r#"component FixtureTitle(text) { Text(text).id("title") }"#,
+        ),
+        (
+            "nested screens/profile.loom",
+            r#"FixtureTitle(text: "Profile")"#,
+        ),
+        (
+            "nested screens/profile.test.loom",
+            r#"test "title" { expect(element("title").text == "Profile") }"#,
+        ),
+    ]);
+    let args = [
+        "test",
+        dir.to_str().unwrap(),
+        "--prelude",
+        dir.join("host prelude.loom").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    assert_eq!(loom_tools::run(&args), std::process::ExitCode::SUCCESS);
+}
+
+#[test]
+fn desktop_menus_and_segments_receive_input() {
+    let dir = document_cases(&[
+        (
+            "actions.loom",
+            r#"state selected = 0
+state opened = false
+VStack {
+    Segments(titles: ["One", "Two"], binding: $selected).id("tabs")
+    Text("menu").onMenu { opened = true }.id("other")
+}"#,
+        ),
+        (
+            "actions.test.loom",
+            r#"test "other actions" {
+    select("tabs", 1)
+    expect(selected == 1)
+    menu("other", x: 2, y: 4)
+    expect(opened)
+}"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn desktop_scaled_and_pinned_rows_keep_layout_coordinates() {
+    let dir = document_cases(&[
+        (
+            "links.loom",
+            r#"ScrollView {
+    List(spacing: 0) {
+        for i in range(0, 60) key i {
+            ZStack { Text("Link").frame(width: 100, height: 40).scale(0.5).id("link-\(i)") }
+                .fillWidth().frame(height: 40).sticky(i == 0).id("row-\(i)")
+        }
+    }
+}.fillWidth().fillHeight().id("scroll")"#,
+        ),
+        (
+            "links.test.loom",
+            r#"test "a scaled row keeps its frame" {
+    expect(element("link-2").frame.width == 100 && element("link-2").frame.height == 40)
+    scroll(40, id: "scroll")
+    expect(element("link-2").visible && element("link-2").frame.y == element("scroll").frame.y + 40)
+    expect(element("row-0").visible && element("row-0").frame.y == element("scroll").frame.y)
+}"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn desktop_lazy_rows_scroll_swipe_and_move() {
+    let dir = document_cases(&[
+        (
+            "rows.loom",
+            r#"import scroll
+state items = []
+state archived = 0
+on jump() { scroll.to("list", "bottom", false) }
+ScrollView {
+    List {
+        for it in items key it {
+            Text("Row \(it)").frame(height: 30).fillWidth().id("row-\(it)")
+                .reveal(leading: [["id": "archive", "title": "Archive"]]) { archived = it }
+        }.onMove { emit("moved", from, to) }
+    }
+}.id("list").grow()"#,
+        ),
+        (
+            "rows.test.loom",
+            r#"test "row 280 of 300 exists only near the end" {
+    expect(element("row-1").exists && !element("row-280").exists)
+    scroll(100000, id: "list")
+    expect(element("row-300").visible && element("row-280").exists && !element("row-1").exists)
+    scroll(to: 0, id: "list")
+    expect(element("row-1").visible && !element("row-280").exists)
+}
+test "scroll actions finish without advancing timers" {
+    handle("jump")
+    expectCall("scroll.to", args: ["list", "bottom", false])
+    expect(element("row-300").visible)
+}
+test "gestures" {
+    swipe("row-1", "archive")
+    expect(archived == 1)
+    move("row-2", to: 0)
+    expectEvent("moved", args: [1, 0])
+}"#,
+        ),
+    ]);
+    let items = (1..=300).collect::<Vec<_>>();
+    fs::write(
+        dir.join("rows.mock.json"),
+        format!(r#"{{"state":{{"items":{items:?}}}}}"#),
+    )
+    .unwrap();
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    assert_eq!(summary, "3 passed, 0 failed");
+}
+
+#[test]
+fn desktop_disabled_rows_explain_but_controls_do_not_act() {
+    let dir = document_cases(&[
+        (
+            "rows.loom",
+            r#"state on = false
+VStack {
+    HStack { Text("Row") }.onTap { emit("why") }.disabled(true).id("row")
+    Button("Button") { emit("pressed") }.disabled(true).id("button")
+    Toggle(isOn: $on).disabled(true).id("switch")
+    Text("Plain").disabled(true).id("plain")
+}"#,
+        ),
+        (
+            "rows.test.loom",
+            r#"test "taps" {
+    tap("row")
+    expectEvent("why", count: 1)
+    tap("button")
+    expectEvent("pressed", count: 0)
+    tap("switch")
+    expect(!on)
+    tap("plain")
+    expectEvent("why", count: 1)
+}"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
+fn desktop_host_actions_are_only_recorded() {
+    let dir = document_cases(&[
+        (
+            "chat.loom",
+            r#"import ui
+state text = ""
+state menus = 0
+state focuses = 0
+state closed = false
+state chosen = ""
+on menu() { ui.menu("picked", [["id": "copy", "title": "Copy"]], "", ["open": "menuOpened"]) }
+on menuOpened() { menus += 1 }
+on ask() { ui.confirm("confirmed", "Delete", "Delete this chat?") }
+on search() { ui.focus("field") }
+on key(name) { if name == "escape" { closed = true } else { ui.pass() } }
+VStack {
+    TextField("Search", text: $text).onFocus { if focused { focuses += 1 } }.id("field")
+    Text("One").onTap { chosen = "one" }.focusable().id("one")
+    Text("Two").onTap { chosen = "two" }.focusable().id("two")
+}"#,
+        ),
+        (
+            "chat.test.loom",
+            r#"test "a menu opens when the test says so" {
+    handle("menu")
+    expectCall("ui.menu")
+    expect(menus == 0)
+    handle("menuOpened")
+    expect(menus == 1)
+}
+test "a question does not take the keys" {
+    handle("ask")
+    expectCall("ui.confirm", args: ["confirmed", "Delete", "Delete this chat?"])
+    key("escape")
+    expect(closed)
+}
+test "a call for focus is recorded, a focus step moves it" {
+    handle("search")
+    expectCall("ui.focus", args: ["field"])
+    expect(focuses == 0)
+    focus("field")
+    expect(focuses == 1)
+}
+test "a key the screen passes on still works" {
+    focus("one")
+    key("tab")
+    expectCall("ui.pass")
+    key("return")
+    expect(chosen == "two")
+}"#,
+        ),
+        (
+            "chat.libraries.json",
+            r#"{"name":"ui","summary":"Dialogs","functions":[{"name":"ui.menu","parameters":["event","items","hover","options"],"optional":2,"kind":"action","access":"user","summary":"Menu"},
+{"name":"ui.confirm","parameters":["event","title","text"],"optional":0,"kind":"action","access":"user","summary":"Question"},
+{"name":"ui.focus","parameters":["id"],"optional":0,"kind":"action","access":"user","summary":"Focus"},
+{"name":"ui.pass","parameters":[],"optional":0,"kind":"action","access":"user","summary":"Pass"}]}"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    assert_eq!(summary, "4 passed, 0 failed");
+}
+
+#[test]
+fn desktop_a_compile_error_does_not_hide_later_failures() {
+    let dir = document_cases(&[
+        ("bad.loom", r#"VStack {"#),
+        ("bad.test.loom", r#"test "compile" { expect(true) }"#),
+        (
+            "good.loom",
+            r#"state n = 7
+Button("Offscreen") { n = 1 }.offset(y: 900).id("button")"#,
+        ),
+        (
+            "good.test.loom",
+            r#"test "wrong" {
+    expect(n == 8)
+}
+test "unsupported" { wobble("button") }
+test "missing" { tap("absent") }
+test "outside" { tap("button") }
+test "valid" { expect(n == 7) }"#,
+        ),
+    ]);
+    let env = Environment::default();
+    let summary = runner::run(&dir, &env, None, None).unwrap().summary();
+    for part in [
+        "1 passed, 5 failed",
+        "bad.test.loom did not run, the screen does not compile",
+        "good.test.loom:2 wrong: expectation failed: n == 8: n is 7, expected 8",
+        "unknown test command wobble",
+        "cannot tap #absent: no element has this id",
+        "cannot tap #button:",
+        "scroll to it",
+    ] {
+        assert!(summary.contains(part), "{part}: {summary}");
+    }
+}
+
+#[test]
+fn desktop_profile_counts_evaluations_and_scroll_on_the_forty_row_feed() {
+    let dir = document_cases(&[(
+        "feed.loom",
+        r#"state count = 0
+VStack(spacing: 8) {
+    Text("Count: \(count)").id("counter")
+    ScrollView {
+        VStack(spacing: 4) {
+            for i in range(0, 40) key i {
+                Text("Item \(i)").frame(height: 36).fillWidth().id("row-\(i)")
+            }
+        }
+    }.fillWidth().fillHeight().id("feed")
+}"#,
+    )]);
+    let file = dir.join("feed.loom");
+    let args = [file.to_str().unwrap(), "--top", "5", "--json"].map(str::to_owned);
+    let output = runner::profile::command(&args).unwrap();
+    let report = json::parse(&output).unwrap();
+    assert_eq!(report.string("scenario"), Some("default"));
+    assert_eq!(
+        report.field("updateSlots").as_list().unwrap(),
+        &[loom_tools::Value::string("count")]
+    );
+    let phases = report.field("phases").as_list().unwrap();
+    assert_eq!(phases.len(), 3);
+    let summary = runner::profile::command(&args[..3]).unwrap();
+    for (phase, name) in phases.iter().zip(["open", "update", "scroll"]) {
+        assert_eq!(phase.string("name"), Some(name));
+        assert!(summary.contains(name), "{summary}");
+    }
+    assert!(phases[0].integer("evaluations").unwrap() > 0);
+    assert!(phases[0].integer("layers").unwrap() > 0);
+    assert!(phases[2].field("scrollDistance").as_double().unwrap() > 0.);
+    assert_eq!(report.field("functions").as_list().unwrap().len(), 3);
+}
+
+#[test]
+fn desktop_profile_counts_only_the_active_elements_and_leaves() {
+    let dir = document_cases(&[(
+        "counts.loom",
+        r#"state hidden = false
+VStack {
+    if hidden {
+        HStack { Text("Unused") }
+    } else {
+        HStack { Text("A") Text("B") }
+        HStack { Text("C") Text("D") }
+        HStack { Text("E") Text("F") }
+        HStack { Text("G") }
+    }
+}"#,
+    )]);
+    let file = dir.join("counts.loom");
+    let args = [file.to_str().unwrap(), "--top", "5"].map(str::to_owned);
+    let summary = runner::profile::command(&args).unwrap();
+    let mut lines = summary.lines();
+    for (phase, counts) in [
+        ("open", "12 elements (7 flat)"),
+        ("update", "3 elements (1 flat)"),
+        ("scroll", "3 elements (1 flat)"),
+    ] {
+        let line = lines.next().unwrap();
+        assert!(line.starts_with(phase) && line.contains(counts), "{line}");
+    }
+}
+
+#[test]
+fn desktop_recipes_run_through_the_headless_commands() {
+    use loom_tools::{
+        Value,
+        runner::{Fonts, budget, drive, profile, run},
+    };
+    let dir = support::Folder::new();
+    let recipes = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../Sources/LoomCompiler/Docs/recipes");
+    for (name, scenario) in [
+        ("chat", "reply"),
+        ("media", "selecting"),
+        ("profile", "edit"),
+    ] {
+        let path = recipes.join(format!("{name}.recipe.loom"));
+        let screen = path.to_str().unwrap().to_owned();
+        let base = std::slice::from_ref(&screen);
+        let fonts = Fonts::Fixed;
+        assert!(!drive::tree(base, fonts).unwrap().is_empty());
+        let validation = json::parse(&drive::validate(base, fonts).unwrap()).unwrap();
+        for issue in validation.as_list().unwrap() {
+            assert!(matches!(issue.string("theme"), Some("light" | "dark")));
+        }
+        let args = [screen.clone(), "--scenario".into(), scenario.into()];
+        let output = dir.join(format!("{name}.json"));
+        let mut journal = args.to_vec();
+        journal.extend(["--journal".into(), output.to_str().unwrap().to_owned()]);
+        run::command(&journal, fonts).unwrap();
+        let log = json::parse(&fs::read_to_string(output).unwrap()).unwrap();
+        assert_eq!(log.integer("version"), Some(1));
+        assert!(!log.field("entries").as_list().unwrap().is_empty());
+        for words in [base, &args[..]] {
+            let capture = json::parse(&drive::record(words, fonts).unwrap()).unwrap();
+            let frames = capture.integer("frames").unwrap();
+            if words.len() == 1 {
+                assert_eq!(frames, 1, "{name}");
+            } else {
+                assert!(frames >= 3, "{name}");
+                assert!(!capture.field("tree").as_list().unwrap().is_empty());
+            }
+            assert_eq!(capture.field("complete"), &Value::Bool(true), "{name}");
+            if words.len() == 1 || name == "profile" {
+                assert_eq!(
+                    capture.field("geometryMatched"),
+                    &Value::Bool(true),
+                    "{name}"
+                );
+                assert_eq!(capture.field("matched"), &Value::Bool(true), "{name}");
+            }
+        }
+        let summary = profile::command(base).unwrap();
+        for phase in ["open", "update", "scroll"] {
+            assert!(
+                summary
+                    .lines()
+                    .any(|line| line.starts_with(phase) && line.contains(" elements (")),
+                "{summary}"
+            );
+        }
+        let (text, _) = budget::command(&[screen, "--json".into()], fonts).unwrap();
+        assert!(
+            json::parse(&text)
+                .unwrap()
+                .field("measured")
+                .as_record()
+                .is_some()
+        );
+    }
+}
+
+fn host_response(root: &std::path::Path, args: &[&str]) -> loom_tools::Value {
+    let arguments = std::iter::once("loomc")
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let output = loom_tools::arguments::launch(&arguments, root, "loomc", &[]).unwrap();
+    json::parse(&output).unwrap()
+}
+
+#[test]
+fn host_redirects_seven_commands_and_names_the_remaining_desktop_options() {
+    let dir = support::Folder::new();
+    for name in [
+        "test", "tree", "validate", "run", "profile", "budget", "record", "shot", "query",
+        "previews", "task", "bench",
+    ] {
+        let reply = host_response(&dir, &[name, "screen.loom"]);
+        let expected = match name {
+            "shot" | "query" | "previews" => format!(
+                "loomc {name} is only in the macOS loomc. On Linux and Windows use LoomDesktop --{name} from Devkit/desktop\n"
+            ),
+            "task" | "bench" => format!("loomc {name} is only in the macOS loomc\n"),
+            _ => format!("Use the Rust compiler for this command: loomc {name}\n"),
+        };
+        assert_eq!(reply.integer("exitCode"), Some(2), "{name}");
+        assert_eq!(reply.string("stderr"), Some(expected.as_str()));
+        assert_eq!(reply.string("stdout"), Some(""));
+    }
+}
+
+#[test]
+fn host_redirect_is_one_json_object_on_stdout() {
+    let dir = support::Folder::new();
+    let reply = host_response(&dir, &["test", "screen.loom", "--json"]);
+    assert_eq!(reply.integer("exitCode"), Some(2));
+    assert_eq!(reply.string("stderr"), Some(""));
+    let report = json::parse(reply.string("stdout").unwrap()).unwrap();
+    assert_eq!(report.field("ok"), &loom_tools::Value::Bool(false));
+    assert_eq!(
+        report.string("error"),
+        Some("Use the Rust compiler for this command: loomc test")
+    );
+}
+
+#[test]
+fn editor_panels_open_with_their_initial_bindings() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Tests/Fixtures/editor");
+    for (panel, binding, value) in [
+        ("previewBar", "themes", r#"["Day", "Night"]"#),
+        ("statusBar", "statusSummary", r#""Ready""#),
+        ("bottomHeader", "selected", r#""state""#),
+        ("diagnosticsList", "items", "[]"),
+        ("testsList", "running", "false"),
+        ("tabsBar", "activeIndex", "-1"),
+        ("paletteList", "selectedIndex", "0"),
+    ] {
+        let screen = fs::read_to_string(fixtures.join(format!("{panel}.loom"))).unwrap();
+        let test = format!(r#"test "initial" {{ expect(state("{binding}") == {value}) }}"#);
+        let dir = document_cases(&[("panel.loom", &screen), ("panel.test.loom", &test)]);
+        let report =
+            runner::run(&dir.join("panel.loom"), &Environment::default(), None, None).unwrap();
+        assert_eq!(
+            report.summary(),
+            "1 passed, 0 failed",
+            "{panel}: {}",
+            report.json()
+        );
+    }
+}
+
+#[test]
+fn desktop_filters_before_loading_each_catalog() {
+    let dir = document_cases(&[
+        ("bad/page.loom", "Spacer()"),
+        ("bad/page.test.loom", "test \"old\" { expect(true) }\ntest \"lost\" { expect(true) }"),
+        ("bad/Localizable.strings", "broken"),
+        ("good/page.loom", "Spacer()"),
+        ("good/page.test.loom", r#"test "inbox" { expect(true) }"#),
+    ]);
+    let run = |filter| runner::run(&dir, &Environment::default(), filter, None).unwrap().summary();
+    assert_eq!(run(Some("inbox")), "1 passed, 0 failed");
+    let all = run(None);
+    assert!(all.starts_with("1 passed, 2 failed"), "{all}");
+    for name in ["old", "lost"] {
+        assert!(all.contains(&format!(" {name}: ")), "{all}");
+    }
+}
+
+#[test]
+fn desktop_discovers_the_prelude_and_strings_for_each_app_screen() {
+    let dir = document_cases(&[
+        ("assets/prelude/prelude.loom", r#"component Banner() { Text(l10n("Greeting")).id("banner") }"#),
+        ("assets/Localizable.strings", r#""Greeting" = "Welcome";"#),
+        ("nested/prelude.loom", r#"component Banner() { Text("wrong") }"#),
+        ("nested/page.loom", "Banner()"),
+        ("nested/page.test.loom", r#"test "banner" { expect(element("banner").text == "Welcome") }"#),
+    ]);
+    let page = dir.join("nested/page.loom");
+    let args = [page.to_str().unwrap().to_owned()];
+    let env = Environment::default();
+    assert_eq!(runner::run(&dir, &env, None, None).unwrap().summary(), "1 passed, 0 failed");
+    let fonts = runner::Fonts::Fixed;
+    assert!(runner::drive::tree(&args, fonts).unwrap().contains("Welcome"));
+    assert!(runner::drive::record(&args, fonts).unwrap().contains("Welcome"));
+    runner::drive::validate(&args, fonts).unwrap();
+    runner::profile::command(&args).unwrap();
+    runner::budget::command(&args, fonts).unwrap();
+    let mut run = args.to_vec();
+    run.extend(["--journal".into(), dir.join("out.json").to_str().unwrap().into()]);
+    runner::run::command(&run, fonts).unwrap();
+    let mut user = args.to_vec();
+    user.extend(["--trust".into(), "user".into()]);
+    assert!(runner::drive::tree(&user, fonts).unwrap_err().contains("Banner"));
+}
+
+#[test]
+fn desktop_record_accepts_an_explicit_prelude_before_nearby_files() {
+    let dir = document_cases(&[
+        ("page.loom", "Banner()"),
+        ("prelude.loom", "broken"),
+        ("explicit.loom", r#"component Banner() { Text("chosen") }"#),
+    ]);
+    let page = dir.join("page.loom");
+    let prelude = dir.join("explicit.loom");
+    let args = [page.to_str().unwrap(), "--prelude", prelude.to_str().unwrap()].map(str::to_owned);
+    let response = runner::drive::record(&args, runner::Fonts::Fixed).unwrap();
+    assert!(response.contains("chosen"), "{response}");
+}
+
+#[test]
+fn desktop_tree_reads_the_library_beside_the_page() {
+    let dir = document_cases(&[
+        ("page.loom", "import shop\nText(shop.price(1))"),
+        ("page.libraries.json", r#"{"name":"shop","summary":"Test shop library","functions":[{"name":"shop.price","parameters":["item"],"optional":0,"kind":"pure","access":"app","summary":"Returns formatted price"}]}"#),
+        ("page.mock.json", r#"{"libraries":{"shop.price":"42 USD"}}"#),
+    ]);
+    let args = [dir.join("page.loom").to_str().unwrap().to_owned()];
+    assert!(runner::drive::tree(&args, runner::Fonts::Fixed).unwrap().contains("42 USD"));
+}
+
+#[test]
+fn desktop_tree_rejects_nonpositive_token_counts() {
+    let dir = document_cases(&[("page.loom", "Spacer()")]);
+    let page = dir.join("page.loom");
+    for value in ["0", "-1"] {
+        let args = [page.to_str().unwrap(), "--tokens", value].map(str::to_owned);
+        let error = runner::drive::tree(&args, runner::Fonts::Fixed).unwrap_err();
+        assert_eq!(error, "--tokens needs a positive integer");
+    }
+}
+
+#[test]
+fn desktop_missing_screen_replaces_a_stale_journal_with_an_error() {
+    let dir = document_cases(&[("journal.json", "stale"), ("host.loom", "component Badge() { Spacer() }")]);
+    let page = dir.join("missing.loom");
+    let journal = dir.join("journal.json");
+    let host = dir.join("host.loom");
+    let run = |path: &std::path::Path| {
+        let args = [
+            page.to_str().unwrap(), "--journal", path.to_str().unwrap(),
+            "--prelude", host.to_str().unwrap(),
+        ].map(str::to_owned);
+        runner::run::command(&args, runner::Fonts::Fixed).unwrap_err()
+    };
+    let error = run(&journal);
+    assert!(error.contains("screen or path not found"));
+    let data = json::parse(&fs::read_to_string(journal).unwrap()).unwrap();
+    let entries = data.field("entries").as_list().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].string("kind"), Some("error"));
+    assert_eq!(entries[0].string("name"), Some(error.as_str()));
+    assert!(run(&host).contains("overwrite"));
+    assert_eq!(fs::read_to_string(host).unwrap(), "component Badge() { Spacer() }");
+}
+
+#[test]
+fn developer_tree_checks_the_updated_screen_and_reports_failed_expectations() {
+    let dir = document_cases(&[
+        (
+            "page.loom",
+            r#"state title = "Ready"; Text(title).id("title")"#,
+        ),
+        (
+            "page.mock.json",
+            r#"{"scenarios":{
+            "good":{"actions":[{"set":{"title":"Updated"}},{"expect":"element(\"title\").text == \"Updated\" && state(\"title\") == \"Updated\""},{"expect":true}]},
+            "bad":{"actions":[{"expect":"element(\"title\").text == \"Missing\""}]},
+            "false":{"actions":[{"expect":false}]}
+        }}"#,
+        ),
+    ]);
+    let file = dir.join("page.loom");
+    let tree = |key, value| {
+        let args = [file.to_str().unwrap(), key, value].map(str::to_owned);
+        runner::drive::tree(&args, runner::Fonts::Fixed)
+    };
+    assert!(tree("--scenario", "good").unwrap().contains("Updated"));
+    assert!(
+        tree("--scenario", "bad")
+            .unwrap_err()
+            .contains(r#"element("title").text is "Ready", expected "Missing""#)
+    );
+    assert!(
+        tree("--scenario", "false")
+            .unwrap_err()
+            .contains("expectation failed")
+    );
+    assert_eq!(
+        tree("--tokens", "1.5").unwrap_err(),
+        "--tokens takes an integer"
+    );
+}
+
+#[test]
+fn developer_fixtures_count_haptics_and_reject_partial_points() {
+    let dir = document_cases(&[
+        (
+            "buzz.loom",
+            r#"import haptic
+state level = 0
+Button("Up") { level += 1; haptic.tap("levelChange") }.id("up")
+Button("Quiet") { level = 0 }.id("quiet")"#,
+        ),
+        (
+            "buzz.test.loom",
+            r#"test "taps" {
+    tap("up")
+    expectCall("haptic.tap", args: ["levelChange"], count: 1)
+    tap("quiet")
+    expectCall("haptic.tap", count: 1)
+    tap("up")
+    expectCall("haptic.tap", args: ["levelChange"], count: 2)
+}
+test "silent" { tap("quiet"); expectCall("haptic.tap", count: 1) }
+test "point" { tap("up", x: 3) }"#,
+        ),
+    ]);
+    let summary = runner::run(&dir.join("buzz.loom"), &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    assert!(summary.starts_with("1 passed, 2 failed"), "{summary}");
+    assert!(
+        summary.contains("silent: expectCall haptic.tap: expected 1, got 0"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("point: tap takes x and y together"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn developer_explicit_library_takes_precedence_over_the_companion() {
+    use std::process::ExitCode;
+    let dir = document_cases(&[
+        (
+            "page.loom",
+            "import fixture\nButton(\"Go\") { fixture.send() }.id(\"go\")",
+        ),
+        (
+            "page.test.loom",
+            r#"test "go" { tap("go"); expectCall("fixture.send") }"#,
+        ),
+        (
+            "page.libraries.json",
+            r#"{"name":"fixture","summary":"Fixture","functions":[{"name":"fixture.send","parameters":[],"optional":0,"kind":"action","access":"public","summary":"Send"}]}"#,
+        ),
+        (
+            "other.json",
+            r#"{"name":"fixture","summary":"Other","functions":[]}"#,
+        ),
+    ]);
+    let file = dir.join("page.loom");
+    let args = ["test", file.to_str().unwrap()].map(str::to_owned);
+    assert_eq!(loom_tools::run(&args), ExitCode::SUCCESS);
+    for (manifest, expected) in [
+        ("page.libraries.json", ExitCode::SUCCESS),
+        ("other.json", ExitCode::FAILURE),
+    ] {
+        let mut args = args.to_vec();
+        args.extend(["--library", dir.join(manifest).to_str().unwrap()].map(str::to_owned));
+        assert_eq!(loom_tools::run(&args), expected, "{manifest}");
+    }
+}
+
+#[test]
+fn developer_test_uses_both_manifests_at_each_trust_level() {
+    use std::process::ExitCode;
+    let dir = document_cases(&[
+        (
+            "page.loom",
+            "import host\nimport stats\nButton(\"Send\") { host.send(); stats.record() }.id(\"send\")",
+        ),
+        (
+            "page.test.loom",
+            r#"test "calls" { fixture("default"); tap("send"); expectCall("host.send"); expectCall("stats.record") }"#,
+        ),
+        (
+            "host.json",
+            r#"{"name":"host","summary":"Host","functions":[{"name":"host.send","parameters":[],"optional":0,"kind":"action","access":"public","summary":"Send"}]}"#,
+        ),
+        (
+            "stats.json",
+            r#"{"name":"stats","summary":"Stats","functions":[{"name":"stats.record","parameters":[],"optional":0,"kind":"action","access":"user","summary":"Record"}]}"#,
+        ),
+    ]);
+    for (trust, expected) in [
+        ("untrusted", ExitCode::FAILURE),
+        ("user", ExitCode::SUCCESS),
+        ("app", ExitCode::SUCCESS),
+    ] {
+        let args = [
+            "test",
+            dir.join("page.loom").to_str().unwrap(),
+            "--library",
+            dir.join("host.json").to_str().unwrap(),
+            "--library",
+            dir.join("stats.json").to_str().unwrap(),
+            "--trust",
+            trust,
+        ]
+        .map(str::to_owned);
+        assert_eq!(loom_tools::run(&args), expected, "{trust}");
+    }
+}
+
+#[test]
+fn developer_run_applies_the_host_profile_and_trust() {
+    let dir = document_cases(&[
+        (
+            "profile/profile.json",
+            r#"{"name":"Sample","prelude":"badge.loom","libraries":["host.json"]}"#,
+        ),
+        (
+            "profile/badge.loom",
+            "component Badge() { Rect().frame(width: 8, height: 8) }",
+        ),
+        (
+            "profile/host.json",
+            r#"{"name":"host","summary":"Host","functions":[{"name":"host.secret","parameters":[],"optional":0,"kind":"action","access":"app","summary":"Secret"}]}"#,
+        ),
+        ("badge.loom", "Badge()"),
+        ("closed.loom", "import host\nRect().onTap { host.secret() }"),
+    ]);
+    for (name, allowed) in [("badge.loom", true), ("closed.loom", false)] {
+        let args = [
+            dir.join(name).to_str().unwrap(),
+            "--profile",
+            dir.join("profile").to_str().unwrap(),
+            "--trust",
+            "user",
+        ]
+        .map(str::to_owned);
+        let mut run = args.to_vec();
+        run.extend(["--journal", dir.join("badge.json").to_str().unwrap()].map(str::to_owned));
+        let result = runner::run::command(&run, runner::Fonts::Fixed);
+        assert_eq!(result.is_ok(), allowed, "{name}: {result:?}");
+    }
 }

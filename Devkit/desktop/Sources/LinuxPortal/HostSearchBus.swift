@@ -9,32 +9,29 @@ final class HostSearchBus: GnomeSearchBus {
     private static var token: UInt64 = 0
     private static var handler: ((GnomeSearchCall) -> Void)?
 
-    private let name: String
-    private let path: String
+    private let endpoint: (busName: String, objectPath: String)
 
-    private init(name: String, path: String) {
-        self.name = name
-        self.path = path
+    private init(_ endpoint: (busName: String, objectPath: String)) {
+        self.endpoint = endpoint
     }
 
     static func install(_ endpoint: (busName: String, objectPath: String)?) -> GnomeSearchProvider? {
         lock.withLock { disconnect() }
         guard let endpoint, endpoint.busName != "org.gnome.Shell",
               !endpoint.busName.utf8.contains(0), !endpoint.objectPath.utf8.contains(0) else { return nil }
-        return GnomeSearchProvider(bus: HostSearchBus(name: endpoint.busName, path: endpoint.objectPath))
+        return GnomeSearchProvider(bus: HostSearchBus(endpoint))
     }
 
     func observe(_ handler: @escaping (GnomeSearchCall) -> Void) -> PlatformObservation {
         let token = Self.lock.withLock {
             Self.token += 1
-            let token = Self.token
             Self.handler = handler
-            Self.connections.async { [name, path] in
-                loom_search_connect(name, path, token) { token, kind, ids, terms in
+            Self.connections.async { [endpoint, token = Self.token] in
+                loom_search_connect(endpoint.busName, endpoint.objectPath, token) { token, kind, ids, terms in
                     HostSearchBus.receive(token, kind, ids.words, terms.words)
                 }
             }
-            return token
+            return Self.token
         }
         return PlatformBlockObservation {
             Self.lock.withLock {
