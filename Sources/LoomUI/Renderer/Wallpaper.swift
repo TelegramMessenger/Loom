@@ -5,23 +5,21 @@ typealias WallpaperMotion = LoomWallpaperMotion
 
 extension LoomWallpaperMotion {
     func picture(_ wallpaper: Wallpaper, in frame: CGSize, at time: Double, reducesMotion: Bool = false) -> (picture: Picture, moving: Bool)? {
-        picture(colors: wallpaper.colors, phase: wallpaper.phase, duration: wallpaper.duration, in: frame, at: time, reducesMotion: reducesMotion)
+        picture(colors: wallpaper.colors, phase: wallpaper.plan.phase, duration: wallpaper.duration, in: frame, at: time, reducesMotion: reducesMotion)
     }
 }
 
 struct Wallpaper {
     let inks: [Ink]
-    let phase: Int
-    let duration: Double
-    let rotation: CGFloat
-    let canvas: Value?
+    let plan: LoomWallpaperPlan
+    var duration: Double { plan.duration }
     let pattern: WallpaperPattern?
 
     init?(_ value: Value, _ palette: Palette, maxDuration: Double = LoomMotionLimits.trusted.duration) {
         guard case let .record(g) = value, let plan = LoomWallpaperPlan(g, isDark: palette.isDark, maxDuration: maxDuration, theme: palette.wallpaper) else { return nil }
         inks = (plan.themeColors?.compactMap { Ink($0) } ?? plan.items.map { palette.ink(ColorRef($0), plan.fallback) }).map { $0.opaque(1) }
-        pattern = WallpaperPattern(plan)
-        (phase, duration, rotation, canvas) = (plan.phase, plan.duration, plan.rotation, plan.canvas)
+        pattern = plan.hasPattern ? WallpaperPattern(name: plan.patternName, picture: plan.themePicture, args: plan.pattern) : nil
+        self.plan = plan
     }
 
     var colors: [[Float]] { inks.map { [Float($0.r), Float($0.g), Float($0.b)] } }
@@ -34,11 +32,6 @@ struct WallpaperPattern {
     let picture: LoomPixelImage?
     let args: LoomWallpaperPatternArgs
 
-    init?(_ plan: LoomWallpaperPlan) {
-        guard plan.hasPattern else { return nil }
-        (name, picture, args) = (plan.patternName, plan.themePicture, plan.pattern)
-    }
-
     var blends: Bool { args.blend }
 
     func tiles(_ picture: CGSize, in frame: CGRect) -> [CGRect] {
@@ -48,7 +41,7 @@ struct WallpaperPattern {
 
 extension Painter {
     func paint(_ wallpaper: Wallpaper, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) {
-        let frame = CGRect(origin: bounds.origin, size: LoomWallpaperLayout.canvas(wallpaper.canvas, screen: screen) ?? bounds.size)
+        let frame = CGRect(origin: bounds.origin, size: LoomWallpaperLayout.canvas(wallpaper.plan.canvas, screen: screen) ?? bounds.size)
         let inks = wallpaper.inks
         let visible = bounds.intersection(frame)
         guard visible.width > 0, visible.height > 0 else { return }
@@ -57,7 +50,7 @@ extension Painter {
         case 0: return
         case 1: c.fill(visible, radii, inks[0])
         case 2:
-            let (from, to) = LoomWallpaperLayout.points(size: frame.size, rotation: wallpaper.rotation)
+            let (from, to) = LoomWallpaperLayout.points(size: frame.size, rotation: wallpaper.plan.rotation)
             func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * frame.width, y: p.y * frame.height) }
             let end = Self.stretched(point(from), point(to), frame.size)
             c.fill(visible, radii, nil, gradient: Self.linear(point(from), end, [(0, inks[1]), (1, inks[0])], visible.size))
@@ -110,8 +103,14 @@ extension Painter {
         return themePattern.map { ($0.picture.id, image.pixelSize) }
     }
 
+    func releaseOldPattern() {
+        if let cached = themePattern, case let .pattern(image, _, _, _, _)? = palette.wallpaper().mode, image === cached.image { return }
+        themePattern = nil
+    }
+
     func themeWallpaperPicture() -> UInt32? {
         guard case let .pattern(image, _, _, _, _)? = palette.wallpaper().mode else { return nil }
+        type.patternOwner = self
         return picture(of: image)?.id
     }
 }
