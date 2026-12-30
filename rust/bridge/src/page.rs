@@ -46,6 +46,7 @@ pub(crate) use media_slots::lifted;
 mod projection;
 mod queries;
 mod find;
+mod pins;
 mod pointer;
 mod row_ways;
 pub(crate) mod navigation;
@@ -106,6 +107,7 @@ struct LivePage {
     pressed_search: Option<loom_runtime::identity::InstanceId>,
     find: find::Find,
     scrolls: ScrollPlaces,
+    pins: Option<Box<pins::Pins>>,
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
@@ -201,6 +203,7 @@ impl LivePage {
             pressed_search: None,
             find: Default::default(),
             scrolls: ScrollPlaces::default(),
+            pins: None,
             moves: Default::default(),
             swipe_calls: Vec::new(),
             key_calls: Vec::new(),
@@ -2254,6 +2257,8 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let slides = live.page.slide_targets();
         let (moving, due) = live.page.host_motion_schedule();
         let moving = moving || crate::split::moves(live.split);
+        let (animating, rest) = live.pins.as_deref().map_or((false, f64::INFINITY), pins::Pins::schedule);
+        let (moving, due) = (moving || animating, due.min(rest));
         let is_busy = live.page.shows_busy().ok()?;
         let rows = u8::from(live.page.is_reordering()) << 5;
         let snapshot = live.page.snapshot().ok()?;

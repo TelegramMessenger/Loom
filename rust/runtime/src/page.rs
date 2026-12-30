@@ -5929,6 +5929,7 @@ pub mod hosted;
 pub(crate) mod row_drag;
 mod scene_input;
 
+pub mod row_pins;
 mod code_input;
 mod document_events;
 mod document_keys;
