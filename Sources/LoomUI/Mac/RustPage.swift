@@ -343,7 +343,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
 
     private typealias MediaTracks = (control: LoomNativeControl, pose: LoomTransform3D?, tracks: [LoomSlotTrack])
     private var mediaTracks: [ObjectIdentifier: MediaTracks] = [:]
-    private static let trackKeys = ["transform", "position", "bounds", "path", "opacity"].map { "loom.slot." + $0 }
+    private static let trackKeys = ["transform", "position", "bounds", "path", "opacity"].map(trackKey)
+    private static func trackKey(_ path: String) -> String { path == "opacity" ? LoomNativeFollow.keyPrefix + "slot.opacity" : "loom.slot." + path }
 
     private func playTracks(_ next: [ObjectIdentifier: MediaTracks]) {
         for (key, old) in mediaTracks where old.pose != nil && next[key]?.pose == nil {
@@ -383,7 +384,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                     return path
                 })]
             }
-            for case let (target?, path, values) in played where target.animation(forKey: "loom.slot." + path) == nil {
+            for case let (target?, path, values) in played where target.animation(forKey: Self.trackKey(path)) == nil {
                 let animation = CAKeyframeAnimation(path, values: values, times: track.times.map(NSNumber.init(value:)), seconds: track.span[1])
                 animation.autoreverses = track.span[2] != 0
                 animation.repeatCount = Float(track.span[3])
@@ -392,7 +393,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 let (began, media) = (CACurrentMediaTime() + track.span[0] - Date().timeIntervalSince1970, track.span[4])
                 let isRunning = mediaTracks[ObjectIdentifier(item.control.view)]?.tracks.first?.span == track.span
                 animation.beginTime = media == 0 && !isRunning ? 0 : layer.convertTime(media > 0 ? media : began, from: nil)
-                target.add(animation, forKey: "loom.slot." + path)
+                target.add(animation, forKey: Self.trackKey(path))
             }
         }
     }
@@ -438,7 +439,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             if control.followsAncestorOpacity {
                 if control.view.layer == nil { control.view.wantsLayer = true }
                 view.followedOpacity.apply(slot.level * Float(slot.element.parent?.style.opacity ?? 1), to: control.view)
-                if !slot.tracks.isEmpty, !slot.tracks.contains(where: { $0.kind == 9 }) { followNativeFade(control, id) }
+                if !slot.tracks.contains(where: { $0.kind == 9 }) { followNativeFade(control, id) }
             } else if let opacity = slot.pathOpacity { view.followedOpacity.apply(Float(opacity), to: control.view) }
             else { view.followedOpacity.reset(control.view) }
             let moves = control.followsAncestorMotion || control.followsAncestorTransforms
