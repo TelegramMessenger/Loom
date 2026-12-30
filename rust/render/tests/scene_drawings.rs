@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use loom_compiler::{Options, libraries::Libraries};
-use loom_render::scene_pictures::ScenePictures;
+use loom_render::scene_pictures::{PanelTexture, ScenePictures};
 use loom_runtime::{
     access::AccessHost,
     layout::{
@@ -655,5 +655,217 @@ fn a_terrain_of_both_styles_fills_the_picture() {
         for (x, y) in [(5, 5), (50, 50), (95, 95), (20, 80)] {
             assert_eq!(stage.at(x, y)[3], 255, "{style} {x} {y}");
         }
+    }
+}
+
+const STILL: &str = r##"Particles3D(count: 1, area: 0.1, life: 60, size: 1, lit: false, color: "#ff0000", glyphs: "o")"##;
+
+fn whole(letter: char, [width, height]: [usize; 2], bold: bool) -> Option<Vec<u8>> {
+    ASKED.with(|asked| asked.borrow_mut().push((letter, bold)));
+    Some(vec![255; width * height])
+}
+
+fn sides(_: char, [width, height]: [usize; 2], _: bool) -> Option<Vec<u8>> {
+    Some((0..width * height).map(|i| if (i % width * 2).abs_diff(width) > width / 2 { 255 } else { 0 }).collect())
+}
+
+fn dark(nodes: &str, options: &str) -> String {
+    seen(&format!(r##"camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#000000"{options}"##), nodes)
+}
+
+fn painted(stage: &Stage) -> Vec<(usize, usize)> {
+    (0..100 * 100).map(|i| (i % 100, i / 100)).filter(|&(x, y)| stage.at(x, y) != BLACK).collect()
+}
+
+#[test]
+fn a_particle_is_drawn_at_its_place_in_its_size_and_color() {
+    let stage = Stage::masked(&dark(&format!("{STILL}.position([0.5, 0.5, 0])"), ""), whole).drawn();
+    let places = painted(&stage);
+    let (left, right) = (places.iter().map(|p| p.0).min().unwrap(), places.iter().map(|p| p.0).max().unwrap());
+    let (top, bottom) = (places[0].1, places[places.len() - 1].1);
+    assert!((49..=51).contains(&left) && (73..=75).contains(&right), "{left} {right}");
+    assert!((24..=26).contains(&top) && (48..=50).contains(&bottom), "{top} {bottom}");
+    for y in [top + 2, 37, bottom - 2] {
+        let up = (bottom as f64 + 0.5 - y as f64) / 25.;
+        for x in [left + 2, 62, right - 2] {
+            let [red, green, blue, alpha] = stage.at(x, y);
+            near(red, (255. * (0.7 + 0.4 * up)).min(255.) as i32, 6);
+            assert_eq!([green, blue, alpha], [0, 0, 255]);
+        }
+    }
+}
+
+#[test]
+fn an_edge_in_front_of_a_particle_hides_half_of_the_pixel_it_crosses() {
+    let nodes = format!(r##"{STILL}.position([0.5, 0.5, 0]); Mesh(.box).size([2, 4, 0.1]).position([1.5, 0, 2]).material(.unlit("#0000ff"))"##);
+    let stage = Stage::masked(&dark(&nodes, ""), whole).drawn();
+    let [free, half, hidden] = [61, 62, 63].map(|x| stage.at(x, 37));
+    near(half[0], i32::from(free[0]) / 2, 2);
+    near(half[2], 127, 2);
+    assert_eq!((free[2], hidden), (0, BLUE));
+}
+
+#[test]
+fn nearer_objects_hide_particles_and_farther_ones_do_not() {
+    for (depth, shows) in [(2, false), (-2, true)] {
+        let nodes = format!(r##"{STILL}; Mesh(.box).size([4, 4, 0.1]).position([0, 0, {depth}]).material(.unlit("#0000ff"))"##);
+        let stage = Stage::masked(&dark(&nodes, ""), whole).drawn();
+        assert_eq!(stage.at(50, 50) != BLUE, shows, "{depth}");
+        assert_eq!(stage.at(5, 5), BLUE);
+    }
+}
+
+#[test]
+fn lit_particles_take_the_light_and_all_take_the_fog_of_the_scene() {
+    let lit = STILL.replace("lit: false, ", "");
+    let dim = Stage::masked(&dark(&format!("Light(.ambient, intensity: 0.4); {lit}"), ""), whole).drawn();
+    near(dim.at(50, 50)[0], 92, 14);
+    let foggy = Stage::masked(&dark(STILL, r##", fog: [0, 1], fogColor: "#00ff00""##), whole).drawn();
+    assert_eq!(foggy.at(50, 50), GREEN);
+}
+
+#[test]
+fn particles_ask_for_frames_only_while_they_can_move() {
+    let source = format!("state amount = 5\nstate held = false\n{}", dark("Particles3D(count: amount)", ", paused: held"));
+    let mut stage = Stage::masked(&source, whole).drawn();
+    assert!(stage.moves());
+    assert!(stage.step(1. / 60.));
+    stage.set(1, Input::Bool(true));
+    assert!(!stage.moves());
+    assert!(!stage.step(1. / 60.));
+    stage.set(1, Input::Bool(false));
+    assert!(stage.moves());
+    stage.set(0, Input::Int(0));
+    assert!(!stage.moves());
+    assert!(!stage.step(1. / 60.));
+}
+
+#[test]
+fn a_linear_scene_and_one_whose_particles_left_draw_none() {
+    asked();
+    let linear = Stage::masked(&dark(STILL, ", linear: true"), whole).drawn();
+    assert_eq!((painted(&linear), asked()), (vec![], vec![]));
+    assert!(!linear.moves());
+    let plain = Stage::masked(&dark("Mesh(.box)", ""), whole).drawn();
+    let source = format!("state shown = true\n{}", dark(&format!("Mesh(.box); if shown {{ {STILL} }}"), ""));
+    let mut left = Stage::masked(&source, whole).drawn();
+    assert_ne!(left.pixels(), plain.pixels());
+    left.set(0, Input::Bool(false));
+    assert_eq!(left.pixels(), plain.pixels());
+    assert!(!left.moves());
+}
+
+#[test]
+fn particles_and_grass_hide_each_other_by_depth() {
+    let grass = r##"GlyphGrass(area: [1, 1], density: 1, height: 1, patches: 0, sway: 0, colors: ["#00ff00"], glyphs: "i").position([0.5, -0.5, 0.5])"##;
+    for (depth, is_particle) in [(3, true), (-3, false)] {
+        let nodes = format!("Light(.ambient, intensity: 1); {grass}; {STILL}.position([0, 0, {depth}])");
+        let stage = Stage::masked(&dark(&nodes, ""), whole).drawn();
+        let pixel = stage.at(47, 50);
+        assert_eq!((pixel[0] > 100, pixel[1] > 100), (is_particle, !is_particle), "{pixel:?}");
+    }
+}
+
+#[test]
+fn a_streak_shows_only_the_middle_of_its_glyph() {
+    for (stretch, has_ink) in [(0, true), (1, false)] {
+        let nodes = format!("Particles3D(count: 20, area: 1, velocity: [0, -1, 0], life: 1, size: 0.3, stretch: {stretch}, lit: false)");
+        assert_eq!(painted(&Stage::masked(&dark(&nodes, ""), sides).drawn()).is_empty(), !has_ink);
+    }
+}
+
+#[test]
+fn every_glyph_of_the_particles_is_asked_for_once() {
+    asked();
+    let mut stage = Stage::masked(&dark(r#"Particles3D(count: 90, life: 60, glyphs: "*+●")"#, ""), whole).drawn();
+    stage.step(1. / 60.);
+    stage.step(1. / 60.);
+    assert_eq!(asked().iter().map(|(letter, _)| *letter).collect::<String>(), "*+●");
+}
+
+#[test]
+fn particles_at_endless_places_leave_the_others_alone() {
+    let nodes = format!(
+        "Group {{ Group {{ Group {{ Mesh(.plane).size([900000, 1, 900000]).position([0, 0, 5]) }}.scale(900000) }}.scale(900000) }}.scale(900000)
+        Group {{ Group {{ Particles3D(count: 50, life: 60, collide: true, splash: true, velocity: [0, -5, 0]) }}.position([900000, 900000, 900000]).scale(900000) }}.scale(900000)
+        {STILL}"
+    );
+    let mut stage = Stage::masked(&dark(&nodes, ""), whole).drawn();
+    stage.step(1.);
+    assert!(painted(&stage).len() > 100);
+}
+
+#[test]
+fn the_same_time_draws_the_same_particles() {
+    let source = dark(r##"Particles3D(count: 400, area: 4, velocity: [0, -1, 0], life: 60, size: 0.3, color: "#ff8800")"##, "");
+    let [mut a, mut b] = [(); 2].map(|_| Stage::masked(&source, whole).drawn());
+    assert_eq!(a.pixels(), b.pixels());
+    a.step(0.5);
+    assert_ne!(a.pixels(), b.pixels());
+    b.step(0.5);
+    assert_eq!(a.pixels(), b.pixels());
+}
+
+#[test]
+fn the_wind_of_the_scene_carries_its_particles() {
+    let middle = |fields: &str| {
+        let nodes = "Particles3D(count: 60, area: 1, life: 1, size: 0.2, lit: false, wind: 1)";
+        let mut stage = Stage::masked(&dark(nodes, fields), whole).drawn();
+        stage.step(0.5);
+        let places = painted(&stage);
+        places.iter().map(|p| p.0).sum::<usize>() / places.len()
+    };
+    let (calm, windy) = (middle(""), middle(", fields: [.wind(vector: [3, 0, 0])]"));
+    assert!(windy > calm + 5, "{calm} {windy}");
+}
+
+#[test]
+fn a_kinematic_body_waits_for_a_new_position() {
+    let nodes = r##"Mesh(.box).material(.unlit("#ff0000")).position([x, 0, 0]).body3d(.kinematic).id("platform")"##;
+    let mut stage = Stage::new(&format!("state x = 0.0\n{}", scene(nodes))).drawn();
+    for _ in 0..300 {
+        stage.step(1. / 60.);
+    }
+    assert!(!stage.moves());
+    assert_eq!((stage.at(50, 50), stage.at(75, 50)), (RED, BLUE));
+    stage.set(0, Input::Double(1.));
+    for _ in 0..5 {
+        stage.step(1. / 60.);
+    }
+    assert!(!stage.moves());
+    assert_eq!((stage.at(50, 50), stage.at(75, 50)), (BLUE, RED));
+}
+
+#[test]
+fn the_ascii_picture_leaves_out_emitter_sprites_and_their_frames() {
+    let nodes = r#"Emitter3D(image: "spark", rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6)"#;
+    let source = format!("state effect = false\nScene3D({VIEW}) {{ {nodes} }}.ascii(effect, cell: [8, 12], animate: false).frame(width: 100, height: 100)");
+    let mut stage = Stage::masked(&source, empty);
+    for (is_ascii, is_asked) in [(false, true), (true, false), (false, false)] {
+        stage.page.step(&[Event::Set(SlotId(0), Input::Bool(is_ascii))], &[], stage.surface, &mut Host).unwrap();
+        let mut asked = 0;
+        let snapshot = stage.page.snapshot().unwrap();
+        let spark = |_: &str| {
+            asked += 1;
+            PanelTexture::sprite(1, 1, vec![255, 0, 0, 255]).ok()
+        };
+        stage.scenes.prepare_with_sprites(&snapshot, 1., true, |_, _| Ok(None), spark, |_| Ok(None)).unwrap();
+        assert_eq!((asked > 0, stage.moves(), stage.at(50, 50)[0] > 200), (is_asked, !is_ascii, !is_ascii));
+    }
+}
+
+#[test]
+fn a_material_knows_the_scale_of_its_picture() {
+    let shader = r#"shader scaled """
+        LOOM_MATERIAL(scaled) { return half4(u.scale / 4, 0, 0, 1); }
+        """"#;
+    let source = format!("{shader}\n{}", seen(&format!("{VIEW}, shadows: false, paused: true"), r#"Mesh(.box).material(.shader("scaled"))"#));
+    let mut stage = Stage::new(&source);
+    for scale in [1, 2] {
+        stage.scenes.prepare_frame(&stage.page.snapshot().unwrap(), scale.into(), true).unwrap();
+        let image = &stage.scenes.images()[0];
+        let side = 100 * scale as usize;
+        assert_eq!((image.width, image.height), (side, side));
+        near(image.pixels[(side / 2 * side + side / 2) * 4], 64 * scale, 1);
     }
 }
