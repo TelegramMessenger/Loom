@@ -729,14 +729,20 @@ final class RowPinsTests: XCTestCase {
     func testAPinnedMediaKeepsItsNestedWheelTargetAcrossFrames() throws {
         let pair = try Pair("""
         ZStack(alignment: .topLeading) {
-            ZStack { Media("nested").fillWidth().fillHeight() }.frame(height: 30).fillWidth().rowPin(from: 10, until: nil, line: 8)
+            ZStack {
+                Media("nested").fillWidth().fillHeight()
+                Media("button").fillWidth().fillHeight()
+            }.frame(height: 30).fillWidth().rowPin(from: 10, until: nil, line: 8)
         }.fillWidth().fillHeight()
         """)
         let child = try Screen(document: LoomCompiler.compile(#"Media("inner").fillWidth().fillHeight()"#), title: "", size: Self.size, state: [:])
         let inner = try Screen(document: LoomCompiler.compile(Self.rows), title: "", size: Self.size, state: [:])
-        pair.pins.embedded = { $0 == "nested" ? child : nil }
+        let button = try Screen(document: LoomCompiler.compile("Rect().fillWidth().fillHeight().onTap { }"), title: "", size: Self.size, state: [:])
+        button.passesThroughNonInteractive = true
+        pair.pins.embedded = { $0 == "nested" ? child : button }
         child.embedded = { $0 == "inner" ? inner : nil }
-        var points: [CGPoint] = [], probes = 0
+        var points: [CGPoint] = [], above: [CGPoint] = [], probes = 0
+        button.hostTakesWheel = { point, _ in above.append(point); return false }
         child.isReached = { _ in probes += 1; return true }
         inner.hostTakesWheel = { point, _ in points.append(point); return false }
         pair.scroll(to: 300)
@@ -744,6 +750,7 @@ final class RowPinsTests: XCTestCase {
         let point = CGPoint(x: 50, y: 210)
         XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
         XCTAssertTrue(pair.pins.wheelPath.taker === child)
+        XCTAssertTrue(pair.pins.wheelPath.screens.first === button)
         XCTAssertTrue(child.wheelPath.taker === inner)
         XCTAssertGreaterThan(probes, 0)
         probes = 0
@@ -751,6 +758,7 @@ final class RowPinsTests: XCTestCase {
         XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
         XCTAssertEqual(probes, 0)
         XCTAssertEqual(points, Array(repeating: CGPoint(x: 50, y: 10), count: 2))
+        XCTAssertEqual(above, points)
         pair.frame()
         XCTAssertEqual(inner.shownOffset(of: try XCTUnwrap(inner.runtime.lazyForEaches.first?.verticalListPlace?.scroll)).y, 20)
         pair.page.scrollingByTouch = false

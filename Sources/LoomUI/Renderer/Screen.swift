@@ -214,7 +214,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 prepare(child, for: item)
                 let place = window(item), inner = Painter.inner(CGRect(origin: .zero, size: item.frame.size), item.style.padding)
                 switch child.inputOrigin {
-                case .pinned where child.hostElement === item && (pressedChild === child || wheelPath.taker === child): break
+                case .pinned where child.hostElement === item &&
+                    (pressedChild === child || wheelPath.taker === child || wheelPath.taker != nil && wheelPath.screens.contains { $0 === child }): break
                 default: child.inputOrigin = .layout(place.apply(.zero))
                 }
                 (child.parent, child.hostElement) = (self, item)
