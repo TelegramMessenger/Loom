@@ -898,9 +898,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         probe?.prepare(made.runtime)
         made.runtime.delegate = self
         made.flushed = { [weak self, weak made] update, _ in
-            #if LOOM_PORTABLE
-            if !update.formerChildren.isEmpty { self?.keepLeavingVideos(update) }
-            #endif
             if let self, let made, self.type.spoilers.cover(outside: made.runtime.root) { self.spoilersChanged?() }
         }
         made.willMoveRows = { [weak self] rows in for row in rows { self?.painter.rowMoves.pictures[ObjectIdentifier(row)] = self.flatMap { FlightPicture.taken(of: row, in: $0) } } }
