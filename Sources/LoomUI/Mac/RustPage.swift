@@ -1581,7 +1581,9 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
                 let offsets = (0..<count).compactMap { _ in reply.double() }
                 guard offsets.count == count, let media = reply.count() else { break }
                 for _ in 0..<media {
-                    guard let key = reply.integer(8), let slot = mediaSlot(key), let layer = view.nativeView(for: slot)?.layer else { continue }
+                    guard let key = reply.integer(8), let slot = mediaSlot(key), let native = view.nativeView(for: slot) else { continue }
+                    native.wantsLayer = true
+                    guard let layer = native.layer else { continue }
                     moving.append(layer)
                     if layer.animation(forKey: Self.settleKey)?.value(forKey: "loomStart") as? Double == start { continue }
                     let animation = CAKeyframeAnimation(keyPath: "position.x")

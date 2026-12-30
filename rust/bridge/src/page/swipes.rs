@@ -360,6 +360,36 @@ mod tests {
     }
 
     #[test]
+    fn the_speed_of_a_swipe_is_taken_from_the_clock_of_its_events() {
+        // The same short way, told as a flick and as a slow pull: only the flick opens the row.
+        for (step, open) in [(0.016, 4), (0.2, 0)] {
+            let mut row = Row::open();
+            let mut emitted = Vec::new();
+            for (at, (dx, phase)) in [(0., BEGAN), (-10., CHANGED), (-20., CHANGED), (-20., CHANGED), (0., ENDED)].into_iter().enumerate() {
+                row.0.time += 0.3;
+                let sampled = 100. + at as f64 * step;
+                let flags = query(row.0.id, &[Text("rowWheel"), Double(100.), Double(31.), Double(dx), Double(0.), Int(phase), Int(0), Bool(false), Bool(true), Bool(false), Bool(false), Double(sampled), Null, Double(0.)]).unwrap()[0];
+                if flags & 2 != 0 {
+                    emitted.extend(Reply(&row.0.ask(&[Text("stepRows"), Double(row.0.time)])).emitted());
+                }
+            }
+            assert!(emitted.is_empty(), "{emitted:?}");
+            assert_eq!(row.shown() & 4, open, "{step}");
+        }
+    }
+
+    #[test]
+    fn closing_the_rows_cancels_a_drag_of_the_apps_own() {
+        let mut row = Row(Stage::ready(&PAGE.replace(r#".reveal(leading: [["id": "read", "title": "Read"]], trailing: [["id": "pin", "title": "Pin"], ["id": "archive", "title": "Archive", "fill": true]]) { emit("reveal", action) }"#, r#".onSwipeDrag(trailing: true) { emit("drag", phase) }"#)));
+        row.wheel(0., 0., BEGAN, 0);
+        row.wheel(-20., 0., CHANGED, 0);
+        assert_eq!(row.wheel(-20., 0., CHANGED, 0).1, ["drag changed"]);
+        assert_eq!(row.shown(), 0);
+        row.0.time += 0.016;
+        assert_eq!(Reply(&row.0.ask(&[Text("closeRows"), Double(row.0.time), Bool(true), Bool(false)])).emitted(), ["drag cancelled"]);
+    }
+
+    #[test]
     fn a_swipe_of_another_row_closes_the_open_one() {
         let two = PAGE.replace("ZStack(alignment: .topLeading) {", "ZStack(alignment: .topLeading) { VStack(alignment: .leading, spacing: 0) {")
             .replace(r#".id("row")"#, r#".id("row")

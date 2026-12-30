@@ -18,7 +18,7 @@ final class SwipedRowPressTests: VisibleWindowTestCase {
                         .reveal(trailing: actions) { emit("reveal", action) }
                 }
             }
-        }
+        }.fillHeight()
     }.fillWidth().fillHeight()
     """
     private static var clock: UInt64 = 7_000_000_000_000
@@ -39,8 +39,9 @@ final class SwipedRowPressTests: VisibleWindowTestCase {
 
     private func openFirstRow(_ view: LoomView) {
         let row = CGPoint(x: 200, y: 61)
+        view.revealSampleClock = { Double(Self.clock) / 1e9 }
         func wheel(_ finger: CGFloat, _ phase: Int64) {
-            Self.clock += 16_000_000
+            Self.clock += 50_000_000
             view.scrollWheel(with: fingerWheel(finger, phase: phase, at: Self.clock), at: row)
         }
         wheel(0, 1)
@@ -106,8 +107,9 @@ final class SwipedRowPressTests: VisibleWindowTestCase {
             shown.layer?.animation(forKey: "loom.reveal.nativePosition") != nil || shown.subviews.contains(where: moves)
         }
         let point = CGPoint(x: 200, y: 31)
+        view.revealSampleClock = { Double(Self.clock) / 1e9 }
         for (finger, phase) in [(CGFloat(0), Int64(1)), (-20, 2), (-20, 2), (0, 4)] {
-            Self.clock += 16_000_000
+            Self.clock += 50_000_000
             view.scrollWheel(with: fingerWheel(finger, phase: phase, at: Self.clock), at: point)
         }
         Self.clock += 10_000_000_000
