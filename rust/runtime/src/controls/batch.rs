@@ -1152,6 +1152,9 @@ impl Controls {
                 }
                 Input::MovePress { point, threshold } => {
                     let effects = self.effects();
+                    if let Some((_, last, _)) = &mut self.press_handler {
+                        *last = point;
+                    }
                     if let Some(id) = self.press.as_ref().map(|p| p.instance)
                         && let Some(t) = scene.targets.get(id as usize)
                         && (t.press_feedback || t.state_content)
@@ -2424,7 +2427,7 @@ impl Controls {
     }
 
     fn end_press_handler(&mut self, scene: &Scene<'_>, point: Option<Point>) {
-        let Some((instance, start, _)) = self.press_handler.take() else {
+        let Some((instance, last, _)) = self.press_handler.take() else {
             if std::mem::take(&mut self.press_is_removed) {
                 self.changes.push(Change::LeavePressed);
             }
@@ -2437,7 +2440,7 @@ impl Controls {
         {
             let local = self
                 .walk
-                .press_point(scene, instance, point.unwrap_or(start), None);
+                .press_point(scene, instance, point.unwrap_or(last), None);
             self.changes.push(Change::PressHandler {
                 instance,
                 action,
@@ -3299,8 +3302,9 @@ impl Controls {
                 self.press = None;
             }
         }
-        if let Some(Press { instance, tracking: Tracking::Color, .. }) = self.press
-            && !crate::access::can_adjust(session, instance).unwrap_or(false)
+        if let Some(Press { instance, tracking, state, .. }) = &self.press
+            && (matches!(tracking, Tracking::Color) || state.ends_with_button)
+            && !crate::access::can_adjust(session, *instance).unwrap_or(false)
         {
             self.press = None;
         }
