@@ -130,21 +130,24 @@ final class HostStatusBusTests: XCTestCase {
         let name = "e\u{301}\0x"
         let child = PlatformStatusMenuItem(id: name, title: "M_ute", isEnabled: false, isChecked: true)
         let parent = PlatformStatusMenuItem(id: "parent", title: "Menu", children: [child, .separator])
-        let item = descriptor([parent, PlatformStatusMenuItem(id: "", title: "")])
+        let accented = PlatformStatusMenuItem(id: "é", title: "a_\u{301}b_\u{fe0f}_\0_")
+        let escaped = PlatformStatusMenuItem(id: "a\0b", title: "__\0_")
+        let item = descriptor([parent, PlatformStatusMenuItem(id: "", title: ""), accented, escaped])
         let published = expectation(description: "one batch")
         published.assertForOverFulfill = true
         let bus = try XCTUnwrap(HostStatusBus.connect(using: { true }) {
             HostStatusBus(publishItem: { descriptor, entries, text in
                 XCTAssertEqual(descriptor, item)
-                XCTAssertEqual(entries.map(\.children), [2, 0, 0, 0])
-                XCTAssertEqual(entries.map(\.separator), [false, false, true, false])
-                XCTAssertEqual(entries.map(\.checked), [false, true, false, false])
-                XCTAssertEqual(entries.map(\.enabled), [true, false, false, true])
+                XCTAssertEqual(entries.map(\.children), [2, 0, 0, 0, 0, 0])
+                XCTAssertEqual(entries.map(\.separator), [false, false, true, false, false, false])
+                XCTAssertEqual(entries.map(\.checked), [false, true, false, false, false, false])
+                XCTAssertEqual(entries.map(\.enabled), [true, false, false, true, true, true])
                 func bytes(_ start: Int, _ end: Int) -> [UInt8] { Array(text[start..<end]) }
-                XCTAssertEqual(entries.map { bytes($0.name.start, $0.name.end) }, ["parent", name, "", ""].map { Array($0.utf8) })
-                XCTAssertEqual(entries.map { bytes($0.key.start, $0.key.end) }, ["parent", "é\0x", "", ""].map { Array($0.utf8) })
-                XCTAssertEqual(entries.map { bytes($0.label.start, $0.label.end) }, ["Menu", "M__ute", "", ""].map { Array($0.utf8) })
-                XCTAssertEqual(entries.map { $0.name.start == $0.key.start }, [true, false, true, true])
+                XCTAssertEqual(entries.map { bytes($0.name.start, $0.name.end) }, ["parent", name, "", "", accented.id, escaped.id].map { Array($0.utf8) })
+                XCTAssertEqual(entries.map { bytes($0.key.start, $0.key.end) }, ["parent", "é\0x", "", "", accented.id, escaped.id].map { Array($0.utf8) })
+                let labels = ["Menu", "M__ute", "", "", accented.title.replacingOccurrences(of: "_", with: "__"), "____\0__"]
+                XCTAssertEqual(entries.map { bytes($0.label.start, $0.label.end) }, labels.map { Array($0.utf8) })
+                XCTAssertEqual(entries.map { $0.name.start == $0.key.start }, [true, false, true, true, true, true])
                 published.fulfill()
             })
         })

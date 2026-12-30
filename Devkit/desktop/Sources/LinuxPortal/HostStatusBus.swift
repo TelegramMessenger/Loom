@@ -79,18 +79,36 @@ public final class HostStatusBus: StatusNotifierBus {
     private func publish(_ item: StatusNotifierItemDescriptor) {
         var entries: [LoomTrayEntry] = []
         var text: [UInt8] = []
+        entries.reserveCapacity(item.menu.count)
+        text.reserveCapacity(item.menu.count * 16)
         func append(_ value: String) -> LoomTrayString {
             let start = text.count
             text.append(contentsOf: value.utf8)
             return LoomTrayString(start: start, end: text.count)
         }
+        func key(_ id: String, name: LoomTrayString) -> LoomTrayString {
+            if id.utf8.allSatisfy({ $0 < 128 }) { return name }
+            let normalized = id.precomposedStringWithCanonicalMapping
+            return normalized.utf8.elementsEqual(id.utf8) ? name : append(normalized)
+        }
+        func label(_ title: String) -> LoomTrayString {
+            let underscore = UInt8(ascii: "_")
+            guard title.utf8.contains(underscore) else { return append(title) }
+            guard title.utf8.allSatisfy({ $0 < 128 }) else {
+                return append(title.replacingOccurrences(of: "_", with: "__"))
+            }
+            let start = text.count
+            for byte in title.utf8 {
+                text.append(byte)
+                if byte == underscore { text.append(byte) }
+            }
+            return LoomTrayString(start: start, end: text.count)
+        }
         func visit(_ menu: [PlatformStatusMenuItem]) {
             for row in menu {
                 let name = append(row.id)
-                let key = row.id.precomposedStringWithCanonicalMapping
                 entries.append(LoomTrayEntry(children: row.children.count, name: name,
-                    key: key.utf8.elementsEqual(row.id.utf8) ? name : append(key),
-                    label: append(row.title.replacingOccurrences(of: "_", with: "__")),
+                    key: key(row.id, name: name), label: label(row.title),
                     separator: row.isSeparator, checked: row.isChecked, enabled: row.isEnabled))
                 visit(row.children)
             }
