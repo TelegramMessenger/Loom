@@ -304,7 +304,7 @@ pub(super) struct Changes {
 }
 
 impl Changes {
-    pub(super) fn write(&mut self, page: &mut Page<'_>, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], moves: bool, w: &mut Writer) -> Option<()> {
+    pub(super) fn write(&mut self, page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], moves: bool, w: &mut Writer) -> Option<()> {
         let order = ordered(page, kinds, controls)?;
         let snapshot = page.snapshot().ok()?;
         let instances = snapshot.session.instances();
@@ -328,7 +328,7 @@ impl Changes {
             let id = page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0;
             scratch.0.clear();
             scratch.count(rank)?;
-            let frame = record(page, at, controls, presented, &mut scratch)?;
+            let frame = record(page, now, at, controls, presented, &mut scratch)?;
             total = total.checked_add(scratch.0.len())?;
             if total > 32 << 20 { return None }
             let previous = if reset { None } else { self.records.get(&id) };
@@ -373,10 +373,10 @@ impl Changes {
     }
 }
 
-pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) -> Option<()> {
+pub(super) fn write(page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], w: &mut Writer) -> Option<()> {
     let order = ordered(page, kinds, false)?;
     w.count(order.len())?;
-    for at in order { record(page, at, false, &[], w)?; }
+    for at in order { record(page, now, at, false, &[], w)?; }
     Some(())
 }
 
@@ -517,7 +517,7 @@ fn handed(layout: &PageLayout, chain: &[Link], has_window: bool, frame: &Frame, 
     Some([poses, windows, fades].into_iter().filter(|track| track.rows.len() > 1).collect())
 }
 
-fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>], w: &mut Writer) -> Option<Option<std::ops::Range<usize>>> {
+fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, presented: &[Input<'_>], w: &mut Writer) -> Option<Option<std::ops::Range<usize>>> {
     let at = at as usize;
     let item = page.snapshot().ok()?.session.instances().get(at)?;
     w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
@@ -540,7 +540,6 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     } else {
         None
     };
-    let now = page.snapshot().ok()?.seconds;
     let ordinary = !controls && found.moves && !found.tilts && found.matrices.is_empty()
         && found.path_scale.is_none() && cube.is_none() && found.tracks.iter().any(|&index| {
             layout.element(index as usize).is_some_and(|element| layout.slot_track(element, now).is_some())
