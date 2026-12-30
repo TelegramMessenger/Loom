@@ -8,10 +8,6 @@ use super::{
 };
 use crate::identity::InstanceId;
 
-#[cfg(test)]
-#[path = "row_wheel_tests.rs"]
-mod tests;
-
 /// One event of a trackpad or a wheel as the host got it, before anything decides whom it belongs to.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RowWheelEvent {

@@ -75,6 +75,7 @@ pub use chart::{
 mod affine;
 mod flight;
 mod row_flight;
+mod row_settle;
 mod row_moves;
 pub(crate) use row_flight::RowFlight;
 pub use row_flight::{OpenRow, RowLabel};

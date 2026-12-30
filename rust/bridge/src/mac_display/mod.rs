@@ -230,7 +230,7 @@ impl Node {
     }
 
     fn append_loop_rows(&self, track: &Loop, part: LoopPart, rows: &mut Vec<[f64; 7]>) {
-        if part != LoopPart::Mask {
+        if part != LoopPart::Mask || track.is_finite() {
             track.append_rows(part, rows);
             return;
         }
@@ -521,6 +521,22 @@ fn a_row_icon_is_a_picture_found_by_name() {
     let mut node = Node::default();
     row_label(&mut node, &label, Frame { x: 1., y: 2., width: 20., height: 20. }, 2., 7);
     assert_eq!((node.style.kind, node.style.color[3], node.resource, node.name.as_str()), (particles::IMAGE, 0.5, 7, "star"));
+}
+
+/// The paths of the tracks that the painted layers play.
+#[cfg(test)]
+pub(crate) fn painted_tracks(page: u64) -> Vec<u32> {
+    let mut presenter = Presenter::default();
+    let tree = with_page_snapshot(page, |s| presenter.collect(s, 2., &mut None)).flatten().expect("a painted page");
+    let mut paths = Vec::new();
+    for (_, node) in &tree.nodes {
+        if let Some((track, part)) = node.looped.as_deref() {
+            let mut rows = Vec::new();
+            node.append_loop_rows(track, *part, &mut rows);
+            paths.extend(rows.iter().filter(|row| row[0] == 7.).map(|row| row[1] as u32));
+        }
+    }
+    paths
 }
 
 #[cfg(test)]

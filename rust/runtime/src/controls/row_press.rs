@@ -86,6 +86,7 @@ pub(super) fn route(
             let width = 0.0..size.width;
             (0.0..size.height).contains(&p.y) && (width.contains(&p.x) || width.contains(&(p.x - offset)))
         });
+        row.run.catch_up(input.time.max(row.run.time));
         let option = local.and_then(|p| hit(layout, &row.run.motion, p));
         if matches!(input.event, Input::PressHandlerBegin { .. }) {
             let mut buttons = row.buttons;

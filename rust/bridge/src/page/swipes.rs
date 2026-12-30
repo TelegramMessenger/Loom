@@ -397,6 +397,47 @@ mod tests {
     }
 
     #[test]
+    fn a_let_go_row_is_handed_to_the_host_once_and_asks_for_no_frames() {
+        let mut row = Row::open();
+        // As on a Mac: the window draws no frames of its own, and the host plays the loops.
+        row.0.page(|live| {
+            live.surface.renders_frames = false;
+            live.page.set_exits(loom_runtime::display::Exits::Hosted);
+        });
+        crate::page::motion_tests::hosted(row.0.id);
+        row.swipe(-60.);
+        let motion = || {
+            let answer = crate::page::motion(row.0.id);
+            let bytes = crate::find::<Vec<u8>>(answer.id).unwrap().to_vec();
+            assert!(crate::free(answer.id));
+            (bytes[0] & 1, f64::from_le_bytes(bytes[1..9].try_into().unwrap()), bytes[0] >> 7)
+        };
+        let (moving, due, cleans_up) = motion();
+        assert_eq!((moving, cleans_up), (0, 1), "{due}");
+        assert!(due > row.0.time + 0.2 && due < row.0.time + 5.);
+        let tracks = crate::mac_display::painted_tracks(row.0.id);
+        for path in [0, 5, 20, 21] {
+            assert!(tracks.contains(&path), "{path} {tracks:?}");
+        }
+        row.0.ask(&[Text("stepRows"), Double(due + 0.01)]);
+        assert!(crate::mac_display::painted_tracks(row.0.id).is_empty());
+        assert_eq!(row.shown() & 15, 1 | 2 | 4);
+    }
+
+    #[test]
+    fn a_new_swipe_takes_a_settling_row_from_where_it_is_now() {
+        let mut row = Row::open();
+        row.swipe(-60.);
+        let shown = |row: &Row| row.0.page(|live| live.page.swiped_rows()[0].motion.body().value);
+        let lifted = shown(&row);
+        row.0.time += 0.1;
+        row.wheel(0., 0., BEGAN, 0);
+        row.wheel(-1., 0., CHANGED, 0);
+        let taken = shown(&row);
+        assert!(taken > lifted + 10., "{lifted} {taken}");
+    }
+
+    #[test]
     fn closing_from_the_host_ends_the_row() {
         let mut row = Row::open();
         row.swipe(-130.);

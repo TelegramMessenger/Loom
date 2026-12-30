@@ -725,6 +725,10 @@ impl<M: Motion> Row<M> {
         }
     }
 
+    pub(crate) fn deadline(&self) -> Option<f64> {
+        self.close_deadline
+    }
+
     pub(crate) fn moving(&self) -> bool {
         self.close_deadline.is_some() || !self.run.motion.at_rest()
     }

@@ -21,7 +21,7 @@ use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, Reach, crossing, empty};
 use super::defaults::Named;
 use super::paint::Paint;
 use super::remembered::{Remembered, View};
-use super::row_flight::RowLabel;
+use super::row_flight::{MovingButton, RowLabel};
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
 use super::shader::{EffectFrames, SceneShader, ShaderClock, ShaderFrame};
@@ -3769,10 +3769,29 @@ impl Traversal<'_> {
         } else {
             None
         };
-        if let Some((shell, mut color)) = row_flight.and_then(|row| row.surface(frame)) {
+        let settling = row_flight.and_then(|row| row.settling(frame, paint.opacity));
+        let above_row = pen.level();
+        if let Some(settling) = &settling {
+            if let Some(slide) = &settling.slide {
+                pen.play(slide.clone(), [0.; 2]);
+                pen.open(Effect::Transform(Affine::scaled(1., 1.)));
+            }
+            if let Some((shell, mut color, opacity, fade)) = settling.surface.clone() {
+                let level = pen.level();
+                if let Some(fade) = fade {
+                    pen.play(fade, [0.; 2]);
+                    pen.open(Effect::Opacity(opacity));
+                } else {
+                    color[3] *= opacity;
+                }
+                pen.put(Step::Fill { shell, color });
+                pen.close(level);
+            }
+        } else if let Some((shell, mut color)) = row_flight.and_then(|row| row.surface(frame)) {
             color[3] *= paint.opacity;
             pen.put(Step::Fill { shell, color });
         }
+        let is_settling = settling.is_some();
         let is_swiped = row_flight.is_some();
         let first = pen.into.commands.len();
         let first_group = pen.into.glass_groups.len();
@@ -4597,7 +4616,10 @@ impl Traversal<'_> {
         {
             pen.into.moving_masks.push(group);
         }
-        if is_swiped && let Some(row) = self.row_flight(e) {
+        if is_settling && let Some(row) = self.row_flight(e) {
+            pen.close(above_row);
+            row.moving_buttons(frame, paint.opacity, |button| play_button(&mut pen, button));
+        } else if is_swiped && let Some(row) = self.row_flight(e) {
             row.buttons(frame, |button| {
                 let level = pen.into.open.len();
                 let mut color = button.color;
@@ -6676,4 +6698,61 @@ fn culled_empty_spacer_preserves_scene_seen_while_offscreen_child_breaks() {
     Traversal::Layout(&mut page).compose(root, &Scope { pass: &pass, rare: None, clip, origin: [0.; 2], ink: Ink::NONE }, &mut scene_off);
     assert!(scene_off.breaks > 0);
     assert_eq!(page.reaches[root as usize].scene_seen, NIL);
+}
+
+/// One button of a settling row: its tracks are on groups around parts that are drawn as they rest.
+fn play_button(pen: &mut Pen<'_>, button: MovingButton<'_>) {
+    let still = Affine::scaled(1., 1.);
+    let level = pen.level();
+    if let Some(cut) = button.cut {
+        pen.play(cut, [0.; 2]);
+    }
+    pen.open(Effect::Clip(Shell { frame: button.clip, radii: [0.; 4], smooth: false }));
+    let mut opacity = button.opacity;
+    if let Some(fade) = button.fade {
+        pen.play(fade, [0.; 2]);
+        pen.open(Effect::Opacity(std::mem::replace(&mut opacity, 1.)));
+    }
+    if let Some(slide) = button.slide {
+        pen.play(slide, [0.; 2]);
+        pen.open(Effect::Transform(still));
+    }
+    if let Some(scale) = button.scale {
+        pen.play(scale, button.pivot);
+        pen.open(Effect::Transform(still));
+    }
+    let mut color = button.color;
+    color[3] *= opacity;
+    if let Some(fill) = button.fill {
+        pen.play(fill, [0.; 2]);
+    }
+    pen.put(Step::Fill { shell: button.shell, color });
+    pen.open(Effect::Transform(button.turn));
+    let mut title_fade = button.title_fade;
+    for (at, (label, slide)) in button.labels.into_iter().zip(button.label_slides).enumerate() {
+        let Some((label, frame)) = label else { continue };
+        let group = pen.level();
+        let mut label = RowLabel { opacity, ..label.clone() };
+        if at == 1 {
+            match title_fade.take() {
+                Some(fade) => {
+                    pen.play(fade, [0.; 2]);
+                    pen.open(Effect::Opacity(button.title_opacity));
+                }
+                None => label.opacity *= button.title_opacity,
+            }
+        }
+        if let Some(slide) = slide {
+            pen.play(slide, [0.; 2]);
+            pen.open(Effect::Transform(still));
+        }
+        if label.flipped {
+            let middle = frame.y + frame.height / 2.;
+            pen.open(Effect::Transform(Affine::moved(0., -middle).then(Affine::scaled(1., -1.)).then(Affine::moved(0., middle))));
+        }
+        pen.into.row_labels.push(label);
+        pen.put(Step::RowLabel { label: pen.into.row_labels.len() as u32 - 1, frame });
+        pen.close(group);
+    }
+    pen.close(level);
 }

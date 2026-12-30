@@ -1,4 +1,7 @@
-use super::{Affine, Rgba, Shell};
+use super::{
+    Affine, Loop, LoopPart, Rgba, Shell,
+    row_settle::{Settle, Shape},
+};
 use crate::{
     controls::{
         reveal::{Choice, Gesture, Item, Paint, Row, RowIcon, RowState, Snapshot, Update},
@@ -12,7 +15,7 @@ use crate::{
     values::Result,
 };
 use loom_motion::{
-    ButtonLabel, Size, SwipeIcon, SwipeLayout, SwipeMetrics, SwipeMotion, SwipeState,
+    ButtonFrame, ButtonLabel, Size, SwipeIcon, SwipeLayout, SwipeMetrics, SwipeMotion, SwipeState,
 };
 use std::sync::Arc;
 
@@ -40,6 +43,29 @@ impl OpenRow {
     pub(crate) fn element(self) -> u32 {
         self.element
     }
+}
+
+pub(super) struct Settling {
+    pub slide: Option<Loop>,
+    pub surface: Option<(Shell, Rgba, f64, Option<Loop>)>,
+}
+
+pub(super) struct MovingButton<'a> {
+    pub clip: Frame,
+    pub cut: Option<Loop>,
+    pub opacity: f64,
+    pub fade: Option<Loop>,
+    pub slide: Option<Loop>,
+    pub pivot: [f64; 2],
+    pub scale: Option<Loop>,
+    pub shell: Shell,
+    pub color: Rgba,
+    pub fill: Option<Loop>,
+    pub turn: Affine,
+    pub title_opacity: f64,
+    pub title_fade: Option<Loop>,
+    pub labels: [Option<(&'a RowLabel, Frame)>; 2],
+    pub label_slides: [Option<Loop>; 2],
 }
 
 struct Look {
@@ -74,6 +100,8 @@ pub(crate) struct RowFlight {
     revision: u64,
     theme: u64,
     active: bool,
+    hosted: bool,
+    settle: Option<Settle>,
 }
 
 impl RowFlight {
@@ -90,7 +118,130 @@ impl RowFlight {
         self.row.moving()
     }
     pub fn offset(&self) -> f64 {
-        self.layout.header(&self.row.run.motion).offset
+        match &self.settle {
+            Some(settle) => settle.rest().offset,
+            None => self.layout.header(&self.row.run.motion).offset,
+        }
+    }
+
+    /// A host that animates by itself gets the whole rest of the motion once, when the row is let go.
+    fn plan(&mut self, now: f64, hosted: bool) {
+        self.hosted = hosted;
+        let run = &self.row.run;
+        if hosted && self.settle.as_ref().is_some_and(|settle| settle.is_current(run.changes, now)) {
+            return;
+        }
+        let settles = hosted && !run.motion.is_at_rest() && run.motion.state() != SwipeState::Dragging;
+        self.settle = settles.then(|| Settle::plan(&self.layout, &run.motion, run.changes, now));
+    }
+
+    pub(super) fn needs_frames(&self) -> bool {
+        self.row.moving() && !(self.hosted && (self.settle.is_some() || self.row.run.motion.is_at_rest()))
+    }
+
+    fn wake(&self, now: f64) -> Option<f64> {
+        if self.needs_frames() {
+            Some(super::FRAME)
+        } else {
+            self.row.deadline().map(|deadline| (deadline - now).max(0.))
+        }
+    }
+
+    /// The row's content and surface while the host plays their way to rest.
+    pub(super) fn settling(&self, frame: Frame, opacity: f64) -> Option<Settling> {
+        let settle = self.settle.as_ref()?;
+        let end = settle.rest().offset;
+        let surface = self.surface.filter(|_| settle.ever(|shape| shape.surface > 0.)).and_then(|(color, inset, radius)| {
+            let (shell, color) = self.surface_shell(frame, end, color, inset, radius)?;
+            let fade = settle.play(LoopPart::Fade, |t| t.add(0, 255., |shape| [shape.surface * opacity]));
+            Some((shell, color, settle.rest().surface * opacity, fade))
+        });
+        let slide = settle.play(LoopPart::Turn, |t| t.add(5, 1., |shape| [shape.offset - end]));
+        Some(Settling { slide, surface })
+    }
+
+    fn surface_shell(&self, frame: Frame, offset: f64, color: Rgba, inset: f64, radius: f64) -> Option<(Shell, Rgba)> {
+        let (width, height) = (self.layout.size.width - 2. * inset, self.layout.size.height - 2. * inset);
+        if width <= 0. || height <= 0. {
+            return None;
+        }
+        let radius = radius.min(width * 0.5).min(height * 0.5).max(0.);
+        let frame = Frame { x: frame.x + offset + inset, y: frame.y + inset, width, height };
+        Some((Shell { frame, radii: [radius; 4], smooth: false }, color))
+    }
+
+    fn label_frames(&self, b: &ButtonFrame) -> [Frame; 2] {
+        let icon = Frame { x: b.icon.min_x() + b.background.min_x(), y: b.icon.min_y() + b.background.min_y(), ..framed(b.icon) };
+        [icon, framed(b.title)]
+    }
+
+    fn lit(&self, i: usize) -> Rgba {
+        let mut color = self.looks[i].color;
+        if self.row.highlighted == Some(i) {
+            for component in &mut color[..3] {
+                *component *= 0.9;
+            }
+        }
+        color
+    }
+
+    /// The buttons as they rest, each with the tracks that take it there.
+    pub(super) fn moving_buttons(&self, frame: Frame, opacity: f64, mut put: impl FnMut(MovingButton<'_>)) {
+        let Some(settle) = &self.settle else { return };
+        let (leading, width) = (self.layout.direction > 0., self.layout.size.width);
+        let height = self.layout.size.height;
+        let strip = move |shape: &Shape| {
+            let distance = shape.distance.max(0.);
+            [frame.x + if leading { 0. } else { width - distance }, frame.y, distance, height]
+        };
+        let [x, y, w, h] = strip(settle.rest());
+        let clip = Frame { x, y, width: w, height: h };
+        let cut = settle.cut(strip);
+        for i in drawing_order(self.layout.direction, self.layout.buttons.len()) {
+            if !settle.ever(|shape| shape.distance > 0. && shape.buttons[i].opacity > 0.) {
+                continue;
+            }
+            let b = settle.rest().buttons[i];
+            let left = |shape: &Shape| strip(shape)[0] + shape.buttons[i].slot.min_x();
+            let start = left(settle.rest());
+            let turn = Affine::moved(start, frame.y);
+            let background = turn.bounds(framed(b.background));
+            let radius = |shape: &Shape| {
+                let b = &shape.buttons[i];
+                b.radius.min(b.background.width() * 0.5).min(b.background.height() * 0.5)
+            };
+            let fill = settle.play(LoopPart::Fill, |t| {
+                t.add(19, 1., |shape| [shape.buttons[i].background.width(), shape.buttons[i].background.height()]);
+                t.add(18, 1., |shape| [radius(shape)]);
+                t.add(5, 1., |shape| [shape.buttons[i].background.min_x() - b.background.min_x()]);
+                t.add(6, 1., |shape| [shape.buttons[i].background.min_y() - b.background.min_y()]);
+            });
+            let ends = self.label_frames(&b);
+            let placed = [0, 1].map(|at| {
+                settle.play(LoopPart::Turn, |t| {
+                    t.add(5, 1., |shape| [self.label_frames(&shape.buttons[i])[at].x - ends[at].x]);
+                    t.add(6, 1., |shape| [self.label_frames(&shape.buttons[i])[at].y - ends[at].y]);
+                })
+            });
+            let look = &self.looks[i];
+            put(MovingButton {
+                clip,
+                cut: cut.clone(),
+                opacity: b.opacity * opacity,
+                fade: settle.play(LoopPart::Fade, |t| t.add(0, 255., |shape| [shape.buttons[i].opacity * opacity])),
+                slide: settle.play(LoopPart::Turn, |t| t.add(5, 1., |shape| [left(shape) - start])),
+                pivot: [start + b.slot.width() * 0.5, frame.y + b.slot.height() * 0.5],
+                scale: settle.play(LoopPart::Turn, |t| t.add(1, 100., |shape| [shape.buttons[i].scale])),
+                shell: Shell { frame: background, radii: [radius(settle.rest()); 4], smooth: false },
+                color: self.lit(i),
+                fill,
+                turn,
+                title_opacity: b.title_opacity,
+                title_fade: settle.play(LoopPart::Fade, |t| t.add(0, 255., |shape| [shape.buttons[i].title_opacity])),
+                labels: [look.icon.as_ref().map(|label| (label, ends[0])), Some((&look.title, ends[1]))],
+                label_slides: placed,
+            });
+        }
     }
 
     fn configure(&mut self, reduces: bool) {
@@ -104,14 +255,8 @@ impl RowFlight {
     pub(super) fn surface(&self, frame: Frame) -> Option<(Shell, Rgba)> {
         let header = self.layout.header(&self.row.run.motion);
         let (mut color, inset, radius) = self.surface.filter(|_| header.surface_opacity > 0.)?;
-        let (width, height) = (self.layout.size.width - 2. * inset, self.layout.size.height - 2. * inset);
-        if width <= 0. || height <= 0. {
-            return None;
-        }
         color[3] *= header.surface_opacity;
-        let radius = radius.min(width * 0.5).min(height * 0.5).max(0.);
-        let frame = Frame { x: frame.x + header.offset + inset, y: frame.y + inset, width, height };
-        Some((Shell { frame, radii: [radius; 4], smooth: false }, color))
+        self.surface_shell(frame, header.offset, color, inset, radius)
     }
 
     pub(super) fn buttons(&self, frame: Frame, mut put: impl FnMut(ShownButton<'_>)) {
@@ -138,21 +283,12 @@ impl RowFlight {
                 .then(Affine::moved(x + clip.x + b.slot.min_x(), y + frame.y));
             let shape = transform.bounds(framed(b.background));
             let look = &self.looks[i];
-            let mut color = look.color;
-            if self.row.highlighted == Some(i) {
-                for component in &mut color[..3] {
-                    *component *= 0.9;
-                }
-            }
+            let mut color = self.lit(i);
             color[3] *= b.opacity;
             let radius = (b.radius * b.scale)
                 .min(shape.width * 0.5)
                 .min(shape.height * 0.5);
-            let icon = Frame {
-                x: b.icon.min_x() + b.background.min_x(),
-                y: b.icon.min_y() + b.background.min_y(),
-                ..framed(b.icon)
-            };
+            let [icon, title] = self.label_frames(&b);
             put(ShownButton {
                 clip,
                 shell: Shell {
@@ -164,7 +300,7 @@ impl RowFlight {
                 turn: transform,
                 labels: [
                     look.icon.as_ref().map(|label| (label, icon, b.opacity)),
-                    Some((&look.title, framed(b.title), b.opacity * b.title_opacity)),
+                    Some((&look.title, title, b.opacity * b.title_opacity)),
                 ],
             });
         }
@@ -373,6 +509,8 @@ impl PageLayout {
             revision: session.revision(),
             theme: self.theme.generation(),
             active: true,
+            hosted: false,
+            settle: None,
         }))
     }
 
@@ -414,6 +552,7 @@ impl PageLayout {
                 Some(at) => {
                     let mut flight = shown.swap_remove(at);
                     flight.needs_icons = false;
+                    flight.settle = None;
                     if flight.icons != icons
                         && let Some(snapshot) = Snapshot::at(session, instance as u32, state.rtl)?
                     {
@@ -639,6 +778,16 @@ impl PageLayout {
             flight.row.close(now, !reduces);
         }
         Ok(true)
+    }
+
+    pub(super) fn plan_rows(&mut self, now: f64, hosted: bool) {
+        for row in &mut self.row_flights {
+            row.plan(now, hosted);
+        }
+    }
+
+    pub(super) fn row_wake(&self, now: f64) -> Option<f64> {
+        self.row_flights.iter().filter_map(|row| row.wake(now)).reduce(f64::min)
     }
 
     pub(crate) fn tick_rows(&mut self, now: f64) {

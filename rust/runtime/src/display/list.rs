@@ -620,6 +620,7 @@ impl PageLayout {
         self.matching.begin(stage, viewport, grid);
         self.entrances.hosted = self.entrances.retained && self.native_loops && into.exits == super::Exits::Hosted;
         self.matching.hosted = self.entrances.hosted;
+        self.plan_rows(stage.time, self.entrances.hosted);
         self.begin_entrances(Some(stage), viewport, grid, &mut entrance_wake);
         let flights = self.has_entrances() || !self.row_flights.is_empty() || !into.flights.is_empty();
         if flights {
@@ -678,8 +679,8 @@ impl PageLayout {
                 return flat || drawing.is_some();
             }
         }
-        if self.row_flights.iter().any(|row| row.moving()) {
-            entrance_wake = Some(entrance_wake.map_or(FRAME, |wake: f64| wake.min(FRAME)));
+        if let Some(due) = self.row_wake(stage.time) {
+            entrance_wake = Some(entrance_wake.map_or(due, |wake: f64| wake.min(due)));
         }
         let scene = drawing.get_or_insert_with(blank_scene);
         scene.set_reduced_transparency(self.reduces_transparency);
