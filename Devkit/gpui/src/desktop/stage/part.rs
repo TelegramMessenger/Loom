@@ -29,7 +29,19 @@ pub(super) enum Draw {
     #[cfg(feature = "desktop")]
     Dust(Rc<super::runtime_render::DustStep>, gpui::Point<Pixels>),
     #[cfg(feature = "desktop")]
-    DustPage(u64, u32, loom_render::list::Surface, gpui::Point<Pixels>, f64),
+    DustPage(DustPage),
+}
+
+#[cfg(feature = "desktop")]
+#[derive(Clone, Copy)]
+pub(in crate::desktop) struct DustPage {
+    pub handle: u64,
+    pub hides: u32,
+    pub surface: loom_render::list::Surface,
+    pub by: gpui::Point<Pixels>,
+    pub opacity: f64,
+    pub index: usize,
+    pub parts: usize,
 }
 
 #[cfg(feature = "desktop")]
@@ -166,7 +178,7 @@ impl Stage {
                 Draw::Quad(step) => Draw::Quad(TimedQuad { clip, bounds: step.bounds + by, ..step.clone() }),
                 Draw::Particles(step, offset) => Draw::Particles(step.clone(), *offset + by),
                 Draw::Dust(step, offset) => Draw::Dust(step.clone(), *offset + by),
-                Draw::DustPage(handle, hides, surface, offset, alpha) => Draw::DustPage(*handle, *hides, *surface, *offset + by, alpha * opacity),
+                Draw::DustPage(page) => Draw::DustPage(DustPage { by: page.by + by, opacity: page.opacity * opacity, ..*page }),
                 Draw::Spin(step) => {
                     let placed = step.placed(by, clip);
                     if !step.current() {
@@ -515,9 +527,7 @@ impl Part {
             #[cfg(feature = "desktop")]
             Draw::Dust(step, by) => step.play(time, *by),
             #[cfg(feature = "desktop")]
-            Draw::DustPage(handle, hides, surface, by, alpha) => {
-                crate::desktop::window::step_dust(*handle, *hides, *surface, *by, *alpha, time - staged_at())
-            }
+            Draw::DustPage(page) => crate::desktop::window::step_dust(*page, time - staged_at()),
             #[cfg(feature = "desktop")]
             Draw::Quad(step) => {
                 let (item, wait) = step.sample(time);
@@ -576,12 +586,39 @@ impl Scene {
         let wait = 1. / 30.;
         let (due, follows) = due(staged_at(), wait);
         let clip = super::rect(0., 0., surface.width, surface.height);
-        let items = 0..self.items().len();
-        self.parts.clear();
-        self.parts.push(Part {
-            number: 1, draw: Draw::DustPage(handle, hides, surface, Default::default(), 1.), clip,
-            rounds: Vec::new(), room: None, above: Vec::new(), items, shown: None, wait, due, follows,
-        });
+        let mut kept = take(&mut self.parts);
+        kept.retain(|part| !matches!(part.draw, Draw::Dust(..) | Draw::DustPage(..)));
+        let parts = kept.len();
+        let mut start = 0;
+        let mut number = kept.iter().map(|part| part.number).max().unwrap_or(0);
+        let mut keep = |index, items: Range<usize>| {
+            if items.is_empty() && parts > 0 { return None; }
+            number = number.wrapping_add(1);
+            let page = DustPage { handle, hides, surface, by: Default::default(), opacity: 1., index, parts };
+            Some(Part {
+                number, draw: Draw::DustPage(page), clip, rounds: Vec::new(), room: None,
+                above: Vec::new(), items, shown: None, wait, due, follows,
+            })
+        };
+        for (index, part) in kept.into_iter().enumerate() {
+            self.parts.extend(keep(index, start..part.items.start));
+            start = part.items.end;
+            self.parts.push(part);
+        }
+        self.parts.extend(keep(parts, start..self.items().len()));
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(super) fn dust_range(&self, page: DustPage) -> Option<Range<usize>> {
+        let mut start = 0;
+        let mut end = self.items().len();
+        let mut count = 0;
+        for part in self.parts.iter().filter(|part| !matches!(part.draw, Draw::Dust(..) | Draw::DustPage(..))) {
+            if count < page.index { start = part.items.end; }
+            if count == page.index { end = part.items.start; }
+            count += 1;
+        }
+        (count == page.parts && start <= end).then_some(start..end)
     }
 
     #[cfg(feature = "desktop")]

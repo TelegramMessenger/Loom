@@ -1147,10 +1147,10 @@ pub(crate) fn with_dust_pages<T>(pages: stage::runtime_render::DesktopPages, dra
 }
 
 #[cfg(feature = "desktop")]
-pub(super) fn step_dust(handle: u64, hides: u32, surface: stage::runtime_render::Surface, by: gpui::Point<Pixels>, opacity: f64, elapsed: f64) -> f64 {
+pub(super) fn step_dust(sample: stage::runtime_render::DustPage, elapsed: f64) -> f64 {
     let mut pages = RUST_PAGE.take();
     let _child = crate::desktop::media::named_pictures::ChildImages::enter(0);
-    let wait = pages.step_dust(handle, hides, surface, by, opacity, elapsed);
+    let wait = pages.step_dust(sample, elapsed);
     RUST_PAGE.set(pages);
     wait.unwrap_or(-1.)
 }

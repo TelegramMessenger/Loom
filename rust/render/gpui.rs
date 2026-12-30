@@ -7,6 +7,7 @@ use crate::desktop::{glass, media, text};
 use gpui::{App, CornerCurve, Edges, Window, px, rgba};
 pub use loom_render::{Frame, TableRange, list::*, presentation};
 pub use super::ScrollBand;
+pub(in crate::desktop) use super::part::DustPage;
 pub use crate::desktop::window::{release_scroll, scroll_sample};
 
 pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, RuntimeFrame};
