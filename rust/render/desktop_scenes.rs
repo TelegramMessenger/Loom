@@ -1187,26 +1187,69 @@ HStack(spacing: 0) {{
     }
 
     #[cfg(feature = "capture")]
-    #[test]
-    fn a_blur_keeps_its_edge_between_two_mirrors() {
-        for passes in [
-            r#"["blur": 3, "edge": "extend"]"#,
-            r#"["shader": "mirror"], ["blur": 3, "edge": "extend"], ["shader": "mirror"]"#,
-        ] {
-            let source = format!(r##"
+    fn fill_row(fill: &str, passes: &str) -> [[u8; 4]; 40] {
+        let source = format!(r##"
 shader halves """
-LOOM_FILL(halves) {{ return position.x < u.size.x * 0.5 ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1); }}
+LOOM_FILL(halves) {{ return {fill}; }}
 """
 shader mirror """
 LOOM_LAYER_EFFECT(mirror) {{ return layer.sample(float2(u.size.x - position.x, position.y)); }}
 """
 MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
 "##);
-            let row = captured_row(&source, None);
+        captured_row(&source, None)
+    }
+
+    #[cfg(feature = "capture")]
+    fn edge_row(passes: &str) -> [[u8; 4]; 40] {
+        fill_row("position.x < u.size.x * 0.5 ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1)", passes)
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_blur_keeps_its_edge_between_two_mirrors() {
+        for passes in [
+            r#"["blur": 3, "edge": "extend"]"#,
+            r#"["shader": "mirror"], ["blur": 3, "edge": "extend"], ["shader": "mirror"]"#,
+        ] {
+            let row = edge_row(passes);
             assert_eq!(row[2], [255, 0, 0, 255], "{passes}");
             assert_eq!(row[37], [0, 0, 255, 255], "{passes}");
             let [red, _, blue, _] = row[19];
             assert!((110..=150).contains(&red) && (105..=145).contains(&blue), "{passes}: {:?}", row[19]);
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_blur_before_the_first_mirror_follows_its_scale_and_light() {
+        let row = edge_row(r#"["blur": 3, "edge": "extend"], ["shader": "mirror"]"#);
+        assert_eq!(row[1], [0, 0, 255, 255]);
+        let [red, _, blue, _] = row[20];
+        assert!((108..=148).contains(&red) && (253..=257).contains(&(u16::from(red) + u16::from(blue))), "{:?}", row[20]);
+        let scaled = edge_row(r#"["blur": [3, 0], "edge": "extend", "scale": [0.5, 0.25]], ["shader": "mirror"]"#);
+        assert_eq!(scaled[1], row[1]);
+        assert!(scaled[20][0] > 100 && scaled[20][2] > 80, "{:?}", scaled[20]);
+        let light = edge_row(r#"["blur": 3, "edge": "extend", "linear": true], ["shader": "mirror"]"#);
+        assert!(light[20][0] > red && light[20][2] > blue, "{:?}", light[20]);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_zero_blur_keeps_the_input_and_ignores_its_rectangle_and_scale() {
+        let plain = edge_row(r#"["shader": "mirror"]"#);
+        let zero = edge_row(r#"["blur": 0, "within": [0, 0, 20, 20], "scale": 0.25], ["shader": "mirror"]"#);
+        assert_eq!(plain, zero);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_scaled_blur_counts_each_column_in_the_requested_light() {
+        let stripes = "fract(position.x * 0.5) < 0.5 ? half4(0, 0, 0, 1) : half4(1, 1, 1, 1)";
+        for (linear, grey) in [(false, 128), (true, 188)] {
+            let passes = format!(r#"["blur": 3, "scale": 0.5, "edge": "extend", "linear": {linear}], ["shader": "mirror"]"#);
+            let row = fill_row(stripes, &passes);
+            assert!(row.iter().all(|c| c[0].abs_diff(grey) <= 6 && c[3] == 255), "{passes}: {:?}", row[20]);
         }
     }
 
