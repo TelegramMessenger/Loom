@@ -2482,6 +2482,14 @@ mod tests {
             assert_eq!(shown[1].shape.frame, plan.frame_at(now));
             assert_eq!(shown[1].handle, shown[0].handle);
             assert_eq!(ASKED.get(), asked);
+            let changed = resources::DecodedPicture::rgba(1, 2, &[32; 8]).unwrap();
+            READY.set(HostPicture { id: changed.handle().unwrap(), width: 20., height: 40., ..Default::default() });
+            crate::desktop::media::named_pictures::loom_host_page_registered_image_changed();
+            NativePage::play_effects(&mut native.players, &mut native.pictures, &mut shown, &at(now));
+            assert_eq!(shown.len(), 3);
+            assert_eq!(shown[2].handle, changed.handle().unwrap());
+            assert_eq!(shown[2].shape.frame, shown[1].shape.frame);
+            assert_eq!(ASKED.get(), asked + 1);
         }).unwrap();
         loom_host_page_image_source(None);
         READY.take();
