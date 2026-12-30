@@ -1062,13 +1062,20 @@ impl Slots {
     }
 }
 
+struct DustSample {
+    elapsed: f64,
+    hides: u32,
+    scene: Scene,
+    ranges: Vec<std::ops::Range<usize>>,
+}
+
 #[derive(Default)]
 pub(crate) struct DesktopPage {
     blinks: std::collections::HashMap<String, loom_render::runtime::HostedBlink>,
     dust: std::collections::HashMap<String, loom_render::word_dust::HostedDust>,
     slot_changes: u64,
     dust_count: usize,
-    dust_sample: Option<(f64, u32, Scene)>,
+    dust_sample: Option<DustSample>,
     dust_wait: f64,
     root: NativePage,
     protected_history: bool,
@@ -1460,7 +1467,7 @@ impl DesktopPages {
         if !current(handle, &page.root) || page.children[..page.used].iter().enumerate().any(|(i, (_, child, native))| {
             page.active_children.has(i) && !native.media_only && !current(*child, native)
         }) { return None; }
-        if !page.dust_sample.as_ref().is_some_and(|(at, planes, _)| *at == elapsed && *planes == hides) {
+        if !page.dust_sample.as_ref().is_some_and(|frame| frame.elapsed == elapsed && frame.hides == hides) {
             let part = if page.presenter.hides == hides { 0 } else {
                 page.others.iter().position(|(presenter, _)| presenter.hides == hides)? + 1
             };
@@ -1473,13 +1480,15 @@ impl DesktopPages {
             page.last = None;
             page.turn(part);
             result.ok()?;
-            page.dust_sample = Some((elapsed, hides, page.take()?));
+            let scene = page.take()?;
+            page.dust_sample = Some(DustSample { elapsed, hides, ranges: scene.dust_ranges(), scene });
         }
-        let (_, _, scene) = page.dust_sample.as_ref()?;
-        let range = scene.dust_range(sample)?;
+        let frame = page.dust_sample.as_ref()?;
+        if frame.ranges.len() != sample.parts + 1 { return None; }
+        let range = frame.ranges.get(sample.index)?.clone();
         let (x, y) = (f32::from(by.x), f32::from(by.y));
         let bounds = super::rect(x, y, surface.width, surface.height);
-        page.put_sample(scene, bounds, Placing { x, y, zoom: 1., opacity, is_flat: true, background: 0 }, Some(range)).ok()?;
+        page.put_sample(&frame.scene, bounds, Placing { x, y, zoom: 1., opacity, is_flat: true, background: 0 }, Some(range)).ok()?;
         Some(page.dust_wait)
     }
 
@@ -2153,12 +2162,11 @@ impl DesktopPage {
                 });
             }
             for (at, _) in &mut stage.navigation.marks { *at += stage.frame.items.len(); }
-            let mut arcs = scene.arcs().iter().peekable();
-            for (at, item) in scene.items().iter().enumerate() {
-                if range.as_ref().is_some_and(|range| !range.contains(&at)) {
-                    arcs.next_if(|arc| arc.item == at);
-                    continue;
-                }
+            let range = range.unwrap_or(0..scene.items().len());
+            let first = scene.arcs().partition_point(|arc| arc.item < range.start);
+            let mut arcs = scene.arcs()[first..].iter().peekable();
+            for at in range {
+                let item = &scene.items()[at];
                 let clip = (item.clip + by).intersect(&outer);
                 let shape = match &item.shape {
                     super::Shape::Specks(items) => Some(super::Shape::Specks(
@@ -2569,7 +2577,7 @@ mod tests {
     }
 
     #[cfg(feature = "capture")]
-    fn check_dust_composite(effect: &str, blink: bool) {
+    fn check_dust_composite(effect: &str, blink: Option<f64>) {
         use super::super::{Capture, DisplayList};
         use crate::desktop::window::{staged_at, tests::page_config, with_dust_pages};
         let _guard = exclusive();
@@ -2577,23 +2585,24 @@ mod tests {
             trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
             resolver: None, source_id: None, lints: false, pixels: false,
         };
-        let marker = if blink { r#"Media("tick").frame(width: 8, height: 8).offset(x: 70)"# } else { "" };
+        let empty = blink == Some(0.75);
+        let marker = if blink.is_some() { r#"Media("tick").frame(width: 8, height: 8).offset(x: 70)"# } else { "" };
         let source = format!(r##"ZStack {{
             Rect().fill("#ffffff").frame(width: 200, height: 100)
-            ZStack {{ Media("dust").frame(width: 100, height: 80) }}.frame(width: 100, height: 80){effect}
             {marker}
+            ZStack {{ Media("dust").frame(width: 100, height: 80) }}.frame(width: 100, height: 80){effect}
         }}.frame(width: 200, height: 100)"##);
         let document = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
         let config = page_config(1., 0, &[]);
         let handle = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len()).id;
         let mut capture = Capture::open(200., 100., 1.).unwrap();
         capture.render(Revision { session: 1, display: 1, resources: 1 }, DisplayList::default()).unwrap();
-        let word = loom_render::word_dust::HostedWord { rect: [0., 0., 64., 32.], births: 800., stream: 1, from: 0., until: 1. };
+        let word = loom_render::word_dust::HostedWord { rect: [0., 0., 64., 32.], births: 800., stream: 1, from: if empty { 0.75 } else { 0. }, until: 1. };
         let mut pages = DesktopPages::default();
         pages.frame();
         let now = staged_at();
         pages.begin_at(now);
-        if blink { pages.blink("tick", 0x0000ffff, now, 0.5); }
+        if let Some(age) = blink { pages.blink("tick", 0x0000ffff, now - age, 0.5); }
         assert!(pages.dust("dust", [100., 80.], 0xff0000ff, 0.75, false, word));
         use crate::desktop::stage;
         stage::begin(stage::rect(0., 0., 200., 100.), 1.);
@@ -2605,7 +2614,7 @@ mod tests {
         with_dust_pages(pages, || {
             let red = |image: &image::RgbaImage| image.pixels().any(|pixel| pixel[0] > pixel[1]);
             let original = capture.present(first.clone()).unwrap();
-            assert!(red(&original), "initial image of {effect}");
+            assert_eq!(red(&original), !empty, "initial image of {effect}");
             let moved = first.step(now + 0.25).unwrap();
             let next = capture.present(moved.clone()).unwrap();
             assert!(red(&next), "second image of {effect}");
@@ -2614,7 +2623,7 @@ mod tests {
             assert_eq!(clear.dust_tick(), None);
             let final_image = capture.present(clear.clone()).unwrap();
             assert!(!red(&final_image));
-            if blink {
+            if blink.is_some() {
                 let later = capture.present(clear.step(now + 2.1).unwrap()).unwrap();
                 assert!(later != final_image);
                 assert!(!red(&later));
@@ -2628,25 +2637,31 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn hosted_dust_moves_and_clears_inside_a_blend() {
-        check_dust_composite(r#".blend("multiply")"#, false);
+        check_dust_composite(r#".blend("multiply")"#, None);
     }
 
     #[cfg(feature = "capture")]
     #[test]
     fn hosted_dust_moves_and_clears_under_a_blur() {
-        check_dust_composite(".blur(2)", false);
+        check_dust_composite(".blur(2)", None);
     }
 
     #[cfg(feature = "capture")]
     #[test]
     fn hosted_dust_moves_and_clears_under_a_rounded_clip() {
-        check_dust_composite(".cornerRadius(36).clip()", false);
+        check_dust_composite(".cornerRadius(36).clip()", None);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn hosted_dust_appears_after_an_initially_hidden_blink() {
+        check_dust_composite(".blur(2)", Some(0.75));
     }
 
     #[cfg(feature = "capture")]
     #[test]
     fn hosted_dust_expiry_does_not_stop_a_neighboring_blink() {
-        check_dust_composite(".blur(2)", true);
+        check_dust_composite(".blur(2)", Some(0.));
     }
 
     #[cfg(feature = "capture")]

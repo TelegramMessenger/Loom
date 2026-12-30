@@ -193,7 +193,7 @@ impl Stage {
                 part.retry();
                 continue;
             }
-            let at = self.parts.drawn.partition_point(|p| p.items.start < range.start);
+            let at = self.parts.drawn.partition_point(|p| p.items.end <= range.start);
             self.add_part(draw, clip, range, part.wait);
             self.parts.drawn[at..].rotate_right(1);
         }
@@ -592,33 +592,31 @@ impl Scene {
         let mut start = 0;
         let mut number = kept.iter().map(|part| part.number).max().unwrap_or(0);
         let mut keep = |index, items: Range<usize>| {
-            if items.is_empty() && parts > 0 { return None; }
             number = number.wrapping_add(1);
             let page = DustPage { handle, hides, surface, by: Default::default(), opacity: 1., index, parts };
-            Some(Part {
+            Part {
                 number, draw: Draw::DustPage(page), clip, rounds: Vec::new(), room: None,
                 above: Vec::new(), items, shown: None, wait, due, follows,
-            })
+            }
         };
         for (index, part) in kept.into_iter().enumerate() {
-            self.parts.extend(keep(index, start..part.items.start));
+            self.parts.push(keep(index, start..part.items.start));
             start = part.items.end;
             self.parts.push(part);
         }
-        self.parts.extend(keep(parts, start..self.items().len()));
+        self.parts.push(keep(parts, start..self.items().len()));
     }
 
     #[cfg(feature = "desktop")]
-    pub(super) fn dust_range(&self, page: DustPage) -> Option<Range<usize>> {
+    pub(super) fn dust_ranges(&self) -> Vec<Range<usize>> {
         let mut start = 0;
-        let mut end = self.items().len();
-        let mut count = 0;
+        let mut ranges = Vec::new();
         for part in self.parts.iter().filter(|part| !matches!(part.draw, Draw::Dust(..) | Draw::DustPage(..))) {
-            if count < page.index { start = part.items.end; }
-            if count == page.index { end = part.items.start; }
-            count += 1;
+            ranges.push(start..part.items.start);
+            start = part.items.end;
         }
-        (count == page.parts && start <= end).then_some(start..end)
+        ranges.push(start..self.items().len());
+        ranges
     }
 
     #[cfg(feature = "desktop")]
