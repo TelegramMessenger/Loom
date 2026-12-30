@@ -45,7 +45,7 @@ impl<const N: usize> Machines<N> {
 #[derive(Clone)]
 pub(crate) struct Inputs {
     pub textures: [Option<ShaderTexture>; 2],
-    pub pictures: FillPictures,
+    pub pictures: Option<FillPictures>,
 }
 
 pub(crate) struct MaterialProgram {
@@ -73,7 +73,7 @@ impl MaterialProgram {
             let (textures, _, _) = read_textures(r.values, value, trust == Trust::App).ok()?;
             textures.iter().any(Option::is_some).then(|| Box::new(Inputs {
                 textures,
-                pictures: FillPictures::default(),
+                pictures: None,
             }))
         });
         Some(Self {
@@ -198,7 +198,8 @@ impl BoundMaterial {
                 Image::Input1 => 1,
                 _ => return [0.; 4],
             };
-            sample(inputs.textures[index].as_ref(), inputs.pictures.shown[index].as_ref(), uv, detail)
+            let picture = inputs.pictures.as_ref().and_then(|pictures| pictures.shown[index].as_ref());
+            sample(inputs.textures[index].as_ref(), picture, uv, detail)
         })
     }
 }

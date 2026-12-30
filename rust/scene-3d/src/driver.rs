@@ -283,7 +283,7 @@ impl Driver {
     }
     pub fn material_textures(&mut self) -> impl Iterator<Item = (
         &[Option<loom_runtime::display::ShaderTexture>; 2],
-        &mut crate::FillPictures,
+        &mut Option<crate::FillPictures>,
     )> {
         self.materials.values_mut().filter_map(|program| {
             let inputs = program.inputs.as_mut()?;

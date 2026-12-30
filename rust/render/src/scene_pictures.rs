@@ -707,8 +707,8 @@ impl ScenePictures {
                         &mut self.awaits, cmd.element, textures, [frame.width, frame.height], magnitude, &mut named_texture,
                     )?;
                     self.sharpens |= pictures.is_moving;
-                    material_changed |= pictures.shown != current.shown;
-                    *current = pictures;
+                    material_changed |= current.as_ref().is_none_or(|old| old.shown != pictures.shown);
+                    *current = Some(pictures);
                 }
                 let independent = !has_material_inputs && index >= composed_until
                     && panels.is_empty() && state.sprites.is_empty() && state.models == 0
