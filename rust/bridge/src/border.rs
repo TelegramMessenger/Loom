@@ -4395,23 +4395,20 @@ extern "C" fn loom_shader_words(id: u64) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_shader_machine(id: u64) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || shader::machine(id))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_shader_info(id: u64, out: *mut u64, length: usize) -> u32 {
-    guard(FAILED, || {
-        if length != 4 {
-            return REFUSED;
-        }
+extern "C" fn loom_shader_machine(id: u64, facts: *mut u64, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        let mut answer = REFUSED_ANSWER;
         fill(
             NonNull::<u8>::dangling().as_ptr(),
             0,
-            out,
+            facts,
             length,
-            |_, out| shader::info(id, out),
-        )
+            |_, facts| {
+                answer = shader::machine(id, facts);
+                answer.state == DONE
+            },
+        );
+        answer
     })
 }
 
@@ -4883,11 +4880,12 @@ mod tests {
         );
         assert!(free(text.id));
         assert_eq!(loom_shader_metal(p.id, null(), 1).state, REFUSED);
-        let m = loom_shader_machine(p.id);
+        let mut facts = [0; 4];
+        let m = loom_shader_machine(p.id, facts.as_mut_ptr(), 4);
         assert_eq!(m.state, DONE);
         assert_eq!(loom_shader_words(m.id).state, REFUSED);
         assert!(free(p.id));
-        assert_eq!(loom_shader_machine(p.id).state, REFUSED);
+        assert_eq!(loom_shader_machine(p.id, facts.as_mut_ptr(), 4).state, REFUSED);
         let slots = [0.; 468];
         let mut colors = [0.; 16];
         let mut run = |lanes, length| {
@@ -8411,10 +8409,6 @@ numbers!(fields::Stage fields::Member fields::Part fields::Bounds);
 control_calls! {
     fn loom_glass_group_update(existing:f64,present:bool,spacing:f64,factory:bool,host:bool) -> loom_glass::group::Update = Default::default(),
         loom_glass::group::update(present.then_some(existing), spacing, factory, host);
-    fn loom_glass_group_ancestor(depth:usize,spacing:f64,interactive:bool) -> loom_glass::group::Ancestor = Default::default(),
-        loom_glass::group::ancestor(depth, spacing, interactive);
-    fn loom_glass_group_neighbor(own:fields::Bounds,target:fields::Bounds,loom:bool,member:bool) -> loom_glass::group::Neighbor = Default::default(),
-        loom_glass::group::neighbor(own.into(), target.into(), loom, member);
     fn loom_glass_margin(side:f64,dark:bool) -> f64 = 0., glass_sdf::margin(side, dark);
     fn loom_glass_image_rect(rect:fields::Bounds,dark:bool) -> fields::Bounds = Default::default(),
         glass_sdf::image_rect(rect.into(), dark).into();
@@ -9703,10 +9697,10 @@ control_calls! {
         }) == DONE;
         line_fit::Direction { right_to_left, found }
     };
-    fn loom_cluster_line(clusters:*const line_fit::Shaped,count:usize,parts:*const line_fit::Reading,total:usize,length:isize,start:isize,width:f64,wrap:bool)
+    fn loom_cluster_line(clusters:*const line_fit::Shaped,count:usize,parts:*const line_fit::Reading,total:usize,length:isize,start:isize,width:f64,wrap:bool,limit:usize)
         -> line_fit::LineRange = Default::default(),
         lend(clusters, count, |cs| lend(parts, total, |ps| {
-            cs.zip(ps).map(|(cs,ps)| line_fit::line_range(cs, ps, length, start, width, wrap)).unwrap_or_default()
+            cs.zip(ps).map(|(cs,ps)| line_fit::line_range(cs, ps, length, start, width, wrap, limit)).unwrap_or_default()
         }));
     fn loom_text_span_font(data:*const u8,count:usize,scalar:bool,out:*mut u32,length:usize) -> usize = 0,
         if overlaps(data,count,out,length) { 0 } else {
@@ -9728,8 +9722,6 @@ control_calls! {
     fn loom_text_font(n:f64,kern:f64,name:usize,style:usize,markdown:usize,design:*const u8,d:usize,truncation:*const u8,t:usize)
         -> crate::page::fonts::Font = Default::default(),
         lend(design,d,|a|lend(truncation,t,|b|crate::page::fonts::font(n,kern,name,style,markdown,a.unwrap_or_default(),b.unwrap_or_default())));
-    fn loom_cluster_retreat(clusters:*const line_fit::Shaped, count:usize, start:usize, end:usize) -> usize = start,
-        lend(clusters, count, |cs| cs.map_or(start, |cs| line_fit::retreat(cs, start, end)));
     fn loom_cluster_widths(clusters:*const line_fit::Shaped, count:usize, start:usize,
                            ends:*const isize, lines:usize, width:f64) -> line_fit::Widths = Default::default(),
         lend(clusters, count, |cs| lend(ends, lines, |ends| {
@@ -9791,7 +9783,8 @@ mod cluster_tests {
         let ends = [1];
         assert_eq!(loom_cluster_widths(cs.as_ptr(), 1, 0, null(), 1, 7.).upper, 0.);
         assert_eq!(loom_cluster_widths(cs.as_ptr(), 1, 0, ends.as_ptr(), 1, 7.).lower, 7.);
-        assert_eq!(loom_cluster_retreat(cs.as_ptr(), 1, 0, usize::MAX), 0);
+        let line = |limit| loom_cluster_line(cs.as_ptr(), 1, NonNull::dangling().as_ptr(), 0, 1, 0, 100., true, limit).end;
+        assert_eq!((line(usize::MAX), line(0)), (1, 0));
     }
 }
 

@@ -1417,7 +1417,13 @@ impl DesktopPages {
         let mut picture = DesktopPage::default();
         picture.root.redacting = true;
         picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
-        let own = loom_bridge::with_page_snapshot(handle, |s| s.layout.shown_opacity(loom_render::runtime::InstanceId(element), s.seconds)).flatten();
+        let own = if element == 0 { None } else {
+            loom_bridge::with_page_snapshot(handle, |s| {
+                let id = loom_render::runtime::InstanceId(element);
+                let at = s.layout.mounted_instance(id)?;
+                s.allows_picture(Some(at as usize), true).then(|| s.layout.shown_opacity(id, crate::desktop::window::staged_at()))
+            }).flatten().ok_or(Error::Resource)?
+        };
         let placing = Placing { opacity: own.unwrap_or(1.), ..placing };
         let Some((source, root, top)) = self.pages.iter().find_map(|(id, _, page)| {
             if *id == handle { return Some((page, &page.root, true)); }
