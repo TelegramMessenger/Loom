@@ -48,6 +48,7 @@ pub struct Source {
     pub scope: usize,
     pub is_unseen: bool,
     scale: Option<ExitScale>,
+    lift_zoom: Option<(f64, [f64; 2])>,
     motion: Option<ExitMotion>,
     host: Host,
     parent: Host,
@@ -194,6 +195,7 @@ struct Active {
     anchor: [f64; 2],
     host: Host,
     scale: Option<ExitScale>,
+    lift_zoom: Option<(f64, [f64; 2])>,
     motion: Option<ExitMotion>,
     parent: Host,
     carrier: Host,
@@ -316,6 +318,30 @@ impl Source {
 }
 
 impl PageLayout {
+    fn lift_zoom(&self, view: &Source, block: u32) -> Option<(f64, [f64; 2])> {
+        let tree = &self.layout.tree;
+        let mut center = [view.frame.x + view.frame.width / 2., view.frame.y + view.frame.height / 2.];
+        let mut scale = 1.;
+        let mut at = tree.n(view.element).parent;
+        let stop = tree.n(block).parent;
+        while at != stop && at != NIL {
+            let turn = self.turn(at);
+            if turn.angle != 0. || turn.scale[0] != turn.scale[1] || turn.scale[0] <= 0. {
+                return None;
+            }
+            if turn.scale[0] != 1. {
+                let [x, y] = self.still_place(at);
+                let frame = Frame { x, y, ..tree.n(at).frame };
+                let [u, v] = self.pivot(at, frame);
+                let factor = turn.scale[0];
+                center = [u + (center[0] - u) * factor, v + (center[1] - v) * factor];
+                scale *= factor;
+            }
+            at = tree.n(at).parent;
+        }
+        (scale != 1. && scale.is_finite() && scale.recip().is_finite()).then_some((scale.recip(), center))
+    }
+
     pub(crate) fn has_exit_styles(&self) -> bool {
         !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates || !self.row_moves.watched.is_empty()
     }
@@ -1025,6 +1051,7 @@ impl ExitGroups {
                 anchor: source.anchor,
                 host: source.host,
                 scale: source.scale.take(),
+                lift_zoom: if is_lifted { source.lift_zoom } else { None },
                 motion: source.motion.take(),
                 parent: source.parent,
                 carrier: source.carrier,
@@ -1126,7 +1153,7 @@ impl ExitGroups {
                             };
                             self.samples.push(Sample {
                                 host: active.host.filter(|_| inside.is_none()).map(|(e, _)| e),
-                                zoom: active.scale.as_ref().and_then(|scale| scale.sample(now)),
+                                zoom: active.scale.as_ref().and_then(|scale| scale.sample(now)).or(active.lift_zoom),
                                 geometry,
                                 time: now,
                                 id,
@@ -1522,6 +1549,7 @@ impl ExitGroups {
                     if !block.is_unseen && block.start <= start && end <= block.end {
                         block.lifted.push(index);
                         self.sources[index].lifts = true;
+                        self.sources[index].lift_zoom = page.lift_zoom(&self.sources[index], at);
                     }
                     if is_outer {
                         break;
@@ -1971,6 +1999,7 @@ impl ExitGroups {
         let row = self.row_around(page, element);
         self.sources.push(Source {
             scale,
+            lift_zoom: None,
             motion,
             scope,
             is_unseen: is_unseen && commands[range.start].element == element,
