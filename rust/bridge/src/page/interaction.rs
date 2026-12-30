@@ -297,14 +297,17 @@ fn land<'t>(live: &mut super::LivePage, point: Point, text: &'t str, surface: Su
     let hit = if text.is_empty() { None } else { live.page.text_drop_at(point).ok()? };
     let Some(hit) = hit else { return Some(Outcome::default()) };
     let field = live.page.snapshot().ok()?.session.instances().get(hit.instance as usize)?.identity;
-    let mut committed = None;
+    let (mut committed, mut offset) = (None, None);
     if live.page.focused_identity() != Some(field) {
         if !live.page.takes_text(hit.instance, text, &rules, SYSTEM).ok()? { return Some(Outcome::default()) }
+        let layout = live.page.snapshot().ok()?.layout;
+        let shown = layout.content(live.page.snapshot().ok()?.session, hit.instance).ok()?.0;
+        offset = if shown.is_empty() { Some(0) } else { host.and_then(|host| (host.rows)(FieldRows { layout, other: Some((field, &shown)) }).caret_at(point)) };
         let find = Typed::Find(InputTarget::Mounted(field), Found::Caret);
         committed = live.page.edit_input(find, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, report).ok()?.stored;
     }
     let is_open = live.page.focused_identity() == Some(field);
-    let offset = host.filter(|_| is_open).and_then(|host| (host.spot)(live.page.snapshot().ok()?.layout, point, false)).map(|spot| spot.index);
+    let offset = if is_open { offset } else { None }.or_else(|| host.filter(|_| is_open).and_then(|host| (host.spot)(live.page.snapshot().ok()?.layout, point, false)).map(|spot| spot.index));
     let input = Typed::Land { point, offset, text };
     let outcome = live.page.continue_edit(input, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, report).ok()?;
     Some(Outcome { stored: outcome.stored.or(committed), ..outcome })

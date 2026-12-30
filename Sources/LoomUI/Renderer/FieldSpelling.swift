@@ -140,7 +140,7 @@ final class SpelledField {
 
 extension Screen {
     private var spelledEditor: (element: Element, shown: RenderedField)? {
-        guard let shown = activeEditor, let e = rustFieldElement, Field.checksSpelling(e) else { return nil }
+        guard let shown = spelledField, let e = rustFieldElement, Field.checksSpelling(e) else { return nil }
         return (e, shown)
     }
 

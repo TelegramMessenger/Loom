@@ -1,5 +1,5 @@
 import Foundation
-import LoomCore
+@testable import LoomCore
 @testable import LoomRenderer
 
 struct TypedText: Equatable {

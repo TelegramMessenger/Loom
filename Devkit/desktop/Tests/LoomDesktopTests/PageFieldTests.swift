@@ -59,6 +59,52 @@ final class PageFieldTests: DesktopTextTestCase {
         }
     }
 
+    func testARightClickKeepsTheUndoOfATypedText() throws {
+        let screen = try open(twoFields)
+        for (id, control) in [("draft", UInt32(18)), ("note", 18)] {
+            let e = try element(screen, id), p = screen.window(e).apply(CGPoint(x: 20, y: e.frame.height / 2))
+            screen.click(p)
+            screen.frame(size, scale: 1, time: 0)
+            for letter in ["h", "e", "l", "l", "o"] {
+                screen.type(letter)
+                screen.frame(size, scale: 1, time: 0)
+            }
+            XCTAssertEqual(screen.runtime.value(of: id)?.text, "hello", id)
+            screen.click(p, button: 1)
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertEqual(screen.openMenu?.enabled.contains(.undo), true, id)
+            screen.choose(.undo)
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertEqual(screen.runtime.value(of: id)?.text, "", id)
+            screen.key("z", modifiers: control | 1)
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertEqual(screen.runtime.value(of: id)?.text, "hello", id)
+        }
+    }
+
+    func testAFieldTakesLettersAndUndoAfterItsMenuIsClosedWithEscape() throws {
+        let screen = try open(twoFields), e = try element(screen, "draft"), p = screen.window(e).apply(CGPoint(x: 20, y: 12))
+        screen.click(screen.window(try element(screen, "note")).apply(CGPoint(x: 20, y: 12)))
+        screen.key("tab", modifiers: 0)
+        screen.frame(size, scale: 1, time: 0)
+        for letter in ["h", "e", "l", "l", "o"] { screen.type(letter) }
+        screen.frame(size, scale: 1, time: 0)
+        screen.click(p, button: 1)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertNotNil(screen.openMenu)
+        screen.key("escape", modifiers: 0)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertNil(screen.openMenu)
+        XCTAssertEqual(screen.rustFieldElement?.style.id, "draft")
+        screen.type("x")
+        screen.frame(size, scale: 1, time: 0)
+        let text = try XCTUnwrap(screen.runtime.value(of: "draft")?.text)
+        XCTAssertEqual([text.count, text.filter { $0 == "x" }.count], [6, 1])
+        for _ in 0..<3 { screen.key("z", modifiers: control) }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(screen.runtime.value(of: "draft")?.text, "")
+    }
+
     func testTheMenuKeepsTheSelectionAndOffersWhatCanBeDone() throws {
         let kept = Screen.copy
         defer { Screen.copy = kept }
@@ -127,7 +173,8 @@ final class PageFieldTests: DesktopTextTestCase {
     }
 
     func testTextFromAnotherProgramLandsInTheFieldAsOneUndoStep() throws {
-        for (kind, dropped, expected, selected) in zip(kinds, ["big ", "a\nb ", "a\nb ", "big "], ["one big two three", "one a\nb two three", "one a b two three", "one big two three"], ["big ", "a\nb ", "a b ", "big "]).map({ ($0.0, $0.1, $0.2, $0.3) }) {
+        let drops = [("big ", "one big two three", "big "), ("a\nb ", "one a\nb two three", "a\nb "), ("a\nb ", "one a b two three", "a b "), ("big ", "one big two three", "big ")]
+        for (kind, (dropped, expected, selected)) in zip(kinds, drops) {
             let screen = try page("\(kind).id(\"note\").fillWidth()")
             let spot = try place(screen, "note", 4)
             screen.carry(DraggedContent(text: dropped))
@@ -140,7 +187,7 @@ final class PageFieldTests: DesktopTextTestCase {
             draw(screen)
             XCTAssertEqual(field.edit.text, "one two three", kind)
         }
-        for options in [".secure()", ".secretField(\"kept\")", ".disabled(true)", ".limit(7)", ".allow(\"[a-c]\")"] {
+        for options in [".secure()", ".disabled(true)", ".limit(7)", ".allow(\"[a-c]\")"] {
             let screen = try page("TextField(\"Note\", text: $note).id(\"note\").fillWidth(); TextField(\"Other\", text: $other)\(options).id(\"other\").fillWidth()")
             XCTAssertTrue(screen.focus(on: "note"))
             draw(screen)

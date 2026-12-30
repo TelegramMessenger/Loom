@@ -76,6 +76,7 @@ extension Screen {
     func openInput(_ e: Element, selectAll: Bool = false) -> Bool {
         Self.wantedInput = nil
         if rustFieldElement === e, !selectAll { return true }
+        openMenu = nil
         if drawsRustPage, let id = hostedPage?.handles([e]).first?.id { return findRustField(.int(id), selectAll ? 1 : 0) }
         (Self.wantedInput, Self.wantedInputAll) = (e, selectAll)
         redraw()
@@ -86,6 +87,8 @@ extension Screen {
     func pressInput(_ e: Element, _ p: CGPoint, clicks: Int, modifiers: UInt32) -> Bool {
         openInput(e) && pressRustField(p, clicks: clicks, modifiers: modifiers) && rustFieldElement === e
     }
+
+    var spelledField: RenderedField? { rustFieldElement != nil && !Self.rustField.shown.isSecret ? Self.rustField.shown : nil }
 
     var typedField: RenderedField? { isRustTyping && Self.rustField.identity != nil && !Self.typesTime ? Self.rustField.shown : nil }
 
@@ -103,7 +106,7 @@ extension Screen {
         takeRustKeys(except: self)
         Self.rustTypingScreen = self
         painter.selection = nil
-        guard sendRust([[.int(13), .string(text), .double(Double(p.x)), .double(Double(p.y))]]) else { if last !== self { Self.rustTypingScreen = nil }; return false }
+        guard sendRust([[.int(13), .string(text), .double(Double(p.x)), .double(Double(p.y))]], lands: true) else { if last !== self { Self.rustTypingScreen = nil }; return false }
         release(except: self)
         return true
     }
@@ -261,9 +264,9 @@ extension Screen {
     }
 
     @discardableResult
-    private func sendRust(_ events: [[Value]], modifiers: UInt32 = 0, followsTab: Bool = false) -> Bool {
+    private func sendRust(_ events: [[Value]], modifiers: UInt32 = 0, followsTab: Bool = false, lands: Bool = false) -> Bool {
         defer { redraw() }
-        let edit = !followsTab && events.first?.first?.asInt.map { (11...15).contains($0) || $0 == 18 || $0 == 21 } == true
+        let edit = !followsTab && !lands && events.first?.first?.asInt.map { (11...15).contains($0) || $0 == 18 || $0 == 21 } == true
         guard let data = hostedPage?.send(events, at: .zero, modifiers: modifiers, editor: edit ? Self.rustField.identity : nil, activation: hostActivation), data.count > 4, events.first?.first != .int(5) else { return false }
         return receiveRust(data, at: 4)
     }

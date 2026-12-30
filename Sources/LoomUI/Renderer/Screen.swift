@@ -2169,6 +2169,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pressedToken = token(e, at: local).map { ($0, keep && painter.field?.element !== e) }
             if pressedToken != nil { return }
             guard !keep || painter.field?.element === e else { return }
+            #if LOOM_PORTABLE && !os(Android)
+            if e.kind == .searchField || e.kind == .textField && painter.field.map({ $0.element !== e }) == true, drawsRustPage, hostingView?.window != nil {
+                focus(nil)
+                if focusInput(e, selectAll: false) {
+                    _ = pressRustField(p, clicks: clicks, modifiers: modifiers)
+                    return
+                }
+            }
+            #endif
             focus(e, notify: false)
             if let field = painter.field, field.element === e {
                 settle(field)
@@ -3325,6 +3334,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if typesInPage(e), !painter.isHosted(e) {
             focus(nil)
             return openInput(e, selectAll: selectAll && e.kind != .timePicker)
+        }
+        if drawsRustPage, e.kind == .textField, !Field.secret(e), !painter.isHosted(e), onFieldSync == nil,
+           painter.field?.element?.kind != .codeField, painter.pressed?.kind != .tokenField,
+           isRustTyping || FieldTexts.key(e) == nil || hasMultipleFields {
+            focus(nil)
+            return focusInput(e, selectAll: selectAll)
         }
         #endif
         if e.kind == .timePicker ? painter.timeEntry?.element !== e : painter.field?.element !== e {

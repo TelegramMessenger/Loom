@@ -160,7 +160,7 @@ final class FieldSpellingTests: DesktopTextTestCase {
     func testWithoutADictionaryAPastedTextAsksForNoFrames() throws {
         let (screen, field) = try open(speller: LoomSpellingChecker { _, done in done([]) })
         screen.paste(String(repeating: "hello wrold ", count: 5_000))
-        draw(screen)
+        for _ in 0..<3 { draw(screen) }
         XCTAssertFalse(field.spelling.waits(in: try XCTUnwrap(field.spelled).seen))
         XCTAssertGreaterThan(screen.painter.wake ?? 1, 0.1)
         XCTAssertEqual(field.spelling.marks, [])
