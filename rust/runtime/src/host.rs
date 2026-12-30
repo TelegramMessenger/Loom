@@ -88,6 +88,7 @@ pub type TextQueries = fn(&TextQuery<'_>) -> Option<TextFacts>;
 pub type DrawsSymbol = fn(name: &str, is_dark: bool) -> bool;
 pub type TextStyles = std::collections::BTreeMap<String, (f64, String)>;
 
+#[derive(Clone)]
 pub enum NamedPicture {
     Waiting,
     File { path: std::path::PathBuf, scale: f64 },

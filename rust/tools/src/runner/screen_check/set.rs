@@ -1,15 +1,14 @@
-use super::{Check, FRAME, Named, STEPS, data, named::Arrivals};
+use super::{Check, FRAME, STEPS, data};
 use crate::{
     Record, Value,
     protocol::object,
-    runner::{Prepared, shot},
+    runner::shot,
     scenario::Scenario,
 };
 use loom_compiler::Document;
 use std::{
     fs,
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
 const OPEN: usize = 45;

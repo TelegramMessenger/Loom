@@ -18,6 +18,7 @@ pub(super) struct Named {
     folder: PathBuf,
     files: Vec<(String, String)>,
     icons: Icons,
+    found: RefCell<HashMap<String, Option<NamedPicture>>>,
 }
 
 #[derive(Default)]
@@ -59,6 +60,15 @@ impl Named {
     }
 
     fn find(&self, name: &str) -> Option<NamedPicture> {
+        if let Some(found) = self.found.borrow().get(name) {
+            return found.clone();
+        }
+        let found = self.search(name);
+        self.found.borrow_mut().insert(name.to_owned(), found.clone());
+        found
+    }
+
+    fn search(&self, name: &str) -> Option<NamedPicture> {
         let source = || MediaSource::read(name).and_then(|source| self.file(&source.identity()));
         if let Some(path) = self.file(name).or_else(source) {
             return Some(NamedPicture::File { path, scale: 1. });
@@ -145,4 +155,25 @@ impl Arrivals {
 fn order(name: &str) -> u64 {
     let mix = |hash: u64, byte| (hash ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
     name.bytes().fold(0x5EED, mix) >> 33
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_of_a_folder_is_read_once() {
+        let folder = std::env::temp_dir().join(format!("loom-icons-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let source = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0H8V8H0Z" fill="#000"/></svg>"##;
+        std::fs::write(folder.join("back.svg"), source).unwrap();
+        let named = Named::load(None, Some(&folder)).unwrap();
+        let first = named.find("icon.back");
+        std::fs::remove_dir_all(&folder).unwrap();
+        let (Some(NamedPicture::Vector(first)), Some(NamedPicture::Vector(second))) = (first, named.find("icon.back")) else {
+            panic!("no icon");
+        };
+        assert!(Rc::ptr_eq(&first, &second));
+        assert!(named.find("icon.gone").is_none());
+    }
 }
