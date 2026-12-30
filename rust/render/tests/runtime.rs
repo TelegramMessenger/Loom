@@ -2953,6 +2953,17 @@ fn text_along_a_path_pauses_and_resumes_without_a_jump() {
 }
 
 #[test]
+fn a_path_keeps_its_numbers_inside_their_limits() {
+    use loom_runtime::{display::TextPath, page::{Page, Surface}};
+    let bytes = drawing_document(r#"Text("Path").alongPath(speed: 99999.0, repeat: 20, radius: -4.0, anchor: "center")"#);
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], Surface::default(), &mut Lines).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let found = (0..snapshot.layout.layout.tree.nodes.len() as u32).find_map(|at| snapshot.layout.text_path(at)).map(|(path, _)| path.clone());
+    let expected = TextPath { rect: None, radius: 0., offset: 0., speed: 10_000., inset: 0., is_centered: true, copies: 8, tracking: 0. };
+    assert_eq!(found, Some(expected));
+}
+
+#[test]
 fn text_along_a_path_wakes_only_when_the_path_can_reach_the_window() {
     use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
     let surface = Surface { viewport: Size { width: 200., height: 160. }, ..Surface::default() };
@@ -2973,17 +2984,10 @@ ZStack { Text("Along the edge").font(size: 14).frame(width: 140, height: 100).al
     let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
     page.step(&[], &[], Surface { now: 1., ..surface }, &mut Lines).unwrap();
     assert!(!page.motion_schedule().0);
-}
-
-#[test]
-fn a_path_keeps_its_numbers_inside_their_limits() {
-    use loom_runtime::{display::TextPath, page::{Page, Surface}};
-    let bytes = drawing_document(r#"Text("Path").alongPath(speed: 99999.0, repeat: 20, radius: -4.0, anchor: "center")"#);
-    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], Surface::default(), &mut Lines).unwrap();
-    let snapshot = page.snapshot().unwrap();
-    let found = (0..snapshot.layout.layout.tree.nodes.len() as u32).find_map(|at| snapshot.layout.text_path(at)).map(|(path, _)| path.clone());
-    let expected = TextPath { rect: None, radius: 0., offset: 0., speed: 10_000., inset: 0., is_centered: true, copies: 8, tracking: 0. };
-    assert_eq!(found, Some(expected));
+    let bytes = drawing_document(r#"ZStack { Text("Along the edge").font(size: 14).frame(width: 140, height: 100).alongPath(radius: 20, speed: 40, rect: [900, 0, 80, 80]) }.frame(width: 200, height: 160).offset(x: -900)"#);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    page.step(&[], &[], Surface { now: 1., ..surface }, &mut Lines).unwrap();
+    assert!(page.motion_schedule().0);
 }
 
 #[test]
