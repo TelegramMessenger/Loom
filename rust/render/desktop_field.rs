@@ -86,7 +86,8 @@ impl Laid {
     }
 
     fn all_rows(&self, shown: &str, prefix: usize) -> Rows {
-        let rows = (0..self.rows.len()).map(|row| self.row(row, shown, prefix).0).collect();
+        let starts = typed_lines(&self.rows, self.area).into_iter().map(|line| line.start as u32);
+        let rows = FieldLines::paragraph_directions(shown, starts).enumerate().map(|(row, rtl)| self.row(row, shown, prefix, rtl).0).collect();
         Rows { rows, area: self.area }
     }
 
@@ -98,14 +99,13 @@ impl Laid {
         self.rows.first().map_or(0., |row| f64::from(text::loom_text_ascent(row.block)) + f64::from(text::loom_text_descent(row.block)))
     }
 
-    fn row(&self, row: usize, shown: &str, prefix: usize) -> (TypedRow, Vec<Letter>, bool) {
+    fn row(&self, row: usize, shown: &str, prefix: usize, right_to_left: bool) -> (TypedRow, Vec<Letter>, bool) {
         let lines = typed_lines(&self.rows[row..self.rows.len().min(row + 2)], self.area);
         let (units, letters) = lay(shown, prefix, self.rows[row], lines[0].start..lines[0].end);
         let continued = lines.get(1).is_some_and(|next| next.start == lines[0].end)
             && !shown
                 .get(..lines[0].end)
                 .is_some_and(|before| before.ends_with(LINE_BREAKS));
-        let right_to_left = FieldLines::paragraph_directions(shown, std::iter::once(lines[0].start as u32)).next() == Some(true);
         let places = CaretPlaces::new(&letters, right_to_left, continued);
         (
             TypedRow {
@@ -133,7 +133,9 @@ pub(in crate::desktop) fn laid_spot(
     Laid::focused(layout, |laid, shown, prefix| {
         let distance = |row: &usize| (laid.top(*row) + laid.height() / 2. - point.y).abs();
         let nearest = (0..laid.rows.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-        let (row, letters, continued) = laid.row(nearest, shown, prefix);
+        let start = typed_lines(&laid.rows[nearest..=nearest], laid.area)[0].start as u32;
+        let right_to_left = FieldLines::paragraph_directions(shown, std::iter::once(start)).next()?;
+        let (row, letters, continued) = laid.row(nearest, shown, prefix, right_to_left);
         let is_over = |letter: &&Letter| (letter.leading.min(letter.trailing)..letter.leading.max(letter.trailing)).contains(&point.x);
         if word && let Some(letter) = letters.iter().find(is_over) {
             return Some(Caret {
