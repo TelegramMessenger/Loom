@@ -121,6 +121,55 @@ fn marks(pictures: &[Picture]) -> Vec<Picture> {
 }
 
 #[test]
+fn a_lifted_exit_keeps_the_block_opaque_and_restores_its_own_scale() {
+    for scaled in [false, true] {
+        let parent = if scaled { ".scale(0.5)" } else { "" };
+        let raised = if scaled { r#"Image("raised").frame(width: 40, height: 40).zIndex(1)"# } else { "" };
+        let mut stage = Stage::open(&format!(r#"
+            state on = true
+            ZStack(alignment: .topLeading) {{
+                if on {{
+                    ZStack(alignment: .topLeading) {{
+                        ZStack(alignment: .topLeading) {{
+                            Image("text").frame(width: 40, height: 40).id("text").transition("|fade/1/linear+blur8+lift")
+                        }}.padding(leading: 10, top: 20)
+                        Image("photo").frame(width: 40, height: 40).id("photo")
+                    }}{parent}.transition("|fade/0.2/linear").id("block")
+                }}
+                Image("next").frame(width: 40, height: 40).id("next")
+                {raised}
+            }}.fillWidth().fillHeight()
+        "#));
+        stage.size = [100.; 2];
+        let before = stage.drawn(0., &[]);
+        assert_eq!(&names(&before)[..3], ["text", "photo", "next"]);
+        stage.drawn(1., &[("on", Bool(false))]);
+        let early = stage.drawn(1.1, &[]);
+        let later = stage.drawn(1.5, &[]);
+        if scaled {
+            assert_eq!(names(&later), ["next", "text", "raised"]);
+            let first = before[0].frame;
+            let lifted = later[1].frame;
+            near(first.width, 20.);
+            near(lifted.width, 40.);
+            near(lifted.height, 40.);
+            near(lifted.x + 20., first.x + 10.);
+            near(lifted.y + 20., first.y + 10.);
+        } else {
+            assert_eq!(names(&early), ["photo", "next", "text"]);
+            assert_eq!(early[..2], before[1..3]);
+            near(early[2].alpha, 0.9);
+            assert_eq!(early[2].frame, before[0].frame);
+            assert_eq!(names(&later), ["next", "text"]);
+            assert_eq!(later[1], half_shown(&before[..1])[0]);
+        }
+        let end = stage.drawn(2.1, &[]);
+        assert_eq!(names(&end), names(&before[2..]));
+        assert_eq!(stage.wake(), None);
+    }
+}
+
+#[test]
 fn a_leaving_view_stays_in_place_while_its_siblings_slide() {
     let mut stage = Stage::ready(r#"
         state on = true
