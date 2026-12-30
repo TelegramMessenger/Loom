@@ -9,7 +9,7 @@ public protocol LoomOverlayEffect: AnyObject {
 
 public typealias LoomOverlayEffectFactory = (_ name: String, _ size: CGSize) -> LoomOverlayEffect?
 
-protocol LoomEffectSurface {
+package protocol LoomEffectSurface {
     func refreshEffectFactory()
 }
 

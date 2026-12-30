@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomUI
 
 final class OverlayEffects {
     static func uses(_ document: Document) -> Bool {
@@ -47,7 +48,7 @@ final class OverlayEffects {
 }
 
 extension Screen: LoomEffectSurface {
-    func refreshEffectFactory() {
+    package func refreshEffectFactory() {
         if OverlayEffects.uses(document) { overlayEffects.refreshFactory() }
     }
 
