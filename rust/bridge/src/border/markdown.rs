@@ -119,7 +119,10 @@ fn rich(text: &str) -> (String, Vec<Run>) {
         style: 0,
         link: None,
     };
-    let unmarked = (text.to_string(), Vec::from_iter((!text.is_empty()).then_some(whole)));
+    let unmarked = (
+        text.to_string(),
+        Vec::from_iter((!text.is_empty()).then_some(whole)),
+    );
     if !text.bytes().any(|byte| loom_markdown_marker(byte)) {
         return unmarked;
     }
@@ -156,7 +159,9 @@ fn links(string: &str, runs: &[Run]) -> Vec<Link> {
         let Some(target) = &run.link else {
             continue;
         };
-        let end = links.last().map_or(-1, |last| (last.0[0] + last.0[1]) as isize);
+        let end = links
+            .last()
+            .map_or(-1, |last| (last.0[0] + last.0[1]) as isize);
         let action = loom_span_region(run.range[0] as isize, run.range[1] as isize, end, limit);
         match links.last_mut() {
             _ if action == 0 => {}
@@ -176,7 +181,9 @@ fn ranges(links: &[Link]) -> Vec<Range> {
 }
 
 fn styled(runs: &[Run], style: u8) -> Option<Range> {
-    runs.iter().find(|run| run.style & style != 0).map(|run| run.range)
+    runs.iter()
+        .find(|run| run.style & style != 0)
+        .map(|run| run.range)
 }
 
 #[test]
@@ -185,7 +192,11 @@ fn link_run_boundaries_with_escapes_and_unmatched_brackets() {
     let labels = ["e\u{301}]🐾", "\r\n", "", "\u{301}"];
     for keep in [true, false] {
         let found = link_runs(input, keep);
-        let mut expected = if keep { vec!["📚[broken] "] } else { vec!["📚", "broken] "] };
+        let mut expected = if keep {
+            vec!["📚[broken] "]
+        } else {
+            vec!["📚", "broken] "]
+        };
         expected.extend(labels);
         if keep {
             expected.push("[");
@@ -222,7 +233,11 @@ fn no_link_separator_preserves_the_requested_bracket_policy() {
         let found = link_runs(input, keep);
         assert!(found.iter().all(|run| run.1.is_none()));
         let runs: Vec<&str> = found.iter().map(|run| run.0.as_str()).collect();
-        let wanted = if keep { vec![input] } else { vec!["旅", "unfinished] 🥾"] };
+        let wanted = if keep {
+            vec![input]
+        } else {
+            vec!["旅", "unfinished] 🥾"]
+        };
         assert_eq!(runs, wanted);
         assert!(link_runs("", keep).is_empty());
     }
@@ -268,7 +283,12 @@ fn unterminated_link_runs_remain_literal() {
 #[test]
 fn plain_rich_markdown_preserves_utf16_ranges_and_text() {
     assert!(rich("").1.is_empty());
-    for text in ["Plain label", "Cafe\u{301} 👩🏽‍💻", "line one\n行二", "left\u{0}right"] {
+    for text in [
+        "Plain label",
+        "Cafe\u{301} 👩🏽‍💻",
+        "line one\n行二",
+        "left\u{0}right",
+    ] {
         let (string, runs) = rich(text);
         assert_eq!(string.as_bytes(), text.as_bytes());
         let whole = Run {
@@ -306,7 +326,12 @@ fn rich_markdown_parses_link_labels() {
 
 #[test]
 fn rich_markdown_keeps_asterisks_next_to_spaces() {
-    for text in ["* one\n* two", "Delete *.swift and *.loom files", "5 * 3 * 2", "2 ** 3 ** 4"] {
+    for text in [
+        "* one\n* two",
+        "Delete *.swift and *.loom files",
+        "5 * 3 * 2",
+        "2 ** 3 ** 4",
+    ] {
         let (string, runs) = rich(text);
         assert_eq!(string, text);
         let whole = Run {
