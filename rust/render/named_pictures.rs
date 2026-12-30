@@ -394,6 +394,7 @@ pub struct NamedPictures {
     frame: u64,
     owned: Vec<still::DerivedImage>,
     slot_images: Vec<still::DerivedImage>,
+    effects: HashMap<u64, HostPicture>,
     samples: Samples,
     reported: HashSet<String>,
     grouped: Vec<u32>,
@@ -445,6 +446,34 @@ impl NamedPictures {
         for image in self.slot_images.drain(..) {
             still::loom_image_close_derived(image);
         }
+    }
+
+    pub(crate) fn retain_effects(&mut self, live: &[loom_render::runtime::effects::Running]) {
+        self.effects.retain(|number, image| {
+            if live.iter().any(|effect| effect.number == *number) {
+                return true;
+            }
+            if let Some(derived) = ticket(*image) {
+                still::loom_image_close_derived(derived);
+            }
+            false
+        });
+    }
+
+    pub(crate) fn effect(&mut self, number: u64, name: &str, size: [f64; 2], scale: f64, current: u32) -> HostPicture {
+        if let Some(&image) = self.effects.get(&number) {
+            return image;
+        }
+        let Some(request) = self.request(name, "fit", size, scale, current, false) else {
+            return HostPicture { miss: 1, ..Default::default() };
+        };
+        let image = request.answer;
+        if image.state() == PictureState::Ready {
+            self.effects.insert(number, image);
+        } else if let Some(derived) = ticket(image) {
+            still::loom_image_close_derived(derived);
+        }
+        image
     }
 
     pub fn slot(
@@ -603,6 +632,7 @@ impl NamedPictures {
 
     fn release_pictures(&mut self) {
         if self.is_live() {
+            self.retain_effects(&[]);
             self.begin_slots();
             for image in self.owned.drain(..) {
                 still::loom_image_close_derived(image);
@@ -610,6 +640,7 @@ impl NamedPictures {
         } else {
             self.owned.clear();
             self.slot_images.clear();
+            self.effects.clear();
         }
     }
 
