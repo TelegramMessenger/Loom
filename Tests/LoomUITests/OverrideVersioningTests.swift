@@ -85,7 +85,7 @@ final class OverrideVersioningTests: XCTestCase {
         XCTAssertEqual(resolver.record(id: "s")?.created, record.created)
 
         let url = resolver.recordURL(id: "s")
-        var tampered = try record.encoded()
+        var tampered = try JSONSerialization.data(withJSONObject: record.json, options: [.sortedKeys])
         tampered.append(32)
         try tampered.write(to: url)
         XCTAssertNil(resolver.record(id: "s"))

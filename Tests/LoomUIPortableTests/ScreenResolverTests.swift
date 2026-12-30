@@ -128,7 +128,7 @@ final class ScreenResolverTests: XCTestCase {
         XCTAssertNil(resolver.activeOverrideSource(id: "news"))
         screen = "1"
         record.state = .pending
-        let url = resolver.recordURL(id: "news"), data = try record.encoded()
+        let url = resolver.recordURL(id: "news"), data = try JSONSerialization.data(withJSONObject: record.json, options: [.sortedKeys])
         try data.write(to: url)
         let signature = try XCTUnwrap(resolver.signer?.signature(fileName: url.lastPathComponent, data: data))
         try LoomOverrideSigner.encode(signature).write(to: LoomScreenResolver.signatureURL(url))

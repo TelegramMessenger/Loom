@@ -11,6 +11,7 @@
 //! * `waiting`: the changes of a folder that wait, are applied again or have failed.
 
 pub mod decoders;
+mod drafts;
 pub mod edit;
 pub mod history;
 pub mod merge;
