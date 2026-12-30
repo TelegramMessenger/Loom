@@ -381,7 +381,6 @@ impl HeldTexture {
         depth: usize,
         hosts: TextureHosts<'_>,
     ) -> Result<Option<panel::PanelPicture>, (String, Error)> {
-        if hosts.guarded { return Ok(None); }
         let failed = |error| ("element texture".to_owned(), error);
         let Some(size) = self.display.show_texture(snapshot.layout, element, Grid { factor: 1., backing: scale }) else {
             return Err(failed(Error::Limit));
@@ -389,6 +388,12 @@ impl HeldTexture {
         let [width, height] = [size.width, size.height].map(|side| (side * scale).ceil());
         if !(width >= 1. && height >= 1.) || !FillPicture::fits(width as usize, height as usize) {
             return Ok(None);
+        }
+        if !hosts.guarded.is_empty() {
+            let paint = loom_render::page_paint::PagePaint::new(snapshot.session);
+            for media in paint.presented_media(snapshot.layout, &self.display) {
+                if hosts.guarded.contains(&media.map_err(failed)?.0.instance) { return Ok(None); }
+            }
         }
         if holds_scene(&self.display) {
             return Err(failed(Error::Resource));
@@ -403,6 +408,8 @@ impl HeldTexture {
         let prepared = self.page.resources.scene(&inner, Prepared {
             hosted: hosts.pages,
             hosted_parts: hosts.parts,
+            hosted_pictures: hosts.pictures,
+            hosted_samplings: hosts.samplings,
             ..Default::default()
         });
         let mut stage = PanelStage(Stage { scale: scale as f32, ..Stage::default() });

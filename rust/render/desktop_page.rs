@@ -55,8 +55,10 @@ use crate::desktop::window::log_page_failure;
 struct TextureHosts<'a> {
     pages: &'a [HostedPage<'a>],
     parts: &'a [(u32, planes::Part<'a>)],
+    pictures: &'a [(u32, super::Picture)],
+    samplings: &'a [(u32, loom_render::sampling::Sampling)],
     changed: bool,
-    guarded: bool,
+    guarded: &'a [u32],
 }
 
 #[derive(Default)]
@@ -1828,6 +1830,7 @@ impl DesktopPage {
                 let snapshot = protection::snapshot(&original, self.root.public.as_ref());
                 let mut hosts = Vec::with_capacity(slots.len());
                 let mut parts = Vec::new();
+                let mut guarded = Vec::new();
                 let mut stamps = Vec::with_capacity(slots.len());
                 for &(instance, index, part, origin) in &slots {
                     let child = pages[pages.partition_point(|page| page.index < index)];
@@ -1844,6 +1847,7 @@ impl DesktopPage {
                         parts.push((instance, visible));
                     }
                     shown.include(mask);
+                    if child.guarded { guarded.push(instance); }
                     hosts.push(HostedPage {
                         instance,
                         page: frame,
@@ -1854,8 +1858,10 @@ impl DesktopPage {
                     let textures = TextureHosts {
                         pages: &hosts,
                         parts: &parts,
+                        pictures: &self.root.slots,
+                        samplings: &self.root.slot_samplings,
                         changed: self.revisions.children_changed(&stamps),
-                        guarded: pages.iter().any(|child| child.guarded),
+                        guarded: &guarded,
                     };
                     self.root.scenes.prepare_hosted(&snapshot, &mut self.root.pictures, &mut self.root.resources, textures)?;
                 }
@@ -2177,6 +2183,7 @@ fn borrow_children(
         let paint = PagePaint::new(snapshot.session);
         let mut slots = Vec::new();
         let mut mask = Slots::default();
+        let mut guarded = Vec::new();
         mask.insert(index);
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
             let (layer, slot) = entry?;
@@ -2185,6 +2192,7 @@ fn borrow_children(
                 match child.content {
                     Ok((frame, stamp, children)) => {
                         mask.include(children);
+                        if child.guarded { guarded.push(layer.instance); }
                         slots.push((layer.instance, frame, stamp));
                     }
                     Err(error) => NativePage::hide_child(&mut page.reported, &snapshot, layer.instance, error),
@@ -2202,8 +2210,14 @@ fn borrow_children(
         slots.sort_unstable_by_key(|entry| entry.0);
         let hosts: Vec<_> = slots.iter().map(|&(instance, page, _)| HostedPage { instance, page }).collect();
         let stamps: Vec<_> = slots.iter().map(|&(instance, _, stamp)| (instance, stamp)).collect();
-        let guarded = frames.clone().any(|child| mask.has(child.index) && child.guarded);
-        let textures = TextureHosts { pages: &hosts, parts: &[], changed: page.revisions.children_changed(&stamps), guarded };
+        let textures = TextureHosts {
+            pages: &hosts,
+            parts: &[],
+            pictures: &page.slots,
+            samplings: &page.slot_samplings,
+            changed: page.revisions.children_changed(&stamps),
+            guarded: &guarded,
+        };
         page.scenes.prepare_hosted(&snapshot, &mut page.pictures, &mut page.resources, textures)?;
         drop(images);
         let scene: PageScene<'_> = page.resources.scene(
@@ -2224,7 +2238,8 @@ fn borrow_children(
             let projections: Vec<_> = page.projections.iter().enumerate().map(|(i, p)| (p.root, p.foreground, 31 - i)).collect();
             runs.read_presented(snapshot.session, snapshot.display.drawing(), snapshot.layout.raised_in_scrolls(), &projections);
         }
-        Ok(descend(ChildFrame { earlier: previous, guarded: guarded || page.guarded && page.public.is_none(), index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
+        let guarded = !guarded.is_empty() || page.guarded && page.shielded && !page.redacting;
+        Ok(descend(ChildFrame { earlier: previous, guarded, index, key, runs: &runs, content: Ok((scene.frame(), scene.revision(), mask)) }))
     }).unwrap_or(Err(Error::Resource));
     match prepared {
         Ok(result) => result,
