@@ -2308,7 +2308,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 activation = std::iter::successors(Some(at), |&at| items.get(at as usize)?.parent)
                     .find(|&at| snapshot.layout.instance_has_id(snapshot.session, at, name).unwrap_or(false));
             }
-            if live.presented.is_none() || Some(snapshot.revision) != live.presented && activation.is_none() {
+            if live.presented.is_none() || activation.is_none() && awaits_frame(live.presented, snapshot.revision, scroll) {
                 *reason = Reason::Pending;
                 return None;
             }
