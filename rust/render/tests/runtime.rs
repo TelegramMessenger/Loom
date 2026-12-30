@@ -2030,6 +2030,13 @@ fn an_offset_ring_only_wakes_inside_the_window() {
 }
 
 #[test]
+fn a_wide_ring_can_reach_below_its_frame() {
+    let ring = r#"RadialProgress("impossible", progress: 0.3).frame(width: 40, height: 20)"#;
+    assert_eq!(offset_wake(ring, 60., "y: -40", 1.5), Some(1. / 60.));
+    assert_eq!(offset_wake(ring, 60., "y: -61", 1.5), None);
+}
+
+#[test]
 fn an_offset_shimmer_only_wakes_inside_the_window() {
     let shimmer = r##"Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ffffff"]).frame(width: 60, height: 60)"##;
     assert_eq!(offset_wake(shimmer, 200., "x: 135", 1.2), None);
