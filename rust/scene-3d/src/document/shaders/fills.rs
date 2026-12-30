@@ -425,6 +425,8 @@ struct CompiledFill {
     machine: Arc<Machine<16>>,
 }
 
+const MAX_BLUR_SIGMA: f32 = 16.;
+
 enum ChainPass {
     Shader(Arc<Machine<16>>),
     Blur(FillBlur),
@@ -658,7 +660,7 @@ impl DocumentFills {
             .iter()
             .map(|step| {
                 let (cost, pass) = if let Some(blur) = step.blur {
-                    let taps = blur.radius.map(|r| (r * 3.).ceil().min(48.) as u64);
+                    let taps = blur.radius.map(|r| (r.min(MAX_BLUR_SIGMA) * 3.).ceil() as u64);
                     (16 * (1 + taps[0] + taps[1]), ChainPass::Blur(blur))
                 } else {
                     let (cost, machine) = self.compiled_fill(session, step.name.as_deref()?, &STEPS)?;
@@ -669,9 +671,14 @@ impl DocumentFills {
             .collect()
     }
 
-    fn blur_step(&mut self, before: &FillImage, blur: FillBlur, [width, height]: [usize; 2], size: [f64; 2]) -> Option<FillImage> {
+    fn blur_step(&mut self, before: &FillImage, blur: FillBlur, sides: [usize; 2], size: [f64; 2]) -> Option<FillImage> {
+        let size = size.map(|n| n as f32);
+        let [w, h] = size;
+        let [width, height] = std::array::from_fn(|axis| {
+            let limit = (MAX_BLUR_SIGMA * size[axis] / blur.radius[axis]).round().max(1.) as usize;
+            sides[axis].min([before.width, before.height][axis]).min(limit)
+        });
         self.remaining = self.remaining.checked_sub(width * height)?;
-        let [w, h] = size.map(|n| n as f32);
         let density = [width as f32 / w, height as f32 / h];
         if density.iter().any(|d| !d.is_finite() || *d <= 0.) {
             return None;
@@ -692,8 +699,8 @@ impl DocumentFills {
         let within = (blur.flags & 4 != 0 && x.max(0.) < (x + a).min(w) && y.max(0.) < (y + b).min(h))
             .then_some([x / w, y / h, (x + a) / w, (y + b) / h]);
         let look = loom_pixels::Blur {
-            radius: (blur.radius[0] * density[0]).min(16.),
-            radius_y: (blur.radius[1] * density[1]).min(16.),
+            radius: (blur.radius[0] * density[0]).min(MAX_BLUR_SIGMA),
+            radius_y: (blur.radius[1] * density[1]).min(MAX_BLUR_SIGMA),
             within,
             extends_edges: blur.flags & 1 != 0,
             linear_light: blur.flags & 2 != 0,
@@ -736,7 +743,8 @@ impl DocumentFills {
                 )?,
                 ChainPass::Blur(blur) => {
                     let image = self.blur_step(before.as_ref()?, *blur, sides, size)?;
-                    (image, step.work() * (sides[0] * sides[1]) as f64)
+                    let work = step.work() * (image.width * image.height) as f64;
+                    (image, work)
                 }
             };
             before = Some(image);
@@ -918,7 +926,8 @@ impl DocumentFills {
                 kept.shown = true;
                 return Some(kept.image.clone());
             }
-            let has_same_passes = kept.shader.passes.iter().map(|pass| &pass.name).eq(shader.passes.iter().map(|pass| &pass.name));
+            let has_same_passes = kept.shader.passes.len() == shader.passes.len()
+                && kept.shader.passes.iter().zip(&shader.passes).all(|(a, b)| a.name == b.name && a.scale == b.scale && a.blur == b.blur);
             known = kept.work.filter(|_| has_same_passes);
         }
         let compiled = if let Some(entry) = self.compiled_instances.get(shader.name.as_ref()) {
