@@ -2,7 +2,7 @@ use super::{motion, stage::Stage};
 use crate::split::{self, LoomSplitAct, LoomSplitAsk, LoomSplitHost, LoomSplitInsets, LoomSplitPlan};
 use loom_runtime::model::Frame;
 
-const SPLIT: &str = include_str!("../../../../Sources/LoomLayoutPlans/Plans/SplitLayout.loom");
+const SPLIT: &str = include_str!("../../../compiler/plans/SplitLayout.loom");
 const LIVE: LoomSplitInsets = LoomSplitInsets { top: 0., leading: 0., bottom: 0., trailing: 0., is_live: true };
 
 struct Window {
