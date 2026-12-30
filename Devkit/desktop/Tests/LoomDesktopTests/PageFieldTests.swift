@@ -29,7 +29,7 @@ final class PageFieldTests: DesktopTextTestCase {
         return try XCTUnwrap(screen.typing, line: line)
     }
 
-    private let kinds = ["TextField(\"Note\", text: $note)", "TextField(\"Note\", text: $note).lineLimit(4)", "SearchField(\"Find\", text: $note)", "TokenField(\"To\", text: $note, tokens: [])"]
+    private let kinds = ["TextField(\"Note\", text: $note)", "TextField(\"Note\", text: $note).lineLimit(4)", "SearchField(\"Find\", text: $note)"]
 
     func testAFieldFocusedBeforeTheFirstPictureIsEditedByThePage() throws {
         for kind in kinds {
@@ -147,8 +147,8 @@ final class PageFieldTests: DesktopTextTestCase {
         }
     }
 
-    func testPasswordAndCodeFieldsKeepTheirWayIn() throws {
-        for body in ["TextField(\"Key\", text: $note).secure()", "TextField(\"Key\").secretField(\"kept\")", "CodeField(columns: 5, text: $code)"] {
+    func testPasswordCodeAndPeopleFieldsKeepTheirWayIn() throws {
+        for body in ["TextField(\"Key\", text: $note).secure()", "TextField(\"Key\").secretField(\"kept\")", "CodeField(columns: 5, text: $code)", "TokenField(\"To\", text: $note, tokens: [])"] {
             let screen = try page("\(body).id(\"key\").fillWidth()")
             XCTAssertTrue(screen.focus(on: "key"))
             draw(screen)
@@ -173,7 +173,7 @@ final class PageFieldTests: DesktopTextTestCase {
     }
 
     func testTextFromAnotherProgramLandsInTheFieldAsOneUndoStep() throws {
-        let drops = [("big ", "one big two three", "big "), ("a\nb ", "one a\nb two three", "a\nb "), ("a\nb ", "one a b two three", "a b "), ("big ", "one big two three", "big ")]
+        let drops = [("big ", "one big two three", "big "), ("a\nb ", "one a\nb two three", "a\nb "), ("a\nb ", "one a b two three", "a b ")]
         for (kind, (dropped, expected, selected)) in zip(kinds, drops) {
             let screen = try page("\(kind).id(\"note\").fillWidth()")
             let spot = try place(screen, "note", 4)

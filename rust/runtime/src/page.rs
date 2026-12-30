@@ -4296,8 +4296,8 @@ impl<'doc> Page<'doc> {
         let scene = state.view.scene().ok_or(Error::PageFault)?;
         let control = scene.control_under(point);
         let instances = self.session.instances();
-        let is_open = |id: u32| focus == Some(id) && matches!(Kind::from_code(instances[id as usize].kind), Some(Kind::SearchField | Kind::TokenField));
-        if let Some(field) = control.filter(|&id| is_open(id) || scene.opens_field(instances, id)) {
+        let is_open_search = |id: u32| focus == Some(id) && instances[id as usize].kind == Kind::SearchField as u8;
+        if let Some(field) = control.filter(|&id| is_open_search(id) || scene.opens_field(instances, id)) {
             return Ok((Some(field), true));
         }
         let is_time = control.is_some_and(|id| instances[id as usize].kind == crate::layout::tree::Kind::TimePicker as u8);
