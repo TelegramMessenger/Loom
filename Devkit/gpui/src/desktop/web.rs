@@ -1,4 +1,7 @@
-use super::window::mask;
+use super::{
+    page_keys::{self, PageKeys},
+    window::mask,
+};
 use gpui::Modifiers;
 use loom_win32_shell::web::{Area, Client, Event, Navigation, Options, Page, Reply, Response, available};
 use safer_ffi::prelude::*;
@@ -27,6 +30,7 @@ const CRASHED: u32 = 13;
 const FOCUSED: u32 = 14;
 const LEFT: u32 = 15;
 const PRESSED: u32 = 16;
+const DECIDE: u32 = 17;
 const USER: u32 = 1;
 const REDIRECT: u32 = 2;
 const BODY: u32 = 4;
@@ -34,7 +38,7 @@ const FRAME: u32 = 8;
 const PATIENCE: Duration = Duration::from_secs(5);
 
 type Allows = extern "C" fn(u32, u64, i32, u32, char_p::Raw) -> bool;
-type Takes = extern "C" fn(u32, u32, u32) -> bool;
+type Takes = extern "C" fn(u32, char_p::Raw, u32) -> bool;
 type Receive = extern "C" fn(u32, u32, u64, i32, char_p::Raw, char_p::Raw);
 
 enum Waiting {
@@ -46,8 +50,10 @@ enum Waiting {
 thread_local! {
     static HOOKS: Cell<Option<(Allows, Takes, Receive)>> = const { Cell::new(None) };
     static PAGES: RefCell<HashMap<u32, Rc<Page>>> = RefCell::default();
+    static KEYS: RefCell<HashMap<u32, PageKeys>> = RefCell::default();
     static SPARE: RefCell<Option<(Owner, Rc<Page>)>> = RefCell::default();
     static WAITING: RefCell<HashMap<(u32, u64), Waiting>> = RefCell::default();
+    static NAVIGATIONS: RefCell<HashMap<(u32, u64), Navigation>> = RefCell::default();
     static TICKET: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -68,6 +74,15 @@ fn send(id: u32, kind: u32, number: u64, value: i32, first: String, second: Stri
 struct Bridge(u32);
 
 impl Bridge {
+    fn offers(&self, name: String, modifiers: u32) -> bool {
+        let Some((_, takes, _)) = HOOKS.get() else { return false };
+        takes(self.0, text(name).as_ref().into(), modifiers)
+    }
+
+    fn keys<T>(&self, ask: impl FnOnce(&mut PageKeys) -> T) -> Option<T> {
+        KEYS.with_borrow_mut(|keys| keys.get_mut(&self.0).map(ask))
+    }
+
     fn ask(&self, kind: u32, value: i32, text: String, reply: Waiting) {
         let ticket = TICKET.get() + 1;
         TICKET.set(ticket);
@@ -78,17 +93,20 @@ impl Bridge {
 
 impl Client for Bridge {
     fn allows(&self, navigation: Navigation) -> bool {
-        let Some((allows, _, _)) = HOOKS.get() else { return false };
         let flags = [(navigation.user, USER), (navigation.redirect, REDIRECT), (navigation.body, BODY), (navigation.frame, FRAME)];
         let flags = flags.iter().filter(|(set, _)| *set).map(|(_, flag)| flag).sum();
-        let url = text(navigation.url);
-        allows(self.0, navigation.id, navigation.kind, flags, url.as_ref().into())
+        let ticket = TICKET.get().checked_add(1).unwrap_or(1);
+        TICKET.set(ticket);
+        NAVIGATIONS.with_borrow_mut(|pending| pending.insert((self.0, ticket), navigation.clone()));
+        send(self.0, DECIDE, ticket, flags as i32, navigation.url, navigation.kind.to_string());
+        false
     }
 
     fn takes(&self, key: u32, repeats: bool) -> bool {
-        let Some((_, takes, _)) = HOOKS.get() else { return false };
+        let Some(name) = page_keys::name(key) else { return false };
         let [control, alt, shift] = [co::VK::CONTROL, co::VK::MENU, co::VK::SHIFT].map(|key| GetKeyState(key).0);
-        takes(self.0, key, mask(Modifiers { control, alt, shift, ..Default::default() }) | u32::from(repeats) << 5)
+        let modifiers = mask(Modifiers { control, alt, shift, ..Default::default() }) | u32::from(repeats) << 5;
+        self.keys(|keys| keys.asks_first(&name, modifiers)) == Some(true) && self.offers(name, modifiers)
     }
 
     fn receive(&self, event: Event) {
@@ -100,7 +118,13 @@ impl Client for Bridge {
             Event::Address(url) => send(self.0, ADDRESS, 0, 0, url, none),
             Event::Title(title) => send(self.0, TITLE, 0, 0, title, none),
             Event::History(back) => send(self.0, HISTORY, 0, back.into(), none.clone(), none),
-            Event::Message { text, source, main } => send(self.0, MESSAGE, 0, main.into(), text, source),
+            Event::Message { text, source, main } => match self.keys(|keys| keys.left(&text)).flatten() {
+                Some(Some((name, modifiers))) => {
+                    self.offers(name, modifiers);
+                }
+                Some(None) => {}
+                None => send(self.0, MESSAGE, 0, main.into(), text, source),
+            },
             Event::Window { url, user } => send(self.0, WINDOW, 0, user.into(), url, none),
             Event::Dialog { kind, text, reply } => self.ask(DIALOG, kind, text, Waiting::Dialog(reply)),
             Event::Permission { kind, reply } => self.ask(PERMISSION, kind, none, Waiting::Permission(reply)),
@@ -185,7 +209,7 @@ pub fn loom_web_available() -> bool {
 #[ffi_export]
 pub fn loom_web_observe(
     allows: extern "C" fn(u32, u64, i32, u32, char_p::Raw) -> bool,
-    takes: extern "C" fn(u32, u32, u32) -> bool,
+    takes: extern "C" fn(u32, char_p::Raw, u32) -> bool,
     receive: extern "C" fn(u32, u32, u64, i32, char_p::Raw, char_p::Raw),
 ) {
     HOOKS.set(Some((allows, takes, receive)));
@@ -210,6 +234,8 @@ pub fn loom_web_open(
         schemes: schemes.to_str().split_whitespace().map(str::to_owned).collect(),
     };
     let Some((owner, page)) = open(options) else { return false };
+    page.add_script(&page_keys::script("window.chrome && window.chrome.webview"));
+    KEYS.with_borrow_mut(|keys| keys.insert(id, PageKeys::default()));
     PAGES.with_borrow_mut(|pages| pages.insert(id, page));
     owner.0.set(Bridge(id)).is_ok()
 }
@@ -291,6 +317,14 @@ pub fn loom_web_hide(id: u32) {
 
 #[ffi_export]
 pub fn loom_web_answer(id: u32, ticket: u64, answer: i32) {
+    if let Some(navigation) = NAVIGATIONS.with_borrow_mut(|pending| pending.remove(&(id, ticket))) {
+        if answer > 0 {
+            if let Some(page) = page(id) {
+                page.navigate(&navigation.url);
+            }
+        }
+        return;
+    }
     match WAITING.with_borrow_mut(|waiting| waiting.remove(&(id, ticket))) {
         Some(Waiting::Dialog(reply)) => reply(answer > 0),
         Some(Waiting::Permission(reply)) => reply((answer >= 0).then_some(answer > 0)),
@@ -311,6 +345,8 @@ pub fn loom_web_respond(id: u32, ticket: u64, status: i32, headers: char_p::Ref<
 #[ffi_export]
 pub fn loom_web_close(id: u32) {
     let page = PAGES.with_borrow_mut(|pages| pages.remove(&id));
+    KEYS.with_borrow_mut(|keys| keys.remove(&id));
+    NAVIGATIONS.with_borrow_mut(|pending| pending.retain(|(page, _), _| *page != id));
     if let Some(page) = page {
         page.close();
     }
@@ -407,7 +443,7 @@ mod tests {
         extern "C" fn allows(_: u32, _: u64, _: i32, _: u32, _: char_p::Raw) -> bool {
             true
         }
-        extern "C" fn takes(_: u32, _: u32, _: u32) -> bool {
+        extern "C" fn takes(_: u32, _: char_p::Raw, _: u32) -> bool {
             false
         }
         extern "C" fn receive(id: u32, kind: u32, _: u64, _: i32, _: char_p::Raw, _: char_p::Raw) {
