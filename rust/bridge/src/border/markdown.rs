@@ -120,7 +120,7 @@ fn rich(text: &str) -> (String, Vec<Run>) {
         link: None,
     };
     let unmarked = (text.to_string(), Vec::from_iter((!text.is_empty()).then_some(whole)));
-    if !text.bytes().any(loom_markdown_marker) {
+    if !text.bytes().any(|byte| loom_markdown_marker(byte)) {
         return unmarked;
     }
     let answer = loom_markdown_rich(0, text.as_ptr(), text.len());
