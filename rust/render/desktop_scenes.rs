@@ -999,4 +999,122 @@ mod tests {
         }
         assert_eq!(depth, MOST_NESTED_TEXTURES);
     }
+
+    #[cfg(feature = "capture")]
+    fn check_shader_planes(scale: usize, moving: bool) {
+        use super::super::{DesktopPages, Placing, Surface};
+        use crate::desktop::{stage, window::tests::page_config};
+        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
+
+        let _guard = exclusive();
+        let open = |source: &str| {
+            let options = Options {
+                trust: CompileTrust::App, prelude: None, libraries: &Libraries::standard(),
+                resolver: None, source_id: None, lints: false, pixels: false,
+            };
+            let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+            let mut config = page_config(1., 0, &[]);
+            let backing = &mut config[51..59];
+            backing.copy_from_slice(&(scale as f64).to_le_bytes());
+            let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 0, config.as_ptr(), config.len());
+            assert_eq!(page.state, 0);
+            page.id
+        };
+        let root = open(r##"
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Media("child").frame(width: 16, height: 16)
+            Media("lifted").frame(width: 16, height: 16).offset(x: 20)
+            Media("raised").frame(width: 16, height: 16).offset(x: 40)
+        }.frame(width: 56, height: 12).clip().offset(x: 2, y: 2)
+        Rect().fill("#ffffff").frame(width: 4, height: 4).offset(x: 16, y: 6)
+    }.frame(width: 60, height: 16).background("#000000").id("art").offset(x: 8, y: 8)
+    MetalView("paint", textures: [["element": "art"]]).frame(width: 60, height: 16).offset(x: 88, y: 8)
+}.frame(width: 200, height: 100)
+
+shader paint """
+LOOM_FILL(paint) { return half4(inputs.sample0(position / u.size)); }
+"""
+"##);
+        let motion = if moving { r#".keyframes(x: [0, 8], duration: 2, curve: "linear", repeat: true)"# } else { "" };
+        let child = open(&format!(r##"
+ZStack(alignment: .topLeading) {{
+    Rect().fill("#ff0000").frame(width: 8, height: 16).belowNatives(){motion}
+    Rect().fill("#00ff00").frame(width: 8, height: 16){motion}
+    Rect().fill("#0000ff").frame(width: 8, height: 16).aboveNatives(){motion}
+}}.frame(width: 16, height: 16)
+"##));
+        let mut pages = DesktopPages::default();
+        let surface = Surface { width: 200., height: 100., scale: scale as f32, effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        let mut mismatches = Vec::new();
+        for time in [10_f64, 11.] {
+            let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+            for page in [root, child] {
+                assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+            }
+            pages.frame();
+            pages.begin_at(time);
+            assert!(pages.child(&format!("\u{1f}{root}:child"), child, 0, false));
+            assert!(pages.child(&format!("\u{1e}{child}:1:lifted"), 0, 0, false));
+            assert!(pages.child(&format!("\u{1e}{child}:2:raised"), 0, 0, false));
+            stage::begin(stage::rect(0., 0., surface.width, surface.height), surface.scale);
+            panel::loom_panel_begin(surface.width, surface.height);
+            let placed = pages.place(root, surface, placing);
+            let picture = panel::finish_texture(surface.scale);
+            stage::end();
+            assert_eq!(placed, Ok(true));
+            let (width, height, rgba) = picture.unwrap();
+            assert_eq!((width, height), (200 * scale, 100 * scale));
+            let pixel = |x: usize, y: usize| rgba.as_chunks::<4>().0[(y * width + x) * scale];
+            let black = [0, 0, 0, 255];
+            let moved = moving && time == 11.;
+            for origin in [8, 88] {
+                assert_eq!(pixel(origin + 18, 16), [255; 4], "marker at {origin}, {time}s");
+            }
+            for (plane, offset, color) in [
+                ("child", 2, [255, 0, 0, 255]),
+                ("lifted", 22, [0, 255, 0, 255]),
+                ("raised", 42, [0, 0, 255, 255]),
+            ] {
+                let samples = |origin: usize| {
+                    let x = origin + offset;
+                    [pixel(x + 2, 16), pixel(x + 6, 16), pixel(x + 10, 16), pixel(x + 6, 21), pixel(x + 6, 23)]
+                };
+                let expected = if moved { [black, color, color, color, black] } else { [color, color, black, color, black] };
+                assert_eq!(samples(8), expected, "live {plane} at {time}s");
+                if samples(88) != expected {
+                    mismatches.push((plane, time, samples(88), expected));
+                }
+            }
+        }
+        assert!(loom_bridge::loom_bridge_free(child));
+        assert!(loom_bridge::loom_bridge_free(root));
+        assert!(mismatches.is_empty(), "shader input at {scale}x: {mismatches:?}");
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_clips_the_child_and_lifted_and_raised_planes_at_rest_1x() {
+        check_shader_planes(1, false);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_clips_the_child_and_lifted_and_raised_planes_at_rest_2x() {
+        check_shader_planes(2, false);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_clips_the_moving_child_and_lifted_and_raised_planes_1x() {
+        check_shader_planes(1, true);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn shader_input_clips_the_moving_child_and_lifted_and_raised_planes_2x() {
+        check_shader_planes(2, true);
+    }
 }
