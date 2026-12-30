@@ -218,7 +218,7 @@ final class HostTextRichTests: HostTextTestCase {
         let document = try LoomCompiler.compile("""
         Text { Span("\(first)"); Span("the link").link("terms"); Span("\(middle)"); Span("hidden text").spoiler(); Span(" 0") }.font(size: 14).fillWidth()
         """)
-        let view = LoomView(document: document, theme: .light, frame: CGRect(x: 0, y: 0, width: 360, height: 32), trust: .app, rendersInitially: false)
+        let view = LoomView(document: document, theme: .light, frame: CGRect(x: 0, y: 0, width: 440, height: 32), trust: .app, rendersInitially: false)
         view.userInterfaceLayoutDirection = direction
         view.updateNow()
         let image = NSBitmapImageRep(cgImage: try XCTUnwrap(view.snapshotImage(scale: 2)))
