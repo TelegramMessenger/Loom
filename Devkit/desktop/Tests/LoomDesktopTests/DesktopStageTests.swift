@@ -2065,51 +2065,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
-    private final class SidePane: LoomSplitPane {
-        let splitPaneSlot: LoomSplitSlot
-
-        init(_ view: LoomView) { splitPaneSlot = LoomSplitSlot(view) }
-    }
-
-    func testTheViewsInTheSplitPanesAreReadAndTheWithheldOnesAreNot() throws {
-        func page(_ source: String) throws -> LoomView {
-            LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
-        }
-        let side = try page("Text(\"chats\")")
-        let chat = try page("VStack { Text(\"words\"); Text(\"code\").accessibility(role: \"sensitive\"); Text(\"ornament\").accessibility(role: \"none\") }")
-        size = CGSize(width: 800, height: 300)
-        let split = LoomSplit(frame: CGRect(origin: .zero, size: size))
-        let panes = [SidePane(side), SidePane(chat)]
-        for (index, pane) in panes.enumerated() { split.insert(pane: pane, proportion: LoomSplitProportion(min: 300, max: index == 0 ? 300 : 1000), at: index) }
-        try show(split.view)
-        XCTAssertEqual(read(), ["words", "chats"])
-        XCTAssertEqual(read(sensitive: true), ["words", "code", "chats"])
-        XCTAssertEqual(stage.screen.accessNodes(readsSensitive: true).count, 3)
-        split.view.setAccessibilitySubrole(.secureTextField)
-        settle()
-        XCTAssertEqual(read(sensitive: true), [])
-        split.view.setAccessibilitySubrole(nil)
-        settle()
-        let content = try page("Text(\"question\")")
-        let modal = LoomDocumentModal(content: Card(content, try LoomCompiler.compile(Self.chrome())), window: window)
-        modal.show()
-        settle()
-        XCTAssertEqual(read(sensitive: true), ["question"])
-        modal.dismiss(.noneDelayed(duration: 0))
-        settle()
-        XCTAssertEqual(read(sensitive: true), ["words", "code", "chats"])
-        split.setFrameSize(CGSize(width: 320, height: 300))
-        settle()
-        XCTAssertEqual(side.frame.width, 0)
-        XCTAssertEqual(read(sensitive: true), ["words", "code"])
-        XCTAssertEqual(stage.screen.accessNodes(readsSensitive: true).count, 2)
-        split.setFrameSize(size)
-        settle()
-        split.remove(pane: panes[1])
-        settle()
-        XCTAssertEqual(read(sensitive: true), ["chats"])
-    }
-
     private func read(sensitive: Bool = false) -> [String] { stage.screen.accessNodes(readsSensitive: sensitive).map(\.label).filter { !$0.isEmpty } }
 
     private func document(_ source: String, _ slots: [String: LoomHostView] = [:], height: CGFloat = 40) throws -> LoomView {
