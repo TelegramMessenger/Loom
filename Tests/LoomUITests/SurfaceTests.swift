@@ -671,17 +671,18 @@ final class SurfaceTests: XCTestCase {
                        ("button", CGRect(x: 220, y: 420, width: 120, height: 44))]
         func colour(_ image: CGImage, _ rect: CGRect) throws -> String {
             let part = try XCTUnwrap(image.cropping(to: rect.applying(CGAffineTransform(scaleX: 2, y: 2))))
-            var bytes = [UInt8](repeating: 0, count: part.width * part.height * 4)
             let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-            try bytes.withUnsafeMutableBytes { raw in
-                let context = try XCTUnwrap(CGContext(data: raw.baseAddress, width: part.width, height: part.height, bitsPerComponent: 8,
-                                                      bytesPerRow: part.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-                context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
-            }
-            let means: [String] = (0..<3).map { channel in
+            let context = try XCTUnwrap(CGContext(data: nil, width: part.width, height: part.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+            let drawn = try XCTUnwrap(context.makeImage())
+            let bytes = try XCTUnwrap(drawn.dataProvider?.data) as Data
+            let means: [String] = (0..<3).map { (channel: Int) -> String in
                 var sum = 0.0
-                for index in stride(from: channel, to: bytes.count, by: 4) { sum += Double(bytes[index]) }
-                return String(format: "%.1f", sum / Double(part.width * part.height))
+                for row in 0..<drawn.height {
+                    for column in 0..<drawn.width { sum += Double(bytes[row * drawn.bytesPerRow + column * 4 + channel]) }
+                }
+                return String(format: "%.1f", sum / Double(drawn.width * drawn.height))
             }
             return means.joined(separator: "/")
         }
