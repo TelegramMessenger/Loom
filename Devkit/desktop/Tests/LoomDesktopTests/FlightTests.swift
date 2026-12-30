@@ -25,15 +25,9 @@ final class FlightTests: XCTestCase {
 
     private func retainPageBetweenFrames() {
         let key = "LOOM_CAPTURE_RETAIN_RESOURCES"
-        let previous = ProcessInfo.processInfo.environment[key]
+        guard ProcessInfo.processInfo.environment[key] == nil else { return }
         setenv(key, "1", 1)
-        addTeardownBlock {
-            if let previous {
-                setenv(key, previous, 1)
-            } else {
-                unsetenv(key)
-            }
-        }
+        addTeardownBlock { _ = unsetenv(key) }
     }
 
     private func closeWindow() { Desktop.endDocuments(); origin = HeldClock.start }
