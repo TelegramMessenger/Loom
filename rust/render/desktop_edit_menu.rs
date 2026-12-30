@@ -3,7 +3,7 @@ use super::{
     resources::{Face, Paragraphs, ShapedText},
 };
 use loom_render::{
-    edit_menu::{EditMenu, EditMenuColors, EditMenuDrawing, EditOffer, Pose, SIDE, ShownEditMenu, WIDEST},
+    edit_menu::{EditMenu, EditMenuColors, EditMenuDrawing, EditOffer, MenuLayout, Pose, SIDE, ShownEditMenu, WIDEST},
     runtime::{Align, Page, Point},
     tooltip::Ink,
 };
@@ -79,7 +79,7 @@ impl EditMenus {
             let (drawn, drawing) = match former.iter().position(|(drawn, _)| drawn.menu == *menu) {
                 Some(index) => {
                     let (drawn, mut drawing) = former.swap_remove(index);
-                    drawing.pose(menu, pose);
+                    drawing.pose([menu.anchor.x, menu.anchor.y], pose);
                     (Drawn { pose, ..drawn }, drawing)
                 }
                 None => draw(paragraphs, &look.0, menu, pose)?,
@@ -92,12 +92,17 @@ impl EditMenus {
 }
 
 fn draw(paragraphs: &mut Paragraphs, colors: &EditMenuColors, menu: &EditMenu, pose: Pose) -> Result<(Drawn, EditMenuDrawing), Error> {
+    let (titles, drawing) = draw_rows(paragraphs, colors, &menu.into(), pose)?;
+    Ok((Drawn { menu: menu.clone(), pose, _titles: titles }, drawing))
+}
+
+fn draw_rows(paragraphs: &mut Paragraphs, colors: &EditMenuColors, menu: &MenuLayout<'_>, pose: Pose) -> Result<(Vec<ShapedText>, EditMenuDrawing), Error> {
     let mut lines = Vec::new();
     let mut titles = Vec::new();
     let mut widths = Vec::new();
-    for (index, row) in menu.rows.iter().enumerate() {
+    for row in &menu.rows {
         let room = (row.frame.width - SIDE * 2.).max(0.);
-        let laid = desktop_rows::plain(paragraphs, &row.title, face(colors.title(menu, index)), room, 1)?;
+        let laid = desktop_rows::plain(paragraphs, row.title, face(colors.title(row)), room, 1)?;
         let measured = laid.measured(&mut widths, room)?;
         let (align, shift) = if menu.right_to_left { (Align::End, room - measured.size.width) } else { (Align::Start, 0.) };
         let y = row.frame.y + (row.frame.height - measured.size.height) / 2.;
@@ -105,5 +110,43 @@ fn draw(paragraphs: &mut Paragraphs, colors: &EditMenuColors, menu: &EditMenu, p
         titles.push(laid.block);
     }
     let drawing = EditMenuDrawing::new(menu, colors, lines, pose);
-    Ok((Drawn { menu: menu.clone(), pose, _titles: titles }, drawing))
+    Ok((titles, drawing))
+}
+
+#[cfg(all(test, feature = "capture"))]
+#[test]
+fn the_host_edit_menu_uses_its_localized_rows_colors_and_anchor() {
+    use loom_render::{Frame, edit_menu::MenuRow};
+    let _guard = crate::desktop::media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let mut paragraphs = Paragraphs::default();
+    let colors = EditMenuColors { text: 0x112233ff, disabled: 0x11223359, card: 0x33445580, separator: 0x445566ff, accent: 0x778899ff };
+    let row = |title, y, selected| MenuRow {
+        title, frame: Frame { x: 15., y, width: 150., height: 26. },
+        enabled: selected, selected, opens_group: true,
+    };
+    let mut menu = MenuLayout {
+        frame: Frame { x: 10., y: 10., width: 160., height: 71. },
+        anchor: [170., 10.], right_to_left: true,
+        rows: vec![row("בטל", 15., false), row("העתק", 50., true)],
+    };
+    let pose = Pose { scale: 0.5, opacity: 0.4, radius: 12., moves: true };
+    let (_titles, drawing) = draw_rows(&mut paragraphs, &colors, &menu, pose).unwrap();
+    let list = drawing.list();
+    assert_eq!(list.quads.len(), 3);
+    assert_eq!(list.quads[0].color, 0x334455ff);
+    assert_eq!(list.quads[0].border_color, colors.separator);
+    assert_eq!(list.quads[1].shape.frame.y, 45.5);
+    assert_eq!(list.quads[2].shape.frame, menu.rows[1].frame);
+    assert_eq!(list.quads[2].color, colors.accent);
+    assert_eq!(list.shadows[0].shape, list.quads[0].shape);
+    assert_eq!(colors.title(&menu.rows[0]), colors.disabled);
+    assert_eq!(colors.title(&menu.rows[1]), 0xffffffff);
+    assert_eq!(drawing.transform.apply(170., 10.), (170., 10.));
+    assert_eq!(drawing.transform.apply(10., 10.), (90., 10.));
+    assert_eq!(drawing.opacity, 0.4);
+    assert_eq!(list.text.len(), 2);
+    menu.right_to_left = false;
+    let (_titles, left) = draw_rows(&mut paragraphs, &colors, &menu, pose).unwrap();
+    assert!(list.text[0].x > left.list().text[0].x);
 }
