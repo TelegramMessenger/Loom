@@ -1015,12 +1015,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    private func sendTimerEvents() {
-        let events = painter.fireTimerEvents
-        painter.fireTimerEvents = []
-        for (e, action, event) in events { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) }
-    }
-
     var isHeldFromCapture: () -> Bool = { false }
     var showsGuarded: Bool {
         !permitsCapture || pageGuarded || painter.showsGuarded || nested.values.contains(where: \.showsGuarded) || painter.flights?.airborne(in: self).contains(where: { protects(around: $0, subtree: true) }) == true
