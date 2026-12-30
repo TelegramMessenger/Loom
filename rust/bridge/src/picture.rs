@@ -120,7 +120,7 @@ impl VectorPlacement {
         let columns = width.checked_add(padding)?;
         let rows = height.checked_add(padding)?;
         let placed = self.sx != 0. || self.sy != 0.;
-        if width == 0 || height == 0 || placed && (self.sx == 0. || self.sy == 0. || columns.max(rows) > 4096) {
+        if width == 0 || height == 0 || placed && (self.sx == 0. || self.sy == 0. || columns.max(rows) > 4096 || columns.checked_mul(rows)? > 1 << 23) {
             return None;
         }
         let surface = Surface { width: columns as f32, height: rows as f32, scale: 1., effects: true };
@@ -330,10 +330,22 @@ mod tests {
         let pixels = placement.vector(40, 40, 0, u64::MAX, &source).unwrap();
         assert_eq!(pixels.len(), 40 * 40 * 4);
         assert!(pixels.chunks_exact(4).all(|p| p == [0, 0, 255, 255]));
+        assert!(placement.vector(3000, 2800, 0, u64::MAX, &source).is_none());
         placement.margin = 2048;
         assert!(placement.vector(40, 40, 0, u64::MAX, &source).is_none());
         placement.margin = usize::MAX;
         assert!(placement.vector(40, 40, 0, u64::MAX, &source).is_none());
+    }
+
+    #[test]
+    fn an_overflowing_transform_does_not_hide_the_next_icon_path() {
+        let start = r#"<g transform="scale(1e30)">"#.repeat(14);
+        let end = "</g>".repeat(14);
+        let svg = format!(r#"<svg viewBox="0 0 20 20">{start}<rect width="9" height="9" filter="blur(9px)"/>{end}<rect x="10" width="10" height="20" fill="red"/></svg>"#);
+        let source = loom_svg::compile(&svg, &loom_svg::Limits::APP).unwrap().vector.encoded();
+        let placement = VectorPlacement { sx: 1., sy: 1., ..Default::default() };
+        let pixels = placement.vector(20, 20, 0, u64::MAX, &source).unwrap();
+        assert_eq!(&pixels[60..64], &[0, 0, 255, 255]);
     }
 
     #[test]
