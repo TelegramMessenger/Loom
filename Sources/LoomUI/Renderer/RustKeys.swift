@@ -305,7 +305,7 @@ extension Screen {
         if flags & 8 != 0 { Self.leaveRustField() } else { publishRustField() }
         if flags & 4 != 0, answer.count() == nil || answer.text() == nil { return false }
         if flags & 128 != 0, let name = answer.text(), let text = answer.text() {
-            painter.texts[.id(name)] = text
+            painter.texts.hear(text, from: name)
             typed?(name, text, Int(Self.rustField.shown.caret))
         }
         if let secret, flags & 32 != 0, let count = answer.count() {
