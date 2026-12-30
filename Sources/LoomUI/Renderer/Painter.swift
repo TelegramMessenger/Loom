@@ -100,7 +100,6 @@ public final class Painter {
     public var hovered: Element?
     var overlays: ((Canvas) -> Double?)?
     var flights: Flights? { didSet { settle() } }
-    var flightsPaint: ((Canvas) -> Void)?
     public var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
     var mediaOffset = 0.0
@@ -380,7 +379,6 @@ public final class Painter {
     private func paintFront(on canvas: Canvas) {
         rowMoves.paint(on: canvas, at: time)
         if let next = overlays?(canvas) { again(next) }
-        flightsPaint?(canvas)
         editMenus(on: canvas)
     }
 

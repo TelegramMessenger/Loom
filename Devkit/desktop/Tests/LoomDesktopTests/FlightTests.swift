@@ -1421,7 +1421,6 @@ final class FlightTests: XCTestCase {
         for screen in [scene.window, scene["list"], card.screen] {
             XCTAssertNil(screen.flights)
             XCTAssertNil(screen.painter.flights)
-            XCTAssertNil(screen.painter.flightsPaint)
         }
         XCTAssertTrue(landings(scene["list"]).isEmpty)
         XCTAssertTrue(scene.isAtRest)
