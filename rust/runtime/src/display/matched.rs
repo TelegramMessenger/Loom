@@ -54,7 +54,6 @@ impl Travel {
 pub(crate) struct Matches {
     pub(super) matches_views: bool,
     pub(super) hosted: bool,
-    pub(super) parent_inverse: Option<Affine>,
     pub(crate) time: f64,
     ids: Map<u32, Arc<str>>,
     shown: Map<u32, Frame>,
@@ -250,10 +249,13 @@ impl Matches {
 
     #[cfg(test)]
     fn sample(&mut self, e: u32, origin: [f64; 2], slack: [f64; 2], lean: [f64; 2], own: Frame, curve: Option<Curve>) -> bool {
-        self.sample_layer(e, origin, slack, lean, [own, own], curve)
+        self.sample_layer(e, origin, slack, (lean, None), [own, own], curve)
     }
 
-    pub(super) fn sample_layer(&mut self, e: u32, origin: [f64; 2], slack: [f64; 2], lean: [f64; 2], [own, layer]: [Frame; 2], curve: Option<Curve>) -> bool {
+    pub(super) fn sample_layer(
+        &mut self, e: u32, origin: [f64; 2], slack: [f64; 2],
+        (lean, parent): ([f64; 2], Option<Affine>), [own, layer]: [Frame; 2], curve: Option<Curve>,
+    ) -> bool {
         let frame = Frame { x: origin[0] + own.x, y: origin[1] + own.y, ..own };
         let Some((_, _, now)) = self.clock else {
             return false;
@@ -264,7 +266,7 @@ impl Matches {
             && let Some(curve) = curve
             && let Some(mut old) = self.left.take(id, |_| false)
         {
-            if let Some(back) = self.parent_inverse.take() {
+            if let Some(back) = parent {
                 let Rect { origin, size } = old.frame;
                 let f = back.bounds(Frame {
                     x: origin.x - slack[0], y: origin.y - slack[1], width: size.width, height: size.height,
@@ -333,8 +335,8 @@ mod tests {
         matched.forget(1);
         matched.name(2, "pill");
         matched.begin(Stage::at(1.), size, Grid::default());
-        matched.parent_inverse = Some(Affine::scaled(0.5, 0.5));
-        matched.sample(2, [0.; 2], [0.25, 0.5], [0.; 2], place, curve);
+        let parent = Some(Affine::scaled(0.5, 0.5));
+        matched.sample_layer(2, [0.; 2], [0.25, 0.5], ([0.; 2], parent), [place, place], curve);
         assert_eq!(matched.arriving_frame(2), Some(Frame { x: 4.875, y: 9.75, width: 18., height: 18. }));
     }
 

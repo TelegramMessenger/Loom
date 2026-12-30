@@ -812,12 +812,12 @@ impl PageLayout {
             if scope.skips && self.matching.named(e) {
                 let own = self.layout.tree.n(e).frame;
                 let origin = [frame.x - own.x, frame.y - own.y];
-                self.matching.parent_inverse = self.match_parent(e, origin);
+                let parent = self.match_parent(e, origin);
                 let lean = self.turn(e).offset;
                 let moves = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
                 let curve = moves.or_else(|| self.movers.updates.coming().map(|update| self.limits.curve(update.curve)));
                 let slack = self.scroll_slack(e, grid);
-                if self.matching.sample_layer(e, origin, slack, lean, [own, self.layer(e, own)], curve) {
+                if self.matching.sample_layer(e, origin, slack, (lean, parent), [own, self.layer(e, own)], curve) {
                     self.entrances.arrived(e);
                     entrance = None;
                 }
