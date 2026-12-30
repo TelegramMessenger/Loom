@@ -66,6 +66,7 @@ pub struct NativePage {
     media_changes: u64,
     empty_secret_host: bool,
     redacting: bool,
+    detached: bool,
     shielded: bool,
     attached: std::collections::HashSet<u64>,
     coverage: protection::Coverage,
@@ -562,6 +563,7 @@ impl NativePage {
             *self = Self {
                 empty_secret_host,
                 redacting: self.redacting,
+                detached: self.detached,
                 shielded: self.shielded,
                 presentation: self.presentation,
                 projections: std::mem::take(&mut self.projections),
@@ -680,7 +682,18 @@ impl NativePage {
                                 || labels.reuse_laid(fast, text_cache.laid(fast.identity.0), layout.text_morph(fast.element), output)?))
                     },
                     |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
-                    if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
+                    let kind = snapshot.layout.layout.tree.n(layer.element).kind;
+                    if self.detached && kind == loom_render::Kind::Text
+                        && let Some(cache) = request.host_text_layouts.filter(|cache| !cache.is_empty())
+                        && let id = snapshot.layout.id(snapshot.session, layer.element)
+                        && !id.is_empty()
+                        && let Some(loom_render::page_text::host_text::HostTextEntry::Ready(layout)) = cache.get(&format!("ink:{id}"), 0)
+                    {
+                        let origin = [layer.frame.x, layer.frame.y];
+                        desktop_text::shape_host_text(origin, layout, &request, output, &mut self.blocks)?;
+                        return Ok(());
+                    }
+                    if kind == loom_render::Kind::TokenField {
                         desktop_tokens::prepare(
                             &mut self.tokens,
                             &mut self.resources.token_fields,
@@ -1005,7 +1018,6 @@ impl Slots {
 
 #[derive(Default)]
 pub(crate) struct DesktopPage {
-    detached: bool,
     blinks: std::collections::HashMap<String, loom_render::runtime::HostedBlink>,
     dust: std::collections::HashMap<String, loom_render::word_dust::HostedDust>,
     slot_changes: u64,
@@ -1402,7 +1414,7 @@ impl DesktopPages {
             if self.pages.iter().any(|(_, _, page)| page.children.iter().any(|child| child.1 == handle)) {
                 return Err(Error::Resource);
             }
-            picture.detached = true;
+            picture.root.detached = true;
             return picture.place(handle, surface, placing, &[], Split::default());
         };
         let confirmed = |id, page: &NativePage| {
@@ -1669,7 +1681,7 @@ impl DesktopPage {
                 loom_bridge::page_shown(page, crate::desktop::window::staged_at());
             }
         }
-        let detached = self.detached;
+        let detached = self.root.detached;
         let draw = |snapshot: Snapshot<'_, 'static>| {
             let display;
             let snapshot = match self.root.presentation {
