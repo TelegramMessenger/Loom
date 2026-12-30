@@ -7,10 +7,25 @@ final class OverlayEffects {
     }
 
     private weak var screen: Screen?
+    private var refreshQueued = false
     var host: ((_ name: String, _ arguments: [Value], _ call: LoomCall) -> Bool)?
 
     init(screen: Screen) {
         self.screen = screen
+    }
+
+    func refreshFactory() {
+        guard let screen, let view = screen.hostingView, let surface = screen.hostedPage?.surface,
+              (surface.flags & 4194304 != 0) != (view.overlayEffects == nil), !refreshQueued else { return }
+        if screen.drawing || view.isUpdating {
+            refreshQueued = true
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshQueued = false
+                self?.refreshFactory()
+            }
+            return
+        }
+        _ = screen.updateHostedPage(surface.size, scale: surface.scale, time: screen.clock.now)
     }
 
     var count: Int {
@@ -31,7 +46,11 @@ final class OverlayEffects {
     }
 }
 
-extension Screen {
+extension Screen: LoomEffectSurface {
+    func refreshEffectFactory() {
+        if OverlayEffects.uses(document) { overlayEffects.refreshFactory() }
+    }
+
     public func elementFrame(_ id: String) -> CGRect? {
         guard let found = element(withId: id), !sequence(first: found, next: \.parent).contains(where: \.style.hidden) else { return nil }
         return layer(found).bounds(CGRect(origin: .zero, size: found.layerFrame.size))

@@ -4534,6 +4534,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         draw()
         XCTAssertEqual(calls, ["burst"])
         XCTAssertEqual(screen.overlayEffects.count, 0)
+        let passes = view.renderPasses
+        view.overlayEffects = { name, size in factory(name, size) }
+        XCTAssertEqual(view.renderPasses, passes)
         view.overlayEffects = nil
         XCTAssertTrue(view.handle("go"))
         draw()
