@@ -389,10 +389,10 @@ impl RowPins {
         }
     }
 
-    fn position(&mut self, page: &mut Page<'_>, spans: &[(InstanceId, f64, PinSpan)], offset: f64) -> Result<()> {
+    fn position(&mut self, page: &mut Page<'_>, spans: &[(InstanceId, f64, PinSpan, Option<(PinBounds, f64)>)], offset: f64) -> Result<()> {
         let previous = page.track_pins(spans, offset, self.scale)?;
         let plan = page.pin_scroll().ok_or(Error::InvalidReference)?;
-        self.regroup |= previous.as_ref().is_none_or(|old| old.local != plan.local || old.fixed != plan.fixed);
+        self.regroup |= previous.as_ref().is_none_or(|old| old.local != plan.local || old.tracks != plan.tracks);
         self.moved |= self.regroup || previous.as_ref().is_none_or(|old| old.offset != plan.offset);
         Ok(())
     }
@@ -537,10 +537,10 @@ impl RowPins {
             if self.frozen.is_some() && follow.holding {
                 let old = page.pin_scroll().map(|p| p.screen()).unwrap_or_default();
                 for entry in &entries {
-                    spans.push((entry.id, old.get(&entry.id).copied().unwrap_or(PARKED), PinSpan::default()));
+                    spans.push((entry.id, old.get(&entry.id).copied().unwrap_or(PARKED), PinSpan::default(), None));
                 }
                 if native && !self.tracks.layers.iter().map(|t| (t.0, t.1)).eq(entries.iter().map(|e| (e.at, e.id))) {
-                    let layers = entries.iter().zip(&spans).map(|(e, &(_, shift, _))| (e.at, e.id, shift)).collect();
+                    let layers = entries.iter().zip(&spans).map(|(e, &(_, shift, _, _))| (e.at, e.id, shift)).collect();
                     self.bind(NativeTracks { layers, scale, ..NativeTracks::default() });
                     self.native_offset = 0.;
                 }
@@ -567,11 +567,11 @@ impl RowPins {
                     let previous = self.placed.get(&id).filter(|old| old.first == entry.rule.first && old.last == entry.rule.last);
                     let mut shift = PARKED;
                     if let Some(old) = previous && let Some(plan) = page.pin_scroll() && let Some(&local) = plan.local.get(&id) {
-                        shift = if plan.fixed.contains(&id) { local } else { local - plan.offset };
+                        shift = if plan.fixed(id) { local } else { local - plan.offset };
                         placed.insert(id, old.clone());
                     }
                     if native { tracks.layers[index].2 = shift; }
-                    spans.push((id, shift, PinSpan::default()));
+                    spans.push((id, shift, PinSpan::default(), None));
                     continue;
                 }
                 let count = layer.leaders(&tracks.rules, &mut leaders);
@@ -624,7 +624,7 @@ impl RowPins {
                 if motion.residual != 0. || motion.hop.is_some() || !motion.release.is_empty() || !motion.glide.is_empty() {
                     self.motions.insert(id, motion);
                 }
-                spans.push((id, shift, pin.span));
+                spans.push((id, shift, pin.span, (!native && leading.is_empty()).then_some((bounds, pin.shift))));
                 placed.insert(id, Placed { first: rule.first.clone(), last: rule.last.clone(), top, resting, leader, content: pin.span.content });
             }
             self.moves.retain(|id, moves| placed.contains_key(id) && !moves.is_empty());
@@ -644,10 +644,10 @@ impl RowPins {
             self.moves.clear();
             self.viewport = None;
             if follow.source != 0 {
-                spans.extend(entries.iter().map(|entry| (entry.id, PARKED, PinSpan::default())));
+                spans.extend(entries.iter().map(|entry| (entry.id, PARKED, PinSpan::default(), None)));
             }
             if native {
-                let layers = entries.iter().zip(&spans).map(|(e, &(_, shift, _))| (e.at, e.id, shift)).collect();
+                let layers = entries.iter().zip(&spans).map(|(e, &(_, shift, _, _))| (e.at, e.id, shift)).collect();
                 self.bind(NativeTracks { layers, scale, ..NativeTracks::default() });
                 self.native_offset = 0.;
             }

@@ -654,7 +654,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             };
             let id = page.session().instances().get(at as usize)?.identity;
             let shift = page.pin_scroll().and_then(|plan| {
-                plan.local.get(&id).map(|y| if plan.fixed.contains(&id) { *y } else { y - plan.offset })
+                plan.local.get(&id).map(|y| if plan.fixed(id) { *y } else { y - plan.offset })
             });
             let motion = live.pins.as_ref().map_or(0., |p| p.residual(id));
             let snapshot = page.snapshot().ok()?;

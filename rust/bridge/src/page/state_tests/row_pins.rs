@@ -167,6 +167,35 @@ fn scrolling_frames_do_not_report_individual_pin_coordinates() {
 }
 
 #[test]
+fn only_independent_layers_follow_the_prepared_fling() {
+    use loom_runtime::display::{Effect, Step};
+
+    let mut pair = Pair::new(r#"
+        ZStack(alignment: .topLeading) {
+            Rect().fill(.accent).frame(height: 20).fillWidth().rowPin(from: 10, to: 19, line: 8.5).id("day")
+            Rect().fill(.accent).frame(height: 20).fillWidth().rowPin(from: 11, to: 19, line: 8.5, level: 1).id("topic")
+        }.fillWidth().fillHeight()
+    "#, false);
+    for offset in [400., 421., 495., 520., 990., 500., 440.] {
+        pair.at(offset);
+        let y = pair.y("day");
+        with_page_snapshot(pair.overlay, |s| {
+            let scene = s.display.drawing().unwrap();
+            let mut moving = scene.commands.iter().enumerate().filter_map(|(at, command)| {
+                let (bounds, origin) = scene.pin_motion(at)?;
+                let Step::Group { effect: Effect::Transform(t), .. } = command.step else { panic!() };
+                Some((bounds, origin + t.ty))
+            });
+            let (bounds, sampled) = moving.next().unwrap();
+            assert_eq!(bounds.start, 500.);
+            assert_eq!(bounds.shift(offset, pair.scale), y);
+            assert_eq!(sampled, y);
+            assert!(moving.next().is_none());
+        }).unwrap();
+    }
+}
+
+#[test]
 fn a_pinned_media_hit_returns_the_existing_local_point() {
     let mut pair = Pair::new(r#"
         ZStack(alignment: .topLeading) {
