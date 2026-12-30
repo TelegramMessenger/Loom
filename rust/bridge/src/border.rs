@@ -8826,22 +8826,11 @@ mod cluster_tests {
 
 use crate::find_text;
 
-numbers!(find_text::Glyph);
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_find_segments(glyphs: *const find_text::Glyph, count: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        if count>1_048_576 { return REFUSED_ANSWER; }
-        crate::bytes(|| lend(glyphs,count,|gs| find_text::segments(gs?)))
-    })
-}
-
 control_calls! {
     fn loom_shown_unit(clicks:isize,whole:bool) -> u8 = 0, find_text::unit(clicks,whole);
     fn loom_shown_extend(start:isize,end:isize,index:isize) -> ShownRange = NO_RANGE, if index < 0 {ShownRange{start,end}} else {ShownRange{start:start.min(index),end:end.max(index)}};
     fn loom_shown_pressed(x:f64,y:f64,px:f64,py:f64) -> bool = false, find_text::pressed(x,y,px,py);
     fn loom_shown_origin(content:ControlRect,width:f64,height:f64,center:bool,end:bool) -> ControlRect = ControlRect::default(), find_text::origin(content,width,height,center,end);
-    fn loom_find_omission(laid:bool,secret:bool,empty:bool,displayed:bool,plain:bool) -> u8 = 0, find_text::omission(laid,secret,empty,displayed,plain);
 }
 
 use loom_runtime::access as spoken;
@@ -9106,9 +9095,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_find_clip(plain:bool,root:bool,clips:bool,scroll:bool,scrolled:bool,viewport:bool,radius:f64) -> find_text::Clip = find_text::Clip::default(), find_text::clip(plain,root,clips,scroll,scrolled,viewport,radius);
-    fn loom_find_cut(rect:ControlRect,clip:ControlRect,x:f64,y:f64,glyph:bool) -> ControlRect = ControlRect::default(), find_text::clipped(rect,clip,x,y,glyph);
-    fn loom_find_upright(x:f64,y:f64,xy:f64,yx:f64) -> bool = false, (xy-y).abs()<0.0001 && (yx-x).abs()<0.0001;
 }
 
 control_calls! {
@@ -9307,7 +9293,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_find_balance(glyphs:isize,spent:isize) -> isize = 0, glyphs.saturating_sub(spent);
 }
 
 control_calls! {
@@ -9365,7 +9350,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_find_plane(hidden:bool,opacity:f64,mask:bool,shader:bool,filters:bool,affine:bool,identity:bool) -> bool = false, find_text::plane(hidden,opacity,mask,shader,filters,affine,identity);
 }
 
 #[unsafe(no_mangle)]
@@ -9523,20 +9507,6 @@ extern "C" fn loom_selection_lines(input:*const find_text::Line,count:usize,widt
             find_text::line_rects(lines,rects,width,join,side,top,bottom);
             true
         }))
-    })
-}
-
-numbers!(find_text::Ink find_text::Run find_text::Exclusion);
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_find_ink(text:*const u16,units:usize,hidden:*const find_text::Exclusion,exclusions:usize,runs:*const find_text::Run,lines:usize,ink:*const find_text::Ink,count:usize,output:*mut find_text::Glyph,capacity:usize)->usize {
-    guard(0, || {
-        if units > 16*1024*1024 || exclusions > 1_048_576 || count > 1_048_576 || lines > count || capacity != count
-            || overlaps(text,units,output,capacity) || overlaps(hidden,exclusions,output,capacity)
-            || overlaps(runs,lines,output,capacity) || overlaps(ink,count,output,capacity) {return 0;}
-        lend(text,units,|text| lend(hidden,exclusions,|hidden| lend(runs,lines,|runs| lend(ink,count,|ink| {
-            lend_written(output,capacity,|output| find_text::ink(text?,hidden?,runs?,ink?,output?))
-        })))).unwrap_or(0)
     })
 }
 

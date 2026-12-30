@@ -105,17 +105,19 @@ final class CaptionGeometryTests: XCTestCase {
         let key = TextKey(text: "abc אבג def", font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
         let selection = NSRange(location: 3, length: 2)
         for box in [TextSystem(theme: .light).box(for: key), rightToLeftBox("אבג abc דהו")] {
-            var glyphs: [LoomFindGlyph] = []
-            var budget = 100
-            box.forEachFindGlyph(revealed: true, color: CGColor(gray: 0, alpha: 1), budget: &budget) { glyph in
-                if glyph.rect.width > 0 { glyphs.append(glyph) }
+            guard case let .list(ink) = box.ink(at: .zero, revealed: true, color: CGColor(gray: 0, alpha: 1)), case let .list(runs) = ink[3] else { return XCTFail("no letters") }
+            let glyphs = runs.flatMap { run -> [(range: NSRange, middle: CGFloat)] in
+                guard case let .list(run) = run else { return [] }
+                return stride(from: 6, to: run.count, by: 4).filter { run[$0 + 3].asDouble != 0 }.map {
+                    (NSRange(location: run[$0].asInt!, length: 1), CGFloat(run[2].asDouble! + run[$0 + 1].asDouble! + run[$0 + 3].asDouble! / 2))
+                }
             }
             XCTAssertEqual(glyphs.filter { NSIntersectionRange($0.range, selection).length > 0 }.count, 2)
             for tiles in [false, true] {
                 let rects = box.selectionRects(selection, overTiles: tiles)
                 XCTAssertEqual(rects.count, 2)
                 for glyph in glyphs {
-                    let covered = rects.contains { $0.minX <= glyph.rect.midX && glyph.rect.midX < $0.maxX }
+                    let covered = rects.contains { $0.minX <= glyph.middle && glyph.middle < $0.maxX }
                     XCTAssertEqual(covered, NSIntersectionRange(glyph.range, selection).length > 0)
                 }
                 XCTAssertEqual(box.selectionRects(NSRange(location: 0, length: box.string.length), overTiles: tiles).count, 1)
