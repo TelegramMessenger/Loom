@@ -91,6 +91,23 @@ fn the_tree_shows_the_screen_after_the_last_step() {
 }
 
 #[test]
+fn the_tree_leaves_out_what_was_typed_into_a_field_without_a_binding() {
+    let room = Room::new("typed");
+    room.write("page.loom", r#"
+        state revealed = false
+        VStack(spacing: 0, alignment: .leading) {
+            TextField("Password").secure(!revealed).frame(width: 200, height: 40).id("password")
+            TextField("Name").frame(width: 200, height: 40).id("name")
+            Text(revealed ? "Hide" : "Reveal").frame(width: 200, height: 40).onTap { revealed = !revealed }.id("reveal")
+        }.frame(width: 200, height: 120)
+    "#);
+    let rows = room.tree(&["--size", "200x120", "--tap", "password", "--type", "abc12", "--tap", "reveal", "--tap", "name", "--type", "Ann"]);
+    assert_eq!(texts(&rows, "text"), ["Hide"]);
+    assert!(rows.iter().all(|row| row.field("secure") == &Value::Null));
+    assert!(!fs::read_to_string(room.path("tree.json")).unwrap().contains("abc12"));
+}
+
+#[test]
 fn the_tree_names_the_line_and_the_components_of_each_element() {
     let room = Room::new("sites");
     room.write("prelude.loom", "component Name(text) {\n    Text(text)\n}\n");

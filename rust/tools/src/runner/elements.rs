@@ -12,7 +12,7 @@ use loom_compiler::{Document, NodeKind, PropKey};
 use loom_runtime::{
     host::TextStyles,
     controls::{Point, code_entry::CodeCells},
-    layout::{box_model::Size, page::{PageLayout, TextItem}},
+    layout::{box_model::Size, page::{self, PageLayout, TextItem}, tree::Kind},
     model::Frame,
     page::{Page, Snapshot},
     session::{EvaluatedProperty, Session},
@@ -217,6 +217,16 @@ impl Elements for Opened<'_> {
     }
     fn is_active(&self, _index: usize) -> bool {
         false
+    }
+    fn text(&self, index: usize) -> String {
+        let session = self.runtime();
+        let node = &session.instances()[index];
+        if [PropKey::Binding, PropKey::Text].iter().any(|&key| self.prop(index, key).is_some_and(|prop| prop.binding.is_some())) {
+            return self.page().content(session, index as u32).map(|(text, _)| text).unwrap_or_default();
+        }
+        let kind = Kind::from_code(node.kind).unwrap_or(Kind::Group);
+        let props = node.properties.slice(session.properties()).unwrap_or_default();
+        page::content(session.values(), kind, props).map(|(text, _)| text).unwrap_or_default()
     }
     fn redactor(&self) -> Redactor {
         let slots = self.secure_slots().into_iter().chain(self.reader.secrets.iter().copied());
