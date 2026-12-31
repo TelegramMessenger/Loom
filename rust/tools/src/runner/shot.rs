@@ -568,6 +568,7 @@ pub fn command_with_host(
             background: Some(window_background(&palette, dark)),
             palette: None,
             rows: super::screen::RowWindow::Standard,
+            pictures: None,
         })
     })
 }
@@ -594,6 +595,7 @@ pub struct HostedShot<'a> {
     background: Option<[f32; 4]>,
     palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
     rows: super::screen::RowWindow,
+    pub(super) pictures: Option<loom_runtime::host::PictureSource>,
 }
 
 pub struct PreviewRaster {
@@ -623,6 +625,7 @@ impl<'a> HostedShot<'a> {
             background,
             palette,
             rows: super::screen::RowWindow::Deferred,
+            pictures: None,
         }
     }
 
@@ -677,6 +680,7 @@ impl<'a> HostedShot<'a> {
             pixel_limit,
             palette,
             rows,
+            pictures,
             ..
         } = self;
         scenario.validate(&page.compiled, page.registry)?;
@@ -684,6 +688,7 @@ impl<'a> HostedShot<'a> {
             scale: Some(backing),
             palette,
             rows,
+            pictures,
             ..super::screen::Surface::default()
         };
         Screen::run_measured(page, scenario, host, surface, |screen| {

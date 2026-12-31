@@ -697,3 +697,50 @@ fn chat_recipe_previews_use_deferred_lazy_rows() {
     assert!(built_rows.iter().any(|id| id == "m-120"), "{built_rows:?}");
     assert_eq!(list_height, Some(5076.));
 }
+
+#[test]
+fn previews_find_the_pictures_beside_the_page() {
+    use loom_render::{Frame, picture_layer::PictureLayer};
+    use loom_runtime::{
+        host::{NamedPicture, PictureSource},
+        layout::{
+            box_model::Size,
+            engine::TextAnswer,
+            page::{TextHost, TextItem},
+        },
+    };
+    use loom_tools::runner::previews::command_with_host;
+
+    #[derive(Default)]
+    struct Host(Option<PictureSource>);
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+        fn set_pictures(&mut self, pictures: Option<PictureSource>) {
+            self.0 = pictures.or(self.0.take());
+        }
+    }
+
+    let folder = std::env::temp_dir().join(format!("loom-previews-media-{}", std::process::id()));
+    fs::create_dir_all(folder.join("media")).unwrap();
+    let [page, sheet, media] = ["card.loom", "sheet.png", "media/media.json"].map(|name| folder.join(name));
+    fs::write(&page, r#"Image("photo")"#).unwrap();
+    fs::write(&media, r#"{"photo":"photo.png"}"#).unwrap();
+    let args = [&*page.to_string_lossy(), r#"[{"label":"One"}]"#, &*sheet.to_string_lossy()].map(str::to_owned);
+    let mut host = Host::default();
+    command_with_host(&args, |shot| {
+        shot.preview_raster(&mut host, |_, _| {
+            PictureLayer::covering(Frame { width: 40., height: 40., ..Frame::default() }).map_err(|error| format!("{error:?}"))
+        })
+    })
+    .unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    let find = host.0.expect("the page has no pictures");
+    let Some(NamedPicture::File { path, scale }) = find("photo") else { panic!("the photo is not found") };
+    assert_eq!((path, scale), (folder.join("media/photo.png"), 1.));
+    assert!(find("other").is_none());
+}
