@@ -13,6 +13,7 @@ struct Fake {
     keys: HashMap<String, Vec<String>>,
     values: HashMap<(String, String), Value>,
     calls: [Option<String>; 2],
+    present: HashMap<String, Vec<String>>,
     waves: [Option<String>; 2],
     reads: Cell<usize>,
     watched: RefCell<String>,
@@ -28,6 +29,10 @@ impl Source for Fake {
 
     fn value(&self, path: &str, name: &str) -> Option<Value> {
         self.values.get(&(path.to_lowercase(), name.to_lowercase())).cloned()
+    }
+
+    fn interfaces(&self, class: &str) -> Vec<String> {
+        self.present.get(class).cloned().unwrap_or_default()
     }
 
     fn call_endpoint(&self, capture: bool) -> Option<String> {
@@ -73,11 +78,14 @@ impl Fake {
         self.endpoint(root, guid, 1, &[(DESCRIPTION, description), (ADAPTER, adapter)])
     }
 
-    fn camera(&mut self, class: usize, key: &str, instance: &str, linked: u32) -> String {
+    fn camera(&mut self, class: usize, key: &str, instance: &str, is_present: bool) -> String {
         let path = self.add(CAMERA_CLASSES[class], key);
         self.set(&path, "DeviceInstance", instance);
-        let reference = self.add(&path, "#GLOBAL");
-        self.set(&format!(r"{reference}\Control"), "Linked", linked);
+        self.add(&path, "#GLOBAL");
+        if is_present {
+            let interfaces = self.present.entry(CAMERA_CLASSES[class].to_owned()).or_default();
+            interfaces.push(format!(r"{KERNEL}{}\GLOBAL", &key[CLASS.len()..]));
+        }
         path
     }
 
@@ -244,11 +252,11 @@ fn cameras_are_listed_once_with_the_virtual_ones() {
     let key = r"##?#USB#VID_046D&PID_082D&MI_00#7&123456&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}";
     let video = r"##?#USB#VID_046D&PID_082D&MI_00#7&123456&0&0000#{6994ad05-93ef-11d0-a3cc-00a0c9223196}";
     let instance = r"USB\VID_046D&PID_082D&MI_00\7&123456&0&0000";
-    fake.camera(0, key, instance, 1);
+    fake.camera(0, key, instance, true);
     fake.set(&format!(r"{ENUM}\{instance}"), "DeviceDesc", "@usbvideo.inf,%usbvideo.devicedesc%;HD Pro Webcam C920");
-    fake.camera(1, video, instance, 1);
+    fake.camera(1, video, instance, true);
     let unplugged = r"##?#USB#VID_046D&PID_0892&MI_00#7&999999&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}";
-    fake.camera(0, unplugged, r"USB\VID_046D&PID_0892&MI_00\7&999999&0&0000", 0);
+    fake.camera(0, unplugged, r"USB\VID_046D&PID_0892&MI_00\7&999999&0&0000", false);
     fake.direct_show("{A3FCE0F5-3493-419F-958A-ABA1250EC20B}", "OBS Virtual Camera", None);
     fake.direct_show(
         "{7BBFF097-B3FB-4B26-B685-7A998DE7CEAC}",
@@ -265,10 +273,25 @@ fn cameras_are_listed_once_with_the_virtual_ones() {
 }
 
 #[test]
+fn a_camera_is_listed_when_windows_reports_its_interface_whatever_the_registry_marks() {
+    let mut fake = Fake::default();
+    let key = "##?#USB#ONE#{e5323777}";
+    let path = fake.camera(0, key, r"USB\ONE", false);
+    fake.set(&format!(r"{path}\#GLOBAL\Control"), "Linked", 1u32);
+    fake.set(&format!(r"{path}\#GLOBAL\Device Parameters"), "FriendlyName", "Camera");
+    assert_eq!(listed(&fake), "");
+    fake.present.insert(CAMERA_CLASSES[0].to_owned(), vec![r"\\?\usb#one#{e5323777}0\global".into()]);
+    assert_eq!(listed(&fake), "");
+    fake.present.insert(CAMERA_CLASSES[0].to_owned(), vec![r"\\?\usb#one#{e5323777}\global".into()]);
+    assert_eq!(fake.names("camera"), ["Camera"]);
+    assert_eq!(camera_link(&fake, r"\\?\usb#one").as_deref(), Some(r"\\?\usb#one#{e5323777}\global"));
+}
+
+#[test]
 fn the_name_of_a_camera_comes_from_the_nearest_place_that_has_one() {
     let mut fake = Fake::default();
     let instance = r"USB\ONE";
-    let path = fake.camera(0, "##?#USB#ONE", instance, 1);
+    let path = fake.camera(0, "##?#USB#ONE", instance, true);
     let enumerated = format!(r"{ENUM}\{instance}");
     let reference = format!(r"{path}\#GLOBAL");
     assert_eq!(fake.names("camera"), [instance]);
@@ -316,8 +339,8 @@ fn a_camera_is_listed_once_by_its_stored_id() {
     let port = r"\\?\usb#vid_046d&pid_082d&mi_00#6&1a2b3c&0&0000";
     fake.direct_show("{1}", "HD Webcam", Some("Software#{first}"));
     fake.direct_show("{2}", "HD Webcam", Some("SOFTWARE#{second}"));
-    fake.camera(0, &format!("##?#{}#{{e5323777}}", &port[4..]), "USB\\ONE", 1);
-    fake.camera(1, &format!("##?#{}#{{6994ad05}}", &port[4..].to_uppercase()), "USB\\TWO", 1);
+    fake.camera(0, &format!("##?#{}#{{e5323777}}", &port[4..]), "USB\\ONE", true);
+    fake.camera(1, &format!("##?#{}#{{6994ad05}}", &port[4..].to_uppercase()), "USB\\TWO", true);
     assert_eq!(fake.ids("camera"), [port, "software"]);
 }
 
@@ -329,8 +352,8 @@ fn a_stored_id_finds_the_link_of_its_camera() {
     fake.direct_show("{1}", "Camera", Some("CAMERA-Link#{replugged}"));
     fake.direct_show("{2}", "Camera", Some("Camera-Link#{second}"));
     assert_eq!(camera_link(&fake, "camera-link").as_deref(), Some("CAMERA-Link#{replugged}"));
-    fake.camera(0, "##?#USB#VID#{e5323777}", r"USB\VID", 1);
-    assert_eq!(camera_link(&fake, r"\\?\usb#vid").as_deref(), Some(r"\\?\USB#VID#{e5323777}"));
+    fake.camera(0, "##?#USB#VID#{e5323777}", r"USB\VID", true);
+    assert_eq!(camera_link(&fake, r"\\?\usb#vid").as_deref(), Some(r"\\?\USB#VID#{e5323777}\GLOBAL"));
 }
 
 #[test]

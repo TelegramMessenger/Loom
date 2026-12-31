@@ -1,5 +1,5 @@
 use super::answer;
-use loom_win32_shell::devices::{communications_endpoint, contains_ignoring_case, name_order, wave_name};
+use loom_win32_shell::devices::{communications_endpoint, contains_ignoring_case, name_order, present_interfaces, wave_name};
 use safer_ffi::prelude::*;
 use std::collections::HashSet;
 use windows_registry::{LOCAL_MACHINE, Type, Value};
@@ -21,6 +21,7 @@ const CLASS: &str = "##?#";
 trait Source {
     fn keys(&self, path: &str) -> Vec<String>;
     fn value(&self, path: &str, name: &str) -> Option<Value>;
+    fn interfaces(&self, class: &str) -> Vec<String>;
     fn call_endpoint(&self, capture: bool) -> Option<String>;
     fn wave_name(&self, capture: bool) -> Option<String>;
 
@@ -49,6 +50,10 @@ impl Source for Registry {
 
     fn value(&self, path: &str, name: &str) -> Option<Value> {
         open(path)?.get_value(name).ok().filter(|value| value.len() <= 65_536)
+    }
+
+    fn interfaces(&self, class: &str) -> Vec<String> {
+        class.rsplit('\\').next().map(present_interfaces).unwrap_or_default()
     }
 
     fn call_endpoint(&self, capture: bool) -> Option<String> {
@@ -196,19 +201,25 @@ fn camera_key(raw: &str) -> String {
 fn physical_cameras(source: &impl Source, seen: &mut HashSet<String>) -> Vec<Camera> {
     let mut cameras = Vec::new();
     for class in CAMERA_CLASSES {
+        let mut present = source.interfaces(class);
+        present.sort();
         for device in sorted_keys(source, class) {
             let path = format!(r"{class}\{device}");
-            let linked = |reference: &&String| source.number(&format!(r"{path}\{reference}\Control"), "Linked") == 1;
-            let Some(reference) = sorted_keys(source, &path).iter().find(linked).map(|reference| format!(r"{path}\{reference}")) else {
-                continue;
-            };
+            let Some(rest) = device.strip_prefix(CLASS) else { continue };
+            let base = format!("{KERNEL}{rest}").to_lowercase();
+            let interface = present.iter().find_map(|link| {
+                let lower = link.to_lowercase();
+                let tail = lower.strip_prefix(&base)?;
+                let reference = if tail.is_empty() { "" } else { tail.strip_prefix('\\')? };
+                Some((link.clone(), format!(r"{path}\#{reference}")))
+            });
+            let Some((link, reference)) = interface else { continue };
             let instance = clean(source.text(&path, "DeviceInstance"));
             let fallback = instance.as_deref().unwrap_or(&device);
             let key = camera_key(fallback);
             if key.is_empty() || !seen.insert(key) {
                 continue;
             }
-            let link = device.strip_prefix(CLASS).map_or_else(|| fallback.to_owned(), |rest| format!("{KERNEL}{rest}"));
             let of_instance = |name| instance.as_ref().and_then(|instance| source.text(&format!(r"{ENUM}\{instance}"), name));
             let name = description(source.text(&reference, "FriendlyName"))
                 .or_else(|| description(source.text(&format!(r"{reference}\Device Parameters"), "FriendlyName")))

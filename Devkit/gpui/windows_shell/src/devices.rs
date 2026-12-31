@@ -1,13 +1,32 @@
 use std::cmp::Ordering;
 use windows::Win32::{
+    Devices::DeviceAndDriverInstallation::{CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW, CR_BUFFER_SMALL, CR_SUCCESS},
     Globalization::{CompareStringEx, FindNLSStringEx, FIND_FROMSTART, LINGUISTIC_IGNORECASE, NORM_IGNORECASE, NORM_LINGUISTIC_CASING, SORT_STRINGSORT},
     Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, WAVEINCAPSW, WAVEOUTCAPSW, eCapture, eCommunications, eRender, waveInGetDevCapsW, waveOutGetDevCapsW},
     System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
 };
-use windows::core::PCWSTR;
+use windows::core::{GUID, PCWSTR};
 
 fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
+}
+
+pub fn present_interfaces(class: &str) -> Vec<String> {
+    let Ok(class) = GUID::try_from(class.trim_matches(['{', '}'])) else { return Vec::new() };
+    for _ in 0..4 {
+        let mut length = 0;
+        let sized = unsafe { CM_Get_Device_Interface_List_SizeW(&mut length, &class, PCWSTR::null(), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) };
+        if sized != CR_SUCCESS || length > 1 << 16 {
+            break;
+        }
+        let mut list = vec![0; length as usize];
+        match unsafe { CM_Get_Device_Interface_ListW(&class, PCWSTR::null(), &mut list, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) } {
+            CR_SUCCESS => return list.split(|unit| *unit == 0).filter(|name| !name.is_empty()).map(String::from_utf16_lossy).collect(),
+            CR_BUFFER_SMALL => continue,
+            _ => break,
+        }
+    }
+    Vec::new()
 }
 
 pub fn name_order(left: &str, right: &str) -> Ordering {
