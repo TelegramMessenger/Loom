@@ -1346,18 +1346,20 @@ fn a_fade_keeps_the_curve_of_its_view_until_its_side_has_one() {
 #[test]
 fn a_view_shrinks_on_the_shared_springs() {
     let stiff = Curve::new(CurveKind::Spring { mass: 5., stiffness: 900., damping: 88., spring_duration: 0.8560375970676438 }, 0.4, 0.);
-    for (exit, scale, curve) in [
-        ("springShrink@0.5/0.4", 0.5, stiff),
-        ("softShrink/0.4", 0.1, soft(0.4)),
-        ("shrink/0.4/linear", 0.2, Curve::named("linear", 0.4, 0.)),
+    for (exit, scale, curve, lasts) in [
+        ("springShrink@0.5/0.4", 0.5, stiff, 0.4),
+        ("softShrink/0.4", 0.1, soft(0.4), 0.2),
+        ("shrink/0.4/linear", 0.2, Curve::named("linear", 0.4, 0.), 0.4),
     ] {
         let mut stage = transition_box(true, &format!(r#".transition("fade|{exit}").animation(duration: 0.25, curve: "easeOut")"#));
         stage.draw(1., &[("on", Bool(false))]);
-        for after in [0., 0.05, 0.1, 0.15, 0.19] {
+        for after in [0., 0.05, 0.1, 0.15, 0.19, 0.2, 0.3, 0.39].into_iter().filter(|&after| after < lasts) {
             stage.draw(1. + after, &[]);
             let [pose] = stage.leaving()[..] else { panic!("{exit} at {after}") };
             near(pose.scale, 1. + (scale - 1.) * curve.progress(after));
         }
+        stage.draw(1.01 + lasts, &[]);
+        assert_eq!(stage.leaving(), [], "{exit}");
     }
 }
 
