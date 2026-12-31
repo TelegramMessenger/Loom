@@ -202,7 +202,6 @@ final class UsedModifiersTests: XCTestCase {
             _ = session.layout(in: size)
             session.runtime.set("n", .int(n))
             let root = session.layout(in: size)
-            _ = session.runAppearanceHandlers()
             var heights: [CGFloat] = []
             root.forEachDescendant { if $0.kind == .rect { heights.append($0.frame.height) } }
             return (heights, session.runtime.value(of: "shown")?.asInt)

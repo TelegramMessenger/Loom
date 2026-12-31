@@ -22,7 +22,6 @@ public final class LoomLayoutSession {
     public var followsLists = false, listsChanged = false
     private let visibleRowsOnly: Bool
     private var margins: LoomRowMargins
-    private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var fonts = LoomTextShapers.revision
     public var awaitsRows: Bool { engine.awaitsRows }
@@ -61,8 +60,6 @@ public final class LoomLayoutSession {
 
     private var holdsRowMotionForUpdate = false
     public var lazyMargin: CGFloat? { get { margins.list } set { margins.list = newValue } }
-
-    public func runAppearanceHandlers() -> Bool { appearances?.update(runtime, switches: engine.alternativeSwitchCount) ?? false }
 
     public func size(maxWidth: CGFloat) -> CGSize {
         prepareLayout()
