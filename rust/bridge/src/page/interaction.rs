@@ -1995,6 +1995,10 @@ pub(crate) mod tests {
         include!("field_affix_tests.rs");
     }
 
+    mod field_limit_event {
+        include!("field_limit_event_tests.rs");
+    }
+
     mod field_spoken {
         include!("field_speech_tests.rs");
     }

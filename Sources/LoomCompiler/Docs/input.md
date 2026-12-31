@@ -352,6 +352,7 @@ Only the chosen `ViewThatFits` alternative and `Pager` page have stops; switchin
 - Each edit writes the binding and runs `.onChange` with `newValue`. Return runs `.onTap`. A slot correction in `onChange` replaces the field's text and moves the caret to the end.
 - `.lineLimit(n)` with n ≥ 2 wraps and grows the field up to n lines; Shift-Return and Option-Return add a line.
 - `.allow("[0-9.,]")` rejects edits that don't match, `.secure()` hides the text, `.limit(n)` caps its length at `n` UTF-16 units (an emoji counts as two or more). Over it the end of the text is cut, wherever the text was typed, never inside an emoji or a letter with its accent; the caret stays unless it was behind the cut. Composing text waits until it is committed, and a longer text the slot already holds stays but cannot grow.
+- `.onLimit { actions }` runs after `.onChange` on every edit of a person that the limit cut, also a paste in the middle, so the field can answer: `TextField("Name", text: $name).limit(64).id("name").onLimit { ui.shake("name") }`. It does not run when the document itself sets a longer text. It gets no values, and on a `.secretField` nothing of the text reaches it.
 - `.secretField("name")` keeps a password or code out of state: no `text:` / `code:` binding, `onChange` gets only `kind` and `length`, `onTap` no arguments, and the host receives the text through `LoomView.bindSecretField` (the `controls` topic).
 - Tests type with `type("id", "text")` (appends), and press Return with `focus("id")` then `key("return")`.
 

@@ -122,6 +122,7 @@ pub struct TextEdit {
     state: Snapshot,
     pub multiline: bool,
     pub upstream: bool,
+    pub(crate) limited: bool,
     pub limit: usize,
     document_count: usize,
     pub allow: String,
@@ -146,6 +147,7 @@ impl TextEdit {
                 caret: end,
             },
             multiline,
+            limited: false,
             upstream: false,
             limit,
             document_count: 0,
@@ -175,6 +177,7 @@ impl TextEdit {
             let at = self.anchor().min(self.caret());
             self.state.text = Arc::from(&self.text()[..byte]);
             self.select_end(at.min(self.length()));
+            self.limited = true;
         }
         Ok(())
     }

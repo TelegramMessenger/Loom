@@ -681,6 +681,7 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
                 | "Span.emoji"
                 | "onScrub"
                 | "onRemove"
+                | "onLimit"
                 | "mask"
                 | "glass"
                 | "glassGroup"

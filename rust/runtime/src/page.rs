@@ -5464,6 +5464,7 @@ impl<'doc> Page<'doc> {
             .apply(rules, rows, system, input)
             .map_err(|_| Error::InvalidReference)?;
         typing.keep_side();
+        let limited = std::mem::take(&mut typing.editor.edit.limited) && props.iter().any(|p| p.key == 294 && p.action.is_some());
         outcome.stored = committed;
         if has_tokens && let Typed::Key { code, letter, flags } = input {
             outcome.returned &= !props.iter().any(|p| p.key == 35 && p.action.is_some());
@@ -5526,6 +5527,9 @@ impl<'doc> Page<'doc> {
             if changes {
                 events.push(Event::UserActivation { instance, property: 36, arguments: &value });
             }
+        }
+        if limited {
+            events.push(Event::UserActivation { instance, property: 294, arguments: &[] });
         }
         if submit {
             events.push(Event::UserActivation { instance, property: 35, arguments: &value });

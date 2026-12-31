@@ -396,6 +396,7 @@ prop_keys! {
     ContentType = "contentType" => 291,
     RowPin = "rowPin" => 292,
     ScrollPath = "scrollPath" => 293,
+    OnLimit = "onLimit" => 294,
     Peaks = "peaks" => 1024,
     Bars = "bars" => 1025,
     StoryRing = "storyRing" => 1026,
@@ -663,6 +664,7 @@ impl PropKey {
                 | PreventsCapture
                 | Panel3d
                 | OnRemove
+                | OnLimit
                 | Linear
                 | Playback
                 | OnScrub
