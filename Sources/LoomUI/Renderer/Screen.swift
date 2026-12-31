@@ -14,7 +14,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private typealias DisplayPage = (handle: UInt64, children: [(String, UInt64, UInt32, Bool)])
     var hostedPage: RustHostedPage?
     var focusPulses: [(target: ElementLink, start: Double)] = []
-    var hostedRefusal: (runtime: ObjectIdentifier, reason: String)?
     private var rustLook: (page: UInt64, at: CGPoint, changes: Int, scroll: Int, held: UInt32??)?
     public private(set) var drawsRustPage = false
     public var focused: Element? { drawsRustPage ? hostedPage?.keyTarget ?? hostFocusTarget : hostFocusTarget }
@@ -102,7 +101,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                                     tip?.palette.ink(.token("tooltip"), "background").packed ?? 0,
                                     tip?.palette.ink(.token("tooltipBorder"), "separator").packed ?? 0,
                                     edits.menus, edits.menus.count, edits.rows, edits.rows.count, edits.titles, edits.titles.count)
-        pageGuarded = placement.guarded
+        (pageGuarded, mediaPlayed) = (placement.guarded, placement.played)
         return placement.success || decline("display or native resource unavailable", reported: true)
     }
 
@@ -541,7 +540,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var routesKeys = true, routesShortcutKeys = true
     var isAccessibilityHidden = false
     var viewSpeech: (() -> (role: LoomAccessibilityRole?, label: String?))?
-    var isSecret = false, isShielded = false, pageGuarded = false
+    var isSecret = false, isShielded = false, pageGuarded = false, mediaPlayed = false
     public var dragThreshold = LoomPressTravel.dragThreshold
     var accessHost: () -> (isOutside: Bool, screen: Screen?) = { (false, nil) }
     var isWithheld: (_ readsSensitive: Bool) -> Bool = { _ in false }

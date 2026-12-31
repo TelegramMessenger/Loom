@@ -212,6 +212,7 @@ fn mac_page_selection_uses_compiled_features_including_inactive_branches() {
         mac_page_exception(&doc, &tail(&doc))
     };
     assert_eq!(exception(ROWS), None);
+    assert_eq!(exception(r#"Rect().reveal(leading: [["id": "read"]], trailing: [["id": "pin"]]) { emit("tap", action) }"#), None);
     assert_eq!(exception("TextField(\"Name\").secure(false)"), None);
     assert_eq!(exception("state locked = false\nTextField(\"\").secure(locked)"), Some(PrivateInput));
     assert_eq!(exception("state hidden = true\nVStack { if !hidden { TextField(\"\").secure() } }"), Some(PrivateInput));
@@ -221,8 +222,10 @@ fn mac_page_selection_uses_compiled_features_including_inactive_branches() {
     assert_eq!(exception("KeyEntry(text: \"1\")"), Some(SegmentedInput));
     assert_eq!(exception("Button(\"Close\") {}.glass(radius: 18, interactive: true)"), Some(BackdropSurface));
     assert_eq!(exception(r#"HStack { Text("Rank") }.glass(radius: 10, look: "baked")"#), Some(BackdropSurface));
+    assert_eq!(exception("meta nativesFollowPaintOrder = true\nText(\"tabs\")"), Some(NativePaintOrder));
+    assert_eq!(exception("meta nativesFollowPaintOrder = false\nText(\"tabs\")"), None);
     assert_eq!(exception("meta sections = \"tabs\"\nText(\"title\")"), Some(SectionControllers));
-    assert_eq!(exception("state rows = [1]\nList { for r in rows key r { Text(\"row\") }.onMove { rows = [] } }"), Some(RowInteraction));
+    assert_eq!(exception("state rows = [1]\nList { for r in rows key r { Text(\"row\") }.onMove { rows = [] } }"), None);
 }
 
 #[test]

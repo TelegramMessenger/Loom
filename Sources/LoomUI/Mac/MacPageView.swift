@@ -37,7 +37,7 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
         environment.textSystem = text
         session = LoomRustSession(document: document, environment: environment, initialState: values,
                                   lazy: context.virtualizesLists, libraries: context.libraries, trust: .app,
-                                  maximumElements: context.maximumElements, profiler: context.profiler,
+                                  maximumElements: context.maximumElements,
                                   spanTextLayout: environment, text: text, pageRules: context.pageRules, mode: .direct)
         display = LoomMacDisplay(root: content, enabled: true)
         display.providesTextFields = context.makeNativeControl != nil && context.nativeControls.contains(.textField)
@@ -105,9 +105,14 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
             layer.contentsScale = text.scale
             layer.actions = ["contents": NSNull()]
             if let images = images ?? imageSource, images.handles(name) {
-                let request = images.loadImage(name, size: frame.size, scale: text.scale) { [weak layer] image, _ in
-                    layer?.contents = image
-                    if image == nil { layer?.setValue(nil, forKey: "loomMediaRequest") }
+                let request = images.loadImage(name, size: frame.size, scale: text.scale) { [weak self, weak layer] image, animated in
+                    guard let layer else { return }
+                    layer.contents = image
+                    if animated, image != nil, self?.reducedMotion == false {
+                        let fade = CABasicAnimation(keyPath: "contents")
+                        fade.duration = LoomSourceImageState<CGImage>.arrivalFade
+                        layer.add(fade, forKey: "contents")
+                    }
                 }
                 layer.setValue(request, forKey: "loomMediaRequest")
             } else if resource == .picture, !name.isEmpty, let page = session.handle {
@@ -137,7 +142,8 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     var allowsHitTest: ((CGPoint) -> Bool)?
     override func hitTest(_ point: CGPoint) -> LoomPlatformView? { allowsHitTest?(convert(point, from: superview)) == false ? nil : super.hitTest(point) }
     override var acceptsFirstResponder: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    var firstMouse: ((LoomPlatformEvent?) -> Bool)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { firstMouse?(event) ?? true }
     var loomCallOrigin: AnyObject { self }
     func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [LoomApp.Value]) { page?.emit(name, args) }
     func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { needsLayout = true }
@@ -273,6 +279,7 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
         get { imageSource }
         set {
             guard imageSource !== newValue else { return }
+            page?.replacePictures()
             imageSource = newValue
             text.images = newValue
             resourcesChanged()

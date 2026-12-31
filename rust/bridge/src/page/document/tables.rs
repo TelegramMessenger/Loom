@@ -436,7 +436,8 @@ pub(super) enum MacPageException {
     PathText,
     SnapshotFlight,
     SectionControllers,
-    RowInteraction,
+    NativePaintOrder,
+    PinnedHeader,
     BackdropSurface,
     ShaderSource,
     Simulation,
@@ -445,7 +446,7 @@ pub(super) enum MacPageException {
 
 pub(super) fn mac_page_exception(doc: &Document<'_>, usage: &[u32; 2 + PROPERTY_WORDS]) -> Option<MacPageException> {
     use MacPageException::*;
-    use loom_compiler::PropKey::{AlongPath, Audio, Backdrop, ContentType, Game, GlassGroup, OnFlight, OnMove, Physics, Reveal,
+    use loom_compiler::PropKey::{AlongPath, Audio, Backdrop, ContentType, Game, GlassGroup, OnFlight, Physics,
         Rich, RowPin, SecretField, SecretFormat, SecretText, Secure, Shader, SnapshotSource, Sound};
     use loom_runtime::layout::tree::Kind;
     let has = |kind: Kind| usage[kind as usize / 32] & (1 << (kind as usize % 32)) != 0;
@@ -472,12 +473,17 @@ pub(super) fn mac_page_exception(doc: &Document<'_>, usage: &[u32; 2 + PROPERTY_
     if uses(AlongPath) { return Some(PathText); }
     if uses(SnapshotSource) || uses(OnFlight) { return Some(SnapshotFlight); }
     if let Some(Value::Record(id)) = doc.meta
-        && let Some((keys, _)) = doc.constants.record(id)
-        && keys.iter().any(|&key| doc.constants.string(key) == Some("sections"))
+        && let Some((keys, values)) = doc.constants.record(id)
     {
-        return Some(SectionControllers);
+        for (&key, &value) in keys.iter().zip(values) {
+            match doc.constants.string(key) {
+                Some("sections") => return Some(SectionControllers),
+                Some("nativesFollowPaintOrder") if doc.truth(value) => return Some(NativePaintOrder),
+                _ => {}
+            }
+        }
     }
-    if uses(OnMove) || uses(RowPin) || uses(Reveal) { return Some(RowInteraction); }
+    if uses(RowPin) { return Some(PinnedHeader); }
     if uses(Backdrop) || uses(GlassGroup) { return Some(BackdropSurface); }
     if uses(Shader) { return Some(ShaderSource); }
     if has(Kind::Scene3D) || has(Kind::Particles) || uses(Physics) || uses(Game) { return Some(Simulation); }
