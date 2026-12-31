@@ -369,27 +369,12 @@ package enum LoomFormatters {
     }
     #endif
 
-    #if canImport(ObjectiveC)
-    static let clockLocale = Locale.autoupdatingCurrent
-    #else
-    static let clockLocale = SystemLocale.dates
-    #endif
-
-    private static var currentClockLocale: Locale {
-        #if canImport(ObjectiveC)
-        return clocks[0].locale == .autoupdatingCurrent ? .current : clocks[0].locale
-        #else
-        return clocks[0].locale
-        #endif
-    }
+    private static let clockLocale = ProcessInfo.processInfo.environment["LOOM_CLOCK_LOCALE"].flatMap { $0.isEmpty ? nil : Locale(identifier: $0) }
+    private static var currentClockLocale: Locale { clockLocale ?? SystemLocale.dates }
 
     static func clockFormatter(includeDate: Bool, environment: [String: String] = ProcessInfo.processInfo.environment, locale: Locale? = nil) -> DateFormatter {
         let f = DateFormatter()
-        if let locale = environment["LOOM_CLOCK_LOCALE"], !locale.isEmpty {
-            f.locale = Locale(identifier: locale)
-        } else {
-            f.locale = locale ?? clockLocale
-        }
+        f.locale = environment["LOOM_CLOCK_LOCALE"].flatMap { $0.isEmpty ? nil : Locale(identifier: $0) } ?? locale ?? SystemLocale.dates
         f.timeZone = .autoupdatingCurrent
         f.doesRelativeDateFormatting = includeDate
         f.dateStyle = includeDate ? .medium : .none
@@ -400,8 +385,10 @@ package enum LoomFormatters {
     private static let clocks = [false, true].map { clockFormatter(includeDate: $0) }
 
     private static func clock(_ date: Date, includeDate: Bool) -> String {
+        let locale = currentClockLocale
         func shown(_ formatter: DateFormatter) -> String {
             let zone = formatterZone(.current, at: date)
+            if formatter.locale != locale { formatter.locale = locale }
             if formatter.timeZone != zone { formatter.timeZone = zone }
             return spaced(formatter.string(from: date))
         }
