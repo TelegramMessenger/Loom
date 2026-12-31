@@ -128,6 +128,8 @@ extension Screen {
     private func hosted(_ read: LoomHostAccessibility, owner: AnyObject, frame: CGRect, hitTest: ((CGPoint) -> Bool)?, hostedID: UInt64? = nil) -> Hosted {
         let isSecret = read.isSecure || isReadSecretly
         let offers: [(Bool, Access.Allowed)] = [(read.press != nil, .press), (read.showMenu != nil, .menu), (read.adjust != nil, .adjust), (read.reveal != nil, .reveal)]
+        let offered = offers.reduce(UInt32(0)) { $1.0 ? $0 | $1.1.rawValue : $0 }
+        let viewRole = viewSpeech?().role.map { Access.Role($0).rawValue }
         let value: Value = switch isSecret ? nil : read.value {
         case nil: .null
         case let on as Bool: .bool(on)
@@ -135,8 +137,8 @@ extension Screen {
         case let text as NSAttributedString: .string(text.string)
         case let value?: .string(value as? String ?? "\(value)")
         }
-        let facts: [Value] = [read.role.map(Value.string) ?? .null, (viewSpeech?().role).map { .int(Int(Access.Role($0).rawValue)) } ?? .null, .bool(isSecret), .bool(read.isEnabled),
-                              .int(Int(offers.reduce(0) { $1.0 ? $0 | $1.1.rawValue : $0 })), .string(read.label ?? ""), value]
+        let roles: [Value] = [read.role.map { .string($0) } ?? .null, viewRole.map { .int(Int($0)) } ?? .null]
+        let facts: [Value] = roles + [.bool(isSecret), .bool(read.isEnabled), .int(Int(offered)), .string(read.label ?? ""), value]
         var node = Access.Node(element: runtime.root, screen: self, role: .group, frame: !frame.isEmpty && hitTest?(CGPoint(x: frame.midX, y: frame.midY)) == false ? .zero : frame,
                                help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused, selected: read.isSelected ? true : nil, names: read.isEnabled ? read.actions.map(\.name) : [], owner: owner, hostedID: hostedID)
         node.act = { action, value, _ in
@@ -153,7 +155,7 @@ extension Screen {
     }
 
     private func told(_ parts: [Hosted]) -> [Access.Node] {
-        let facts = parts.compactMap(\.facts)
+        let facts = parts.compactMap { $0.facts }
         var told = facts.isEmpty ? nil : runtime.request([.string("hostedAccess"), .list(facts)], observing: true)
         return parts.map { part, facts in
             guard facts != nil, let role = told?.integer(4), let allowed = told?.integer(4), let on = told?.byte(), let label = told?.text(), let value = told?.text() else { return part }
