@@ -78,7 +78,6 @@ final class SystemFactsTests: XCTestCase {
             system.loomLocale = Locale(identifier: "en_US")
             system.loomTimeZone = LoomDate.utc
             NotificationCenter.default.post(name: change, object: nil)
-            session.runtime.refreshEnvironment()
             check(["1,234,567", "November 14 at 22:13", "22"])
         }
     }

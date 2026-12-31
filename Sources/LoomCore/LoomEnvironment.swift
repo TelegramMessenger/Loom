@@ -32,7 +32,11 @@ public enum LoomEnvironmentDefaults {
 
     public static var locale: Locale { overrides.locale ?? SystemLocale.dates }
     static var numberLocale: Locale { overrides.locale ?? SystemLocale.numbers }
+    #if os(Windows)
+    public static var timeZone: TimeZone { overrides.timeZone ?? NSTimeZone.default }
+    #else
     public static var timeZone: TimeZone { overrides.timeZone ?? .current }
+    #endif
 }
 
 extension LoomEnvironment {
