@@ -20,10 +20,13 @@ typedef struct { double a, b, c, d, tx, ty; } LoomPictureTransform;
 typedef struct { LoomPictureRect frame; double radius; uint32_t bits; } LoomPictureCorners;
 enum { LOOM_PICTURE_NEAREST = 1, LOOM_PICTURE_TINT = 2, LOOM_PICTURE_CLIP = 4 };
 typedef struct { float blue, green, red, alpha; } LoomPicturePixel;
-enum { LOOM_PICTURE_PUSH, LOOM_PICTURE_OVER, LOOM_PICTURE_KEEP_ALPHA, LOOM_PICTURE_CROSS };
 
+typedef struct { double width, height, scale; uint32_t gravity; bool minifyNearest, magnifyNearest; } LoomLayerImage;
+typedef struct { LoomPictureRect frame; bool nearest; } LoomLayerPlacement;
 typedef struct {
-    LoomPictureRect frame, played, picture, path, page, previous;
+    LoomPictureRect frame, played;
+    LoomLayerImage picture;
+    LoomPictureRect path, page, previous;
     LoomPictureTransform transform;
     LoomPicturePixel fill, border;
     double anchorX, anchorY, slideX, slideY, scrollX, scrollY, radius, width, opacity, part;
@@ -39,7 +42,7 @@ typedef struct {
     LoomPictureRect frame;
     double scale;
     uint32_t kind;
-    bool clipped;
+    bool clipped, nearest;
 } LoomPictureHostPaint;
 typedef LoomPictureHostLayer (*LoomPictureHostRead)(uint64_t host, size_t index, bool measuring);
 typedef void (*LoomPictureHostDraw)(uint64_t host, size_t index, LoomPictureHostPaint paint);
@@ -48,11 +51,10 @@ LoomPictureRect loom_picture_host_frame(LoomPictureRect frame, double ax, double
                                         double dx, double dy, LoomPictureRect played);
 LoomPictureRect loom_picture_host_view(LoomPictureRect own, LoomPictureRect frame, double ax, double ay, LoomPictureTransform transform,
                                        bool transforms, LoomPictureRect played, LoomPictureRect pressed, LoomPictureTransform slot, bool follows);
-LoomPictureRect loom_picture_host_fit(uint32_t kind, double w, double h, double width, double height);
+LoomLayerPlacement loom_picture_host_fit(LoomLayerImage picture, double width, double height, double scale);
 LoomPictureRect loom_picture_host_align(LoomPictureRect frame, double scale);
-double loom_picture_host_scale(double requested, double width, double height);
 LoomPictureHostArea loom_picture_host_area(uint64_t host, LoomPictureHostRead _Nonnull read, bool snapshot, LoomPictureRect visible, double scale);
-bool loom_picture_host_draw(uint64_t host, LoomPictureHostRead _Nonnull read, LoomPictureHostDraw _Nonnull draw, uint64_t canvas, LoomPictureTransform transform, float opacity, bool capture, bool snapshot);
+bool loom_picture_host_draw(uint64_t host, LoomPictureHostRead _Nonnull read, LoomPictureHostDraw _Nonnull draw, uint64_t canvas, LoomPictureRect placement, double scale, float opacity, bool capture, bool snapshot);
 typedef struct { uint64_t key; LoomPictureRect device, frame; size_t width, height; uint32_t kind; } LoomPictureTile;
 enum { LOOM_TILE_PAINT = 1, LOOM_TILE_RETIRE, LOOM_TILE_CLEAR, LOOM_TILE_UPDATE, LOOM_TILE_SHOW };
 LoomBridgeAnswer loom_picture_tiles_open(void);
@@ -62,14 +64,13 @@ void loom_picture_tiles_prepare(uint64_t id, double width, double height, double
 LoomPictureTile loom_picture_tiles_next(uint64_t id);
 void loom_picture_tiles_painted(uint64_t id, uint64_t canvas);
 uint32_t loom_picture_tiles_read(uint64_t id, uint64_t key, uint8_t *_Nonnull output, size_t length);
-LoomBridgeAnswer loom_picture_layer_open(LoomPictureRect frame);
-bool loom_picture_layer_border(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners outer, double width, LoomPicturePixel premultiplied_color);
+typedef struct { LoomBridgeAnswer answer; LoomPictureRect frame; double scale; size_t width, height; } LoomPictureCanvas;
+LoomPictureCanvas loom_picture_layer_open(LoomPictureRect frame, double requested, bool fit);
+bool loom_picture_layer_border(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners outer, double width, LoomPicturePixel color);
 typedef struct { uint32_t kind; double start_x, start_y, end_x, end_y; } LoomPictureGradient;
 typedef struct { LoomPicturePixel fill, stroke; double width, miter, start, end; uint32_t cap, join; bool even_odd; } LoomPicturePathStyle;
 bool loom_picture_layer_gradient(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners clip, LoomPictureGradient line, const float *_Nullable bgra, size_t components, const double *_Nullable places, size_t stops);
 bool loom_picture_layer_path(uint64_t layer, LoomPictureTransform transform, LoomPicturePathStyle style, const double *_Nullable elements, size_t count);
-uint32_t loom_picture_layer_read(uint64_t layer, uint8_t *_Nonnull out, size_t length);
-bool loom_picture_layer_clear(uint64_t layer);
 enum { LOOM_INK_SAVE, LOOM_INK_RESTORE, LOOM_INK_FILL_COLOR, LOOM_INK_STROKE_COLOR, LOOM_INK_WIDTH, LOOM_INK_CAP, LOOM_INK_JOIN };
 bool loom_picture_layer_ink_state(uint64_t layer, uint32_t operation, double value, LoomPicturePixel color);
 bool loom_picture_layer_ink_transform(uint64_t layer, LoomPictureTransform transform);
@@ -81,7 +82,7 @@ bool loom_picture_layer_ink_shape(uint64_t layer, uint32_t operation, uint32_t k
                                   double width, const double *_Nullable elements, size_t count);
 enum { LOOM_INK_MASK, LOOM_INK_TEXT, LOOM_INK_IMAGE };
 bool loom_picture_layer_pixels(uint64_t layer, LoomPictureRows rows, const uint8_t *_Nonnull pixels, size_t length, LoomPictureRect frame,
-                               LoomPictureTransform transform, uint32_t flags, LoomPicturePixel tint, LoomPictureCorners clip);
+                               LoomPictureTransform transform, uint32_t flags, LoomPicturePixel tint, LoomPictureCorners clip, float opacity);
 bool loom_picture_layer_ink_image(uint64_t layer, LoomPictureRows rows, const uint8_t *_Nonnull pixels, size_t length,
                                  uint32_t operation, LoomPictureRect frame);
 #endif

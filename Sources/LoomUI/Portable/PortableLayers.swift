@@ -5,17 +5,7 @@ import LoomCore
 import LoomCoreAnimation
 import LoomNavigation
 
-public enum LoomLayerGravity {
-    case center
-    case resize
-    case resizeAspect
-    case resizeAspectFill
-
-    func frame(of picture: CGSize, in bounds: CGSize) -> CGRect {
-        let kind: UInt32 = self == .resize ? 0 : self == .center ? 1 : self == .resizeAspect ? 2 : 3
-        return loom_picture_host_fit(kind, picture.width, picture.height, bounds.width, bounds.height).rect
-    }
-}
+public enum LoomLayerGravity: UInt32 { case resize, center, resizeAspect, resizeAspectFill }
 
 public enum LoomLayerFilter { case linear, nearest }
 
@@ -47,7 +37,6 @@ open class SimpleLayer: LoomHostLayer {
     weak var shownIn: LoomHostView? { didSet { if (shownIn == nil) != (oldValue == nil) { hierarchyChanged() } } }
     public var hostView: LoomHostView? { shownIn ?? superlayer?.hostView }
     var shownWindow: LoomViewWindow? { hostView?.window ?? masked?.hostView?.window }
-    public var didEnterHierarchy: (() -> Void)?
     public var didExitHierarchy: (() -> Void)?
     public private(set) var isInHierarchy = false
 
@@ -189,7 +178,17 @@ open class SimpleLayer: LoomHostLayer {
         #endif
     }
 
-    public var pictureFrame: CGRect? { picture.map { contentsGravity.frame(of: $0.pointSize(scale: contentsScale), in: runFrame.size) } }
+    func source(_ picture: LoomPixelImage) -> LoomLayerImage {
+        LoomLayerImage(width: Double(picture.width), height: Double(picture.height), scale: contentsScale, gravity: contentsGravity.rawValue,
+                       minifyNearest: minificationFilter == .nearest, magnifyNearest: magnificationFilter == .nearest)
+    }
+
+    private func placement(_ picture: LoomPixelImage) -> LoomLayerPlacement {
+        let size = runFrame.size
+        return loom_picture_host_fit(source(picture), size.width, size.height, Self.screenScale)
+    }
+
+    public var pictureFrame: CGRect? { picture.map { placement($0).frame.rect } }
 
     var drawsItself: Bool { false }
 
@@ -207,18 +206,15 @@ open class SimpleLayer: LoomHostLayer {
             return (stencil.image, frame.offsetBy(dx: stencil.layer.runFrame.minX, dy: stencil.layer.runFrame.minY), shownBackground)
         }
         if let drawn = drawnContent { return (drawn.image, drawn.frame, nil) }
-        guard let picture, let frame = pictureFrame else { return nil }
-        if filter(for: picture, across: frame.width * Self.screenScale) == .nearest, let sharp = sharpened(picture, to: frame.size) { return (sharp, frame, contentsTint) }
+        guard let picture else { return nil }
+        let place = placement(picture), frame = place.frame.rect
+        if place.nearest, let sharp = sharpened(picture, to: frame.size) { return (sharp, frame, contentsTint) }
         return (picture, frame, contentsTint)
     }
 
     public var paintedFill: LoomColor? { stencil == nil ? shownBackground : nil }
 
     private func filterChanged() { enlarged = nil; changed(300) }
-
-    func filter(for picture: LoomPixelImage, across pixels: CGFloat) -> LoomLayerFilter {
-        CGFloat(picture.width) > pixels ? minificationFilter : magnificationFilter
-    }
 
     private func sharpened(_ picture: LoomPixelImage, to size: CGSize) -> LoomPixelImage? {
         let scale = Self.screenScale
@@ -484,7 +480,7 @@ open class SimpleLayer: LoomHostLayer {
         isInHierarchy = inside
         if inside { runs.map(LoomHostMotion.play); mask?.playRuns() }
         hierarchyDidChange()
-        (inside ? didEnterHierarchy : didExitHierarchy)?()
+        if !inside { didExitHierarchy?() }
         for layer in sublayers ?? [] { layer.hierarchyChanged() }
     }
 }
@@ -521,14 +517,6 @@ public final class LoomLayerHostRootLayer: SimpleLayer {
 
     public override func layoutSublayers() { host?.rootLayerDidLayout() }
     public override func hierarchyDidChange() { host?.view.syncHostedLayers() }
-}
-
-open class LoomDocumentLayer: SimpleLayer {
-    public var host: LoomLayerHost? { didSet { replaceHost(oldValue) } }
-
-    open override var contentsScale: CGFloat {
-        didSet { host?.scale = contentsScale }
-    }
 }
 
 public final class LoomLayerHost {

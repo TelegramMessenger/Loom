@@ -130,7 +130,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         pass(0.5)
         XCTAssertEqual(layer.shownFrame, CGRect(x: 10, y: 10, width: 20, height: 20))
         XCTAssertEqual(layer.shownCornerRadius, 4, accuracy: 0.01)
-        XCTAssertEqual(LoomLayerRaster.channels(try XCTUnwrap(layer.shownBackground)).red, 0.5, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(layer.shownBackground?.components?.first), 0.5, accuracy: 0.01)
         XCTAssertEqual(layer.presentation()?.cornerRadius ?? 0, 4, accuracy: 0.01)
     }
 
@@ -317,6 +317,20 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         XCTAssertEqual([Int(grid.bytes(20, 20).z), Int(grid.bytes(20, 20).x)], [255, 0])
         XCTAssertEqual([Int(grid.bytes(4, 20).z), Int(grid.bytes(4, 20).x)], [0, 255])
         XCTAssertEqual([Int(grid.bytes(20, 4).z), Int(grid.bytes(20, 4).x)], [0, 255])
+    }
+
+    func testAPartialSnapshotKeepsNativeViewPlacementAndOpacity() throws {
+        for theme in [LoomTheme.light, .dark] {
+            let view = try hosting("Rect()", Picture()), child = LoomHostView(frame: CGRect(x: 6, y: 7, width: 10, height: 8))
+            child.backgroundColor = theme.color(nil, default: "text")
+            child.alphaValue = 0.5
+            view.addSubview(child)
+            let shot = view.drawingHostedLayers(over: try solid([0, 0, 0, 0], side: 40), scale: 2, part: CGPoint(x: 4, y: 6))
+            let grid = try XCTUnwrap(LoomPixelGrid(shot))
+            XCTAssertEqual([grid.bytes(7, 8).w, grid.bytes(8, 7).w, grid.bytes(8, 8).w, grid.bytes(27, 23).w, grid.bytes(28, 23).w], [0, 0, 128, 128, 0])
+            XCTAssertEqual(grid.bytes(20, 15), grid.bytes(8, 8))
+            view.removeFromSuperview()
+        }
     }
 
     func testAHostedLayerKnowsTheRoundedCardsThatCutIt() throws {
@@ -606,7 +620,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         shape.path = LoomEffects.ellipsesPath([CGRect(x: 0, y: 0, width: 60, height: 60), CGRect(x: 15, y: 15, width: 30, height: 30)])
         XCTAssertEqual(try pixel(shape, 30, 30), [255, 0, 0, 255])
         XCTAssertEqual(try pixel(shape, 2, 2)[3], 0)
-        XCTAssertEqual(LoomPathFillRule.nonZero, .winding)
+        XCTAssertEqual(shape.fillRule, .winding)
         shape.fillRule = .evenOdd
         XCTAssertEqual(try pixel(shape, 30, 30)[3], 0)
         XCTAssertEqual(try pixel(shape, 30, 7), [255, 0, 0, 255])
@@ -628,8 +642,8 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         XCTAssertEqual(try pixel(shape, 50, 30)[3], 255)
         shape.strokeStart = 0.5
         XCTAssertNil(shape.flattened(scale: 1, visible: .zero))
-        XCTAssertNotNil(LoomEffects.vectorPath("M0 0 L10 0 Q10 10 0 10 Z"))
-        XCTAssertNil(LoomEffects.vectorPath("nothing"))
+        XCTAssertNotNil(LoomShapePath(data: "M0 0 L10 0 Q10 10 0 10 Z"))
+        XCTAssertNil(LoomShapePath(data: "nothing"))
     }
 
     func testAMaskAndABorderShapeALayer() throws {
