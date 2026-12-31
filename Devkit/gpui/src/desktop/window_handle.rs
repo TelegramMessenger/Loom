@@ -75,7 +75,7 @@ pub(super) fn foreground() -> Option<u32> {
 }
 
 fn foreground_pane(mut window: HWND) -> Option<u32> {
-    while window.GetWindowThreadProcessId().1 == std::process::id() {
+    while window.GetWindowThreadProcessId() == (GetCurrentThreadId(), std::process::id()) {
         let handle = window.ptr() as u64;
         if let Some(pane) = HANDLES.with_borrow(|handles| handles.iter().find_map(|(&pane, &hwnd)| (hwnd == handle).then_some(pane))) {
             return (window.IsWindowVisible() && !window.IsIconic()).then_some(pane);
@@ -217,12 +217,14 @@ mod tests {
     }
 
     #[test]
-    fn an_owned_dialog_counts_for_its_visible_owner() {
+    fn an_owned_dialog_counts_for_its_visible_owner_on_the_same_thread() {
         const DIALOG: &str = "Loom foreground ownership test";
-        let (owned, minimized) = thread::spawn(|| {
+        const PICKER: &str = "Loom foreground picker test";
+        let (owned, picked, minimized) = thread::spawn(|| {
             let _desktop = enter_hidden_desktop();
             let owner = WindowMain::new(WindowMainOpts { title: "Loom owner", ..Default::default() });
             let owned = Rc::new(Cell::new(None));
+            let picked = Rc::new(Cell::new(None));
             let minimized = Rc::new(Cell::new(false));
             let opened = owner.clone();
             owner.on().wm_create(move |_| {
@@ -231,8 +233,13 @@ mod tests {
                 Ok(0)
             });
             let opened = owner.clone();
-            let seen = owned.clone();
+            let (seen, apart) = (owned.clone(), picked.clone());
             owner.on().wm_timer(2, move || {
+                let Some(picker) = HWND::FindWindow(None, Some(PICKER))? else { return Ok(()) };
+                if picker.GetWindow(co::GW::OWNER).ok().as_ref() != Some(opened.hwnd()) {
+                    return Ok(());
+                }
+                apart.set(Some(foreground_pane(picker)));
                 if let Some(dialog) = HWND::FindWindow(None, Some(DIALOG))?
                     && dialog.GetWindow(co::GW::OWNER).ok().as_ref() == Some(opened.hwnd())
                 {
@@ -246,6 +253,11 @@ mod tests {
             owner.on().wm_timer(1, move || {
                 opened.hwnd().KillTimer(1)?;
                 opened.hwnd().SetTimer(2, 10, None)?;
+                thread::spawn(|| {
+                    let _desktop = enter_hidden_desktop();
+                    let owner = HWND::FindWindow(None, Some("Loom owner")).unwrap().unwrap();
+                    let _ = owner.MessageBox("Loom", PICKER, co::MB::OK);
+                });
                 opened.hwnd().MessageBox("Loom", DIALOG, co::MB::OK)?;
                 opened.hwnd().KillTimer(2)?;
                 opened.hwnd().ShowWindow(co::SW::SHOWMINNOACTIVE);
@@ -254,9 +266,10 @@ mod tests {
                 Ok(())
             });
             owner.run_main(None).unwrap();
-            (owned.get(), minimized.get())
+            (owned.get(), picked.get(), minimized.get())
         }).join().unwrap();
         assert_eq!(owned, Some(17));
+        assert_eq!(picked, Some(None));
         assert!(minimized);
     }
 
