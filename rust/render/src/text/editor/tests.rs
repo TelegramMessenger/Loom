@@ -1400,3 +1400,11 @@ fn random_spans_equal_a_value_for_each_character() {
         }
     }
 }
+
+#[test]
+fn french_marks_after_a_space_never_start_a_line() {
+    for width in 60..300 {
+        let lines = pieces(&mut plain("Tu viens ce soir ? Oh oui ! Alors : viens ; merci", f64::from(width)));
+        assert!(!lines.iter().any(|line| line.starts_with(['?', '!', ':', ';'])), "{width}: {lines:?}");
+    }
+}
