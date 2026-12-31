@@ -49,8 +49,24 @@ public final class HostPasteboard: PlatformPasteboard {
 
     public var filePaths: [String]? {
         let files = itemContents().files
+        #if os(Windows)
+        return files.isEmpty ? nil : files.compactMap(Self.windowsPath)
+        #else
         return files.isEmpty ? nil : files.map(\.path)
+        #endif
     }
+
+    #if os(Windows)
+    package static func windowsPath(_ url: URL) -> String? {
+        guard url.isFileURL, let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              parts.percentEncodedQuery == nil, parts.percentEncodedFragment == nil else { return nil }
+        let authority = parts.percentEncodedHost.map { "//" + $0 } ?? ""
+        let address = Array(("file:" + authority + parts.percentEncodedPath).utf8)
+        var path = [UInt8](repeating: 0, count: address.count)
+        let count = loom_file_path(address, address.count, &path, path.count)
+        return count > 0 ? String(decoding: path.prefix(count), as: UTF8.self) : nil
+    }
+    #endif
 
     public var pasteboardItems: [PlatformPasteboardItem] {
         let (types, files) = itemContents()
@@ -140,7 +156,11 @@ public final class HostPasteboard: PlatformPasteboard {
 
     private static func pack(files: [URL]) -> [UInt8] {
         files.reduce(into: []) { out, url in
+            #if os(Windows)
+            let utf8 = Array((windowsPath(url) ?? url.path).utf8)
+            #else
             let utf8 = Array(url.path.utf8)
+            #endif
             out.append(url.hasDirectoryPath ? 1 : 0)
             appendLength(utf8.count, to: &out)
             out.append(contentsOf: utf8)

@@ -113,6 +113,7 @@ mod tests {
             ("C:/dir/a b #1.txt", "file:///C:/dir/a%20b%20%231.txt", "C:\\dir\\a b #1.txt"),
             ("//server/share/a.txt", "file:////server/share/a.txt", "\\\\server\\share\\a.txt"),
             ("C:\\dir\\a.txt", "file:///C:/dir/a.txt", "C:\\dir\\a.txt"),
+            ("\\\\server\\share\\a b", "file:////server/share/a%20b", "\\\\server\\share\\a b"),
             ("/C:/dir/a.txt", "file:///C:/dir/a.txt", "C:\\dir\\a.txt"),
         ] {
             assert_eq!(address(path), link);

@@ -16,11 +16,7 @@ struct SharedContent {
             case let .text(string): text.append(string)
             case let .uri(url) where link.isEmpty && url.scheme?.lowercased().hasPrefix("http") == true: link = url.absoluteString
             case let .uri(url): text.append(url.absoluteString)
-            case let .file(url):
-                let address = Array(url.absoluteString.utf8)
-                var path = [UInt8](repeating: 0, count: address.count)
-                let count = loom_file_path(address, address.count, &path, path.count)
-                if count > 0 { files.append(String(decoding: path.prefix(count), as: UTF8.self)) }
+            case let .file(url): files += [HostPasteboard.windowsPath(url)].compactMap { $0 }
             }
         }
     }
