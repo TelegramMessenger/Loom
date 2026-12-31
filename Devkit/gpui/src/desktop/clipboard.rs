@@ -121,6 +121,7 @@ mod tests {
             ("file://localhost/C:/photo.jpg", r"C:\photo.jpg"),
             ("file://LOCALHOST/D:/dir/a%20b.txt", r"D:\dir\a b.txt"),
             ("file://localhost/share/two.txt", r"\\localhost\share\two.txt"),
+            ("file://xn--mnchen-3ya/share/a%20b", r"\\xn--mnchen-3ya\share\a b"),
         ] {
             assert_eq!(file_path(address.as_bytes()).as_deref(), Some(path));
         }

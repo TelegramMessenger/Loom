@@ -1,7 +1,9 @@
 use super::{
     Board, System, bitmap,
     staged::{Copy, Desk, Picture},
+    types,
 };
+use crate::desktop::clipboard::file_path;
 use crate::desktop::pasteboard::{
     locked,
     packed::{FileEntry, QuickState},
@@ -19,6 +21,12 @@ pub(in crate::desktop::pasteboard) fn png(width: u32, height: u32, premultiplied
 
 fn names(kinds: &[String]) -> Vec<&str> {
     kinds.iter().map(String::as_str).collect()
+}
+
+fn address(path: &str) -> String {
+    let path = path.replace('/', "\\");
+    let rooted = path.strip_prefix('\\').filter(|rest| !rest.starts_with('\\'));
+    types::address(rooted.unwrap_or(&path))
 }
 
 fn premultiplied(png: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
@@ -50,7 +58,7 @@ impl<S: System + 'static> Host<S> {
 
     pub(in crate::desktop::pasteboard) fn item_contents(&self) -> (Vec<String>, Vec<FileEntry>) {
         let (kinds, addresses) = self.desk(|desk| desk.items());
-        (kinds, addresses.into_iter().map(|path| FileEntry { path, is_directory: false }).collect())
+        (kinds, addresses.iter().filter_map(|address| file_path(address.as_bytes())).map(|path| FileEntry { path, is_directory: false }).collect())
     }
 
     pub(in crate::desktop::pasteboard) fn available_type(&self, types: &[String]) -> Option<usize> {
@@ -79,7 +87,8 @@ impl<S: System + 'static> Host<S> {
     }
 
     pub(in crate::desktop::pasteboard) fn write_files_and_png(&self, files: Vec<FileEntry>, png: Option<Vec<u8>>) -> bool {
-        let addresses: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+        let addresses: Vec<String> = files.iter().map(|file| address(&file.path)).collect();
+        let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
         let decoded = png.as_deref().map(premultiplied);
         let pictures: Vec<Picture> = decoded
             .iter()
@@ -94,7 +103,25 @@ impl<S: System + 'static> Host<S> {
 
 #[cfg(test)]
 mod tests {
-    use super::{png, premultiplied};
+    use super::{address, file_path, png, premultiplied};
+
+    #[test]
+    fn a_path_of_swift_becomes_an_address_and_comes_back_as_a_windows_path() {
+        for (path, link, back) in [
+            ("C:/", "file:///C:/", "C:\\"),
+            ("C:/dir", "file:///C:/dir", "C:\\dir"),
+            ("C:/dir/a b #1.txt", "file:///C:/dir/a%20b%20%231.txt", "C:\\dir\\a b #1.txt"),
+            ("//server/share/a.txt", "file://server/share/a.txt", "\\\\server\\share\\a.txt"),
+            ("C:\\dir\\a.txt", "file:///C:/dir/a.txt", "C:\\dir\\a.txt"),
+            ("/C:/dir/a.txt", "file:///C:/dir/a.txt", "C:\\dir\\a.txt"),
+        ] {
+            assert_eq!(address(path), link);
+            assert_eq!(file_path(link.as_bytes()).as_deref(), Some(back));
+        }
+        for path in ["/share/a.txt", "/C:", "dir/a.txt", ""] {
+            assert_eq!(file_path(address(path).as_bytes()), None, "{path}");
+        }
+    }
 
     #[test]
     fn a_picture_keeps_every_pixel_through_its_png() {
