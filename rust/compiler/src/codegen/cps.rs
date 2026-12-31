@@ -178,6 +178,30 @@ impl Codegen<'_> {
                 ));
                 Ok((pre, Ast::Ident(tmp, here())))
             }
+            Ast::Call(name, args, loc) if self.awaits_fallback(name, args) => {
+                let mut args = args.clone();
+                let fallback = args.pop().unwrap_or(Ast::Literal(Value::Null));
+                let (mut pre, subject) = self.lower_expr(&args[0])?;
+                args[0] = subject;
+                if let Ast::Lambda(_, body, _) = &mut args[2] {
+                    let found = Ast::List(vec![(**body).clone()]);
+                    **body = found;
+                }
+                args.push(Ast::Literal(Value::Null));
+                let tmp = self.next_temp("sc");
+                self.lowered_expressions.insert(tmp.clone(), e.clone());
+                let value = Ast::Call(name.clone(), args, *loc);
+                pre.push(Stmt::Local { name: tmp.clone(), value, mutable: true, loc: here(), declared: None });
+                let id = || Ast::Ident(tmp.clone(), here());
+                let missed = Ast::Binary(BinaryOp::Eq, Box::new(id()), Box::new(Ast::Literal(Value::Null)));
+                let found = Ast::Index(Box::new(id()), Box::new(Ast::Literal(Value::Int(0))));
+                pre.push(Stmt::IfElse(
+                    missed,
+                    vec![Stmt::Assign(tmp.clone(), fallback, here())],
+                    vec![Stmt::Assign(tmp.clone(), found, here())],
+                ));
+                Ok((pre, id()))
+            }
             Ast::Lambda(_, _, loc) => Err(error("await is not allowed inside a lambda", Some(*loc))),
             Ast::Unary(op, x) => {
                 let (p, x) = self.lower_expr(x)?;
@@ -222,6 +246,12 @@ impl Codegen<'_> {
             }
             Ast::Literal(_) | Ast::Ident(..) | Ast::Binding(..) | Ast::EnumCase(_) => Ok((vec![], e.clone())),
         }
+    }
+
+    fn awaits_fallback(&self, name: &str, args: &[Ast]) -> bool {
+        name == "match"
+            && !self.user_functions.contains_key(name)
+            && matches!(args, [_, _, Ast::Lambda(_, body, _), fallback] if !contains_await(body) && contains_await(fallback))
     }
 
     fn is_await_group(&self, name: &str, module: i32) -> bool {
@@ -406,6 +436,10 @@ impl Codegen<'_> {
                     let declared = &self.linked_type(declared, &scope);
                     if let Some(declared) = declared {
                         self.validate_type(declared, Some(*loc), &Default::default())?;
+                        if self.file.function_types.contains_key(&self.symbol(function, scope.module())) {
+                            let call = Ast::Call(function.clone(), args.clone(), *call_loc);
+                            self.require_type(&call, declared, &scope, Some(*loc), 0)?;
+                        }
                     }
                     if args.iter().any(contains_await) || timeout.as_deref().is_some_and(contains_await) {
                         let (pre, args, timeout) = self.lower_await_arguments(args, timeout.as_deref())?;
@@ -502,6 +536,9 @@ impl Codegen<'_> {
                             ops.extend(self.compile_cps_raw(&body, &scope, ctx)?);
                             return Ok(ops);
                         }
+                        if let Some(result) = scope.lookup_type("return") {
+                            self.require_type(e, &result, &scope, Some(*loc), 0)?;
+                        }
                         if ctx.return_local >= 0 {
                             ops.push(ActionOp::SetLocal { index: ctx.return_local, expr: self.expr_ref(e, &scope)? });
                         }
@@ -515,9 +552,7 @@ impl Codegen<'_> {
                     let declared = &self.linked_type(declared, &scope);
                     if let Some(declared) = declared {
                         self.validate_type(declared, Some(*loc), &Default::default())?;
-                        if !contains_await(value) {
-                            self.require_type(value, declared, &scope, Some(*loc), 0)?;
-                        }
+                        self.require_type(value, declared, &scope, Some(*loc), 0)?;
                     }
                     if let Some((expression, closure_scope)) = self.closure(value, &scope) {
                         if *mutable {
@@ -915,6 +950,7 @@ impl Codegen<'_> {
         if callee.local_count() + af.params.len() as i32 > MAX_LOCALS {
             return Err(Self::locals_error(loc));
         }
+        callee.set_type("return", self.file.function_types.get(name).and_then(|t| t.result.clone()));
         let types = self.file.function_types.get(name).map(|t| t.parameters.clone()).unwrap_or_default();
         for (param, arg) in af.params.iter().zip(args) {
             if let Some(ty) = types.get(param) {

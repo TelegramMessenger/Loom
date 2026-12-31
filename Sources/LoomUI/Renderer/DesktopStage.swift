@@ -1,6 +1,6 @@
 import CLoomHost
 import Foundation
-import LoomCompiler
+import LoomApp; import LoomCompiler
 import LoomCore
 #if LOOM_PORTABLE
 import LoomGeometry
@@ -145,11 +145,11 @@ extension Screen: LoomViewSurface {
     private func swipeHandler(at p: CGPoint) -> Element? { hit(p, LoomViewSwipe.takes)?.element }
 
     public func capturesGesture(_ kind: LoomEventKind, at p: CGPoint) -> Bool {
-        LoomPointerLockPolicy.gestureCaptureAction(
-            kind: kind, containsPoint: true, hasScrollHandlers: runtime.scrollHandlers, hasScrollHandlerAtPoint: scrollHandler(at: p) != nil,
+        LoomPointerLockBridge.gestureCaptureAction(
+            kind: kind, containsPoint: true, hasScrollHandlers: runtime.scrollHandlers, hasScrollAtPoint: scrollHandler(at: p) != nil,
             hasSwipeAtPoint: swipeHandler(at: p) != nil, hasPinchHandlers: runtime.pinchHandlers, hasMagnifyAtPoint: pinchTarget(.magnify, at: p) != nil,
             hasRotateAtPoint: pinchTarget(.rotate, at: p) != nil
-        ) != .none
+        ) != 0
     }
 
     public func deliverGesture(_ event: LoomInputEvent, at p: CGPoint) {
@@ -360,7 +360,6 @@ extension Screen: LoomViewSurface {
     public func textLink(at point: CGPoint) -> (element: Element, target: String)? { link(at: point).map { ($0.0, $0.1) } }
 
     public func stopGlide(of element: Element) {
-        slides[ObjectIdentifier(element)] = nil
         guard glideTarget?.element === element else { return }
         endGlide()
         cancelRustScroll()
@@ -1379,8 +1378,6 @@ public final class DesktopStage: LoomWindowSystem {
         LoomView.updateWaiting()
         for view in order where view.runtime.hasPagers && !view.subviews.isEmpty {
             guard let page = view.surface as? Screen, !page.drawsRustPage else { continue }
-            page.stepSlides(at: time, pagers: true)
-            _ = page.startSlides(at: time, pagers: true)
             view.advanceScrolling()
         }
         follow(active: Screen.isWindowActive())

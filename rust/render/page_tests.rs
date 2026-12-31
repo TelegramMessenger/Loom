@@ -967,7 +967,7 @@ fn empty_labels_shape_the_same_line_as_a_zero_width_space() {
 }
 
 #[test]
-fn a_text_is_measured_in_its_own_font_without_its_line_limit() {
+fn a_text_is_measured_in_the_font_of_its_parent_without_its_line_limit() {
     let bytes = greeting();
     with_glyphs(|_| {
         let mut host = DesktopMeasurer::new(1.);
@@ -983,8 +983,8 @@ fn a_text_is_measured_in_its_own_font_without_its_line_limit() {
             let item = TextItem { text: "Hello there", line_limit: 1, instance: inside };
             host.text_lines(item, width, snapshot.session).unwrap()
         };
-        assert_eq!(measured(1e6), (plain, 1));
-        assert_eq!(measured(plain - 1.).1, 2);
+        assert_eq!(measured(1e6), (large, 1));
+        assert_eq!(measured(plain).1, 2);
     });
 }
 
@@ -8242,9 +8242,9 @@ fn the_host_turns_the_radial_ring_without_the_screen() {
 }
 
 #[test]
-fn the_cutout_ring_asks_for_frames() {
-    let source = r#"ZStack { RadialProgress("impossible", progress: 0.3, cutout: true) }.frame(width: 60, height: 60)"#;
-    let _ = step_hosted_ring(source, 60., 0, 1.5, Some(1. / 60.), false, false);
+fn the_host_turns_the_cutout_ring_without_the_screen() {
+    let source = r##"ZStack { RadialProgress("impossible", progress: 0.3, cutout: true).background("#3390ec") }.frame(width: 60, height: 60)"##;
+    step_hosted_ring(source, 60., 0, 1.5, None, true, true).unwrap();
 }
 
 #[test]

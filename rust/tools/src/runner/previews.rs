@@ -1,5 +1,5 @@
 use super::shot::{
-    HostedShot, PreviewRaster, check_output, output_path, prepare_source, protected_inputs,
+    HostedShot, PreviewRaster, check_output, output_path, prepare_source, protected_inputs, window_background,
     write_png,
 };
 use crate::{
@@ -15,12 +15,13 @@ use loom_code_editor::{
     sheet::SheetGrid,
 };
 use loom_render::picture_layer::PictureLayer;
-use loom_runtime::{display::Theme, model::Frame};
+use loom_runtime::{host::PictureSource, model::Frame};
 use loom_strings::characters;
 use std::{
     collections::{HashMap, hash_map::Entry},
     fs,
     path::Path,
+    rc::Rc,
 };
 
 mod input;
@@ -88,6 +89,8 @@ pub fn command_with_host(
     check_output(&output, &inputs)?;
     let candidates = candidates(&variants, &source, scenarios.as_ref(), &[], input::edit)?;
     let env = &configured.env;
+    let named = target.as_deref().map(super::screen_check::Named::for_preview).transpose()?;
+    let named = named.map(Rc::new);
     let libraries = match target {
         Some(ref file) => super::registry(file, env)?,
         None => std::borrow::Cow::Borrowed(&env.libraries),
@@ -99,14 +102,7 @@ pub fn command_with_host(
     let mut pages = HashMap::new();
     let [light, dark] = [false, true].map(|is_dark| {
         let palette = super::drive::theme::preview_palette(&env.themes, is_dark);
-        let own = palette
-            .iter()
-            .rev()
-            .find(|(name, _)| name == "background")
-            .map(|(_, color)| *color);
-        let background = own
-            .unwrap_or_else(|| Theme::standard(is_dark).token("background"))
-            .map(|channel| channel as f32);
+        let background = window_background(&palette, is_dark);
         (palette, background)
     });
     for candidate in &candidates {
@@ -129,14 +125,16 @@ pub fn command_with_host(
         } else {
             (&light.0, light.1)
         };
-        let raster = capture(HostedShot::preview(
+        let mut shot = HostedShot::preview(
             page,
             &candidate.scenario,
             candidate.scale,
             remaining,
             Some(background),
             Some(palette.clone()),
-        ))?;
+        );
+        shot.pictures = named.clone().map(|named| -> PictureSource { Rc::new(move |name| named.find(name)) });
+        let raster = capture(shot)?;
         let tile = Tile::from_layer(&raster.pixels)?;
         remaining = remaining
             .checked_sub(u64::from(tile.width) * u64::from(tile.height))
@@ -157,6 +155,9 @@ pub fn command_with_host(
     }
     let layout = SheetLayout::new(&tiles).ok_or("Empty sheet")?;
     let labels = raster_labels(&entries, &layout, &mut capture)?;
+    if let Some(named) = named {
+        check_output(&output, &named.preview_inputs())?;
+    }
     write_png(&output, &sheet::compose(&layout, &pictures, &labels)?)?;
     let entries: Vec<_> = entries
         .iter()

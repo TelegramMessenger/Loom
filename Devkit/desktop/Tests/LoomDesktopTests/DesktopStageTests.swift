@@ -1,4 +1,4 @@
-@testable import LoomDesktop
+import LoomApp; @testable import LoomDesktop
 @_spi(PixelProof) @_spi(LoomDesktop) @testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
@@ -5698,7 +5698,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         view.shake(id: "field", silent: true)
         settle()
         func shaking(_ pending: Bool) -> Bool { screen.hostedPage?.observe([.string("shaking"), .string("field"), .bool(pending)])?.firstFlag == true }
-        XCTAssertTrue(screen.drawsRustPage ? shaking(true) : !screen.painter.shakes.isEmpty)
+        XCTAssertTrue(shaking(true))
         if screen.drawsRustPage { draw(after: 0.04); XCTAssertTrue(shaking(false)) }
     }
 

@@ -557,17 +557,34 @@ pub fn command_with_host(
     mut capture: impl FnMut(HostedShot<'_>) -> Result<Snapshot, String>,
 ) -> Result<String, String> {
     command_using(args, |page, scenario, include_tree| {
+        let dark = scenario.theme.as_deref() == Some("dark");
+        let palette = super::drive::theme::preview_palette(&page.themes, dark);
         capture(HostedShot {
             page,
             scenario,
             include_tree,
             backing: HostedShot::BACKING,
             pixel_limit: None,
-            background: None,
+            rests: false,
+            background: Some(window_background(&palette, dark)),
             palette: None,
             rows: super::screen::RowWindow::Standard,
+            pictures: None,
         })
     })
+}
+
+pub(super) fn window_background(
+    palette: &[(String, loom_runtime::display::Rgba)],
+    dark: bool,
+) -> [f32; 4] {
+    palette
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "background")
+        .map(|(_, color)| *color)
+        .unwrap_or_else(|| loom_runtime::display::Theme::standard(dark).token("background"))
+        .map(|channel| channel as f32)
 }
 
 pub struct HostedShot<'a> {
@@ -576,9 +593,11 @@ pub struct HostedShot<'a> {
     include_tree: bool,
     backing: f64,
     pixel_limit: Option<u64>,
+    rests: bool,
     background: Option<[f32; 4]>,
     palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
     rows: super::screen::RowWindow,
+    pub(super) pictures: Option<loom_runtime::host::PictureSource>,
 }
 
 pub struct PreviewRaster {
@@ -605,9 +624,11 @@ impl<'a> HostedShot<'a> {
             include_tree: false,
             backing,
             pixel_limit: Some(remaining_pixels),
+            rests: true,
             background,
             palette,
             rows: super::screen::RowWindow::Deferred,
+            pictures: None,
         }
     }
 
@@ -660,8 +681,10 @@ impl<'a> HostedShot<'a> {
             scenario,
             backing,
             pixel_limit,
+            rests,
             palette,
             rows,
+            pictures,
             ..
         } = self;
         scenario.validate(&page.compiled, page.registry)?;
@@ -669,12 +692,14 @@ impl<'a> HostedShot<'a> {
             scale: Some(backing),
             palette,
             rows,
+            pictures,
             ..super::screen::Surface::default()
         };
         Screen::run_measured(page, scenario, host, surface, |screen| {
             for action in &scenario.actions {
                 screen.action(action)?;
             }
+            screen.rests = rests;
             let (layers, image) = rasterize_screen(screen, backing, pixel_limit, paint)?;
             finish(screen, layers, image)
         })
@@ -756,10 +781,11 @@ fn command_using(
 ) -> Result<String, String> {
     let mut options = OPTIONS.to_vec();
     options.extend(["--scenario", "--all"]);
-    let parsed = Arguments::parse("shot", args, &options, &["--dark", "--rtl", "--tree"])?;
+    let parsed = Arguments::parse("shot", args, &options, &["--dark", "--light", "--rtl", "--tree"])?;
     let all = parsed.values.get("--all");
     let selected = parsed.values.get("--scenario").copied();
     let dark = parsed.flags.contains("--dark");
+    let light = parsed.flags.contains("--light");
     let rtl = parsed.flags.contains("--rtl");
     parsed.require("shot", if all.is_some() { 1..=1 } else { 2..=2 })?;
     if all.is_some() && (selected.is_some() || dark) {
@@ -782,6 +808,8 @@ fn command_using(
         let mut scenario = scenarios.resolve(name)?.clone();
         if dark {
             scenario.theme = Some("dark".into());
+        } else if light {
+            scenario.theme = Some("light".into());
         }
         if rtl {
             scenario.direction = Some("rtl".into());

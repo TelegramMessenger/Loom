@@ -305,6 +305,41 @@ Text("ok")"#,
 }
 
 #[test]
+fn a_declared_local_checks_the_value_it_waits_for() {
+    let page = |local: &str| {
+        format!(
+            "type Entry {{ id: int }}\nstate n = 0\nasync func number() -> int {{ return 1 }}\nasync func text() -> string {{ return \"a\" }}\nasync func maybe() -> int? {{ return nil }}\nasync func loose() {{ return 1 }}\nButton(\"Go\") {{\n    {local}\n}}\nText(str(n))"
+        )
+    };
+    for (local, expected) in [
+        ("let v: int = await text()", "expected int, got string"),
+        ("var v: int = await text()", "expected int, got string"),
+        ("let v: int = await maybe()", "expected int, got int?"),
+        ("let v: int = str(await number())", "expected int, got string"),
+        ("let v: int = \"\\(await number())\"", "expected int, got string"),
+        ("let v: int = n > 1 ? \"a\" : await number()", "expected int, got string"),
+        ("let v: [int] = [str(await number())]", "expected int, got string"),
+        ("let v: Entry = [id: str(await number())]", "expected int, got string"),
+    ] {
+        rejects(&page(local), &format!("8:5: {expected}"));
+    }
+    for local in [
+        "let v: int = await number()",
+        "let v: double = await number()",
+        "let v: int? = await maybe()",
+        "let v: int = await maybe() ?? 1",
+        "let v: string = await loose()",
+        "let v: string = str(await number())",
+        "let v: Entry = [id: await number()]",
+        "let v: [int] = [await number(), 2]",
+        "let v: int = await number() + 1",
+    ] {
+        let source = page(local);
+        assert_eq!(build(&source, Trust::App).err().map(|e| e.to_string()), None, "{source}");
+    }
+}
+
+#[test]
 fn compile_errors_for_await_outside_actions() {
     for (source, expected) in [
         (
@@ -612,3 +647,30 @@ fn async_timer_let_compound_event_param_and_unbound_param_parity() {
     }
 }
 
+#[test]
+fn an_awaited_function_returns_its_declared_type() {
+    for (function, expected) in [
+        ("async func load() -> int {\n    n = 1\n    return \"x\"\n}", "4:5: expected int, got string"),
+        ("func load() -> int {\n    n = 1\n    return \"x\"\n}", "4:5: expected int, got string"),
+        (
+            "async func load() -> int {\n    let text = \"x\"\n    if n > 1 {\n        return 1\n    }\n    return text\n}",
+            "7:5: expected int, got string",
+        ),
+        (
+            "type Entry { id: int }\nasync func load() -> Entry {\n    return [id: \"x\"]\n}",
+            "4:5: expected int, got string",
+        ),
+    ] {
+        rejects(&format!("state n = 0\n{function}\nButton(\"Go\") {{ let v = await load() }}\nText(str(n))"), expected);
+    }
+    for function in [
+        "async func load() -> int { return 1 }",
+        "async func load() -> double { return 1 }",
+        "async func load() -> int? { return nil }",
+        "async func load() { return \"x\" }",
+        "async func next() -> int { return 1 }\nasync func load() -> int { return await next() }",
+    ] {
+        let source = format!("state n = 0\n{function}\nButton(\"Go\") {{ let v = await load() }}\nText(str(n))");
+        assert_eq!(build(&source, Trust::App).err().map(|e| e.to_string()), None, "{source}");
+    }
+}
