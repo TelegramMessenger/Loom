@@ -175,7 +175,8 @@ pub(super) fn narrowed(input: &[u8], wide: impl Fn(&[u8]) -> Option<String>) -> 
         return None;
     }
     let mut output = input[..offset].to_vec();
-    for path in input[offset..].split(|byte| *byte == 0).take_while(|path| !path.is_empty()) {
+    let ended = input.iter().rposition(|byte| *byte == 0).map_or(offset, |last| (last + 1).max(offset));
+    for path in input[offset..ended].split(|byte| *byte == 0).take_while(|path| !path.is_empty()) {
         if std::str::from_utf8(path).is_ok() {
             output.extend_from_slice(path);
         } else {

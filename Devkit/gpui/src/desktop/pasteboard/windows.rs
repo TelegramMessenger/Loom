@@ -313,6 +313,7 @@ mod tests {
         fails: Option<u32>,
         taken: Option<Vec<(u32, Vec<u8>)>>,
         changes_when_read: bool,
+        changes_when_listed: bool,
         lost: bool,
         cancelled: bool,
         cancels_when_opened: Option<usize>,
@@ -337,7 +338,8 @@ mod tests {
         }
 
         fn formats(&self) -> Vec<u32> {
-            let state = self.state();
+            let mut state = self.state();
+            state.sequence += u32::from(state.changes_when_listed);
             state.order.clone().unwrap_or_else(|| state.offers.iter().map(|(format, _)| *format).collect())
         }
 
