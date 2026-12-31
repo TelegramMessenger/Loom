@@ -1172,6 +1172,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
 }
 
 extension LoomMacPageView: LoomHitRoutingHost, LoomOverlayEffectHost {
+    var isRightToLeftLayout: Bool { userInterfaceLayoutDirection == .rightToLeft }
     var ownHit: LoomPlatformView { self }
     var isHosted: Bool { superview != nil }
     func takesClick(at p: CGPoint) -> Bool {
