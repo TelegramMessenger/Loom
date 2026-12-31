@@ -2,9 +2,12 @@
 //!
 //! `themes.json` is written with the same bytes as `JSONSerialization` with
 //! `.prettyPrinted` and `.sortedKeys`, reusing the tools' Foundation-compatible
-//! writer (`export::pretty_with`, `protocol::printed`, `loom_strings::key_order`).
+//! writer (`json::pretty_with`, `json::printed`, `loom_strings::key_order`).
 
-use crate::{Record, Value, export::pretty_with, json, protocol::printed};
+use loom_compiler::{
+    Record, Value,
+    json::{self, pretty_with, printed},
+};
 use loom_runtime::{display::Rgba, host::TextStyles};
 use loom_strings::key_order;
 use std::{
