@@ -641,6 +641,86 @@ fn select_columns(editor: &mut Editor, first: usize, last: usize) {
 }
 
 #[test]
+fn a_wide_table_scrolls_sideways_with_the_wheel() {
+    let Kind::Table(mut table) = table(["Cell", "Cell"]).kind else { unreachable!() };
+    table.column_widths = vec![200.; 6];
+    let editor = editor(vec![block("table", Kind::Table(table))], 4, 4);
+    let Kind::Table(table) = &editor.document().blocks[0].kind else { unreachable!() };
+    let mut columns = table.layout_columns(368., 0.);
+    assert!(columns.wheel(-30., 2.));
+    assert_eq!(columns.scroll_x(), 30.);
+    assert!(!columns.wheel(0., -30.));
+    assert!(!columns.wheel(-30., 30.));
+    assert_eq!(columns.scroll_x(), 30.);
+    assert!(columns.wheel(-500., 0.));
+    assert_eq!(columns.scroll_x(), 299.);
+    assert!(columns.wheel(-5., 0.));
+    assert_eq!(columns.scroll_x(), 299.);
+    assert!(columns.wheel(500., 0.));
+    assert_eq!(columns.scroll_x(), 0.);
+}
+
+#[test]
+fn a_column_handle_selects_the_column_under_it_after_scrolling() {
+    let mut editor = editor(vec![table(["left", "right"])], 4, 4);
+    let Kind::Table(table) = &editor.document().blocks[0].kind else { unreachable!() };
+    let mut columns = table.layout_columns(180., 0.);
+    assert_eq!(columns.column_at(92.), Some(0));
+    assert!(columns.wheel(-30., 2.));
+    assert_eq!(columns.column_at(81.49), Some(0));
+    assert_eq!(columns.column_at(81.5), Some(1));
+    let column = columns.column_at(92.).unwrap();
+    select_columns(&mut editor, column, column);
+    editor.execute(Command::TableMenu(TableAction::DeleteColumns));
+    assert_eq!(shape(&editor.document().blocks), "table('left')");
+    editor.execute(Command::Undo);
+    assert_eq!(shape(&editor.document().blocks), "table('left'|'right')");
+}
+
+#[test]
+fn revealing_a_column_leaves_room_on_either_side_until_the_grid_edge() {
+    let mut editor = editor(vec![paragraph("p", "")], 1, 1);
+    editor.execute(Command::InsertTable { rows: 1, columns: 6 });
+    let Kind::Table(table) = &editor.document().blocks[0].kind else { unreachable!() };
+    let mut columns = table.layout_columns(368., 0.);
+    assert!(!columns.reveal(1));
+    assert!(columns.reveal(3));
+    assert_eq!(columns.scroll_x(), 93.);
+    assert!(!columns.reveal(3));
+    assert!(columns.reveal(5));
+    assert_eq!(columns.scroll_x(), 299.);
+    assert!(columns.reveal(2));
+    assert_eq!(columns.scroll_x(), 207.);
+    assert!(!columns.reveal(usize::MAX));
+    assert!(columns.reveal(0));
+    assert_eq!(columns.scroll_x(), 0.);
+}
+
+#[test]
+fn resizing_columns_keeps_their_proportions_and_clamps_the_scroll() {
+    let Kind::Table(mut table) = table(["a", "b"]).kind else { unreachable!() };
+    table.column_widths = vec![100., 300.];
+    let narrow = table.layout_columns(403., 30.);
+    assert_eq!(narrow.scroll_x(), 10.);
+    assert_eq!(narrow.column_range(0), Some(-9.0..101.));
+    assert_eq!(narrow.column_range(1), Some(102.0..402.));
+    let mut wide = table.layout_columns(603., narrow.scroll_x());
+    assert_eq!(wide.column_range(0), Some(1.0..151.));
+    assert_eq!(wide.column_range(1), Some(152.0..602.));
+    assert_eq!(wide.column_range(2), None);
+    assert_eq!(wide.scroll_x(), 0.);
+    assert!(!wide.wheel(-30., 2.));
+    assert!(!wide.reveal(1));
+
+    table.bordered = false;
+    table.column_widths.fill(0.);
+    let even = table.layout_columns(300., 0.);
+    assert_eq!(even.column_range(0), Some(0.0..150.));
+    assert_eq!(even.column_range(1), Some(150.0..300.));
+    assert_eq!(even.column_at(150.), Some(1));
+}
+
+#[test]
 fn a_column_put_under_a_wide_cell_widens_it_and_goes_with_it() {
     let mut editor = editor(vec![spanning()], 0, 0);
     select_columns(&mut editor, 0, 0);
