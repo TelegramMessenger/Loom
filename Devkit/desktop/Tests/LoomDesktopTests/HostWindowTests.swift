@@ -143,6 +143,16 @@ final class HostWindowTests: DocumentsCase {
         }
     }
 
+    func testADocumentCanOpenWithoutTheFocus() throws {
+        for accepts in [true, false] {
+            try write("page", "meta acceptsFocus = \(accepts)\nstate text = \"\"\nTextField(\"Text\", text: $text).id(\"field\").frame(width: 200, height: 30)")
+            try start()
+            try tap("field")
+            XCTAssertEqual(page?.holdsKeyboard, accepts)
+            XCTAssertEqual(page?.focus(on: "field"), true)
+        }
+    }
+
     func testAPageKeepsTheExactColorOfItsBackground() throws {
         try write("plain", "title \"Plain\"\nmeta background = \"#efeff3\"\nSpacer()")
         try write("alone", "meta background = \"#efeff3\"\nSpacer()")
