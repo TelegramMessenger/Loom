@@ -251,10 +251,8 @@ fn a_double_click_takes_one_word_where_words_have_no_spaces_between_them() {
             let at = [x + width * (f64::from(step) + 0.5) / 200., y + height / 2.];
             let place = [num(at[0]), num(at[1]), int(0), flag(true)];
             let reply = page.reply(&place, &[list(&[int(0), num(at[0]), num(at[1]), int(2)])]);
-            let mut state = Reader(&reply);
-            state.take(5);
-            let changes = state.count();
-            state.take(5 * changes + 4);
+            let start = reply.windows(4).position(|mark| mark == b"LPT1").unwrap() + 4;
+            let mut state = Reader(&reply[start..]);
             state.text();
             state.take(12);
             let word = state.text();
