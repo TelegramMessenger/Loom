@@ -1,16 +1,8 @@
 import CLoomHost
 import Foundation
+@_exported import HostInput
 import PlatformLinux
 import PlatformServices
-
-enum HostMainQueue {
-    static var wake: () -> Void = { loom_host_signal() }
-
-    static func async(_ work: @escaping () -> Void) {
-        DispatchQueue.main.async(execute: work)
-        wake()
-    }
-}
 
 extension PortalFilePanels {
     convenience init(bus: PortalBus) { self.init(bus: bus, deliver: HostMainQueue.async) }

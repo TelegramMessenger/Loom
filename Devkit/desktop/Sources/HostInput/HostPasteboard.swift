@@ -3,19 +3,28 @@ import CLoomHost
 import Foundation
 import PlatformServices
 
+package enum HostMainQueue {
+    package static var wake: () -> Void = { loom_host_signal() }
+
+    package static func async(_ work: @escaping () -> Void) {
+        DispatchQueue.main.async(execute: work)
+        wake()
+    }
+}
+
 public final class HostPasteboard: PlatformPasteboard {
     private static let shared = HostPasteboard()
     private static let calls = NSLock()
     private static let scheduleLock = NSLock()
     private static var received: Data?
-    private static var scheduler: (@escaping () -> Void) -> Void = onMain
+    private static var scheduler: (@escaping () -> Void) -> Void = HostMainQueue.async
 
     private init() {}
 
     public static func connect(schedule: ((@escaping () -> Void) -> Void)? = nil) -> HostPasteboard? {
         #if os(Linux)
         signal(SIGPIPE, SIG_IGN)
-        scheduleLock.withLock { scheduler = schedule ?? onMain }
+        scheduleLock.withLock { scheduler = schedule ?? HostMainQueue.async }
         return loom_pasteboard_connect({ offer in
             let run = HostPasteboard.scheduleLock.withLock { HostPasteboard.scheduler }
             run { offer() }
@@ -23,11 +32,6 @@ public final class HostPasteboard: PlatformPasteboard {
         #else
         return shared
         #endif
-    }
-
-    private static func onMain(_ work: @escaping () -> Void) {
-        DispatchQueue.main.async(execute: work)
-        loom_host_signal()
     }
 
     public static func png(_ image: PlatformImage) -> Data? {
