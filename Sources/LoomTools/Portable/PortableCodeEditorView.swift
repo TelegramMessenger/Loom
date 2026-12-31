@@ -1,5 +1,8 @@
-#if LOOM_PORTABLE
+#if canImport(AppKit) && !LOOM_PORTABLE
+import AppKit
+#else
 import Foundation
+#endif
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -69,8 +72,23 @@ public final class LoomCodeEditorView: LoomHostView {
         view.handle("resize", [.double(Double(bounds.width)), .double(Double(bounds.height)), .double(Double(Self.advance))])
     }
 
+    #if LOOM_PORTABLE
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
+        fit()
+    }
+    #else
+    required init?(coder: NSCoder) { fatalError() }
+
+    public override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        fit()
+    }
+
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool { takesShortcut(event) || super.performKeyEquivalent(with: event) }
+    #endif
+
+    private func fit() {
         view.frame = bounds
         resize()
     }
@@ -83,7 +101,9 @@ public final class LoomCodeEditorView: LoomHostView {
             view.handle("leave")
             return
         }
+        #if LOOM_PORTABLE
         keys = LoomPortableInput.shared.monitor([.keyDown]) { [weak self] event in self?.takesShortcut(event) == true }
+        #endif
         wearTheme()
     }
 
@@ -196,4 +216,3 @@ public final class LoomCodeEditorView: LoomHostView {
         view.handle("document", [.int(range.location), .int(range.length), doc.record])
     }
 }
-#endif
