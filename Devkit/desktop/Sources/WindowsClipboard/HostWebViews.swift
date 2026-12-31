@@ -13,12 +13,12 @@ public protocol HostWebPane: PlatformHost {
     func pageOffersKey(_ name: String, modifiers: UInt32) -> Bool
 }
 
-public final class HostWebViews: WindowsWebHost {
+public final class HostWebViews: WindowsWebHost, PlatformWebViews {
     public static var makePane: () -> HostWebPane? = { nil }
     fileprivate static var pages: [UInt32: HostWebPage] = [:]
     private static var lastID: UInt32 = 0
     private static let observes: Void = loom_web_observe({ id, navigation, kind, flags, url in
-        HostWebViews.pages[id]?.allows(navigation, kind: kind, flags: flags, String(cString: url)) ?? false
+        HostWebViews.pages[id]?.decide(navigation, kind: kind, flags: flags, String(cString: url)) ?? false
     }, { id, key, modifiers in
         HostWebViews.pages[id]?.pane?.pageOffersKey(String(cString: key), modifiers: modifiers) ?? false
     }, { id, kind, number, value, first, second in
@@ -27,6 +27,12 @@ public final class HostWebViews: WindowsWebHost {
     private let folder: URL
 
     public init(folder: URL) { self.folder = folder }
+
+    public func makeView(_ setup: PlatformWebViewSetup, _ handler: @escaping (PlatformWebEvent) -> Void) -> PlatformWebView {
+        WindowsWebViews(host: self).makeView(setup, handler)
+    }
+
+    public func canLoad(scheme: String) -> Bool { DesktopWebView.canLoad(scheme: scheme) }
 
     static var lastPage: HostWebPage? { pages[lastID] }
     public static var isAvailable: Bool { loom_web_available() }
@@ -149,11 +155,15 @@ public final class HostWebPage {
         loom_web_place_under(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale), place.covers.map(LoomWebArea.init), place.covers.count, place.isReachable, place.isDark)
     }
 
-    fileprivate func allows(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {
-        let kinds: [WindowsWebNavigation.Kind] = [.reload, .history, .newDocument]
+    fileprivate func decide(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {
+        let kinds: [WindowsWebNavigation.Kind] = [.newDocument, .reload, .history]
         let request = WindowsWebNavigation(id: navigation, url: url, kind: kinds.indices.contains(Int(kind)) ? kinds[Int(kind)] : .newDocument,
-                                           isUserInitiated: flags & 1 != 0, isRedirect: flags & 2 != 0, hasBody: flags & 4 != 0)
-        return (flags & 8 != 0 ? client?.allowsFrame(request) : client?.allows(request)) ?? false
+                                           isUserInitiated: flags & 1 != 0, isRedirect: flags & 2 != 0, hasBody: flags & 4 != 0, isFrame: flags & 8 != 0)
+        client?.receive(.decide(request) { [weak self] allowed in
+            guard let self, HostWebViews.pages[id] === self else { return }
+            loom_web_answer(id, navigation, allowed ? 1 : 0)
+        })
+        return false
     }
 
     fileprivate func receive(_ kind: UInt32, _ number: UInt64, _ value: Int32, _ first: String, _ second: String) {
