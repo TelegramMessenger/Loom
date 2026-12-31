@@ -392,9 +392,8 @@ impl Screen<'_> {
             let symbols = host
                 .symbols()
                 .map(|draws| move |name: &str| draws(name, dark));
-            let environment = Environment::new(&strings, &[])
-                .map_err(reason)?
-                .with_translations(p.translations.clone())
+            let environment = Environment::new(&strings, &[]).map_err(reason)?;
+            let environment = super::strings::translated(environment, &strings, &p.translations)
                 .with_millisecond_clock()
                 .with_test_clock_order()
                 .with_pure_host(&mocks)
@@ -1319,8 +1318,8 @@ impl Screen<'_> {
             }
             let mut events = Vec::new();
             for (focus, arguments) in [
-                (previous, &[Input::Bool(false)]),
-                (current, &[Input::Bool(true)]),
+                (previous, &[Input::Bool(false), Input::Bool(false), Input::Bool(true)]),
+                (current, &[Input::Bool(true), Input::Bool(true), Input::Bool(true)]),
             ] {
                 if let Some((at, identity)) = focus
                     && let Some(i) = self.follow(at, identity)
@@ -1942,7 +1941,9 @@ impl Screen<'_> {
         if !self.ancestors(index).any(|i| {
             page.element(i)
                 .is_some_and(|e| page.pose(e) != Default::default())
-                || self.prop(i, PropKey::Transform).is_some()
+                || [PropKey::Transform, PropKey::OffsetX, PropKey::OffsetY]
+                    .iter()
+                    .any(|&key| self.prop(i, key).is_some())
         }) {
             return Ok(None);
         }
@@ -2023,9 +2024,9 @@ impl Resolver for ScreenResolver<'_, '_> {
         _: fn(Vec<Instr>) -> Result<Value, String>,
     ) -> Result<Value, String> {
         let screen = self.0.borrow();
-        let environment = Environment::new(&screen.strings, &[])
-            .map_err(reason)?
-            .with_translations(screen.translations.clone());
+        let environment = Environment::new(&screen.strings, &[]).map_err(reason)?;
+        let environment =
+            super::strings::translated(environment, &screen.strings, screen.translations);
         let environment = match screen.system {
             Some(system) => system(environment),
             None => environment,
