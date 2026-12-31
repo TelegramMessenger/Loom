@@ -5,6 +5,8 @@ import LoomCore
 @_exported import struct LoomCore.LoomBarButtonSpec
 @_exported import struct LoomCore.LoomCall
 @_exported import class LoomCore.LoomCallToken
+@_exported import typealias LoomCore.LoomColor
+@_exported import typealias LoomCore.LoomColorSpace
 @_exported import struct LoomCore.LoomCompilationFailure
 @_exported import struct LoomCore.LoomCompletionHints
 @_exported import struct LoomCore.LoomComponentContract
@@ -12,6 +14,7 @@ import LoomCore
 @_exported import class LoomCore.LoomDocumentEvaluator
 @_exported import class LoomCore.LoomDocumentValue
 @_exported import protocol LoomCore.LoomEnvironment
+@_exported import typealias LoomCore.LoomFont
 @_exported import class LoomCore.LoomFunction
 @_exported import enum LoomCore.LoomHostModules
 @_exported import class LoomCore.LoomLibraries
@@ -33,9 +36,6 @@ import LoomCore
 @_exported import struct LoomGeometry.System
 @_exported import func LoomGeometry.floorToScreenPixels
 public typealias DocumentID = String
-public typealias LoomColor = LoomCore.LoomColor
-public typealias LoomColorSpace = LoomCore.LoomColorSpace
-public typealias LoomFont = LoomCore.LoomFont
 public typealias Rules = LoomCore.LoomRules
 public typealias RowID = String
 public typealias Value = LoomCore.Value
