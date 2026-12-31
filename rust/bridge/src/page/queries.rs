@@ -458,6 +458,32 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let rows = page.told(&Protected, area, &mut live.metrics).ok()??;
             return super::frame::told(&rows, &[], page.snapshot().ok()?, true, &mut Vec::new());
         }
+        [Input::Text("hostedAccess"), Input::List(parts)] => {
+            use loom_runtime::access::{Allowed, HostedPart, HostedValue, ToldRole};
+            for part in parts {
+                let &Input::List(&[role, view_role, Input::Bool(is_secret), Input::Bool(is_enabled), Input::Int(offers), Input::Text(label), value]) = part else { return None };
+                let told = HostedPart {
+                    role: match role { Input::Null => None, Input::Text(name) => Some(name), _ => return None },
+                    view_role: match view_role { Input::Null => None, Input::Int(code) => ToldRole::coded(u32::try_from(code).ok()?), _ => return None },
+                    is_secret,
+                    is_enabled,
+                    offers: Allowed(u32::try_from(offers).ok()?),
+                    label,
+                    value: match value {
+                        Input::Null => HostedValue::Nothing,
+                        Input::Bool(on) => HostedValue::State(on),
+                        Input::Int(n) => HostedValue::Number(n),
+                        Input::Text(text) => HostedValue::Text(text),
+                        _ => return None,
+                    },
+                }.told();
+                w.u32(told.role as u32)?;
+                w.u32(told.allowed.0)?;
+                w.byte(told.on.map_or(0, |on| 1 + u8::from(on)))?;
+                w.string(&told.label)?;
+                w.string(&told.value)?;
+            }
+        }
         [Input::Text("keepViewSize"), width, height] => {
             use super::interaction::scalar;
             let size = loom_runtime::layout::box_model::Size { width: scalar(width)?, height: scalar(height)? };
@@ -6193,11 +6219,39 @@ fn a_page_tells_what_a_wheel_and_a_finger_scroll_at_a_point() {
         (format!("state v = 0.5\n{}", tall(r#"Slider(value: $v).vertical().disabled(true).frame(width: 90, height: 60)"#)), WHEEL | TOUCH),
         (format!("state v = 0.5\n{}", tall(r#"Slider(value: $v).frame(width: 90, height: 60)"#)), WHEEL | TOUCH),
     ] as [(String, u8); 14] {
+        let source = format!("{}.id(\"box\")", source.trim_end());
         let id = host::tests::hosted_document(&super::motion_tests::test_document(&source), 1);
-        let found = query(id, &[Input::Text("scrollsAt"), Input::Int(50), Input::Int(30)]);
+        let frame = query(id, &[Input::Text("rect"), Input::Text("box"), Input::Bool(true)]).unwrap();
+        let origin = |at: usize| f64::from_le_bytes(frame[at..at + 8].try_into().unwrap());
+        let found = query(id, &[Input::Text("scrollsAt"), Input::Double(origin(0) + 50.), Input::Double(origin(8) + 30.)]);
         assert_eq!(found.as_deref(), Some(&[expected][..]), "{source}");
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn a_page_words_what_a_hosted_view_says_about_its_parts() {
+    let id = host::tests::hosted_document(&super::motion_tests::test_document("Rect()"), 1);
+    let part = |role, label, value| [role, Input::Int(15), Input::Bool(false), Input::Bool(true), Input::Int(1 << 5 | 1 << 9), Input::Text(label), value];
+    let (mute, name, row) = (
+        part(Input::Text("checkBox"), "Mute", Input::Int(1)),
+        part(Input::Text("staticText"), "Name", Input::Text("Ann")),
+        part(Input::Null, "", Input::Null),
+    );
+    let told = query(id, &[Input::Text("hostedAccess"), Input::List(&[Input::List(&mute), Input::List(&name), Input::List(&row)])]).unwrap();
+    let mut expected = Vec::new();
+    for (role, on, label) in [(2u32, 2u8, "Mute"), (4, 0, "Name, Ann"), (15, 0, "")] {
+        expected.extend(role.to_le_bytes());
+        expected.extend((1u32 << 5).to_le_bytes());
+        expected.push(on);
+        expected.extend((label.len() as u32).to_le_bytes());
+        expected.extend(label.as_bytes());
+        expected.extend(0u32.to_le_bytes());
+    }
+    assert_eq!(told, expected);
+    let short = &mute[..6];
+    assert!(query(id, &[Input::Text("hostedAccess"), Input::List(&[Input::List(short)])]).is_none());
+    assert!(crate::free(id));
 }
 
 #[test]
