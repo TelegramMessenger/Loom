@@ -14,6 +14,7 @@ enum Usage {
     Truncation,
     Design,
     Transition,
+    Justify,
 }
 
 const TIMINGS: &[&str] = &["linear", "easeIn", "easeOut", "easeInOut", "default"];
@@ -22,6 +23,7 @@ const CURVES: &[&str] =
 pub(crate) const WEIGHTS: &[&str] =
     &["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"];
 pub(crate) const ALIGNMENTS: &[&str] = &["leading", "center", "trailing", "natural"];
+const JUSTIFICATIONS: &[&str] = &["start", "center", "end", "spaceBetween"];
 pub(crate) const CURSORS: &[&str] = &[
     "arrow",
     "pointingHand",
@@ -236,6 +238,18 @@ impl Usage {
             Self::Keyframe => {
                 Some(format!("doesn't know the curve \"{text}\" and runs with \"linear\"{}", advice(text, TIMINGS)))
             }
+            Self::Justify
+                if matches!(
+                    text,
+                    "start" | "center" | "end" | "spaceBetween" | "top" | "leading" | "middle" | "bottom" | "trailing"
+                ) =>
+            {
+                None
+            }
+            Self::Justify => Some(format!(
+                "doesn't know the justification \"{text}\" and centres the content{}",
+                advice(text, JUSTIFICATIONS)
+            )),
             Self::Cursor | Self::Blend | Self::Truncation | Self::Design => self.unknown(text),
             Self::Transition => Self::unknown_transition(text),
         }
@@ -334,6 +348,7 @@ impl Codegen<'_> {
             PropKey::Truncation => Some(Usage::Truncation),
             PropKey::FontDesign => Some(Usage::Design),
             PropKey::Transition => Some(Usage::Transition),
+            PropKey::Justify => Some(Usage::Justify),
             _ => None,
         };
         if let Some(usage) = usage {
