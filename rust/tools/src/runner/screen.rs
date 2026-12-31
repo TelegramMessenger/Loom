@@ -222,6 +222,7 @@ pub(super) struct Screen<'a> {
     pub(super) settled: bool,
     keyboard: Option<Box<Keyboard>>,
     is_window: bool,
+    pub(super) rests: bool,
     pub(super) games: Option<Box<super::drive::games::Games>>,
     pub(super) turn: Option<super::drive::pager::Turn>,
     journal: Option<Rc<Log>>,
@@ -477,6 +478,7 @@ impl Screen<'_> {
                 settled: false,
                 keyboard: None,
                 is_window: false,
+                rests: false,
                 games: None,
                 turn: None,
                 journal: p.journal.clone(),
@@ -562,6 +564,7 @@ impl Screen<'_> {
     pub(super) fn draw_at(&mut self, grid: Grid, display: &mut Display) -> bool {
         let mut stage = Stage::at(self.time / 1000.);
         stage.reduces_motion = self.reduces_motion();
+        stage.rests = self.rests;
         let size = self.viewport.size;
         self.viewport.page.display_at(stage, size, grid, display)
     }

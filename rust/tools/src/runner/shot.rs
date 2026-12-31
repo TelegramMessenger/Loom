@@ -565,6 +565,7 @@ pub fn command_with_host(
             include_tree,
             backing: HostedShot::BACKING,
             pixel_limit: None,
+            rests: false,
             background: Some(window_background(&palette, dark)),
             palette: None,
             rows: super::screen::RowWindow::Standard,
@@ -592,6 +593,7 @@ pub struct HostedShot<'a> {
     include_tree: bool,
     backing: f64,
     pixel_limit: Option<u64>,
+    rests: bool,
     background: Option<[f32; 4]>,
     palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
     rows: super::screen::RowWindow,
@@ -622,6 +624,7 @@ impl<'a> HostedShot<'a> {
             include_tree: false,
             backing,
             pixel_limit: Some(remaining_pixels),
+            rests: true,
             background,
             palette,
             rows: super::screen::RowWindow::Deferred,
@@ -678,6 +681,7 @@ impl<'a> HostedShot<'a> {
             scenario,
             backing,
             pixel_limit,
+            rests,
             palette,
             rows,
             pictures,
@@ -695,6 +699,7 @@ impl<'a> HostedShot<'a> {
             for action in &scenario.actions {
                 screen.action(action)?;
             }
+            screen.rests = rests;
             let (layers, image) = rasterize_screen(screen, backing, pixel_limit, paint)?;
             finish(screen, layers, image)
         })
