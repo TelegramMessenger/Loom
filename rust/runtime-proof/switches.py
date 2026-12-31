@@ -1,6 +1,7 @@
-"""Plays the events of switches-swift.txt in LoomDesktop and writes down what the Swift engine did.
+"""Plays the events of switches-swift.txt in the LoomDesktop of an earlier revision and writes down what its Swift engine did.
 
-python3 -B rust/runtime-proof/switches.py dist/LoomDesktop dist/loom-runtime-record
+git worktree add ../loom-swift e5c5cba804d3f6a12994f3dca348771c58b44c73 && ../loom-swift/Devkit/desktop/package.sh
+python3 -B rust/runtime-proof/switches.py ../loom-swift/Devkit/desktop/dist/LoomDesktop dist/loom-runtime-record
 
 A line is an event and the line of text the page shows after it: what the handlers were called with and the states.
 """
