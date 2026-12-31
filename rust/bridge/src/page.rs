@@ -4689,6 +4689,8 @@ VStack {
 }
 
 #[cfg(test)]
+mod feed_place_tests;
+#[cfg(test)]
 mod history_tests;
 
 #[test]
