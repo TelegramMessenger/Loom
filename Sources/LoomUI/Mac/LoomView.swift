@@ -525,7 +525,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var retiredSlots: [Element] = [], controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:], adoptedNatives: [String: LoomNativeControl] = [:], adoptedNativeIds = Set<ObjectIdentifier>()
     var controlTimelineStop: (() -> Void)?
     private var lastLiveNatives = Set<ObjectIdentifier>(), nativeAppearSuppressed = false
-    var eventPassed = false
     private var reusableMedia: [String: [LoomNativeControl]] = [:], nativeOrder: [ObjectIdentifier: Int]?
     var hostedSprites: [ObjectIdentifier: Element] {
         return rustPage?.sprites ?? [:]
@@ -3651,20 +3650,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         hoverWindowPoint = windowPoint
         return true
-    }
-
-    private func isCoveredByViewAbove(at windowPoint: CGPoint) -> Bool {
-        let content = window?.contentView
-        var child: NSView = self
-        while child !== content, let parent = child.superview {
-            let siblings = parent.subviews
-            if let index = siblings.lastIndex(where: { $0 === child }), index + 1 < siblings.count {
-                let pointInParent = parent.convert(windowPoint, from: nil)
-                for sibling in siblings[(index + 1)...] where sibling.hitTest(pointInParent) != nil { return true }
-            }
-            child = parent
-        }
-        return false
     }
 
     private var lastPointerMove: (timestamp: TimeInterval, location: CGPoint, number: Int, renders: Int)?

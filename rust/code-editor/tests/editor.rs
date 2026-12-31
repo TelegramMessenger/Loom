@@ -274,6 +274,20 @@ fn a_late_or_finished_completion_is_not_shown() {
 }
 
 #[test]
+fn a_short_editor_scrolls_to_the_selected_completion() {
+    let mut page = Page::new("V", 1, "loom");
+    page.send("resized", &[Value::Double(600.), Value::Double(128.), Value::Double(7.5)]);
+    page.complete(0, 1, &["Va", "Vb", "Vc", "Vd", "Ve"]);
+    assert_eq!(field(&page.states["completionFrame"], "h"), &Value::Double(128.));
+    page.press("down", &[]);
+    page.press("down", &[]);
+    assert_eq!(page.told("scroll"), None);
+    page.press("down", &[]);
+    assert_eq!(page.states["selected"], Value::Int(3));
+    assert_eq!(page.told("scroll"), Some(&[word("completions"), Value::Double(40.)][..]));
+}
+
+#[test]
 fn a_new_list_of_completions_starts_at_its_top() {
     let mut page = Page::new("V", 1, "loom");
     let labels: Vec<_> = (0..20).map(|index| format!("V{index}")).collect();
@@ -430,6 +444,20 @@ fn a_hint_keeps_its_width_when_the_whole_text_is_replaced() {
     assert_eq!(width(&page), Some(342.5));
     page.edit("set", &[("text", word("new"))]);
     assert_eq!((page.text(), width(&page)), ("new", Some(342.5)));
+}
+
+#[test]
+fn find_counts_matches_that_select_a_whole_emoji() {
+    for (text, query) in [("👍🏽 👋🏽", "🏽"), ("👩‍💻 👩‍🚀", "👩")] {
+        let mut page = Page::new(text, 0, "loom");
+        page.shortcut(3, &["cmd"], false);
+        page.send("query", &[word(query)]);
+        assert_eq!((page.selection(), page.states["found"].as_str()), ([0, 1], Some("1 of 2")));
+        page.send("find", &[word("next")]);
+        assert_eq!((page.selection(), page.states["found"].as_str()), ([2, 3], Some("2 of 2")));
+        page.send("find", &[word("previous")]);
+        assert_eq!(page.states["found"].as_str(), Some("1 of 2"));
+    }
 }
 
 #[test]

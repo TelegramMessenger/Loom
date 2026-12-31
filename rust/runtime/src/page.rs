@@ -1797,6 +1797,10 @@ impl<'doc> Page<'doc> {
         Some((thumb.position(time), controls.step_wake(time)))
     }
 
+    pub fn wake_for_every_frame(&mut self) {
+        self.display.wake_for_every_frame();
+    }
+
     pub fn schedule_without(&self, turns: bool) -> (bool, f64) {
         let (immediate, frame, due) = self.schedule(turns);
         (immediate || frame, due)
@@ -2064,6 +2068,11 @@ impl<'doc> Page<'doc> {
         self.snapshot()
     }
 
+    pub fn follow_session(&mut self, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        if self.layout.follows(&self.session) { return Ok(()) }
+        self.catch_up(surface, host)
+    }
+
     fn catch_up(&mut self, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
         self.step_events(&[], &[], surface, host, false, false)?;
         self.look_again(surface, host)
@@ -2301,7 +2310,7 @@ impl<'doc> Page<'doc> {
                     turns
                 })),
                 AccessAction::StepField(..) | AccessAction::SetField(..) if node.role == access::Role::TimePicker => {
-                    access::change_time(&mut self.session, instance, action)
+                    access::change_time(&mut self.session, &mut self.layout, instance, action)
                 }
                 AccessAction::Token(_) | AccessAction::Chart(_) => change.map_or(Ok(true), |change| dispatch(change).map(|_| true)),
                 _ if !node.has_actions() => Ok(false),
@@ -4749,7 +4758,7 @@ impl<'doc> Page<'doc> {
         use crate::controls::{keyboard::{focused_key, KeyResult}, widgets::Kind};
         if !self.tab_visible(at) { return None; }
         let control = self.interaction.as_ref()?.view.targets().get(at as usize)?.control;
-        Some(control.kind != Kind::Field && focused_key(key, control) != KeyResult::Pass)
+        Some(control.kind != Kind::Field && (key.is_empty() || focused_key(key, control) != KeyResult::Pass))
     }
 
     pub fn tab_visible(&mut self, at: u32) -> bool {

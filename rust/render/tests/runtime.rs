@@ -2167,6 +2167,8 @@ fn endless_marks_stand_still_in_an_inactive_window_and_resume_without_a_jump() {
         assert!(moving || due.is_finite(), "{mark} should schedule while active");
         page.step(&[], &[], surface(1.7, true), &mut Lines).unwrap();
         let held = picture(&page);
+        let turn = |page: &Page<'_>| page.snapshot().unwrap().display.drawing().unwrap().turn();
+        let held_turn = turn(&page);
         let mut inactive_frames = 0usize;
         let mut now = 1.7;
         loop {
@@ -2188,6 +2190,7 @@ fn endless_marks_stand_still_in_an_inactive_window_and_resume_without_a_jump() {
             page.step(&[], &[], surface(time, true), &mut Lines).unwrap();
             assert_eq!(page.motion_schedule(), (false, f64::INFINITY), "{mark} at {time}");
             assert_eq!(picture(&page), held, "{mark} drifted at {time}");
+            assert_eq!(turn(&page), held_turn, "{mark} was drawn again at {time}");
         }
         page.step(&[], &[], surface(3.1, false), &mut Lines).unwrap();
         assert_eq!(picture(&page), held, "{mark} jumped on resume");
@@ -2593,6 +2596,85 @@ ZStack {
         _ => None,
     }).collect::<Vec<_>>();
     assert_eq!(fills, widths);
+}
+
+#[test]
+fn a_lifted_group_is_drawn_above_a_lower_view_and_keeps_the_order_of_its_own() {
+    use loom_runtime::layout::tree::Kind;
+    let bytes = drawing_document(r#"
+ZStack {
+    Group {
+        Rect().background(.white).frame(width: 10, height: 20).zIndex(-1)
+        Rect().background(.white).frame(width: 12, height: 20)
+    }.zIndex(2)
+    Rect().background(.white).frame(width: 20, height: 20).zIndex(1)
+}
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let size = Size { width: 100., height: 100. };
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut display = Display::default();
+    page.display(size, Grid::default(), &mut display);
+    let widths = display.layers.iter()
+        .filter(|layer| page.layout.n(layer.element).kind == Kind::Rect)
+        .map(|layer| layer.frame.width).collect::<Vec<_>>();
+    assert_eq!(widths, [20., 10., 12.]);
+}
+
+#[test]
+fn moving_a_row_keeps_the_paint_order_set_by_z_index() {
+    use loom_runtime::{display::{Scene, Step}, host::Effect, layout::tree::Kind, model::Value, session::Event};
+
+    let bytes = drawing_document(r#"
+VStack {
+    for item in [1, 2] key item {
+        Rect().background(.white).frame(width: 20 + item, height: 20).zIndex(item)
+    }.onMove { emit("moved", from, to) }
+}
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let instance = session.instances().iter().position(|view| view.kind == Kind::ForEach as u8).unwrap() as u32;
+    let size = Size { width: 100., height: 100. };
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let mut draw = |session: &mut Session<'_>| {
+        page.show(session, &mut Lines, size).unwrap();
+        page.scene(size, Grid::default(), &mut scene);
+        scene.commands.iter().filter_map(|command| match command.step {
+            Step::Fill { shell, .. } => Some((shell.frame.width, shell.frame.y)),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+
+    let before = draw(&mut session);
+    session.step(&[Event::Move { instance, from: 0, to: 1 }]).unwrap();
+    let [Effect::Emit { name, args, .. }] = session.effects() else { panic!("expected a move event") };
+    assert_eq!(session.values().string(*name).unwrap(), "moved");
+    assert_eq!(args.as_slice(), [Value::Int(0), Value::Int(1)]);
+    let after = draw(&mut session);
+    assert_eq!(before.iter().map(|cell| cell.0).collect::<Vec<_>>(), [21., 22.]);
+    assert_eq!(after, [(21., before[1].1), (22., before[0].1)]);
+}
+
+#[test]
+fn a_key_entry_without_a_frame_covers_the_field_it_lies_over() {
+    use loom_runtime::layout::tree::Kind;
+    let bytes = drawing_document(r#"
+ZStack {
+    KeyEntry(text: "123", selection: [3, 3])
+}.frame(width: 240, height: 136)
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let size = Size { width: 240., height: 136. };
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut display = Display::default();
+    page.display(size, Grid::default(), &mut display);
+    let entries = display.layers.iter()
+        .filter(|layer| page.layout.n(layer.element).kind == Kind::KeyEntry)
+        .map(|layer| (layer.frame.width, layer.frame.height)).collect::<Vec<_>>();
+    assert_eq!(entries, [(240., 136.)]);
 }
 
 #[test]
@@ -4185,6 +4267,54 @@ fn a_ring_that_moves_slowly_asks_for_a_frame_only_when_it_has_moved() {
     let zigzag = "M0 0 H8 V1 H0 V2 H8 V3 H0 V4 H8 V5 H0 V6 H8 V7 H0 V8 H8";
     let mut page = open(zigzag, 0.9, ".animation(duration: 1, curve: \"linear\")");
     assert_eq!(look(&mut page, 1.).0, Some(1. / 60.));
+}
+
+#[test]
+fn a_clip_that_grows_evenly_asks_for_a_frame_only_when_its_edge_covers_the_next_pixel() {
+    use loom_runtime::{display::{Effect, Step}, page::{Page, Surface}};
+
+    let source = |width: &str, motion: &str| format!(r##"ZStack(alignment: .topLeading) {{
+        ZStack(alignment: .leading) {{ Rect().frame(width: 60, height: 12).fill("#ff0000") }}
+            .frame(width: 60, height: 12, alignment: .leading).clip()
+            .keyframes(width: {width}, duration: 8, {motion}) }}.fillWidth().fillHeight()"##);
+    let surface = |now: f64, backing: f64| Surface { grid: Grid { backing, ..Grid::default() }, ..beat(now) };
+    let look = |page: &mut Page<'_>, now: f64, backing: f64| {
+        let shot = page.step(&[], &[], surface(now, backing), &mut Room).unwrap();
+        let scene = shot.display.drawing().unwrap();
+        let edge = scene.commands.iter().find_map(|command| match &command.step {
+            Step::Group { effect: Effect::Clip(shell), .. } => Some(shell.frame.x + shell.frame.width),
+            _ => None,
+        });
+        (scene.next_wake(), edge)
+    };
+    let open = |source: &str| Page::open_bytes(compiled(source).leak(), Trust::App, &[], &[], beat(1.), &mut Room).unwrap();
+    for (width, backing) in [("[0, 40]", 1.), ("[0, 40]", 1.5), ("[0, 40]", 2.), ("[40, 0]", 1.), ("[40, 0]", 2.)] {
+        let source = source(width, "curve: \"linear\"");
+        let (mut page, mut each) = (open(&source), open(&source));
+        let (mut now, mut frames) = (1.02, 0);
+        while let (Some(wait), edge) = look(&mut page, now, backing) {
+            let edge = edge.unwrap_or(0.);
+            assert!(wait >= 1. / 60. - 1e-9, "{wait}");
+            let covers = |edge: f64| (edge * backing - 1. / 256.).ceil();
+            if wait > 1.01 / 60. {
+                let (_, last) = look(&mut each, now + wait - 3e-3, backing);
+                assert_eq!(covers(last.unwrap_or(0.)), covers(edge), "{width} x{backing} at {now} for {wait}");
+            }
+            (now, frames) = (now + wait, frames + 1);
+        }
+        assert!((8.98..9.05).contains(&now), "{width} x{backing}: {now}");
+        assert!((39. * backing..=43. * backing).contains(&f64::from(frames)), "{width} x{backing}: {frames}");
+    }
+    for (width, motion) in [("[0, 40]", "curve: \"easeOut\""), ("[0, 40]", "curve: \"linear\", opacity: [0, 1]")] {
+        assert_eq!(look(&mut open(&source(width, motion)), 2.03, 1.).0, Some(1. / 60.), "{motion}");
+    }
+    let round = source("[0, 40]", "curve: \"linear\"").replace(".clip()", ".cornerRadius(6).clip()");
+    assert_eq!(look(&mut open(&round), 2.03, 1.).0, Some(1. / 60.));
+
+    let (wait, edge) = look(&mut open(&source("[0, 40]", "curve: \"linear\", repeat: 1.125")), 9.625, 1.);
+    assert!((edge.unwrap() - 3.125).abs() < 1e-9 && (wait.unwrap() - (0.875 + 1. / 128.) / 5.).abs() < 1e-9, "{wait:?}");
+    let (wait, _) = look(&mut open(&source("[10.003906375, 11.003906375]", "curve: \"linear\"")), 1., 1.);
+    assert!(wait.unwrap() < 0.04, "{wait:?}");
 }
 
 #[test]
@@ -15318,3 +15448,104 @@ fn software_chart_draws_the_prepared_plot_and_labels() {
 mod checkmark;
 #[path = "runtime/pie_chart.rs"]
 mod pie_chart;
+
+#[test]
+fn ticks_run_before_the_frame_is_laid_out() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+
+    let bytes = drawing_document(r#"
+state total = 0.0
+on tick(dt) { total += dt }
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) { Mesh(.box) }.frame(width: 200, height: 200)
+"#);
+    let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::User, &[], &[], surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes.prepare(&page.snapshot().unwrap(), 1.).unwrap();
+    for now in [0., 0.05, 0.1] {
+        let frame = page.step(&[], &[], Surface { now, ..surface }, &mut Lines).unwrap();
+        scenes.prepare(&frame, 1.).unwrap();
+    }
+    let frame = page.snapshot().unwrap();
+    let total = frame.session.values().double(frame.session.state()[0]).unwrap();
+    assert!((total - 0.1).abs() <= 0.001, "{total}");
+}
+
+#[test]
+fn a_scene_that_is_slow_to_draw_ticks_less_often() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+
+    let bytes = drawing_document(r#"
+state ticks = 0
+on tick(dt) { ticks += 1 }
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) { Mesh(.box) }.frame(width: 200, height: 200)
+"#);
+    let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+    for (seconds, ticks) in [(0.001, "60"), (0.02, "20"), (2., "0")] {
+        let mut page = Page::open_bytes(&bytes, Trust::User, &[], &[], surface, &mut Lines).unwrap();
+        let mut scenes = ScenePictures::default();
+        scenes.draw_seconds = Some(seconds);
+        scenes.prepare(&page.snapshot().unwrap(), 1.).unwrap();
+        for step in 1..=60 {
+            let now = f64::from(step) / 60.;
+            let frame = page.step(&[], &[], Surface { now, ..surface }, &mut Lines).unwrap();
+            scenes.prepare(&frame, 1.).unwrap();
+        }
+        let frame = page.snapshot().unwrap();
+        let value = frame.session.state()[0];
+        assert_eq!(frame.session.values().text(value).unwrap(), ticks, "{seconds}");
+    }
+}
+
+fn timed_scene(nodes: &str, page: &str) -> Vec<u8> {
+    drawing_document(&format!(
+        "{page}\nScene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) {{ {nodes} }}.frame(width: 200, height: 200)"
+    ))
+}
+
+#[test]
+fn a_slow_scene_spends_at_most_half_of_the_time_drawing() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+
+    let bytes = timed_scene("Mesh(.box).spin([0, 0, 90])", "");
+    let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+    let rate = |milliseconds: f64| {
+        let page = Page::open_bytes(&bytes, Trust::User, &[], &[], surface, &mut Lines).unwrap();
+        let frame = page.snapshot().unwrap();
+        let mut scenes = ScenePictures::default();
+        scenes.draw_seconds = Some(milliseconds / 1000.);
+        scenes.prepare(&frame, 1.).unwrap();
+        1. / scenes.step(&frame, 0, 0.).unwrap()
+    };
+    assert_eq!(rate(1.), 60.);
+    assert_eq!(rate(20.), 20.);
+    for milliseconds in [60., 300., 700., 2500.] {
+        let rate = rate(milliseconds);
+        assert!(rate > 0. && rate * milliseconds <= 500.000001, "{milliseconds} {rate}");
+    }
+}
+
+#[test]
+fn a_scene_that_comes_to_rest_stops_its_own_ticks() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+
+    let bytes = timed_scene("Mesh(.box).position([x, 0, 0]).animation(0.2)", "state x = 0.0");
+    let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::User, &[], &[], surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes.draw_seconds = Some(0.001);
+    scenes.prepare(&page.snapshot().unwrap(), 1.).unwrap();
+    let change = [Event::Set(SlotId(0), Input::Double(1.))];
+    let frame = page.step(&change, &[], Surface { now: 1., ..surface }, &mut Lines).unwrap();
+    scenes.prepare(&frame, 1.).unwrap();
+    assert_eq!(scenes.step(&frame, 0, 1.05), Some(1. / 60.));
+    let mut wait = None;
+    for tick in 2..=9 {
+        wait = scenes.step(&frame, 0, 1. + f64::from(tick) * 0.05);
+    }
+    assert_eq!(wait, Some(f64::INFINITY));
+}

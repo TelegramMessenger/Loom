@@ -195,6 +195,7 @@ fn a_strip_scrolled_away_from_its_tab_is_not_pulled_back_by_new_cells() {
         for tab in [12, 21, 39] {
             let mut view = strip(CELLS, is_centred, tab, &uneven());
             let scroll = view.first(Kind::HScroll);
+            assert!(view.offset(scroll)[0] > 0., "{tab}");
             while view.offset(scroll)[0] > 0. {
                 let (before, at) = (view.visible(scroll), view.offset(scroll)[0]);
                 let step = at.min(50.);
@@ -485,4 +486,15 @@ ScrollView { VStack(spacing: 0) {
     assert_eq!(after.remove("60").unwrap()[1], -50.);
     before.remove("60");
     assert_eq!(after, before);
+}
+
+#[test]
+fn the_heights_of_rows_follow_the_entries_of_a_record() {
+    let source = "state messages = [\"b\": [\"height\": 30]]
+ScrollView { List { for entry in messages { Text(entry.key) }.rowHeight(entry.value.height) } }";
+    let mut view = View::new(source, &[], CHAT);
+    assert_eq!(view.facts().heights, [30.]);
+    let entry = |height: i64| record([("height", height.into())]);
+    view.change("messages", record([("a", entry(50)), ("b", entry(30))]));
+    assert_eq!(view.facts().heights, [50., 30.]);
 }

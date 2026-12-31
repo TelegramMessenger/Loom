@@ -1388,19 +1388,19 @@ impl FieldEditor {
                     } else {
                         self.edit.fitted(rules, &value, range.clone())?
                     };
-                    let end = range.start + made.encode_utf16().count();
                     if composing && (self.edit.marked.is_some() || !made.is_empty()) {
                         self.edit.mark(made, None);
                     } else if !self.edit.replace_range(
                         rules,
                         explicit.map(|_| range.clone()),
-                        made,
+                        &value,
                         EditKind::Other,
                     )? {
                         return Ok(());
                     }
+                    let end = if made.is_empty() { range.start } else { self.edit.caret() };
                     let at = if cursor == 1 {
-                        self.edit.snapped(end)
+                        end
                     } else if cursor > 0 {
                         self.edit.grapheme_boundary(
                             rules,

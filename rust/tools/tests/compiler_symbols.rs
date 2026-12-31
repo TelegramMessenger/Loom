@@ -745,3 +745,40 @@ fn the_help_of_a_function_follows_the_path_of_its_import() {
     assert_eq!(parameters(&code, "first").unwrap().0, ["other"]);
     assert_eq!(parameters(&format!("{prefix}¿\nimport \"./two.loom\"\nText(captionFor("), "first"), None);
 }
+
+#[test]
+fn the_functions_of_a_built_in_module_are_offered_without_a_file() {
+    let source = "import vectors from \"loom:vec2\"\nText(vectors.dot([1, 2], [3, 4]))";
+    let member = position(source, "dot");
+    let qualified = |entry: &Entry| entry.title().to_owned();
+    let offered = |source: &str, cursor| query(source, cursor, |data| data.complete().1);
+    assert!(offered(source, member + 2).iter().any(|item| item.label == "dot" && qualified(&item.doc) == "vectors.dot"));
+    let help = query(source, position(source, "[3, 4]"), |data| data.help(position(source, "[3, 4]")).unwrap().entry.signature.clone());
+    assert_eq!(help, "vectors.dot(a, b)");
+    assert_eq!(query(source, member + 1, |data| qualified(&data.documentation().unwrap().1)), "vectors.dot");
+    assert!(query(source, member, |data| data.browser_modules()).iter().any(|item| qualified(&item.doc) == "vectors.dot"));
+    let plain = "import \"loom:vec2\"; Text(madd([1, 2], [3, 4], 2))";
+    assert!(offered(plain, position(plain, "madd") + 3).iter().any(|item| item.doc.signature == "madd(a, b, k)"));
+    let unknown = "import vectors from \"loom:unknown\"; Text(vectors.dot([1, 2], [3, 4]))";
+    assert!(!offered(unknown, position(unknown, "dot") + 2).iter().any(|item| qualified(&item.doc) == "vectors.dot"));
+    assert_eq!(build(source, None).unwrap().nodes.len(), 1);
+}
+
+#[test]
+fn fields_cases_and_members_of_a_module_are_offered() {
+    let message = "type Message { text: string, date: int? }\nstate messages: [Message] = [[\"text\": \"Hello\"]]\n";
+    assert_eq!(labels(&format!("{message}VStack {{ for message in messages {{ Text(message.te"), ") } }"), ["text", "date"]);
+    let envelope = "type Message { text: string }\ntype Envelope { message: Message }\nstate envelope: Envelope = [\"message\": [\"text\": \"Hello\"]]\n";
+    assert_eq!(labels(&format!("{envelope}Text(envelope[\"message\"].te"), ")"), ["text"]);
+    assert_eq!(labels("enum Tab { all, unread }\nText(Tab.", ")"), ["all", "unread", "allCases"]);
+    assert_eq!(labels("enum Mode { idle, busy }\nstate mode: Mode = .idle\nButton(\"Go\") { mode = .", " }"), ["idle", "busy"]);
+    assert_eq!(labels("type Item { title: string }\nstate item: Item = [\"title\": \"a\"]\nText(item?.", ")"), ["title"]);
+    let resolver: Resolver<'_> = &|path, _| Ok(ModuleSource { id: path.into(), text: "component Tile { Text(1) }; let title = \"Inbox\"".into() });
+    let source = "import parts from \"./parts.loom\"\nparts.";
+    assert_eq!(labels_with(source, source.len(), resolver), ["Tile", "title"]);
+    let shown = query_with(source, 0, Some(resolver), |data| {
+        data.browser_modules().iter().map(|item| (item.doc.title().to_owned(), item.doc.insert.clone())).collect::<Vec<_>>()
+    });
+    assert_eq!(shown.iter().map(|item| item.0.as_str()).collect::<Vec<_>>(), ["parts.Tile", "parts.title"]);
+    assert_eq!(shown[1].1.as_deref().unwrap_or("parts.title"), "parts.title");
+}

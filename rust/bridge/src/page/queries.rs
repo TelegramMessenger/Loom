@@ -434,8 +434,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         out.u32(at)?;
         return Some(out.0);
     }
+    if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text"))) {
+        live.page.follow_session(live.surface, &mut live.metrics).ok()?;
+    }
     let page = &mut live.page;
-    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "measure" | "measureHost" | "offscreen")))
+    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "measure" | "measureHost" | "offscreen")))
         && let Some(end) = page.motion_end()
         && let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         && (live.surface.now..=end).contains(&time.as_secs_f64())
@@ -838,13 +841,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
         }
         [Input::Text("sceneMotion")] => w.byte(page.snapshot().ok()?.session.scene_moving().into())?,
-        [Input::Text("sceneUsage"), Input::Bool(redraw)] => {
-            let snapshot = page.snapshot().ok()?;
-            let scene = snapshot.display.drawing()?;
-            w.u64(scene.turn())?;
-            w.count(scene.kept_commands())?;
-            if redraw { page.show_rows_again(); }
-        }
         [Input::Text("listChildren"), Input::Bool(enabled)] => page.list_children(enabled, true),
         [Input::Text("listChildren"), Input::Bool(enabled), Input::Bool(reuse)] => page.list_children(enabled, reuse),
         [Input::Text("rowReplay")] => {
@@ -853,15 +849,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.count(scene.resting_rows)?;
         }
         [Input::Text("listedChildren")] => w.count(page.snapshot().ok()?.display.drawing()?.listed)?,
-        [Input::Text("fillDraws")] => w.u64(page.snapshot().ok()?.display.drawing()?.fill_draws.load(std::sync::atomic::Ordering::Relaxed))?,
-        [Input::Text("particleLayer")] => {
-            let s = page.snapshot().ok()?;
-            let scene = s.display.drawing()?;
-            let item = s.session.instances().iter().enumerate().find(|(at, _)| {
-                s.layout.element(*at).is_some_and(|e| s.layout.draws_particles(e) && scene.has_particles(s.layout, e))
-            })?.1;
-            w.u64(item.identity.0)?;
-        }
         [Input::Text("needsHostTexts")] => w.byte((!page.needed_host_texts().is_empty()).into())?,
         [Input::Text("neededHostTexts"), ref args @ ..] => {
             match args {
@@ -2608,6 +2595,20 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let at = page.named_instance(name)?;
             let layout = page.snapshot().ok()?.layout;
             w.byte(layout.holds_row(layout.element(at as usize)?).into())?;
+        }
+        [Input::Text("scrollView"), name] => {
+            let at = page.scroll_instance(match name {
+                Input::Null => None,
+                Input::Text(name) => Some(name),
+                _ => return None,
+            })?;
+            let snapshot = page.snapshot().ok()?;
+            let e = snapshot.layout.element(at as usize)?;
+            let tree = &snapshot.layout.layout.tree;
+            let (offset, content, size) = (tree.offset(e), tree.content(e), tree.n(e).frame);
+            let [top, bottom] = tree.scroll(e).map_or([0.; 2], |s| [s.inset_top, s.inset_bottom]);
+            w.u64(snapshot.session.instances().get(at as usize)?.identity.0)?;
+            w.floats(&[offset.x, offset.y, content.width, content.height, size.width, size.height, top, bottom])?;
         }
         [Input::Text("heldRow"), Input::Int(instance), slide] => {
             let snapshot = page.snapshot().ok()?;
@@ -4654,6 +4655,43 @@ ScrollView {
     }
 
     #[test]
+    fn the_clock_of_a_fill_stops_and_goes_on_where_it_stood() {
+        use crate::page::stage::{Reply, Stage, near};
+        use Input::{Bool, Double, Text};
+        let frame = |stage: &mut Stage, now: f64, changes: &[(&str, Input<'_>)], seconds: f64, moves: bool| {
+            assert_eq!(stage.draw(now, changes).is_some(), moves, "{now}");
+            near(Reply(&query(stage.id, &[Text("shaderSeconds"), Text("fill")]).unwrap()).number(), seconds);
+        };
+        let mut stage = Stage::open(r#"state moving = true
+            MetalView("blob", "red", [7], animated: moving).frame(width: 60, height: 60).id("fill")"#);
+        frame(&mut stage, 5., &[], 0., true);
+        frame(&mut stage, 5.5, &[], 0.5, true);
+        frame(&mut stage, 9., &[("moving", Bool(false))], 0.5, false);
+        frame(&mut stage, 20., &[("moving", Bool(true))], 0.5, true);
+        frame(&mut stage, 20.25, &[], 0.75, true);
+        for name in ["aurora", "meshGradient", "blob"] {
+            let mut stage = Stage::open(&format!(r#"MetalView("{name}", animated: true).frame(width: 60, height: 60).id("fill")"#));
+            frame(&mut stage, 0., &[], 0., true);
+            frame(&mut stage, 0.5, &[], 0.5, true);
+            stage.reduces_motion = true;
+            frame(&mut stage, 2., &[], 0.5, false);
+        }
+        let mut stage = Stage::open(r#"state moving = true
+            state speed = 0.0
+            MetalView("blob", "red", [7], animated: moving, clock: ["speed": speed]).frame(width: 60, height: 60).id("fill")"#);
+        for (now, changes, seconds, moves) in [
+            (10., &[][..], 0., false), (12., &[], 0., false),
+            (20., &[("speed", Double(2.))], 0., true), (20.0625, &[], 0.125, true),
+            (20.125, &[("speed", Double(0.5))], 0.25, true), (20.1875, &[], 0.28125, true),
+            (21., &[("moving", Bool(false))], 0.28125, false),
+            (30., &[("moving", Bool(true))], 0.28125, true), (30.0625, &[], 0.3125, true),
+            (30.125, &[("speed", Double(0.))], 0.34375, false), (40., &[], 0.34375, false),
+        ] {
+            frame(&mut stage, now, changes, seconds, moves);
+        }
+    }
+
+    #[test]
     fn shader_texture_checks_the_named_layer_and_its_branch() {
         let id = test_page(r#"VStack {
             Rect().frame(width: 8, height: 8).id("art")
@@ -4840,6 +4878,41 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
         let rect = anchor_the_app_asks_for(r#"component Button(id) { Rect().frame(width: 36, height: 36).id(id) }
             VStack { Button(id: "header-more") }"#, "header-more", None);
         assert_eq!(rect.map(|r| [r[2], r[3]]), Some([36., 36.]));
+    }
+
+    #[test]
+    fn a_click_between_a_change_and_the_next_frame_finds_the_rows_that_are_left() {
+        use loom_runtime::{model::SlotId, session::Event};
+        let id = test_page(r#"state rows = [1, 2, 3]
+            VStack(alignment: .leading, spacing: 0) {
+                for r in rows key r { Rect().frame(width: 40, height: 20).tapOnPress().id("row{r}") }
+                Rect().frame(width: 40, height: 20).tapOnPress().id("tail")
+                Spacer()
+            }.fillWidth().fillHeight()"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        let perform = |events: &[Event<'static>]| {
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let surface = live.surface;
+            super::super::perform(live, surface, events, &[], super::super::Output::Advance).unwrap();
+        };
+        let names = |y| {
+            let reply = query(id, &[Input::Text("hitIDs"), Input::Double(10.), Input::Double(y)]).unwrap();
+            let mut left = reply.as_slice();
+            let mut names = Vec::new();
+            while let Some((length, rest)) = left.split_first_chunk::<4>() {
+                let (name, rest) = rest.split_at(u32::from_le_bytes(*length) as usize);
+                names.push(String::from_utf8(name.to_vec()).unwrap());
+                left = rest;
+            }
+            names
+        };
+        perform(&[]);
+        assert_eq!(names(70.), ["tail"]);
+        handle.lock().unwrap().as_mut().unwrap().page.with_session(|s| s.step(&[Event::Set(SlotId(0), Input::List(&[]))])).unwrap();
+        assert!(names(70.).is_empty());
+        assert_eq!(names(10.), ["tail"]);
+        assert!(crate::free(id));
     }
 
     #[test]

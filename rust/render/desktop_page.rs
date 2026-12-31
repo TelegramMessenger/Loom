@@ -1268,8 +1268,6 @@ pub(crate) struct DesktopPages {
     attached: std::collections::HashSet<u64>,
     clips: Vec<RoundedRect>,
     split: Split,
-    #[cfg(feature = "capture")]
-    watched: (u64, std::rc::Weak<super::super::Frame>),
     pages: Vec<(u64, bool, DesktopPage)>,
     last: Option<usize>,
 }
@@ -1756,18 +1754,6 @@ impl DesktopPages {
     }
 
     #[cfg(feature = "capture")]
-    pub(crate) fn watch_swap(&mut self, handle: u64, remember: bool) -> Option<[bool; 4]> {
-        let (_, _, page) = self.pages.iter().find(|(id, _, page)| *id == handle && !page.is_guarded())?;
-        let shown = page.presenter.swaps.departing();
-        if remember {
-            self.watched = (handle, std::rc::Rc::downgrade(shown?.0));
-        }
-        let held = (self.watched.0 == handle).then(|| self.watched.1.upgrade()).flatten();
-        let same = shown.zip(held.as_ref()).is_some_and(|((now, _), old)| std::rc::Rc::ptr_eq(now, old));
-        Some([shown.is_some(), shown.is_some_and(|(_, drawn)| drawn), held.is_some(), same])
-    }
-
-    #[cfg(feature = "capture")]
     pub(crate) fn scene_frame(&self, handle: u64, index: usize, pixels: &mut [u8]) -> Option<[usize; 4]> {
         let (page, native) = self.pages.iter().find_map(|(id, _, page)| {
             if *id == handle { return Some((page, &page.root)); }
@@ -2233,6 +2219,9 @@ impl DesktopPage {
         let page = Edges::frame(Frame { x: 0., y: 0., width: shown.width.into(), height: shown.height.into() }).device(scale, false);
         let clips = clips.iter().map(|clip| clip.moved_back(shift)).filter(|clip| clip.reaches(page));
         let scene = self.compose(handle, shown, split.hides(), pose, clips.clone())?;
+        if placing.zoom != 1. || !placing.is_on_grid(surface.scale) {
+            loom_bridge::wake_for_every_frame(handle);
+        }
         for part in 1..=if split.part == 0 { split.holds.checked_ilog2().unwrap_or(0) as usize } else { 0 } {
             if !split.holds(part) || part > 1 && !self.runs.1.has(part) {
                 self.others.iter_mut().skip(part - 1).take(1).for_each(|other| *other = Default::default());
