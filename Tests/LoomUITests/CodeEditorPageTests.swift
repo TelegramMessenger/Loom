@@ -100,6 +100,19 @@ final class CodeEditorPageTests: XCTestCase {
         XCTAssertEqual(host.selectedRange(), NSRange(location: 6, length: 5))
     }
 
+    func testTheUnderlineOfANameGoesWithTheCommandKey() throws {
+        editor.setText("state title = 1\nVStack { Text(title) }", language: .loom)
+        editor.focus()
+        func press(_ flags: NSEvent.ModifierFlags) throws {
+            host.flagsChanged(with: try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)))
+        }
+        host.onHostPointerMove?(CGPoint(x: 46 + 15.5 * LoomCodeEditorView.advance, y: 37))
+        try press(.command)
+        XCTAssertEqual(editor.page.value(of: "linked"), .bool(true))
+        try press([])
+        XCTAssertEqual(editor.page.value(of: "linked"), .bool(false))
+    }
+
     func testALetterInALongFileIsQuick() {
         editor.setText((0..<10_000).map { "    \"key\($0)\": [\($0), true]," }.joined(separator: "\n"), language: .json)
         editor.focus()

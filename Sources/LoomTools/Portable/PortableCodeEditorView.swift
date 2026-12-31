@@ -43,6 +43,7 @@ public final class LoomCodeEditorView: LoomHostView {
     private var isPassed = false
     private var hasRest = false
     private var aim: Int?
+    private var pointer: CGPoint? { didSet { link(LoomView.input.modifiers) } }
     private var pendingHover: DispatchWorkItem?
     private var keys: LoomEventMonitor?
 
@@ -54,7 +55,7 @@ public final class LoomCodeEditorView: LoomHostView {
         addSubview(page.platformView)
         page.startSources()
         page.platformView.onHostPrimaryPointer = { [weak self] event, point in event.type == .leftMouseDown && self?.jump(at: point, event.eventModifiers) == true }
-        page.platformView.onHostPointerMove = { [weak self] point in self?.link(at: point) }
+        page.platformView.onHostPointerMove = { [weak self] point in self?.pointer = point }
         resize()
         page.handle("wear", [.bool(false), Self.colors(.light), Self.colors(.light), Self.colors(.dark)])
     }
@@ -90,6 +91,11 @@ public final class LoomCodeEditorView: LoomHostView {
         fit()
     }
 
+    public override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        link(event.eventModifiers)
+    }
+
     public override func performKeyEquivalent(with event: NSEvent) -> Bool { takesShortcut(event) || super.performKeyEquivalent(with: event) }
     #endif
 
@@ -107,7 +113,11 @@ public final class LoomCodeEditorView: LoomHostView {
             return
         }
         #if LOOM_PORTABLE
-        keys = LoomPortableInput.shared.monitor([.keyDown]) { [weak self] event in self?.takesShortcut(event) == true }
+        keys = LoomPortableInput.shared.monitor([.keyDown, .modifiersChanged]) { [weak self] event in
+            guard event.eventKind == .modifiersChanged else { return self?.takesShortcut(event) == true }
+            self?.link(event.eventModifiers)
+            return false
+        }
         #endif
         wearTheme()
     }
@@ -235,8 +245,8 @@ public final class LoomCodeEditorView: LoomHostView {
         return true
     }
 
-    private func link(at point: CGPoint?) {
-        let name = point.flatMap { declaration(at: $0, LoomView.input.modifiers) }?.name
+    private func link(_ held: LoomModifierFlags) {
+        let name = pointer.flatMap { declaration(at: $0, held) }?.name
         page.handle("link", [.int(name?.location ?? 0), .int(name?.length ?? 0)])
     }
 
