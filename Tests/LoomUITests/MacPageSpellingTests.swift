@@ -138,6 +138,8 @@ final class MacPageSpellingTests: XCTestCase {
                 XCTAssertTrue(window.makeFirstResponder(host))
                 app.set(["name": "omw wrold "])
                 host.updateNow()
+                _ = host.menu(for: try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: CGPoint(x: 1, y: 1), modifierFlags: [], timestamp: 0,
+                                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
                 XCTAssertEqual(heard, [], fields)
                 XCTAssertEqual(reads, 0, fields)
             }
