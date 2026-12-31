@@ -1336,6 +1336,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextInp
 
     package override func keyDown(with event: NSEvent) {
         guard allowsKeys else { return }
+        updateNow()
         if let edit = editing {
             if !hasMarkedText() {
                 let letter = event.charactersIgnoringModifiers.map(LoomApp.Value.string) ?? .null

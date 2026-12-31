@@ -82,6 +82,14 @@ final class CodeEditorPageTests: XCTestCase {
         XCTAssertEqual(editor.text, "ab\n    \nc")
     }
 
+    func testLettersOfShortcutsAreTypedAsText() throws {
+        open("", at: 0)
+        for (letter, code) in [("x", 7), ("c", 8), ("z", 6), ("v", 9), ("a", 0), ("b", 11)] as [(String, UInt16)] {
+            host.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code)))
+        }
+        XCTAssertEqual(editor.text, "xczvab")
+    }
+
     func testACommandClickSelectsTheDeclaration() throws {
         editor.setText("state title = 1\nVStack { Text(title) }", language: .loom)
         editor.focus()
