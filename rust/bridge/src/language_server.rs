@@ -145,14 +145,13 @@ fn screens(root: &str) -> String {
 
 pub(crate) fn plan_move(id: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
     crate::bytes(|| {
-        let (to, name) = str::from_utf8(input).ok()?.split_once('\n')?;
+        let (to, instance) = str::from_utf8(input).ok()?.split_once('\n')?;
+        let instance = instance.parse::<u64>().ok()?;
         let to = to.parse::<i64>().ok()?;
         crate::with_page_snapshot(id, |snapshot| {
             let rows = steps::Rows { runtime: snapshot.session, page: snapshot.layout };
-            let [Some(at), None] = snapshot.layout.unique_instance(snapshot.session, name, None).ok()? else {
-                return None;
-            };
-            Some(match rows.plan(at as usize, to) {
+            let at = snapshot.session.instances().iter().position(|item| item.identity.0 == instance)?;
+            Some(match rows.plan(at, to) {
                 Ok(Some((owner, from))) => format!("[6,{owner},{from},{to}]").into_bytes(),
                 Ok(None) => b"[]".to_vec(),
                 Err(reason) => reason.into_bytes(),

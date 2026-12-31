@@ -21,7 +21,6 @@ import LoomCompiler
     func press(_ key: String) throws -> Bool
     func scroll(_ element: Element, by distance: Double)
     func select(_ index: Int, in element: Element) throws -> Bool
-    func move(_ element: Element, to index: Int) throws -> String?
 }
 
 @_spi(LoomDesktop) public final class LoomTestState {
@@ -222,19 +221,13 @@ extension LoomTestScreen {
             let element = try existing()
             guard try select(Int(plan.number), in: element) else { throw LoomToolError("cannot select in #\(id): it is disabled or busy") }
         case "move":
-            let index = Int(plan.number)
-            let found = try existing()
-            if found.parent == nil, found !== runtime.root, !id.isEmpty, let page = runtime.handle {
-                let bytes = Array("\(index)\n\(id)".utf8)
-                if let plan = try? page.use({ try loom_cli_move($0, bytes, bytes.count).bytes() }) {
-                    guard let event = try? JSONDecoder().decode([Int].self, from: Data(plan)) else {
-                        throw LoomToolError("cannot move #\(id): \(String(decoding: plan, as: UTF8.self))")
-                    }
-                    if !event.isEmpty, runtime.deliver(event.map(Value.int)) == nil { throw LoomToolError("cannot move #\(id): the loop refused the move") }
-                    break
-                }
+            guard let page = runtime.handle, let instance = try runtime.projectedInstance(of: existing()) else { throw LoomBridgeError.failed }
+            let bytes = Array("\(Int(plan.number))\n\(instance)".utf8)
+            let reply = try page.use { try loom_cli_move($0, bytes, bytes.count).bytes() }
+            guard let event = try? JSONDecoder().decode([Int].self, from: Data(reply)) else {
+                throw LoomToolError("cannot move #\(id): \(String(decoding: reply, as: UTF8.self))")
             }
-            if let reason = try move(found, to: index) { throw LoomToolError("cannot move #\(id): \(reason)") }
+            if !event.isEmpty, runtime.deliver(event.map(Value.int)) == nil { throw LoomToolError("cannot move #\(id): the loop refused the move") }
         case "handle":
             guard runtime.handle(id, args.named["args"]?.asList ?? []) else { throw LoomToolError("unknown handler \(id)") }
         case "advance":
