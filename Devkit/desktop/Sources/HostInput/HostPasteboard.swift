@@ -47,7 +47,6 @@ public final class HostPasteboard: PlatformPasteboard {
         #endif
     }
 
-    #if os(Windows)
     package static func windowsPath(_ url: URL) -> String? {
         guard url.isFileURL, let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
               parts.percentEncodedQuery == nil, parts.percentEncodedFragment == nil else { return nil }
@@ -57,7 +56,6 @@ public final class HostPasteboard: PlatformPasteboard {
         let count = loom_file_path(address, address.count, &path, path.count)
         return count > 0 ? String(decoding: path.prefix(count), as: UTF8.self) : nil
     }
-    #endif
 
     public var pasteboardItems: [PlatformPasteboardItem] {
         let (types, files) = itemContents()
