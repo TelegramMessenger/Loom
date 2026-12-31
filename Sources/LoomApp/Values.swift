@@ -33,6 +33,9 @@ import LoomCore
 @_exported import struct LoomGeometry.System
 @_exported import func LoomGeometry.floorToScreenPixels
 public typealias DocumentID = String
+public typealias LoomColor = LoomCore.LoomColor
+public typealias LoomColorSpace = LoomCore.LoomColorSpace
+public typealias LoomFont = LoomCore.LoomFont
 public typealias Rules = LoomCore.LoomRules
 public typealias RowID = String
 public typealias Value = LoomCore.Value
@@ -49,16 +52,13 @@ extension Value {
         try check(operation, remaining: &remaining, depth: 0)
     }
 
-    static func checkFields(_ fields: [String: Value], _ operation: PageFailure.Operation) throws {
-        var remaining = LoomRuntimeLimits.stateBytes - 32
-        try checkFields(fields, operation, remaining: &remaining, depth: 0)
-    }
-
-    private static func checkFields(_ fields: some Sequence<(key: String, value: Value)>, _ operation: PageFailure.Operation, remaining: inout Int, depth: Int) throws {
+    @discardableResult static func checkFields(_ fields: some Sequence<(key: String, value: Value)>, _ operation: PageFailure.Operation, remaining: Int = LoomRuntimeLimits.stateBytes - 32, depth: Int = 0) throws -> Int {
+        var remaining = remaining
         for (key, value) in fields {
             try Value.string(key).check(operation, remaining: &remaining, depth: depth)
             try value.check(operation, remaining: &remaining, depth: depth + 1)
         }
+        return remaining
     }
 
     private func check(_ operation: PageFailure.Operation, remaining: inout Int, depth: Int) throws {
@@ -79,7 +79,7 @@ extension Value {
                     guard remaining >= 0 else { throw PageFailure(.resourceLimit, operation) }
                 }
             }
-        case let .record(fields): try Self.checkFields(fields, operation, remaining: &remaining, depth: depth)
+        case let .record(fields): remaining = try Self.checkFields(fields, operation, remaining: remaining, depth: depth)
         case let .list(items):
             for value in items { try value.check(operation, remaining: &remaining, depth: depth + 1) }
         default: break
