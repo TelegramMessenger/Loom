@@ -10,6 +10,8 @@ mod awake;
 mod audio;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod camera;
+#[cfg(target_os = "linux")]
+mod capture_devices;
 #[cfg(target_os = "windows")]
 mod appearance;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -115,7 +117,7 @@ mod player;
 mod programs;
 #[cfg(target_os = "linux")]
 mod portal;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod power;
 #[cfg(target_os = "linux")]
 mod previewer;
